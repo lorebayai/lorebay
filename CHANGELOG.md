@@ -957,6 +957,13 @@ Version 0.1.0, the first version, not yet tagged.
   bucket that writes every location once, and `write`, which streams bytes
   into a blob store as one object or a multipart write and aborts the
   multipart write on failure or when dropped.
+- The renderer sidecar offers the `archive` kind: a `listing` that counts an
+  archive's entries and lists up to 5,000, read by libarchive's `bsdtar`
+  without unpacking them; a zip with an encrypted entry, or an archive with
+  encrypted headers, answers `password_protected`.
+  `lorebay_renderer::SIDECAR_KINDS` lists the kinds the sidecar image offers,
+  for `RendererClient::new`; the sidecar refuses a kind or rendition outside
+  them with `validation.failed`. The image's runtime is Debian trixie slim.
 
 ## 0.1.4
 

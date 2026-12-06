@@ -1,23 +1,34 @@
-use anyhow::Result;
+use std::collections::HashMap;
+use std::pin::pin;
+
+use anyhow::{Context, Result, bail};
+use bollard::container::LogOutput;
+use bollard::errors::Error as DockerError;
+use bollard::models::{ContainerCreateBody, HostConfig};
+use bollard::query_parameters::{
+    AttachContainerOptionsBuilder, CreateContainerOptionsBuilder, RemoveContainerOptionsBuilder,
+};
 use bollard::{API_DEFAULT_VERSION, Docker};
 use bytes::BytesMut;
-use futures_util::TryStreamExt;
+use futures_util::{StreamExt, TryStreamExt};
 use lorebay_renderer::{
     Facts, FileKind, PreviewKind, RenderRequest, RenderStream, RendererClient, RenditionKind,
-    SandboxConfig, SandboxRuntime, SidecarConfig, serve_sidecar,
+    SIDECAR_KINDS, SandboxConfig, SandboxRuntime, SidecarConfig, read_pack, serve_sidecar,
 };
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, TE};
 use reqwest::{Client, Response, StatusCode};
 use serde_json::{Value, json};
+use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
+use typed_builder::TypedBuilder;
 use url::Url;
 use uuid::Uuid;
 use wiremock::matchers::{header, method, path, path_regex};
 use wiremock::{Mock, MockServer, Respond, ResponseTemplate};
 
-pub const PDF_IMAGE: &str = "lorebay-renderer:test";
+pub const RENDERER_IMAGE: &str = "lorebay-renderer:test";
 pub const PROBE_IMAGE: &str = "lorebay-renderer-probe:test";
 pub const RENDERS_PATH: &str = "/v1/renders";
 pub const TEST_CONCURRENCY: usize = 4;
@@ -26,6 +37,15 @@ pub struct TestSidecar {
     pub base: Url,
     stopped: watch::Sender<bool>,
     server: JoinHandle<Result<()>>,
+}
+
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct Target {
+    pub route: &'static str,
+    pub kind: PreviewKind,
+    pub file_kind: FileKind,
+    pub rendition_kind: RenditionKind,
 }
 
 impl TestSidecar {
@@ -71,7 +91,7 @@ impl TestSidecar {
     pub fn client(&self) -> Result<RendererClient> {
         Ok(RendererClient::new(
             self.base.clone(),
-            vec![PreviewKind::Pdf],
+            SIDECAR_KINDS.to_vec(),
         )?)
     }
 
@@ -87,6 +107,45 @@ pub fn docker_engine() -> Result<Docker> {
         DOCKER_TIMEOUT_SECS,
         API_DEFAULT_VERSION,
     )?)
+}
+
+/// Runs `script` in the renderer image with `input` on stdin and no network, and returns its stdout.
+pub async fn image_output(script: &str, input: &[u8]) -> Result<Vec<u8>> {
+    image_output_on("none", script, input).await
+}
+
+pub async fn image_output_on(network: &str, script: &str, input: &[u8]) -> Result<Vec<u8>> {
+    let docker = docker_engine()?;
+    let name = format!("{FIXTURE_NAME_PREFIX}{}", Uuid::now_v7());
+    let options = CreateContainerOptionsBuilder::new().name(&name).build();
+    let created = docker
+        .create_container(Some(options), fixture_spec(network, script))
+        .await?;
+    let finished = run_fixture(&docker, &created.id, input).await;
+    let remove = RemoveContainerOptionsBuilder::new()
+        .force(true)
+        .v(true)
+        .build();
+    docker.remove_container(&created.id, Some(remove)).await?;
+    let (code, stdout, stderr) = finished?;
+    if code != 0 {
+        bail!(
+            "the fixture script exited with {code}: {}",
+            String::from_utf8_lossy(&stderr)
+        );
+    }
+    Ok(stdout)
+}
+
+/// Serves `bytes` at `route` for the source grant, so a scenario never needs the grant itself.
+pub async fn serve_source(source: &MockServer, route: &str, bytes: Vec<u8>) {
+    mount_source_for(
+        source,
+        route,
+        SOURCE_GRANT,
+        ResponseTemplate::new(200).set_body_bytes(bytes),
+    )
+    .await;
 }
 
 pub async fn mount_engine_ready(engine: &MockServer) {
@@ -217,17 +276,40 @@ pub fn pdf_request(
     rendition_kind: RenditionKind,
     bound: u64,
 ) -> Result<RenderRequest> {
-    let url = Url::parse(&source.uri())?.join(SOURCE_PATH)?;
-    Ok(RenderRequest::builder()
-        .attempt_id(Uuid::now_v7())
+    let target = Target::builder()
+        .route(SOURCE_PATH)
         .kind(PreviewKind::Pdf)
         .file_kind(FileKind::Pdf)
-        .size(u64::try_from(size)?)
         .rendition_kind(rendition_kind)
+        .build();
+    render_request(source, target, size, bound)
+}
+
+pub fn render_request(
+    source: &MockServer,
+    target: Target,
+    size: usize,
+    bound: u64,
+) -> Result<RenderRequest> {
+    let url = Url::parse(&source.uri())?.join(target.route)?;
+    Ok(RenderRequest::builder()
+        .attempt_id(Uuid::now_v7())
+        .kind(target.kind)
+        .file_kind(target.file_kind)
+        .size(u64::try_from(size)?)
+        .rendition_kind(target.rendition_kind)
         .bound(bound)
         .source(url)
         .grant(SOURCE_GRANT.to_owned())
         .build())
+}
+
+pub fn pack_part(pack: &[u8], name: &str) -> Result<(String, Vec<u8>)> {
+    let part = read_pack(pack)?
+        .into_iter()
+        .find(|part| part.name == name)
+        .with_context(|| format!("the pack holds a part named {name}"))?;
+    Ok((part.media_type, part.bytes.to_vec()))
 }
 
 pub async fn collect_render(render: RenderStream) -> Result<(BytesMut, Facts)> {
@@ -238,5 +320,62 @@ pub async fn collect_render(render: RenderStream) -> Result<(BytesMut, Facts)> {
 
 const DOCKER_HOST: &str = "unix:///var/run/docker.sock";
 const DOCKER_TIMEOUT_SECS: u64 = 120;
+const FIXTURE_NAME_PREFIX: &str = "lorebay-renderer-fixture-";
 const SOURCE_GRANT: &str = "grant-1";
 const SOURCE_PATH: &str = "/render-sources/pdf";
+
+fn fixture_spec(network: &str, script: &str) -> ContainerCreateBody {
+    ContainerCreateBody {
+        image: Some(RENDERER_IMAGE.into()),
+        entrypoint: Some(vec!["/bin/sh".into(), "-c".into()]),
+        cmd: Some(vec![script.into()]),
+        user: Some("65532:65532".into()),
+        env: Some(vec!["HOME=/scratch".into(), "TMPDIR=/scratch".into()]),
+        working_dir: Some("/scratch".into()),
+        open_stdin: Some(true),
+        stdin_once: Some(true),
+        attach_stdin: Some(true),
+        attach_stdout: Some(true),
+        attach_stderr: Some(true),
+        tty: Some(false),
+        host_config: Some(HostConfig {
+            network_mode: Some(network.into()),
+            readonly_rootfs: Some(true),
+            tmpfs: Some(HashMap::from([(
+                "/scratch".into(),
+                "rw,nosuid,nodev,size=2g,mode=1777".into(),
+            )])),
+            ..HostConfig::default()
+        }),
+        ..ContainerCreateBody::default()
+    }
+}
+
+async fn run_fixture(docker: &Docker, id: &str, input: &[u8]) -> Result<(i64, Vec<u8>, Vec<u8>)> {
+    let options = AttachContainerOptionsBuilder::new()
+        .stdin(true)
+        .stdout(true)
+        .stderr(true)
+        .stream(true)
+        .build();
+    let mut attached = docker.attach_container(id, Some(options)).await?;
+    docker.start_container(id, None).await?;
+    attached.input.write_all(input).await?;
+    attached.input.shutdown().await?;
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    while let Some(item) = attached.output.next().await {
+        match item? {
+            LogOutput::StdOut { message } => stdout.extend_from_slice(&message),
+            LogOutput::StdErr { message } => stderr.extend_from_slice(&message),
+            LogOutput::Console { .. } | LogOutput::StdIn { .. } => {}
+        }
+    }
+    let mut wait = pin!(docker.wait_container(id, None));
+    let code = match wait.next().await {
+        Some(Ok(response)) => response.status_code,
+        Some(Err(DockerError::DockerContainerWaitError { code, .. })) => code,
+        Some(Err(error)) => return Err(error.into()),
+        None => bail!("Docker ended the wait with no exit code"),
+    };
+    Ok((code, stdout, stderr))
+}

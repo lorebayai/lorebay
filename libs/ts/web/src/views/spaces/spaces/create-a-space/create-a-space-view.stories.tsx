@@ -1,0 +1,98 @@
+import { expect, userEvent, within } from "storybook/test";
+import { PersonalSpaceDestination } from "../../../../sample/personal-space-route";
+import { useSpaceStoryNavigation } from "../../../../sample/space-story-route";
+import { useSpaceStorySession } from "../../../../sample/story-session";
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { DirectoryStory } from "../../../../sample/directory-story";
+
+const meta = {
+  title: "Spaces/Spaces/Create a space",
+  component: DirectoryStory,
+  parameters: { layout: "fullscreen" },
+  args: { state: "default" },
+} satisfies Meta<typeof DirectoryStory>;
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+export const Create: Story = { name: "Create", args: { state: "create" } };
+
+export const CreatePhone: Story = {
+  name: "Create on a phone",
+  args: { state: "create", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const AddressTaken: Story = {
+  name: "Address taken",
+  args: { state: "address-taken" },
+};
+
+export const AddressTakenPhone: Story = {
+  name: "Address taken on a phone",
+  args: { state: "address-taken", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const CreatePersonal: Story = {
+  name: "Create Personal",
+  args: { state: "create-personal" },
+};
+
+export const CreatePersonalPhone: Story = {
+  name: "Create Personal Phone",
+  args: { state: "create-personal", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+function FirstSpaceCreation({ phone = false }: { phone?: boolean }) {
+  const session = useSpaceStorySession([], undefined, "no-space");
+  const [href, navigate] = useSpaceStoryNavigation(
+    session.personalNamespace.href,
+  );
+  return (
+    <PersonalSpaceDestination
+      href={href ?? session.personalNamespace.href}
+      phone={phone}
+      session={session}
+      navigate={navigate}
+      onBack={() => {
+        navigate(session.personalNamespace.href);
+      }}
+    />
+  );
+}
+
+async function createFirstSpace({
+  canvasElement,
+}: {
+  canvasElement: HTMLElement;
+}) {
+  const page = within(canvasElement.ownerDocument.body);
+  await userEvent.click(
+    await page.findByRole("button", { name: /create a space/i }),
+  );
+  const form = within(
+    await page.findByRole("dialog", { name: "Create a space" }),
+  );
+  await userEvent.type(
+    form.getByRole("textbox", { name: "Name" }),
+    "Field research",
+  );
+  await userEvent.click(form.getByRole("button", { name: "Create space" }));
+  await expect(
+    await page.findByRole("heading", { name: "Field research" }),
+  ).toBeVisible();
+}
+
+export const FirstSpace: Story = {
+  name: "A personal namespace’s first space",
+  render: () => <FirstSpaceCreation />,
+  play: createFirstSpace,
+};
+
+export const FirstSpacePhone: Story = {
+  name: "A personal namespace’s first space on a phone",
+  render: () => <FirstSpaceCreation phone />,
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: createFirstSpace,
+};

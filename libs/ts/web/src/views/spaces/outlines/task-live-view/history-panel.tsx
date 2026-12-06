@@ -1,4 +1,6 @@
+import { useState } from "react";
 import { CopyButton } from "@lorebay/ui/copy-button";
+import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { RecordList, RecordRow } from "@lorebay/ui/goal-live-road";
 import { checkpointTally } from "./model";
 import type { TaskPanelContext } from "./panel-context";
@@ -6,6 +8,7 @@ import { PanelFrame } from "./panel-frame";
 import css from "./task-panel.module.css";
 
 export function HistoryPanel({ view }: { view: TaskPanelContext }) {
+  const [manual, setManual] = useState<{ chapter: string; href: string }>();
   const { scene } = view;
   const recent = scene.chapters.slice().reverse();
   return (
@@ -35,14 +38,29 @@ export function HistoryPanel({ view }: { view: TaskPanelContext }) {
                   />
                 </RecordList>
                 {href && (
-                  <CopyButton
-                    className={css.historyCopy}
-                    size="page-action"
-                    variant="ghost"
-                    text={href}
-                    label="Copy link"
-                    copiedLabel="Copied"
-                  />
+                  <>
+                    <CopyButton
+                      className={css.historyCopy}
+                      size="page-action"
+                      variant="ghost"
+                      text={href}
+                      label="Copy link"
+                      copiedLabel="Copied"
+                      onResult={(result) => {
+                        setManual(
+                          result === "failed"
+                            ? { chapter: chapter.id, href }
+                            : undefined,
+                        );
+                      }}
+                    />
+                    {manual?.chapter === chapter.id && manual.href === href && (
+                      <ManualCopy
+                        label="Task Live chapter link to copy by hand"
+                        value={href}
+                      />
+                    )}
+                  </>
                 )}
               </article>
             );

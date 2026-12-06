@@ -15,6 +15,9 @@ use uuid::Uuid;
 use crate::wire::deserialize_objects;
 use crate::{Config, FileKind, HiddenRun, RenderStream, RenditionKind};
 
+/// The renderer kinds the sidecar image offers, for [`RendererClient::new`](crate::RendererClient::new).
+pub const SIDECAR_KINDS: &[PreviewKind] = &[PreviewKind::Archive, PreviewKind::Pdf];
+
 /// Turns a file version into a streamed rich preview rendition.
 pub trait PreviewRenderer: Send + Sync {
     fn capabilities(&self) -> PreviewRendererCapabilities;

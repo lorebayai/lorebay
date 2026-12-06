@@ -374,6 +374,7 @@ export function History({
   }, [request]);
 
   const [manual, setManual] = useState<{ link: string; value: string }>();
+  const [manualFollowUp, setManualFollowUp] = useState<string>();
   if (!chapters?.length) return null;
   const selected = chapters.findIndex(
     ({ number }) => number === request?.chapter,
@@ -407,6 +408,9 @@ export function History({
     ["task", "task_live"],
     { spaceId: view.spaceId, params: { key: view.taskKey } },
   );
+  const followUpPrompt =
+    link &&
+    `Start a follow-up from chapter ${String(chapter.number)} of ${view.scene.key} · ${view.scene.title}: ${link}`;
   const { voidedVerdict } = view;
   const showVoided =
     voidedVerdict &&
@@ -488,15 +492,28 @@ export function History({
       <CheckpointByline chapter={chapter} />
       <Snapshot view={view} chapters={chapters} chapter={chapter} />
       {showVoided && <PriorVerdict record={voidedVerdict} />}
-      {view.canAct && link && (
-        <CopyButton
-          className={css.followUp}
-          variant="primary"
-          size={view.buttonSize}
-          text={`Start a follow-up from chapter ${String(chapter.number)} of ${view.scene.key} · ${view.scene.title}: ${link}`}
-          label="Start a follow-up from here"
-          copiedLabel="Copied prompt"
-        />
+      {view.canAct && followUpPrompt && (
+        <>
+          <CopyButton
+            className={css.followUp}
+            variant="primary"
+            size={view.buttonSize}
+            text={followUpPrompt}
+            label="Start a follow-up from here"
+            copiedLabel="Copied prompt"
+            onResult={(result) => {
+              setManualFollowUp(
+                result === "failed" ? followUpPrompt : undefined,
+              );
+            }}
+          />
+          {manualFollowUp === followUpPrompt && (
+            <ManualCopy
+              label="Checkpoint follow-up prompt to copy by hand"
+              value={manualFollowUp}
+            />
+          )}
+        </>
       )}
     </section>
   );

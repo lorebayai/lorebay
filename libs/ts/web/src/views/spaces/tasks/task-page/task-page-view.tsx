@@ -18,6 +18,7 @@ import {
 } from "@lorebay/ui/dialog";
 import { Button } from "@lorebay/ui/button";
 import { CopyButton } from "@lorebay/ui/copy-button";
+import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { TaskFold } from "../tasks-list/task-fold";
 import { FactList } from "@lorebay/ui/fact-list";
 import { FileThumbnail } from "@lorebay/ui/file-thumbnail";
@@ -123,7 +124,30 @@ export function TaskPageView(props: TaskPageViewProps) {
                       ["file", "file_link", "goal_check_file"],
                       { spaceId },
                     );
-                    return address ? [{ ...draft, href: address }] : [];
+                    if (address) return [{ ...draft, href: address }];
+                    const files = allowedRouteHref(
+                      base,
+                      navigation,
+                      draft.href,
+                      "files",
+                      {
+                        spaceId,
+                        params: {
+                          namespace: scope.namespace,
+                          space: scope.spaceSlug,
+                        },
+                      },
+                    );
+                    if (!files) return [];
+                    const pathAndQuery = files.split("#", 1)[0] ?? "";
+                    const queryStart = pathAndQuery.indexOf("?");
+                    if (queryStart < 0) return [];
+                    const keys = new URLSearchParams(
+                      pathAndQuery.slice(queryStart + 1),
+                    ).getAll("task");
+                    return keys.length === 1 && keys[0] === taskKey
+                      ? [{ ...draft, href: files }]
+                      : [];
                   }),
                 },
               },
@@ -229,6 +253,7 @@ function TaskPage({
   const panel = view.layout === "panel" && !phone;
   const phoneSheet = phone && view.layout === "sheet";
   const [localPanelOpen, setLocalPanelOpen] = useState(true);
+  const [manualReturn, setManualReturn] = useState<string>();
   const wasFocused = useRef(view.stepUp);
 
   useLayoutEffect(() => {
@@ -466,11 +491,26 @@ function TaskPage({
             <div className={css.returnedActions}>
               <p className={css.embeddedHint}>{recordedReason ?? scene.why}</p>
               {props.returnedPrompt && (
-                <CopyButton
-                  {...props.returnedPrompt}
-                  variant="secondary"
-                  size={view.buttonSize}
-                />
+                <>
+                  <CopyButton
+                    {...props.returnedPrompt}
+                    variant="secondary"
+                    size={view.buttonSize}
+                    onResult={(result) => {
+                      setManualReturn(
+                        result === "failed"
+                          ? props.returnedPrompt?.text
+                          : undefined,
+                      );
+                    }}
+                  />
+                  {manualReturn === props.returnedPrompt.text && (
+                    <ManualCopy
+                      label="Next-attempt prompt to copy by hand"
+                      value={manualReturn}
+                    />
+                  )}
+                </>
               )}
             </div>
             {view.tab === "result" && (

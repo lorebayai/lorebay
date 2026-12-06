@@ -11,6 +11,7 @@ import {
   type LatestResultsProps,
 } from "@lorebay/ui/latest-results";
 import { AgentMark } from "@lorebay/ui/agent-mark";
+import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { MeterGauge } from "@lorebay/ui/meter";
 import { calendarDay } from "@lorebay/ui/timeline-chart";
 import { WidgetFrame } from "@lorebay/ui/widget-frame";
@@ -216,12 +217,7 @@ export function FileWidgetBody({
           <LatestResultsSample />
           <p>Your agents’ results show here.</p>
           {content.prompt && (
-            <CopyButton
-              text={content.prompt}
-              label="Copy a prompt for your agent"
-              size="page-action"
-              variant="primary"
-            />
+            <FilePromptCopy key={content.prompt} prompt={content.prompt} />
           )}
         </>
       );
@@ -324,4 +320,24 @@ export function FileWidgetBody({
     default:
       return null;
   }
+}
+
+function FilePromptCopy({ prompt }: { prompt: string }) {
+  const [manualPrompt, setManualPrompt] = useState<string>();
+  return (
+    <>
+      <CopyButton
+        text={prompt}
+        label="Copy a prompt for your agent"
+        size="page-action"
+        variant="primary"
+        onResult={(result) => {
+          setManualPrompt(result === "failed" ? prompt : undefined);
+        }}
+      />
+      {manualPrompt !== undefined && (
+        <ManualCopy value={manualPrompt} label="File prompt" />
+      )}
+    </>
+  );
 }

@@ -1,0 +1,335 @@
+import { routePath } from "../routes";
+import { requiredFixture } from "./required-fixture";
+import type {
+  FileCopy,
+  FileViewRecord,
+} from "../views/spaces/files/file-view/file-record";
+import type { LinkCardRecord } from "../views/spaces/files/link-card/link-card-view";
+import { agent, person, world } from "@lorebay/ui/story-data";
+import { goalSample } from "./goal";
+import { goalAddress } from "./space-goals";
+import { taskAddress } from "./task-address";
+import { downloadableText, recordsFor } from "./task-files";
+import { taskSample } from "./task";
+import { sampleFileAddress } from "./file-address";
+
+const crew = requiredFixture(
+  world.spaces.find(({ id }) => id === "crew"),
+  "Crew launch",
+);
+export const crewAddress = routePath("space", {
+  namespace: world.org.slug,
+  space: crew.id,
+});
+const harbor = requiredFixture(agent("Harbor"), "Harbor");
+const logoFile = requiredFixture(
+  world.files.find(({ id }) => id === "rowanfield-logo"),
+  "Rowanfield logo",
+);
+const previewFile = requiredFixture(
+  world.files.find(({ id }) => id === "crew-launch-preview"),
+  "Crew launch preview",
+);
+const goal = { title: crew.name, href: goalAddress(crew.id, "G-1") };
+const task = {
+  title: "Crew FAQ and emails",
+  key: "T-19",
+  sponsor: harbor.sponsor,
+  href: taskAddress({ space: crew.id, key: "T-19" }),
+  reviewHref: taskAddress({ space: crew.id, key: "T-19" }) + "?view=review",
+};
+const taskPreview = {
+  title: "Crew launch preview",
+  key: "T-29",
+  sponsor: harbor.sponsor,
+  href: taskAddress({ space: crew.id, key: "T-29" }),
+};
+const previewSource = "Rowanfield · Crew launch preview\n";
+export const hiddenMessage =
+  "Internal review copy. Check answers 4 and 9 against the plan sheet before support uses them.";
+
+export function fileHref(name: string, taskKey: string) {
+  return routePath("file", {
+    namespace: world.org.slug,
+    space: crew.id,
+    path: `${taskKey}/${name}`,
+  });
+}
+
+export function linkRecord(reported: boolean): LinkCardRecord {
+  return {
+    id: "crew-plan-sheet",
+    recordHref: fileHref("crew-plan-sheet", "T-19"),
+    version: 1,
+    title: "Crew plan sheet",
+    href: "https://docs.google.com/document/",
+    host: "docs.google.com",
+    source: "Google Docs",
+    kind: "Document",
+    author: harbor,
+    sponsor: harbor.sponsor,
+    date: "Nov 24",
+    summary: "The FAQ and both launch emails match the Crew plan sheet.",
+    live: reported,
+    status: "Available, as of Nov 16",
+    statusAge: "9 days ago",
+    access: "Audience unknown. Ask Miles Carter for access.",
+    check: {
+      title: "Plan limits match the shipped plan sheet",
+      href: goal.href,
+    },
+    task,
+    sampleCopy: [
+      "Crew includes up to 25 users.",
+      "Phone support comes with Fleet.",
+    ],
+    reporters: reported ? ["Priya Nair", "Dana Brooks"] : [],
+    reportedOn: reported ? "Nov 23 and 24" : undefined,
+  };
+}
+
+export function fileFixtures(state: string): FileViewRecord[] {
+  const { checks } = goalSample("default");
+  const verified = taskSample(
+    "review",
+    false,
+
+    false,
+    false,
+    [],
+  ).tested;
+  const attach = state === "attached" || state === "remove-attachment";
+  const picture = state === "not-scanned" || state === "compare-picture";
+  const unsupported = state === "no-preview";
+  const hidden = state === "hidden";
+  const longWords =
+    "-Internationalisierungskonfigurationsdokumentationsrichtlinie-مراجعة-Συμβάσεις.";
+  const documents = recordsFor("review", false)
+    .filter(({ document }) => document !== undefined)
+    .map((file, index): FileViewRecord => {
+      const doc = requiredFixture(file.document, file.title);
+      const versions = (index < 3 ? [2, 1] : [1]).map((number): FileCopy => {
+        const source =
+          downloadableText({ ...file, version: number }) +
+          (hidden && index === 0 ? `\n<!-- ${hiddenMessage} -->\n` : "");
+        return {
+          number,
+          basis: number,
+          date: number === 1 && index < 3 ? "Nov 20" : "Nov 24",
+          size: `${(new TextEncoder().encode(source).length / 1024).toFixed(1)} KB`,
+          source,
+          author: harbor,
+          verdict:
+            index < 3 ? (number === 2 ? "to review" : "returned") : undefined,
+          result: index < 3 ? number : undefined,
+          checkIds: index < 3 && number === 2 ? ["C-1", "C-3"] : undefined,
+          verified: index < 3 && number === 2 ? verified : undefined,
+        };
+      });
+      const filename =
+        state === "worst-case" ? doc.name.replace(".", longWords) : doc.name;
+      return {
+        id: doc.id,
+        title: doc.title,
+        filename,
+        href: fileHref(doc.name, task.key),
+        kind: doc.name.endsWith(".csv")
+          ? "CSV"
+          : doc.name.endsWith(".txt")
+            ? "Text"
+            : "Markdown",
+        detail:
+          doc.pages.length === 1
+            ? "1 page"
+            : `${String(doc.pages.length)} pages`,
+        role: index < 3 ? "Requested" : "Supporting",
+        document: doc,
+        task,
+        goal,
+        versions,
+        checks:
+          index < 3
+            ? checks.filter(({ id }) => id === "C-1" || id === "C-3")
+            : [],
+        live:
+          index < 3
+            ? {
+                title: "Crew FAQ and emails · Chapter 2",
+                href: task.href + "/live?at=2",
+                question:
+                  "Check answers 4 and 9 against the plan sheet before support uses them.",
+              }
+            : undefined,
+        related: doc.name.endsWith(".md")
+          ? {
+              title: "Help center introduction also made a Markdown file",
+              href: taskAddress({ space: crew.id, key: "T-64" }),
+            }
+          : undefined,
+        hiddenText: hidden && index === 0 ? hiddenMessage : undefined,
+        preview: state === "preparing" && index === 0 ? "preparing" : undefined,
+        description: file.summary,
+        earlierNote:
+          "Priya returned v1 · The FAQ still has the old user limit and phone support.",
+      };
+    });
+  if (attach) {
+    return [
+      {
+        id: logoFile.id,
+        title: "Rowanfield logo",
+        filename: logoFile.name,
+        kind: "Image",
+        detail: "512 × 512",
+        href: sampleFileAddress(logoFile),
+        attached: true,
+        task,
+        goal,
+        versions: [
+          {
+            number: 1,
+            basis: 1,
+            date: "Nov 2",
+            size: "48 KB",
+            author: { name: "Alex Novak" },
+            picture: {
+              name: "Rowanfield",
+              letter: "R",
+              title: "Rowanfield logo",
+              detail: "Rowanfield logo, 512 by 512 pixels",
+            },
+          },
+        ],
+        scanReason:
+          "Lorebay doesn’t extract text from images, so it can’t check them for secrets.",
+        checks: checks.filter(({ id }) => id === "C-2"),
+      },
+      ...documents,
+    ];
+  }
+  if (picture) {
+    return [
+      {
+        id: "crew-launch-cover",
+        title: "Crew launch cover",
+        filename: "crew-launch-cover.png",
+        kind: "Image",
+        detail: "1,200 × 675",
+        href: fileHref("crew-launch-cover.png", task.key),
+        task,
+        goal,
+        versions: [2, 1].map((number) => ({
+          number,
+          basis: number,
+          date: number === 2 ? "Nov 24" : "Nov 20",
+          size: "84 KB",
+          author: harbor,
+          checkIds: number === 2 ? ["C-2"] : undefined,
+          picture: {
+            name: "Rowanfield",
+            title: "One board for your whole crew",
+            description:
+              number === 2
+                ? "One board for your whole crew. 25 users · Help by email."
+                : "One board for your whole crew. 20 users · Help by phone and email.",
+            detail:
+              number === 2
+                ? "25 users · Help by email"
+                : "20 users · Help by phone and email",
+          },
+        })),
+        scanReason:
+          "Lorebay doesn’t extract text from images, so it can’t check them for secrets.",
+        checks: checks.filter(({ id }) => id === "C-2"),
+      },
+      ...documents,
+    ];
+  }
+  if (unsupported) {
+    return [
+      {
+        id: previewFile.id,
+        title: taskPreview.title,
+        filename: previewFile.name,
+        kind: "Presentation",
+        detail: "KEY",
+        href: sampleFileAddress(previewFile),
+        task: taskPreview,
+        goal,
+        preview: "unsupported",
+        versions: [
+          {
+            number: 1,
+            basis: 1,
+            date: "Nov 24",
+            size: `${String(new TextEncoder().encode(previewSource).byteLength)} B`,
+            author: harbor,
+            source: previewSource,
+          },
+        ],
+        scanReason:
+          "Lorebay doesn’t extract text from this file, so it can’t check it for secrets.",
+      },
+      ...documents,
+    ];
+  }
+  return documents;
+}
+
+export function addressedSampleFile(
+  file: (typeof world.files)[number],
+
+  href: string,
+  task?: FileViewRecord["task"],
+): FileViewRecord {
+  const rich =
+    file.id === logoFile.id
+      ? fileFixtures("attached").find(({ id }) => id === file.id)
+      : file.id === previewFile.id
+        ? fileFixtures("no-preview").find(({ id }) => id === file.id)
+        : undefined;
+  const author = agent(file.by);
+  const copy = rich?.versions[0];
+  return {
+    ...rich,
+    id: file.id,
+    href,
+    title: rich?.title ?? file.name,
+    filename: file.name,
+    kind: rich?.kind ?? file.kind,
+    task,
+    attached: !file.directory.startsWith("files/"),
+    preview: copy?.picture ? undefined : "unsupported",
+    versions: [
+      {
+        ...copy,
+        number: copy?.number ?? 1,
+        basis: copy?.basis ?? 1,
+        date: copy?.date ?? file.age,
+        size: file.size,
+        author: { name: file.by, harness: author?.harness },
+        source: undefined,
+      },
+    ],
+  };
+}
+
+export function readOnlyFileRecordsWithComments(targetHref: string) {
+  const priya = requiredFixture(person("priya"), "Priya Nair");
+  return fileFixtures("read-only").map((record) =>
+    record.href === targetHref
+      ? {
+          ...record,
+          comments: [
+            {
+              id: "review-note",
+              author: { id: priya.id, name: priya.name },
+              age: "yesterday",
+              dateTime: "2026-11-24T12:00:00Z",
+              text: "Support approved this copy yesterday.",
+            },
+          ],
+        }
+      : record,
+  );
+}

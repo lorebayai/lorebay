@@ -1,0 +1,11 @@
+.refusalRegion {
+  pointer-events: none;
+}
+
+.refusalToast {
+  pointer-events: auto;
+}
+
+.refusalTitle {
+  -webkit-line-clamp: unset;
+}

@@ -43,7 +43,7 @@ import {
   type WidgetContentProps,
 } from "@lorebay/ui/widget-content";
 import { BookOpen, Link2Off, Radio, Target } from "lucide-react";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { healthWords, linkedRequests, requestHref } from "./model";
 import { PinUndoScope, usePinUndoFeedback } from "../../../shell/pin-undo";
 
@@ -110,7 +110,10 @@ export type HomeSecondaryData = {
   tools: ConnectedToolsProps["records"];
   inaccessible: CantOpenProps["links"];
   storage?: Pick<StorageProps, "usage" | "breakdowns"> & {
-    goalBreakdowns?: NonNullable<StorageProps["breakdowns"]>;
+    goalBreakdowns?: readonly (Omit<
+      NonNullable<StorageProps["breakdowns"]>[number],
+      "parts"
+    > & { parts: NonNullable<ComponentProps<typeof HomeStorage>["parts"]> })[];
   };
 };
 
@@ -838,7 +841,11 @@ function Storage({ size, phone, preview, scope, data, order }: BodyProps) {
   return (
     <HomeStorage
       usage={usage}
-      parts={breakdown?.parts.filter(({ id }) => id !== "other")}
+      parts={
+        order === "goal"
+          ? breakdown?.parts
+          : breakdown?.parts.filter(({ id }) => id !== "other")
+      }
       size={size}
       phone={phone}
       preview={preview}

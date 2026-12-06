@@ -1,0 +1,247 @@
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect, waitFor, within } from "storybook/test";
+import { routePath } from "../../../routes";
+import { OrgMembersStory } from "../../../sample/members-story";
+import { world } from "@lorebay/ui/story-data";
+
+const meta = {
+  title: "People/People/Members",
+  component: OrgMembersStory,
+  parameters: { layout: "fullscreen" },
+  args: { state: "default", actorId: "jordan" },
+} satisfies Meta<typeof OrgMembersStory>;
+export default meta;
+type Story = StoryObj<typeof meta>;
+const phone = { viewport: { value: "phone", isRotated: false } };
+
+export const Members: Story = {
+  play: async ({ canvas, userEvent }) => {
+    const row = canvas.getByRole("link", { name: /Miles Carter.*Member/u });
+    await expect(row).toHaveAttribute(
+      "href",
+      routePath("member", { namespace: world.org.slug, username: "miles" }),
+    );
+    await userEvent.click(row);
+    await expect(
+      await canvas.findByRole("region", { name: "Sponsored agents" }),
+    ).toBeVisible();
+    await userEvent.click(
+      canvas.getByRole("link", { name: "Back to Members" }),
+    );
+  },
+};
+
+export const MembersOnAPhone: Story = {
+  name: "Members on a phone",
+  args: { phone: true },
+  globals: phone,
+};
+
+export const MemberDetails: Story = {
+  name: "Member details",
+  args: { addressedUsername: "alex" },
+};
+
+export const MemberDetailsOnAPhone: Story = {
+  ...MemberDetails,
+  name: "Member details on a phone",
+  args: { ...MemberDetails.args, phone: true },
+  globals: phone,
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByText("Change roles and remove members on a computer."),
+    ).toBeVisible();
+    await expect(canvas.queryByRole("button", { name: "Remove" })).toBeNull();
+  },
+};
+
+export const FormerMember: Story = {
+  name: "Former member",
+  args: { state: "former", addressedUsername: "priya" },
+};
+
+export const FormerMemberOnAPhone: Story = {
+  ...FormerMember,
+  name: "Former member on a phone",
+  args: { ...FormerMember.args, phone: true },
+  globals: phone,
+};
+
+export const HeadOfMembers: Story = { name: "The head of Members" };
+
+const openRemoval = async ({
+  canvas,
+  canvasElement,
+  userEvent,
+}: Parameters<NonNullable<Story["play"]>>[0]) => {
+  await userEvent.click(await canvas.findByRole("button", { name: "Remove" }));
+  const page = within(canvasElement.ownerDocument.body);
+  const dialog = await page.findByRole("alertdialog", { name: /Remove/ });
+  await waitFor(async () => {
+    await expect(dialog).toBeVisible();
+  });
+  return within(dialog);
+};
+
+export const RemoveMember: Story = {
+  name: "Remove a member",
+  args: { addressedUsername: "priya" },
+  play: async (context) => {
+    const dialog = await openRemoval(context);
+    await expect(
+      dialog.getByText("Priya Nair loses access to Rowanfield."),
+    ).toBeVisible();
+    for (const effect of [
+      "Quill",
+      "1 pursuit",
+      "1 task",
+      "1 planned task",
+      "1 task request",
+      "1 goal · Launch FAQ",
+      "1 request · Crew copy review",
+    ]) {
+      await expect(dialog.getByText(effect, { exact: true })).toBeVisible();
+    }
+    await expect(
+      dialog.getAllByText("Jordan Ellis", { exact: true }),
+    ).toHaveLength(2);
+    await expect(dialog.queryByText("Alex Novak", { exact: true })).toBeNull();
+  },
+};
+
+export const RemoveMemberAsAlex: Story = {
+  ...RemoveMember,
+  name: "Alex removes a member",
+  args: { ...RemoveMember.args, actorId: "alex" },
+};
+
+export const RemoveMemberNoWork: Story = {
+  name: "Remove a member with no work",
+  args: { addressedUsername: "dana" },
+  play: async (context) => {
+    const dialog = await openRemoval(context);
+    await expect(
+      dialog.getByText("Dana Brooks loses access to Rowanfield."),
+    ).toBeVisible();
+    await expect(dialog.queryByText("What stops")).toBeNull();
+    await expect(dialog.queryByText("Who takes over")).toBeNull();
+  },
+};
+
+export const OrgSettingsOnAPhone: Story = {
+  name: "Org settings on a phone",
+  args: { state: "settings-index", phone: true },
+  globals: phone,
+};
+
+export const Admin: Story = {
+  args: { actorId: "alex", addressedUsername: "priya" },
+};
+export const AdminOnAPhone: Story = {
+  ...MemberDetailsOnAPhone,
+  name: "Admin on a phone",
+  args: { ...Admin.args, phone: true },
+};
+export const Member: Story = {
+  args: { actorId: "elena", addressedUsername: "priya" },
+};
+export const MemberOnAPhone: Story = {
+  name: "Member on a phone",
+  args: { ...Member.args, phone: true },
+  globals: phone,
+};
+
+export const Search: Story = { args: { state: "search" } };
+export const NoMatch: Story = { name: "No match", args: { state: "no-match" } };
+export const PageTwo: Story = { name: "Page two", args: { state: "page-two" } };
+export const PageThree: Story = {
+  name: "Page three",
+  args: { state: "page-three" },
+};
+export const Offline: Story = {
+  args: { state: "offline", addressedUsername: "miles" },
+};
+export const OfflineOnAPhone: Story = {
+  name: "Offline on a phone",
+  args: { ...Offline.args, phone: true },
+  globals: phone,
+};
+
+export const Loading: Story = { args: { state: "loading" } };
+export const LoadingOnAPhone: Story = {
+  name: "Loading on a phone",
+  args: { state: "loading", phone: true },
+  globals: phone,
+};
+export const NotFound: Story = {
+  name: "Not found",
+  args: { state: "not-found" },
+};
+export const NotFoundOnAPhone: Story = {
+  name: "Not found on a phone",
+  args: { state: "not-found", phone: true },
+  globals: phone,
+};
+export const NoAccess: Story = {
+  name: "No access",
+  args: { state: "no-access" },
+};
+export const NoAccessOnAPhone: Story = {
+  name: "No access on a phone",
+  args: { state: "no-access", phone: true },
+  globals: phone,
+};
+export const ReadOnly: Story = {
+  name: "Read only",
+  args: { state: "read-only", addressedUsername: "miles" },
+};
+export const ReadOnlyOnAPhone: Story = {
+  name: "Read only on a phone",
+  args: { ...ReadOnly.args, phone: true },
+  globals: phone,
+};
+export const OfflineCached: Story = {
+  name: "Offline with the last roster",
+  args: { state: "offline-cached", addressedUsername: "miles" },
+};
+export const OfflineCachedOnAPhone: Story = {
+  name: "Offline with the last roster on a phone",
+  args: { ...OfflineCached.args, phone: true },
+  globals: phone,
+};
+export const NoMatchOnAPhone: Story = {
+  name: "No match on a phone",
+  args: { state: "no-match", phone: true },
+  globals: phone,
+};
+export const PageTwoOnAPhone: Story = {
+  name: "Page two on a phone",
+  args: { state: "page-two", phone: true },
+  globals: phone,
+};
+export const PageThreeOnAPhone: Story = {
+  name: "Page three on a phone",
+  args: { state: "page-three", phone: true },
+  globals: phone,
+};
+export const WorstCase: Story = {
+  name: "1,284 people",
+  args: { state: "worst-case" },
+};
+export const WorstCaseOnAPhone: Story = {
+  name: "1,284 people on a phone",
+  args: { state: "worst-case", phone: true },
+  globals: phone,
+};
+export const WorstCaseDetails: Story = {
+  name: "A long member name",
+  args: {
+    state: "worst-case-details",
+    addressedUsername: world.worstCase.long.id,
+  },
+};
+export const WorstCaseDetailsOnAPhone: Story = {
+  name: "A long member name on a phone",
+  args: { ...WorstCaseDetails.args, phone: true },
+  globals: phone,
+};

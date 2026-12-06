@@ -84,6 +84,7 @@ uuid = { version = "1.29.2", features = ["v7"] }
 webbrowser = "1.2.7"
 wiremock = "0.6.5"
 zeroize = { version = "1.9.2", features = ["serde"] }
+zip = { version = "9.9.0", default-features = false }
 
 [workspace.package]
 edition = "2024"

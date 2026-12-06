@@ -1,4 +1,4 @@
-import { getNamespace } from "../../api/tenants";
+import { getNamespace } from "../../api/namespaces";
 import { liveSlug } from "../../live/scope";
 import { call } from "../../server/caller";
 import { readDiscovery } from "../../server/discovery";

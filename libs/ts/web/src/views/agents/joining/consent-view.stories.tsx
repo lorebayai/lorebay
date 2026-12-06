@@ -1,0 +1,223 @@
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import {
+  ConsentStory,
+  type ConsentStoryState,
+} from "../../../sample/ways-in-joining-story";
+
+const meta = {
+  title: "Agents/Joining",
+  component: ConsentStory,
+  parameters: { layout: "fullscreen" },
+  args: { state: "default" },
+} satisfies Meta<typeof ConsentStory>;
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+function story(state: ConsentStoryState, phone = false): Story {
+  return {
+    args: { state },
+    globals: phone
+      ? { viewport: { value: "phone", isRotated: false } }
+      : undefined,
+  };
+}
+
+export const Default: Story = { ...story("default"), name: "Consent" };
+export const DefaultPhone: Story = {
+  ...story("default", true),
+  name: "Consent on a phone",
+};
+
+export const Expanded: Story = {
+  ...story("expanded"),
+  name: "What exactly, open",
+};
+export const ExpandedPhone: Story = {
+  ...story("expanded", true),
+  name: "What exactly, open on a phone",
+};
+
+export const Viewer: Story = { ...story("viewer"), name: "Viewer" };
+export const ViewerPhone: Story = {
+  ...story("viewer", true),
+  name: "Viewer on a phone",
+};
+
+export const Unverified: Story = {
+  ...story("unverified"),
+  name: "Unverified tool",
+};
+export const UnverifiedPhone: Story = {
+  ...story("unverified", true),
+  name: "Unverified tool on a phone",
+};
+
+export const ThisComputer: Story = {
+  ...story("this-computer"),
+  name: "Returns to this computer",
+};
+export const ThisComputerPhone: Story = {
+  ...story("this-computer", true),
+  name: "Returns to this computer on a phone",
+};
+
+export const UnknownTerms: Story = {
+  ...story("unknown-terms"),
+  name: "Unknown data terms",
+};
+export const UnknownTermsPhone: Story = {
+  ...story("unknown-terms", true),
+  name: "Unknown data terms on a phone",
+};
+
+export const AddTool: Story = { ...story("add-tool"), name: "Add a tool" };
+export const AddToolPhone: Story = {
+  ...story("add-tool", true),
+  name: "Add a tool on a phone",
+};
+
+export const AddAgent: Story = { ...story("add-agent"), name: "Add an agent" };
+export const AddAgentPhone: Story = {
+  ...story("add-agent", true),
+  name: "Add an agent on a phone",
+};
+
+export const Canceled: Story = { ...story("canceled"), name: "Canceled" };
+export const CanceledPhone: Story = {
+  ...story("canceled", true),
+  name: "Canceled on a phone",
+};
+
+export const AddCanceled: Story = {
+  ...story("add-canceled"),
+  name: "Nothing was added",
+};
+export const AddCanceledPhone: Story = {
+  ...story("add-canceled", true),
+  name: "Nothing was added on a phone",
+};
+
+export const Lapsed: Story = { ...story("lapsed"), name: "Link lapsed" };
+export const LapsedPhone: Story = {
+  ...story("lapsed", true),
+  name: "Link lapsed on a phone",
+};
+
+export const ExpiresOnConnect: Story = {
+  ...story("expires-on-connect"),
+  name: "Link lapses when connecting",
+};
+export const ExpiresOnConnectPhone: Story = {
+  ...story("expires-on-connect", true),
+  name: "Link lapses when connecting on a phone",
+};
+
+export const Connected: Story = { ...story("connected"), name: "Connected" };
+export const ConnectedPhone: Story = {
+  ...story("connected", true),
+  name: "Connected on a phone",
+};
+
+export const ConnectedLocal: Story = {
+  ...story("connected-local"),
+  name: "Claude Code connected",
+};
+export const ConnectedLocalPhone: Story = {
+  ...story("connected-local", true),
+  name: "Claude Code connected on a phone",
+};
+
+export const ConnectedUnverified: Story = {
+  ...story("connected-unverified"),
+  name: "Unverified tool connected",
+};
+export const ConnectedUnverifiedPhone: Story = {
+  ...story("connected-unverified", true),
+  name: "Unverified tool connected on a phone",
+};
+
+export const AddedTool: Story = { ...story("added-tool"), name: "Tool added" };
+export const AddedToolPhone: Story = {
+  ...story("added-tool", true),
+  name: "Tool added on a phone",
+};
+
+export const AddedAgent: Story = {
+  ...story("added-agent"),
+  name: "Agent added",
+};
+export const AddedAgentPhone: Story = {
+  ...story("added-agent", true),
+  name: "Agent added on a phone",
+};
+
+export const ChoosePosting: Story = {
+  ...story("choose-posting"),
+  name: "Choose where the tool posts",
+};
+export const ChoosePostingPhone: Story = {
+  ...story("choose-posting", true),
+  name: "Choose where the tool posts on a phone",
+};
+
+export const PostsPrivately: Story = {
+  ...story("posts-privately"),
+  name: "Only to you",
+};
+export const PostsPrivatelyPhone: Story = {
+  ...story("posts-privately", true),
+  name: "Only to you on a phone",
+};
+
+export const PostsShared: Story = {
+  ...story("posts-shared"),
+  name: "In a shared team channel",
+};
+export const PostsSharedPhone: Story = {
+  ...story("posts-shared", true),
+  name: "In a shared team channel on a phone",
+};
+
+export const DeclaredShared: Story = {
+  ...story("declared-shared"),
+  name: "Shared channel declared by the tool",
+};
+export const DeclaredSharedPhone: Story = {
+  ...story("declared-shared", true),
+  name: "Shared channel declared by the tool on a phone",
+};
+
+export const Slow: Story = { ...story("slow"), name: "Slow" };
+export const SlowPhone: Story = {
+  ...story("slow", true),
+  name: "Slow on a phone",
+};
+
+export const Offline: Story = { ...story("offline"), name: "Offline" };
+export const OfflinePhone: Story = {
+  ...story("offline", true),
+  name: "Offline on a phone",
+};
+
+export const Loading: Story = { ...story("loading"), name: "Loading" };
+export const LoadingPhone: Story = {
+  ...story("loading", true),
+  name: "Loading on a phone",
+};
+
+export const Short: Story = { ...story("short"), name: "Short values" };
+export const ShortPhone: Story = {
+  ...story("short", true),
+  name: "Short values on a phone",
+};
+
+export const WorstCase: Story = { ...story("worst-case"), name: "WorstCase" };
+export const WorstCasePhone: Story = {
+  ...story("worst-case", true),
+  name: "WorstCase on a phone",
+};
+
+export const ChooseTheOrg: Story = {
+  ...story("choose-org"),
+  name: "Choose the org",
+};

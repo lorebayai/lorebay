@@ -1,0 +1,340 @@
+import { expect, waitFor, within } from "storybook/test";
+import { routePath } from "../../../../routes";
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { action } from "storybook/actions";
+import { accountProviders } from "../../../../sample/account";
+import { passwordRule } from "./account-validation";
+import {
+  signUpChallengeDraft,
+  waysInPassword,
+  type WaysInState,
+} from "../../../../sample/ways-in";
+import { renderWaysInHandoff } from "../../../../sample/ways-in-handoff";
+import { WaysInStory } from "../../../../sample/ways-in-story";
+import { SignUpView, type AuthChallenge } from "./sign-up-view";
+import { EmailChangeConfirmedView } from "./email-link-view";
+
+const meta = {
+  title: "Account/Accounts/Sign up/Sign up",
+  component: WaysInStory,
+  parameters: { layout: "fullscreen" },
+  args: { state: "sign-up:default", renderHandoff: renderWaysInHandoff },
+} satisfies Meta<typeof WaysInStory>;
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+function story(
+  state: Extract<WaysInState, `sign-up:${string}`>,
+  phone = false,
+): Story {
+  return {
+    args: { state },
+    globals: phone
+      ? { viewport: { value: "phone", isRotated: false } }
+      : undefined,
+  };
+}
+
+export const Default: Story = { ...story("sign-up:default"), name: "Sign up" };
+export const DefaultPhone: Story = {
+  ...story("sign-up:default", true),
+  name: "Sign up on a phone",
+};
+
+export const Filled: Story = { ...story("sign-up:filled"), name: "Filled in" };
+export const FilledPhone: Story = {
+  ...story("sign-up:filled", true),
+  name: "Filled in on a phone",
+};
+
+export const SetupLink: Story = {
+  ...story("sign-up:setup"),
+  name: "Sign up from a setup link",
+};
+export const SetupLinkPhone: Story = {
+  ...story("sign-up:setup", true),
+  name: "Sign up from a setup link on a phone",
+};
+
+export const Errors: Story = {
+  ...story("sign-up:errors"),
+  name: "Errors at the fields",
+};
+export const ErrorsPhone: Story = {
+  ...story("sign-up:errors", true),
+  name: "Errors at the fields on a phone",
+};
+
+export const Provider: Story = {
+  ...story("sign-up:provider"),
+  name: "Unverified provider address",
+};
+export const ProviderPhone: Story = {
+  ...story("sign-up:provider", true),
+  name: "Unverified provider address on a phone",
+};
+
+export const Allowlist: Story = {
+  ...story("sign-up:allowlist"),
+  name: "Not on the list",
+};
+export const AllowlistPhone: Story = {
+  ...story("sign-up:allowlist", true),
+  name: "Not on the list on a phone",
+};
+
+export const CheckEmail: Story = {
+  ...story("sign-up:check-email"),
+  name: "Check your email",
+};
+export const CheckEmailPhone: Story = {
+  ...story("sign-up:check-email", true),
+  name: "Check your email on a phone",
+};
+
+export const Already: Story = {
+  ...story("sign-up:already"),
+  name: "Has an account already (reads the same)",
+};
+export const AlreadyPhone: Story = {
+  ...story("sign-up:already", true),
+  name: "Has an account already (reads the same) on a phone",
+};
+
+export const Change: Story = {
+  ...story("sign-up:change"),
+  name: "Change the email address",
+};
+export const ChangePhone: Story = {
+  ...story("sign-up:change", true),
+  name: "Change the email address on a phone",
+};
+
+export const Confirm: Story = {
+  ...story("sign-up:confirm"),
+  name: "Confirm the link",
+};
+export const ConfirmPhone: Story = {
+  ...story("sign-up:confirm", true),
+  name: "Confirm the link on a phone",
+};
+
+export const Expired: Story = {
+  ...story("sign-up:expired"),
+  name: "Expired link",
+};
+export const ExpiredPhone: Story = {
+  ...story("sign-up:expired", true),
+  name: "Expired link on a phone",
+};
+
+export const EmailChange: Story = {
+  ...story("sign-up:email-change"),
+  name: "Confirm an email change",
+};
+export const EmailChangePhone: Story = {
+  ...story("sign-up:email-change", true),
+  name: "Confirm an email change on a phone",
+};
+
+export const EmailChangedOne = {
+  ...story("sign-up:email-changed-one"),
+  name: "Confirm the other address",
+};
+export const EmailChangedOnePhone: Story = {
+  ...story("sign-up:email-changed-one", true),
+  name: "Confirmed at one address on a phone",
+};
+
+export const EmailChanged: Story = {
+  ...story("sign-up:email-changed"),
+  name: "Confirmed at both addresses",
+};
+export const EmailChangedPhone: Story = {
+  ...story("sign-up:email-changed", true),
+  name: "Confirmed at both addresses on a phone",
+};
+
+export const Slow: Story = { ...story("sign-up:slow"), name: "Slow" };
+export const SlowPhone: Story = {
+  ...story("sign-up:slow", true),
+  name: "Slow on a phone",
+};
+
+export const Offline: Story = { ...story("sign-up:offline"), name: "Offline" };
+export const OfflinePhone: Story = {
+  ...story("sign-up:offline", true),
+  name: "Offline on a phone",
+};
+
+export const Loading: Story = { ...story("sign-up:loading"), name: "Loading" };
+export const LoadingPhone: Story = {
+  ...story("sign-up:loading", true),
+  name: "Loading on a phone",
+};
+
+export const WorstCase: Story = {
+  ...story("sign-up:worst-case"),
+  name: "WorstCase",
+};
+export const WorstCasePhone: Story = {
+  ...story("sign-up:worst-case", true),
+  name: "WorstCase on a phone",
+};
+
+function SignUpChallengeStory({ state }: { state: AuthChallenge["state"] }) {
+  return (
+    <SignUpView
+      signUp="open"
+      passwordRule={passwordRule}
+      providers={Object.values(accountProviders)}
+      methods={{ password: true, emailLink: false, passkey: false }}
+      initialDraft={signUpChallengeDraft()}
+      challenge={{
+        state,
+        onRetry: action("Retry security check"),
+      }}
+      onSignIn={() => {}}
+      onSubmit={() => {}}
+      onProvider={() => {}}
+    />
+  );
+}
+
+export const ChallengeFailed: Story = {
+  name: "Security check failed",
+  render: () => <SignUpChallengeStory state="failed" />,
+};
+
+export const ChallengeChecking: Story = {
+  name: "Checking",
+  render: () => <SignUpChallengeStory state="checking" />,
+};
+
+export const ChallengeRecovered: Story = {
+  name: "Security check ready",
+  render: () => <SignUpChallengeStory state="ready" />,
+};
+
+export const BothAddressesConfirmed: Story = {
+  name: "Email change confirmed",
+  render: () => <EmailChangeConfirmedView confirmBoth />,
+};
+
+export const FirstSpaceForANewAccount: Story = {
+  ...Default,
+  name: "Create the first space for a new account",
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const namespace = "mira-lane";
+    const space = "studio-notes";
+    const address = routePath("space", { namespace, space });
+    await userEvent.type(canvas.getByLabelText("Name"), "Mira Lane");
+    await userEvent.type(
+      canvas.getByLabelText("Email"),
+      "mira-lane@example.com",
+    );
+    await userEvent.type(canvas.getByLabelText("Password"), waysInPassword);
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Create account" }),
+    );
+    await expect(
+      await canvas.findByText("mira-lane@example.com"),
+    ).toBeVisible();
+    await userEvent.click(canvas.getByText("Preview controls"));
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Open the link in the email" }),
+    );
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Confirm" }),
+    );
+    await expect(
+      await canvas.findByRole("heading", { name: "You’re in no spaces yet" }),
+    ).toBeVisible();
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Create a space" }),
+    );
+    const creation = within(
+      await page.findByRole("dialog", { name: "Create a space" }),
+    );
+    await userEvent.type(
+      creation.getByRole("textbox", { name: "Name" }),
+      "Studio notes",
+    );
+    await expect(creation.getByText(/mira-lane\/studio-notes/u)).toBeVisible();
+    await userEvent.click(
+      creation.getByRole("button", { name: "Create space" }),
+    );
+    const link = (
+      await canvas.findAllByRole("link", { name: /Studio notes/u })
+    ).find((candidate) => candidate.getAttribute("href") === address);
+    if (!link) throw new Error("Missing the new personal space address.");
+    await userEvent.click(link);
+    const settings = await canvas.findByRole("link", { name: "Settings" });
+    await expect(settings).toHaveAttribute(
+      "href",
+      routePath("space_settings", { namespace, space }),
+    );
+    await userEvent.click(settings);
+    await waitFor(async () => {
+      await expect(
+        canvas.getByText("mira-lane", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        canvas.queryByText("Rowanfield", { exact: true }),
+      ).toBeNull();
+    });
+    await expect(canvas.getByRole("link", { name: "Home" })).toHaveAttribute(
+      "href",
+      routePath("home") + "?namespace=mira-lane",
+    );
+    const archive = await canvas.findByRole("button", { name: "Archive…" });
+    await expect(archive).toBeEnabled();
+    await userEvent.click(archive);
+    const confirmation = await page.findByRole("alertdialog", {
+      name: "Archive Studio notes?",
+    });
+    await waitFor(async () => {
+      await expect(confirmation).toBeVisible();
+    });
+    await expect(
+      within(confirmation).getByRole("button", { name: "Archive the space" }),
+    ).toBeEnabled();
+    await userEvent.click(
+      within(confirmation).getByRole("button", { name: "Keep the space" }),
+    );
+    const guidanceHref =
+      routePath("knowledge", { namespace, space }) + "?view=rules";
+    const guidance = (
+      await canvas.findAllByRole("link", { name: "Knowledge" })
+    ).find((candidate) => candidate.getAttribute("href") === guidanceHref);
+    await expect(guidance).toBeVisible();
+  },
+};
+
+export const OpenSetupLinkAfterSignup: Story = {
+  ...SetupLink,
+  name: "Open the setup link after sign-up",
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Create account" }),
+    );
+    await userEvent.click(await canvas.findByText("Preview controls"));
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Open the link in the email" }),
+    );
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Confirm" }),
+    );
+    await expect(
+      await canvas.findByRole("heading", { name: "This address" }),
+    ).toBeVisible();
+    await expect(
+      canvas.getByText("This server's web doesn't show this page."),
+    ).toBeVisible();
+    await expect(canvas.queryByText(/setup-7k2/u)).toBeNull();
+    await expect(new URL(window.location.href).searchParams.has("code")).toBe(
+      false,
+    );
+  },
+};

@@ -1,0 +1,407 @@
+import { personalFirstSpaceStory } from "../../../../sample/personal-first-space-story";
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { SpaceOverviewStory } from "../../../../sample/space-overview-story";
+
+const meta = {
+  title: "Spaces/Spaces/Space overview",
+  component: SpaceOverviewStory,
+  parameters: { layout: "fullscreen" },
+} satisfies Meta<typeof SpaceOverviewStory>;
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+export const Balanced: Story = {
+  name: "Balanced",
+  args: { state: "balanced" },
+};
+
+export const BalancedPhone: Story = {
+  name: "Balanced on a phone",
+  args: { state: "balanced", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const Conflict: Story = {
+  name: "Layout changed",
+  args: { state: "conflict" },
+};
+
+export const ConflictPhone: Story = {
+  name: "Layout changed on a phone",
+  args: { state: "conflict", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const Contributor: Story = {
+  name: "Contributor",
+  args: { state: "contributor" },
+};
+
+export const ContributorPhone: Story = {
+  name: "Contributor on a phone",
+  args: { state: "contributor", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const Default: Story = {
+  name: "Shared layout",
+  args: { state: "default" },
+};
+
+export const DefaultPhone: Story = {
+  name: "Shared layout on a phone",
+  args: { state: "default", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const Direct: Story = {
+  name: "Default address",
+  args: { state: "direct" },
+};
+
+export const DirectPhone: Story = {
+  name: "Default address on a phone",
+  args: { state: "direct", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const Editing: Story = { name: "Editing", args: { state: "editing" } };
+
+export const EditingPhone: Story = {
+  name: "Editing on a phone",
+  args: { state: "editing", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const Failed: Story = {
+  name: "Widget failed",
+  args: { state: "failed" },
+};
+
+export const FailedPhone: Story = {
+  name: "Widget failed on a phone",
+  args: { state: "failed", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const Gallery: Story = {
+  name: "Widget gallery",
+  args: { state: "gallery" },
+};
+
+export const GalleryPhone: Story = {
+  name: "Widget gallery on a phone",
+  args: { state: "gallery", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const GoalPush: Story = {
+  name: "Goal push · deadlines timeline",
+  args: { state: "goal-push" },
+};
+
+export const GoalPushPhone: Story = {
+  name: "Goal push · deadlines timeline on a phone",
+  args: { state: "goal-push", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const Loading: Story = { name: "Loading", args: { state: "loading" } };
+
+export const LoadingPhone: Story = {
+  name: "Loading on a phone",
+  args: { state: "loading", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const NewSpace: Story = {
+  name: "New space",
+  args: { state: "new-space" },
+};
+
+export const NewSpacePhone: Story = {
+  name: "New space on a phone",
+  args: { state: "new-space", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const NoAccess: Story = {
+  name: "No access",
+  args: { state: "no-access" },
+};
+
+export const NoAccessPhone: Story = {
+  name: "No access on a phone",
+  args: { state: "no-access", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const NotFound: Story = {
+  name: "Not found",
+  args: { state: "not-found" },
+};
+
+export const NotFoundPhone: Story = {
+  name: "Not found on a phone",
+  args: { state: "not-found", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const Offline: Story = { name: "Offline", args: { state: "offline" } };
+
+export const OfflinePhone: Story = {
+  name: "Offline on a phone",
+  args: { state: "offline", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const Phone: Story = {
+  name: "Phone",
+  args: { state: "phone", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const PhoneNewSpace: Story = {
+  name: "Phone · new space on a phone",
+  args: { state: "phone-new-space", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const PhoneNewSpacePhone: Story = {
+  name: "Phone · new space on a phone",
+  args: { state: "phone-new-space", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const ReadOnly: Story = {
+  name: "Read-only hold",
+  args: { state: "read-only" },
+};
+
+export const ReadOnlyPhone: Story = {
+  name: "Read-only hold on a phone",
+  args: { state: "read-only", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const Viewer: Story = {
+  name: "Viewer Overview",
+  args: { state: "viewer" },
+};
+
+export const ViewerPhone: Story = {
+  name: "Viewer on a phone",
+  args: { state: "viewer", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const WidgetSuggestion: Story = {
+  name: "Deadline suggestion",
+  args: { state: "widget-suggestion" },
+};
+
+export const WidgetSuggestionPhone: Story = {
+  name: "Deadline suggestion on a phone",
+  args: { state: "widget-suggestion", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const WorstCase: Story = {
+  name: "Worst case",
+  args: { state: "worst-case" },
+};
+
+export const WorstCasePhone: Story = {
+  name: "Worst case on a phone",
+  args: { state: "worst-case", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const Overview: Story = { name: "Overview", args: { state: "default" } };
+
+export const OverviewOnAPhone: Story = {
+  name: "Overview on a phone",
+  args: { state: "phone", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const ANewSpacesOverview: Story = {
+  name: "A new space's Overview",
+  args: { state: "new-space" },
+};
+
+export const ANewSpacesOverviewOnAPhone: Story = {
+  name: "A new space's Overview on a phone",
+  args: { state: "phone-new-space", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const EditLayout: Story = {
+  name: "Edit layout",
+  args: { state: "editing" },
+};
+
+export const GoalsWidget: Story = {
+  name: "Goals widget",
+  args: { state: "default" },
+};
+
+export const Operations: Story = {
+  name: "Operations template",
+  args: { state: "operations" },
+};
+
+export const OperationsPhone: Story = {
+  name: "Operations template on a phone",
+  args: { state: "operations", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const KnowledgeHub: Story = {
+  name: "Knowledge hub template",
+  args: { state: "knowledge-hub" },
+};
+
+export const KnowledgeHubPhone: Story = {
+  name: "Knowledge hub template on a phone",
+  args: { state: "knowledge-hub", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const EveryWidget: Story = {
+  name: "All Overview widgets",
+  args: { state: "all-widgets" },
+};
+
+export const EveryWidgetPhone: Story = {
+  name: "All Overview widgets on a phone",
+  args: { state: "all-widgets", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const OpsOverview: Story = {
+  name: "Ops & support Overview",
+  args: { state: "ops" },
+};
+
+export const OpsOverviewPhone: Story = {
+  name: "Ops & support Overview on a phone",
+  args: { state: "ops", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const ResearchOverview: Story = {
+  name: "Customer research Overview",
+  args: { state: "research" },
+};
+
+export const ResearchOverviewPhone: Story = {
+  name: "Customer research Overview on a phone",
+  args: { state: "research", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const OverviewWidgetsSmall: Story = {
+  name: "Live now, Latest results and Pinned at S",
+  args: { widgetSize: "S" },
+};
+
+export const OverviewWidgetsMedium: Story = {
+  name: "M",
+  args: { widgetSize: "M" },
+};
+
+export const OverviewWidgetsLarge: Story = {
+  name: "L",
+  args: { widgetSize: "L" },
+};
+
+export const OverviewWidgetsPhone: Story = {
+  name: "Live now, Latest results and Pinned on a phone",
+  args: { state: "default", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const EmptyOverviewWidgets: Story = {
+  name: "Empty",
+  args: { widgetSize: "M", state: "empty-widgets" },
+};
+
+export const EmptyOverviewWidgetsPhone: Story = {
+  name: "Empty on a phone",
+  args: { state: "empty-widgets", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const OverviewWidgetsAsViewer: Story = {
+  name: "Viewer",
+  args: { widgetSize: "M", state: "viewer" },
+};
+
+export const OverviewWidgetsReadOnly: Story = {
+  name: "Read-only",
+  args: { widgetSize: "M", state: "read-only-viewer" },
+};
+
+export const MixedPins: Story = {
+  name: "Mixed space pins",
+  args: { state: "mixed-pins" },
+};
+
+export const MixedPinsPhone: Story = {
+  name: "Mixed space pins on a phone",
+  args: { state: "mixed-pins", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const MixedPinsViewer: Story = {
+  name: "Space pins as a Viewer",
+  args: { state: "mixed-pins-viewer" },
+};
+
+export const MixedPinsViewerPhone: Story = {
+  name: "Space pins as a Viewer on a phone",
+  args: { state: "mixed-pins-viewer", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const EditPinned: Story = {
+  name: "Manage pins in Edit layout",
+  args: { state: "edit-pinned" },
+};
+
+export const HomePinLimit: Story = {
+  name: "Home already has 100 pins",
+  args: { state: "home-pin-limit" },
+};
+
+export const HomePinLimitPhone: Story = {
+  name: "Home already has 100 pins on a phone",
+  args: { state: "home-pin-limit", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const LiveTasksPanel: Story = {
+  name: "Live now · Tasks panel",
+  args: { state: "live-tasks-panel" },
+};
+
+export const LiveTasksPanelPhone: Story = {
+  name: "Live now · Tasks panel on a phone",
+  args: { state: "live-tasks-panel", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const PersonalFirstSpace: Story = {
+  ...personalFirstSpaceStory("overview", "A personal namespace’s first space"),
+  name: "A personal namespace’s first space",
+};
+
+export const PersonalFirstSpacePhone: Story = {
+  ...personalFirstSpaceStory(
+    "overview",
+    "A personal namespace’s first space",
+    true,
+  ),
+  name: "A personal namespace’s first space on a phone",
+};

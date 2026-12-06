@@ -15,7 +15,7 @@ use http_body_util::StreamBody;
 use image::load_from_memory;
 use lorebay_renderer::{
     Facts, PreviewKind, PreviewRenderer, RenderError, RenderRequest, RenderStream, RendererClient,
-    RenditionKind, read_pack,
+    RenditionKind, SIDECAR_KINDS, read_pack,
 };
 use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue, RETRY_AFTER, TE, TRAILER};
 use reqwest::{Client, StatusCode};
@@ -29,13 +29,13 @@ use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use crate::fixtures::{LOCKED_PDF, two_page_pdf};
 use crate::helpers::{
-    PDF_IMAGE, RENDERS_PATH, TEST_CONCURRENCY, TestSidecar, assert_source_failed,
+    RENDERER_IMAGE, RENDERS_PATH, TEST_CONCURRENCY, TestSidecar, assert_source_failed,
     assert_unrenderable, collect_render, mount_source, pdf_request, post_render, read_problem,
 };
 
 #[tokio::test]
 async fn render_pdf_streams_a_still_with_its_facts() -> Result<()> {
-    let app = TestSidecar::start(PDF_IMAGE, TEST_CONCURRENCY).await?;
+    let app = TestSidecar::start(RENDERER_IMAGE, TEST_CONCURRENCY).await?;
     let client = app.client()?;
     let source = MockServer::start().await;
     let pdf = two_page_pdf()?;
@@ -54,11 +54,11 @@ async fn render_pdf_streams_a_still_with_its_facts() -> Result<()> {
     );
     assert_eq!(
         client.kinds(),
-        [PreviewKind::Pdf],
-        "callers discover the PDF renderer kind"
+        SIDECAR_KINDS,
+        "callers discover the kinds the image offers"
     );
     assert_pack_schema(&app.base).await?;
-    assert_extension_refused(&app.base, still_request.clone()).await?;
+    assert_invalid_fields_refused(&app.base, still_request.clone()).await?;
     let (still, facts) = collect_render(client.render(&still_request).await?).await?;
     assert!(
         u64::try_from(still.len())? <= STILL_BOUND,
@@ -88,7 +88,7 @@ async fn render_pdf_streams_a_still_with_its_facts() -> Result<()> {
 
 #[tokio::test]
 async fn render_refuses_when_grant_is_rejected() -> Result<()> {
-    let app = TestSidecar::start(PDF_IMAGE, TEST_CONCURRENCY).await?;
+    let app = TestSidecar::start(RENDERER_IMAGE, TEST_CONCURRENCY).await?;
     let source = MockServer::start().await;
     let pdf = two_page_pdf()?;
     let mut request = pdf_request(&source, pdf.len(), RenditionKind::Still, STILL_BOUND)?;
@@ -109,7 +109,7 @@ async fn render_refuses_when_grant_is_rejected() -> Result<()> {
 
 #[tokio::test]
 async fn render_refuses_locked_pdf() -> Result<()> {
-    let app = TestSidecar::start(PDF_IMAGE, TEST_CONCURRENCY).await?;
+    let app = TestSidecar::start(RENDERER_IMAGE, TEST_CONCURRENCY).await?;
     let source = MockServer::start().await;
     let request = pdf_request(&source, LOCKED_PDF.len(), RenditionKind::Still, STILL_BOUND)?;
     mount_source(
@@ -125,7 +125,7 @@ async fn render_refuses_locked_pdf() -> Result<()> {
 
 #[tokio::test]
 async fn render_refuses_pages_beyond_bound() -> Result<()> {
-    let app = TestSidecar::start(PDF_IMAGE, TEST_CONCURRENCY).await?;
+    let app = TestSidecar::start(RENDERER_IMAGE, TEST_CONCURRENCY).await?;
     let source = MockServer::start().await;
     let pdf = two_page_pdf()?;
     // A positive bound smaller than the pack's header also excludes the fallback.
@@ -139,7 +139,7 @@ async fn render_refuses_pages_beyond_bound() -> Result<()> {
 
 #[tokio::test]
 async fn render_answers_busy_when_full() -> Result<()> {
-    let app = TestSidecar::start(PDF_IMAGE, 1).await?;
+    let app = TestSidecar::start(RENDERER_IMAGE, 1).await?;
     let client = app.client()?;
     let source = MockServer::start().await;
     let pdf = two_page_pdf()?;
@@ -392,8 +392,10 @@ async fn assert_pack_schema(base: &Url) -> Result<()> {
     Ok(())
 }
 
-async fn assert_extension_refused(base: &Url, mut request: RenderRequest) -> Result<()> {
+async fn assert_invalid_fields_refused(base: &Url, mut request: RenderRequest) -> Result<()> {
+    request.size = 40_000_001;
     request.extension = Some(String::new());
+    request.kind = PreviewKind::Archive;
     let response = post_render(&Client::new(), base, &request).await?;
     let problem = read_problem(
         response,
@@ -402,9 +404,16 @@ async fn assert_extension_refused(base: &Url, mut request: RenderRequest) -> Res
         "Some values in this call aren't valid.",
     )
     .await?;
+    let fields: Vec<&str> = problem["errors"]
+        .as_array()
+        .context("validation lists its fields")?
+        .iter()
+        .filter_map(|error| error["field"].as_str())
+        .collect();
     assert_eq!(
-        problem["errors"][0]["field"], "extension",
-        "callers can correct the empty extension"
+        fields,
+        ["size", "extension", "rendition_kind"],
+        "callers can correct every invalid field at once"
     );
     Ok(())
 }

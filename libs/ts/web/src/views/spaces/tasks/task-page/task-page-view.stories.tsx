@@ -1,0 +1,1061 @@
+import { Button } from "@lorebay/ui/button";
+import { useState } from "react";
+import { world } from "@lorebay/ui/story-data";
+import { routePath } from "../../../../routes";
+import { sharedFrame } from "../../../../sample/frame";
+import { sampleReader } from "../../../../sample/story-account";
+import { SpaceStoryDestination } from "../../../../sample/space-story-route";
+import { useSpaceStorySession } from "../../../../sample/story-session";
+import { requiredFixture } from "../../../../sample/required-fixture";
+import { TasksListStory } from "../../../../sample/tasks-list-story";
+import { expect, userEvent, within } from "storybook/test";
+import {
+  refuseClipboard,
+  trackClipboardRefusal,
+} from "../../../../sample/story-clipboard";
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { TaskStory } from "../../../../sample/task-story";
+
+const meta = {
+  title: "Spaces/Tasks/Task page/Task record",
+  component: TaskStory,
+  parameters: { layout: "fullscreen" },
+  args: { state: "review" },
+} satisfies Meta<typeof TaskStory>;
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+export const Default: Story = {
+  name: "Task page, a result waiting for review",
+  args: { state: "review" },
+};
+
+export const DefaultPhone: Story = {
+  name: "Phone, a result waiting for review",
+  args: { state: "review", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const ReviewV1: Story = {
+  name: "Review · version 1",
+  args: { state: "review-v1" },
+};
+
+export const ReviewV1Phone: Story = {
+  name: "Review · version 1 on a phone",
+  args: { state: "review-v1", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const FileTested: Story = {
+  name: "File open · a Tested item open",
+  args: { state: "file-tested" },
+};
+
+export const FileTestedPhone: Story = {
+  name: "File open · a Tested item open on a phone",
+  args: { state: "file-tested", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const FileOpen: Story = {
+  name: "File reader open",
+  args: { state: "file-open" },
+};
+
+export const FileOpenPhone: Story = {
+  name: "File reader open on a phone",
+  args: { state: "file-open", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const RequestChanges: Story = {
+  name: "Request changes",
+  args: { state: "changes" },
+};
+
+export const RequestChangesPhone: Story = {
+  name: "Request changes on a phone",
+  args: { state: "changes", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const Decline: Story = { name: "Decline", args: { state: "decline" } };
+
+export const DeclinePhone: Story = {
+  name: "Decline on a phone",
+  args: { state: "decline", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const CheckVerifiedItem: Story = {
+  name: "Check a Verified item",
+  args: { state: "check" },
+};
+
+export const CheckVerifiedItemPhone: Story = {
+  name: "Check a Verified item on a phone",
+  args: { state: "check", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const Accepted: Story = {
+  name: "Accepted just now",
+  args: { state: "accepted" },
+};
+
+export const AcceptedPhone: Story = {
+  name: "Accepted just now on a phone",
+  args: { state: "accepted", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const AcceptedOthers: Story = {
+  name: "Accepted · seen by others",
+  args: { state: "accepted-others" },
+};
+
+export const AcceptedOthersPhone: Story = {
+  name: "Accepted · seen by others on a phone",
+  args: { state: "accepted-others", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const Returned: Story = {
+  name: "Task page, returned",
+  args: { state: "returned" },
+};
+
+export const ReturnedPhone: Story = {
+  name: "Task page, returned on a phone",
+  args: { state: "returned", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const ReturnedOther: Story = {
+  name: "Returned · other member",
+  args: { state: "returned-other" },
+};
+
+export const ReturnedOtherPhone: Story = {
+  name: "Returned · other member on a phone",
+  args: { state: "returned-other", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const MayNotAccept: Story = {
+  name: "May not accept",
+  args: { state: "may-not-accept" },
+};
+
+export const MayNotAcceptPhone: Story = {
+  name: "May not accept on a phone",
+  args: { state: "may-not-accept", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const HiddenText: Story = {
+  name: "A file has hidden text",
+  args: { state: "hidden-text" },
+};
+
+export const HiddenTextPhone: Story = {
+  name: "A file has hidden text on a phone",
+  args: { state: "hidden-text", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const Stale: Story = {
+  name: "Stale verdict · latest version",
+  args: { state: "stale" },
+};
+
+export const StalePhone: Story = {
+  name: "Stale verdict · latest version on a phone",
+  args: { state: "stale", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const Delivered: Story = {
+  name: "Task page, delivered with no review",
+  args: { state: "delivered" },
+};
+
+export const DeliveredPhone: Story = {
+  name: "Task page, delivered with no review on a phone",
+  args: { state: "delivered", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const DeliveredDetails: Story = {
+  name: "Delivered · details",
+  args: { state: "delivered-details" },
+};
+
+export const DeliveredDetailsPhone: Story = {
+  name: "Delivered · details on a phone",
+  args: { state: "delivered-details", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const DeliveredTested: Story = {
+  name: "Delivered · Tested",
+  args: { state: "delivered-tested" },
+};
+
+export const DeliveredTestedPhone: Story = {
+  name: "Delivered · Tested on a phone",
+  args: { state: "delivered-tested", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const DeliveredVerdict: Story = {
+  name: "Delivered · before accepting",
+  args: { state: "delivered-verdict" },
+};
+
+export const DeliveredVerdictPhone: Story = {
+  name: "Delivered · before accepting on a phone",
+  args: { state: "delivered-verdict", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const AcceptedActions: Story = {
+  name: "Accepted · request changes",
+  args: { state: "accepted-actions" },
+};
+
+export const AcceptedActionsPhone: Story = {
+  name: "Accepted · request changes on a phone",
+  args: { state: "accepted-actions", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const ReturnedActions: Story = {
+  name: "Returned · before accepting",
+  args: { state: "returned-actions" },
+};
+
+export const ReturnedActionsPhone: Story = {
+  name: "Returned · before accepting on a phone",
+  args: { state: "returned-actions", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const DetailsRecord: Story = {
+  name: "Review · task record",
+  args: { state: "details-record" },
+};
+
+export const DetailsRecordPhone: Story = {
+  name: "Review · task record on a phone",
+  args: { state: "details-record", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const AskForReview: Story = {
+  name: "Ask for review",
+  args: { state: "ask-for-review" },
+};
+
+export const AskForReviewPhone: Story = {
+  name: "Ask for review on a phone",
+  args: { state: "ask-for-review", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const Planned: Story = {
+  name: "Task page, planned",
+  args: { state: "planned" },
+};
+
+export const PlannedPhone: Story = {
+  name: "Task page, planned on a phone",
+  args: { state: "planned", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const Working: Story = {
+  name: "Task page, working",
+  args: { state: "working" },
+};
+
+export const WorkingPhone: Story = {
+  name: "Task page, working on a phone",
+  args: { state: "working", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const WorkingSteps: Story = {
+  name: "Working · steps",
+  args: { state: "working-steps" },
+};
+
+export const WorkingStepsPhone: Story = {
+  name: "Working · steps on a phone",
+  args: { state: "working-steps", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const WorkingQuiet: Story = {
+  name: "Working · quiet",
+  args: { state: "working-quiet" },
+};
+
+export const WorkingQuietPhone: Story = {
+  name: "Working · quiet on a phone",
+  args: { state: "working-quiet", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const Waiting: Story = {
+  name: "Task page, waiting on a person",
+  args: { state: "waiting" },
+};
+
+export const WaitingPhone: Story = {
+  name: "Task page, waiting on a person on a phone",
+  args: { state: "waiting", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const WaitingAnswer: Story = {
+  name: "Answer a question",
+  args: { state: "waiting-answer" },
+};
+
+export const WaitingAnswerPhone: Story = {
+  name: "Question open on a phone",
+  args: { state: "waiting-answer", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const Other: Story = {
+  name: "Waiting on Miles",
+  args: { state: "other" },
+};
+
+export const OtherPhone: Story = {
+  name: "Waiting on Miles on a phone",
+  args: { state: "other", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const CancelTask: Story = {
+  name: "Cancel a task",
+  args: { state: "cancel" },
+};
+
+export const CancelTaskPhone: Story = {
+  name: "Cancel a task on a phone",
+  args: { state: "cancel", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const Failed: Story = {
+  name: "Task page, failed",
+  args: { state: "failed" },
+};
+
+export const FailedPhone: Story = {
+  name: "Task page, failed on a phone",
+  args: { state: "failed", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const Canceled: Story = {
+  name: "Task page, canceled",
+  args: { state: "canceled" },
+};
+
+export const CanceledPhone: Story = {
+  name: "Task page, canceled on a phone",
+  args: { state: "canceled", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const WorkingSponsor: Story = {
+  name: "Working · sponsor’s stop prompt",
+  args: { state: "working-sponsor" },
+};
+
+export const WorkingSponsorPhone: Story = {
+  name: "Working · sponsor’s stop prompt on a phone",
+  args: { state: "working-sponsor", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const QuietOther: Story = {
+  name: "Quiet · ask the sponsor",
+  args: { state: "quiet-other" },
+};
+
+export const QuietOtherPhone: Story = {
+  name: "Quiet · ask the sponsor on a phone",
+  args: { state: "quiet-other", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const CancelLead: Story = {
+  name: "Cancel · as space lead",
+  args: { state: "cancel-lead" },
+};
+
+export const CancelLeadPhone: Story = {
+  name: "Cancel · as space lead on a phone",
+  args: { state: "cancel-lead", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const FailedOther: Story = {
+  name: "Failed · ask the sponsor to retry",
+  args: { state: "failed-other" },
+};
+
+export const FailedOtherPhone: Story = {
+  name: "Failed · ask the sponsor to retry on a phone",
+  args: { state: "failed-other", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const ViewerResult: Story = {
+  name: "Viewer · result",
+  args: { state: "viewer-result" },
+};
+
+export const ViewerResultPhone: Story = {
+  name: "Viewer · result on a phone",
+  args: { state: "viewer-result", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const ViewerWorking: Story = {
+  name: "Viewer · working task",
+  args: { state: "viewer-working" },
+};
+
+export const ViewerWorkingPhone: Story = {
+  name: "Viewer · working task on a phone",
+  args: { state: "viewer-working", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const NotStarted: Story = {
+  name: "Planned · not started",
+  args: { state: "not-started" },
+};
+
+export const NotStartedPhone: Story = {
+  name: "Planned · not started on a phone",
+  args: { state: "not-started", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const UpstreamCanceled: Story = {
+  name: "Planned · upstream canceled",
+  args: { state: "upstream-canceled" },
+};
+
+export const UpstreamCanceledPhone: Story = {
+  name: "Planned · upstream canceled on a phone",
+  args: { state: "upstream-canceled", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const NotInPlan: Story = {
+  name: "Working · left out of the plan",
+  args: { state: "not-in-plan" },
+};
+
+export const NotInPlanPhone: Story = {
+  name: "Working · left out of the plan on a phone",
+  args: { state: "not-in-plan", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const ClaimLapsed: Story = {
+  name: "Working · claim lapsed in Details",
+  args: { state: "claim-lapsed" },
+};
+
+export const ClaimLapsedPhone: Story = {
+  name: "Working · claim lapsed in Details on a phone",
+  args: { state: "claim-lapsed", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const EndedWithoutResult: Story = {
+  name: "Failed · ended without a result",
+  args: { state: "ended-without-result" },
+};
+
+export const EndedWithoutResultPhone: Story = {
+  name: "Failed · ended without a result on a phone",
+  args: { state: "ended-without-result", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const NoReviewer: Story = {
+  name: "Done · no reviewer eligible",
+  args: { state: "no-reviewer" },
+};
+
+export const NoReviewerPhone: Story = {
+  name: "Done · no reviewer eligible on a phone",
+  args: { state: "no-reviewer", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const AlreadyAnswered: Story = {
+  name: "Question · already answered",
+  args: { state: "already-answered" },
+};
+
+export const AlreadyAnsweredPhone: Story = {
+  name: "Question · already answered on a phone",
+  args: { state: "already-answered", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const RetryStarted: Story = {
+  name: "Retry · new linked task",
+  args: { state: "retry-started" },
+};
+
+export const RetryStartedPhone: Story = {
+  name: "Retry · new linked task on a phone",
+  args: { state: "retry-started", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const FollowUpStarted: Story = {
+  name: "Follow-up · new linked task",
+  args: { state: "follow-up-started" },
+};
+
+export const FollowUpStartedPhone: Story = {
+  name: "Follow-up · new linked task on a phone",
+  args: { state: "follow-up-started", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const Panel: Story = {
+  name: "Side panel · result",
+  args: { state: "panel" },
+};
+
+export const PanelPhone: Story = {
+  name: "Side panel · result on a phone",
+  args: { state: "panel", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const PanelWorking: Story = {
+  name: "Side panel · working",
+  args: { state: "panel-working" },
+};
+
+export const PanelWorkingPhone: Story = {
+  name: "Side panel · working on a phone",
+  args: { state: "panel-working", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const FileComments: Story = {
+  name: "Comments on a file",
+  args: { state: "file-comments" },
+};
+
+export const FileCommentsPhone: Story = {
+  name: "Comments on a file on a phone",
+  args: { state: "file-comments", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const Gate: Story = {
+  name: "Ask-first approval",
+  args: { state: "gate" },
+};
+
+export const GatePhone: Story = {
+  name: "Approval · ask-first gate on a phone",
+  args: { state: "gate", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const Approval: Story = {
+  name: "Approval · no gate",
+  args: { state: "approval" },
+};
+
+export const ApprovalPhone: Story = {
+  name: "Approval · no gate on a phone",
+  args: { state: "approval", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const GateStepUp: Story = {
+  name: "Approval · step-up",
+  args: { state: "gate-step-up" },
+};
+
+export const GateStepUpPhone: Story = {
+  name: "Approval · step-up on a phone",
+  args: { state: "gate-step-up", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const RelayedVerdict: Story = {
+  name: "Returned · relayed verdict",
+  args: { state: "relayed-verdict" },
+};
+
+export const RelayedVerdictPhone: Story = {
+  name: "Returned · relayed verdict on a phone",
+  args: { state: "relayed-verdict", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const Loading: Story = { name: "Loading", args: { state: "loading" } };
+
+export const LoadingPhone: Story = {
+  name: "Loading on a phone",
+  args: { state: "loading", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const NotFound: Story = {
+  name: "Task not found",
+  args: { state: "not-found" },
+};
+
+export const NotFoundPhone: Story = {
+  name: "Task not found on a phone",
+  args: { state: "not-found", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const NoAccess: Story = {
+  name: "No access",
+  args: { state: "no-access" },
+};
+
+export const NoAccessPhone: Story = {
+  name: "No access on a phone",
+  args: { state: "no-access", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const Offline: Story = {
+  name: "Offline · saved task",
+  args: { state: "offline" },
+};
+
+export const OfflinePhone: Story = {
+  name: "Offline · saved task on a phone",
+  args: { state: "offline", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const ReadOnly: Story = {
+  name: "Read-only space",
+  args: { state: "read-only" },
+};
+
+export const ReadOnlyPhone: Story = {
+  name: "Read-only space on a phone",
+  args: { state: "read-only", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const WorstCase: Story = {
+  name: "Worst case · 24 files and 40 Tested items",
+  args: { state: "worst" },
+};
+
+export const WorstCasePhone: Story = {
+  name: "Worst case · 24 files and 40 Tested items on a phone",
+  args: { state: "worst", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const Empty: Story = {
+  name: "Worst case · no files or details",
+  args: { state: "empty" },
+};
+
+export const EmptyPhone: Story = {
+  name: "Worst case · no files or details on a phone",
+  args: { state: "empty", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const NotInForce: Story = {
+  name: "Working · goal not in force",
+  args: { state: "not-in-force" },
+};
+
+export const NotInForcePhone: Story = {
+  name: "Working · goal not in force on a phone",
+  args: { state: "not-in-force", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const TaskLinkCopyRefused: Story = {
+  name: "Task link copy refused",
+  args: { state: "review" },
+  beforeEach: refuseClipboard,
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "More for Crew FAQ and emails" }),
+    );
+    await userEvent.click(
+      await page.findByRole("menuitem", { name: "Copy task link" }),
+    );
+    await expect(
+      await page.findByLabelText("Task link to copy by hand"),
+    ).toHaveTextContent(/\/rowanfield\/crew\/tasks\/T-19/u);
+  },
+};
+
+function copyTaskPrompt(
+  button: string | RegExp,
+  fallback: string,
+  value: RegExp,
+): NonNullable<Story["play"]> {
+  return async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(await page.findByRole("button", { name: button }));
+    await expect(await page.findByLabelText(fallback)).toHaveTextContent(value);
+  };
+}
+
+const retryClipboard = trackClipboardRefusal();
+
+export const RetryPromptCopyRefused: Story = {
+  name: "Retry prompt copy refused",
+  args: { state: "failed" },
+  beforeEach: retryClipboard.beforeEach,
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const prompt = /Start a new task linked to/u;
+    const manual = "Task prompt to copy by hand";
+    const show = await page.findByRole("button", { name: "Show the prompt" });
+    await expect(show).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(show);
+    const original = page.getByText(prompt).textContent;
+    await expect(page.getByText(prompt)).toBeVisible();
+    await userEvent.click(
+      page.getByRole("button", { name: "Hide the prompt" }),
+    );
+    await expect(page.queryByText(prompt)).not.toBeInTheDocument();
+    await expect(retryClipboard.writes).toEqual([]);
+
+    await userEvent.click(
+      page.getByRole("button", { name: "Copy a prompt to retry" }),
+    );
+    const fallback = await page.findByLabelText(manual);
+    await expect(fallback.textContent).toBe(original);
+    const hide = page.getByRole("button", { name: "Hide the prompt" });
+    await expect(hide).toHaveAttribute("aria-expanded", "true");
+    await userEvent.click(hide);
+    await expect(page.queryByLabelText(manual)).not.toBeInTheDocument();
+    const restore = page.getByRole("button", { name: "Show the prompt" });
+    await expect(restore).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(restore);
+    await expect(page.getByLabelText(manual).textContent).toBe(original);
+    await expect(retryClipboard.writes).toEqual([original]);
+  },
+};
+
+export const QuietPromptCopyRefused: Story = {
+  name: "Continue prompt copy refused",
+  args: { state: "working-quiet" },
+  beforeEach: refuseClipboard,
+  play: copyTaskPrompt(
+    /Copy a prompt for/u,
+    "Continue prompt to copy by hand",
+    /Continue T-46/u,
+  ),
+};
+
+export const QuietDockCopyRefused: Story = {
+  name: "Phone continue prompt copy refused",
+  args: { state: "working-quiet", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  beforeEach: refuseClipboard,
+  play: copyTaskPrompt(
+    /Copy a prompt for/u,
+    "Text to copy by hand",
+    /Continue T-46/u,
+  ),
+};
+
+export const CanceledFollowUpCopyRefused: Story = {
+  name: "Task follow-up prompt copy refused",
+  args: { state: "canceled" },
+  beforeEach: refuseClipboard,
+  play: copyTaskPrompt(
+    "Copy a prompt to start a follow-up",
+    "Follow-up prompt to copy by hand",
+    /Start a new task linked to T-33/u,
+  ),
+};
+
+export const StopTaskPromptCopyRefused: Story = {
+  name: "Task stop prompt copy refused",
+  args: { state: "working-sponsor" },
+  beforeEach: refuseClipboard,
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: /^More for /u }),
+    );
+    await userEvent.click(
+      await page.findByRole("menuitem", { name: /^Stop prompt for /u }),
+    );
+    await userEvent.click(
+      await page.findByRole("button", { name: "Copy stop prompt" }),
+    );
+    await expect(
+      canvasElement.ownerDocument.getSelection()?.toString(),
+    ).toMatch(/stop|finish/iu);
+  },
+};
+
+export const ReturnedTaskPromptCopyRefused: Story = {
+  name: "Returned task next-attempt prompt copy refused",
+  render: () => <TasksListStory state="returned-sponsor" />,
+  beforeEach: refuseClipboard,
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const task = within(
+      requiredFixture(
+        (
+          await page.findByText("Link to the Crew plan sheet before sharing.", {
+            exact: true,
+          })
+        ).closest("article") ?? undefined,
+        "Selected task record",
+      ),
+    );
+    await userEvent.click(
+      task.getByRole("button", { name: /Copy a prompt for/u }),
+    );
+    await expect(
+      await task.findByLabelText("Next-attempt prompt to copy by hand"),
+    ).toHaveTextContent(/Take the next attempt on Webinar follow-up draft/u);
+  },
+};
+
+const crewTask = routePath("task", {
+  namespace: world.org.slug,
+  space: "crew",
+  key: "T-19",
+});
+
+function AddressedCrewReview({
+  href = crewTask + "?view=review&v=2&request=R-35",
+}: {
+  href?: string;
+}) {
+  const session = useSpaceStorySession();
+  const results = session.members.state?.results[crewTask]?.[2];
+  const decision = results?.decision;
+  return (
+    <>
+      <SpaceStoryDestination
+        href={href}
+        phone={false}
+        session={session}
+        signedIn={sampleReader(sharedFrame.viewer, undefined, "crew")}
+        navigate={() => undefined}
+        onBack={() => undefined}
+      />
+      <output aria-label="Recorded Task review">
+        {decision
+          ? [
+              crewTask,
+              "version 2",
+              decision.actor,
+              decision.verdict,
+              decision.details?.reasonChoice,
+              decision.details?.reasonText,
+              decision.reason,
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          : "No Task review recorded"}
+      </output>
+      <output aria-label="Recorded Task verdict count">
+        {Number(!!decision) +
+          (results?.priorVerdicts?.filter(
+            ({ verdict }) => verdict === "declined",
+          ).length ?? 0)}
+      </output>
+    </>
+  );
+}
+
+type TaskPlay = Parameters<NonNullable<Story["play"]>>[0];
+
+async function taskDecline(
+  { canvasElement, userEvent }: TaskPlay,
+  reason: string,
+) {
+  const page = within(canvasElement.ownerDocument.body);
+  await expect(
+    await page.findByRole("heading", { name: "Crew FAQ and emails" }),
+  ).toBeVisible();
+  if (!page.queryByRole("combobox", { name: "Reason" })) {
+    const decline = page.queryByRole("button", { name: /^Decline…$/u });
+    const review = page.queryByRole("button", { name: "Review" });
+    if (decline) {
+      await userEvent.click(decline);
+    } else if (review) {
+      await userEvent.click(review);
+      await userEvent.click(
+        await page.findByRole("button", { name: /^Decline…$/u }),
+      );
+    } else {
+      await userEvent.click(
+        page.getByRole("button", { name: "More for Crew FAQ and emails" }),
+      );
+      await userEvent.click(
+        await page.findByRole("menuitem", { name: "Decline…" }),
+      );
+    }
+  }
+  await userEvent.click(await page.findByRole("combobox", { name: "Reason" }));
+  await userEvent.click(await page.findByRole("option", { name: reason }));
+  return page;
+}
+
+export const TaskDeclineReason: Story = {
+  ...Decline,
+  name: "The Task page records the chosen decline reason",
+  async play(context) {
+    const page = await taskDecline(context, "Wrong approach");
+    await context.userEvent.click(
+      page.getByRole("button", { name: "Decline result" }),
+    );
+    await expect(
+      await page.findByText("Declined", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      await page.findByText("Wrong approach", { exact: true }),
+    ).toBeVisible();
+  },
+};
+
+export const TaskDeclineDuplicate: Story = {
+  name: "The linked Task review accepts only a different Task in this space",
+  render: () => <AddressedCrewReview />,
+  async play(context) {
+    const { userEvent } = context;
+    const page = await taskDecline(context, "Duplicate of T-n");
+    const duplicate = await page.findByRole("textbox", {
+      name: "Duplicate task key",
+    });
+    const commit = page.getByRole("button", { name: "Decline result" });
+    const receipt = page.getByLabelText("Recorded Task review");
+    await userEvent.type(duplicate, "T-19");
+    await expect(commit).toBeDisabled();
+    await userEvent.clear(duplicate);
+    await userEvent.type(duplicate, "T-47");
+    await userEvent.click(commit);
+    const decisions = within(
+      page.getByRole("complementary", { name: "Task facts and decisions" }),
+    );
+    await expect(await decisions.findByRole("alert")).toHaveTextContent(
+      "Choose a reason and enter another task in this space for a duplicate.",
+    );
+    await expect(receipt).toHaveTextContent("No Task review recorded");
+    await userEvent.clear(duplicate);
+    await userEvent.type(duplicate, "T-22");
+    await userEvent.click(commit);
+    await expect(receipt).toHaveTextContent(
+      crewTask +
+        " · version 2 · Elena Ortiz · declined · duplicate · T-22 · Duplicate of T-22",
+    );
+    await expect(
+      page.getByLabelText("Recorded Task verdict count"),
+    ).toHaveTextContent(/^1$/u);
+  },
+};
+
+export const LinkedTaskDeclineReason: Story = {
+  name: "The linked Task review records its ordinary decline reason",
+  render: () => <AddressedCrewReview />,
+  async play(context) {
+    const page = await taskDecline(context, "Wrong approach");
+    await context.userEvent.click(
+      page.getByRole("button", { name: "Decline result" }),
+    );
+    await expect(page.getByLabelText("Recorded Task review")).toHaveTextContent(
+      crewTask +
+        " · version 2 · Elena Ortiz · declined · wrong_approach · Wrong approach",
+    );
+    await expect(
+      page.getByLabelText("Recorded Task verdict count"),
+    ).toHaveTextContent(/^1$/u);
+  },
+};
+
+const nonmatchingCrewReviews = [
+  ["An unrelated request", crewTask + "?view=review&v=2&request=R-32"],
+  ["An older version", crewTask + "?view=review&v=1&request=R-35"],
+  [
+    "A Task in a different space",
+    routePath("task", {
+      namespace: world.org.slug,
+      space: "research",
+      key: "T-47",
+    }) + "?view=review&request=R-35",
+  ],
+] as const;
+
+function NonmatchingCrewReview() {
+  const [href, setHref] = useState<string>(nonmatchingCrewReviews[0][1]);
+  return (
+    <>
+      {nonmatchingCrewReviews.map(([label, address]) => (
+        <Button
+          key={label}
+          onClick={() => {
+            setHref(address);
+          }}
+        >
+          {label}
+        </Button>
+      ))}
+      <AddressedCrewReview href={href} />
+    </>
+  );
+}
+
+export const TaskReviewWrongSubject: Story = {
+  name: "A Task review stays bound to its request, version and space",
+  render: () => <NonmatchingCrewReview />,
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    for (const [label] of nonmatchingCrewReviews) {
+      await userEvent.click(page.getByRole("button", { name: label }));
+      await expect(
+        await page.findByRole("heading", {
+          name:
+            label === "A Task in a different space"
+              ? /^Interview follow-up/u
+              : "Crew FAQ and emails",
+        }),
+      ).toBeVisible();
+      await expect(
+        page.queryByRole("button", { name: /^Accept version|^Decline…/u }),
+      ).not.toBeInTheDocument();
+      await expect(
+        page.getByLabelText("Recorded Task verdict count"),
+      ).toHaveTextContent(/^0$/u);
+    }
+  },
+};

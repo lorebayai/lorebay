@@ -1,0 +1,25 @@
+.firstSpace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  justify-items: start;
+  gap: var(--space-md);
+  min-inline-size: 0;
+  padding-block: var(--space-xs) var(--space-2xl);
+}
+
+.firstSpace h1 {
+  font: var(--type-headline-lg);
+  overflow-wrap: anywhere;
+}
+
+.firstSpace .joinCard {
+  display: grid;
+  gap: var(--space-xs);
+  max-inline-size: 100%;
+  inline-size: 48rem;
+}
+
+.joinCard summary {
+  cursor: pointer;
+}

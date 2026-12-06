@@ -19,7 +19,7 @@ import {
 import { getInboxUpdate, markInboxRead } from "../../api/notifications";
 import { notMe, requiresInboxHandoff, type NotMe } from "../../api/requests";
 import { getKnowledge, getTask } from "../../api/objects";
-import { getNamespace } from "../../api/tenants";
+import { getNamespace } from "../../api/namespaces";
 import { isReleased } from "../../release";
 import { isRouteId, routePath } from "../../routes";
 import {

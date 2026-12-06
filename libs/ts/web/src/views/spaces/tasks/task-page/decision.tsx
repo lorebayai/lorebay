@@ -4,6 +4,7 @@ export { ReviewEvidence } from "./task-result-review";
 import { AnswerOptions } from "@lorebay/ui/answer-options";
 import { Button } from "@lorebay/ui/button";
 import { CopyButton } from "@lorebay/ui/copy-button";
+import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { Icon } from "@lorebay/ui/icon";
 import { TaskLink as Link } from "./frame";
 import { Notice } from "@lorebay/ui/notice";
@@ -145,6 +146,7 @@ export function Verdict({
 
 function Prompt({ view, ask }: { view: TaskView; ask: Ask }) {
   const [shown, setShown] = useState(false);
+  const [manual, setManual] = useState<string>();
   const { prompt } = ask;
   if (!prompt) return null;
   return (
@@ -156,6 +158,10 @@ function Prompt({ view, ask }: { view: TaskView; ask: Ask }) {
           text={prompt.text}
           label={prompt.button}
           copiedLabel="Copied"
+          onResult={(result) => {
+            setManual(result === "failed" ? prompt.text : undefined);
+            if (result === "failed") setShown(true);
+          }}
         />
         <Button
           size={view.buttonSize}
@@ -167,7 +173,12 @@ function Prompt({ view, ask }: { view: TaskView; ask: Ask }) {
           {shown ? "Hide the prompt" : "Show the prompt"}
         </Button>
       </div>
-      {shown && <p className={css.prompt}>{prompt.text}</p>}
+      {shown &&
+        (manual === prompt.text ? (
+          <ManualCopy label="Task prompt to copy by hand" value={prompt.text} />
+        ) : (
+          <p className={css.prompt}>{prompt.text}</p>
+        ))}
       <p className={css.line}>
         <Named>{prompt.hint}</Named>
       </p>

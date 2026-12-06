@@ -4,6 +4,7 @@ import {
   type ChapterSpineChapter,
 } from "@lorebay/ui/chapter-spine";
 import { CopyButton } from "@lorebay/ui/copy-button";
+import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { FileTile } from "@lorebay/ui/file-tile";
 import { Icon } from "@lorebay/ui/icon";
 import { TaskLink as Link } from "./frame";
@@ -395,6 +396,7 @@ export function NowView({
   compact?: boolean;
 }) {
   const [live, setLive] = useState(compact);
+  const [manualQuiet, setManualQuiet] = useState<string>();
   const outlineId = useId();
   if (!content) return null;
   const { scene } = view;
@@ -516,12 +518,25 @@ export function NowView({
                 />
               )}
               {canCopy && view.quietPrompt && (
-                <CopyButton
-                  size={view.buttonSize}
-                  text={view.quietPrompt}
-                  label={`Copy a prompt for ${scene.agent}`}
-                  copiedLabel="Copied"
-                />
+                <>
+                  <CopyButton
+                    size={view.buttonSize}
+                    text={view.quietPrompt}
+                    label={`Copy a prompt for ${scene.agent}`}
+                    copiedLabel="Copied"
+                    onResult={(result) => {
+                      setManualQuiet(
+                        result === "failed" ? view.quietPrompt : undefined,
+                      );
+                    }}
+                  />
+                  {manualQuiet === view.quietPrompt && (
+                    <ManualCopy
+                      label="Continue prompt to copy by hand"
+                      value={manualQuiet}
+                    />
+                  )}
+                </>
               )}
             </div>
           )}
@@ -756,6 +771,7 @@ export function CanceledView({
   view: TaskView;
   content?: CanceledContent;
 }) {
+  const [manualFollowUp, setManualFollowUp] = useState<string>();
   if (!content) return null;
   const why = view.cancelReason || content.why;
   const actor = view.cancelReason ? view.scene.viewer : content.actor;
@@ -805,13 +821,26 @@ export function CanceledView({
         <ReportedReason actor={actor} words={why} />
         {rows.length > 0 && <ReasonRows rows={rows} />}
         {view.availability === "ready" && content.followUpPrompt && (
-          <CopyButton
-            size={view.buttonSize}
-            className={css.followUp}
-            text={content.followUpPrompt}
-            label="Copy a prompt to start a follow-up"
-            copiedLabel="Copied"
-          />
+          <>
+            <CopyButton
+              size={view.buttonSize}
+              className={css.followUp}
+              text={content.followUpPrompt}
+              label="Copy a prompt to start a follow-up"
+              copiedLabel="Copied"
+              onResult={(result) => {
+                setManualFollowUp(
+                  result === "failed" ? content.followUpPrompt : undefined,
+                );
+              }}
+            />
+            {manualFollowUp === content.followUpPrompt && (
+              <ManualCopy
+                label="Follow-up prompt to copy by hand"
+                value={manualFollowUp}
+              />
+            )}
+          </>
         )}
       </div>
     </TwoTabs>

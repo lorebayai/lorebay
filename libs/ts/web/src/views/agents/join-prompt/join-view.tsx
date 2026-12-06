@@ -748,7 +748,9 @@ export function JoinToolConnection({
   };
   let adminAddress: string | undefined;
   if (tool?.kind === "chat") {
-    const options = { params: { tool: tool.id } };
+    const options = {
+      params: { tool: tool.id === "claude-app" ? "claude" : tool.id },
+    };
     const scope = { namespace: navigation.namespace };
     adminAddress = allowedRouteHref(
       base,
@@ -757,14 +759,19 @@ export function JoinToolConnection({
       "connector",
       options,
     );
-    if (!adminAddress && server && URL.parse(server))
+    const input = server?.trim();
+    if (!adminAddress && input) {
+      const serverBase = /^https?:\/\//iu.test(input)
+        ? input
+        : `https://${input}`;
       adminAddress = allowedRouteHref(
-        server,
+        serverBase,
         scope,
         tool.adminHref,
         "connector",
         options,
       );
+    }
   }
   const adminHref = routeIsVisible(navigation, "connector")
     ? adminAddress

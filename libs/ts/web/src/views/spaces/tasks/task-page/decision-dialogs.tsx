@@ -158,6 +158,7 @@ export function StopPromptDialog({
   onClose: () => void;
   finalFocus: () => HTMLElement | null;
 }) {
+  const prompt = useRef<HTMLParagraphElement>(null);
   return (
     <Dialog
       presentation={phone ? "sheet" : "dialog"}
@@ -182,12 +183,15 @@ export function StopPromptDialog({
             <DialogDescription className={css.description}>
               Stopping happens in {agent}’s own chat.
             </DialogDescription>
-            <p className={css.promptText}>{text}</p>
+            <p className={css.promptText} ref={prompt}>
+              {text}
+            </p>
           </div>
           <div className={css.actions}>
             <CopyButton
               text={text}
               label="Copy stop prompt"
+              selectionRef={prompt}
               copiedLabel="Copied"
               size={phone ? "touch" : "lg"}
             />
