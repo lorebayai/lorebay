@@ -457,7 +457,7 @@ export const RotateJoinPrompt: Story = {
       await page.findByRole("button", { name: "Make a new join code" }),
     );
     const confirmation = within(
-      await page.findByRole("alertdialog", { name: "Make a new join code?" }),
+      await page.findByRole("dialog", { name: "Make a new join code?" }),
     );
     await userEvent.click(
       confirmation.getByRole("button", { name: "Make a new join code" }),
@@ -592,8 +592,8 @@ export const MembersJoinPromptAfterRevocation: Story = {
     await expect(
       page.getByLabelText("Member copy receipt count"),
     ).toHaveTextContent(/^2$/u);
-    await expect(page.getByLabelText("Member copy receipts")).toHaveTextContent(
-      crewJoinPrompt(),
+    await expect(page.getByLabelText("Member copy receipts").textContent).toBe(
+      [crewJoinPrompt(), crewJoinPrompt()].join("\n"),
     );
   },
 };

@@ -899,19 +899,35 @@ async function taskDecline(
   reason: string,
 ) {
   const page = within(canvasElement.ownerDocument.body);
-  const open = page.queryByRole("button", { name: /Decline…/u });
-  if (!open)
-    await userEvent.click(
-      await page.findByRole("button", { name: "Review result" }),
-    );
-  await userEvent.click(await page.findByRole("button", { name: /Decline…/u }));
+  await expect(
+    await page.findByRole("heading", { name: "Crew FAQ and emails" }),
+  ).toBeVisible();
+  if (!page.queryByRole("combobox", { name: "Reason" })) {
+    const decline = page.queryByRole("button", { name: /^Decline…$/u });
+    const review = page.queryByRole("button", { name: "Review" });
+    if (decline) {
+      await userEvent.click(decline);
+    } else if (review) {
+      await userEvent.click(review);
+      await userEvent.click(
+        await page.findByRole("button", { name: /^Decline…$/u }),
+      );
+    } else {
+      await userEvent.click(
+        page.getByRole("button", { name: "More for Crew FAQ and emails" }),
+      );
+      await userEvent.click(
+        await page.findByRole("menuitem", { name: "Decline…" }),
+      );
+    }
+  }
   await userEvent.click(await page.findByRole("combobox", { name: "Reason" }));
   await userEvent.click(await page.findByRole("option", { name: reason }));
   return page;
 }
 
 export const TaskDeclineReason: Story = {
-  ...Default,
+  ...Decline,
   name: "The Task page records the chosen decline reason",
   async play(context) {
     const page = await taskDecline(context, "Wrong approach");
@@ -930,9 +946,6 @@ export const TaskDeclineDuplicate: Story = {
   async play(context) {
     const { userEvent } = context;
     const page = await taskDecline(context, "Duplicate of T-n");
-    await expect(
-      page.getByRole("heading", { name: "Crew FAQ and emails" }),
-    ).toBeVisible();
     const duplicate = await page.findByRole("textbox", {
       name: "Duplicate task key",
     });

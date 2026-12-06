@@ -982,8 +982,11 @@ export const HomeCrewResultFiles: Story = {
     const address =
       routePath("files", { namespace: world.org.slug, space: "crew" }) +
       "?view=all&task=T-19";
+    await userEvent.click(
+      await page.findByRole("button", { name: /Crew FAQ and emails/u }),
+    );
     const result = await page.findByRole("link", {
-      name: /Crew FAQ and emails/u,
+      name: "Open Crew launch files",
     });
     await expect(result).toHaveAttribute("href", address);
     await userEvent.click(result);

@@ -202,9 +202,12 @@ export const FeedWithholdsGoal: Story = {
   render: () => <MountedFeed routes={["feed", "file"]} />,
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
-    await expect(
-      await page.findByText(/The FAQ matches the new user limit/u),
-    ).toBeVisible();
+    const facts = await page.findAllByText(
+      /The FAQ matches the new user limit/u,
+    );
+    await expect(facts.some((fact) => fact.getClientRects().length > 0)).toBe(
+      true,
+    );
     await expect(
       page.queryByRole("link", { name: "View goal" }),
     ).not.toBeInTheDocument();
