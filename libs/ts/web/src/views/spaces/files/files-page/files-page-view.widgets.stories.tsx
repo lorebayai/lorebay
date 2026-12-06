@@ -1,12 +1,10 @@
 import { world } from "@lorebay/ui/story-data";
-import type { LatestResultsProps } from "@lorebay/ui/latest-results";
 import { useState } from "react";
 import { expect, within } from "storybook/test";
 import { routePath } from "../../../../routes";
 import { sampleRouteAddress } from "../../../../sample/sample-destination";
 import { requiredFixture } from "../../../../sample/required-fixture";
-import { files, taskOf } from "../../../../sample/space-files-data";
-import { fileHref } from "../../../../sample/space-files";
+import { fileOrderingResults as fullResults } from "../../../../sample/space-file-results";
 import { LatestFileResults } from "./files-widgets";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { PinnedSpaceFilesStory } from "../../../../sample/space-files-story";
@@ -124,27 +122,6 @@ const overlappingBase = routePath("file", {
   space: "crew",
   path: "preview",
 });
-const fullResults: LatestResultsProps["results"] = files
-  .slice(0, 5)
-  .map((file, index) => {
-    const oldest = index === 4;
-    return {
-      id: file.id,
-      taskKey: file.task,
-      title: file.title,
-      href: fileHref(file.filename, file.task) + "?v=" + String(file.version),
-      space: { id: "crew", name: "Crew launch" },
-      goal: "Crew launch",
-      agent: { name: taskOf(file).agent },
-      file: { name: file.filename, kind: file.kind, facts: "" },
-      review: oldest ? "to-review" : "delivered",
-      waitsOnId: oldest ? world.me.personal : undefined,
-      age: `${String(index + 1)} days`,
-      ageMinutes: (index + 1) * 1440,
-      deliveredOn: `2026-11-${String(24 - index)}`,
-    };
-  });
-
 function OrderedResults({ base }: { base: string }) {
   const [opened, setOpened] = useState<string>();
   const results = fullResults.map((item) => ({

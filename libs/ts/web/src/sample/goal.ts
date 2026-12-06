@@ -9,6 +9,7 @@ import {
   type StandingPeriod,
 } from "../views/spaces/goals/goal-page/goal-model";
 import type { GoalPageViewProps } from "../views/spaces/goals/goal-page/goal-page-view";
+import type { GoalDraft } from "../views/spaces/goals/new-goal/new-goal-view";
 import type { Request } from "../views/spaces/requests/request";
 import { byline, octoberPrintGate, requests } from "./inbox";
 import { launchProposal, proposalWords } from "./goal-proposals";
@@ -713,5 +714,17 @@ export function sampleDetails(
         showInfo: false,
       })),
     },
+  };
+}
+
+export function launchAssetGoalDraft(): GoalDraft {
+  return {
+    title: "Verify launch assets",
+    outcome: "All launch assets are ready for release.",
+    due: "2026-11-25",
+    checks: [{ wording: "All assets have a review", proof: "" }],
+    constraints: "",
+    cadence: "Weekly",
+    budget: null,
   };
 }

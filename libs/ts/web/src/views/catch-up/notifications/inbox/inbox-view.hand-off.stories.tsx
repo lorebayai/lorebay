@@ -1,7 +1,11 @@
 import { Button } from "@lorebay/ui/button";
 import { useState } from "react";
 import { expect, within } from "storybook/test";
-import { requests } from "../../../../sample/inbox";
+import {
+  handoffSupportRecipient as first,
+  handoffOperationsRecipient as second,
+  requests,
+} from "../../../../sample/inbox";
 import { requiredFixture } from "../../../../sample/required-fixture";
 import {
   RequestManagementForm,
@@ -100,8 +104,6 @@ const otherQuestion = requiredFixture(
   requests.find(({ id }) => id === "R-32"),
   "the launch email question",
 );
-const first = { id: "maya-support", name: "Maya Chen" };
-const second = { id: "maya-operations", name: "Maya Chen" };
 
 function TeamHandoff({
   phone = false,

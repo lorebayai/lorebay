@@ -1,13 +1,18 @@
 import {
   AgentSpend,
   HomeAgentSpend,
-  type AgentSpendInterval,
   type AgentSpendProps,
   type AgentSpendRecord,
 } from "@lorebay/ui/agent-spend";
 import { storyAgentSpendInput, world } from "@lorebay/ui/story-data";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
+import {
+  agentSpendRecords as records,
+  agentSpendKnown as known,
+  agentSpendIntervalOnly as intervalOnly,
+  agentSpendPartial as partial,
+} from "../../../../sample/agent-spend";
 import { contributors, spaces } from "../../../../sample/home";
 
 const meta = {
@@ -19,85 +24,6 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 const phone = { viewport: { value: "phone", isRotated: false } };
-const scoutInterval: AgentSpendInterval = {
-  id: "scout-nov-9-11",
-  amount: 30,
-  from: { dayId: "2026-11-09", label: "Mon 16:00" },
-  to: { dayId: "2026-11-11", label: "Wed 09:00" },
-};
-const quillInterval: AgentSpendInterval = {
-  id: "quill-nov-16",
-  amount: 30,
-  from: { dayId: "2026-11-16", label: "Mon 16:00" },
-};
-
-const records = storyAgentSpendInput.records.map(
-  (record): AgentSpendRecord => ({
-    ...record,
-    agentHref: undefined,
-  }),
-);
-
-const known = records.map((record): AgentSpendRecord => {
-  if (
-    !("reportAgeMinutes" in record) ||
-    (record.id !== "scout" && record.id !== "quill")
-  )
-    return record;
-  const scout = record.id === "scout";
-  const values = Object.entries(record.dailyAmounts ?? {});
-  const dailyAmounts = Object.fromEntries(
-    scout
-      ? values.filter((_, index) => index === 0 || index >= 4)
-      : values.slice(0, 8),
-  );
-  const todayAmount = scout ? record.report.amount : 0;
-  const interval = scout ? scoutInterval : quillInterval;
-  return {
-    ...record,
-    report: {
-      ...record.report,
-      amountPeriod: "cumulative",
-      amount: Object.values(dailyAmounts).reduce(
-        (sum, daily) => sum + daily,
-        todayAmount + interval.amount,
-      ),
-    },
-    todayAmount,
-    dailyAmounts,
-    knownIntervals: [interval],
-  };
-});
-
-const intervalOnly = known.flatMap((record): AgentSpendRecord[] =>
-  record.id === "quill" && "reportAgeMinutes" in record
-    ? [
-        {
-          ...record,
-          report: {
-            ...record.report,
-            amount: quillInterval.amount,
-            amountPeriod: "cumulative",
-          },
-          todayAmount: 0,
-          dailyAmounts: undefined,
-        },
-      ]
-    : [],
-);
-
-const partial = intervalOnly.map((record): AgentSpendRecord => ({
-  ...record,
-  knownIntervals: [
-    {
-      id: "quill-nov-6-9",
-      amount: quillInterval.amount,
-      from: { dayId: "2026-11-06", label: "Fri 16:00" },
-      to: { dayId: "2026-11-09", label: "Mon 09:00" },
-    },
-  ],
-}));
-
 export const Medium: Story = {
   name: "Medium",
   args: { size: "M", records },

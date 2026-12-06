@@ -12,6 +12,7 @@ import { contentWritable } from "../../../../sample/space-access";
 import { NewGoalView, type GoalDraft } from "./new-goal-view";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { GoalStory } from "../../../../sample/goal-story";
+import { launchAssetGoalDraft } from "../../../../sample/goal";
 
 const meta = {
   title: "Spaces/Goals/New goal/Goal form",
@@ -76,15 +77,7 @@ function DraftGoal() {
       )}
       phone={false}
       today={today}
-      initial={{
-        title: "Verify launch assets",
-        outcome: "All launch assets are ready for release.",
-        due: "2026-11-25",
-        checks: [{ wording: "All assets have a review", proof: "" }],
-        constraints: "",
-        cadence: "Weekly",
-        budget: null,
-      }}
+      initial={launchAssetGoalDraft()}
       onSave={setSaved}
       onClose={() => undefined}
     />

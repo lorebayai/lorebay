@@ -10,6 +10,7 @@ import { noSpacesFrame, sampleNavigation } from "../../../sample/frame";
 import { mountedStoryFrame } from "../../../sample/frame-search";
 import { PersonalNamespaceStory } from "../../../sample/personal-first-space-story";
 import {
+  personalLandingUpdates,
   personalSpaceData,
   type PersonalStart,
 } from "../../../sample/personal-space";
@@ -131,14 +132,7 @@ function PersonalLandingStory({
               : initial === "updates"
                 ? {
                     state: "ready",
-                    updates: [
-                      {
-                        id: "launch-notes",
-                        title: "Launch notes prepared",
-                        detail:
-                          "Harbor prepared the launch notes you approved.",
-                      },
-                    ],
+                    updates: personalLandingUpdates(),
                   }
                 : undefined;
   const mounted = mountedStoryFrame(

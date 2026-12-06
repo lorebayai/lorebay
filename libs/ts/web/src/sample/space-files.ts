@@ -5,7 +5,7 @@ import type {
   FileViewRecord,
 } from "../views/spaces/files/file-view/file-record";
 import type { LinkCardRecord } from "../views/spaces/files/link-card/link-card-view";
-import { agent, world } from "@lorebay/ui/story-data";
+import { agent, person, world } from "@lorebay/ui/story-data";
 import { goalSample } from "./goal";
 import { goalAddress } from "./space-goals";
 import { taskAddress } from "./task-address";
@@ -312,4 +312,24 @@ export function addressedSampleFile(
       },
     ],
   };
+}
+
+export function readOnlyFileRecordsWithComments(targetHref: string) {
+  const priya = requiredFixture(person("priya"), "Priya Nair");
+  return fileFixtures("read-only").map((record) =>
+    record.href === targetHref
+      ? {
+          ...record,
+          comments: [
+            {
+              id: "review-note",
+              author: { id: priya.id, name: priya.name },
+              age: "yesterday",
+              dateTime: "2026-11-24T12:00:00Z",
+              text: "Support approved this copy yesterday.",
+            },
+          ],
+        }
+      : record,
+  );
 }

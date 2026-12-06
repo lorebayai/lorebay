@@ -12,7 +12,11 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { sampleFileAddress } from "../../../../sample/file-address";
 import { FileViewStory } from "../../../../sample/file-view-story";
 import { requiredFixture } from "../../../../sample/required-fixture";
-import { fileFixtures, fileHref } from "../../../../sample/space-files";
+import {
+  fileFixtures,
+  fileHref,
+  readOnlyFileRecordsWithComments,
+} from "../../../../sample/space-files";
 import { listTaskFixtures } from "../../../../sample/space-tasks";
 import { world } from "@lorebay/ui/story-data";
 
@@ -102,22 +106,7 @@ export const ActiveAttemptPhone = onActiveAttempt(true);
 
 function readOnlyWithComments(phone: boolean): Story {
   const value = story("read-only", "Read-only with comments", phone);
-  const records = fileFixtures("read-only").map((record) =>
-    record.href === faqAddress
-      ? {
-          ...record,
-          comments: [
-            {
-              id: "review-note",
-              author: { id: "priya", name: "Priya Nair" },
-              age: "yesterday",
-              dateTime: "2026-11-24T12:00:00Z",
-              text: "Support approved this copy yesterday.",
-            },
-          ],
-        }
-      : record,
-  );
+  const records = readOnlyFileRecordsWithComments(faqAddress);
   return { ...value, args: { ...value.args, records } };
 }
 export const ReadOnlyWithComments = readOnlyWithComments(false);

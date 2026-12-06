@@ -1579,3 +1579,12 @@ export function decisionVerb(
     ([, action]) => action.operation === binding.operation,
   )?.[0];
 }
+
+export const handoffSupportRecipient = {
+  id: "maya-support",
+  name: world.commentAuthor.name,
+};
+export const handoffOperationsRecipient = {
+  id: "maya-operations",
+  name: world.commentAuthor.name,
+};

@@ -2,7 +2,8 @@ import { routePath } from "../routes";
 import { sampleBases } from "./ways-in";
 import type { RosterPerson } from "../views/spaces/spaces/members/members-model";
 import type { FrameSpace } from "../shell/app-frame";
-import { world } from "@lorebay/ui/story-data";
+import { agent, world } from "@lorebay/ui/story-data";
+import { requiredFixture } from "./required-fixture";
 import { initialMemberState, type MemberState } from "./space-access";
 import type { SpaceData } from "./space-settings-story";
 
@@ -131,4 +132,15 @@ export function personalMemberState(
     ...initialMemberState("default", undefined, personalSpaceId(space)),
     rows: [holder],
   };
+}
+
+export function personalLandingUpdates() {
+  const harbor = requiredFixture(agent("harbor"), "Harbor");
+  return [
+    {
+      id: "launch-notes",
+      title: "Launch notes prepared",
+      detail: `${harbor.name} prepared the launch notes you approved.`,
+    },
+  ];
 }

@@ -326,3 +326,18 @@ export function waysInEmailError(value: string) {
     return "Enter an email address like elena@rowanfield.example.";
   return undefined;
 }
+
+const challengePerson = person("jordan");
+const challengePassword = "Riverbanks2026!";
+
+export function signInChallengeDraft() {
+  return { login: challengePerson.email, password: challengePassword };
+}
+
+export function signUpChallengeDraft() {
+  return {
+    name: challengePerson.name,
+    email: challengePerson.email,
+    password: challengePassword,
+  };
+}

@@ -4,7 +4,11 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { action } from "storybook/actions";
 import { accountProviders } from "../../../../sample/account";
 import { passwordRule } from "./account-validation";
-import { waysInPassword, type WaysInState } from "../../../../sample/ways-in";
+import {
+  signUpChallengeDraft,
+  waysInPassword,
+  type WaysInState,
+} from "../../../../sample/ways-in";
 import { renderWaysInHandoff } from "../../../../sample/ways-in-handoff";
 import { WaysInStory } from "../../../../sample/ways-in-story";
 import { SignUpView, type AuthChallenge } from "./sign-up-view";
@@ -185,11 +189,7 @@ function SignUpChallengeStory({ state }: { state: AuthChallenge["state"] }) {
       passwordRule={passwordRule}
       providers={Object.values(accountProviders)}
       methods={{ password: true, emailLink: false, passkey: false }}
-      initialDraft={{
-        name: "Jordan Ellis",
-        email: "jordan@rowanfield.example",
-        password: "Riverbanks2026!",
-      }}
+      initialDraft={signUpChallengeDraft()}
       challenge={{
         state,
         onRetry: action("Retry security check"),

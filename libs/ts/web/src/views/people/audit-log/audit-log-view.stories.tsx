@@ -1,9 +1,15 @@
-import { person, world } from "@lorebay/ui/story-data";
+import {
+  auditExportEvent,
+  auditLastThirtyDays as lastThirtyDays,
+  auditNamespace as namespace,
+  auditPrivateEvents as privateEvents,
+  auditViewer as jordan,
+  auditVisibleSeed as visibleSeed,
+} from "../../../sample/audit-log";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import { expect } from "storybook/test";
 import { sharedFrame } from "../../../sample/frame";
-import { requiredFixture } from "../../../sample/required-fixture";
 import { settingsStoryFrame } from "../../../sample/settings";
 import { storyFrameNamespaceSettings } from "../../../sample/story-frame";
 import { useSpaceStorySession } from "../../../sample/story-session";
@@ -17,130 +23,6 @@ import {
   type AuditEvent,
   type AuditFilters,
 } from "./model";
-
-const jordan = requiredFixture(person("jordan"), "Jordan Ellis");
-const priya = {
-  ...requiredFixture(person("priya"), "Priya Nair"),
-  former: true,
-};
-const dana = requiredFixture(person("dana"), "Dana Brooks");
-const quill = requiredFixture(
-  world.agents.find(({ id }) => id === "quill"),
-  "Quill",
-);
-const namespace = {
-  id: world.org.slug,
-  slug: world.org.slug,
-  name: world.org.name,
-};
-const events = [
-  {
-    event_id: "role",
-    occurred_at: "2026-11-30T10:02:00Z",
-    kind: "role",
-    actor: { kind: "person", person: jordan },
-    action: "Changed a role",
-    target: { kind: "person", person: dana },
-  },
-  {
-    event_id: "join",
-    occurred_at: "2026-11-06T09:40:00Z",
-    kind: "space",
-    actor: { kind: "agent", agent: { ...quill, sponsor: priya } },
-    action: "Joined a space",
-    target: { kind: "object", label: "Crew launch" },
-  },
-  {
-    event_id: "task",
-    occurred_at: "2026-11-29T17:11:00Z",
-    kind: "task",
-    actor: {
-      kind: "token",
-      person: dana,
-      token: { id: "weekly-report", name: "weekly-report" },
-    },
-    action: "Created a task",
-    target: { kind: "object", label: "T-41 Refunds batch 3" },
-  },
-  {
-    event_id: "retention",
-    occurred_at: "2026-11-12T16:10:00Z",
-    kind: "retention",
-    actor: { kind: "lorebay" },
-    action: "Applied a retention change",
-    target: { kind: "object", label: "Audit log" },
-  },
-  {
-    event_id: "removed",
-    occurred_at: "2026-11-12T16:00:00Z",
-    kind: "member",
-    actor: { kind: "person", person: jordan },
-    action: "Removed a person",
-    target: { kind: "person", person: priya },
-  },
-  {
-    event_id: "older-access",
-    occurred_at: "2026-10-25T10:02:00Z",
-    kind: "space",
-    actor: { kind: "person", person: jordan },
-    action: "Changed access in an older month",
-    target: { kind: "object", label: "Ops & support" },
-  },
-] satisfies AuditEvent[];
-const lark = requiredFixture(
-  world.agents.find(({ id }) => id === "lark"),
-  "Lark",
-);
-const elena = requiredFixture(person("elena"), "Elena Ortiz");
-const lastThirtyDays = {
-  from: "2026-11-01",
-  to: "2026-11-30",
-  preset: "last-30-days",
-} satisfies NonNullable<AuditFilters["range"]>;
-const privateEvents: readonly Pick<
-  AuditEvent,
-  "actor" | "occurred_at" | "kind"
->[] = [
-  {
-    actor: { kind: "agent", agent: { ...quill, sponsor: priya } },
-    occurred_at: "2026-11-10T10:00:00Z",
-    kind: "space",
-  },
-  {
-    actor: { kind: "person", person: jordan },
-    occurred_at: "2026-11-20T10:00:00Z",
-    kind: "role",
-  },
-  {
-    actor: { kind: "person", person: dana },
-    occurred_at: "2026-11-12T10:00:00Z",
-    kind: "space",
-  },
-  {
-    actor: { kind: "person", person: priya },
-    occurred_at: "2026-10-25T10:00:00Z",
-    kind: "task",
-  },
-];
-const recentAgentEvents: AuditEvent[] = [
-  {
-    event_id: "agent-join-ops",
-    occurred_at: "2026-11-09T14:05:00Z",
-    kind: "space",
-    actor: { kind: "agent", agent: { ...quill, sponsor: priya } },
-    action: "Joined a space",
-    target: { kind: "object", label: "Ops & support" },
-  },
-  {
-    event_id: "agent-knowledge",
-    occurred_at: "2026-11-18T11:47:00Z",
-    kind: "knowledge",
-    actor: { kind: "agent", agent: { ...lark, sponsor: elena } },
-    action: "Proposed a Knowledge change",
-    target: { kind: "object", label: "Refund policy" },
-  },
-];
-const visibleSeed = [...events, ...recentAgentEvents];
 
 function csvRow(fields: readonly string[]) {
   return fields.map((field) => `"${field.replaceAll('"', '""')}"`).join(",");
@@ -270,17 +152,7 @@ function AuditStory({
               records.filter((event) => matches(event, selected)),
             );
             downloadAuditCsv(csvRecords);
-            setRecords((prior) => [
-              {
-                event_id: `export-${String(prior.length)}`,
-                occurred_at: "2026-11-30T10:03:00Z",
-                kind: "export",
-                actor: { kind: "person", person: jordan },
-                action: "Exported the audit log",
-                target: { kind: "object", label: "CSV" },
-              },
-              ...prior,
-            ]);
+            setRecords((prior) => [auditExportEvent(prior.length), ...prior]);
             setPage(1);
           }}
           canReadSettings
