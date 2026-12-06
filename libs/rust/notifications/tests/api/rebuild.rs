@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::slice::from_ref;
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
@@ -7,8 +8,8 @@ use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use futures_util::{FutureExt, StreamExt};
 use lorebay_core::{
-    ChangeConsumer, Event, EventError, EventWake, HandlerFailure, LiveBus, LogConsumerJob,
-    Position, applied_position, parked_events, unapplied_parks,
+    ChangeConsumer, Event, EventWake, HandlerFailure, LiveBus, LogConsumerJob, Position,
+    applied_position, parked_events, unapplied_parks,
 };
 use lorebay_jobs::{Job, JobContext, JobRunner, ProcessRole, RunMode, RunningJobs};
 use lorebay_live::InProcessLiveBus;
@@ -33,7 +34,8 @@ use super::helpers::{
     until, with_database, worker_settings,
 };
 use super::inbox::inbox_query;
-use super::pipeline::{Directory, account_event, fan_out, run};
+use super::pipeline::{Directory, account_event, consumer, fan_out, run};
+use super::recovery::InterruptedDrain;
 
 const ACCOUNT: u128 = 1;
 const ADDRESS: &str = "sam@example.test";
@@ -56,7 +58,7 @@ async fn rebuild_rewrites_inbox_without_email() -> Result<()> {
             None,
         )?;
         let worker = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
-        let (old, ends) = run_observed(db, active).await?;
+        let (old, mut ends) = run_observed(db, active).await?;
         let before = read_before_rebuild(db, &fixture, &notifier, &applied).await?;
 
         let building = fixture.rebuild(db).await?;
@@ -71,6 +73,11 @@ async fn rebuild_rewrites_inbox_without_email() -> Result<()> {
             "the switch makes the rebuilt generation active"
         );
         assert_switched(db, &before, &notifier).await?;
+        assert_eq!(
+            timeout(WAIT, ends.recv()).await?,
+            Some(RunEnd::Returned),
+            "the idle retired instance returns from its run, freeing its lease"
+        );
         let fourth = append_positioned(&db.database, &fixture.events[3..]).await?;
         assert_fenced(db, ends, &fourth[0], building.name(), &notifier).await?;
         rebuilding.stop().await;
@@ -186,6 +193,44 @@ async fn switch_generation_returns_behind_when_rebuild_lags() -> Result<()> {
 }
 
 #[tokio::test]
+async fn switch_generation_returns_behind_when_rebuild_lacks_partly_applied_event() -> Result<()> {
+    with_database(async |db| {
+        let (event, directory) = fan_out(501)?;
+        let interrupted = Arc::new(InterruptedDrain::default());
+        let active = consumer(core_types(), directory.clone(), interrupted.clone(), 0)?;
+        db.register(active.clone()).await?;
+        let partial = append_positioned(&db.database, from_ref(&event)).await?[0].position;
+        let serving = run(db, active.clone()).await?;
+        interrupted.reached().await?;
+        interrupted.stop(serving).await?;
+        let served = position(db, active.name()).await?;
+
+        let clock = Arc::new(TestClock::new(AT.parse()?));
+        let building = start_rebuild(
+            &db.database,
+            Arc::new(TypeRegistry::new(core_types())?),
+            scheduling_settings(directory, clock.clone()),
+            clock.clone(),
+        )
+        .await?;
+        let refused = switch_generation(&db.database, clock.clone()).await;
+        assert!(
+            matches!(refused, Err(SwitchError::Behind { building: Some(rebuilt), active: Some(reached) })
+                if served <= Some(rebuilt) && rebuilt < reached && reached == partial),
+            "the recipients the active instance applied so far keep their updates only in its generation"
+        );
+        apply_through(db, &building, partial).await?;
+        assert_eq!(
+            switch_generation(&db.database, clock).await?,
+            instance(2, InstanceRole::Active),
+            "once the rebuild applies the partly applied event, the switch goes ahead"
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn switch_generation_returns_parked_events_when_instance_has_unapplied_park() -> Result<()> {
     with_database(async |db| {
         let mut fixture = Fixture::new(3)?;
@@ -248,7 +293,12 @@ async fn switch_generation_returns_nothing_building_when_no_rebuild_started() ->
 async fn start_rebuild_returns_pending_when_earlier_generation_remains() -> Result<()> {
     with_database(async |db| {
         let fixture = Fixture::new(3)?;
-        let last = fixture.serve(db).await?;
+        let active = fixture.active();
+        db.register(active.clone()).await?;
+        let applied = append_positioned(&db.database, &fixture.events).await?;
+        let last = applied.last().context("the fixture has events")?.position;
+        let first = run(db, active.clone()).await?;
+        reach(db, active.name(), last).await?;
         let building = fixture.rebuild(db).await?;
         assert!(
             matches!(fixture.rebuild(db).await, Err(RebuildError::Pending)),
@@ -281,8 +331,9 @@ async fn start_rebuild_returns_pending_when_earlier_generation_remains() -> Resu
         assert_eq!(
             fixture.switch(db).await?,
             instance(3, InstanceRole::Active),
-            "generation 3 runs under its lease slot's job and switches"
+            "generation 3 takes its lease slot from the idle retired generation-1 job and switches"
         );
+        first.stop().await;
         assert_eq!(
             inbox(db).await?.len(),
             3,
@@ -539,7 +590,6 @@ impl Fixture {
 /// How one run of the generation-1 instance ended.
 #[derive(Debug, Eq, PartialEq)]
 enum RunEnd {
-    Deposed,
     Failed,
     Returned,
 }
@@ -565,19 +615,10 @@ impl Job for ObservedRuns {
     fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             let outcome = self.job.run(context).await;
-            let end = match &outcome {
-                Ok(()) => RunEnd::Returned,
-                Err(error)
-                    if error.chain().any(|cause| {
-                        matches!(
-                            cause.downcast_ref::<EventError>(),
-                            Some(EventError::Deposed { .. })
-                        )
-                    }) =>
-                {
-                    RunEnd::Deposed
-                }
-                Err(_) => RunEnd::Failed,
+            let end = if outcome.is_ok() {
+                RunEnd::Returned
+            } else {
+                RunEnd::Failed
             };
             let _ = self.ends.send(end);
             outcome
@@ -672,11 +713,6 @@ async fn assert_fenced(
     switched: &str,
     notifier: &CapturingNotifier,
 ) -> Result<()> {
-    assert_eq!(
-        timeout(WAIT, ends.recv()).await?,
-        Some(RunEnd::Deposed),
-        "the retired instance is fenced at its next commit"
-    );
     assert_eq!(
         timeout(WAIT, ends.recv()).await?,
         Some(RunEnd::Returned),

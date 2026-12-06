@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use lorebay_core::{
-    ChangeConsumer, EventError, Position, applied_position, head_position, register_positions,
-    remove_position, retire_position, unapplied_parks,
+    ChangeConsumer, EventError, Position, applied_position, head_position, partial_position,
+    register_positions, remove_position, retire_position, unapplied_parks,
 };
 use lorebay_database::{Database, WriteError};
 use lorebay_jobs::LeaseKey;
@@ -56,10 +56,10 @@ pub enum RebuildError {
 /// Why `switch_generation` left the active generation in place.
 #[derive(Debug, Error)]
 pub enum SwitchError {
-    /// The building instance has no position or sits before the active one, or before the log
-    /// head while the active instance has no position.
+    /// The building instance has no position or sits before `active`: the event the active instance
+    /// has partly applied, else its applied position, else the log head when `active` is `None`.
     #[error(
-        "the rebuild has not reached the active instance's position, or the log head when it has none"
+        "the rebuild has not reached the event the active instance has partly applied, its position, or the log head when it has none"
     )]
     Behind {
         building: Option<Position>,
@@ -173,8 +173,8 @@ pub async fn start_rebuild(
 }
 
 /// Makes the building generation active and fences the active instance at its next commit, once
-/// the building instance has reached the active one, or the log head while the active one has no
-/// position, and neither instance has unapplied parks.
+/// the building instance has reached the active one and any event it has partly applied, or the
+/// log head while the active one has no position, and neither instance has unapplied parks.
 /// Notifications retention then removes the retired generation's updates and position.
 pub async fn switch_generation(
     database: &Database,
@@ -303,14 +303,18 @@ async fn switch(
         with_state(&rows, GenerationState::Building)?.ok_or(SwitchError::NothingBuilding)?;
     // Retiring first waits out the active instance's in-flight batch, so the positions and parks read next are final.
     retire_position(transaction, &active.consumer, now).await?;
-    let active_at = applied_position(transaction, &active.consumer).await?;
+    // A partly applied event counts as reached: the updates of the recipients applied so far exist only in the retiring
+    // generation. The intent, relay item and batching window keys make the rebuild's writes for that event idempotent.
+    let active_at = match partial_position(transaction, &active.consumer).await? {
+        Some(event) => Some(event),
+        None => applied_position(transaction, &active.consumer).await?,
+    };
     let building_at = applied_position(transaction, &building.consumer).await?;
     // An active instance with no saved position starts at the log head, as the gate reads it.
     let target = match active_at {
         Some(at) => at,
         None => head_position(transaction).await.map_err(event_error)?,
     };
-    // Fan-out progress is left out: the intent, relay item and batching window keys make both instances' writes for one event idempotent.
     if building_at.is_none_or(|building| building < target) {
         return Err(SwitchError::Behind {
             building: building_at,

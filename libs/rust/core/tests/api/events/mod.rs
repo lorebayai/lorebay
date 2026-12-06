@@ -504,6 +504,33 @@ async fn retire_position_refuses_running_holder_and_later_takes() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn retire_position_ends_idle_holder_run() {
+    on_both_backends(async |db| {
+        let consumer = Arc::new(Recorder::new("idle_retired_consumer", 932));
+        register(db, consumer.clone()).await;
+        let (holder, finished) = start_observed(db, consumer.clone()).await;
+        append(&db.database, &empty_log(), &[event(KIND, Utc::now())])
+            .await
+            .unwrap();
+        assert!(
+            wait_effects(db, consumer.observer, 1).await,
+            "the holder applies the backlog, then waits for more events"
+        );
+
+        assert!(
+            retire(db, consumer.name).await,
+            "a registered instance retires"
+        );
+        assert!(
+            timeout(WAIT, finished.notified()).await.is_ok(),
+            "an idle holder returns once its instance retires, so its lease can pass on"
+        );
+        holder.stop().await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn parked_replay_resumes_after_the_saved_recipient() {
     on_both_backends(async |db| {
         let (mut parked, recipients) = recipient_event();

@@ -1077,10 +1077,13 @@ Version 0.1.0, the first version, not yet tagged.
   each built with `NotificationConsumer::for_instance`. Odd generations run
   as the job `events.notifications` under `NOTIFICATIONS_LEASE`, and even
   ones as `events.notifications_rebuild` under `NOTIFICATIONS_REBUILD_LEASE`
-  (key 10). `lorebay-core`'s `applied_position`, `retire_position` and
-  `remove_position` read, retire and remove a log consumer's position,
+  (key 10). `lorebay-core`'s `applied_position` and `partial_position` read
+  a log consumer's position and the event it has partly applied,
+  `retire_position` and `remove_position` retire and remove it,
   `unapplied_parks` counts its unapplied parked events, and
-  `LogHandler::job_key` fixes the key its `LogConsumerJob` runs under.
+  `LogHandler::job_key` fixes the key its `LogConsumerJob` runs under. An
+  idle `LogConsumerJob` run returns once its position is taken, retired or
+  removed, freeing its lease.
 - **Breaking:** `NOTIFICATIONS_GENERATION` is removed, and the notifications
   migration creates `notification_generation`; recreate existing databases.
 

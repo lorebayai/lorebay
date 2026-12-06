@@ -78,8 +78,8 @@ Propagate append errors to roll back the enclosing write. Read the log
 from the pool or a transaction with no pending event appends.
 Run a `LogConsumerJob` for each `ChangeConsumer` with a `LogHandler`. It
 resumes from the saved position under the handler's lease class and key and
-fences stale epochs and handler versions. Handler data errors retry and park
-the event. Database outages stop the run and
+fences stale epochs and handler versions, even while idle. Handler data errors
+retry and park the event. Database outages stop the run and
 leave the event pending. The handler publishes after commit and reconstructs
 scoped resyncs for unpublished log and replay progress under the current
 lease. A new holder recovers inherited log and parked publication before

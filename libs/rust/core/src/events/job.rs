@@ -23,7 +23,7 @@ use uuid::Uuid;
 
 use super::log::{MAX_EVENT_SCOPES, events_by_id};
 use super::parked::{ParkedPass, Parking, park, process_parked, record_parking};
-use super::positions::{Progress, Taken, advance, publish_position, take};
+use super::positions::{Progress, Taken, advance, holds_position, publish_position, take};
 use super::{
     APPLY_FAILED, Applied, BATCH_SIZE, ChangeConsumer, Event, EventError, EventWake,
     HandlerFailure, LogHandler, POLL_INTERVAL, TRIES, TRY_INTERVAL, UNSUPPORTED_VERSION,
@@ -32,6 +32,7 @@ use super::{
 
 // TODO(#354): register a LogConsumerJob for each consumer with a log handler.
 /// Takes a log consumer under its lease, recovers publication and parked events, then advances the log.
+/// An idle run returns once another holder takes the consumer's position or it is retired or removed.
 pub struct LogConsumerJob {
     consumer: Arc<dyn ChangeConsumer>,
     wake: EventWake,
@@ -115,13 +116,10 @@ impl Job for LogConsumerJob {
                     parked_pending = process_parked(&runtime, &taken, ParkedPass::Recover).await?;
                     recover_after = Instant::now() + POLL_INTERVAL;
                 }
-                if runtime.run_batch(&mut taken).await? == 0 {
-                    tokio::select! {
-                        biased;
-                        () = context.stopped() => break,
-                        () = self.wake.woken() => {},
-                        () = sleep(POLL_INTERVAL) => {},
-                    }
+                if runtime.run_batch(&mut taken).await? == 0
+                    && !runtime.idle(&taken, &self.wake).await?
+                {
+                    break;
                 }
             }
             Ok(())
@@ -228,6 +226,28 @@ impl ConsumerRun<'_> {
             taken.published = taken.applied;
         }
         Ok(())
+    }
+
+    /// Waits for more events; returns `false` when the job stops or the consumer no longer holds its position.
+    async fn idle(&self, taken: &Taken, wake: &EventWake) -> Result<bool> {
+        if self.context.is_stopping() {
+            return Ok(false);
+        }
+        let connection = self.context.database().connection();
+        // No commit fences an idle holder, so it reads its epoch to free the lease once deposed or retired.
+        if !self.context.step(holds_position(connection, taken)).await? {
+            warn!(
+                consumer = taken.consumer.as_str(),
+                "this consumer's position was taken, retired or removed"
+            );
+            return Ok(false);
+        }
+        tokio::select! {
+            biased;
+            () = self.context.stopped() => Ok(false),
+            () = wake.woken() => Ok(true),
+            () = sleep(POLL_INTERVAL) => Ok(true),
+        }
     }
 
     async fn run_batch(&self, taken: &mut Taken) -> Result<usize> {
