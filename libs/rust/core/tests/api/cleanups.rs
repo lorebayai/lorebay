@@ -1,16 +1,24 @@
 use chrono::DateTime;
 use futures_util::poll;
 use lorebay_core::{
-    AgentFileCleanupError, CleanupResult, LibraryState, remove_abandoned_agent_files,
-    remove_orphaned_files,
+    AgentFileCleanupError, Caller, CleanupResult, LibraryState, WriteOperation,
+    remove_abandoned_agent_files, remove_orphaned_files,
 };
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
-use sea_orm::{ConnectionTrait, DatabaseConnection};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend};
+use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
+use uuid::Uuid;
 
-use super::helpers::{Fixture, Gates, Pause, Records, register, with_postgres};
+use super::helpers::{
+    Fixture, Gates, Pause, Records, assert_system_records, capture_cleanup, cleanup_rows,
+    known_file_refs, next_pid, register, with_postgres, with_sqlite,
+};
+
+type CleanupCall = JoinHandle<Result<CleanupResult, AgentFileCleanupError>>;
 
 #[derive(Clone, Copy)]
 enum Kind {
@@ -19,6 +27,20 @@ enum Kind {
 }
 
 impl Kind {
+    fn operation(self) -> WriteOperation {
+        match self {
+            Self::Abandoned => WriteOperation::RemoveAbandonedAgentFiles,
+            Self::Orphaned => WriteOperation::RemoveOrphanedFiles,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Abandoned => "abandoned_agent_files",
+            Self::Orphaned => "orphaned_files",
+        }
+    }
+
     async fn run(self, state: &LibraryState) -> Result<CleanupResult, AgentFileCleanupError> {
         match self {
             Self::Abandoned => remove_abandoned_agent_files(state).await,
@@ -26,17 +48,10 @@ impl Kind {
         }
     }
 
-    fn spawn(
-        self,
-        state: LibraryState,
-    ) -> JoinHandle<Result<CleanupResult, AgentFileCleanupError>> {
+    fn spawn(self, state: LibraryState) -> CleanupCall {
         tokio::spawn(async move { self.run(&state).await })
     }
 
-    #[expect(
-        clippy::unwrap_used,
-        reason = "scenario setup must fail on an invalid fixture"
-    )]
     async fn prepare(self, fixture: &Fixture, count: usize) -> Vec<String> {
         if matches!(self, Self::Orphaned) {
             return fixture.storage.orphaned(count);
@@ -48,14 +63,7 @@ impl Kind {
             let item = register(&fixture.state, &fixture.agent, &task).await;
             locations.push(fixture.storage.upload(&item, b"abandoned"));
         }
-        fixture
-            .database
-            .execute(Query::update().table(Alias::new("space_agent_file")).value(
-                Alias::new("created_at"),
-                Expr::value(DateTime::UNIX_EPOCH.fixed_offset()),
-            ))
-            .await
-            .unwrap();
+        age_files(fixture).await;
         locations
     }
 }
@@ -171,31 +179,9 @@ async fn slow_deletion(kind: Kind) {
     .await;
 }
 
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario assertions verify a refused location does not block continuation"
-)]
 async fn refusal(kind: Kind) {
-    with_postgres(async |fixture| {
-        let locations = kind.prepare(fixture, 3).await;
-        fixture.storage.refuse(&locations[0]);
-        let result = kind.run(&fixture.state).await.unwrap();
-        assert_eq!(result.removed, 2);
-        assert!(!result.work_left);
-        assert_eq!(rows(&fixture.database, "space_cleanup_file").await, 0);
-        assert_removed(fixture, &locations[1..]);
-        assert!(
-            fixture.storage.contains(&locations[0], b"orphan")
-                || fixture.storage.contains(&locations[0], b"abandoned")
-        );
-        fixture.storage.age();
-        let next = Kind::Orphaned.run(&fixture.state).await.unwrap();
-        assert_eq!(next.removed, 0);
-        assert!(!next.work_left);
-        assert_eq!(fixture.storage.attempts(&locations[0]), 2);
-        assert_eq!(rows(&fixture.database, "space_cleanup_file").await, 0);
-    })
-    .await;
+    with_postgres(async |fixture| refusal_case(fixture, kind).await).await;
+    with_sqlite(async |fixture, _| refusal_case(fixture, kind).await).await;
 }
 
 #[expect(
@@ -289,10 +275,24 @@ async fn continuation(kind: Kind) {
             },
             false,
         );
-        let first = kind.run(&state).await.unwrap();
-        assert!(
-            records.lock().unwrap()[0].is_empty(),
-            "initializing scan bookkeeping must not record a content change"
+        let mut expected = known_file_refs(fixture).await;
+        expected.sort_by_key(|(_, refs)| refs.record.as_ref().unwrap().id);
+        expected.truncate(100);
+        let (first, queued) = capture_cleanup(fixture, kind.name(), || kind.spawn(state)).await;
+        assert_system_records(
+            &records,
+            &queued,
+            (
+                102,
+                2,
+                if matches!(kind, Kind::Abandoned) {
+                    1
+                } else {
+                    2
+                },
+            ),
+            kind.operation(),
+            &expected,
         );
         assert_eq!(first.removed, 100);
         assert!(first.work_left);
@@ -355,4 +355,362 @@ async fn rows(database: &DatabaseConnection, table: &str) -> i64 {
         .unwrap()
         .try_get_by_index(0)
         .unwrap()
+}
+
+#[tokio::test]
+async fn remove_orphaned_files_omits_duplicate_enqueue_and_repeated_ack_records() {
+    with_postgres(async |fixture| concurrent_pages(fixture, fixture).await).await;
+    with_sqlite(async |fixture, other| concurrent_pages(fixture, other).await).await;
+}
+
+#[tokio::test]
+async fn remove_abandoned_agent_files_resumes_mixed_tenant_page_after_group_commit() {
+    with_postgres(async |fixture| mixed_page(fixture).await).await;
+    with_sqlite(async |fixture, _| mixed_page(fixture).await).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario setup creates a second real tenant and expired upload"
+)]
+async fn second_person(fixture: &Fixture) -> Caller {
+    use lorebay_core::{
+        Caller, NewTenant, PersonDetails, TenantDetails, add_person, create_tenant,
+    };
+    let tenant = Uuid::now_v7().to_string();
+    let person = Uuid::now_v7().to_string();
+    fixture
+        .state
+        .run_write(async |write| {
+            create_tenant(
+                write,
+                None,
+                NewTenant::builder()
+                    .id(&tenant)
+                    .creator_person_id(None)
+                    .details(
+                        TenantDetails::new(
+                            "Other".into(),
+                            "other-tenant".to_owned().try_into().unwrap(),
+                        )
+                        .unwrap(),
+                    )
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            add_person(
+                write,
+                &tenant,
+                &person,
+                PersonDetails::new("other".into(), "Other".into()).unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    Caller {
+        tenant_id: tenant,
+        person_id: person,
+        agent_name: None,
+    }
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario creates an expired upload in another tenant"
+)]
+async fn second_tenant_file(fixture: &Fixture) {
+    use super::helpers::{new_space, title};
+    use lorebay_core::{Caller, create_task};
+    let caller = second_person(fixture).await;
+    fixture
+        .state
+        .run_write(async |write| new_space(write, &caller).await)
+        .await
+        .unwrap();
+    let caller = Caller {
+        agent_name: Some("worker".into()),
+        ..caller
+    };
+    let task = fixture
+        .state
+        .run_write(async |write| create_task(write, &caller, "SPACE-1", title("Other task")).await)
+        .await
+        .unwrap();
+    let file = register(&fixture.state, &caller, &task).await;
+    fixture.storage.upload(&file, b"abandoned");
+    age_files(fixture).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario verifies database effects independently of failed byte attempts on both engines"
+)]
+async fn refusal_case(fixture: &Fixture, kind: Kind) {
+    let locations = kind.prepare(fixture, 3).await;
+    let expected = known_file_refs(fixture).await;
+    fixture.storage.refuse(&locations[0]);
+    let records = Records::default();
+    let state = fixture.recording_state(&records);
+    let (result, queued) =
+        capture_cleanup(fixture, kind.name(), || kind.spawn(state.clone())).await;
+    assert_eq!(result.removed, 2);
+    assert!(!result.work_left);
+    assert_eq!(rows(&fixture.database, "space_cleanup_file").await, 0);
+    assert_removed(fixture, &locations[1..]);
+    assert!(
+        fixture.storage.contains(&locations[0], b"orphan")
+            || fixture.storage.contains(&locations[0], b"abandoned")
+    );
+    assert_system_records(
+        &records,
+        &queued,
+        (
+            5,
+            2,
+            if matches!(kind, Kind::Abandoned) {
+                1
+            } else {
+                2
+            },
+        ),
+        kind.operation(),
+        &expected,
+    );
+    records.lock().unwrap().clear();
+    fixture.storage.age();
+    let (next, queued) = capture_cleanup(fixture, Kind::Orphaned.name(), || {
+        Kind::Orphaned.spawn(state)
+    })
+    .await;
+    assert_eq!(next.removed, 0);
+    assert!(!next.work_left);
+    assert_eq!(fixture.storage.attempts(&locations[0]), 2);
+    assert_eq!(rows(&fixture.database, "space_cleanup_file").await, 0);
+    assert_system_records(
+        &records,
+        &queued,
+        (3, 2, 2),
+        WriteOperation::RemoveOrphanedFiles,
+        &[],
+    );
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario compares both actual tenant groups and every durable cleanup boundary"
+)]
+async fn mixed_page(fixture: &Fixture) {
+    Kind::Abandoned.prepare(fixture, 1).await;
+    second_tenant_file(fixture).await;
+    let expected = known_file_refs(fixture).await;
+    let records = Records::default();
+    let pause = Pause::default();
+    let state = fixture.state_with(
+        Gates {
+            before_commit_number: Some((3, pause.gate())),
+            records: Some(records.clone()),
+            ..Gates::default()
+        },
+        false,
+    );
+    let call = Kind::Abandoned.spawn(state);
+    pause.reached().await;
+    call.abort();
+    assert!(call.await.unwrap_err().is_cancelled());
+    assert_eq!(rows(&fixture.database, "space_agent_file").await, 1);
+    assert_eq!(rows(&fixture.database, "space_cleanup_file").await, 1);
+    let state = fixture.recording_state(&records);
+    let (first, mut queued) = capture_cleanup(fixture, Kind::Abandoned.name(), || {
+        Kind::Abandoned.spawn(state.clone())
+    })
+    .await;
+    assert!(first.work_left);
+    let (second, last) = capture_cleanup(fixture, Kind::Abandoned.name(), || {
+        Kind::Abandoned.spawn(state)
+    })
+    .await;
+    assert!(!second.work_left);
+    assert_eq!(queued.0, last.0);
+    queued.1.extend(last.1);
+    assert_eq!(rows(&fixture.database, "space_agent_file").await, 0);
+    assert_eq!(rows(&fixture.database, "space_cleanup_file").await, 0);
+    assert_eq!(fixture.storage.deletes(), 2);
+    assert_system_records(
+        &records,
+        &queued,
+        (4, 2, 1),
+        WriteOperation::RemoveAbandonedAgentFiles,
+        &expected,
+    );
+    assert!(records.lock().unwrap().iter().all(|records| {
+        records
+            .windows(2)
+            .all(|pair| pair[0].scope == pair[1].scope)
+    }));
+}
+
+async fn concurrent_pages(fixture: &Fixture, other: &Fixture) {
+    for count in [1, 0] {
+        concurrent_page(fixture, other, count).await;
+    }
+}
+
+async fn concurrent_page(fixture: &Fixture, other: &Fixture, count: usize) {
+    fixture.storage.orphaned(count);
+    let records = Records::default();
+    let first_list = Pause::default();
+    let second_list = Pause::default();
+    let first_commit = Pause::default();
+    let second_commit = Pause::default();
+    let deleting = Pause::default();
+    let first = scan_at_list(
+        fixture,
+        &fixture.database,
+        Gates {
+            before_commit_number: Some((2, first_commit.gate())),
+            records: Some(records.clone()),
+            ..Gates::default()
+        },
+        &first_list,
+    )
+    .await;
+    let (report, mut pids) = mpsc::unbounded_channel();
+    let begun = Arc::new(Notify::new());
+    let finished = Arc::new(Notify::new());
+    let postgres = fixture.database.get_database_backend() == DbBackend::Postgres;
+    let second = scan_at_list(
+        fixture,
+        &other.database,
+        Gates {
+            before_commit_number: Some((2, second_commit.gate())),
+            records: Some(records.clone()),
+            report_pid: postgres.then_some(report),
+            begin_started: Some(begun.clone()),
+            begin_finished: Some(finished.clone()),
+            ..Gates::default()
+        },
+        &second_list,
+    )
+    .await;
+    if postgres {
+        next_pid(&mut pids).await;
+    } else {
+        begun.notified().await;
+        finished.notified().await;
+    }
+    first_list.release();
+    first_commit.reached().await;
+    second_list.release();
+    wait_writer(fixture, &mut pids, &begun, &finished).await;
+    if count > 0 {
+        fixture.storage.pause_delete(deleting.gate());
+    }
+    finish_pages(
+        fixture,
+        (first, second),
+        (&first_commit, &second_commit, &deleting),
+        &records,
+        count,
+    )
+    .await;
+}
+
+async fn scan_at_list(
+    fixture: &Fixture,
+    database: &DatabaseConnection,
+    gates: Gates,
+    listing: &Pause,
+) -> CleanupCall {
+    fixture.storage.pause_list(listing.gate());
+    let call = Kind::Orphaned.spawn(fixture.state_on(database, gates));
+    listing.reached().await;
+    call
+}
+
+async fn wait_writer(
+    fixture: &Fixture,
+    pids: &mut mpsc::UnboundedReceiver<i32>,
+    begun: &Notify,
+    finished: &Notify,
+) {
+    if fixture.database.get_database_backend() == DbBackend::Postgres {
+        fixture.wait_for_lock(next_pid(pids).await).await;
+    } else {
+        begun.notified().await;
+        assert!(
+            timeout(Duration::from_millis(100), finished.notified())
+                .await
+                .is_err()
+        );
+    }
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario finishes both committed pages and checks exact database-effect records"
+)]
+async fn finish_pages(
+    fixture: &Fixture,
+    calls: (CleanupCall, CleanupCall),
+    gates: (&Pause, &Pause, &Pause),
+    records: &Records,
+    count: usize,
+) {
+    let (first, second) = calls;
+    let (first_commit, second_commit, deleting) = gates;
+    first_commit.release();
+    second_commit.reached().await;
+    if count > 0 {
+        deleting.reached().await;
+    }
+    let queued = cleanup_rows(fixture, Kind::Orphaned.name()).await;
+    assert_eq!(queued.1.len(), count);
+    second_commit.release();
+    second.await.unwrap().unwrap();
+    if count > 0 {
+        deleting.release();
+    }
+    first.await.unwrap().unwrap();
+    assert_eq!(rows(&fixture.database, "space_cleanup_file").await, 0);
+    let (commits, empty, changed) = if count > 0 { (6, 3, 3) } else { (4, 2, 2) };
+    {
+        let commits_observed = records.lock().unwrap();
+        assert_eq!(commits_observed.len(), commits);
+        assert_eq!(
+            commits_observed
+                .iter()
+                .filter(|records| records.is_empty())
+                .count(),
+            empty
+        );
+    }
+    assert_system_records(
+        records,
+        &queued,
+        (changed, 2, 2),
+        WriteOperation::RemoveOrphanedFiles,
+        &[],
+    );
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario seeds expired uploads that the API cannot create"
+)]
+async fn age_files(fixture: &Fixture) {
+    fixture
+        .database
+        .execute(Query::update().table(Alias::new("space_agent_file")).value(
+            Alias::new("created_at"),
+            Expr::value(DateTime::UNIX_EPOCH.fixed_offset()),
+        ))
+        .await
+        .unwrap();
 }

@@ -1,13 +1,14 @@
-use sea_orm::sea_query::{Expr, ExprTrait, Query};
+use sea_orm::sea_query::{Expr, ExprTrait, JoinType};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, QueryTrait,
+    QueryOrder, QuerySelect, QueryTrait, RelationTrait,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::domain::stored::{stored_id, stored_time};
-use crate::entity::space_agent_file::{ActiveModel, Column, Entity, Model};
+use crate::entity::space;
+use crate::entity::space_agent_file::{ActiveModel, Column, Entity, Model, Relation};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -21,8 +22,12 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         before: i64,
         after: Option<&str>,
         limit: u64,
-    ) -> Result<Vec<Model>, DbErr> {
-        let query = Entity::find()
+    ) -> Result<Vec<(Uuid, Uuid)>, DbErr> {
+        Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .column(space::Column::TenantId)
+            .join(JoinType::InnerJoin, Relation::Space.def())
             .filter(Column::CompletedAt.is_null())
             .filter(Column::RefusedAt.is_null())
             .filter(Column::CreatedAt.lt(stored_time(before)?))
@@ -30,16 +35,13 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
                 query.filter(Column::Id.gt(stored_id(after)))
             })
             .order_by_asc(Column::Id)
-            .limit(limit);
-        let query = if self.connection.get_database_backend() == DbBackend::Postgres {
-            query.lock_exclusive()
-        } else {
-            query
-        };
-        query.all(self.connection).await
+            .limit(limit)
+            .into_tuple()
+            .all(self.connection)
+            .await
     }
 
-    pub async fn delete_abandoned(&self, ids: Vec<Uuid>) -> Result<Vec<String>, DbErr> {
+    pub async fn delete_abandoned(&self, ids: Vec<Uuid>) -> Result<Vec<Model>, DbErr> {
         self.delete_returning(
             Expr::col(Column::Id)
                 .is_in(ids)
@@ -111,7 +113,7 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         model.insert(self.connection).await
     }
 
-    pub async fn delete_task_agent_files(&self, task_id: &str) -> Result<Vec<String>, DbErr> {
+    pub async fn delete_task_agent_files(&self, task_id: &str) -> Result<Vec<Model>, DbErr> {
         self.delete_returning(Column::TaskId.eq(stored_id(task_id)))
             .await
     }
@@ -120,7 +122,7 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         &self,
         task_id: &str,
         number: i64,
-    ) -> Result<Option<String>, DbErr> {
+    ) -> Result<Option<Model>, DbErr> {
         let rows = self
             .delete_returning(
                 Column::TaskId
@@ -136,18 +138,12 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         model.update(self.connection).await
     }
 
-    async fn delete_returning(&self, condition: Expr) -> Result<Vec<String>, DbErr> {
-        let rows = self
-            .connection
-            .query_all(
-                Query::delete()
-                    .from_table(Entity)
-                    .and_where(condition)
-                    .returning_col(Column::StorageKey),
-            )
+    async fn delete_returning(&self, condition: Expr) -> Result<Vec<Model>, DbErr> {
+        let mut rows = Entity::delete_many()
+            .filter(condition)
+            .exec_with_returning(self.connection)
             .await?;
-        rows.into_iter()
-            .map(|row| row.try_get_by_index(0))
-            .collect()
+        rows.sort_by_key(|row| row.id);
+        Ok(rows)
     }
 }

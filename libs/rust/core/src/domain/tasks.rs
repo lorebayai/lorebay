@@ -11,6 +11,7 @@ use serde::Serialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
+use super::agent_files::agent_file_refs;
 use crate::domain::stored::{require_stored_id, stored_time, valid_wire_time, wire_time};
 use crate::entity::{space, space_checkpoint as checkpoint, space_task as task};
 use crate::operation::OperationAccess;
@@ -385,7 +386,7 @@ pub async fn delete_task(
     caller.person()?;
     let task = check_task(write.access(), caller, target.check(TaskAction::Delete)).await?;
     let transaction = write.transaction();
-    let locations = AgentFileRepository::builder()
+    let files = AgentFileRepository::builder()
         .connection(transaction)
         .build()
         .delete_task_agent_files(&task.id.to_string())
@@ -395,10 +396,17 @@ pub async fn delete_task(
         .build()
         .delete(task.id)
         .await?;
-    write.delete.extend(locations);
     let mut refs = object_refs("task", task.id, Some(task.space_id));
     refs.version = (task.result_version > 0).then_some(task.result_version);
     write.record(WriteOperation::DeleteTask, &caller.tenant_id, vec![refs]);
+    for file in files {
+        write.record(
+            WriteOperation::DeleteTask,
+            &caller.tenant_id,
+            vec![agent_file_refs(&file)],
+        );
+        write.delete.push(file.storage_key);
+    }
     Ok(())
 }
 
