@@ -115,6 +115,7 @@ function CurrentReview({
         ) : open ? (
           <HomeTaskReview
             request={request}
+            session={session}
             phone={phone}
             onClose={() => {
               setOpen(false);

@@ -405,13 +405,14 @@ export const ResultReviewDeclinedWrongApproach: Story = {
   play: declineCrewReview("Wrong approach"),
 };
 
-export const ResultReviewDuplicateRefused: Story = {
+export const ResultReviewDeclinedDuplicate: Story = {
   ...story("request-review"),
-  name: "Home review refuses a duplicate without task authority",
+  name: "Decline the Crew result as a duplicate of another Crew task",
   beforeEach: isolateHomeReview,
   async play({ canvasElement, userEvent }) {
+    const body = canvasElement.ownerDocument.body;
     const review = await selectDeclineReason(
-      canvasElement.ownerDocument.body,
+      body,
       "Duplicate of T-n",
       userEvent.click,
     );
@@ -419,6 +420,36 @@ export const ResultReviewDuplicateRefused: Story = {
       await review.findByRole("textbox", { name: "Duplicate task key" }),
       "T-22",
     );
+    await userEvent.click(
+      review.getByRole("button", { name: "Decline result" }),
+    );
+    await expectHomeReviewReceipt(
+      body,
+      "declined",
+      "Declined Crew FAQ and emails · version 2 · Duplicate of T-22",
+    );
+  },
+};
+
+export const ResultReviewDuplicateRefused: Story = {
+  ...story("request-review"),
+  name: "Home review refuses self and other-space duplicates",
+  beforeEach: isolateHomeReview,
+  async play({ canvasElement, userEvent }) {
+    const review = await selectDeclineReason(
+      canvasElement.ownerDocument.body,
+      "Duplicate of T-n",
+      userEvent.click,
+    );
+    const duplicate = await review.findByRole("textbox", {
+      name: "Duplicate task key",
+    });
+    await userEvent.type(duplicate, "T-19");
+    await expect(
+      review.getByRole("button", { name: "Decline result" }),
+    ).toBeDisabled();
+    await userEvent.clear(duplicate);
+    await userEvent.type(duplicate, "T-47");
     await userEvent.click(
       review.getByRole("button", { name: "Decline result" }),
     );
