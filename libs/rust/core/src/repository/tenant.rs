@@ -1,4 +1,4 @@
-use sea_orm::sea_query::{Expr, ExprTrait, OnConflict, Query};
+use sea_orm::sea_query::{Expr, ExprTrait, LockType, OnConflict, Query};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect,
@@ -44,6 +44,17 @@ impl<C: ConnectionTrait> TenantRepository<'_, C> {
         let mut query = Entity::find_by_id(id);
         if self.connection.get_database_backend() == DbBackend::Postgres {
             query = query.lock_exclusive();
+        }
+        query.one(self.connection).await
+    }
+
+    pub async fn lock_for_person_change(&self, id: &str) -> Result<Option<Model>, DbErr> {
+        let Some(id) = stored_id(id) else {
+            return Ok(None);
+        };
+        let mut query = Entity::find_by_id(id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::NoKeyUpdate);
         }
         query.one(self.connection).await
     }

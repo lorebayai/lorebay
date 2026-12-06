@@ -8,11 +8,11 @@ use typed_builder::TypedBuilder;
 use crate::domain::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use crate::entity::space_person;
 use crate::operation::object_refs;
-use crate::repository::{PersonRepository, TenantRepository};
-use crate::{Caller, CallerError, LibraryState, Write, WriteOperation};
+use crate::repository::PersonRepository;
+use crate::{Caller, CallerError, LibraryState, TenantKind, Write, WriteOperation};
 
 use super::pagination::{Page, PageOptions, PageSizeError};
-use super::tenants::TenantError;
+use super::tenants::{TenantError, lock_tenant_for_person_change};
 use super::time::now_millis;
 
 #[derive(Debug, Error)]
@@ -103,20 +103,25 @@ impl PersonDetails {
 pub async fn add_person(
     write: &mut Write<'_>,
     tenant: &str,
+    kind: TenantKind,
     id: &str,
     input: PersonDetails,
 ) -> Result<Person, PersonError> {
     write.begin_operation(None)?;
-    TenantRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .by_id(tenant)
-        .await?
-        .ok_or(TenantError::NotFound)?;
     write.check_tenant(tenant)?;
+    let target = lock_tenant_for_person_change(write.transaction(), tenant).await?;
     let repository = PersonRepository::builder()
         .connection(write.transaction())
         .build();
+    if kind == TenantKind::Personal
+        && repository
+            .all(tenant)
+            .await?
+            .iter()
+            .any(|person| Some(person.id) != stored_id(id))
+    {
+        return Err(TenantError::PersonalNamespace { name: target.name }.into());
+    }
     if let Some(existing) = repository.lock_by_id(tenant, id).await? {
         if existing.username != input.username || existing.name != input.name {
             return Err(PersonError::IdTaken);
@@ -186,6 +191,7 @@ pub async fn change_person(
 ) -> Result<Person, PersonError> {
     write.begin_operation(None)?;
     write.check_tenant(tenant)?;
+    lock_tenant_for_person_change(write.transaction(), tenant).await?;
     let repository = PersonRepository::builder()
         .connection(write.transaction())
         .build();
@@ -227,6 +233,7 @@ pub async fn remove_person(
 ) -> Result<Person, PersonError> {
     write.begin_operation(None)?;
     write.check_tenant(tenant)?;
+    lock_tenant_for_person_change(write.transaction(), tenant).await?;
     let repository = PersonRepository::builder()
         .connection(write.transaction())
         .build();

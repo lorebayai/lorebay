@@ -3,8 +3,9 @@ use std::slice::from_ref;
 
 use anyhow::{Context, Result, ensure};
 use lorebay_core::{
-    LibraryState, PersonDetails, WriteOutcome, active_person_by_username, add_person,
-    delete_memberships_by_accounts, people_in_tenant, remove_person, removed_people_by_username,
+    LibraryState, PersonDetails, TenantKind, WriteOutcome, active_person_by_username, add_person,
+    delete_memberships_by_accounts, lock_tenant_for_person_change, people_in_tenant, remove_person,
+    removed_people_by_username,
 };
 use lorebay_database::Database;
 use sea_orm::{DatabaseTransaction, TransactionTrait};
@@ -64,6 +65,7 @@ async fn add_user(
 ) -> Result<()> {
     let transaction = begin_org_write(database).await?;
     let result = async {
+        lock_tenant_for_person_change(&transaction, org_tenant_id).await?;
         if active_person_by_username(&transaction, org_tenant_id, username)
             .await?
             .is_some()
@@ -85,7 +87,7 @@ async fn add_user(
         };
         let outcome = state
             .run_write_in_transaction(&transaction, async |write| {
-                add_person(write, org_tenant_id, &id, input).await?;
+                add_person(write, org_tenant_id, TenantKind::Org, &id, input).await?;
                 Ok::<_, anyhow::Error>(())
             })
             .await?;

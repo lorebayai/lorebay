@@ -3,13 +3,13 @@ use std::slice::from_ref;
 
 use lorebay_core::{
     Caller, CallerError, LibraryState, NewTenant, Person, PersonDetails, SpaceChanges, Tenant,
-    TenantDetails, TenantError, TenantInputError, TenantSlug, Write, WriteOperation, WriteScope,
-    add_person, change_person, change_space, change_tenant, create_tenant, people_in_tenant,
-    read_space, remove_person, tenant_slug_availability, tenants_by_id, tenants_by_slug,
-    tenants_without_creator,
+    TenantDetails, TenantError, TenantInputError, TenantKind, TenantSlug, Write, WriteOperation,
+    WriteScope, add_person, change_person, change_space, change_tenant, create_tenant,
+    people_in_tenant, read_space, remove_person, tenant_slug_availability, tenants_by_id,
+    tenants_by_slug, tenants_without_creator,
 };
 use lorebay_types::RESERVED_WORDS;
-use sea_orm::TransactionTrait;
+use sea_orm::{DbBackend, TransactionTrait};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
@@ -669,7 +669,9 @@ async fn unchanged_people(fixture: &Fixture) {
         .unwrap();
     assert_eq!(unchanged.created_at, tenant.created_at);
     let retry = state
-        .run_write(async |write| add_person(write, TENANT_ID, &person.id, input()).await)
+        .run_write(async |write| {
+            add_person(write, TENANT_ID, TenantKind::Org, &person.id, input()).await
+        })
         .await
         .unwrap();
     let changed = state
@@ -807,6 +809,7 @@ async fn person_history(fixture: &Fixture) -> anyhow::Result<()> {
             add_person(
                 write,
                 TENANT_ID,
+                TenantKind::Org,
                 &id,
                 PersonDetails::new("alice".into(), "Replacement Alice".into())?,
             )
@@ -841,6 +844,7 @@ async fn assert_preserved_history(
             add_person(
                 write,
                 TENANT_ID,
+                TenantKind::Org,
                 PERSON_ID,
                 PersonDetails::new("alice".into(), original.name.clone())?,
             )
@@ -905,6 +909,7 @@ async fn restore_explicit_history(
             add_person(
                 write,
                 TENANT_ID,
+                TenantKind::Org,
                 PERSON_ID,
                 PersonDetails::new(original.username.clone(), original.name.clone())?,
             )
@@ -1021,5 +1026,172 @@ async fn assert_person_membership(
         Some(lorebay_core::SpaceRole::Contributor)
     );
     transaction.commit().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn second_person_in_a_personal_namespace_is_refused() {
+    with_postgres(async |fixture| personal_identity(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| personal_identity(fixture).await.unwrap()).await;
+}
+
+async fn add_identity(
+    state: &LibraryState,
+    tenant: &str,
+    kind: TenantKind,
+    id: &str,
+) -> Result<Person, lorebay_core::PersonError> {
+    state
+        .run_write(async |write| {
+            add_person(
+                write,
+                tenant,
+                kind,
+                id,
+                PersonDetails::new(format!("person-{id}"), "Alex".into())?,
+            )
+            .await
+        })
+        .await
+}
+
+async fn personal_identity(fixture: &Fixture) -> anyhow::Result<()> {
+    create(fixture, FIRST_TENANT_ID, "Alex", "alex-own").await?;
+    create(fixture, SECOND_TENANT_ID, "Team", "other-team").await?;
+    let records = Records::default();
+    let state = fixture.recording_state(&records);
+    let first_id = Uuid::now_v7().to_string();
+    let second_id = Uuid::now_v7().to_string();
+    let first = add_identity(&state, FIRST_TENANT_ID, TenantKind::Personal, &first_id).await?;
+    let retry = add_identity(&state, FIRST_TENANT_ID, TenantKind::Personal, &first_id).await?;
+    assert_eq!(first.created_at, retry.created_at);
+    assert!(!first.left);
+    assert_personal_refusal(
+        add_identity(&state, FIRST_TENANT_ID, TenantKind::Personal, &second_id).await,
+    )?;
+    state
+        .run_write(async |write| remove_person(write, FIRST_TENANT_ID, &first_id).await)
+        .await?;
+    assert_personal_refusal(
+        add_identity(&state, FIRST_TENANT_ID, TenantKind::Personal, &second_id).await,
+    )?;
+    let restored = add_identity(&state, FIRST_TENANT_ID, TenantKind::Personal, &first_id).await?;
+    assert_eq!(restored.created_at, first.created_at);
+    assert!(restored.removed_at.is_none());
+    assert!(!restored.left);
+    for _ in 0..2 {
+        add_identity(
+            &state,
+            SECOND_TENANT_ID,
+            TenantKind::Org,
+            &Uuid::now_v7().to_string(),
+        )
+        .await?;
+    }
+    let personal = people_in_tenant(&fixture.database, FIRST_TENANT_ID).await?;
+    assert_eq!(personal.len(), 1);
+    assert_eq!(personal[0].id, first_id);
+    assert_eq!(
+        people_in_tenant(&fixture.database, SECOND_TENANT_ID)
+            .await?
+            .len(),
+        2
+    );
+    let committed = records
+        .lock()
+        .map_err(|_| anyhow::anyhow!("recording mutex poisoned"))?;
+    assert_eq!(committed.len(), 6);
+    assert!(committed[1].is_empty());
+    assert_eq!(committed.iter().flatten().count(), 5);
+    Ok(())
+}
+
+fn assert_personal_refusal(
+    result: Result<Person, lorebay_core::PersonError>,
+) -> anyhow::Result<()> {
+    let error = result
+        .err()
+        .context("expected a personal namespace refusal")?;
+    assert_eq!(error.code(), "tenant.personal_namespace");
+    assert_eq!(
+        error.to_string(),
+        "No one else can join Alex's personal namespace."
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn personal_add_rechecks_identity_after_concurrent_writer() {
+    with_postgres(async |fixture| personal_add_race(fixture, fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, other| personal_add_race(fixture, other).await.unwrap()).await;
+}
+
+async fn personal_add_race(fixture: &Fixture, other: &Fixture) -> anyhow::Result<()> {
+    create(fixture, FIRST_TENANT_ID, "Alex", "alex-own").await?;
+    let held = Pause::default();
+    let records = Records::default();
+    let first = fixture.state_with(
+        Gates {
+            before_commit: Some(held.gate()),
+            records: Some(records.clone()),
+            ..Gates::default()
+        },
+        false,
+    );
+    let first_id = Uuid::now_v7().to_string();
+    let winner_id = first_id.clone();
+    let adding = tokio::spawn(async move {
+        add_identity(&first, FIRST_TENANT_ID, TenantKind::Personal, &first_id).await
+    });
+    held.reached().await;
+    let postgres = fixture.database.get_database_backend() == DbBackend::Postgres;
+    if !postgres {
+        super::helpers::sqlite_no_wait(&other.database).await?;
+    }
+    let (report_pid, mut pid) = mpsc::unbounded_channel();
+    let second = other.state_with(
+        Gates {
+            report_pid: postgres.then_some(report_pid),
+            records: Some(records.clone()),
+            ..Gates::default()
+        },
+        false,
+    );
+    let competitor = second.clone();
+    let id = Uuid::now_v7().to_string();
+    let second_id = id.clone();
+    let competing = tokio::spawn(async move {
+        add_identity(&competitor, FIRST_TENANT_ID, TenantKind::Personal, &id).await
+    });
+    let competing = if postgres {
+        fixture.wait_for_person_lock(next_pid(&mut pid).await).await;
+        assert!(!competing.is_finished());
+        Some(competing)
+    } else {
+        let error = competing.await?.err().context("expected busy writer")?;
+        super::helpers::assert_sqlite_busy(&error);
+        None
+    };
+    held.release();
+    assert_eq!(adding.await??.id, winner_id);
+    let result = match competing {
+        Some(competing) => competing.await?,
+        None => add_identity(&second, FIRST_TENANT_ID, TenantKind::Personal, &second_id).await,
+    };
+    assert_personal_refusal(result)?;
+    let people = people_in_tenant(&fixture.database, FIRST_TENANT_ID).await?;
+    assert_eq!(people.len(), 1);
+    assert_eq!(people[0].id, winner_id);
+    assert_single_person_commit(&records)?;
+    Ok(())
+}
+
+fn assert_single_person_commit(records: &Records) -> anyhow::Result<()> {
+    let committed = records
+        .lock()
+        .map_err(|_| anyhow::anyhow!("recording mutex poisoned"))?;
+    assert_eq!(committed.len(), 1);
+    assert_eq!(committed[0].len(), 1);
+    assert_eq!(committed[0][0].operation, WriteOperation::AddPerson);
     Ok(())
 }
