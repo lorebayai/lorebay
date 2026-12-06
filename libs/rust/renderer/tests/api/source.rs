@@ -18,8 +18,8 @@ use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use crate::fixtures::two_page_pdf;
 use crate::helpers::{
-    PDF_IMAGE, TestSidecar, assert_source_failed, mount_engine_ready, mount_source, pdf_request,
-    post_render, read_problem,
+    RENDERER_IMAGE, TestSidecar, assert_source_failed, mount_engine_ready, mount_source,
+    pdf_request, post_render, read_problem,
 };
 
 #[tokio::test]
@@ -112,7 +112,7 @@ async fn render_refuses_extra_source_bytes_after_converter_head() -> Result<()> 
     tasks.spawn(serve_peers(listener, Arc::clone(&exchange)));
     let app = TestSidecar::with_sandbox(
         SandboxConfig::builder()
-            .image(PDF_IMAGE)
+            .image(RENDERER_IMAGE)
             .docker_host(peer.as_str())
             .build(),
     )

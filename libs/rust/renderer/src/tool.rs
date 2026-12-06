@@ -1,0 +1,130 @@
+use std::ffi::OsStr;
+use std::fs::{File, write};
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use typed_builder::TypedBuilder;
+
+use crate::convert::{ConvertError, failed};
+use crate::job::MAX_EXTENSION_CHARS;
+
+pub(crate) const SCRATCH: &str = "/scratch";
+pub(crate) const TOOL_LIMIT: Duration = Duration::from_secs(40);
+
+/// An external program run by absolute path, with stdin null.
+pub(crate) struct Tool {
+    command: Command,
+    stderr_path: PathBuf,
+    program: &'static str,
+}
+
+/// How a tool ended: whether it exited with success, and the end of its stderr.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct ToolExit {
+    pub(crate) success: bool,
+    pub(crate) stderr: String,
+}
+
+impl Tool {
+    pub(crate) fn new(program: &'static str) -> Self {
+        let name = Path::new(program)
+            .file_name()
+            .and_then(OsStr::to_str)
+            .unwrap_or("tool");
+        let mut command = Command::new(program);
+        command.stdin(Stdio::null()).stdout(Stdio::null());
+        Self {
+            command,
+            stderr_path: Path::new(SCRATCH).join(format!("{name}.stderr")),
+            program,
+        }
+    }
+
+    pub(crate) fn args<I, S>(mut self, args: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        self.command.args(args);
+        self
+    }
+
+    pub(crate) fn env(mut self, key: &str, value: &str) -> Self {
+        self.command.env(key, value);
+        self
+    }
+
+    pub(crate) fn stdout_to(mut self, path: &Path) -> Result<Self, ConvertError> {
+        self.command.stdout(File::create(path).map_err(failed)?);
+        Ok(self)
+    }
+
+    /// Kills the program past `limit`, which is a failed conversion.
+    pub(crate) fn run(mut self, limit: Duration) -> Result<ToolExit, ConvertError> {
+        let stderr = File::create(&self.stderr_path).map_err(failed)?;
+        let mut child = self
+            .command
+            .stderr(stderr)
+            .spawn()
+            .map_err(|error| failed(format!("{} did not start: {error}", self.program)))?;
+        let started = Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait().map_err(failed)? {
+                break status;
+            }
+            if started.elapsed() >= limit {
+                // The kill's own errors are moot: the job fails either way.
+                drop(child.kill());
+                drop(child.wait());
+                return Err(failed(format!(
+                    "{} passed its {}-second limit",
+                    self.program,
+                    limit.as_secs()
+                )));
+            }
+            sleep(POLL_INTERVAL);
+        };
+        Ok(ToolExit::builder()
+            .success(status.success())
+            .stderr(stderr_tail(&self.stderr_path)?)
+            .build())
+    }
+}
+
+/// Writes the job's source into scratch; the extension joins the name only when it is 1 to 32 ASCII letters and digits.
+pub(crate) fn write_source(
+    source: &[u8],
+    extension: Option<&str>,
+) -> Result<PathBuf, ConvertError> {
+    let name = match extension.filter(|extension| plain_extension(extension)) {
+        Some(extension) => format!("source.{extension}"),
+        None => "source".to_owned(),
+    };
+    let path = Path::new(SCRATCH).join(name);
+    write(&path, source).map_err(failed)?;
+    Ok(path)
+}
+
+const POLL_INTERVAL: Duration = Duration::from_millis(20);
+const STDERR_TAIL: u64 = 4096;
+
+fn plain_extension(extension: &str) -> bool {
+    (1..=MAX_EXTENSION_CHARS).contains(&extension.len())
+        && extension.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
+fn stderr_tail(path: &Path) -> Result<String, ConvertError> {
+    let mut file = File::open(path).map_err(failed)?;
+    let length = file.metadata().map_err(failed)?.len();
+    file.seek(SeekFrom::Start(length.saturating_sub(STDERR_TAIL)))
+        .map_err(failed)?;
+    let mut tail = Vec::new();
+    file.take(STDERR_TAIL)
+        .read_to_end(&mut tail)
+        .map_err(failed)?;
+    Ok(String::from_utf8_lossy(&tail).into_owned())
+}

@@ -67,7 +67,7 @@ fn packed_pages(
 }
 
 fn pdfium() -> Result<Pdfium, ConvertError> {
-    // The image's build stage puts the pinned PDFium release here; distroless has no loader cache to find it by name.
+    // The image installs the pinned PDFium release here, apart from the distribution's libraries.
     let bindings = Pdfium::bind_to_library(Pdfium::pdfium_platform_library_name_at_path(
         "/usr/local/lib/",
     ))

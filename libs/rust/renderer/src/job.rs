@@ -1,10 +1,14 @@
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 
 use crate::wire::{deserialize_object, deserialize_objects};
 use crate::{Facts, FileKind, HiddenRun, RenditionKind};
 
+pub(crate) const CONVERT_BUDGET: Duration = Duration::from_secs(45);
 pub(crate) const EXIT_PASSWORD_PROTECTED: u8 = 3;
+pub(crate) const MAX_EXTENSION_CHARS: usize = 32;
 pub(crate) const MAX_RENDITION_SOURCE_SIZE: u64 = 40_000_000;
 
 /// The line a sandbox reads before the source's `size` bytes.

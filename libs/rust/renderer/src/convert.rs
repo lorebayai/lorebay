@@ -2,7 +2,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 
 use crate::job::SandboxJob;
-use crate::{Facts, FileKind, RenditionKind, pdf};
+use crate::{Facts, FileKind, RenditionKind, archive, pdf};
 
 #[derive(Debug, Error)]
 pub(crate) enum ConvertError {
@@ -21,6 +21,9 @@ pub(crate) struct Converted {
 
 pub(crate) fn convert(job: &SandboxJob, source: &[u8]) -> Result<Converted, ConvertError> {
     let converted = match (job.file_kind, job.rendition_kind) {
+        (FileKind::Archive, RenditionKind::Listing) => {
+            archive::listing(source, job.extension.as_deref())
+        }
         (FileKind::Pdf, RenditionKind::Still) => pdf::still(source),
         (FileKind::Pdf, RenditionKind::Pages) => pdf::pages(source, job.bound),
         (kind, rendition) => Err(ConvertError::Failed(format!(

@@ -9,6 +9,8 @@ use serde::{Deserialize, Deserializer};
 pub(crate) const FACTS_TRAILER: &str = "lorebay-facts";
 pub(crate) const JOB_TIMEOUT: Duration = Duration::from_secs(50);
 #[cfg(feature = "sidecar")]
+pub(crate) const JSON: &str = "application/json";
+#[cfg(feature = "sidecar")]
 pub(crate) const OCTET_STREAM: &str = "application/octet-stream";
 pub(crate) const REASON_FAILED: &str = "failed";
 pub(crate) const RENDER_BUSY_CODE: &str = "render.busy";
