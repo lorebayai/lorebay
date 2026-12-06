@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use anyhow::{Context, Result};
+use chrono::{DateTime, Utc};
 use jiff::tz::TimeZone;
 use lorebay_core::{Event, FAN_OUT_PART, HandlerFailure};
 use lorebay_database::Database;
@@ -8,10 +9,12 @@ use uuid::Uuid;
 
 use crate::preferences::preferences_for_accounts;
 use crate::repository::digest_setting::DigestSettingRows;
+use crate::repository::notification_delivery::DeliveryRows;
+use crate::types::{WAITING_KEY, is_question, is_waiting_question};
 use crate::zone::read_time_zones;
 use crate::{
-    NotificationType, PipelineSettings, RecipientDirectory, RelayCopy, RowPlace, TypeRegistry,
-    update_id,
+    EXPIRY, EmailPace, IdenticalAsk, NotificationPreferences, NotificationType, PipelineSettings,
+    RecipientDirectory, RelayCopy, RowPlace, TypeRegistry, update_id,
 };
 
 use super::effects::{DeliveryEffects, Destination};
@@ -49,6 +52,7 @@ pub(super) async fn prepare(
                 delivery,
                 recipients,
                 part_limit,
+                identical: HashSet::new(),
             },
         );
     }
@@ -61,6 +65,12 @@ pub(super) async fn prepare(
         &lookups.preferences.into_iter().collect::<Vec<_>>(),
     )
     .await?;
+    let skipped = Skipped {
+        deleting: &deleting,
+        preferences: &preferences,
+        now: DateTime::from(settings.clock.now()),
+    };
+    mark_identical(settings, database, events, &mut by_event, &skipped).await?;
     let zones = read_zones(directory, lookups.zones, &deleting).await?;
     let profiles = profiles
         .into_iter()
@@ -326,6 +336,131 @@ async fn read_addresses(
         }
     }
     Ok(())
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Question {
+    event_id: Uuid,
+    request_id: Uuid,
+    tenant_id: Uuid,
+    person_id: Uuid,
+    account_id: Uuid,
+}
+
+/// What leaves a recipient out of the identical-question check: a deleting account,
+/// an off Waiting on you choice or an expired question.
+struct Skipped<'a> {
+    deleting: &'a HashSet<Uuid>,
+    preferences: &'a HashMap<Uuid, NotificationPreferences>,
+    now: DateTime<Utc>,
+}
+
+async fn mark_identical(
+    settings: &PipelineSettings,
+    database: &Database,
+    events: &[Event],
+    updates: &mut HashMap<Uuid, PreparedUpdate>,
+    skipped: &Skipped<'_>,
+) -> Result<()> {
+    let questions = batched_questions(events, updates, skipped);
+    if questions.is_empty() {
+        return Ok(());
+    }
+    let asks = identical_asks(database, &questions, skipped.now).await?;
+    if asks.is_empty() {
+        return Ok(());
+    }
+    let identical = settings.directory.identical_questions(&asks).await?;
+    for question in questions {
+        if identical.contains(&(question.request_id, question.person_id))
+            && let Some(update) = updates.get_mut(&question.event_id)
+        {
+            update.identical.insert(question.person_id);
+        }
+    }
+    Ok(())
+}
+
+fn batched_questions(
+    events: &[Event],
+    updates: &HashMap<Uuid, PreparedUpdate>,
+    skipped: &Skipped<'_>,
+) -> Vec<Question> {
+    events
+        .iter()
+        .filter_map(|event| Some((event, updates.get(&event.id)?)))
+        .filter(|(_, update)| {
+            update.delivery.pace == Some(EmailPace::Batched)
+                && is_waiting_question(&update.projection.type_key, &update.projection.fields)
+                && update.projection.occurred_at + EXPIRY > skipped.now
+        })
+        .flat_map(|(event, update)| {
+            let request_id = update.projection.record_id;
+            let recipients = update.recipients.iter().filter(|recipient| {
+                !skipped.deleting.contains(&recipient.id)
+                    && update.delivery.opted_in(recipient.id, skipped.preferences)
+            });
+            recipients.filter_map(move |recipient| {
+                Some(Question {
+                    event_id: event.id,
+                    request_id: request_id?,
+                    tenant_id: event.tenant_id?,
+                    person_id: recipient.person_id?,
+                    account_id: recipient.id,
+                })
+            })
+        })
+        .collect()
+}
+
+async fn identical_asks(
+    database: &Database,
+    questions: &[Question],
+    now: DateTime<Utc>,
+) -> Result<Vec<IdenticalAsk>> {
+    let mut accounts = BTreeMap::<Uuid, BTreeSet<Uuid>>::new();
+    for question in questions {
+        accounts
+            .entry(question.tenant_id)
+            .or_default()
+            .insert(question.account_id);
+    }
+    // One read per tenant covers every person asked about in it.
+    let rows = DeliveryRows::new(database.connection());
+    let mut stored = HashMap::<(Uuid, Uuid), Vec<Uuid>>::new();
+    for (tenant, accounts) in accounts {
+        let accounts: Vec<_> = accounts.into_iter().collect();
+        for (account, request, fields) in rows
+            .pending_or_sent_request_intents(&accounts, tenant, WAITING_KEY, now.fixed_offset())
+            .await?
+        {
+            if is_question(&fields) {
+                stored.entry((account, tenant)).or_default().push(request);
+            }
+        }
+    }
+    let mut batched = HashMap::<(Uuid, Uuid), Vec<Uuid>>::new();
+    let mut asks = Vec::new();
+    for question in questions {
+        let key = (question.account_id, question.tenant_id);
+        let mut earlier = stored.get(&key).cloned().unwrap_or_default();
+        let before = batched.entry(key).or_default();
+        earlier.extend(before.iter().copied());
+        before.push(question.request_id);
+        let mut seen = HashSet::from([question.request_id]);
+        earlier.retain(|id| seen.insert(*id));
+        if !earlier.is_empty() {
+            asks.push(
+                IdenticalAsk::builder()
+                    .request_id(question.request_id)
+                    .person_id(question.person_id)
+                    .tenant_id(question.tenant_id)
+                    .earlier(earlier)
+                    .build(),
+            );
+        }
+    }
+    Ok(asks)
 }
 
 async fn read_deleting(

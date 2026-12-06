@@ -15,6 +15,7 @@ mod rebuild;
 mod recovery;
 mod registry;
 mod relay;
+mod requests;
 mod retention;
 mod tenancy;
 mod types;

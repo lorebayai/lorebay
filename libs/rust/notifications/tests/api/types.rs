@@ -20,7 +20,7 @@ use uuid::Uuid;
 use crate::delivery::{delivery_when, email_consumer, queue_mail};
 use crate::helpers::{
     AT, CapturingNotifier, TestClock, TestDatabase, append_with_facts, moment, render_context,
-    run_worker, with_database, worker_settings,
+    request_facts, run_worker, with_database, worker_settings,
 };
 use crate::inbox::{inbox_query, only_update, project};
 use crate::pipeline::{Directory, account_event, commit_part};
@@ -611,7 +611,13 @@ fn types_read_nothing_when_required_field_is_missing() -> Result<()> {
     blank_task.refs.record = Some(record("task", Uuid::now_v7(), Some(" ")));
     let mut blank_entry = entry.clone();
     blank_entry.refs.record = Some(record("knowledge", Uuid::now_v7(), Some("")));
+    let mut no_record = request_event("request.created")?;
+    no_record.refs.record = None;
+    let mut no_tenant = request_event("request.reminder_due")?;
+    no_tenant.tenant_id = None;
     for event in [
+        no_record,
+        no_tenant,
         sign_in,
         token,
         task,
@@ -635,7 +641,8 @@ fn types_read_nothing_when_required_field_is_missing() -> Result<()> {
 #[test]
 fn types_render_nothing_when_required_field_is_unreadable() -> Result<()> {
     let registry = TypeRegistry::new(core_types())?;
-    let context = context(&directory_names(), HashMap::new())?;
+    let mut context = context(&directory_names(), HashMap::new())?;
+    context.request = Some(Box::new(request_facts()?));
     for (key, ids, texts) in [
         ("spaces.added", &["space_id"][..], &[][..]),
         ("spaces.removed", &["space_id"], &[]),
@@ -645,6 +652,16 @@ fn types_render_nothing_when_required_field_is_unreadable() -> Result<()> {
         ("agents.new_sign_in", &["agent_id", "tenant_id"], &["tool"]),
         ("agents.disconnected", &["agent_id"], &[]),
         ("tokens.stopped", &["token_id", "tenant_id"], &[]),
+        (
+            "requests.waiting",
+            &["request_id", "tenant_id"],
+            &["kind", "trigger"],
+        ),
+        (
+            "requests.reminder",
+            &["request_id", "tenant_id"],
+            &["kind", "at"],
+        ),
     ] {
         let valid = valid_fields(key);
         assert!(
@@ -673,22 +690,51 @@ fn types_render_nothing_when_required_field_is_unreadable() -> Result<()> {
             );
         }
     }
+    assert_malformed_optionals_render_nothing(&registry, &mut context);
+    Ok(())
+}
+
+fn assert_malformed_optionals_render_nothing(registry: &TypeRegistry, context: &mut RenderContext) {
     for (key, field, reason) in [
         ("spaces.added", "actor_person_id", None),
         ("tasks.canceled", "actor_person_id", None),
         ("agents.disconnected", "actor_person_id", None),
         ("agents.disconnected", "space_id", Some("space_archived")),
         ("tokens.stopped", "space_id", Some("left_space")),
+        ("requests.waiting", "space_id", None),
+        ("requests.waiting", "actor_person_id", None),
+        ("requests.reminder", "space_id", None),
+        ("requests.reminder", "at", None),
+        ("requests.waiting", "trigger", None),
     ] {
         let mut fields = valid_fields(key);
         fields.insert("reason".into(), json!(reason));
         fields.insert(field.into(), json!("not-a-uuid"));
         assert!(
-            registry.render(key, &Fields(fields), &context).is_none(),
+            registry.render(key, &Fields(fields), context).is_none(),
             "a malformed {field} in {key} is not mistaken for an absent one"
         );
     }
-    Ok(())
+    context.request = None;
+    for key in ["requests.waiting", "requests.reminder"] {
+        assert!(
+            registry
+                .render(key, &Fields(valid_fields(key)), context)
+                .is_none(),
+            "{key} renders nothing without the facts read at send"
+        );
+    }
+}
+
+fn request_event(kind: &str) -> Result<Event> {
+    let mut event = moment(kind, "AskRequest", metadata(json!({"kind": "question"}))?)?;
+    event.tenant_id = Some(TENANT);
+    event.recipients = vec![LARK];
+    event.refs = Refs::builder()
+        .space_id(Some(SPACE))
+        .record(Some(record("request", Uuid::now_v7(), None)))
+        .build();
+    Ok(event)
 }
 
 fn valid_fields(key: &str) -> BTreeMap<String, Value> {
@@ -704,6 +750,7 @@ fn valid_fields(key: &str) -> BTreeMap<String, Value> {
         "knowledge.out_of_date" => ids(&["space_id"]),
         "agents.new_sign_in" => ids(&["agent_id", "tenant_id"]),
         "agents.disconnected" => ids(&["agent_id"]),
+        "requests.waiting" | "requests.reminder" => ids(&["request_id", "tenant_id"]),
         _ => ids(&["token_id", "tenant_id"]),
     };
     for (name, value) in [
@@ -712,12 +759,16 @@ fn valid_fields(key: &str) -> BTreeMap<String, Value> {
         ("tool", json!("inkwell_cli")),
         ("at", json!(AT)),
         ("verified", json!(true)),
+        ("kind", json!("question")),
+        ("trigger", json!("created")),
     ] {
         if matches!(
             (key, name),
             ("tasks.failed" | "tasks.canceled", "task_key")
                 | ("knowledge.out_of_date", "entry_key")
                 | ("agents.new_sign_in", "tool" | "at" | "verified")
+                | ("requests.waiting", "kind" | "trigger")
+                | ("requests.reminder", "kind" | "at")
         ) {
             fields.insert(name.into(), value);
         }

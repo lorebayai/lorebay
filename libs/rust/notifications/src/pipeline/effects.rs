@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::batching::{BatchIntent, BatchIntentKind, BatchMoment};
 use crate::delivery::{
     ACCOUNT_RECIPIENT, BATCHED_PURPOSE, NOTICE_PURPOSE, PendingIntent, RECORD_RECIPIENT,
-    REQUEST_PURPOSE,
+    REMINDER_PURPOSE, REQUEST_PURPOSE,
 };
 use crate::digest::local_day;
 use crate::entity::{notification_delivery, notification_relay_item};
@@ -96,7 +96,7 @@ impl DeliveryEffects {
     }
 
     pub(super) fn writes_in_event_tenant(&self) -> bool {
-        self.pace == Some(EmailPace::Batched) || self.relay.enabled()
+        matches!(self.pace, Some(EmailPace::Batched | EmailPace::Reminder)) || self.relay.enabled()
     }
 
     fn eligible<'a>(
@@ -106,15 +106,22 @@ impl DeliveryEffects {
     ) -> Vec<&'a Recipient> {
         recipients
             .iter()
-            .filter(|recipient| {
-                self.category.is_none_or(|category| {
-                    preferences
-                        .get(&recipient.id)
-                        .map_or(Choice::On, |choices| choices.choice(category))
-                        == Choice::On
-                })
-            })
+            .filter(|recipient| self.opted_in(recipient.id, preferences))
             .collect()
+    }
+
+    /// Whether the account's choice for this notice's category leaves its email on.
+    pub(super) fn opted_in(
+        &self,
+        account: Uuid,
+        preferences: &HashMap<Uuid, NotificationPreferences>,
+    ) -> bool {
+        self.category.is_none_or(|category| {
+            preferences
+                .get(&account)
+                .map_or(Choice::On, |choices| choices.choice(category))
+                == Choice::On
+        })
     }
 
     fn intent<'a>(
@@ -163,7 +170,7 @@ pub(super) async fn write_deliveries(
     if !kept.inbox.is_empty() {
         delivery.check_previous()?;
     }
-    // A notice intent sits in the Inbox's scope, a batched one in the event's tenant.
+    // A notice intent sits in the Inbox's scope, a batched or reminder one in the event's tenant.
     let rows = match pace {
         EmailPace::AtOnce => delivery
             .eligible(&kept.inbox, preferences)
@@ -171,10 +178,23 @@ pub(super) async fn write_deliveries(
             .map(|recipient| event_intent(update, recipient, NOTICE_PURPOSE, now))
             .collect(),
         EmailPace::Batched => {
-            let recipients = delivery.eligible(&kept.event_tenant, preferences);
+            let recipients: Vec<_> = delivery
+                .eligible(&kept.event_tenant, preferences)
+                .into_iter()
+                .filter(|recipient| {
+                    recipient
+                        .person_id
+                        .is_none_or(|person| !update.identical.contains(&person))
+                })
+                .collect();
             batch_intents(transaction, update, &recipients, now).await?
         }
         EmailPace::Gathered => return Ok(()),
+        EmailPace::Reminder => delivery
+            .eligible(&kept.event_tenant, preferences)
+            .into_iter()
+            .map(|recipient| event_intent(update, recipient, REMINDER_PURPOSE, now))
+            .collect(),
     };
     DeliveryRows::new(transaction).insert_many(&rows).await?;
     Ok(())

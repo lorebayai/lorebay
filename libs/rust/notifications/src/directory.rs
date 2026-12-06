@@ -6,6 +6,7 @@ use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
+use url::Url;
 use uuid::Uuid;
 
 use crate::RenderedText;
@@ -79,6 +80,16 @@ pub trait RecipientDirectory: Send + Sync {
         tenant_ids: &'a [Uuid],
     ) -> BoxFuture<'a, Result<BTreeMap<Uuid, String>>>;
 
+    /// The candidates identical in words and options to an earlier open question from the same
+    /// asker to the same person, as `(request_id, person_id)` pairs, read from Core's current text.
+    /// The candidates name no asker: Core compares the asker, words and options, and answers a pair
+    /// only while its earlier request is open and still waits on the person. Return an error if
+    /// the read failed or is incomplete.
+    fn identical_questions<'a>(
+        &'a self,
+        candidates: &'a [IdenticalAsk],
+    ) -> BoxFuture<'a, Result<HashSet<(Uuid, Uuid)>>>;
+
     /// Kept names of moments the account is a recipient of, whose objects may be gone. Answer as
     /// Core's `FactsReader::Recipient` with every person ID the account holds or has held in any
     /// tenant, removed ones included: a moment may belong to another tenant than the namespace.
@@ -87,6 +98,17 @@ pub trait RecipientDirectory: Send + Sync {
         reader: &'a NotificationReader,
         event_ids: &'a [Uuid],
     ) -> BoxFuture<'a, Result<HashMap<Uuid, BTreeMap<Uuid, String>>>>;
+}
+
+/// A question to check against the open questions waiting on the same person.
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct IdenticalAsk {
+    pub request_id: Uuid,
+    pub person_id: Uuid,
+    pub tenant_id: Uuid,
+    /// The person's earlier questions that may still be open, in the order their emails were owed.
+    pub earlier: Vec<Uuid>,
 }
 
 /// An account lookup for a send attempt. A stored address needs only an account status check.
@@ -195,6 +217,33 @@ pub struct NotificationFacts {
     pub identical_open_requests: u32,
     #[builder(default = None)]
     pub relay_decision: Option<Box<RelayDecision>>,
+    /// What a request email of Core's request types states; a Ready answer for one without it retries.
+    #[builder(default = None)]
+    pub request: Option<Box<RequestFacts>>,
+}
+
+/// What a request email states, read from Core at send; names come in `NotificationFacts::names`.
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct RequestFacts {
+    pub asker_id: Uuid,
+    /// The asker's provenance line for this reader.
+    pub provenance: String,
+    pub target_key: Option<String>,
+    pub target_title: String,
+    pub words: String,
+    pub options: Vec<String>,
+    /// When it started blocking; set only for a Blocking request.
+    pub blocking_since: Option<DateTime<Utc>>,
+    /// When the request started waiting on this reader.
+    pub waiting_since: DateTime<Utc>,
+    /// The request's short link, opening its target with the request in view; on the server's web
+    /// base, or the email omits it.
+    pub link: Url,
+    /// Whether the reader has a chat for the request, for the footer's "or in your own agent's chat".
+    pub has_chat: bool,
+    /// For a request passed on, the person it waited on before.
+    pub passed_from: Option<Uuid>,
 }
 
 /// Facts for one authorized relay entry, with names supplied in `NotificationFacts::names`.

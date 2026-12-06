@@ -13,8 +13,14 @@ use typed_builder::TypedBuilder;
 use url::Url;
 use uuid::Uuid;
 
+use crate::RequestFacts;
+use crate::email::action_url;
+
 pub use kind::*;
 pub use registry::*;
+pub(crate) use requests::{
+    WAITING_KEY, is_question, is_request_type, is_waiting_question, stored_kind_word,
+};
 
 /// Releases the account's sign-in and security settings.
 pub const SIGN_IN_SECURITY: Surface = Surface("sign_in_security");
@@ -128,6 +134,8 @@ pub enum EmailPace {
     AtOnce,
     Batched,
     Gathered,
+    /// Due at once, outside any batching window, and rechecked at send as a request.
+    Reminder,
 }
 
 /// The scope in which the type writes its rows.
@@ -169,12 +177,15 @@ pub struct RenderContext {
     pub released: Arc<dyn Fn(Surface) -> bool + Send + Sync>,
     /// Whether the server's notifier offers `email`.
     pub offers_email: bool,
-    /// Display names of the people, agents, spaces, orgs and tokens the fields name, by ID.
+    /// Display names of the people, agents, spaces, orgs and tokens the fields and request facts name, by ID.
     #[builder(default = BTreeMap::new())]
     pub names: BTreeMap<Uuid, String>,
     /// Each namespace's current slug by tenant ID, for web addresses.
     #[builder(default = BTreeMap::new())]
     pub slugs: BTreeMap<Uuid, String>,
+    /// What a request or reminder email states, read at send.
+    #[builder(default = None)]
+    pub request: Option<Box<RequestFacts>>,
 }
 
 /// The text and optional action of an update or email.
@@ -249,6 +260,20 @@ impl RenderContext {
     pub(crate) fn name(&self, id: Option<Uuid>) -> Option<&str> {
         self.names.get(&id?).map(String::as_str)
     }
+
+    /// A web link to a path in the tenant's namespace; absent without a web base or a non-blank slug.
+    pub(crate) fn namespace_link(&self, tenant: Uuid, path: &str, label: &str) -> Option<Link> {
+        let slug = self
+            .slugs
+            .get(&tenant)
+            .filter(|slug| !slug.trim().is_empty())?;
+        let mut url = action_url(self.web_base.as_ref()?, path)?;
+        url.query_pairs_mut().append_pair("namespace", slug);
+        Some(Link {
+            label: label.into(),
+            url,
+        })
+    }
 }
 
 impl RenderedText {
@@ -303,6 +328,7 @@ impl Debug for RenderContext {
     }
 }
 
+// TODO(#447): register the goal moments' types.
 /// Core's declarations in registration order.
 pub fn core_types() -> Vec<NotificationType> {
     let mut types = account::types();
@@ -312,6 +338,7 @@ pub fn core_types() -> Vec<NotificationType> {
     types.extend(knowledge::types());
     types.extend(agents::types());
     types.extend(tokens::types());
+    types.extend(requests::types());
     types
 }
 
@@ -333,6 +360,7 @@ mod kind;
 mod knowledge;
 mod moments;
 mod registry;
+mod requests;
 mod spaces;
 mod tasks;
 mod tenancy;

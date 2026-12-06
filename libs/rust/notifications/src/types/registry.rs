@@ -6,7 +6,10 @@ use tracing::error;
 
 use super::EmailRule::{Always, ByCategory, Never};
 use super::NotificationClass::{Activity, Security, Transactional};
-use super::{Fields, HostKind, NotificationType, RenderContext, RenderedText, UpdateKind};
+use super::{
+    Category, EmailPace, Fields, HostKind, NotificationType, RenderContext, RenderedText,
+    UpdateKind,
+};
 
 /// A checked catalog of notification types and the event schemas they read.
 #[derive(Debug)]
@@ -175,18 +178,7 @@ fn validate_type<'a>(
         });
     }
 
-    if !matches!(
-        (notice.class, &notice.email, notice.address.is_some()),
-        (Activity { category: None }, Always { .. }, true)
-            | (Activity { category: None }, Never, false)
-            | (Activity { category: Some(_) }, ByCategory { .. }, false)
-            | (Security, Always { .. }, false)
-            | (Transactional, Always { .. } | Never, false)
-    ) {
-        return Err(TypeRegistryError::ClassAndEmail {
-            key: notice.key.clone(),
-        });
-    }
+    check_class_and_email(notice)?;
     if notice.address.is_some() && notice.update_kind.is_some() {
         return Err(TypeRegistryError::AddressedInbox {
             key: notice.key.clone(),
@@ -207,6 +199,46 @@ fn validate_type<'a>(
                 key: kind.key.clone(),
             });
         }
+    }
+    Ok(())
+}
+
+fn check_class_and_email(notice: &NotificationType) -> Result<(), TypeRegistryError> {
+    let reminds = matches!(
+        notice.email,
+        Always {
+            pace: EmailPace::Reminder,
+            ..
+        } | ByCategory {
+            pace: EmailPace::Reminder
+        }
+    );
+    if reminds
+        && !matches!(
+            (notice.class, &notice.email),
+            (
+                Activity {
+                    category: Some(Category::WaitingOnYou)
+                },
+                ByCategory { .. }
+            )
+        )
+    {
+        return Err(TypeRegistryError::ClassAndEmail {
+            key: notice.key.clone(),
+        });
+    }
+    if !matches!(
+        (notice.class, &notice.email, notice.address.is_some()),
+        (Activity { category: None }, Always { .. }, true)
+            | (Activity { category: None }, Never, false)
+            | (Activity { category: Some(_) }, ByCategory { .. }, false)
+            | (Security, Always { .. }, false)
+            | (Transactional, Always { .. } | Never, false)
+    ) {
+        return Err(TypeRegistryError::ClassAndEmail {
+            key: notice.key.clone(),
+        });
     }
     Ok(())
 }

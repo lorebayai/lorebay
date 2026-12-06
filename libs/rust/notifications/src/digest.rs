@@ -74,6 +74,7 @@ pub struct DigestUpdates {
     pub total: u64,
 }
 
+// TODO(#447): implement the request and goal sections over Core's reads.
 /// Adds no requests or goals to an Inbox digest.
 pub struct NoDigestSections;
 

@@ -40,7 +40,7 @@ use self::recipients::prepare;
 pub const NOTIFICATIONS_LEASE: LeaseKey = LeaseKey::new(3);
 pub const NOTIFICATIONS_CONSUMER: &str = "notifications";
 /// Raised by hand whenever what the consumer writes changes, including when a type is added.
-pub const NOTIFICATIONS_HANDLER_VERSION: i32 = 4;
+pub const NOTIFICATIONS_HANDLER_VERSION: i32 = 5;
 pub const INBOX_KIND: &str = "inbox";
 
 // TODO(#355): register with the server's types, directory, bus and release gates.
@@ -304,6 +304,8 @@ struct PreparedUpdate {
     delivery: DeliveryEffects,
     recipients: Vec<Recipient>,
     part_limit: usize,
+    // People whose copy of this question repeats an open one: they get no intent, so the agent's hour counts nothing.
+    identical: HashSet<Uuid>,
 }
 
 // A Personal-namespace update sits outside the event's tenant, where batched intents, batching windows and relay items sit.

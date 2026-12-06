@@ -18,10 +18,10 @@ use lorebay_jobs::{JobRunner, RunningJobs};
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
     AccountEmailRead, AccountEmailState, CurrentNotification, EmailLookup, EmailPace, EmailRule,
-    InboxQuery, NOTIFICATIONS_CONSUMER, NoNotifier, NotificationCandidate, NotificationClass,
-    NotificationConsumer, NotificationReadKind, NotificationReader, NotificationSource,
-    NotificationType, Notifier, PipelineSettings, RecipientDirectory, SIGN_IN_SECURITY,
-    TypeRegistry, core_types, list_inbox,
+    IdenticalAsk, InboxQuery, NOTIFICATIONS_CONSUMER, NoNotifier, NotificationCandidate,
+    NotificationClass, NotificationConsumer, NotificationReadKind, NotificationReader,
+    NotificationSource, NotificationType, Notifier, PipelineSettings, RecipientDirectory,
+    SIGN_IN_SECURITY, TypeRegistry, core_types, list_inbox,
 };
 use lorebay_types::{Parts, SystemClock};
 use sea_orm::DatabaseTransaction;
@@ -219,6 +219,7 @@ pub(super) struct Directory {
     pub unavailable_reader: Arc<RwLock<Option<Uuid>>>,
     pub unavailable_kept_reader: Arc<RwLock<Option<Uuid>>>,
     pub current_digest: HashMap<(Uuid, Uuid), CurrentNotification>,
+    pub summaries: HashMap<(Uuid, Uuid), CurrentNotification>,
     pub digest_scopes: HashMap<(Uuid, Uuid), CurrentNotification>,
     pub previous: HashMap<Uuid, String>,
     pub previous_failure: Option<HandlerFailure>,
@@ -226,6 +227,9 @@ pub(super) struct Directory {
     pub names: Arc<RwLock<HashMap<Uuid, String>>>,
     pub slugs: HashMap<Uuid, String>,
     pub kept: HashMap<Uuid, BTreeMap<Uuid, String>>,
+    pub identical: HashSet<(Uuid, Uuid)>,
+    pub identical_failure: Option<HandlerFailure>,
+    pub asked: Arc<RwLock<Vec<IdenticalAsk>>>,
     pub database: Option<Database>,
 }
 
@@ -315,6 +319,12 @@ impl RecipientDirectory for Directory {
                         self.digest_scopes
                             .get(&(reader.account_id, reader.tenant_id?))
                     }
+                    NotificationSource::Slot { .. }
+                        if candidate.kind == NotificationReadKind::Request =>
+                    {
+                        self.summaries
+                            .get(&(reader.account_id, candidate.agent_id?))
+                    }
                     NotificationSource::Slot { .. } => None,
                 }?;
                 Some((candidate.id, current.clone()))
@@ -362,6 +372,25 @@ impl RecipientDirectory for Directory {
             |failure| Err(anyhow::Error::new(DatabaseTimeout).context(failure)),
         );
         Box::pin(ready(slugs))
+    }
+
+    fn identical_questions<'a>(
+        &'a self,
+        candidates: &'a [IdenticalAsk],
+    ) -> BoxFuture<'a, Result<HashSet<(Uuid, Uuid)>>> {
+        if let Some(failure) = self.identical_failure {
+            return Box::pin(ready(Err(
+                anyhow::Error::new(DatabaseTimeout).context(failure)
+            )));
+        }
+        let mut asked = self.asked.write().unwrap_or_else(PoisonError::into_inner);
+        asked.extend(candidates.iter().cloned());
+        let identical = candidates
+            .iter()
+            .map(|ask| (ask.request_id, ask.person_id))
+            .filter(|pair| self.identical.contains(pair))
+            .collect();
+        Box::pin(ready(Ok(identical)))
     }
 
     fn moment_facts<'a>(

@@ -86,6 +86,7 @@ pub(crate) const RECORD_RECIPIENT: &str = "record";
 pub(crate) const BATCHED_PURPOSE: &str = "batched";
 pub(crate) const DIGEST_PURPOSE: &str = "digest";
 pub(crate) const NOTICE_PURPOSE: &str = "notice";
+pub(crate) const REMINDER_PURPOSE: &str = "reminder";
 pub(crate) const RELAY_PURPOSE: &str = "relay_copy";
 pub(crate) const REQUEST_PURPOSE: &str = "request";
 const EVENT_KEEP: TimeDelta = TimeDelta::days(90);

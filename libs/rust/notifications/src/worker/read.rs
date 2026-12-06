@@ -8,7 +8,8 @@ use lorebay_database::Database;
 use uuid::Uuid;
 
 use crate::delivery::{
-    ACCOUNT_RECIPIENT, BATCHED_PURPOSE, DIGEST_PURPOSE, NOTICE_PURPOSE, REQUEST_PURPOSE,
+    ACCOUNT_RECIPIENT, BATCHED_PURPOSE, DIGEST_PURPOSE, NOTICE_PURPOSE, REMINDER_PURPOSE,
+    REQUEST_PURPOSE,
 };
 use crate::entity::notification_delivery::Model;
 use crate::preferences::preferences_for_accounts;
@@ -165,7 +166,10 @@ impl BatchReads {
             Some(CurrentNotification::Ready(facts)) => Ok(facts.clone()),
             Some(CurrentNotification::Denied) => Err(Resolution::Skipped(Reason::NoAccess)),
             Some(CurrentNotification::Resolved)
-                if matches!(row.purpose.as_str(), REQUEST_PURPOSE | BATCHED_PURPOSE) =>
+                if matches!(
+                    row.purpose.as_str(),
+                    REQUEST_PURPOSE | REMINDER_PURPOSE | BATCHED_PURPOSE
+                ) =>
             {
                 Err(Resolution::Skipped(Reason::Resolved))
             }
@@ -288,7 +292,7 @@ fn kept_read(
 fn candidate(row: &Model) -> Option<NotificationCandidate> {
     let kind = match row.purpose.as_str() {
         NOTICE_PURPOSE | DIGEST_PURPOSE => NotificationReadKind::Notice,
-        BATCHED_PURPOSE | REQUEST_PURPOSE => NotificationReadKind::Request,
+        BATCHED_PURPOSE | REMINDER_PURPOSE | REQUEST_PURPOSE => NotificationReadKind::Request,
         _ => return None,
     };
     let source = if let Some(id) = row.event_id {

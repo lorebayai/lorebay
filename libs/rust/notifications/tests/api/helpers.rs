@@ -19,8 +19,8 @@ use lorebay_jobs::{
 };
 use lorebay_notifications::{
     Channel, Delivery, DeliverySettings, DeliveryWorker, EmailClass, NoDigestSections, Notifier,
-    NotifierCapabilities, RecipientDirectory, RenderContext, RenderedEmail, TypeRegistry,
-    UnsubscribeKeys,
+    NotifierCapabilities, RecipientDirectory, RenderContext, RenderedEmail, RequestFacts,
+    TypeRegistry, UnsubscribeKeys,
 };
 use lorebay_testkit::database::{PostgresDatabase, postgres, sqlite};
 use lorebay_types::{Clock, Secret, Surface};
@@ -312,4 +312,20 @@ async fn open(url: Secret<String>, leases: Arc<dyn JobLeases>) -> Result<TestDat
     admin.close().await?;
     let database = Database::connect(&options).await?;
     Ok(TestDatabase { database, leases })
+}
+
+pub(super) fn request_facts() -> Result<RequestFacts> {
+    Ok(RequestFacts::builder()
+        .asker_id(Uuid::from_u128(1_902))
+        .provenance("Harbor, working for Ana")
+        .target_key(Some("T-38".to_owned()))
+        .target_title("Refunds batch 3")
+        .words("Can the refund batch go out today?")
+        .options(vec!["Yes".to_owned(), "No".to_owned()])
+        .blocking_since(None)
+        .waiting_since(AT.parse::<DateTime<Utc>>()?)
+        .link(Url::parse("https://lorebay.example.com/team/r/k3x9")?)
+        .has_chat(false)
+        .passed_from(None)
+        .build())
 }
