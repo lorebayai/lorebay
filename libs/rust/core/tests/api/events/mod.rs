@@ -26,6 +26,7 @@ use self::harness::{
 mod committed_prefix;
 mod handler_database;
 mod harness;
+mod moment_facts;
 mod recipients;
 mod registration;
 mod retention_publication;

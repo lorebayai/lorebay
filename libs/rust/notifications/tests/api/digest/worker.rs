@@ -20,7 +20,7 @@ use crate::helpers::{
     CapturingNotifier, TestClock, TestDatabase, run_worker, with_database, worker_settings,
 };
 use crate::inbox::inbox_query;
-use crate::pipeline::{Directory, account_event, fan_out};
+use crate::pipeline::{Directory, account_event, fan_out, set_unavailable_kept_reader};
 use crate::unsubscribe::keys;
 
 const ACCOUNT: Uuid = Uuid::from_u128(1);
@@ -71,6 +71,8 @@ async fn digest_retries_frozen_window_and_counts_scoped_unread_updates() -> Resu
         .await?;
 
         issue(db, &mut directory, &clock, (second, "Europe/Athens"), 2).await?;
+        mail.retry_unreadable_kept_names(db, &directory, &clock, "2026-12-05")
+            .await?;
         let second_attempt = mail
             .tick(
                 db,
@@ -86,14 +88,7 @@ async fn digest_retries_frozen_window_and_counts_scoped_unread_updates() -> Resu
         mail.tick(db, &directory, &clock, ("2026-12-05", DeliveryState::Sent))
             .await?;
 
-        let asked = take(
-            &mut *mail
-                .sections
-                .0
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner),
-        );
-        assert_windows(&asked, first, second)?;
+        assert_windows(&mail.asks(), first, second)?;
         assert_messages(&mail.notifier.emails())?;
         Ok(())
     })
@@ -282,12 +277,67 @@ impl DigestMail {
         }
     }
 
+    fn asks(&self) -> Vec<DigestAsk> {
+        take(
+            &mut *self
+                .sections
+                .0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        )
+    }
+
     async fn tick(
         &self,
         db: &TestDatabase,
         directory: &Directory,
         clock: &Arc<TestClock>,
         (date, state): (&str, DeliveryState),
+    ) -> Result<DeliveryIntent> {
+        self.run_until(db, directory, clock, |row| {
+            row.source_key.starts_with("digest:")
+                && row.source_key.ends_with(date)
+                && row.state == state
+                && row.attempts > 0
+                && (state != DeliveryState::Pending
+                    || row.reason.as_deref() == Some("provider_retry"))
+        })
+        .await
+    }
+
+    async fn retry_unreadable_kept_names(
+        &self,
+        db: &TestDatabase,
+        directory: &Directory,
+        clock: &Arc<TestClock>,
+        date: &str,
+    ) -> Result<()> {
+        set_unavailable_kept_reader(directory, Some(ACCOUNT));
+        let retry = self
+            .run_until(db, directory, clock, |row| {
+                row.source_key.starts_with("digest:")
+                    && row.source_key.ends_with(date)
+                    && row.state == DeliveryState::Pending
+                    && row.reason.as_deref() == Some("core_unavailable")
+            })
+            .await
+            .context("a digest whose kept names are unreadable retries")?;
+        assert_eq!(
+            self.notifier.emails().len(),
+            1,
+            "A digest whose kept names are unreadable sends no email"
+        );
+        set_unavailable_kept_reader(directory, None);
+        clock.set(retry.next_attempt_at);
+        Ok(())
+    }
+
+    async fn run_until(
+        &self,
+        db: &TestDatabase,
+        directory: &Directory,
+        clock: &Arc<TestClock>,
+        matches: impl Fn(&DeliveryIntent) -> bool,
     ) -> Result<DeliveryIntent> {
         let keys = keys()?;
         let mut settings = worker_settings(
@@ -298,15 +348,7 @@ impl DigestMail {
         )?;
         settings.sections = self.sections.clone();
         let jobs = run_worker(db, TypeRegistry::new(types_with_inbox_target()?)?, settings).await?;
-        let result = delivery_when(db, ACCOUNT, |row| {
-            row.source_key.starts_with("digest:")
-                && row.source_key.ends_with(date)
-                && row.state == state
-                && row.attempts > 0
-                && (state != DeliveryState::Pending
-                    || row.reason.as_deref() == Some("provider_retry"))
-        })
-        .await;
+        let result = delivery_when(db, ACCOUNT, matches).await;
         jobs.stop().await;
         result
     }

@@ -20,7 +20,7 @@ use crate::{
     EmailRule, Fields, NotificationCandidate, NotificationClass, NotificationFacts,
     NotificationObject, NotificationReadKind, NotificationRefs, NotificationSource,
     NotificationType, RenderContext, RenderedEmail, RenderedText, one_click_unsubscribe,
-    unsubscribe_page, unsubscribe_token,
+    unsubscribe_page, unsubscribe_token, with_moment_facts,
 };
 
 use super::claim::{Reason, Resolution};
@@ -409,12 +409,13 @@ async fn recipient(
     match row.recipient_kind.as_str() {
         ACCOUNT_RECIPIENT => {
             let address = reads.address(row).await?;
-            let facts = if row.purpose == RELAY_PURPOSE {
+            let mut facts = if row.purpose == RELAY_PURPOSE {
                 NotificationFacts::default()
             } else {
                 reads.facts(row).await?
             };
             let zone = reads.zone(row.recipient_id).await?;
+            facts.names = with_moment_facts(facts.names, reads.kept(row).await?.as_ref());
             Ok((address, zone, facts))
         }
         RECORD_RECIPIENT if matches!(row.purpose.as_str(), NOTICE_PURPOSE | REQUEST_PURPOSE) => {

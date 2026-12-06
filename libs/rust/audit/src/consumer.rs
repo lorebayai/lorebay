@@ -5,12 +5,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_core::{
     APPLY_FAILED, ActorChannel, ActorKind, Applied, BATCH_SIZE, ChangeConsumer, Event,
     HandlerFailure, HandlerVersion, Hint, LiveBus, LogHandler, OWNER_AUTHORIZED, RESYNC_KIND,
-    RecordRef, Scope, Start,
+    RecordRef, Scope, Start, hold_moment_facts,
 };
 use lorebay_database::{Database, WriteError};
 use lorebay_jobs::LeaseKey;
@@ -28,10 +28,11 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::entity::audit_event::{ActiveModel, Column, Entity};
+use crate::retention::AUDIT_RETENTION;
 
 pub const AUDIT_CONSUMER: &str = "audit";
 /// Raised by hand whenever what the consumer writes changes.
-pub const AUDIT_HANDLER_VERSION: i32 = 3;
+pub const AUDIT_HANDLER_VERSION: i32 = 4;
 pub const AUDIT_LEASE: LeaseKey = LeaseKey::new(4);
 
 /// Answers whether the audit log records a tenant's events at a time. A Personal namespace answers false.
@@ -88,6 +89,11 @@ impl AuditConsumer {
             .on_conflict(OnConflict::column(Column::EventId).do_nothing().to_owned())
             .exec_without_returning(transaction)
             .await?;
+        let expires_at = event
+            .occurred_at
+            .checked_add_signed(TimeDelta::from_std(AUDIT_RETENTION)?)
+            .context("the audit entry's expiry is outside the timestamp range")?;
+        hold_moment_facts(transaction, event.id, expires_at).await?;
         if inserted > 0
             && let Some(bus) = &self.bus
         {

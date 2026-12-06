@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 use chrono::{DateTime, Utc};
@@ -12,7 +13,7 @@ use crate::repository::notification_delivery::DeliveryRows;
 use crate::{
     Action, CurrentNotification, DeliveryWorker, DigestAsk, DigestContributions, DigestUpdateLine,
     DigestUpdates, Fields, Link, NotificationCandidate, NotificationReadKind, NotificationReader,
-    NotificationSource, RenderContext, RenderedText,
+    NotificationSource, RenderContext, RenderedText, with_moment_facts,
 };
 
 use super::{Content, Reason, Resolution, WAITING_ACTION, named, reader, unrenderable};
@@ -149,10 +150,19 @@ impl DeliveryWorker {
         if candidates.is_empty() {
             return Ok(());
         }
-        let current = self
-            .settings
-            .directory
+        let directory = &self.settings.directory;
+        let current = directory
             .read_notifications(scope, &candidates)
+            .await
+            .map_err(|_| Resolution::unavailable())?;
+        let events: Vec<_> = page
+            .iter()
+            .map(|update| update.row.event_id)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let kept = directory
+            .moment_facts(scope, &events)
             .await
             .map_err(|_| Resolution::unavailable())?;
         for (update, candidate) in page.into_iter().zip(candidates) {
@@ -165,7 +175,7 @@ impl DeliveryWorker {
                 continue;
             };
             let context = RenderContext {
-                names: facts.names.clone(),
+                names: with_moment_facts(facts.names.clone(), kept.get(&update.row.event_id)),
                 ..context.clone()
             };
             if let Some(text) = self.registry.render(&candidate.type_key, &fields, &context) {

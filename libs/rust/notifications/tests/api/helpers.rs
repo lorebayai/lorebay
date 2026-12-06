@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::env;
 use std::mem::take;
 use std::slice::from_ref;
@@ -10,7 +10,8 @@ use chrono::{DateTime, Utc};
 use futures_util::future::{BoxFuture, ready};
 use jiff::tz::TimeZone;
 use lorebay_core::{
-    ChangeConsumer, Event, EventLog, EventWake, Hint, LiveMessage, register_positions,
+    ChangeConsumer, Event, EventLog, EventWake, Hint, LiveMessage, keep_moment_facts,
+    register_positions,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, migrate};
 use lorebay_jobs::{
@@ -178,11 +179,24 @@ pub(super) async fn append_positioned(database: &Database, events: &[Event]) -> 
     database
         .write(async |tx| log.append(tx, events).await)
         .await?;
-    let mut assigned = capture
-        .0
-        .lock()
-        .map_err(|error| anyhow::anyhow!("{error}"))?;
-    Ok(take(&mut *assigned))
+    capture.take()
+}
+
+/// Keeps the moment's names in the write that appends it, before the append, as Core requires.
+pub(super) async fn append_with_facts(
+    database: &Database,
+    event: &Event,
+    names: &BTreeMap<Uuid, String>,
+) -> Result<Vec<Event>> {
+    let capture = Arc::new(AppendedEvents::default());
+    let log = EventLog::new(vec![capture.clone()], EventWake::default());
+    database
+        .write(async |tx| {
+            keep_moment_facts(tx, event, names).await?;
+            log.append(tx, from_ref(event)).await
+        })
+        .await?;
+    capture.take()
 }
 
 pub(super) async fn append(database: &Database, events: &[Event]) -> Result<()> {
@@ -241,6 +255,13 @@ pub(super) fn render_context() -> Result<RenderContext> {
 
 #[derive(Default)]
 struct AppendedEvents(Mutex<Vec<Event>>);
+
+impl AppendedEvents {
+    fn take(&self) -> Result<Vec<Event>> {
+        let mut assigned = self.0.lock().map_err(|error| anyhow::anyhow!("{error}"))?;
+        Ok(take(&mut *assigned))
+    }
+}
 
 impl ChangeConsumer for AppendedEvents {
     fn name(&self) -> &str {

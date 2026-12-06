@@ -16,9 +16,9 @@ use lorebay_database::{Database, DatabaseTimeout, WriteError, is_database_timeou
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
     HostKind, InboxQuery, InboxUpdate, KindGroup, MarkError, MarkOperationError,
-    NOTIFICATIONS_GENERATION, NotificationConsumer, NotificationType, RecipientDirectory,
-    TypeRegistry, UpdateKind, core_types, find_update, list_deliveries, list_inbox, mark_read,
-    mark_unread, parse_update_code, unread_count,
+    NOTIFICATIONS_GENERATION, NotificationConsumer, NotificationReader, NotificationType,
+    RecipientDirectory, TypeRegistry, UpdateKind, core_types, find_update, list_deliveries,
+    list_inbox, mark_read, mark_unread, parse_update_code, unread_count, with_moment_facts,
 };
 use sea_orm::sea_query::{Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, DeriveIden};
@@ -113,6 +113,10 @@ async fn removal_reaches_the_personal_namespace() -> Result<()> {
         event.metadata.insert("left".into(), json!(false));
         directory.personal.insert(account, personal);
         directory.memberships.insert(account, vec![personal]);
+        directory.kept.insert(
+            event.id,
+            BTreeMap::from([(tenant, "Stale org".into()), (actor, "Stale name".into())]),
+        );
         *directory.names.write().unwrap() =
             HashMap::from([(tenant, "Former org".into()), (actor, "Former name".into())]);
         let bus = Arc::new(InProcessLiveBus::default());
@@ -139,15 +143,38 @@ async fn removal_reaches_the_personal_namespace() -> Result<()> {
         );
         *directory.names.write().unwrap() =
             HashMap::from([(tenant, "Cartography".into()), (actor, "Sam".into())]);
-        let mut context = render_context()?;
-        context.names = directory.names(&[tenant, actor]).await?;
-        let rendered = TypeRegistry::new(core_types())?
-            .render(&row.type_key, &row.fields, &context)
-            .context("missing removal renderer")?;
-        assert_eq!(rendered.lines, ["You were removed from Cartography by Sam"]);
+        let rendered = render_removal(&directory, account, &row, (tenant, actor)).await?;
+        assert_eq!(
+            rendered,
+            ["You were removed from Cartography by Sam"],
+            "current names win over kept names"
+        );
         Ok(())
     })
     .await
+}
+
+async fn render_removal(
+    directory: &Directory,
+    account: Uuid,
+    row: &InboxUpdate,
+    (tenant, actor): (Uuid, Uuid),
+) -> Result<Vec<String>> {
+    let reader = NotificationReader {
+        account_id: account,
+        tenant_id: row.tenant_id,
+        person_id: row.person_id,
+    };
+    let kept = directory.moment_facts(&reader, &[row.event_id]).await?;
+    let mut context = render_context()?;
+    context.names = with_moment_facts(
+        directory.names(&[tenant, actor]).await?,
+        kept.get(&row.event_id),
+    );
+    let rendered = TypeRegistry::new(core_types())?
+        .render(&row.type_key, &row.fields, &context)
+        .context("missing removal renderer")?;
+    Ok(rendered.lines)
 }
 
 #[tokio::test]
