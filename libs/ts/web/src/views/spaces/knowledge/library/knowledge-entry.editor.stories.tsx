@@ -1,6 +1,6 @@
 import { Button } from "@lorebay/ui/button";
 import { useState } from "react";
-import { expect, within } from "storybook/test";
+import { expect, waitFor, within } from "storybook/test";
 import {
   admittedSampleDestination,
   sampleRouteAddress,
@@ -171,7 +171,7 @@ export const EntryAliasAfterEditing: Story = {
     const title = () => canvas.getByRole("textbox", { name: "Title" });
     async function menu(name: string, action: string) {
       await userEvent.click(
-        canvas.getByRole("button", { name: `More for ${name}` }),
+        await canvas.findByRole("button", { name: `More for ${name}` }),
       );
       await userEvent.click(
         await page.findByRole("menuitem", { name: action }),
@@ -179,7 +179,7 @@ export const EntryAliasAfterEditing: Story = {
     }
     async function publish() {
       await userEvent.click(canvas.getByRole("button", { name: "Publish" }));
-      const confirm = await page.findByRole("dialog", {
+      const confirm = await page.findByRole("region", {
         name: "Publish this change?",
       });
       await userEvent.click(
@@ -197,8 +197,13 @@ export const EntryAliasAfterEditing: Story = {
       await expect(manual.ownerDocument.getSelection()?.toString()).toBe(
         copied,
       );
-      await userEvent.click(page.getByRole("button", { name: "Close" }));
-      await expect(manual).not.toBeVisible();
+      const copyDialog = page.getByRole("dialog", { name: "Copy this text" });
+      await userEvent.click(
+        within(copyDialog).getByRole("button", { name: "Close" }),
+      );
+      await waitFor(async () => {
+        await expect(manual).not.toBeVisible();
+      });
     }
 
     await userEvent.clear(title());

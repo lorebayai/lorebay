@@ -90,17 +90,19 @@ export const LibraryLinkCopyRefused: Story = {
 };
 
 export const LibraryEvidence: Story = {
-  ...story("default"),
+  ...story("default", true),
   name: "Open the evidence list from Files",
-  play: async ({ canvas, userEvent }) => {
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(
       canvas.getByRole("button", { name: "See all · Evidence for checks" }),
     );
     await expect(
-      await canvas.findByRole("button", { name: "Evidence: Backs a check" }),
+      await page.findByRole("button", { name: "Sort: By goal" }),
     ).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Filters · 1" }));
     await expect(
-      canvas.getByRole("heading", { name: "All files" }),
+      await page.findByRole("button", { name: "Remove Backs a check" }),
     ).toBeVisible();
   },
 };

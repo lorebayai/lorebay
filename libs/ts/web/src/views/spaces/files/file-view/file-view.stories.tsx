@@ -215,8 +215,8 @@ export const RestoreTheOlderCopy: Story = {
       await page.findByRole("button", { name: "Restore version" }),
     );
     await expect(await canvas.findByText("Restored v1 as v3")).toBeVisible();
-    await expect(
-      canvas.getByRole("heading", { name: /Crew FAQ/ }),
-    ).toBeVisible();
+    const file = within(canvas.getByRole("article", { name: "Crew FAQ" }));
+    await expect(file.getByText("crew-faq.md")).toBeVisible();
+    await expect(file.getByText("Restored from v1")).toBeVisible();
   },
 };

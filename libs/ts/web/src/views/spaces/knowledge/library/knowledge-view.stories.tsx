@@ -1,4 +1,4 @@
-import { expect, within } from "storybook/test";
+import { expect, waitFor, within } from "storybook/test";
 import { knowledgeSpaceLink } from "../../../../sample/knowledge";
 import { trackClipboardRefusal } from "../../../../sample/story-clipboard";
 import type { Meta, StoryObj } from "@storybook/react-vite";
@@ -142,11 +142,12 @@ export const OpensConnectionPrompt: Story = {
     await userEvent.click(
       canvas.getByRole("button", { name: "Connect your tool" }),
     );
-    await expect(
-      await within(canvasElement.ownerDocument.body).findByRole("dialog", {
-        name: "Connect your tool",
-      }),
-    ).toBeVisible();
+    const page = within(canvasElement.ownerDocument.body);
+    await waitFor(async () => {
+      await expect(
+        page.getByRole("dialog", { name: "Connect your tool" }),
+      ).toBeVisible();
+    });
   },
 };
 

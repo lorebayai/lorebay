@@ -89,7 +89,7 @@ export const RecordedLinkCopyRefused: Story = {
       canvas.getByRole("button", { name: "More link actions" }),
     );
     await userEvent.click(await page.findByText("Copy link"));
-    const manual = await page.findByLabelText("Recorded link");
+    const manual = await page.findByText(recorded.href, { selector: "code" });
     await expect(manual).toHaveTextContent(recorded.href);
     await expect(clipboard.writes).toEqual([recorded.href]);
     await expect(manual.ownerDocument.getSelection()?.toString()).toBe(

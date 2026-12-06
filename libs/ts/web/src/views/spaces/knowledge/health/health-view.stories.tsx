@@ -1,6 +1,6 @@
 import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
 import { HealthView as KnowledgeHealth } from "./health-view";
-import { expect, within } from "storybook/test";
+import { expect, waitFor, within } from "storybook/test";
 import { knowledgeSample } from "../../../../sample/knowledge";
 import { requiredFixture } from "../../../../sample/required-fixture";
 import type { Meta, StoryObj } from "@storybook/react-vite";
@@ -85,5 +85,31 @@ export const ProjectedBrokenLink: Story = {
     await expect(
       canvas.getByRole("button", { name: new RegExp(readableEntry.name) }),
     ).toBeVisible();
+  },
+};
+
+export const MarkReviewDate: Story = {
+  ...story("health"),
+  name: "Mark an entry up to date from Health",
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(canvas.getByRole("combobox", { name: "Flag" }));
+    await userEvent.click(
+      await page.findByRole("option", { name: "Review date passed" }),
+    );
+    const selected = canvas.getByRole("checkbox", {
+      name: "Select Phone support hours to mark up to date",
+    });
+    await userEvent.click(selected);
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Mark up to date" }),
+    );
+    await waitFor(async () => {
+      await expect(
+        canvas.queryByRole("checkbox", {
+          name: "Select Phone support hours to mark up to date",
+        }),
+      ).not.toBeInTheDocument();
+    });
   },
 };
