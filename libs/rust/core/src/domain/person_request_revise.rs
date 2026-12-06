@@ -4,6 +4,7 @@ use typed_builder::TypedBuilder;
 
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::space_person_request;
+use crate::operation::object_refs;
 use crate::repository::{KnowledgeRepository, PersonRequestRepository};
 use crate::{Caller, Write, WriteOperation};
 
@@ -73,6 +74,8 @@ pub async fn revise_person_request_with_space(
     model.revised_by = Some(require_stored_id(&caller.person_id)?);
     model.reviser_agent_name = caller.agent_name.clone();
     model.revised_at = Some(stored_time(now_millis()?)?);
+    let mut refs = object_refs("request", model.id, Some(model.space_id));
+    refs.version = Some(model.revision);
     requests
         .update(model.into_active_model().reset_all())
         .await?;
@@ -85,7 +88,8 @@ pub async fn revise_person_request_with_space(
     .await?;
     write.record(
         WriteOperation::RevisePersonRequest,
-        Some(space.space.id.to_string()),
+        &caller.tenant_id,
+        vec![refs],
     );
     Ok((
         RevisedPersonRequest {

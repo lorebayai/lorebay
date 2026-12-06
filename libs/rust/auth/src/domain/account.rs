@@ -3,8 +3,8 @@ use std::slice::from_ref;
 
 use anyhow::{Context, Result, ensure};
 use lorebay_core::{
-    LibraryState, PersonDetails, add_person, delete_memberships_by_accounts, people_in_tenant,
-    person_by_username, remove_person,
+    LibraryState, PersonDetails, WriteOutcome, add_person, delete_memberships_by_accounts,
+    people_in_tenant, person_by_username, remove_person,
 };
 use lorebay_database::Database;
 use sea_orm::{DatabaseTransaction, TransactionTrait};
@@ -57,7 +57,7 @@ pub async fn sync_people(
                 Ok::<_, anyhow::Error>(())
             })
             .await;
-        finish_change(database, transaction, result.map(|_| ())).await?;
+        finish_change(state, transaction, result.map(Some)).await?;
     }
     Ok(())
 }
@@ -76,18 +76,19 @@ async fn add_user(
             .as_ref()
             .is_some_and(|person| person.removed_at.is_none())
         {
-            return Ok::<_, anyhow::Error>(());
+            return Ok::<_, anyhow::Error>(None);
         }
         let id = existing.map_or_else(|| primary_key().to_string(), |person| person.id);
-        state
+        let outcome = state
             .run_write_in_transaction(&transaction, async |write| {
-                add_person(write, org_tenant_id, &id, input).await
+                add_person(write, org_tenant_id, &id, input).await?;
+                Ok::<_, anyhow::Error>(())
             })
             .await?;
-        Ok(())
+        Ok(Some(outcome))
     }
     .await;
-    finish_change(database, transaction, result).await
+    finish_change(state, transaction, result).await
 }
 
 async fn begin_change(database: &Database) -> Result<DatabaseTransaction> {
@@ -95,20 +96,29 @@ async fn begin_change(database: &Database) -> Result<DatabaseTransaction> {
 }
 
 async fn finish_change<E: Into<anyhow::Error>>(
-    database: &Database,
+    state: &LibraryState,
     transaction: DatabaseTransaction,
-    result: Result<(), E>,
+    result: Result<Option<WriteOutcome<()>>, E>,
 ) -> Result<()> {
-    if let Err(error) = result {
-        let error = error.into();
-        transaction
-            .rollback()
-            .await
-            .with_context(|| format!("{error:#}; could not roll back person synchronization"))?;
-        return Err(error);
+    match result {
+        Ok(Some(outcome)) => {
+            state
+                .finish_write(
+                    transaction,
+                    &outcome.records,
+                    Some(outcome.pending_deletions),
+                )
+                .await
+        }
+        Ok(None) => state.finish_write(transaction, &[], None).await,
+        Err(error) => {
+            let error = error.into();
+            transaction.rollback().await.with_context(|| {
+                format!("{error:#}; could not roll back person synchronization")
+            })?;
+            Err(error)
+        }
     }
-    database.commit_write(transaction).await?;
-    Ok(())
 }
 
 async fn remove_credentials(transaction: &DatabaseTransaction, ids: &[String]) -> Result<()> {

@@ -37,7 +37,7 @@ repository pins. Use the releases of the public dependencies that the root
 Implement the four interfaces and construct a `LibraryState`. Feed tenant people
 through its handed-transaction operations; usernames and names come from these
 records. Tenant creation takes a `NewTenant` with an explicit ID and an
-optional creator; creation and renaming accept an optional caller. Tenant
+optional creator; creation and changes accept an optional caller. Tenant
 slugs use the shared reserved list, and a retained slug belongs to its
 original tenant. Names have at most 100 characters. Core's `migrations()`
 returns its create migrations
@@ -48,6 +48,13 @@ A Host assembling its own server calls `lorebay_database::migrate` with that
 OSS migrator and its host descriptor before operations. The runner owns
 locking, commit and rollback.
 The root [CHANGELOG.md](../../../CHANGELOG.md) lists what changed.
+
+`run_write` runs one operation and forwards its complete ordered records.
+For a handed transaction, retain the outcome and call `finish_write` with
+its records and pending deletions; a host with no Core change passes an
+empty collection and no deletions. The finalizer deletes bytes only after
+commit. Records carry the target scope and per-object containment;
+true no-ops give none.
 
 The OSS migrator creates the event log's and jobs' tables. Call
 `register_positions` at startup to save each log consumer's first position

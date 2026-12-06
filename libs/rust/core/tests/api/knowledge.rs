@@ -6,7 +6,9 @@ use lorebay_core::{
 };
 use tokio::sync::mpsc;
 
-use super::helpers::{Gates, Pause, Records, SPACE, next_pid, page, with_postgres};
+use super::helpers::{
+    Gates, Pause, Records, SPACE, assert_record_refs, next_pid, page, with_postgres,
+};
 
 #[tokio::test]
 async fn create_knowledge_entry_keeps_one_entry_when_one_name_is_created_concurrently() {
@@ -58,9 +60,10 @@ async fn create_knowledge_entry_keeps_one_entry_when_one_name_is_created_concurr
         assert_eq!(listed.items.len(), 1);
         assert_eq!(listed.items[0].summary.as_deref(), Some("First"));
         assert_eq!(
-            records.lock().unwrap()[0].as_ref().unwrap().operation,
+            records.lock().unwrap()[0][0].operation,
             WriteOperation::CreateKnowledgeEntry
         );
+        assert_record_refs(&records, &fixture.person.tenant_id, "knowledge");
     })
     .await;
 }
@@ -112,9 +115,10 @@ async fn change_knowledge_entry_numbers_versions_consecutively_when_changed_conc
             serde_json::to_value(changed).unwrap()
         );
         assert_eq!(
-            records.lock().unwrap()[0].as_ref().unwrap().operation,
+            records.lock().unwrap()[0][0].operation,
             WriteOperation::ChangeKnowledgeEntry
         );
+        assert_record_refs(&records, &fixture.person.tenant_id, "knowledge");
     })
     .await;
 }

@@ -294,7 +294,7 @@ async fn run_member_write<T>(
             return Err(error);
         }
     };
-    state.database().commit_write(transaction, None).await?;
+    state.database().commit_write(transaction, &[]).await?;
     Ok(value)
 }
 

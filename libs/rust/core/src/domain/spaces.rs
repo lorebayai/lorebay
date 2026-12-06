@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::slice::from_ref;
 
 use lorebay_types::{decode_cursor, encode_cursor};
-use sea_orm::{DbErr, IntoActiveModel, Set};
+use sea_orm::{DbErr, IntoActiveModel, Set, TryIntoModel};
 use serde::Serialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -11,6 +11,7 @@ use typed_builder::TypedBuilder;
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::space;
 use crate::operation::OperationAccess;
+use crate::operation::object_refs;
 use crate::repository::{SpaceRepository, TenantRepository};
 use crate::{Caller, LibraryState, MembershipPage, OperationHandle, Write, WriteOperation};
 
@@ -185,7 +186,11 @@ pub async fn create_space(
         id: space.id.to_string(),
         number,
     };
-    write.record(WriteOperation::CreateSpace, Some(space.id.to_string()));
+    write.record(
+        WriteOperation::CreateSpace,
+        &space.tenant_id.to_string(),
+        vec![object_refs("space", space.id, Some(space.id))],
+    );
     Ok((
         (
             AuthorizedSpace {
@@ -285,7 +290,7 @@ pub async fn change_space(
     caller.person()?;
     let authorized = check_space(write.access(), caller, key, CHANGE_ROLES).await?;
     let caller_person = name_for(write.handle(), caller).await?;
-    let mut model = authorized.space.into_active_model();
+    let mut model = authorized.space.clone().into_active_model();
     if let Some(name) = changes.name {
         model.name = Set(name);
     }
@@ -293,12 +298,20 @@ pub async fn change_space(
         model.summary = Set(summary);
     }
     model.updated_at = Set(stored_time(now_millis()?)?);
+    if model.clone().try_into_model()? == authorized.space {
+        write.finish_without_record();
+        return Ok((authorized, caller_person).into());
+    }
     let space = SpaceRepository::builder()
         .connection(write.transaction())
         .build()
         .update(model)
         .await?;
-    write.record(WriteOperation::ChangeSpace, Some(space.id.to_string()));
+    write.record(
+        WriteOperation::ChangeSpace,
+        &space.tenant_id.to_string(),
+        vec![object_refs("space", space.id, Some(space.id))],
+    );
     Ok((
         AuthorizedSpace {
             space,

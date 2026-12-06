@@ -8,6 +8,7 @@ use typed_builder::TypedBuilder;
 use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::{space, space_knowledge as entry, space_knowledge_version as version};
 use crate::operation::OperationAccess;
+use crate::operation::object_refs;
 use crate::repository::{KnowledgeRepository, KnowledgeVersionRepository, SpaceRepository};
 use crate::{Caller, LibraryState, OperationHandle, Write, WriteOperation};
 
@@ -70,8 +71,14 @@ pub async fn create_knowledge_entry(
         None,
     )
     .await?;
+    let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
+    refs.version = Some(version.version);
     let result = named_entry(&caller.tenant_id, write.handle(), entry, version).await?;
-    write.record(WriteOperation::CreateKnowledgeEntry, Some(space_id));
+    write.record(
+        WriteOperation::CreateKnowledgeEntry,
+        &caller.tenant_id,
+        vec![refs],
+    );
     Ok(result)
 }
 
@@ -97,8 +104,14 @@ pub async fn change_knowledge_entry(
     }
     let entry = apply_changes(write.transaction(), caller, entry, changes, None).await?;
     let version = latest(write.transaction(), &entry).await?;
+    let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
+    refs.version = Some(version.version);
     let result = named_entry(&caller.tenant_id, write.handle(), entry, version).await?;
-    write.record(WriteOperation::ChangeKnowledgeEntry, Some(space_id));
+    write.record(
+        WriteOperation::ChangeKnowledgeEntry,
+        &caller.tenant_id,
+        vec![refs],
+    );
     Ok(result)
 }
 
@@ -123,8 +136,14 @@ pub async fn delete_knowledge_entry(
         .update(model)
         .await?;
     let version = append_version(write.transaction(), caller, &entry, None, None).await?;
+    let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
+    refs.version = Some(version.version);
     let result = named_entry(&caller.tenant_id, write.handle(), entry, version).await?;
-    write.record(WriteOperation::DeleteKnowledgeEntry, Some(space_id));
+    write.record(
+        WriteOperation::DeleteKnowledgeEntry,
+        &caller.tenant_id,
+        vec![refs],
+    );
     Ok(result)
 }
 
@@ -179,8 +198,14 @@ pub async fn roll_back_knowledge_entry(
     let changes = KnowledgeChanges::new(None, source.summary, source.content)?;
     let entry = apply_changes(write.transaction(), caller, entry, changes, None).await?;
     let version = latest(write.transaction(), &entry).await?;
+    let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
+    refs.version = Some(version.version);
     let result = named_entry(&caller.tenant_id, write.handle(), entry, version).await?;
-    write.record(WriteOperation::RollBackKnowledgeEntry, Some(space_id));
+    write.record(
+        WriteOperation::RollBackKnowledgeEntry,
+        &caller.tenant_id,
+        vec![refs],
+    );
     Ok(result)
 }
 

@@ -1,9 +1,11 @@
 use std::slice::from_ref;
 
 use lorebay_core::{
-    Caller, CallerError, NewTenant, Tenant, TenantDetails, TenantError, TenantInputError,
-    TenantSlug, Write, WriteOperation, create_tenant, read_space, rename_tenant,
-    tenant_slug_availability, tenants_by_id, tenants_by_slug, tenants_without_creator,
+    Caller, CallerError, LibraryState, NewTenant, Person, PersonDetails, SpaceChanges, Tenant,
+    TenantDetails, TenantError, TenantInputError, TenantSlug, Write, WriteOperation, WriteScope,
+    add_person, change_person, change_space, change_tenant, create_tenant, people_in_tenant,
+    read_space, remove_person, tenant_slug_availability, tenants_by_id, tenants_by_slug,
+    tenants_without_creator,
 };
 use lorebay_types::RESERVED_WORDS;
 use sea_orm::TransactionTrait;
@@ -11,8 +13,9 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use super::helpers::{
-    FIRST_TENANT_ID, Fixture, Gates, OTHER_TENANT_ID, PERSON_ID, Pause, SECOND_TENANT_ID,
-    TENANT_ID, new_space, next_pid, spawn_tenant, with_postgres, with_sqlite,
+    FIRST_TENANT_ID, Fixture, Gates, OTHER_TENANT_ID, PERSON_ID, Pause, Records, SECOND_TENANT_ID,
+    TENANT_ID, new_space, next_pid, now_millis, spawn_tenant, wait_until_after, with_postgres,
+    with_sqlite,
 };
 
 #[tokio::test]
@@ -77,7 +80,7 @@ async fn create_tenant_refuses_duplicate_slug_when_creates_race() {
 }
 
 #[tokio::test]
-async fn rename_tenant_refuses_competing_claim_of_a_retained_slug() {
+async fn change_tenant_refuses_competing_claim_of_a_retained_slug() {
     with_postgres(async |fixture| {
         let created = create(fixture, FIRST_TENANT_ID, "Acme", "acme")
             .await
@@ -97,7 +100,7 @@ async fn rename_tenant_refuses_competing_claim_of_a_retained_slug() {
         let input = details("Acme", "acme").unwrap();
         let reclaiming = tokio::spawn(async move {
             first
-                .run_write(async |write| rename_tenant(write, None, FIRST_TENANT_ID, input).await)
+                .run_write(async |write| change_tenant(write, None, FIRST_TENANT_ID, input).await)
                 .await
         });
         held.reached().await;
@@ -105,7 +108,7 @@ async fn rename_tenant_refuses_competing_claim_of_a_retained_slug() {
         let input = details("Steal", "acme").unwrap();
         let competing = tokio::spawn(async move {
             second
-                .run_write(async |write| rename_tenant(write, None, SECOND_TENANT_ID, input).await)
+                .run_write(async |write| change_tenant(write, None, SECOND_TENANT_ID, input).await)
                 .await
         });
         fixture
@@ -186,6 +189,7 @@ async fn create_space_assigns_distinct_numbers_when_creates_race_in_tenant() {
             assert_eq!(read.name, space.name);
             assert_eq!(read.summary, space.summary);
         }
+        space_changes(fixture).await;
     })
     .await;
 }
@@ -279,7 +283,7 @@ async fn tenant_takes_back_a_slug_it_retains() {
         let reclaimed = fixture
             .state
             .run_write(async |write| {
-                rename_tenant(
+                change_tenant(
                     write,
                     Some(&fixture.person),
                     &created.id,
@@ -314,7 +318,7 @@ async fn create_and_rename_refuse_a_taken_id_and_a_missing_tenant() {
         let error = fixture
             .state
             .run_write(async |write| {
-                rename_tenant(
+                change_tenant(
                     write,
                     None,
                     FIRST_TENANT_ID,
@@ -354,7 +358,7 @@ async fn tenant_operations_keep_explicit_ids_and_actor_attribution() {
         assert_ne!(FIRST_TENANT_ID, fixture.person.tenant_id);
         for (operation, slug) in [
             (WriteOperation::CreateTenant, "acme"),
-            (WriteOperation::RenameTenant, "acme-hq"),
+            (WriteOperation::ChangeTenant, "acme-hq"),
         ] {
             let input = NewTenant::builder()
                 .id(FIRST_TENANT_ID)
@@ -418,7 +422,7 @@ async fn tenant_operations_refuse_agent_callers_without_changing_tenants() {
         let error = fixture
             .state
             .run_write(async |write| {
-                rename_tenant(
+                change_tenant(
                     write,
                     Some(&fixture.agent),
                     FIRST_TENANT_ID,
@@ -519,7 +523,7 @@ async fn create(
 async fn rename(fixture: &Fixture, id: &str, slug: &str) -> Result<Tenant, TenantError> {
     fixture
         .state
-        .run_write(async |write| rename_tenant(write, None, id, details("Acme", slug)?).await)
+        .run_write(async |write| change_tenant(write, None, id, details("Acme", slug)?).await)
         .await
 }
 
@@ -595,7 +599,7 @@ async fn apply_tenant_operation(
     if operation == WriteOperation::CreateTenant {
         return create_tenant(write, Some(caller), input).await;
     }
-    rename_tenant(write, Some(caller), &input.id, input.details).await
+    change_tenant(write, Some(caller), &input.id, input.details).await
 }
 
 #[tokio::test]
@@ -623,4 +627,142 @@ async fn tenants_without_creator_finds_the_creatorless_tenant() {
     }
     with_postgres(scenario).await;
     with_sqlite(async |fixture, _| scenario(fixture).await).await;
+}
+
+#[tokio::test]
+async fn owned_tenant_and_person_noops_commit_empty_records() {
+    with_postgres(async |fixture| unchanged_people(fixture).await).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario assertions verify persisted no-op facts"
+)]
+async fn unchanged_people(fixture: &Fixture) {
+    use super::helpers::Records;
+    let records = Records::default();
+    let state = fixture.recording_state(&records);
+    let transaction = fixture.database.begin().await.unwrap();
+    let tenant = tenants_by_id(&transaction, &[TENANT_ID.into()])
+        .await
+        .unwrap()
+        .remove(TENANT_ID)
+        .unwrap();
+    let person = people_in_tenant(&transaction, TENANT_ID)
+        .await
+        .unwrap()
+        .remove(0);
+    transaction.commit().await.unwrap();
+    let input = || PersonDetails::new(person.username.clone(), person.name.clone()).unwrap();
+    let unchanged = state
+        .run_write(async |write| {
+            change_tenant(
+                write,
+                Some(&fixture.person),
+                TENANT_ID,
+                details(&tenant.name, &tenant.slug).unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    assert_eq!(unchanged.created_at, tenant.created_at);
+    let retry = state
+        .run_write(async |write| add_person(write, TENANT_ID, &person.id, input()).await)
+        .await
+        .unwrap();
+    let changed = state
+        .run_write(async |write| change_person(write, TENANT_ID, &person.id, input()).await)
+        .await
+        .unwrap();
+    assert_eq!(retry.created_at, person.created_at);
+    assert_eq!(changed.created_at, person.created_at);
+    assert!(records.lock().unwrap().iter().all(Vec::is_empty));
+    changed_people(&state, &person, &records).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario assertions verify changed and repeated removal records"
+)]
+async fn changed_people(state: &LibraryState, person: &Person, records: &super::helpers::Records) {
+    state
+        .run_write(async |write| {
+            change_person(
+                write,
+                TENANT_ID,
+                &person.id,
+                PersonDetails::new(person.username.clone(), "Changed".into()).unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let removed = state
+        .run_write(async |write| remove_person(write, TENANT_ID, &person.id).await)
+        .await
+        .unwrap();
+    let retry = state
+        .run_write(async |write| remove_person(write, TENANT_ID, &person.id).await)
+        .await
+        .unwrap();
+    assert_eq!(removed.removed_at, retry.removed_at);
+    let committed = records.lock().unwrap();
+    assert_eq!(committed.len(), 6);
+    assert_eq!(committed[3][0].operation, WriteOperation::ChangePerson);
+    assert_eq!(committed[4][0].operation, WriteOperation::RemovePerson);
+    assert!(committed[5].is_empty());
+    for record in committed.iter().flatten() {
+        assert_eq!(record.scope, WriteScope::Tenant(TENANT_ID.into()));
+        assert_eq!(
+            record.refs[0].record.as_ref().unwrap().id.to_string(),
+            person.id
+        );
+        assert!(record.caller.is_none());
+    }
+}
+
+#[tokio::test]
+async fn owned_tenant_and_person_noops_commit_empty_records_sqlite() {
+    with_sqlite(async |fixture, _| unchanged_people(fixture).await).await;
+}
+
+#[tokio::test]
+async fn change_space_records_only_effective_changes_sqlite() {
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        space_changes(fixture).await;
+    })
+    .await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario compares the effective persisted space including its real millisecond timestamp"
+)]
+async fn space_changes(fixture: &Fixture) {
+    let records = Records::default();
+    let state = fixture.recording_state(&records);
+    wait_until_after(now_millis()).await;
+    for changes in [
+        SpaceChanges::new(Some("Team".into()), None).unwrap(),
+        SpaceChanges::new(None, Some("Changed".into())).unwrap(),
+    ] {
+        state
+            .run_write(async |write| change_space(write, &fixture.person, "SPACE-1", changes).await)
+            .await
+            .unwrap();
+    }
+    let space = read_space(&state, &fixture.person, "SPACE-1")
+        .await
+        .unwrap();
+    assert_eq!(space.name, "Team");
+    assert_eq!(space.summary, "Changed");
+    let committed = records.lock().unwrap();
+    assert_eq!(committed.len(), 2);
+    for records in committed.iter() {
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].operation, WriteOperation::ChangeSpace);
+        assert_eq!(records[0].refs[0].record.as_ref().unwrap().kind, "space");
+    }
 }

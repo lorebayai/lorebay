@@ -7,6 +7,7 @@ use typed_builder::TypedBuilder;
 
 use crate::domain::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use crate::entity::space_person;
+use crate::operation::object_refs;
 use crate::repository::{PersonRepository, TenantRepository};
 use crate::{Caller, CallerError, LibraryState, Write, WriteOperation};
 
@@ -125,7 +126,7 @@ pub async fn add_person(
         let mut model = existing.into_active_model();
         model.removed_at = Set(None);
         let model = repository.update(model).await?;
-        write.record(WriteOperation::AddPerson, None);
+        record_person(write, WriteOperation::AddPerson, &model);
         return Ok(model.into());
     }
     if repository
@@ -156,12 +157,12 @@ pub async fn add_person(
             },
         );
     }
-    write.record(WriteOperation::AddPerson, None);
+    record_person(write, WriteOperation::AddPerson, &model);
     Ok(model.into())
 }
 
 /// Products authorize this feed operation and commit their own effects in the handed transaction.
-pub async fn rename_person(
+pub async fn change_person(
     write: &mut Write<'_>,
     tenant: &str,
     id: &str,
@@ -181,6 +182,10 @@ pub async fn rename_person(
     {
         return Err(PersonError::UsernameTaken);
     }
+    if person.username == input.username && person.name == input.name {
+        write.finish_without_record();
+        return Ok(person.into());
+    }
     let mut model = person.into_active_model();
     model.username = Set(input.username);
     model.name = Set(input.name);
@@ -191,7 +196,7 @@ pub async fn rename_person(
             Some(SqlErr::UniqueConstraintViolation(_)) => PersonError::UsernameTaken,
             _ => PersonError::Database(error),
         })?;
-    write.record(WriteOperation::RenamePerson, None);
+    record_person(write, WriteOperation::ChangePerson, &model);
     Ok(model.into())
 }
 
@@ -217,7 +222,7 @@ pub async fn remove_person(
     let mut model = person.into_active_model();
     model.removed_at = Set(Some(stored_time(now_millis()?)?));
     let model = repository.update(model).await?;
-    write.record(WriteOperation::RemovePerson, None);
+    record_person(write, WriteOperation::RemovePerson, &model);
     Ok(model.into())
 }
 
@@ -313,4 +318,12 @@ pub(super) async fn people_names<C: ConnectionTrait>(
         .into_iter()
         .map(|person| (person.id.to_string(), person.name))
         .collect())
+}
+
+fn record_person(write: &mut Write<'_>, operation: WriteOperation, model: &space_person::Model) {
+    write.record(
+        operation,
+        &model.tenant_id.to_string(),
+        vec![object_refs("person", model.id, None)],
+    );
 }

@@ -1,4 +1,4 @@
-use lorebay_core::{TaskInclude, TaskRead, read_task};
+use lorebay_core::{OperationWriteRecord, TaskInclude, TaskRead, WriteScope, read_task};
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, resume_unwind};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -16,10 +16,9 @@ use lorebay_core::{
     LibrarySettings, LibraryState, Membership, MembershipPage, NewAgentFile, NewSpace, NewTenant,
     OperationHandle, PageOptions, PersonDetails, Space, SpaceError, SpaceReference, SpaceRole,
     SpaceRoles, StoredFile, StoredFilePage, TaskFilters, TaskTarget, TaskTitle, Tenant,
-    TenantDetails, TenantError, UploadRequest, UploadSpec, Write, WriteOperation, WriteRecord,
-    add_checkpoint, add_person, complete_agent_file, create_space, create_task, create_tenant,
-    delete_agent_file, prepare_agent_file_completion, register_agent_file,
-    remove_abandoned_agent_files,
+    TenantDetails, TenantError, UploadRequest, UploadSpec, Write, WriteRecord, add_checkpoint,
+    add_person, complete_agent_file, create_space, create_task, create_tenant, delete_agent_file,
+    prepare_agent_file_completion, register_agent_file, remove_abandoned_agent_files,
 };
 use lorebay_testkit::database::{postgres, sqlite};
 use lorebay_types::Secret;
@@ -32,7 +31,6 @@ use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
 use tokio::sync::{Notify, Semaphore, mpsc};
 use tokio::task::{JoinHandle, yield_now};
 use tokio::time::timeout;
-use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 pub const PERSON_ID: &str = "019b0200-0000-7000-8000-000000000011";
@@ -97,6 +95,16 @@ impl Fixture {
             self.roles.clone(),
             gates,
             short_abandonment,
+        )
+    }
+
+    pub fn recording_state(&self, records: &Records) -> LibraryState {
+        self.state_with(
+            Gates {
+                records: Some(records.clone()),
+                ..Gates::default()
+            },
+            false,
         )
     }
 
@@ -331,6 +339,7 @@ async fn initialize_tenant(fixture: &Fixture) {
 pub struct Gates {
     pub begin_started: Option<Arc<Notify>>,
     pub before_begin: Option<Arc<Gate>>,
+    pub commit_error: Option<&'static str>,
     pub before_commit: Option<Arc<Gate>>,
     pub before_commit_number: Option<(usize, Arc<Gate>)>,
     pub report_pid: Option<mpsc::UnboundedSender<i32>>,
@@ -378,15 +387,7 @@ impl Gate {
     }
 }
 
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub struct RecordedWrite {
-    pub operation: WriteOperation,
-    pub caller: Option<Caller>,
-    pub space_id: Option<String>,
-}
-
-pub type Records = Arc<Mutex<Vec<Option<RecordedWrite>>>>;
+pub type Records = Arc<Mutex<Vec<Vec<OperationWriteRecord>>>>;
 
 #[derive(Default)]
 pub struct Files {
@@ -655,7 +656,7 @@ impl DatabaseTransactions for Transactions {
     fn commit_write<'a>(
         &'a self,
         transaction: DatabaseTransaction,
-        record: Option<WriteRecord<'a>>,
+        records: &'a [WriteRecord<'a>],
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             if let Some(gate) = &self.gates.before_commit {
@@ -667,15 +668,24 @@ impl DatabaseTransactions for Transactions {
             {
                 gate.hold().await?;
             }
+            if let Some(error) = self.gates.commit_error {
+                transaction.rollback().await?;
+                anyhow::bail!(error);
+            }
             transaction.commit().await?;
-            if let Some(records) = &self.gates.records {
-                records.lock().unwrap().push(record.map(|record| {
-                    RecordedWrite::builder()
-                        .operation(record.operation)
-                        .caller(record.caller.cloned())
-                        .space_id(record.space_id)
-                        .build()
-                }));
+            if let Some(observed) = &self.gates.records {
+                observed.lock().unwrap().push(
+                    records
+                        .iter()
+                        .map(|record| OperationWriteRecord {
+                            operation: record.operation,
+                            caller: record.caller.cloned(),
+                            scope: record.scope.clone(),
+                            space_id: record.space_id.clone(),
+                            refs: record.refs.to_vec(),
+                        })
+                        .collect(),
+                );
             }
             Ok(())
         })
@@ -941,4 +951,12 @@ impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         lorebay_core::migrations()
     }
+}
+
+pub fn assert_record_refs(records: &Records, tenant: &str, kind: &str) {
+    let committed = records.lock().unwrap();
+    let record = &committed[0][0];
+    assert_eq!(record.scope, WriteScope::Tenant(tenant.to_owned()));
+    assert_eq!(record.refs[0].record.as_ref().unwrap().kind, kind);
+    assert!(record.refs[0].space_id.is_some());
 }

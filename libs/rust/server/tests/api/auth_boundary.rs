@@ -11,8 +11,8 @@ use lorebay_auth::{
     caller_resolver, hash_password, sync_people,
 };
 use lorebay_core::{
-    Caller, NewSpace, PersonDetails, SpaceRole, add_person, create_space_as_owner,
-    people_in_tenant, read_role, resolve_space,
+    Caller, NewSpace, PersonDetails, SpaceRole, WriteOperation, WriteScope, add_person,
+    create_space_as_owner, people_in_tenant, read_role, resolve_space,
 };
 use lorebay_database::{Database, DatabaseOptions, is_database_timeout};
 use lorebay_server::Server;
@@ -25,7 +25,9 @@ use tower::ServiceExt;
 use tracing::instrument::WithSubscriber;
 use uuid::Uuid;
 
-use crate::helpers::{Fixture, WriteBoundary, seed_library, wait_for_database_lock_waiters};
+use crate::helpers::{
+    Fixture, Records, WriteBoundary, recording_library, wait_for_database_lock_waiters,
+};
 
 const PASSWORD: &str = "test-password";
 
@@ -218,9 +220,10 @@ async fn overlapping_syncs_keep_one_person_id_per_username() {
         )?;
         let observer = options.connect_for_migrations().await?;
         let tenant_id = auth.org_tenant.get().context("missing org")?.to_owned();
+        let records = Records::default();
         let actors = [
-            sync_actor(&fixture, &auth, &options).await?,
-            sync_actor(&fixture, &auth, &options).await?,
+            sync_actor(&fixture, &auth, &options, &records).await?,
+            sync_actor(&fixture, &auth, &options, &records).await?,
         ];
         let databases = actors.each_ref().map(|actor| actor.database.clone());
         let boundary = WriteBoundary::default();
@@ -249,14 +252,13 @@ async fn overlapping_syncs_keep_one_person_id_per_username() {
         } else {
             boundary.wait(2).await?;
         }
-        for task in &syncing {
-            assert!(!task.is_finished());
-        }
+        assert!(syncing.iter().all(|task| !task.is_finished()));
         auth.database.commit_write(transaction).await?;
         for task in syncing {
             task.await??;
         }
         assert_synced_people(&auth, &tenant_id, &bob_id).await?;
+        assert_overlap_records(&records);
         for database in databases {
             database.connection().clone().close().await?;
         }
@@ -304,10 +306,11 @@ async fn sync_actor(
     fixture: &Fixture,
     original: &AuthState,
     options: &DatabaseOptions,
+    records: &Records,
 ) -> Result<AuthState> {
     let mut actor = original.clone();
     actor.database = Database::connect(options).await?;
-    actor.library = seed_library(fixture, &actor.database).await?;
+    actor.library = recording_library(fixture, &actor.database, records.clone()).await?;
     Ok(actor)
 }
 
@@ -345,4 +348,164 @@ async fn org_lock_timeout_keeps_acquire_error_when_rollback_fails() {
     .await
     .unwrap();
     fixture.close().await;
+}
+
+#[derive(Debug)]
+struct WithoutAlice;
+
+impl UserStore for WithoutAlice {
+    fn usernames(&self) -> Result<Vec<String>> {
+        Ok(vec!["bob".into(), "carol".into()])
+    }
+    fn verify(&self, _username: &str, _password: &str) -> Result<bool> {
+        Ok(false)
+    }
+}
+
+#[tokio::test]
+async fn sync_people_forwards_add_remove_and_restore_records_with_original_effects() {
+    use crate::helpers::{Records, recording_library, rollback_library};
+    let fixture = Fixture::new().await;
+    with_auth(&fixture, async |mut auth| {
+        let token = log_in(&auth).await?;
+        let tenant = auth.org_tenant.get().context("missing org")?.to_owned();
+        let transaction = auth.database.connection().begin().await?;
+        let alice = people_in_tenant(&transaction, &tenant).await?.remove(0);
+        transaction.commit().await?;
+        let caller = Caller {
+            person_id: alice.id.clone(),
+            tenant_id: tenant.clone(),
+            agent_name: None,
+        };
+        let space = create_space_as_owner(
+            &auth.library,
+            &caller,
+            NewSpace::new("Team".into(), "Work".into())?,
+        )
+        .await?;
+        let records = Records::default();
+        auth.library = recording_library(&fixture, &auth.database, records.clone()).await?;
+        sync_people(&auth, &Snapshot, &tenant).await?;
+        assert_eq!(records.lock().unwrap().len(), 2);
+        sync_people(&auth, &Snapshot, &tenant).await?;
+        assert_eq!(records.lock().unwrap().len(), 2);
+        let library = auth.library.clone();
+        auth.library = rollback_library(&fixture, &auth.database, records.clone()).await?;
+        let error = sync_people(&auth, &WithoutAlice, &tenant)
+            .await
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("commit refused by host adapter"));
+        assert_eq!(records.lock().unwrap().len(), 2);
+        assert_sync_active(&auth, &caller, &space.key, &token).await?;
+        auth.library = library;
+        remove_and_restore(&auth, &caller, &space.key, &token, alice.created_at).await?;
+        assert_sync_records(&records, &tenant, &alice.id);
+        Ok(())
+    })
+    .await
+    .unwrap();
+    fixture.close().await;
+}
+
+fn assert_sync_records(records: &Records, tenant: &str, alice: &str) {
+    let committed = records.lock().unwrap().clone();
+    assert_eq!(committed.len(), 4);
+    for (record, (operation, person)) in committed.iter().map(|records| &records[0]).zip([
+        (WriteOperation::AddPerson, None),
+        (WriteOperation::AddPerson, None),
+        (WriteOperation::RemovePerson, Some(alice)),
+        (WriteOperation::AddPerson, Some(alice)),
+    ]) {
+        assert_eq!(record.operation, operation);
+        assert_eq!(record.scope, WriteScope::Tenant(tenant.to_owned()));
+        assert!(record.caller.is_none());
+        assert_eq!(record.refs[0].record.as_ref().unwrap().kind, "person");
+        if let Some(person) = person {
+            assert_eq!(
+                record.refs[0].record.as_ref().unwrap().id.to_string(),
+                person
+            );
+        }
+    }
+}
+
+fn assert_overlap_records(records: &Records) {
+    let committed = records.lock().unwrap().clone();
+    assert_eq!(committed.iter().flatten().count(), 1);
+    assert_eq!(
+        committed
+            .iter()
+            .filter(|records| records.is_empty())
+            .count(),
+        3
+    );
+    assert_eq!(
+        committed.iter().flatten().next().unwrap().operation,
+        WriteOperation::AddPerson
+    );
+}
+
+async fn assert_sync_active(
+    auth: &AuthState,
+    caller: &Caller,
+    space: &str,
+    token: &str,
+) -> Result<()> {
+    let transaction = auth.database.connection().begin().await?;
+    let people = people_in_tenant(&transaction, &caller.tenant_id).await?;
+    assert_eq!(people.len(), 3);
+    assert!(people.iter().all(|person| person.removed_at.is_none()));
+    transaction.commit().await?;
+    assert_sync_access(auth, caller, space, token, Some(SpaceRole::Owner)).await?;
+    Ok(())
+}
+
+async fn remove_and_restore(
+    auth: &AuthState,
+    caller: &Caller,
+    space: &str,
+    token: &str,
+    created_at: i64,
+) -> Result<()> {
+    sync_people(auth, &WithoutAlice, &caller.tenant_id).await?;
+    assert_sync_access(auth, caller, space, token, None).await?;
+    sync_people(auth, &Snapshot, &caller.tenant_id).await?;
+    let transaction = auth.database.connection().begin().await?;
+    let reference = resolve_space(&transaction, caller, space).await?;
+    let restored = people_in_tenant(&transaction, &caller.tenant_id)
+        .await?
+        .into_iter()
+        .find(|person| person.id == caller.person_id)
+        .context("missing restored person")?;
+    assert_eq!(restored.created_at, created_at);
+    assert!(restored.removed_at.is_none());
+    assert_eq!(
+        read_role(&transaction, &caller.person_id, &reference.id).await?,
+        None
+    );
+    transaction.commit().await?;
+    Ok(())
+}
+
+async fn assert_sync_access(
+    auth: &AuthState,
+    caller: &Caller,
+    space: &str,
+    token: &str,
+    role: Option<SpaceRole>,
+) -> Result<()> {
+    let transaction = auth.database.connection().begin().await?;
+    let reference = resolve_space(&transaction, caller, space).await?;
+    assert_eq!(
+        read_role(&transaction, &caller.person_id, &reference.id).await?,
+        role
+    );
+    transaction.commit().await?;
+    assert_eq!(
+        request(auth, Method::GET, "/users", Some(token))
+            .await?
+            .status(),
+        role.map_or(StatusCode::UNAUTHORIZED, |_| StatusCode::OK)
+    );
+    Ok(())
 }

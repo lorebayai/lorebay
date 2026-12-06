@@ -2,8 +2,9 @@ use sea_orm::{ActiveModelTrait, DatabaseTransaction, IntoActiveModel, Set};
 
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::{space_knowledge as entry, space_person_request as person_request};
+use crate::operation::object_refs;
 use crate::repository::{KnowledgeRepository, PersonRequestRepository, TaskRepository};
-use crate::{Caller, Write, WriteOperation};
+use crate::{Caller, Refs, Write, WriteOperation};
 
 use super::key::parse_key;
 use super::knowledge::{
@@ -31,7 +32,14 @@ pub async fn approve_person_request(
     }
     check_revision(&model, revision)?;
     let entry = apply_person_request(write.transaction(), caller, &model).await?;
-    resume_waiting_task(write.transaction(), caller, &model).await?;
+    let resumed = resume_waiting_task(write.transaction(), caller, &model).await?;
+    let mut refs = vec![object_refs("request", model.id, Some(model.space_id))];
+    refs.extend(resumed);
+    if model.action != "delete" || model.base_version != Some(entry.latest_version) {
+        let mut knowledge_ref = object_refs("knowledge", entry.id, Some(entry.space_id));
+        knowledge_ref.version = Some(entry.latest_version);
+        refs.push(knowledge_ref);
+    }
     let number = model.number;
     let space_id = model.space_id;
     let mut model = model.into_active_model();
@@ -53,7 +61,8 @@ pub async fn approve_person_request(
     .await?;
     write.record(
         WriteOperation::ApprovePersonRequest,
-        Some(space_id.to_string()),
+        &caller.tenant_id,
+        refs,
     );
     Ok(result)
 }
@@ -68,7 +77,9 @@ pub async fn reject_person_request(
     write.begin_operation(Some(caller))?;
     let (model, _) = decision_person_request(write, caller, space, key).await?;
     check_revision(&model, rejection.revision)?;
-    resume_waiting_task(write.transaction(), caller, &model).await?;
+    let resumed = resume_waiting_task(write.transaction(), caller, &model).await?;
+    let mut refs = vec![object_refs("request", model.id, Some(model.space_id))];
+    refs.extend(resumed);
     let number = model.number;
     let space_id = model.space_id;
     let mut model = model.into_active_model();
@@ -88,10 +99,7 @@ pub async fn reject_person_request(
         number,
     )
     .await?;
-    write.record(
-        WriteOperation::RejectPersonRequest,
-        Some(space_id.to_string()),
-    );
+    write.record(WriteOperation::RejectPersonRequest, &caller.tenant_id, refs);
     Ok(result)
 }
 
@@ -256,22 +264,25 @@ async fn resume_waiting_task(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     request: &person_request::Model,
-) -> Result<(), PersonRequestError> {
+) -> Result<Option<Refs>, PersonRequestError> {
     let Some(id) = &request.from_task_id else {
-        return Ok(());
+        return Ok(None);
     };
     let repository = TaskRepository::builder().connection(transaction).build();
     let Some(mut task) = repository.lock_by_id(&id.to_string()).await? else {
-        return Ok(());
+        return Ok(None);
     };
     if task.state == "waiting" && task.waiting_request_id == Some(request.id) {
         task.state = "working".to_owned();
         super::task_state::record_state_change(&mut task, caller, now_millis()?)?;
         task.state_reason = None;
         task.waiting_request_id = None;
+        let mut refs = object_refs("task", task.id, Some(task.space_id));
+        refs.version = (task.result_version > 0).then_some(task.result_version);
         repository
             .update(task.into_active_model().reset_all())
             .await?;
+        return Ok(Some(refs));
     }
-    Ok(())
+    Ok(None)
 }

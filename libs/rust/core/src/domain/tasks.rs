@@ -14,6 +14,7 @@ use typed_builder::TypedBuilder;
 use crate::domain::stored::{require_stored_id, stored_time, valid_wire_time, wire_time};
 use crate::entity::{space, space_checkpoint as checkpoint, space_task as task};
 use crate::operation::OperationAccess;
+use crate::operation::{object_ref, object_refs};
 use crate::repository::{
     AgentFileRepository, CheckpointRepository, SpaceRepository, TaskAfter, TaskListFilter,
     TaskRepository,
@@ -306,7 +307,7 @@ pub async fn add_checkpoint(
             .checked_add(1)
             .ok_or_else(|| DbErr::Type("Checkpoint times exhausted".into()))?,
     );
-    checkpoints
+    let checkpoint = checkpoints
         .insert(checkpoint::ActiveModel {
             id: Set(primary_key()),
             task_id: Set(task.id),
@@ -317,6 +318,8 @@ pub async fn add_checkpoint(
         .await?;
     let title = task.title.clone();
     let space_id = task.space_id;
+    let mut refs = object_refs("checkpoint", checkpoint.id, Some(space_id));
+    refs.outermost = Some(object_ref("task", task.id));
     let mut task = task.into_active_model();
     task.last_activity_at = Set(stored_time(time)?);
     task.work_recorded = Set(1);
@@ -325,7 +328,7 @@ pub async fn add_checkpoint(
         .build()
         .update(task)
         .await?;
-    write.record(WriteOperation::AddCheckpoint, Some(space_id.to_string()));
+    write.record(WriteOperation::AddCheckpoint, &caller.tenant_id, vec![refs]);
     Ok(CheckpointAdded {
         time,
         task_title: title,
@@ -351,7 +354,13 @@ pub async fn change_task(
     let handle = write.handle();
     let task = check_task(write.access(), caller, target.check(action)).await?;
     let has_result = changes.result.is_some();
-    let task = changed_task(task, changes, caller)?;
+    let changed = changed_task(task.clone(), changes, caller)?;
+    if changed == task {
+        let result = full_task(&caller.tenant_id, handle, task, None).await?;
+        write.finish_without_record();
+        return Ok(result);
+    }
+    let task = changed;
     if has_result {
         record_result(handle.transaction(), caller, &task).await?;
     }
@@ -360,9 +369,10 @@ pub async fn change_task(
         .build()
         .update(task.into_active_model().reset_all())
         .await?;
-    let space_id = task.space_id;
+    let mut refs = object_refs("task", task.id, Some(task.space_id));
+    refs.version = (task.result_version > 0).then_some(task.result_version);
     let result = full_task(&caller.tenant_id, handle, task, None).await?;
-    write.record(WriteOperation::ChangeTask, Some(space_id.to_string()));
+    write.record(WriteOperation::ChangeTask, &caller.tenant_id, vec![refs]);
     Ok(result)
 }
 
@@ -386,7 +396,9 @@ pub async fn delete_task(
         .delete(task.id)
         .await?;
     write.delete.extend(locations);
-    write.record(WriteOperation::DeleteTask, Some(task.space_id.to_string()));
+    let mut refs = object_refs("task", task.id, Some(task.space_id));
+    refs.version = (task.result_version > 0).then_some(task.result_version);
+    write.record(WriteOperation::DeleteTask, &caller.tenant_id, vec![refs]);
     Ok(())
 }
 
@@ -412,12 +424,13 @@ pub async fn delete_checkpoint(
         .build()
         .delete_by_time(&task.id.to_string(), time)
         .await?;
-    if deleted == 0 {
-        return Err(TaskError::CheckpointNotFound);
-    }
+    let deleted = deleted.ok_or(TaskError::CheckpointNotFound)?;
+    let mut refs = object_refs("checkpoint", deleted.id, Some(task.space_id));
+    refs.outermost = Some(object_ref("task", task.id));
     write.record(
         WriteOperation::DeleteCheckpoint,
-        Some(task.space_id.to_string()),
+        &caller.tenant_id,
+        vec![refs],
     );
     Ok(())
 }
@@ -607,7 +620,11 @@ async fn create_new_task(
             last_activity_at: Set(stored_time(now)?),
         })
         .await?;
-    write.record(WriteOperation::CreateTask, Some(space_id.to_string()));
+    write.record(
+        WriteOperation::CreateTask,
+        &caller.tenant_id,
+        vec![object_refs("task", task.id, Some(space_id))],
+    );
     Ok(CreatedTask {
         task_title: task.title,
         key: format_key("TK", number),

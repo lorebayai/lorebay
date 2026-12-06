@@ -5,7 +5,8 @@ use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
 use lorebay_auth::begin_org_write;
 use lorebay_core::{
-    LibraryState, NewTenant, TenantDetails, create_tenant, rename_tenant, tenants_without_creator,
+    LibraryState, NewTenant, Tenant, TenantDetails, WriteOutcome, change_tenant, create_tenant,
+    tenants_without_creator,
 };
 use lorebay_database::Database;
 use sea_orm::DatabaseTransaction;
@@ -51,8 +52,19 @@ impl OrgDirectory for ConfigOrg {
             }
             let transaction = begin_org_write(database).await?;
             match self.bootstrap_in(library, &transaction).await {
-                Ok(id) => {
-                    database.commit_write(transaction).await?;
+                Ok((id, outcome)) => {
+                    match outcome {
+                        Some(outcome) => {
+                            library
+                                .finish_write(
+                                    transaction,
+                                    &outcome.records,
+                                    Some(outcome.pending_deletions),
+                                )
+                                .await?
+                        }
+                        None => library.finish_write(transaction, &[], None).await?,
+                    }
                     Ok(Some(id))
                 }
                 Err(error) => {
@@ -73,7 +85,7 @@ impl ConfigOrg {
         &self,
         library: &LibraryState,
         transaction: &DatabaseTransaction,
-    ) -> Result<String> {
+    ) -> Result<(String, Option<WriteOutcome<Tenant>>)> {
         let tenants = tenants_without_creator(transaction).await?;
         let input = TenantDetails::new(self.name.clone(), self.slug.clone().try_into()?)?;
         match tenants.as_slice() {
@@ -89,19 +101,19 @@ impl ConfigOrg {
                     })
                     .await
                     .context("could not bootstrap org using org.slug")?;
-                Ok(outcome.value.id)
+                Ok((outcome.value.id.clone(), Some(outcome)))
             }
             [tenant] if tenant.name == self.name && tenant.slug == self.slug => {
-                Ok(tenant.id.clone())
+                Ok((tenant.id.clone(), None))
             }
             [tenant] => {
                 let outcome = library
                     .run_write_in_transaction(transaction, async |write| {
-                        rename_tenant(write, None, &tenant.id, input).await
+                        change_tenant(write, None, &tenant.id, input).await
                     })
                     .await
                     .context("could not rename org using org.slug")?;
-                Ok(outcome.value.id)
+                Ok((outcome.value.id.clone(), Some(outcome)))
             }
             _ => bail!(
                 "org bootstrap found multiple tenants without a creator: {}",

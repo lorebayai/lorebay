@@ -3,9 +3,11 @@ use serde::Serialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
+use crate::Refs;
 use crate::domain::stored::{stored_id, stored_time, wire_time};
 use crate::entity::{space, space_agent_file as agent_file, space_task as task};
 use crate::operation::OperationAccess;
+use crate::operation::{object_ref, object_refs};
 use crate::repository::{AgentFileRepository, SpaceRepository, TaskRepository};
 use crate::{
     Caller, DownloadPresentation, DownloadRequest, DownloadSpec, LibraryState, OperationHandle,
@@ -286,7 +288,8 @@ pub async fn delete_agent_file(
     write.delete.push(location);
     write.record(
         WriteOperation::DeleteAgentFile,
-        Some(task.space_id.to_string()),
+        &caller.tenant_id,
+        vec![Refs::builder().space_id(Some(task.space_id)).build()],
     );
     Ok(())
 }
@@ -307,7 +310,6 @@ pub async fn complete_agent_file(
     if current.refused_at.is_some() {
         return Err(AgentFileError::Refused);
     }
-    let space_id = task.space_id;
     if current.completed_at.is_some() {
         let result = completed(current, task.title)?;
         write.finish_without_record();
@@ -315,7 +317,7 @@ pub async fn complete_agent_file(
     }
     let size = completion.size.ok_or(AgentFileError::NotUploaded)?;
     if size > write.state().settings().upload_size_limit {
-        return refuse_completion(write, current, space_id.to_string(), completion.time).await;
+        return refuse_completion(write, &caller.tenant_id, current, completion.time).await;
     }
     let size = i64::try_from(size).map_err(anyhow::Error::from)?;
     let time = completion.time.max(wire_time(task.last_activity_at));
@@ -337,10 +339,12 @@ pub async fn complete_agent_file(
         .build()
         .update(task)
         .await?;
+    let refs = agent_file_refs(&current);
     let result = completed(current, title)?;
     write.record(
         WriteOperation::CompleteAgentFile,
-        Some(space_id.to_string()),
+        &caller.tenant_id,
+        vec![refs],
     );
     Ok(AgentFileCompletion::Completed(result))
 }
@@ -374,7 +378,7 @@ async fn insert_registration(
         .take_number(&space_id.to_string(), space::Column::NextAgentFileNumber)
         .await?;
     let location = primary_key().to_string();
-    AgentFileRepository::builder()
+    let file = AgentFileRepository::builder()
         .connection(transaction)
         .build()
         .insert(agent_file::ActiveModel {
@@ -394,17 +398,19 @@ async fn insert_registration(
         .await?;
     write.record(
         WriteOperation::RegisterAgentFile,
-        Some(space_id.to_string()),
+        &caller.tenant_id,
+        vec![agent_file_refs(&file)],
     );
     Ok((number, location.to_string(), title))
 }
 
 async fn refuse_completion(
     write: &mut Write<'_>,
+    tenant: &str,
     current: agent_file::Model,
-    space_id: String,
     time: i64,
 ) -> Result<AgentFileCompletion, AgentFileError> {
+    let refs = agent_file_refs(&current);
     let location = current.storage_key.clone();
     let mut current = current.into_active_model();
     current.refused_at = Set(Some(stored_time(time)?));
@@ -414,7 +420,7 @@ async fn refuse_completion(
         .update(current)
         .await?;
     write.delete.push(location);
-    write.record(WriteOperation::RefuseAgentFile, Some(space_id));
+    write.record(WriteOperation::RefuseAgentFile, tenant, vec![refs]);
     Ok(AgentFileCompletion::Refused)
 }
 
@@ -464,4 +470,10 @@ fn completed(
 
 fn presentation(state: &LibraryState, file_name: String) -> DownloadPresentation {
     DownloadPresentation::from_name(file_name, &state.settings().inline_content_types)
+}
+
+pub(super) fn agent_file_refs(file: &agent_file::Model) -> Refs {
+    let mut refs = object_refs("file", file.id, Some(file.space_id));
+    refs.outermost = Some(object_ref("task", file.task_id));
+    refs
 }

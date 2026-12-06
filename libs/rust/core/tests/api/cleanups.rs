@@ -291,7 +291,7 @@ async fn continuation(kind: Kind) {
         );
         let first = kind.run(&state).await.unwrap();
         assert!(
-            records.lock().unwrap()[0].is_none(),
+            records.lock().unwrap()[0].is_empty(),
             "initializing scan bookkeeping must not record a content change"
         );
         assert_eq!(first.removed, 100);

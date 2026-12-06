@@ -2,6 +2,7 @@ use sea_orm::{ActiveModelTrait, IntoActiveModel};
 
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::space_task;
+use crate::operation::object_refs;
 use crate::repository::TaskRepository;
 use crate::{Caller, Write, WriteOperation};
 
@@ -18,6 +19,7 @@ pub async fn claim_task(
     write.begin_operation(Some(caller))?;
     let agent = caller.agent()?.to_owned();
     let task = check_task(write.access(), caller, target.check(TaskAction::Claim)).await?;
+    let original = task.clone();
     let mut task = task;
     match task.state.as_str() {
         "planned" => {
@@ -32,6 +34,11 @@ pub async fn claim_task(
     }
     task.holder = Some(agent.clone());
     task.agent_name = Some(agent);
+    if task == original {
+        let result = full_task(&caller.tenant_id, write.handle(), task, None).await?;
+        write.finish_without_record();
+        return Ok(result);
+    }
     save_hold(write, &caller.tenant_id, task, WriteOperation::ClaimTask).await
 }
 
@@ -68,13 +75,14 @@ async fn save_hold(
     task: space_task::Model,
     operation: WriteOperation,
 ) -> Result<TaskRead, TaskError> {
-    let space = task.space_id;
+    let mut refs = object_refs("task", task.id, Some(task.space_id));
+    refs.version = (task.result_version > 0).then_some(task.result_version);
     let task = TaskRepository::builder()
         .connection(write.transaction())
         .build()
         .update(task.into_active_model().reset_all())
         .await?;
     let result = full_task(tenant, write.handle(), task, None).await?;
-    write.record(operation, Some(space.to_string()));
+    write.record(operation, tenant, vec![refs]);
     Ok(result)
 }

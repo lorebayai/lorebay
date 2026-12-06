@@ -47,12 +47,12 @@ impl<C: ConnectionTrait> CheckpointRepository<'_, C> {
         model.insert(self.connection).await
     }
 
-    pub async fn delete_by_time(&self, task_id: &str, time: i64) -> Result<u64, DbErr> {
+    pub async fn delete_by_time(&self, task_id: &str, time: i64) -> Result<Option<Model>, DbErr> {
         let result = Entity::delete_many()
             .filter(Column::TaskId.eq(stored_id(task_id)))
             .filter(Column::CreatedAt.eq(stored_time(time)?))
-            .exec(self.connection)
+            .exec_with_returning(self.connection)
             .await?;
-        Ok(result.rows_affected)
+        Ok(result.into_iter().next())
     }
 }
