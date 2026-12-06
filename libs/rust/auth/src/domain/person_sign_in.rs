@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use anyhow::{Context, anyhow};
 use lorebay_core::Person as Account;
-use lorebay_core::{person_by_id, person_by_username};
+use lorebay_core::{active_person_by_username, person_by_id};
 use lorebay_database::Database;
 use lorebay_http::RateLimitStore;
 use lorebay_types::{Parts, Secret, now_millis, sha256_hex};
@@ -154,13 +154,12 @@ pub(crate) async fn log_in(
     }
     let transaction = begin_write(database).await?;
     // TODO(#349): use the namespace resolved from the sign-in address.
-    let account = person_by_username(
+    let account = active_person_by_username(
         &transaction,
         state.org_tenant.get().ok_or(LoginError::Unauthorized)?,
         &username,
     )
     .await?
-    .filter(|account| account.removed_at.is_none())
     .ok_or(LoginError::Unauthorized)?;
     let (_, tokens) = create_sign_in(state, &transaction, account).await?;
     database.commit_write(transaction).await?;

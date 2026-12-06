@@ -7,14 +7,14 @@ use sea_orm::entity::prelude::*;
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
-    #[sea_orm(unique_key = "space_person_tenant_username")]
     pub tenant_id: Uuid,
-    #[sea_orm(column_type = "Text", unique_key = "space_person_tenant_username")]
+    #[sea_orm(column_type = "Text")]
     pub username: String,
     #[sea_orm(column_type = "Text")]
     pub name: String,
     pub created_at: DateTimeWithTimeZone,
     pub removed_at: Option<DateTimeWithTimeZone>,
+    pub left: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

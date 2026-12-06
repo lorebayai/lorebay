@@ -1,6 +1,7 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    big_integer, text, timestamp_with_time_zone, timestamp_with_time_zone_null, uuid, uuid_null,
+    big_integer, boolean, text, timestamp_with_time_zone, timestamp_with_time_zone_null, uuid,
+    uuid_null,
 };
 
 use super::identifiers::*;
@@ -14,6 +15,18 @@ impl MigrationTrait for Migration {
         manager.create_table(tenant()).await?;
         manager.create_table(tenant_slug()).await?;
         manager.create_table(person()).await?;
+        manager
+            .create_index(
+                Index::create()
+                    .name("space_person_tenant_username")
+                    .table(SpacePerson::Table)
+                    .unique()
+                    .col(SpacePerson::TenantId)
+                    .col(SpacePerson::Username)
+                    .and_where(Expr::col(SpacePerson::RemovedAt).is_null())
+                    .to_owned(),
+            )
+            .await?;
         Ok(())
     }
 }
@@ -53,13 +66,7 @@ fn person() -> TableCreateStatement {
         .col(text(SpacePerson::Name))
         .col(timestamp_with_time_zone(SpacePerson::CreatedAt))
         .col(timestamp_with_time_zone_null(SpacePerson::RemovedAt))
-        .index(
-            Index::create()
-                .name("space_person_tenant_username")
-                .unique()
-                .col(SpacePerson::TenantId)
-                .col(SpacePerson::Username),
-        )
+        .col(boolean(SpacePerson::Left).default(false))
         .foreign_key(
             ForeignKey::create()
                 .from(SpacePerson::Table, SpacePerson::TenantId)

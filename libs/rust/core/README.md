@@ -57,6 +57,12 @@ commit. Records carry the target scope and per-object containment;
 true no-ops give none. File-row deletion records each file's real refs.
 Later cleanup records only database bookkeeping changes in system scope.
 
+People retain their first-added time and historical names after removal.
+Only active usernames are unique in a tenant. Rejoining the same identity
+preserves that history and clears `left`; administrative removal sets it
+false. Username filters prefer an active person, otherwise a sole historical
+identity. Several historical matches give no single-person match.
+
 The OSS migrator creates the event log's and jobs' tables. Call
 `register_positions` at startup to save each log consumer's first position
 before accepting writes or starting process roles.

@@ -16,6 +16,10 @@ org's tenant ID and synchronizes its users snapshot. Each person change
 and its membership and credential effects commit together through Core's
 `finish_write`, forwarding the complete operation records.
 
+User synchronization restores a sole removed identity with its original
+name and first-added time. Several removed candidates for one username
+refuse startup with an ambiguous-restoration diagnostic.
+
 ## Usage
 
 Run from the repository root:
