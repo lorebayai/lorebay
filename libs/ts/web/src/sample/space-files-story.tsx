@@ -568,7 +568,7 @@ function SpaceFilesStory({
     });
   }
   function close() {
-    if (recordAddress && !collectionHref) {
+    if (recordAddress && (unavailableRecord || !collectionHref)) {
       recordAddress.onBack();
       return;
     }

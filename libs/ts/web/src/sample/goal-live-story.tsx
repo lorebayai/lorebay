@@ -318,7 +318,9 @@ function openAnswerOwner(key: string, storageKey: string, initial: Answers) {
       timer = window.setTimeout(
         () => {
           const before = snapshot.answers;
-          commit(reviseAnswers(before, Date.now()), before);
+          const revised = reviseAnswers(before, Date.now());
+          if (revised === before) schedule();
+          else commit(revised, before);
         },
         Math.max(0, deadline - Date.now()),
       );

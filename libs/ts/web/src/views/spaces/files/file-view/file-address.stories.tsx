@@ -237,6 +237,11 @@ const faqVersions = [
   ["Malformed comparison", "?compare=bad"],
   ["Missing version", "?v=99"],
 ] as const;
+const catalogueOrigin = routePath("files", {
+  namespace: world.org.slug,
+  space: "crew",
+});
+const unavailableFile = "This doesn’t exist or you don’t have access";
 const missingFile = routePath("file", {
   namespace: world.org.slug,
   space: "crew",
@@ -252,6 +257,7 @@ function CatalogueAddress({
 }) {
   const session = useSpaceStorySession();
   const [href, setHref] = useState(faqAddress);
+  const [returns, setReturns] = useState(0);
   const [task, setTask] = useState(withTask);
   const routes: RouteId[] = task ? ["file", "task"] : ["file"];
   if (versions) routes.push("files");
@@ -268,6 +274,7 @@ function CatalogueAddress({
       )}
       {versions && (
         <div>
+          <output aria-label="Catalogue origin returns">{returns}</output>
           {faqVersions.map(([label, query]) => (
             <Button
               key={label}
@@ -294,7 +301,8 @@ function CatalogueAddress({
         restrictedTo={routes}
         navigate={setHref}
         onBack={() => {
-          setHref(faqAddress);
+          setReturns((count) => count + 1);
+          setHref(versions ? catalogueOrigin : faqAddress);
         }}
       />
     </FrameWebBase.Provider>
@@ -379,17 +387,35 @@ export const CataloguePhysicalVersions: Story = {
     await expect(
       historical.getByText("File v1", { exact: true }),
     ).toBeVisible();
-    for (const label of [
-      ...faqVersions.slice(1).map(([label]) => label),
-      "Unknown file",
-    ]) {
+    const returns = canvas.getByLabelText("Catalogue origin returns");
+    await userEvent.click(canvas.getByRole("button", { name: /^Close$/u }));
+    await expect(
+      canvas.queryByRole("article", { name: "Crew FAQ" }),
+    ).not.toBeInTheDocument();
+    await expect(returns).toHaveTextContent(/^0$/u);
+    for (const label of faqVersions.slice(1).map(([label]) => label)) {
       await userEvent.click(canvas.getByRole("button", { name: label }));
-      await expect(
-        await canvas.findByText("This doesn’t exist or you don’t have access"),
-      ).toBeVisible();
+      await expect(await canvas.findByText(unavailableFile)).toBeVisible();
       await expect(
         canvas.queryByRole("article", { name: "Crew FAQ" }),
       ).not.toBeInTheDocument();
     }
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Back to Spaces" }),
+    );
+    await expect(
+      await canvas.findByRole("heading", { name: /^Files$/u }),
+    ).toBeVisible();
+    await expect(canvas.queryByText(unavailableFile)).not.toBeInTheDocument();
+    await expect(returns).toHaveTextContent(/^1$/u);
+
+    await userEvent.click(canvas.getByRole("button", { name: "Unknown file" }));
+    await expect(await canvas.findByText(unavailableFile)).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: /^Close$/u }));
+    await expect(
+      await canvas.findByRole("heading", { name: /^Files$/u }),
+    ).toBeVisible();
+    await expect(canvas.queryByText(unavailableFile)).not.toBeInTheDocument();
+    await expect(returns).toHaveTextContent(/^2$/u);
   },
 };

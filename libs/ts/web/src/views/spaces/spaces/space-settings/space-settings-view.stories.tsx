@@ -18,7 +18,11 @@ import {
   SpaceStoryDestination,
   useSpaceStoryNavigation,
 } from "../../../../sample/space-story-route";
-import { sampleReader } from "../../../../sample/story-account";
+import {
+  sampleReader,
+  storySpaceMembership,
+} from "../../../../sample/story-account";
+import { framePerson } from "../../../../sample/space-access";
 import { refuseClipboard } from "../../../../sample/story-clipboard";
 import { useSpaceStorySession } from "../../../../sample/story-session";
 import { personalFirstSpaceStory } from "../../../../sample/personal-first-space-story";
@@ -595,5 +599,126 @@ export const MembersJoinPromptAfterRevocation: Story = {
     await expect(page.getByLabelText("Member copy receipts").textContent).toBe(
       [crewJoinPrompt(), crewJoinPrompt()].join("\n"),
     );
+  },
+};
+
+function ReboundMembersReader() {
+  const session = useSpaceStorySession();
+  const [readerId, setReaderId] = useState<"elena" | "priya">("elena");
+  const [receipts, setReceipts] = useState<
+    readonly { reader: string; prompt: string }[]
+  >([]);
+  const viewer = requiredFixture(framePerson(readerId), "Crew reader");
+  const signedIn = requiredFixture(
+    sampleReader(viewer, undefined, "crew"),
+    "Signed-in reader",
+  );
+  const access = requiredFixture(
+    storySpaceMembership(session, signedIn, "crew"),
+    "Crew membership",
+  );
+  return (
+    <SpaceStorySession.Provider value={session}>
+      <Button
+        onClick={() => {
+          setReaderId("priya");
+        }}
+      >
+        View as Priya Nair
+      </Button>
+      <output aria-label="Current Crew reader">{viewer.name}</output>
+      <output aria-label="Elena Ortiz copy receipt">
+        {receipts
+          .filter(({ reader }) => reader === "elena")
+          .map(({ prompt }) => prompt)
+          .join("\n")}
+      </output>
+      <output aria-label="Priya Nair copy receipt">
+        {receipts
+          .filter(({ reader }) => reader === "priya")
+          .map(({ prompt }) => prompt)
+          .join("\n")}
+      </output>
+      <output aria-label="Member copy receipt count">{receipts.length}</output>
+      <MembersStory
+        state="default"
+        access={access}
+        session={session.members}
+        phone
+        onCopyPrompt={(prompt) => {
+          setReceipts((previous) => [
+            ...previous,
+            { reader: readerId, prompt },
+          ]);
+        }}
+      />
+    </SpaceStorySession.Provider>
+  );
+}
+
+export const MembersJoinPromptAfterReaderChange: Story = {
+  name: "A Member copy remains bound to its original reader",
+  render: () => <ReboundMembersReader />,
+  globals: { viewport: { value: "phone", isRotated: false } },
+  beforeEach: holdJoinClipboard,
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const menu = await page.findByRole("button", {
+      name: "Membership actions",
+    });
+    const opener = page.getByLabelText("Elena Ortiz copy receipt");
+    const current = page.getByLabelText("Priya Nair copy receipt");
+    const count = page.getByLabelText("Member copy receipt count");
+    const phrase = crewJoinPrompt();
+
+    await expect(page.getByLabelText("Current Crew reader")).toHaveTextContent(
+      "Elena Ortiz",
+    );
+    await userEvent.click(menu);
+    await userEvent.click(
+      await page.findByRole("menuitem", { name: "Copy the join prompt" }),
+    );
+    await waitFor(async () => expect(writes).toHaveLength(1));
+    const first = requiredFixture(
+      writes[0],
+      "Elena’s original clipboard attempt",
+    );
+    await expect(first.text).toBe(phrase);
+
+    await userEvent.click(
+      page.getByRole("button", { name: "View as Priya Nair" }),
+    );
+    await expect(page.getByLabelText("Current Crew reader")).toHaveTextContent(
+      "Priya Nair",
+    );
+    await expect(page.getByRole("button", { name: "Membership actions" })).toBe(
+      menu,
+    );
+
+    first.reject(new Error("Clipboard refused"));
+    await waitFor(async () => expect(count).toHaveTextContent(/^1$/u));
+    await expect(opener.textContent).toBe(phrase);
+    await expect(current.textContent).toBe("");
+    await expect(
+      page.queryByLabelText("Join prompt to copy by hand"),
+    ).not.toBeInTheDocument();
+
+    await userEvent.click(menu);
+    await userEvent.click(
+      await page.findByRole("menuitem", { name: "Copy the join prompt" }),
+    );
+    await waitFor(async () => expect(writes).toHaveLength(2));
+    const second = requiredFixture(
+      writes[1],
+      "Priya’s current clipboard attempt",
+    );
+    await expect(second.text).toBe(phrase);
+    second.reject(new Error("Clipboard refused"));
+    await expect(
+      (await page.findByLabelText("Join prompt to copy by hand")).textContent,
+    ).toBe(phrase);
+    await expect(count).toHaveTextContent(/^2$/u);
+    await expect(opener.textContent).toBe(phrase);
+    await expect(current.textContent).toBe(phrase);
   },
 };

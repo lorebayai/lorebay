@@ -376,7 +376,8 @@ function Roster({
   const origin = useRef<HTMLElement>(null);
   const prompt = phone && joinPrompt ? joinPrompt : undefined;
   const promptScope =
-    prompt && [namespace, spaceId, spaceSlug, state, prompt].join("\n");
+    prompt &&
+    [namespace, spaceId, spaceSlug, leaveId, state, prompt].join("\n");
   const [copyState, setCopyState] = useState<{
     scope?: string;
     fallback?: string;
