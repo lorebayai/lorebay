@@ -1,7 +1,7 @@
 use chrono::DateTime;
 use futures_util::poll;
 use lorebay_core::{
-    AgentFileCleanupError, Caller, CleanupResult, LibraryState, WriteOperation,
+    AgentFileCleanupError, Caller, CleanupResult, LibraryState, TenantKind, WriteOperation,
     remove_abandoned_agent_files, remove_orphaned_files,
 };
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
@@ -407,6 +407,7 @@ async fn second_person(fixture: &Fixture) -> Caller {
             add_person(
                 write,
                 &tenant,
+                TenantKind::Org,
                 &person,
                 PersonDetails::new("other".into(), "Other".into()).unwrap(),
             )
@@ -418,6 +419,7 @@ async fn second_person(fixture: &Fixture) -> Caller {
         tenant_id: tenant,
         person_id: person,
         agent_name: None,
+        tenant_kind: TenantKind::Org,
     }
 }
 

@@ -11,7 +11,7 @@ use lorebay_auth::{
     caller_resolver, hash_password, sync_people,
 };
 use lorebay_core::{
-    Caller, NewSpace, PersonDetails, SpaceRole, WriteOperation, WriteScope, add_person,
+    Caller, NewSpace, PersonDetails, SpaceRole, TenantKind, WriteOperation, WriteScope, add_person,
     create_space_as_owner, people_in_tenant, read_role, resolve_space,
 };
 use lorebay_database::{Database, DatabaseOptions, is_database_timeout};
@@ -21,13 +21,15 @@ use sea_orm::sea_query::{Alias, Asterisk, Func, Query};
 use sea_orm::{ConnectionTrait, DbBackend, TransactionTrait};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
 use tower::ServiceExt;
 use tracing::instrument::WithSubscriber;
 use uuid::Uuid;
 
 use crate::helpers::{
-    Fixture, Records, WriteBoundary, recording_library, start_then_stop,
-    wait_for_database_lock_waiters,
+    Fixture, Records, WriteBoundary, assert_sqlite_busy, recording_library,
+    set_sqlite_busy_timeout, start_then_stop, wait_for_database_lock_waiters,
+    wait_for_person_tenant_lock,
 };
 
 const PASSWORD: &str = "test-password";
@@ -47,6 +49,7 @@ async fn sync_people_refuses_empty_snapshot_without_removing_people_or_credentia
             person_id: person_id.clone(),
             tenant_id: tenant_id.to_owned(),
             agent_name: None,
+            tenant_kind: TenantKind::Org,
         };
         let space = create_space_as_owner(
             &auth.library,
@@ -235,6 +238,7 @@ async fn overlapping_syncs_keep_one_person_id_per_username() {
                 add_person(
                     write,
                     &tenant_id,
+                    TenantKind::Org,
                     &bob_id,
                     PersonDetails::new("bob".into(), "bob".into())?,
                 )
@@ -377,6 +381,7 @@ async fn sync_people_forwards_add_remove_and_restore_records_with_original_effec
             person_id: alice.id.clone(),
             tenant_id: tenant.clone(),
             agent_name: None,
+            tenant_kind: TenantKind::Org,
         };
         let space = create_space_as_owner(
             &auth.library,
@@ -537,15 +542,7 @@ async fn sync_people_removes_active_duplicate_and_refuses_ambiguous_startup() {
         assert_eq!(retained[0]["account_id"], original.id);
         let id = "019b0200-0000-7000-8000-000000000001".to_owned();
         auth.library
-            .run_write(async |write| {
-                add_person(
-                    write,
-                    &tenant,
-                    &id,
-                    PersonDetails::new("alice".into(), "Replacement Alice".into())?,
-                )
-                .await
-            })
+            .run_write(async |write| add_org_alice(write, &tenant, &id, "Replacement Alice").await)
             .await?;
         let token = log_in(&auth).await?;
         assert_duplicate_fixture(&auth, &original, &id, &retained).await?;
@@ -553,6 +550,7 @@ async fn sync_people_removes_active_duplicate_and_refuses_ambiguous_startup() {
             person_id: id.clone(),
             tenant_id: tenant.clone(),
             agent_name: None,
+            tenant_kind: TenantKind::Org,
         };
         let space = create_space_as_owner(
             &auth.library,
@@ -707,4 +705,129 @@ async fn assert_duplicate_fixture(
     assert!(sign_ins.contains(&retained[0]));
 
     Ok(())
+}
+
+#[tokio::test]
+async fn sync_people_keeps_active_identity_after_direct_person_writer_commits() {
+    let fixture = Fixture::new().await;
+    with_auth(&fixture, async |auth| {
+        let tenant = auth.org_tenant.get().context("missing org")?.to_owned();
+        let (original, removed) = remove_original_alice(&auth, &tenant).await?;
+        let options = DatabaseOptions::from_url(
+            fixture
+                .config
+                .database_url
+                .clone()
+                .context("missing database URL")?,
+        )?;
+        let observer = options.connect_for_migrations().await?;
+        let records = Records::default();
+        let actor = sync_actor(&fixture, &auth, &options, &records).await?;
+        let database = actor.database.clone();
+        let users = FileUserStore::load(&fixture.directory.path().join("users.json")).await?;
+        if observer.get_database_backend() == DbBackend::Sqlite {
+            set_sqlite_busy_timeout(actor.database.connection(), 0).await?;
+        }
+        let id = Uuid::now_v7().to_string();
+        let (transaction, outcome) = begin_direct_alice(&auth, &tenant, &id).await?;
+        let syncing = sync_against_writer(actor, users, &observer, &tenant).await?;
+        auth.library
+            .finish_write(
+                transaction,
+                &outcome.records,
+                Some(outcome.pending_deletions),
+            )
+            .await?;
+        syncing.await??;
+        assert_sync_history(&auth, &original, &removed).await?;
+        assert_sync_keeps_person(&auth, &outcome.value).await?;
+        let committed = records.lock().unwrap().clone();
+        assert_eq!(committed.len(), 1);
+        assert!(committed[0].is_empty());
+        database.connection().clone().close().await?;
+        observer.close().await?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    fixture.close().await;
+}
+
+async fn add_org_alice(
+    write: &mut lorebay_core::Write<'_>,
+    tenant: &str,
+    id: &str,
+    name: &str,
+) -> Result<lorebay_core::Person, lorebay_core::PersonError> {
+    add_person(
+        write,
+        tenant,
+        TenantKind::Org,
+        id,
+        PersonDetails::new("alice".into(), name.into())?,
+    )
+    .await
+}
+
+async fn assert_sync_keeps_person(auth: &AuthState, person: &lorebay_core::Person) -> Result<()> {
+    let active = lorebay_core::active_person_by_username(
+        auth.database.connection(),
+        &person.tenant_id,
+        "alice",
+    )
+    .await?
+    .context("missing active identity")?;
+    assert_eq!(active.id, person.id);
+    assert_eq!(active.name, "Direct Alice");
+    assert_eq!(active.created_at, person.created_at);
+    Ok(())
+}
+
+async fn begin_direct_alice(
+    auth: &AuthState,
+    tenant: &str,
+    id: &str,
+) -> Result<(
+    sea_orm::DatabaseTransaction,
+    lorebay_core::WriteOutcome<lorebay_core::Person>,
+)> {
+    let transaction = auth.database.begin_write().await?;
+    let outcome = auth
+        .library
+        .run_write_in_transaction(&transaction, async |write| {
+            add_org_alice(write, tenant, id, "Direct Alice").await
+        })
+        .await?;
+    Ok((transaction, outcome))
+}
+
+async fn sync_against_writer(
+    actor: AuthState,
+    users: FileUserStore,
+    observer: &sea_orm::DatabaseConnection,
+    tenant: &str,
+) -> Result<JoinHandle<Result<()>>> {
+    let boundary = WriteBoundary::default();
+    let sqlite = observer.get_database_backend() == DbBackend::Sqlite;
+    if sqlite {
+        let error = sync_people(&actor, &users, tenant)
+            .with_subscriber(boundary.dispatch())
+            .await
+            .unwrap_err();
+        assert_sqlite_busy(error.as_ref());
+        boundary.wait(1).await?;
+        set_sqlite_busy_timeout(actor.database.connection(), 1000).await?;
+    }
+    let tenant = tenant.to_owned();
+    let syncing = tokio::spawn(
+        async move { sync_people(&actor, &users, &tenant).await }
+            .with_subscriber(boundary.dispatch()),
+    );
+    if sqlite {
+        boundary.wait(2).await?;
+    } else {
+        wait_for_person_tenant_lock(observer).await?;
+    }
+    assert!(!syncing.is_finished());
+    Ok(syncing)
 }

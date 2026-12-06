@@ -30,6 +30,8 @@ pub enum TenantError {
     Internal(#[from] anyhow::Error),
     #[error("Tenant not found")]
     NotFound,
+    #[error("No one else can join {name}'s personal namespace.")]
+    PersonalNamespace { name: String },
     #[error("Tenant slug is already in use; try {suggestion}")]
     SlugTaken { suggestion: String },
 }
@@ -42,6 +44,7 @@ impl TenantError {
             Self::IdTaken => "tenant.id_taken",
             Self::Input(_) => "request.invalid_body",
             Self::NotFound => "tenant.not_found",
+            Self::PersonalNamespace { .. } => "tenant.personal_namespace",
             Self::SlugTaken { .. } => "tenant.slug_taken",
         }
     }
@@ -332,3 +335,17 @@ async fn suggest_slug(
 }
 
 const SUGGESTION_BATCH: u64 = 32;
+
+/// Hold this lock through identity selection and person mutation, before taking person locks.
+pub async fn lock_tenant_for_person_change(
+    transaction: &DatabaseTransaction,
+    id: &str,
+) -> Result<Tenant, TenantError> {
+    Ok(TenantRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_for_person_change(id)
+        .await?
+        .ok_or(TenantError::NotFound)?
+        .into())
+}

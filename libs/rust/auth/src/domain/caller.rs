@@ -1,4 +1,4 @@
-use lorebay_core::Caller;
+use lorebay_core::{Caller, TenantKind};
 use thiserror::Error;
 
 use super::access::{AgentCaller, PersonCaller};
@@ -22,6 +22,8 @@ impl VerifiedCaller {
             Self::Person(_) => None,
         };
         Caller {
+            // TODO(#348): derive kind from account ownership.
+            tenant_kind: TenantKind::Org,
             person_id: self.account_id().to_owned(),
             agent_name,
             tenant_id: match self {

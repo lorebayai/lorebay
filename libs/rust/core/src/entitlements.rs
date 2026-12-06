@@ -31,7 +31,7 @@ pub enum Allowance {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TenantKind {
     Org,
-    User,
+    Personal,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]

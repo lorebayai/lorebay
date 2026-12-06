@@ -18,7 +18,9 @@ and its membership and credential effects commit together through Core's
 
 User synchronization restores a sole removed identity with its original
 name and first-added time. Several removed candidates for one username
-refuse startup with an ambiguous-restoration diagnostic.
+refuse startup with an ambiguous-restoration diagnostic. Selection holds
+Core's person-write tenant lock through commit. Current callers carry
+`TenantKind::Org`.
 
 ## Usage
 

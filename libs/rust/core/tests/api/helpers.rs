@@ -1,8 +1,10 @@
 use lorebay_core::{
-    CleanupResult, OperationWriteRecord, RecordRef, Refs, TaskInclude, TaskRead, WriteOperation,
-    WriteScope, read_task, remove_orphaned_files,
+    CleanupResult, OperationWriteRecord, RecordRef, Refs, TaskInclude, TaskRead, TenantKind,
+    WriteOperation, WriteScope, read_task, remove_orphaned_files,
 };
 use std::collections::HashMap;
+use std::error::Error as StdError;
+use std::iter::successors;
 use std::panic::{AssertUnwindSafe, resume_unwind};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -28,7 +30,7 @@ use lorebay_types::Secret;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, JoinType, Query};
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DatabaseTransaction,
-    IsolationLevel, Order, SqliteTransactionMode, TransactionOptions, TransactionTrait,
+    IsolationLevel, Order, RuntimeErr, SqliteTransactionMode, TransactionOptions, TransactionTrait,
 };
 use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
 use tokio::sync::{Notify, Semaphore, mpsc};
@@ -131,6 +133,24 @@ impl Fixture {
             false,
         );
         (state, pid)
+    }
+
+    pub async fn wait_for_person_lock(&self, pid: i32) {
+        self.wait_for_lock(pid).await;
+        let row = self
+            .database
+            .query_one(
+                Query::select()
+                    .column(Alias::new("query"))
+                    .from(Alias::new("pg_stat_activity"))
+                    .and_where(Expr::col(Alias::new("pid")).eq(pid)),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let query: String = row.try_get_by_index(0).unwrap();
+        assert!(query.contains("space_tenant"), "{query}");
+        assert!(query.contains("FOR NO KEY UPDATE"), "{query}");
     }
 
     pub async fn wait_for_slug_lock(&self, pid: i32, slug: &str) {
@@ -337,6 +357,7 @@ async fn initialize_tenant(fixture: &Fixture) {
             add_person(
                 write,
                 &fixture.person.tenant_id,
+                TenantKind::Org,
                 &fixture.person.person_id,
                 PersonDetails::new("alice".to_owned(), "alice".to_owned())?,
             )
@@ -899,6 +920,7 @@ fn fixture(database: DatabaseConnection) -> Fixture {
         person_id: PERSON_ID.to_owned(),
         agent_name: None,
         tenant_id: TENANT_ID.to_owned(),
+        tenant_kind: TenantKind::Org,
     };
     let agent = Caller {
         agent_name: Some("research".to_owned()),
@@ -1121,4 +1143,31 @@ pub async fn observed_orphan_cleanup(
         tokio::spawn(async move { remove_orphaned_files(&state).await })
     })
     .await
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "SeaQuery has no SQLite busy_timeout pragma builder"
+)]
+pub async fn sqlite_no_wait(connection: &DatabaseConnection) -> Result<()> {
+    connection
+        .execute_unprepared("PRAGMA busy_timeout = 0")
+        .await?;
+    Ok(())
+}
+
+pub fn assert_sqlite_busy(error: &(dyn StdError + 'static)) {
+    let error = successors(Some(error), |error| (*error).source())
+        .find_map(|error| error.downcast_ref::<RuntimeErr>())
+        .expect("expected a database contention error");
+    let RuntimeErr::SqlxError(driver) = error else {
+        panic!("expected a SQLite driver error: {error}");
+    };
+    assert_eq!(
+        driver
+            .as_database_error()
+            .and_then(|error| error.code())
+            .as_deref(),
+        Some("5")
+    );
 }

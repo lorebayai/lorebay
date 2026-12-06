@@ -104,6 +104,11 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** `TenantKind::Personal` replaces `User`; `Caller` carries
+  `tenant_kind`, and host `add_person` takes the trusted target kind.
+  Personal namespaces refuse a distinct person ID, including after removal,
+  with `tenant.personal_namespace`. Person writes and startup identity
+  selection serialize under the same tenant-row lock through commit.
 - **Breaking:** People expose `left`; current administrative removal and
   restoration set it false. Usernames are unique only among active people.
   Removed people retain their names and first-added times; changes skip

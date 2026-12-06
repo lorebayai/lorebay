@@ -1,6 +1,8 @@
 use std::env;
+use std::error::Error as StdError;
 use std::fmt::Debug;
 use std::fs;
+use std::iter::successors;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -21,7 +23,7 @@ use lorebay_server::{LocalDirectory, Server, ServerConfig};
 use lorebay_testkit::database::{PostgresDatabase, SqliteFile, postgres, sqlite};
 use lorebay_types::Secret;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
-use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, RuntimeErr};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::sync::{Notify, oneshot};
@@ -342,13 +344,13 @@ async fn observed_library(
 pub async fn wait_for_database_lock_waiters(
     database: &DatabaseConnection,
     count: usize,
-) -> Result<()> {
+) -> Result<Vec<String>> {
     timeout(Duration::from_secs(5), async {
         loop {
             let waiting = database
                 .query_all(
                     Query::select()
-                        .column(Alias::new("pid"))
+                        .column(Alias::new("query"))
                         .from(Alias::new("pg_stat_activity"))
                         .and_where(
                             Expr::col(Alias::new("datname"))
@@ -358,13 +360,15 @@ pub async fn wait_for_database_lock_waiters(
                 )
                 .await?;
             if waiting.len() == count {
-                return Ok::<_, anyhow::Error>(());
+                return waiting
+                    .into_iter()
+                    .map(|row| row.try_get_by_index(0).map_err(Into::into))
+                    .collect::<Result<Vec<String>>>();
             }
             yield_now().await;
         }
     })
-    .await??;
-    Ok(())
+    .await?
 }
 
 struct Immediate(bool);
@@ -375,4 +379,44 @@ impl Visit for Immediate {
             self.0 = true;
         }
     }
+}
+
+pub async fn wait_for_person_tenant_lock(database: &DatabaseConnection) -> Result<()> {
+    let waiters = wait_for_database_lock_waiters(database, 1).await?;
+    let query = &waiters[0];
+    anyhow::ensure!(
+        query.contains("space_tenant") && query.contains("FOR NO KEY UPDATE"),
+        "wrong waiting statement: {query}"
+    );
+    Ok(())
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "SeaQuery has no SQLite busy_timeout pragma builder"
+)]
+pub async fn set_sqlite_busy_timeout(
+    connection: &DatabaseConnection,
+    milliseconds: u32,
+) -> Result<()> {
+    connection
+        .execute_unprepared(&format!("PRAGMA busy_timeout = {milliseconds}"))
+        .await?;
+    Ok(())
+}
+
+pub fn assert_sqlite_busy(error: &(dyn StdError + 'static)) {
+    let error = successors(Some(error), |error| (*error).source())
+        .find_map(|error| error.downcast_ref::<RuntimeErr>())
+        .expect("expected a database contention error");
+    let RuntimeErr::SqlxError(driver) = error else {
+        panic!("expected a SQLite driver error: {error}");
+    };
+    assert_eq!(
+        driver
+            .as_database_error()
+            .and_then(|error| error.code())
+            .as_deref(),
+        Some("5")
+    );
 }

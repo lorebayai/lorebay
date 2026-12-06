@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use crate::{
     CallerError, FileStorage, OperationWriteRecord, PendingFileDeletions, RecordRef, Refs,
-    SpaceRole, WriteOutcome,
+    SpaceRole, TenantKind, WriteOutcome,
 };
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -23,6 +23,7 @@ pub struct Caller {
     pub person_id: String,
     pub agent_name: Option<String>,
     pub tenant_id: String,
+    pub tenant_kind: TenantKind,
 }
 
 impl Caller {

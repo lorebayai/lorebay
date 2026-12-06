@@ -62,6 +62,10 @@ Only active usernames are unique in a tenant. Rejoining the same identity
 preserves that history and clears `left`; administrative removal sets it
 false. Username filters prefer an active person, otherwise a sole historical
 identity. Several historical matches give no single-person match.
+Hosts supply `Caller.tenant_kind` and the target kind to `add_person`.
+A personal namespace keeps one person ID, even after removal. Hosts take
+`lock_tenant_for_person_change` before selecting restoration candidates;
+person writers hold that same tenant lock through commit.
 
 The OSS migrator creates the event log's and jobs' tables. Call
 `register_positions` at startup to save each log consumer's first position
