@@ -31,9 +31,10 @@ pub(crate) fn scriptless_html(source: &[u8]) -> Result<Vec<u8>, ConvertError> {
 
 const ANIMATED_ATTRIBUTE: &str = "attributeName";
 const CHARSET_ATTRIBUTE: &str = "charset";
-const CHARSET_LABEL: &[u8] = b"charset=";
 const COMMENT_CLOSE: &str = "-->";
 const COMMENT_OPEN: &str = "<!--";
+const CONTENT_ATTRIBUTE: &str = "content";
+const CONTENT_TYPE: &str = "content-type";
 const ESCAPE: char = '\u{1b}';
 const FORBIDDEN_ELEMENTS: [(&str, Forbidden); 4] = [
     ("base", Forbidden::Base),
@@ -48,11 +49,14 @@ const LEADING_NEWLINE_ELEMENTS: [&str; 3] = ["listing", "pre", "textarea"];
 const LINK_ATTRIBUTES: [(&str, Forbidden); 2] =
     [("ping", Forbidden::Ping), (TARGET, Forbidden::Target)];
 const LINK_ELEMENTS: [&str; 2] = ["a", "area"];
+const MARKUP_OPENERS: [&str; 3] = ["<!", "</", "<?"];
 const META: &str = "meta";
+const META_OPEN: &str = "<meta";
 const NEWLINE: &str = "\n";
 const RAW_TEXT_ELEMENTS: [&str; 6] = ["iframe", "noembed", "noframes", "plaintext", "style", "xmp"];
 const SRCDOC: &str = "srcdoc";
 const STYLE: &str = "style";
+const TAG_END: &str = ">";
 const TARGET: &str = "target";
 const TARGET_ANIMATIONS: [&str; 2] = ["animate", "set"];
 const UTF8_LABEL: &str = "utf-8";
@@ -93,8 +97,9 @@ impl Forbidden {
     }
 }
 
-/// A BOM wins, then the first `charset=` label in the first 1,024 bytes, then UTF-8 when the bytes are valid
-/// UTF-8, else windows-1252. A second BOM stays in the text, as a browser keeps it.
+/// A BOM wins, then the encoding a meta element declares in the first 1,024 bytes, read as the HTML standard's
+/// prescan reads it, then UTF-8 when the bytes are valid UTF-8, else windows-1252. A second BOM stays in the text,
+/// as a browser keeps it.
 fn decode(source: &[u8]) -> String {
     let (encoding, body) = match Encoding::for_bom(source) {
         Some((encoding, length)) => (encoding, source.get(length..).unwrap_or_default()),
@@ -105,16 +110,29 @@ fn decode(source: &[u8]) -> String {
 
 fn sniffed_encoding(source: &[u8]) -> &'static Encoding {
     let head = source.get(..LABEL_SCAN_LIMIT).unwrap_or(source);
-    charset_label(head)
-        .and_then(Encoding::for_label)
-        .map(prescanned)
-        .unwrap_or_else(|| {
-            if str::from_utf8(source).is_ok() {
-                UTF_8
-            } else {
-                WINDOWS_1252
-            }
-        })
+    prescan(head).unwrap_or_else(|| {
+        if str::from_utf8(source).is_ok() {
+            UTF_8
+        } else {
+            WINDOWS_1252
+        }
+    })
+}
+
+/// The encoding a meta element in `head` declares, by the HTML standard's prescan without its XML declaration
+/// steps; None when none does before the bytes run out.
+fn prescan(head: &[u8]) -> Option<&'static Encoding> {
+    let mut cursor = Cursor {
+        bytes: head,
+        position: 0,
+    };
+    while cursor.byte().is_some() {
+        if let Scanned::Declared(encoding) = cursor.construct()? {
+            return Some(prescanned(encoding));
+        }
+        cursor.position += 1;
+    }
+    None
 }
 
 /// A browser's prescan reads a UTF-16 label as UTF-8, since the label sits in ASCII-compatible bytes, and
@@ -129,23 +147,229 @@ fn prescanned(labeled: &'static Encoding) -> &'static Encoding {
     }
 }
 
-/// The label after the first `charset=`, in any case, without its optional quote.
-fn charset_label(head: &[u8]) -> Option<&[u8]> {
-    let start = head
-        .windows(CHARSET_LABEL.len())
-        .position(|window| window.eq_ignore_ascii_case(CHARSET_LABEL))?;
-    let rest = head.get(start + CHARSET_LABEL.len()..)?;
-    let label = rest
-        .strip_prefix(b"\"")
-        .or_else(|| rest.strip_prefix(b"'"))
-        .unwrap_or(rest);
-    let end = label
-        .iter()
-        .position(|&byte| {
-            matches!(byte, b'"' | b'\'' | b';' | b'/' | b'>') || byte.is_ascii_whitespace()
-        })
-        .unwrap_or(label.len());
-    label.get(..end)
+/// The encoding a `content` value names, by the standard's extraction of a character encoding from a meta element.
+fn content_charset(content: &[u8]) -> Option<&'static Encoding> {
+    let charset = CHARSET_ATTRIBUTE.as_bytes();
+    let mut rest = content;
+    loop {
+        let start = rest
+            .windows(charset.len())
+            .position(|window| window.eq_ignore_ascii_case(charset))?;
+        rest = rest.get(start + charset.len()..)?.trim_ascii_start();
+        if let Some(value) = rest.strip_prefix(b"=") {
+            return content_label(value.trim_ascii_start()).and_then(Encoding::for_label);
+        }
+    }
+}
+
+/// A quoted label up to its closing quote, or a bare one up to whitespace or `;`; None when a quote never closes.
+fn content_label(value: &[u8]) -> Option<&[u8]> {
+    match *value.first()? {
+        quote @ (b'"' | b'\'') => {
+            let quoted = value.get(1..)?;
+            quoted.get(..quoted.iter().position(|&byte| byte == quote)?)
+        }
+        _ => {
+            let end = value
+                .iter()
+                .position(|&byte| byte.is_ascii_whitespace() || byte == b';')
+                .unwrap_or(value.len());
+            value.get(..end)
+        }
+    }
+}
+
+/// A position in a page's first bytes as the prescan walks them; each read is None once the bytes run out.
+struct Cursor<'a> {
+    bytes: &'a [u8],
+    position: usize,
+}
+
+impl Cursor<'_> {
+    fn byte(&self) -> Option<u8> {
+        self.bytes.get(self.position).copied()
+    }
+
+    fn rest(&self) -> &[u8] {
+        self.bytes.get(self.position..).unwrap_or_default()
+    }
+
+    fn at(&self, prefix: &str) -> bool {
+        self.rest().starts_with(prefix.as_bytes())
+    }
+
+    /// Reads the comment, tag or other markup that starts at the position, if one does, and moves to its last byte.
+    fn construct(&mut self) -> Option<Scanned> {
+        if self.at(COMMENT_OPEN) {
+            // The `--` before the `>` can be the opener's own, so `<!-->` ends at once.
+            self.skip_to("<!".len(), COMMENT_CLOSE)?;
+        } else if self.at_meta() {
+            return self.meta();
+        } else if self.at_tag() {
+            self.skip_until(|byte| byte.is_ascii_whitespace() || byte == b'>')?;
+            while let TagPart::Attribute { .. } = self.attribute()? {}
+        } else if MARKUP_OPENERS.iter().any(|opener| self.at(opener)) {
+            self.skip_to("<".len(), TAG_END)?;
+        }
+        Some(Scanned::Skipped)
+    }
+
+    /// `<meta`, in any case, then whitespace or `/`.
+    fn at_meta(&self) -> bool {
+        let rest = self.rest();
+        rest.get(..META_OPEN.len())
+            .is_some_and(|open| open.eq_ignore_ascii_case(META_OPEN.as_bytes()))
+            && rest
+                .get(META_OPEN.len())
+                .is_some_and(|&byte| byte.is_ascii_whitespace() || byte == b'/')
+    }
+
+    /// `<`, then an optional `/`, then an ASCII letter.
+    fn at_tag(&self) -> bool {
+        let name = self
+            .rest()
+            .strip_prefix(b"<")
+            .map(|after| after.strip_prefix(b"/").unwrap_or(after));
+        name.and_then(<[u8]>::first)
+            .is_some_and(u8::is_ascii_alphabetic)
+    }
+
+    fn meta(&mut self) -> Option<Scanned> {
+        self.position += META_OPEN.len();
+        let mut attributes = MetaAttributes::default();
+        while let TagPart::Attribute { name, value } = self.attribute()? {
+            attributes.read(name, &value);
+        }
+        Some(
+            attributes
+                .encoding()
+                .map_or(Scanned::Skipped, Scanned::Declared),
+        )
+    }
+
+    /// The next attribute by the standard's "get an attribute", its name and value in ASCII lowercase.
+    fn attribute(&mut self) -> Option<TagPart> {
+        self.skip_until(|byte| !byte.is_ascii_whitespace() && byte != b'/')?;
+        let first = self.byte()?;
+        if first == b'>' {
+            return Some(TagPart::End);
+        }
+        // The first byte belongs to the name even when it is `=`.
+        self.position += 1;
+        let mut name = vec![first.to_ascii_lowercase()];
+        name.extend(
+            self.take_until(|byte| {
+                matches!(byte, b'=' | b'/' | b'>') || byte.is_ascii_whitespace()
+            })?,
+        );
+        self.skip_until(|byte| !byte.is_ascii_whitespace())?;
+        if self.byte()? != b'=' {
+            let value = Vec::new();
+            return Some(TagPart::Attribute { name, value });
+        }
+        self.position += 1;
+        let value = self.attribute_value()?;
+        Some(TagPart::Attribute { name, value })
+    }
+
+    fn attribute_value(&mut self) -> Option<Vec<u8>> {
+        self.skip_until(|byte| !byte.is_ascii_whitespace())?;
+        match self.byte()? {
+            quote @ (b'"' | b'\'') => {
+                self.position += 1;
+                let value = self.take_until(|byte| byte == quote)?;
+                self.position += 1;
+                Some(value)
+            }
+            b'>' => Some(Vec::new()),
+            _ => self.take_until(|byte| byte.is_ascii_whitespace() || byte == b'>'),
+        }
+    }
+
+    /// Moves to the first byte from the position that `end` matches.
+    fn skip_until(&mut self, end: impl Fn(u8) -> bool) -> Option<()> {
+        self.position += self.rest().iter().position(|&byte| end(byte))?;
+        Some(())
+    }
+
+    /// Moves to the last byte of the first `pattern` that starts at least `from` bytes past the position.
+    fn skip_to(&mut self, from: usize, pattern: &str) -> Option<()> {
+        let pattern = pattern.as_bytes();
+        let offset = self
+            .rest()
+            .get(from..)?
+            .windows(pattern.len())
+            .position(|window| window == pattern)?;
+        self.position += from + offset + pattern.len().saturating_sub(1);
+        Some(())
+    }
+
+    /// The bytes before the first that `end` matches, in ASCII lowercase, leaving the position on that byte.
+    fn take_until(&mut self, end: impl Fn(u8) -> bool) -> Option<Vec<u8>> {
+        let start = self.position;
+        self.skip_until(end)?;
+        self.bytes
+            .get(start..self.position)
+            .map(<[u8]>::to_ascii_lowercase)
+    }
+}
+
+/// One meta element's attributes as the prescan reads them.
+#[derive(Default)]
+struct MetaAttributes {
+    charset: MetaCharset,
+    got_pragma: bool,
+    names: Vec<Vec<u8>>,
+}
+
+impl MetaAttributes {
+    /// Reads one attribute; a name read before is skipped.
+    fn read(&mut self, name: Vec<u8>, value: &[u8]) {
+        if self.names.contains(&name) {
+            return;
+        }
+        if name == HTTP_EQUIV.as_bytes() {
+            self.got_pragma |= value == CONTENT_TYPE.as_bytes();
+        } else if name == CONTENT_ATTRIBUTE.as_bytes() && matches!(self.charset, MetaCharset::Unset)
+        {
+            if let Some(encoding) = content_charset(value) {
+                self.charset = MetaCharset::Content(encoding);
+            }
+        } else if name == CHARSET_ATTRIBUTE.as_bytes() {
+            self.charset = MetaCharset::Attribute(Encoding::for_label(value));
+        }
+        self.names.push(name);
+    }
+
+    fn encoding(&self) -> Option<&'static Encoding> {
+        match self.charset {
+            MetaCharset::Attribute(encoding) => encoding,
+            MetaCharset::Content(encoding) => self.got_pragma.then_some(encoding),
+            MetaCharset::Unset => None,
+        }
+    }
+}
+
+/// A meta element's charset so far: a `charset` attribute's, which needs no pragma and may name no encoding, or a
+/// `content` value's, which counts only with `http-equiv="content-type"`.
+#[derive(Default)]
+enum MetaCharset {
+    Attribute(Option<&'static Encoding>),
+    Content(&'static Encoding),
+    #[default]
+    Unset,
+}
+
+/// What the prescan found at a comment, tag or other markup.
+enum Scanned {
+    Declared(&'static Encoding),
+    Skipped,
+}
+
+/// What "get an attribute" read: an attribute, or the `>` that ends the tag.
+enum TagPart {
+    Attribute { name: Vec<u8>, value: Vec<u8> },
+    End,
 }
 
 fn cleaned(text: &str) -> Result<String, ConvertError> {
@@ -532,7 +756,7 @@ mod tests {
     ];
     // Older parsers read a select's raw text as markup, which could bring back any of these.
     const RAW_TEXT_ESCAPES: [&str; 4] = ["<script", "<meta http-equiv", "<base", "<link"];
-    const STRIPS: [Strip; 48] = [
+    const STRIPS: [Strip; 63] = [
         (
             "scripts and links",
             b"<head><link rel=stylesheet href=x><base href=//e><script>a()</script></head><p>t",
@@ -590,6 +814,87 @@ mod tests {
             "windows-1251 label",
             b"<meta charset=windows-1251><p>\xe9",
             Clean(&["\u{439}"], &[]),
+        ),
+        (
+            "meta charset with spaces around its equals sign",
+            b"<meta charset = \"windows-1251\"><p>\xe9",
+            Clean(&["<p>\u{439}</p>"], &[]),
+        ),
+        (
+            "unquoted meta charset with an uppercase name",
+            b"<meta CHARSET=windows-1251><p>\xe9",
+            Clean(&["<p>\u{439}</p>"], &[]),
+        ),
+        (
+            "content charset with spaces around its equals sign",
+            b"<meta http-equiv=\"content-type\" content=\"text/html; charset = windows-1251\"><p>\xe9",
+            Clean(&["<p>\u{439}</p>"], &[]),
+        ),
+        (
+            "meta charset in a comment",
+            b"<!-- <meta charset=windows-1251> --><p>\xe9",
+            Clean(&["<p>\u{e9}</p>"], &[]),
+        ),
+        (
+            "meta charset after an empty comment",
+            b"<!--><meta charset=windows-1251><p>\xe9",
+            Clean(&["<p>\u{439}</p>"], &[]),
+        ),
+        (
+            "meta charset in a comment holding a tag end",
+            b"<!-- a > b <meta charset=windows-1251> --><p>\xe9",
+            Clean(&["<p>\u{e9}</p>"], &[]),
+        ),
+        // Only a meta element declares an encoding, and another tag's attribute values hold no markup.
+        (
+            "charsets in another tag",
+            b"<a charset=koi8-r title=\"<meta charset=windows-1251>\"><p>\xe9",
+            Clean(&["<p>\u{e9}</p>"], &[]),
+        ),
+        (
+            "content charset without a content-type pragma",
+            b"<meta content=\"text/html; charset=windows-1251\"><p>\xe9",
+            Clean(&["<p>\u{e9}</p>"], &[]),
+        ),
+        (
+            "uppercase meta with a slash and a single-quoted charset",
+            b"<META/charset='windows-1251'><p>\xe9",
+            Clean(&["<p>\u{439}</p>"], &[]),
+        ),
+        // A charset attribute outranks an earlier content charset, and a repeated name keeps its first value.
+        (
+            "content charset, then two charsets",
+            b"<meta http-equiv=content-type content=\"text/html; charset=koi8-r\" charset=windows-1251 \
+              charset=koi8-r><p>\xe9",
+            Clean(&["<p>\u{439}</p>"], &[]),
+        ),
+        (
+            "charset, then a content charset",
+            b"<meta charset=windows-1251 http-equiv=content-type content=\"text/html; charset=koi8-r\"><p>\xe9",
+            Clean(&["<p>\u{439}</p>"], &[]),
+        ),
+        (
+            "unknown charset, then a known one",
+            b"<meta charset=bogus><meta charset=windows-1251><p>\xe9",
+            Clean(&["<p>\u{439}</p>"], &[]),
+        ),
+        (
+            "quoted content charset after a bare charset word",
+            b"<meta http-equiv=content-type content=\"text/html; charset charset='windows-1251'\"><p>\xe9",
+            Clean(&["<p>\u{439}</p>"], &[]),
+        ),
+        // An unclosed quote names nothing, and a semicolon ends a bare label.
+        (
+            "content charsets with an unclosed quote, then a semicolon",
+            b"<meta http-equiv=content-type content='text/html; charset=\"koi8-r'>\
+              <meta http-equiv=content-type content=\"text/html; charset=windows-1251;\"><p>\xe9",
+            Clean(&["<p>\u{439}</p>"], &[]),
+        ),
+        (
+            "metas inside `<?`, `<!` and `</` markup",
+            b"<?x <meta charset=koi8-r>><!x <meta charset=koi8-r>></ <meta charset=koi8-r>>\
+              <meta charset=windows-1251><p>\xe9",
+            Clean(&["<p>\u{439}</p>"], &[]),
         ),
         (
             "valid UTF-8 without a label",
