@@ -69,6 +69,7 @@ import {
   mayGiveTaskVerdict,
   recordScene,
   reviewPermissions,
+  taskReviewRequestId,
   taskVerdictHistory,
   taskVerdictPartyMark,
   taskVerdictReason,
@@ -81,7 +82,8 @@ import {
 import { taskAddress, taskShortLink } from "./task-address";
 import { fileHref } from "./space-files";
 import { faq } from "./task-documents";
-import { firstReturn } from "./task-rows";
+import { stepUpRecords } from "./people-step-up";
+import { firstReturn, review as crewResultAsk } from "./task-rows";
 import { linkedTaskStates, taskSample } from "./task";
 import styles from "./task-story.module.css";
 
@@ -361,6 +363,7 @@ export function TaskRecordStory({
   availability,
   unavailableReason,
   reviewOpen,
+  requestedReview,
   selectedVersion,
   resultVersions,
   fileRecords,
@@ -391,6 +394,7 @@ export function TaskRecordStory({
   availability?: TaskPageViewProps["availability"];
   unavailableReason?: string;
   reviewOpen?: boolean;
+  requestedReview?: string;
   selectedVersion?: number;
   resultVersions?: TaskResultVersions;
   fileRecords?: FileRecords;
@@ -432,6 +436,7 @@ export function TaskRecordStory({
         availability,
         unavailableReason,
         reviewOpen,
+        requestedReview,
         selectedVersion,
         resultVersions,
         fileRecords,
@@ -596,6 +601,7 @@ function TaskState({
     availability?: TaskPageViewProps["availability"];
     unavailableReason?: string;
     reviewOpen?: boolean;
+    requestedReview?: string;
     selectedVersion?: number;
     resultVersions?: TaskResultVersions;
     fileRecords?: FileRecords;
@@ -951,7 +957,42 @@ function TaskState({
             }[resultKind(result)],
           }
     : undefined;
-  const navigation = sampleNavigation(frame, navigate, canAnswer);
+  const canAct = record?.canAct ?? sample.canAct;
+  const navigation = sampleNavigation(frame, navigate, canAct);
+  const review = stepUpRecords.result;
+  const proof = review.subject.authority;
+  const addressedReview = record?.requestedReview;
+  const reviewId = task && taskReviewRequestId(task);
+  const knownResult = task
+    ? task.version === version &&
+      task.result === faq.name &&
+      reviewId === `review-${String(review.subject.boundVersion)}`
+    : sample.files.some(
+        ({ filename, version: physical }) =>
+          filename === faq.name && (physical ?? sample.version) === version,
+      );
+  const boundResult =
+    canAct &&
+    knownResult &&
+    scene.ask?.kind === "verdict" &&
+    scene.ask.id === crewResultAsk.id &&
+    scene.ask.who === review.asker.name &&
+    (addressedReview === undefined ||
+      addressedReview === review.id ||
+      addressedReview === reviewId) &&
+    review.namespace === navigation.namespace &&
+    review.target.spaceId === scene.spaceId &&
+    review.target.objectKey === scene.key &&
+    review.subject.taskId === scene.id &&
+    review.subject.boundVersion === version &&
+    proof.taskId === scene.id &&
+    proof.version === version
+      ? {
+          spaceId: scene.spaceId,
+          taskId: scene.id,
+          review: review.subject.result,
+        }
+      : undefined;
   const duplicateTaskKeys =
     storySession &&
     new Set(
@@ -981,6 +1022,7 @@ function TaskState({
       spaceId={scene.spaceId}
       spaceSlug={scene.space}
       navigation={navigation}
+      result={boundResult}
       duplicateTaskKeys={duplicateTaskKeys}
       documents={sample.documents.filter(({ id }) => !deletedDocs.has(id))}
       scene={scene}
@@ -1004,7 +1046,7 @@ function TaskState({
           : sample.waitingOnReviewer
       }
       nameVerdictVersion={record ? true : undefined}
-      canAct={record?.canAct ?? sample.canAct}
+      canAct={canAct}
       canAccept={record?.canAccept ?? sample.canAccept}
       canAnswer={canAnswer}
       canCancelTask={record?.canAct === false ? false : sample.canCancelTask}
@@ -1474,6 +1516,7 @@ export function AddressedTaskStory({
       space={space}
       canAct={canAct}
       reviewOpen={url.searchParams.get("view") === "review"}
+      requestedReview={url.searchParams.get("request") ?? undefined}
       canReview={permissions.mayReview}
       canAccept={permissions.mayAccept}
       answer={answer}

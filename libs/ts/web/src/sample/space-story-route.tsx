@@ -4225,29 +4225,32 @@ function SpaceStoryRouteBody({
         />
       );
     else if (space === "crew" && section === "files") {
-      const catalogue = session.catalog
-        ? Object.values(session.catalog.versions).map(({ record }) => record)
-        : fileRecords;
-      const isCatalogueFile = catalogue.some(
-        ({ filename, task }) => fileHref(filename, task) === canonicalPath,
-      );
       const attached = session.fileSession.records[canonicalPath];
       const match = matchRoute(canonicalPath);
       const addressedPath =
         match?.id === "file" ? match.params.path : undefined;
-      const linkId = addressedPath ?? "";
+      const catalogue = session.catalog
+        ? Object.values(session.catalog.versions).map(({ record }) => record)
+        : fileRecords;
+      const isCatalogueFile =
+        attached &&
+        addressedPath &&
+        catalogue.some(
+          ({ filename, task }) => fileHref(filename, task) === canonicalPath,
+        );
       const fileSelection = {
         library: url.searchParams.get("view") === "all" ? "page" : undefined,
         task: url.searchParams.get("task") ?? undefined,
         query: url.searchParams.get("q") ?? undefined,
       };
-      const registeredLink =
-        session.fileSession.links[
-          storyLinkHref(
-            routePath("space", { namespace: "rowanfield", space: "crew" }),
-            linkId,
-          )
-        ];
+      const registeredLink = addressedPath
+        ? session.fileSession.links[
+            storyLinkHref(
+              routePath("space", { namespace: "rowanfield", space: "crew" }),
+              addressedPath,
+            )
+          ]
+        : undefined;
       view =
         registeredLink || (attached && !isCatalogueFile) ? (
           <FileDetail
@@ -4256,7 +4259,7 @@ function SpaceStoryRouteBody({
             recordHref={registeredLink ? undefined : canonicalAddress}
             records={attached ? [attached] : undefined}
             recordLink={registeredLink}
-            linkId={linkId || undefined}
+            linkId={addressedPath}
             fileSession={session.fileSession}
             memberSession={scopeMembers}
             phone={phone}
@@ -4405,6 +4408,7 @@ function SpaceStoryRouteBody({
           )}
           canAccept={permissions.mayAccept}
           fullPage
+          requestedReview={url.searchParams.get("request") ?? undefined}
           reviewOpen={
             url.searchParams.get("view") === "review" ||
             url.searchParams.has("request")

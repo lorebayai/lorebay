@@ -1,3 +1,5 @@
+import { Button } from "@lorebay/ui/button";
+import { useState } from "react";
 import { world } from "@lorebay/ui/story-data";
 import { routePath } from "../../../../routes";
 import { sharedFrame } from "../../../../sample/frame";
@@ -853,14 +855,18 @@ const crewTask = routePath("task", {
   key: "T-19",
 });
 
-function AddressedCrewReview() {
+function AddressedCrewReview({
+  href = crewTask + "?view=review&v=2&request=R-35",
+}: {
+  href?: string;
+}) {
   const session = useSpaceStorySession();
   const results = session.members.state?.results[crewTask]?.[2];
   const decision = results?.decision;
   return (
     <>
       <SpaceStoryDestination
-        href={crewTask + "?view=review&v=2&request=review-2"}
+        href={href}
         phone={false}
         session={session}
         signedIn={sampleReader(sharedFrame.viewer, undefined, "crew")}
@@ -935,7 +941,10 @@ export const TaskDeclineReason: Story = {
       page.getByRole("button", { name: "Decline result" }),
     );
     await expect(
-      await page.findByText(/Declined.*Wrong approach/u),
+      await page.findByText("Declined", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      await page.findByText("Wrong approach", { exact: true }),
     ).toBeVisible();
   },
 };
@@ -988,5 +997,62 @@ export const LinkedTaskDeclineReason: Story = {
     await expect(
       page.getByLabelText("Recorded Task verdict count"),
     ).toHaveTextContent(/^1$/u);
+  },
+};
+
+const nonmatchingCrewReviews = [
+  ["An unrelated request", crewTask + "?view=review&v=2&request=R-32"],
+  ["An older version", crewTask + "?view=review&v=1&request=R-35"],
+  [
+    "A Task in a different space",
+    routePath("task", {
+      namespace: world.org.slug,
+      space: "research",
+      key: "T-47",
+    }) + "?view=review&request=R-35",
+  ],
+] as const;
+
+function NonmatchingCrewReview() {
+  const [href, setHref] = useState<string>(nonmatchingCrewReviews[0][1]);
+  return (
+    <>
+      {nonmatchingCrewReviews.map(([label, address]) => (
+        <Button
+          key={label}
+          onClick={() => {
+            setHref(address);
+          }}
+        >
+          {label}
+        </Button>
+      ))}
+      <AddressedCrewReview href={href} />
+    </>
+  );
+}
+
+export const TaskReviewWrongSubject: Story = {
+  name: "A Task review stays bound to its request, version and space",
+  render: () => <NonmatchingCrewReview />,
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    for (const [label] of nonmatchingCrewReviews) {
+      await userEvent.click(page.getByRole("button", { name: label }));
+      await expect(
+        await page.findByRole("heading", {
+          name:
+            label === "A Task in a different space"
+              ? /^Interview follow-up/u
+              : "Crew FAQ and emails",
+        }),
+      ).toBeVisible();
+      await expect(
+        page.queryByRole("button", { name: /^Accept version|^Decline…/u }),
+      ).not.toBeInTheDocument();
+      await expect(
+        page.getByLabelText("Recorded Task verdict count"),
+      ).toHaveTextContent(/^0$/u);
+    }
   },
 };
