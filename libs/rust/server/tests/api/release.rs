@@ -371,7 +371,7 @@ async fn assert_unsupported(response: Response, feature: &str) {
         json!({
             "type": "about:blank", "title": "Feature unsupported", "status": 501,
             "code": "server.feature_unsupported", "exit_code": 7,
-            "detail": format!("This Lorebay server doesn't support {feature}."),
+            "detail": format!("This server doesn't support {feature}."),
         })
     );
 }
