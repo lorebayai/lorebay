@@ -11,7 +11,7 @@ use crate::operation::{object_ref, object_refs};
 use crate::repository::{AgentFileRepository, SpaceRepository, TaskRepository};
 use crate::{
     Caller, DownloadPresentation, DownloadRequest, DownloadSpec, LibraryState, OperationHandle,
-    UploadRequest, UploadSpec, Write, WriteOperation,
+    TenantError, UploadRequest, UploadSpec, Write, WriteOperation, require_live_tenant,
 };
 
 use super::id::primary_key;
@@ -38,6 +38,8 @@ pub enum AgentFileError {
     NotUploaded,
     #[error("The file registration was refused; register a new file")]
     Refused,
+    #[error(transparent)]
+    Tenant(#[from] TenantError),
     #[error("The file content exceeds the size limit")]
     TooLarge,
 }
@@ -165,6 +167,7 @@ impl AgentFileError {
             Self::NotFound => "agent_file.not_found",
             Self::NotUploaded => "agent_file.not_uploaded",
             Self::Refused => "agent_file.refused",
+            Self::Tenant(error) => error.code(),
             Self::TooLarge => "agent_file.too_large",
         }
     }
@@ -176,15 +179,20 @@ pub async fn check_agent_file_download(
 ) -> Result<DownloadPresentation, AgentFileError> {
     let file_name = state
         .run_read(async |handle| {
-            Ok::<_, AgentFileError>(
-                AgentFileRepository::builder()
-                    .connection(handle.transaction())
-                    .build()
-                    .completed_by_storage_key(location)
-                    .await?
-                    .ok_or(AgentFileError::NotFound)?
-                    .file_name,
-            )
+            let file = AgentFileRepository::builder()
+                .connection(handle.transaction())
+                .build()
+                .completed_by_storage_key(location)
+                .await?
+                .ok_or(AgentFileError::NotFound)?;
+            let space = SpaceRepository::builder()
+                .connection(handle.transaction())
+                .build()
+                .by_id(&file.space_id.to_string())
+                .await?
+                .ok_or(AgentFileError::NotFound)?;
+            require_live_tenant(handle.transaction(), &space.tenant_id.to_string()).await?;
+            Ok::<_, AgentFileError>(file.file_name)
         })
         .await?;
     Ok(presentation(state, file_name))

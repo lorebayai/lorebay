@@ -7,13 +7,11 @@ use uuid::Uuid;
 
 use anyhow::{Context, anyhow};
 use lorebay_core::Person as Account;
-use lorebay_core::{active_person_by_username, person_by_id};
+use lorebay_core::{TenantError, active_person_by_username, person_by_id};
 use lorebay_database::Database;
 use lorebay_http::RateLimitStore;
 use lorebay_types::{Parts, Secret, now_millis, sha256_hex};
-use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, Set, TransactionTrait,
-};
+use sea_orm::{DatabaseConnection, DatabaseTransaction, DbErr, Set, TransactionTrait};
 use thiserror::Error;
 use tokio::task::spawn_blocking;
 use typed_builder::TypedBuilder;
@@ -43,6 +41,8 @@ pub(crate) enum LoginError {
     Internal(#[from] anyhow::Error),
     #[error("Too Many Requests")]
     RateLimited(u64),
+    #[error(transparent)]
+    Tenant(#[from] TenantError),
     #[error("Unauthorized")]
     Unauthorized,
 }
@@ -380,8 +380,8 @@ async fn begin_write(database: &Database) -> Result<DatabaseTransaction, LoginEr
     Ok(database.begin_write().await?)
 }
 
-async fn active_username<C: ConnectionTrait>(
-    connection: &C,
+async fn active_username(
+    connection: &DatabaseTransaction,
     tenant_id: &str,
     sign_in: &Model,
     now: i64,

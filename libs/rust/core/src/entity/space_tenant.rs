@@ -14,6 +14,7 @@ pub struct Model {
     pub creator_person_id: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
     pub next_space_number: i64,
+    pub deleted_at: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

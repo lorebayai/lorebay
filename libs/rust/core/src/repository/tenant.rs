@@ -19,12 +19,16 @@ impl<C: ConnectionTrait> TenantRepository<'_, C> {
         let Some(id) = stored_id(id) else {
             return Ok(None);
         };
-        Entity::find_by_id(id).one(self.connection).await
+        Entity::find_by_id(id)
+            .filter(Column::DeletedAt.is_null())
+            .one(self.connection)
+            .await
     }
 
     pub async fn by_ids(&self, ids: &[String]) -> Result<Vec<Model>, DbErr> {
         Entity::find()
             .filter(Column::Id.is_in(ids.iter().filter_map(|id| stored_id(id))))
+            .filter(Column::DeletedAt.is_null())
             .all(self.connection)
             .await
     }
@@ -32,6 +36,7 @@ impl<C: ConnectionTrait> TenantRepository<'_, C> {
     pub async fn without_creator(&self) -> Result<Vec<Model>, DbErr> {
         Entity::find()
             .filter(Column::CreatorPersonId.is_null())
+            .filter(Column::DeletedAt.is_null())
             .order_by_asc(Column::Id)
             .all(self.connection)
             .await
@@ -41,7 +46,7 @@ impl<C: ConnectionTrait> TenantRepository<'_, C> {
         let Some(id) = stored_id(id) else {
             return Ok(None);
         };
-        let mut query = Entity::find_by_id(id);
+        let mut query = Entity::find_by_id(id).filter(Column::DeletedAt.is_null());
         if self.connection.get_database_backend() == DbBackend::Postgres {
             query = query.lock_exclusive();
         }
@@ -52,9 +57,20 @@ impl<C: ConnectionTrait> TenantRepository<'_, C> {
         let Some(id) = stored_id(id) else {
             return Ok(None);
         };
-        let mut query = Entity::find_by_id(id);
+        let mut query = Entity::find_by_id(id).filter(Column::DeletedAt.is_null());
         if self.connection.get_database_backend() == DbBackend::Postgres {
             query = query.lock(LockType::NoKeyUpdate);
+        }
+        query.one(self.connection).await
+    }
+
+    pub async fn lock_for_write(&self, id: &str) -> Result<Option<Model>, DbErr> {
+        let Some(id) = stored_id(id) else {
+            return Ok(None);
+        };
+        let mut query = Entity::find_by_id(id).filter(Column::DeletedAt.is_null());
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::KeyShare);
         }
         query.one(self.connection).await
     }

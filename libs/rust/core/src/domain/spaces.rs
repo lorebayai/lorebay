@@ -153,14 +153,14 @@ pub async fn create_space(
     input: NewSpace,
 ) -> Result<(Space, SpaceReference), SpaceError> {
     write.begin_operation(Some(caller))?;
+    write.check_tenant(&caller.tenant_id)?;
     let tenants = TenantRepository::builder()
         .connection(write.transaction())
         .build();
     tenants
-        .by_id(&caller.tenant_id)
+        .lock_by_id(&caller.tenant_id)
         .await?
         .ok_or(TenantError::NotFound)?;
-    write.check_tenant(&caller.tenant_id)?;
     let caller_person = name_for(write.handle(), caller).await?;
     let now = now_millis()?;
     let number = tenants.take_space_number(&caller.tenant_id).await?;
@@ -213,6 +213,7 @@ pub async fn list_spaces(
     let after_number = space_position(caller, &options)?;
     state
         .run_read(async |handle| {
+            handle.check_live_tenant(&caller.tenant_id).await?;
             let caller_person = name_for(handle, caller).await?;
             let request = MembershipPage {
                 person_id: caller.person_id(),

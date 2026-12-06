@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::slice::from_ref;
 
 use lorebay_types::is_reserved;
-use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
@@ -28,7 +28,7 @@ pub enum TenantError {
     Input(#[from] TenantInputError),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
-    #[error("Tenant not found")]
+    #[error("Not found")]
     NotFound,
     #[error("No one else can join {name}'s personal namespace.")]
     PersonalNamespace { name: String },
@@ -43,7 +43,7 @@ impl TenantError {
             Self::Database(_) | Self::Internal(_) => "server.internal",
             Self::IdTaken => "tenant.id_taken",
             Self::Input(_) => "request.invalid_body",
-            Self::NotFound => "tenant.not_found",
+            Self::NotFound => "not_found.generic",
             Self::PersonalNamespace { .. } => "tenant.personal_namespace",
             Self::SlugTaken { .. } => "tenant.slug_taken",
         }
@@ -113,6 +113,7 @@ pub async fn create_tenant(
             .transpose()?,
         created_at: stored_time(now)?,
         next_space_number: 1,
+        deleted_at: None,
     };
     TenantSlugRepository::builder()
         .connection(write.transaction())
@@ -205,7 +206,7 @@ pub async fn tenants_by_id(
         .collect())
 }
 
-/// Returns every tenant made without a creator, in tenant ID order.
+/// Returns live tenants made without a creator, in tenant ID order.
 pub async fn tenants_without_creator(
     transaction: &DatabaseTransaction,
 ) -> Result<Vec<Tenant>, TenantError> {
@@ -348,4 +349,32 @@ pub async fn lock_tenant_for_person_change(
         .await?
         .ok_or(TenantError::NotFound)?
         .into())
+}
+
+/// Refuses a missing or deleted tenant on the supplied read connection.
+pub async fn require_live_tenant<C: ConnectionTrait>(
+    connection: &C,
+    id: &str,
+) -> Result<(), TenantError> {
+    TenantRepository::builder()
+        .connection(connection)
+        .build()
+        .by_id(id)
+        .await?
+        .ok_or(TenantError::NotFound)?;
+    Ok(())
+}
+
+/// Hold through commit, before any child lock; tenant counters require a stronger lock.
+pub async fn lock_tenant_for_write(
+    transaction: &DatabaseTransaction,
+    id: &str,
+) -> Result<(), TenantError> {
+    TenantRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_for_write(id)
+        .await?
+        .ok_or(TenantError::NotFound)?;
+    Ok(())
 }

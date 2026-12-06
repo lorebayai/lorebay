@@ -509,7 +509,7 @@ fn new_tenant(id: &str, name: &str, slug: &str) -> Result<NewTenant, TenantInput
         .build())
 }
 
-async fn create(
+pub(super) async fn create(
     fixture: &Fixture,
     id: &str,
     name: &str,
@@ -617,6 +617,31 @@ async fn tenants_without_creator_finds_the_creatorless_tenant() {
             .await
             .unwrap();
         let transaction = fixture.database.begin().await.unwrap();
+        use sea_orm::{
+            ConnectionTrait,
+            sea_query::{Alias, Expr, ExprTrait, Query},
+        };
+        let ids =
+            [TENANT_ID, FIRST_TENANT_ID, SECOND_TENANT_ID].map(|id| Uuid::parse_str(id).unwrap());
+        let rows = transaction
+            .query_all(
+                Query::select()
+                    .expr(Expr::col(Alias::new("deleted_at")).is_null())
+                    .from(Alias::new("space_tenant"))
+                    .and_where(Expr::col(Alias::new("id")).is_in(ids)),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), ids.len());
+        assert!(
+            rows.iter()
+                .all(|row| row.try_get_by_index::<bool>(0).unwrap())
+        );
+        let error = lorebay_core::person_by_id(&transaction, OTHER_TENANT_ID, PERSON_ID)
+            .await
+            .unwrap_err();
+        assert!(matches!(error, TenantError::NotFound));
+        assert_eq!(error.code(), "not_found.generic");
         let tenants = tenants_without_creator(&transaction).await.unwrap();
         assert_eq!(tenants.len(), 1);
         assert_eq!(tenants[0].id, created.id);
@@ -828,6 +853,7 @@ async fn person_history(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(fixture.read(&first).await.task.person, "Original Alice");
     assert_eq!(fixture.read(&second).await.task.person, "Replacement Alice");
     assert_partial_person_index(fixture).await?;
+    mixed_membership_removal(fixture, &replacement.id).await?;
     Ok(())
 }
 
@@ -1025,7 +1051,15 @@ async fn assert_person_membership(
         lorebay_core::read_role(&transaction, id, &space.id).await?,
         Some(lorebay_core::SpaceRole::Contributor)
     );
+    let caller = Caller {
+        person_id: id.to_owned(),
+        ..fixture.person.clone()
+    };
     transaction.commit().await?;
+    let page = lorebay_core::list_spaces(state, &caller, super::helpers::page()).await?;
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].key, super::helpers::SPACE);
+    assert_eq!(page.items[0].role, lorebay_core::SpaceRole::Contributor);
     Ok(())
 }
 
@@ -1193,5 +1227,211 @@ fn assert_single_person_commit(records: &Records) -> anyhow::Result<()> {
     assert_eq!(committed.len(), 1);
     assert_eq!(committed[0].len(), 1);
     assert_eq!(committed[0][0].operation, WriteOperation::AddPerson);
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum CoreWriter {
+    Counter,
+    Member,
+    Person,
+    Task,
+}
+
+#[tokio::test]
+async fn tenant_locks_precede_child_writes_and_last_through_commit() {
+    with_postgres(async |fixture| tenant_lock_races(fixture, fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, other| tenant_lock_races(fixture, other).await.unwrap()).await;
+}
+
+async fn tenant_lock_races(fixture: &Fixture, other: &Fixture) -> anyhow::Result<()> {
+    use lorebay_core::{SpaceRole, add_space_member, create_space_as_owner};
+    create_space_as_owner(
+        &fixture.state,
+        &fixture.person,
+        lorebay_core::NewSpace::new("Team".into(), "Work".into())?,
+    )
+    .await?;
+    let bob = Uuid::now_v7().to_string();
+    add_identity(&fixture.state, TENANT_ID, TenantKind::Org, &bob).await?;
+    add_space_member(
+        &fixture.state,
+        &fixture.person,
+        super::helpers::SPACE,
+        &format!("person-{bob}"),
+        SpaceRole::Viewer,
+    )
+    .await?;
+    let task = fixture.task("Lock ordering").await;
+    for (writer, mode) in [
+        (CoreWriter::Counter, "FOR UPDATE"),
+        (CoreWriter::Member, "FOR KEY SHARE"),
+        (CoreWriter::Person, "FOR NO KEY UPDATE"),
+        (CoreWriter::Task, "FOR KEY SHARE"),
+    ] {
+        for (reverse, mode) in [(false, mode), (true, "FOR UPDATE")] {
+            active_lock_race(fixture, other, &task, &bob, (writer, reverse, mode)).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn active_lock_race(
+    fixture: &Fixture,
+    other: &Fixture,
+    task: &lorebay_core::CreatedTask,
+    bob: &str,
+    (writer, reverse, mode): (CoreWriter, bool, &str),
+) -> anyhow::Result<()> {
+    let pause = Pause::default();
+    let state = fixture.state_with(
+        Gates {
+            before_commit: Some(pause.gate()),
+            ..Gates::default()
+        },
+        false,
+    );
+    let run = |state: LibraryState, child: bool| {
+        let caller = fixture.agent.clone();
+        let task_id = task.task_id.expose().to_owned();
+        let username = format!("person-{bob}");
+        tokio::spawn(async move {
+            if child {
+                active_child_write(&state, &caller, &task_id, &username, writer).await
+            } else {
+                rename_active_tenant(&state).await
+            }
+        })
+    };
+    let first = run(state, reverse);
+    pause.reached().await;
+    let postgres = fixture.database.get_database_backend() == DbBackend::Postgres;
+    if !postgres {
+        super::helpers::sqlite_no_wait(&other.database).await?;
+    }
+    let (state, mut pid) = if postgres {
+        other.state_reporting_pid()
+    } else {
+        (other.state.clone(), mpsc::unbounded_channel().1)
+    };
+    let competing = run(state.clone(), !reverse);
+    let competing = if postgres {
+        fixture
+            .wait_for_tenant_lock(next_pid(&mut pid).await, mode)
+            .await;
+        assert!(!competing.is_finished());
+        Some(competing)
+    } else {
+        let error = competing
+            .await?
+            .err()
+            .context("competing writer was accepted")?;
+        super::helpers::assert_sqlite_busy(error.as_ref());
+        None
+    };
+    pause.release();
+    first.await??;
+    match competing {
+        Some(competing) => competing.await??,
+        None => run(state, !reverse).await??,
+    }
+
+    Ok(())
+}
+
+async fn rename_active_tenant(state: &LibraryState) -> anyhow::Result<()> {
+    let input = details(&format!("Team {}", Uuid::now_v7()), "team")?;
+    state
+        .run_write(async |write| change_tenant(write, None, TENANT_ID, input).await)
+        .await?;
+    Ok(())
+}
+
+async fn active_child_write(
+    state: &LibraryState,
+    caller: &Caller,
+    task_id: &str,
+    username: &str,
+    writer: CoreWriter,
+) -> anyhow::Result<()> {
+    use lorebay_core::{SpaceRole, TaskChanges, TaskTarget, change_space_member_role, change_task};
+    match writer {
+        CoreWriter::Counter => {
+            state
+                .run_write(async |write| new_space(write, caller).await)
+                .await?;
+        }
+        CoreWriter::Member => {
+            let person = Caller {
+                agent_name: None,
+                ..caller.clone()
+            };
+            change_space_member_role(
+                state,
+                &person,
+                super::helpers::SPACE,
+                username,
+                SpaceRole::Contributor,
+            )
+            .await?;
+        }
+        CoreWriter::Person => {
+            let input = PersonDetails::new("alex".into(), format!("Alex {}", Uuid::now_v7()))?;
+            state
+                .run_write(async |write| change_person(write, TENANT_ID, PERSON_ID, input).await)
+                .await?;
+        }
+        CoreWriter::Task => {
+            let target = TaskTarget {
+                path_space: None,
+                task_id,
+            };
+            let changes = TaskChanges::builder()
+                .title(Some(format!("Task {}", Uuid::now_v7()).try_into()?))
+                .state(None)
+                .result(None)
+                .build();
+            state
+                .run_write(async |write| change_task(write, caller, target, changes).await)
+                .await?;
+        }
+    }
+    Ok(())
+}
+
+async fn mixed_membership_removal(fixture: &Fixture, local: &str) -> anyhow::Result<()> {
+    use lorebay_core::{
+        NewSpace, SpaceRole, create_space_as_owner, delete_memberships_by_accounts, read_role,
+        resolve_space,
+    };
+    create(fixture, SECOND_TENANT_ID, "Other", "other-org").await?;
+    let mut foreign = fixture.person.clone();
+    foreign.tenant_id = SECOND_TENANT_ID.into();
+    foreign.person_id = Uuid::now_v7().to_string();
+    add_identity(
+        &fixture.state,
+        SECOND_TENANT_ID,
+        TenantKind::Org,
+        &foreign.person_id,
+    )
+    .await?;
+    let input = NewSpace::new("Other".into(), "Work".into())?;
+    let space = create_space_as_owner(&fixture.state, &foreign, input).await?;
+    let ids = [local.to_owned(), foreign.person_id.clone()];
+    fixture
+        .state
+        .run_write::<_, anyhow::Error>(async |write| {
+            remove_person(write, TENANT_ID, local).await?;
+            delete_memberships_by_accounts(write.transaction(), TENANT_ID, &ids).await?;
+            Ok(())
+        })
+        .await?;
+    let transaction = fixture.database.begin().await?;
+    let foreign_space = resolve_space(&transaction, &foreign, &space.key).await?;
+    let local_space = resolve_space(&transaction, &fixture.person, super::helpers::SPACE).await?;
+    let role = read_role(&transaction, &foreign.person_id, &foreign_space.id).await?;
+    assert_eq!(role, Some(SpaceRole::Owner));
+    assert_eq!(read_role(&transaction, local, &local_space.id).await?, None);
+    transaction.commit().await?;
     Ok(())
 }

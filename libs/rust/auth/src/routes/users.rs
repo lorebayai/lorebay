@@ -1,6 +1,7 @@
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
-use lorebay_core::PersonError;
+use axum::http::StatusCode;
+use lorebay_core::{PersonError, TenantError};
 use lorebay_http::{Envelope, ListQuery, Meta};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
@@ -21,6 +22,11 @@ impl From<PersonError> for AuthError {
     fn from(error: PersonError) -> Self {
         match error {
             PersonError::Caller(error) => error.into(),
+            PersonError::Tenant(TenantError::NotFound) => Self::Library {
+                code: "not_found.generic",
+                message: "Not found".into(),
+                status: StatusCode::NOT_FOUND,
+            },
             PersonError::InvalidCursor => invalid_query("cursor"),
             PersonError::InvalidPageSize(_) => invalid_query("page_size"),
             error => Self::internal(&error, "user list failed"),

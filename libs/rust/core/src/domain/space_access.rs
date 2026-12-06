@@ -6,7 +6,7 @@ use typed_builder::TypedBuilder;
 use crate::entity::space::Model;
 use crate::operation::OperationAccess;
 use crate::repository::SpaceRepository;
-use crate::{Caller, LibraryState, OperationHandle};
+use crate::{Caller, LibraryState, OperationHandle, TenantError, require_live_tenant};
 
 use super::key::parse_key;
 
@@ -21,6 +21,8 @@ pub enum SpaceAccessError {
     NotFound,
     #[error("The space role does not allow this operation")]
     PermissionRequired,
+    #[error(transparent)]
+    Tenant(#[from] TenantError),
 }
 
 impl SpaceAccessError {
@@ -29,6 +31,7 @@ impl SpaceAccessError {
             Self::Database(_) | Self::Internal(_) => "server.internal",
             Self::NotFound => "space.not_found",
             Self::PermissionRequired => "space.permission_required",
+            Self::Tenant(error) => error.code(),
         }
     }
 }
@@ -99,6 +102,7 @@ pub async fn resolve_space(
     caller: &Caller,
     key: &str,
 ) -> Result<SpaceReference, SpaceAccessError> {
+    require_live_tenant(transaction, &caller.tenant_id).await?;
     let space = tenant_space(transaction, caller, key).await?;
     Ok(SpaceReference {
         id: space.id.to_string(),
@@ -143,6 +147,7 @@ pub(super) async fn check_space(
     allowed_roles: &[SpaceRole],
 ) -> Result<AuthorizedSpace, SpaceAccessError> {
     let handle = access.handle();
+    handle.check_live_tenant(&caller.tenant_id).await?;
     let space = tenant_space(handle.transaction(), caller, key).await?;
     access.check_space(&space.id.to_string())?;
     let role = role_in_space(access.state(), handle, caller, &space.id.to_string())

@@ -86,6 +86,10 @@ pub(super) async fn check_task(
     check: TaskCheck<'_>,
 ) -> Result<Model, TaskAccessError> {
     let handle = access.handle();
+    handle
+        .check_live_tenant(&caller.tenant_id)
+        .await
+        .map_err(SpaceAccessError::from)?;
     let state = access.state();
     let connection = handle.transaction();
     let tasks = TaskRepository::builder().connection(connection).build();

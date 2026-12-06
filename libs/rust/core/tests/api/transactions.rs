@@ -585,6 +585,10 @@ async fn handed_files(fixture: &Fixture, observer: &Fixture) {
     complete(&fixture.state, &fixture.agent, target(&task), &file.key)
         .await
         .unwrap();
+    let presentation = lorebay_core::check_agent_file_download(&fixture.state, &location)
+        .await
+        .unwrap();
+    assert_eq!(presentation.file_name, "report.txt");
     let (transaction, outcome) = pending_delete(fixture, &state, &task, &file.key).await;
     assert!(fixture.storage.contains(&location, b"result"));
     assert_eq!(observer.read(&task).await.files.len(), 1);

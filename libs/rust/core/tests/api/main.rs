@@ -487,6 +487,9 @@ async fn get_task_fails_as_not_found_when_space_has_another_tenant() {
     with_postgres(async |fixture| {
         fixture.space().await;
         let task = fixture.task("Keep tenant private").await;
+        tenants::create(fixture, helpers::OTHER_TENANT_ID, "Other", "other-org")
+            .await
+            .unwrap();
         let outside = Caller {
             tenant_id: helpers::OTHER_TENANT_ID.to_owned(),
             ..fixture.agent.clone()

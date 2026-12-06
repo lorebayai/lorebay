@@ -2,7 +2,7 @@ use aws_lc_rs::digest::{SHA256, digest};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_core::Person as Account;
-use lorebay_core::person_by_id;
+use lorebay_core::{TenantError, person_by_id};
 use lorebay_database::Database;
 use lorebay_types::{Secret, now_millis, sha256_hex};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, Set, SqlErr};
@@ -50,6 +50,8 @@ pub(crate) enum TokenError {
     Internal(#[from] anyhow::Error),
     #[error("Invalid grant")]
     InvalidGrant,
+    #[error(transparent)]
+    Tenant(#[from] TenantError),
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -74,6 +76,7 @@ impl From<LoginError> for TokenError {
             LoginError::Caller(error) => Self::Internal(error.into()),
             LoginError::Database(error) => Self::Database(error),
             LoginError::Internal(error) => Self::Internal(error),
+            LoginError::Tenant(error) => Self::Tenant(error),
             LoginError::Unauthorized => Self::InvalidGrant,
             LoginError::RateLimited(_) => Self::Internal(anyhow::anyhow!(
                 "unexpected rate limit during token issuance"
@@ -296,9 +299,9 @@ async fn refresh_tokens(
     Ok(tokens)
 }
 
-async fn active_account<C: ConnectionTrait>(
+async fn active_account(
     state: &AuthState,
-    connection: &C,
+    connection: &DatabaseTransaction,
     id: &str,
 ) -> Result<Account, TokenError> {
     // TODO(#351): read the tenant from the agent sign-in.

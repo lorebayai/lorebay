@@ -1,4 +1,4 @@
-use lorebay_core::person_by_id;
+use lorebay_core::{TenantError, person_by_id};
 use lorebay_types::now_millis;
 use sea_orm::{DatabaseConnection, DbErr, TransactionTrait};
 use thiserror::Error;
@@ -15,6 +15,8 @@ pub(crate) enum AccessError {
     Database(#[from] DbErr),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
+    #[error(transparent)]
+    Tenant(#[from] TenantError),
     #[error("Unauthorized")]
     Unauthorized,
 }

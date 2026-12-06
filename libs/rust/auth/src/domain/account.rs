@@ -3,9 +3,9 @@ use std::slice::from_ref;
 
 use anyhow::{Context, Result, ensure};
 use lorebay_core::{
-    LibraryState, PersonDetails, TenantKind, WriteOutcome, active_person_by_username, add_person,
-    delete_memberships_by_accounts, lock_tenant_for_person_change, people_in_tenant, remove_person,
-    removed_people_by_username,
+    LibraryState, Person, PersonDetails, TenantKind, WriteOutcome, active_person_by_username,
+    add_person, delete_memberships_by_accounts, lock_tenant_for_person_change, people_in_tenant,
+    remove_person, removed_people_by_username,
 };
 use lorebay_database::Database;
 use sea_orm::{DatabaseTransaction, TransactionTrait};
@@ -48,7 +48,7 @@ pub async fn sync_people(
         let result = state
             .run_write_in_transaction(&transaction, async |write| {
                 remove_person(write, org_tenant_id, &person.id).await?;
-                remove_credentials(write.transaction(), from_ref(&person.id)).await?;
+                remove_credentials(write.transaction(), &person).await?;
                 Ok::<_, anyhow::Error>(())
             })
             .await;
@@ -127,13 +127,14 @@ async fn finish_change<E: Into<anyhow::Error>>(
     }
 }
 
-async fn remove_credentials(transaction: &DatabaseTransaction, ids: &[String]) -> Result<()> {
+async fn remove_credentials(transaction: &DatabaseTransaction, person: &Person) -> Result<()> {
+    let ids = from_ref(&person.id);
     DeviceSignInRequestRepository::builder()
         .connection(transaction)
         .build()
         .delete_by_accounts(ids)
         .await?;
-    delete_memberships_by_accounts(transaction, ids).await?;
+    delete_memberships_by_accounts(transaction, &person.tenant_id, ids).await?;
     OauthCodeRepository::builder()
         .connection(transaction)
         .build()

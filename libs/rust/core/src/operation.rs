@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use crate::{
     CallerError, FileStorage, OperationWriteRecord, PendingFileDeletions, RecordRef, Refs,
-    SpaceRole, TenantKind, WriteOutcome,
+    SpaceRole, TenantError, TenantKind, WriteOutcome, lock_tenant_for_write, require_live_tenant,
 };
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -297,6 +297,13 @@ pub enum OperationHandle<'a> {
 }
 
 impl<'a> OperationHandle<'a> {
+    pub(crate) async fn check_live_tenant(self, tenant: &str) -> Result<(), TenantError> {
+        match self {
+            Self::Read(transaction) => require_live_tenant(transaction, tenant).await,
+            Self::Write(transaction) => lock_tenant_for_write(transaction, tenant).await,
+        }
+    }
+
     pub fn transaction(self) -> &'a DatabaseTransaction {
         match self {
             Self::Read(transaction) | Self::Write(transaction) => transaction,
