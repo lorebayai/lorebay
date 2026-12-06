@@ -261,6 +261,7 @@ const workChapters: Chapter[] = [
 const primaryQuestion: Question = {
   ...workScope,
   id: "R-19",
+  version: 1,
   title: "Should I publish the Crew and Fleet answers together?",
   short: "Publish the answers together?",
   asker: "Harbor",
@@ -283,6 +284,7 @@ const helpCenterQuestionChat = {
 const amountQuestion: Question = {
   ...workScope,
   id: "R-20",
+  version: 1,
   title: "Should I keep the US price out of the Help Center?",
   short: "Keep the US price out?",
   asker: "Harbor",

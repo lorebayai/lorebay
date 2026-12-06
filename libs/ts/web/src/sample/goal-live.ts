@@ -691,7 +691,7 @@ const result: Request = {
     preview: faq,
   },
 };
-const question = requestById("R-32");
+const question: Request = { ...requestById("R-32"), submittedVersion: 1 };
 
 const payAsk: Ask = {
   goalId: "G-1",

@@ -998,3 +998,16 @@ export const GoalLiveWithoutGoalLinkCopyRefused: Story = {
     await expect(liveClipboard.writes).toEqual([fallback.textContent]);
   },
 };
+
+export const UndoSendDateAnswer: Story = {
+  name: "Undo a held send-date answer",
+  args: { state: "question" },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(await page.findByRole("button", { name: /Dec 12/u }));
+    await userEvent.click(await page.findByRole("button", { name: "Undo" }));
+    await expect(
+      await page.findByRole("button", { name: /Dec 12/u }),
+    ).toBeVisible();
+  },
+};

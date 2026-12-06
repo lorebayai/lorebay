@@ -795,7 +795,9 @@ export const ReturnedTaskPromptCopyRefused: Story = {
     const task = within(
       requiredFixture(
         (
-          await page.findByRole("heading", { name: "Webinar follow-up draft" })
+          await page.findByText("Link to the Crew plan sheet before sharing.", {
+            exact: true,
+          })
         ).closest("article") ?? undefined,
         "Selected task record",
       ),

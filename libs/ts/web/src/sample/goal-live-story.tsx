@@ -1132,7 +1132,7 @@ function GoalOutlineStory({
             scene.confirmation?.request,
             ...scene.asks,
             ...(scene.otherAsks ?? []),
-          ].find((candidate) => candidate?.request.id === id);
+          ].find((candidate) => candidate?.id === id);
           return scene.role === "owner" && Boolean(ask && canDecide(ask.id));
         }}
         onStepUpDecision={stepUpDecide}

@@ -260,7 +260,7 @@ async function hasNoDraftLink({
 }) {
   const page = within(canvasElement.ownerDocument.body);
   await expect(
-    await page.findByRole("heading", { name: "Interview follow-up emails" }),
+    await page.findByText("Sent 9 of 14", { exact: true }),
   ).toBeVisible();
   await expect(
     page.queryByRole("link", { name: /Interview follow-ups/u }),
