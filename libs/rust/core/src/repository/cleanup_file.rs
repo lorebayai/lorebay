@@ -20,32 +20,35 @@ impl<C: ConnectionTrait> CleanupFileRepository<'_, C> {
             .await
     }
 
-    pub async fn enqueue(&self, cleanup_id: Uuid, locations: Vec<String>) -> Result<(), DbErr> {
+    pub async fn enqueue(
+        &self,
+        cleanup_id: Uuid,
+        locations: Vec<String>,
+    ) -> Result<Vec<Model>, DbErr> {
         if locations.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let rows = locations.into_iter().map(|location| ActiveModel {
             id: Set(Uuid::now_v7()),
             cleanup_id: Set(cleanup_id),
             storage_key: Set(location),
         });
-        Entity::insert_many(rows)
+        let inserted = Entity::insert_many(rows)
             .on_conflict(
                 OnConflict::column(Column::StorageKey)
                     .do_nothing()
                     .to_owned(),
             )
-            .try_insert()
-            .exec(self.connection)
+            .exec_with_returning(self.connection)
             .await?;
-        Ok(())
+        Ok(inserted)
     }
 
-    pub async fn acknowledge(&self, id: Uuid) -> Result<(), DbErr> {
-        Entity::delete_many()
+    pub async fn acknowledge(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
+        let rows = Entity::delete_many()
             .filter(Column::Id.eq(id))
-            .exec(self.connection)
+            .exec_with_returning(self.connection)
             .await?;
-        Ok(())
+        Ok(rows.into_iter().next())
     }
 }

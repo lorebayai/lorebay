@@ -54,7 +54,8 @@ For a handed transaction, retain the outcome and call `finish_write` with
 its records and pending deletions; a host with no Core change passes an
 empty collection and no deletions. The finalizer deletes bytes only after
 commit. Records carry the target scope and per-object containment;
-true no-ops give none.
+true no-ops give none. File-row deletion records each file's real refs.
+Later cleanup records only database bookkeeping changes in system scope.
 
 The OSS migrator creates the event log's and jobs' tables. Call
 `register_positions` at startup to save each log consumer's first position

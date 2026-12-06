@@ -1,4 +1,7 @@
-use lorebay_core::{OperationWriteRecord, TaskInclude, TaskRead, WriteScope, read_task};
+use lorebay_core::{
+    CleanupResult, OperationWriteRecord, RecordRef, Refs, TaskInclude, TaskRead, WriteOperation,
+    WriteScope, read_task, remove_orphaned_files,
+};
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, resume_unwind};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -22,10 +25,10 @@ use lorebay_core::{
 };
 use lorebay_testkit::database::{postgres, sqlite};
 use lorebay_types::Secret;
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, JoinType, Query};
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DatabaseTransaction,
-    IsolationLevel, SqliteTransactionMode, TransactionOptions, TransactionTrait,
+    IsolationLevel, Order, SqliteTransactionMode, TransactionOptions, TransactionTrait,
 };
 use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
 use tokio::sync::{Notify, Semaphore, mpsc};
@@ -104,6 +107,16 @@ impl Fixture {
                 records: Some(records.clone()),
                 ..Gates::default()
             },
+            false,
+        )
+    }
+
+    pub fn state_on(&self, database: &DatabaseConnection, gates: Gates) -> LibraryState {
+        state(
+            database.clone(),
+            self.storage.clone(),
+            self.roles.clone(),
+            gates,
             false,
         )
     }
@@ -338,6 +351,7 @@ async fn initialize_tenant(fixture: &Fixture) {
 #[derive(Default)]
 pub struct Gates {
     pub begin_started: Option<Arc<Notify>>,
+    pub begin_finished: Option<Arc<Notify>>,
     pub before_begin: Option<Arc<Gate>>,
     pub commit_error: Option<&'static str>,
     pub before_commit: Option<Arc<Gate>>,
@@ -642,6 +656,9 @@ impl DatabaseTransactions for Transactions {
                     ..Default::default()
                 })
                 .await?;
+            if let Some(finished) = &self.gates.begin_finished {
+                finished.notify_one();
+            }
             if let Some(report) = &self.gates.report_pid {
                 let row = transaction
                     .query_one(Query::select().expr(Func::cust(Alias::new("pg_backend_pid"))))
@@ -959,4 +976,149 @@ pub fn assert_record_refs(records: &Records, tenant: &str, kind: &str) {
     assert_eq!(record.scope, WriteScope::Tenant(tenant.to_owned()));
     assert_eq!(record.refs[0].record.as_ref().unwrap().kind, kind);
     assert!(record.refs[0].space_id.is_some());
+}
+
+pub type CleanupRows = (Uuid, Vec<Uuid>);
+
+pub async fn cleanup_rows(fixture: &Fixture, name: &str) -> CleanupRows {
+    let progress = fixture
+        .database
+        .query_one(
+            Query::select()
+                .column(Alias::new("id"))
+                .from(Alias::new("space_cleanup"))
+                .and_where(Expr::col(Alias::new("name")).eq(name)),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get_by_index::<Uuid>(0)
+        .unwrap();
+    let queue = fixture
+        .database
+        .query_all(
+            Query::select()
+                .column(Alias::new("id"))
+                .from(Alias::new("space_cleanup_file"))
+                .and_where(Expr::col(Alias::new("cleanup_id")).eq(progress)),
+        )
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.try_get_by_index(0).unwrap())
+        .collect();
+    (progress, queue)
+}
+
+pub async fn capture_cleanup(
+    fixture: &Fixture,
+    name: &str,
+    start: impl FnOnce() -> JoinHandle<Result<CleanupResult, AgentFileCleanupError>>,
+) -> (CleanupResult, CleanupRows) {
+    let pause = Pause::default();
+    fixture.storage.pause_delete(pause.gate());
+    let call = start();
+    pause.reached().await;
+    let rows = cleanup_rows(fixture, name).await;
+    pause.release();
+    (call.await.unwrap().unwrap(), rows)
+}
+
+pub fn assert_system_records(
+    records: &Records,
+    rows: &CleanupRows,
+    counts: (usize, usize, usize),
+    operation: WriteOperation,
+    tenants: &[(String, Refs)],
+) {
+    let committed = records.lock().unwrap();
+    let mut system = 0;
+    let mut owners = Vec::new();
+    let mut actual = Vec::new();
+    for record in committed.iter().flatten() {
+        assert!(record.caller.is_none());
+        if let WriteScope::Tenant(tenant) = &record.scope {
+            assert_eq!(record.operation, WriteOperation::RemoveAbandonedAgentFiles);
+            assert_eq!(record.refs.len(), 1);
+            owners.push((tenant.as_str(), &record.refs[0]));
+            continue;
+        }
+        assert_eq!(record.scope, WriteScope::SystemCleanup);
+        assert_eq!(record.operation, operation);
+        system += 1;
+        assert!(record.space_id.is_none());
+        assert!(!record.refs.is_empty());
+        for refs in &record.refs {
+            assert!(refs.space_id.is_none() && refs.outermost.is_none() && refs.version.is_none());
+            let object = refs.record.as_ref().unwrap();
+            assert!(object.key.is_none() && object.token.is_none());
+            actual.push((object.kind.as_str(), object.id));
+        }
+    }
+    assert_eq!(system, counts.0);
+    let mut expected = vec![("cleanup", rows.0); counts.1];
+    for id in &rows.1 {
+        expected.extend(vec![("cleanup_file", *id); counts.2]);
+    }
+    actual.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(actual, expected);
+    let mut expected: Vec<_> = tenants
+        .iter()
+        .map(|(tenant, refs)| (tenant.as_str(), refs))
+        .collect();
+    owners.sort_by_key(|(tenant, refs)| (*tenant, refs.record.as_ref().unwrap().id));
+    expected.sort_by_key(|(tenant, refs)| (*tenant, refs.record.as_ref().unwrap().id));
+    assert_eq!(owners, expected);
+}
+
+pub async fn known_file_refs(fixture: &Fixture) -> Vec<(String, Refs)> {
+    let file = Alias::new("space_agent_file");
+    let space = Alias::new("space");
+    let rows = fixture
+        .database
+        .query_all(
+            Query::select()
+                .columns(
+                    ["id", "space_id", "task_id"].map(|column| (file.clone(), Alias::new(column))),
+                )
+                .column((space.clone(), Alias::new("tenant_id")))
+                .from(file.clone())
+                .join(
+                    JoinType::InnerJoin,
+                    space.clone(),
+                    Expr::col((file.clone(), Alias::new("space_id")))
+                        .equals((space, Alias::new("id"))),
+                )
+                .order_by((file, Alias::new("number")), Order::Asc),
+        )
+        .await
+        .unwrap();
+    rows.into_iter()
+        .map(|row| {
+            let id = row.try_get_by_index::<Uuid>(0).unwrap();
+            let space = row.try_get_by_index::<Uuid>(1).unwrap();
+            let task = row.try_get_by_index::<Uuid>(2).unwrap();
+            let tenant = row.try_get_by_index::<Uuid>(3).unwrap();
+            (
+                tenant.to_string(),
+                Refs::builder()
+                    .space_id(Some(space))
+                    .record(Some(RecordRef::builder().kind("file").id(id).build()))
+                    .outermost(Some(RecordRef::builder().kind("task").id(task).build()))
+                    .build(),
+            )
+        })
+        .collect()
+}
+
+pub async fn observed_orphan_cleanup(
+    fixture: &Fixture,
+    state: &LibraryState,
+) -> (CleanupResult, CleanupRows) {
+    let state = state.clone();
+    capture_cleanup(fixture, "orphaned_files", || {
+        tokio::spawn(async move { remove_orphaned_files(&state).await })
+    })
+    .await
 }

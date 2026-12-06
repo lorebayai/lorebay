@@ -6,17 +6,17 @@ use lorebay_core::{
     Caller, CheckpointContent, CreatedTask, LibraryState, TaskChanges, TaskInclude, TaskResult,
     TaskState, WriteOperation, add_checkpoint, change_task,
     complete_agent_file as record_completion, delete_task, get_agent_file_download_url, list_tasks,
-    prepare_agent_file_completion, read_task, register_agent_file, remove_orphaned_files,
-    resolve_space,
+    prepare_agent_file_completion, read_task, register_agent_file, resolve_space,
 };
 use sea_orm::TransactionTrait;
 use tokio::sync::{Barrier, mpsc};
 
 use helpers::{
     Gates, POSTGRES_CONNECTIONS, Pause, Records, SPACE, agent_file_input, append,
-    cleanup as remove_abandoned_agent_files, complete as complete_agent_file,
-    delete as remove_agent_file, filters, new_task, next_pid, now_millis, page, register,
-    spawn_completion, target, wait_until_after, with_postgres,
+    assert_system_records, cleanup as remove_abandoned_agent_files,
+    complete as complete_agent_file, delete as remove_agent_file, filters, new_task, next_pid,
+    now_millis, observed_orphan_cleanup, page, register, spawn_completion, target,
+    wait_until_after, with_postgres,
 };
 
 mod cleanups;
@@ -47,12 +47,14 @@ async fn complete_agent_file_refuses_registration_after_oversize_report() {
         let item = register(&fixture.state, &fixture.agent, &task).await;
         let location = fixture.storage.upload(&item, &[0; 101]);
         fixture.storage.fail_next_delete();
-        let error = complete_agent_file(&fixture.state, &fixture.agent, target(&task), &item.key)
+        let records = Records::default();
+        let state = fixture.recording_state(&records);
+        let error = complete_agent_file(&state, &fixture.agent, target(&task), &item.key)
             .await
             .unwrap_err();
         assert_eq!(error.code(), "agent_file.too_large");
         assert!(fixture.storage.contains(&location, &[0; 101]));
-        let error = complete_agent_file(&fixture.state, &fixture.agent, target(&task), &item.key)
+        let error = complete_agent_file(&state, &fixture.agent, target(&task), &item.key)
             .await
             .unwrap_err();
         assert_eq!(error.code(), "agent_file.refused");
@@ -60,14 +62,24 @@ async fn complete_agent_file_refuses_registration_after_oversize_report() {
         let cleaner = fixture.state_with(Gates::default(), true);
         wait_until_after(now_millis() + 2).await;
         assert_eq!(remove_abandoned_agent_files(&cleaner).await.unwrap(), 0);
+        let refusal = records.lock().unwrap()[0][0].clone();
+        assert_eq!(refusal.operation, WriteOperation::RefuseAgentFile);
+        assert_eq!(refusal.refs[0].record.as_ref().unwrap().kind, "file");
+        assert_eq!(refusal.refs[0].outermost.as_ref().unwrap().kind, "task");
+        records.lock().unwrap().clear();
         fixture.storage.age();
-        assert_eq!(
-            remove_orphaned_files(&fixture.state).await.unwrap().removed,
-            1
-        );
+        let (cleanup, queued) = observed_orphan_cleanup(fixture, &state).await;
+        assert_eq!(cleanup.removed, 1);
         assert!(!fixture.storage.contains(&location, &[0; 101]));
+        assert_system_records(
+            &records,
+            &queued,
+            (3, 2, 2),
+            WriteOperation::RemoveOrphanedFiles,
+            &[],
+        );
         fixture.storage.upload(&item, b"retry");
-        let error = complete_agent_file(&fixture.state, &fixture.agent, target(&task), &item.key)
+        let error = complete_agent_file(&state, &fixture.agent, target(&task), &item.key)
             .await
             .unwrap_err();
         assert_eq!(error.code(), "agent_file.refused");
@@ -785,13 +797,7 @@ async fn run_write_preserves_registration_and_refusal_atomicity_when_product_aba
         fixture.space().await;
         let task = fixture.task("Compose file writes").await;
         let records = Records::default();
-        let state = fixture.state_with(
-            Gates {
-                records: Some(records.clone()),
-                ..Gates::default()
-            },
-            false,
-        );
+        let state = fixture.recording_state(&records);
         let registration: anyhow::Result<()> = state
             .run_write(async |write| {
                 register_agent_file(write, &fixture.agent, target(&task), agent_file_input())

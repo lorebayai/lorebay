@@ -279,17 +279,18 @@ pub async fn delete_agent_file(
     )
     .await?;
     let number = agent_file_number(key)?;
-    let location = AgentFileRepository::builder()
+    let file = AgentFileRepository::builder()
         .connection(write.transaction())
         .build()
         .delete_completed(&task.id.to_string(), number)
         .await?
         .ok_or(AgentFileError::NotFound)?;
-    write.delete.push(location);
+    let refs = agent_file_refs(&file);
+    write.delete.push(file.storage_key);
     write.record(
         WriteOperation::DeleteAgentFile,
         &caller.tenant_id,
-        vec![Refs::builder().space_id(Some(task.space_id)).build()],
+        vec![refs],
     );
     Ok(())
 }

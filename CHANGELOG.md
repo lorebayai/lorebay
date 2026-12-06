@@ -115,6 +115,9 @@ that depends on a crate under `libs/rust/` can observe.
   collection when no Core operation changed data.
 - **Breaking:** Unchanged tenant, person and task reports commit no
   record. Real result versions and state transitions still record.
+  File-row deletion records each file with its tenant, space and task in
+  the deleting commit. Later cleanup records only actual queue or scan
+  progress changes under tenantless system scope, without ownership refs.
 - `begin_org_write` starts a bounded write that serializes org bootstrap
   and person creation per database until commit or rollback.
 - **Breaking:** `OrgDirectory::bootstrap` takes the library and database
