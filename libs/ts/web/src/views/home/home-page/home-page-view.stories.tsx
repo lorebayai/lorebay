@@ -9,8 +9,15 @@ import { contributors, sampleHomeData } from "../../../sample/home";
 import { requiredFixture } from "../../../sample/required-fixture";
 import { refuseClipboard } from "../../../sample/story-clipboard";
 import { SpaceOverviewStory } from "../../../sample/space-overview-story";
-import { useSpaceStorySession } from "../../../sample/story-session";
-import { writeSpaceAnswer } from "../../../sample/space-story-route";
+import {
+  SpaceStorySession,
+  useSpaceStorySession,
+} from "../../../sample/story-session";
+import {
+  SpaceStoryDestination,
+  writeSpaceAnswer,
+} from "../../../sample/space-story-route";
+import { sampleReader } from "../../../sample/story-account";
 import { widget } from "./catalog";
 import { HomePageView } from "./home-page-view";
 import type { HomeActionScope, HomeLayout, HomeQueue } from "./model";
@@ -974,28 +981,68 @@ export const HomeReviewOpensMountedGoal: Story = {
   },
 };
 
+const crewFilesAddress = routePath("files", {
+  namespace: world.org.slug,
+  space: "crew",
+});
+const homeAddress = routePath("home");
+
+function HomeResultFilesSession() {
+  const session = useSpaceStorySession();
+  const data = sampleHomeData("default");
+  const [href, setHref] = useState(homeAddress);
+  return (
+    <SpaceStorySession.Provider value={session}>
+      {href === homeAddress ? (
+        <HomeStory
+          state="default"
+          linked={{
+            frame: { ...sharedFrame, spaces: data.spaces },
+            writable: !data.viewer,
+            viewer: data.viewer,
+            queue: { requests: data.requests },
+            changes: data.changes,
+            widgets: data.widgets,
+            spaceWidgets: {},
+            onLayoutChange: session.setHomeLayout,
+            onNavigate: setHref,
+          }}
+        />
+      ) : (
+        <SpaceStoryDestination
+          href={href}
+          session={session}
+          signedIn={sampleReader(sharedFrame.viewer)}
+          phone={false}
+          navigate={setHref}
+          onBack={() => {
+            setHref(homeAddress);
+          }}
+        />
+      )}
+      <output aria-label="Opened Home destination">{href}</output>
+    </SpaceStorySession.Provider>
+  );
+}
+
 export const HomeCrewResultFiles: Story = {
   ...Balanced,
   name: "Home opens All files for the Crew FAQ task",
+  render: () => <HomeResultFilesSession />,
   async play({ canvasElement, userEvent }) {
     const page = within(canvasElement.ownerDocument.body);
-    const address =
-      routePath("files", { namespace: world.org.slug, space: "crew" }) +
-      "?view=all&task=T-19";
     await userEvent.click(
       await page.findByRole("button", { name: /Crew FAQ and emails/u }),
     );
-    const result = await page.findByRole("link", {
-      name: "Open Crew launch files",
-    });
-    await expect(result).toHaveAttribute("href", address);
-    await userEvent.click(result);
     await expect(
       await page.findByRole("heading", { name: "All files" }),
     ).toBeVisible();
-    await expect(page.getByText("crew-faq.md", { exact: true })).toBeVisible();
     await expect(
-      page.queryByText("crew-launch.pptx", { exact: true }),
+      page.getByLabelText("Opened Home destination").textContent,
+    ).toBe(crewFilesAddress + "?view=all&task=T-19");
+    await expect(page.getByText("Crew FAQ", { exact: true })).toBeVisible();
+    await expect(
+      page.queryByText("Launch deck", { exact: true }),
     ).not.toBeInTheDocument();
   },
 };
