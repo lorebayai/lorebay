@@ -322,7 +322,7 @@ async fn internal_route_is_unreachable_on_the_public_listener() {
     let mut fixture = Fixture::new().await;
     configure(&mut fixture.config);
     let private = internal_only(Router::new().route("/private", get(|| async { "private" })));
-    let routes = [(Listener::Internal, "/help"), (Listener::Public, "/docs")]
+    let mut routes: Vec<_> = [(Listener::Internal, "/help"), (Listener::Public, "/docs")]
         .into_iter()
         .map(|(listener, path)| {
             let plain = Router::new().route("/plain", get(|| async { "plain" }));
@@ -338,10 +338,19 @@ async fn internal_route_is_unreachable_on_the_public_listener() {
                 .build()
         })
         .collect();
+    routes.push(
+        HostRoute::builder()
+            .listener(Listener::Internal)
+            .path("/settings")
+            .router(private)
+            .build(),
+    );
     let config = fixture.config.clone();
     let serving = tokio::spawn(Server::builder(config.clone()).routes(routes).run());
     let internal = config.internal_listen_address.unwrap();
     for (address, path, status) in [
+        (internal, "/settings/private", "200 OK"),
+        (config.listen_address, "/settings/private", "404 Not Found"),
         (internal, "/help/plain", "200 OK"),
         (internal, "/help/private", "200 OK"),
         (config.listen_address, "/docs/plain", "200 OK"),
