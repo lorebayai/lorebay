@@ -19,13 +19,22 @@ impl<'a, C: ConnectionTrait> NotificationGenerationRows<'a, C> {
     /// Every row in generation order, locked first on Postgres.
     pub(crate) async fn lock_all(&self) -> Result<Vec<Model>, DbErr> {
         if self.connection.get_database_backend() == DbBackend::Postgres {
-            // Waits out a concurrent rebuild or switch; the read below then sees what it committed.
+            // Waits out a concurrent rebuild, switch or building batch; the reads that follow see what it committed.
             Entity::find().lock_exclusive().all(self.connection).await?;
         }
         Entity::find()
             .order_by_asc(Column::Generation)
             .all(self.connection)
             .await
+    }
+
+    /// The generation's row, share-locked on Postgres.
+    pub(crate) async fn find_shared(&self, generation: i32) -> Result<Option<Model>, DbErr> {
+        let mut query = Entity::find_by_id(generation);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock_shared();
+        }
+        query.one(self.connection).await
     }
 
     pub(crate) async fn find(&self, generation: i32) -> Result<Option<Model>, DbErr> {

@@ -25,7 +25,7 @@ use crate::code_allocation::{CodeRequest, assign_codes, lock_code_accounts, rese
 use crate::digest::reschedule_digest;
 use crate::entity::notification;
 use crate::erasure::{RowScopes, deleted_scopes, is_deleted};
-use crate::generation::{FIRST_GENERATION, Standing, standing};
+use crate::generation::{FIRST_GENERATION, Standing, held_standing, standing};
 use crate::repository::notification::NotificationRows;
 use crate::retention::hold_disappeared;
 use crate::{
@@ -346,7 +346,8 @@ impl NotificationConsumer {
         if self.instance.role == InstanceRole::Active {
             return Ok(Gate::Active);
         }
-        let gate = match standing(transaction, self.instance.generation).await? {
+        // The shared row lock makes a switch wait for this batch to commit, so the switch's resync follows its updates.
+        let gate = match held_standing(transaction, self.instance.generation).await? {
             Standing::Active => Gate::Active,
             // The active instance may commit this event after this read; the intent, window and relay item keys keep one each.
             // An active instance with no saved position starts at the log head, so no event here is past it.

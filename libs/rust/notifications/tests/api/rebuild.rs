@@ -8,8 +8,8 @@ use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use futures_util::{FutureExt, StreamExt};
 use lorebay_core::{
-    ChangeConsumer, Event, EventWake, HandlerFailure, LiveBus, LogConsumerJob, Position,
-    applied_position, parked_events, unapplied_parks,
+    ChangeConsumer, Event, EventWake, HandlerFailure, Hint, LiveBus, LogConsumerJob, Position,
+    RESYNC_KIND, Scope, applied_position, parked_events, unapplied_parks,
 };
 use lorebay_jobs::{Job, JobContext, JobRunner, ProcessRole, RunMode, RunningJobs};
 use lorebay_live::InProcessLiveBus;
@@ -31,7 +31,7 @@ use uuid::Uuid;
 use super::digest::{add_member, assert_due, run_digest, scheduling_events, seed_schedule};
 use super::helpers::{
     AT, CapturingNotifier, TestClock, TestDatabase, WAIT, append_positioned, released, run_worker,
-    until, with_database, worker_settings,
+    take_hints, until, with_database, worker_settings,
 };
 use super::inbox::inbox_query;
 use super::pipeline::{Directory, account_event, consumer, fan_out, run};
@@ -137,6 +137,43 @@ async fn rebuild_writes_intent_when_event_is_past_active_position() -> Result<()
 }
 
 #[tokio::test]
+async fn switch_generation_resyncs_streams_when_rebuild_wrote_update_past_active_position()
+-> Result<()> {
+    with_database(async |db| {
+        let fixture = Fixture::new(3)?;
+        let active = fixture.active();
+        db.register(active.clone()).await?;
+        let applied = append_positioned(&db.database, &fixture.events[..2]).await?;
+        apply_through(db, &active, applied[1].position).await?;
+        let third = append_positioned(&db.database, &fixture.events[2..]).await?;
+        fixture.bus.drain(&db.database, Duration::ZERO).await?;
+        let mut hints = fixture.bus.subscribe().await?;
+
+        let building = fixture.rebuild(db).await?;
+        apply_through(db, &building, third[0].position).await?;
+        fixture.switch(db).await?;
+        let message = timeout(WAIT, hints.next())
+            .await?
+            .context("the bus stays open")?;
+        assert_eq!(
+            take_hints(message)?,
+            [Hint {
+                scope: Scope::All,
+                kinds: BTreeSet::from([RESYNC_KIND.to_owned()]),
+            }],
+            "the rebuild hints nothing for its update past the active position, so the switch resyncs every stream"
+        );
+        let update = update_id(&third[0], account(), TYPE_KEY);
+        assert!(
+            inbox(db).await?.iter().any(|listed| listed.id == update),
+            "the Inbox shows the update the switch made visible"
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn rebuild_writes_no_intent_when_active_instance_has_no_position() -> Result<()> {
     with_database(async |db| {
         let fixture = Fixture::new(3)?;
@@ -213,7 +250,8 @@ async fn switch_generation_returns_behind_when_rebuild_lacks_partly_applied_even
             clock.clone(),
         )
         .await?;
-        let refused = switch_generation(&db.database, clock.clone()).await;
+        let bus = InProcessLiveBus::default();
+        let refused = switch_generation(&db.database, &bus, clock.clone()).await;
         assert!(
             matches!(refused, Err(SwitchError::Behind { building: Some(rebuilt), active: Some(reached) })
                 if served <= Some(rebuilt) && rebuilt < reached && reached == partial),
@@ -221,7 +259,7 @@ async fn switch_generation_returns_behind_when_rebuild_lacks_partly_applied_even
         );
         apply_through(db, &building, partial).await?;
         assert_eq!(
-            switch_generation(&db.database, clock).await?,
+            switch_generation(&db.database, &bus, clock).await?,
             instance(2, InstanceRole::Active),
             "once the rebuild applies the partly applied event, the switch goes ahead"
         );
@@ -451,7 +489,7 @@ async fn rebuild_moves_next_digest_when_profile_change_is_past_active_position()
 
         let building = start_rebuild(&db.database, registry, settings, clock.clone()).await?;
         apply_through(db, &building, applied[0].position).await?;
-        switch_generation(&db.database, clock.clone()).await?;
+        switch_generation(&db.database, &InProcessLiveBus::default(), clock.clone()).await?;
         let earlier = "2026-12-04T07:00:00Z".parse()?;
         clock.set(earlier);
         run_digest(db, &directory, &clock, timer, (marker, 1)).await?;
@@ -573,7 +611,7 @@ impl Fixture {
     }
 
     async fn switch(&self, db: &TestDatabase) -> Result<Instance, SwitchError> {
-        switch_generation(&db.database, self.clock()).await
+        switch_generation(&db.database, &*self.bus, self.clock()).await
     }
 
     /// Registers the active instance and applies every event; returns the last event's position.

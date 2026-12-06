@@ -1,10 +1,13 @@
+use std::collections::BTreeSet;
 use std::slice::from_ref;
 use std::sync::Arc;
+use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use lorebay_core::{
-    ChangeConsumer, EventError, Position, applied_position, head_position, partial_position,
-    register_positions, remove_position, retire_position, unapplied_parks,
+    ChangeConsumer, EventError, Hint, LiveBus, Position, RESYNC_KIND, Scope, applied_position,
+    head_position, partial_position, register_positions, remove_position, retire_position,
+    unapplied_parks,
 };
 use lorebay_database::{Database, WriteError};
 use lorebay_jobs::LeaseKey;
@@ -53,7 +56,7 @@ pub enum RebuildError {
     Pending,
 }
 
-/// Why `switch_generation` left the active generation in place.
+/// Why `switch_generation` refused or failed, or committed but failed to drain its resync.
 #[derive(Debug, Error)]
 pub enum SwitchError {
     /// The building instance has no position or sits before `active`: the event the active instance
@@ -67,12 +70,19 @@ pub enum SwitchError {
     },
     #[error(transparent)]
     Database(#[from] DbErr),
+    /// The switch committed, but the drain after it failed; a later drain hands out the resync if
+    /// this one had not.
+    #[error("the switch committed, but draining its resync failed")]
+    Drain(#[source] anyhow::Error),
     #[error("no generation is building")]
     NothingBuilding,
     /// The active and building instances' unapplied parks, summed: the fenced instance would lose
     /// the active one's intents, and the new Inbox would miss the rebuild's updates.
     #[error("the active and building instances have {count} parked events not yet applied")]
     ParkedEvents { count: u64 },
+    /// Queuing the resync failed, so the switch rolled back.
+    #[error("publishing the switch's resync failed")]
+    Publish(#[source] anyhow::Error),
 }
 
 impl Instance {
@@ -175,15 +185,32 @@ pub async fn start_rebuild(
 /// Makes the building generation active and fences the active instance at its next commit, once
 /// the building instance has reached the active one and any event it has partly applied, or the
 /// log head while the active one has no position, and neither instance has unapplied parks.
-/// Notifications retention then removes the retired generation's updates and position.
+/// Once it commits, it resyncs every live stream. Notifications retention then removes the
+/// retired generation's updates and position.
 pub async fn switch_generation(
     database: &Database,
+    bus: &dyn LiveBus,
     clock: Arc<dyn Clock>,
 ) -> Result<Instance, SwitchError> {
     let now = DateTime::<Utc>::from(clock.now());
-    Ok(database
-        .write(async |transaction| switch(transaction, now).await)
-        .await?)
+    let instance = database
+        .write(async |transaction| {
+            let instance = switch(transaction, now).await?;
+            // Updates the rebuild wrote past the active instance's position published no hint.
+            let resync = Hint {
+                scope: Scope::All,
+                kinds: BTreeSet::from([RESYNC_KIND.to_owned()]),
+            };
+            bus.publish(transaction, &[resync])
+                .await
+                .map_err(SwitchError::Publish)?;
+            Ok(instance)
+        })
+        .await?;
+    bus.drain(database, Duration::ZERO)
+        .await
+        .map_err(SwitchError::Drain)?;
+    Ok(instance)
 }
 
 pub(crate) const FIRST_GENERATION: i32 = 1;
@@ -223,21 +250,19 @@ pub(crate) async fn standing<C: ConnectionTrait>(
     db: &C,
     generation: i32,
 ) -> Result<Standing, DbErr> {
-    let rows = NotificationGenerationRows::new(db);
-    let Some(row) = rows.find(generation).await? else {
-        return Ok(Standing::Retired);
-    };
-    Ok(match GenerationState::try_from_value(&row.state)? {
-        GenerationState::Active => Standing::Active,
-        GenerationState::Building => {
-            let active = match rows.first_in(GenerationState::Active).await? {
-                Some(active) => applied_position(db, &active.consumer).await?,
-                None => None,
-            };
-            Standing::Building { active }
-        }
-        GenerationState::Retired => Standing::Retired,
-    })
+    let row = NotificationGenerationRows::new(db).find(generation).await?;
+    standing_of(db, row).await
+}
+
+/// Reads like `standing`, holding the generation's row against a switch until the transaction ends.
+pub(crate) async fn held_standing(
+    transaction: &DatabaseTransaction,
+    generation: i32,
+) -> Result<Standing, DbErr> {
+    let row = NotificationGenerationRows::new(transaction)
+        .find_shared(generation)
+        .await?;
+    standing_of(transaction, row).await
 }
 
 pub(crate) async fn retired_generation<C: ConnectionTrait>(
@@ -333,6 +358,26 @@ async fn switch(
     Ok(Instance {
         generation: building.generation,
         role: InstanceRole::Active,
+    })
+}
+
+async fn standing_of<C: ConnectionTrait>(db: &C, row: Option<Model>) -> Result<Standing, DbErr> {
+    let Some(row) = row else {
+        return Ok(Standing::Retired);
+    };
+    Ok(match GenerationState::try_from_value(&row.state)? {
+        GenerationState::Active => Standing::Active,
+        GenerationState::Building => {
+            let active = match NotificationGenerationRows::new(db)
+                .first_in(GenerationState::Active)
+                .await?
+            {
+                Some(active) => applied_position(db, &active.consumer).await?,
+                None => None,
+            };
+            Standing::Building { active }
+        }
+        GenerationState::Retired => Standing::Retired,
     })
 }
 

@@ -1069,14 +1069,15 @@ Version 0.1.0, the first version, not yet tagged.
   consumer instance that writes the next generation from the oldest retained
   event, with delivery intents only for events past the active instance's
   position, and `switch_generation` makes it active once it has caught up,
-  keeping update IDs, codes and read state. A replayed email change needs no
-  previous address. The switch fences the old instance at its next commit
-  and refuses while either instance has unapplied parked events;
-  `NotificationRetentionJob` then deletes the retired generation and its
-  position. `notification_instances` lists the instances a process runs,
-  each built with `NotificationConsumer::for_instance`. Odd generations run
-  as the job `events.notifications` under `NOTIFICATIONS_LEASE`, and even
-  ones as `events.notifications_rebuild` under `NOTIFICATIONS_REBUILD_LEASE`
+  keeping update IDs, codes and read state, and resyncs every live stream
+  once it commits. A replayed email change needs no previous address. The
+  switch fences the old instance at its next commit and refuses while either
+  instance has unapplied parked events; `NotificationRetentionJob` then
+  deletes the retired generation and its position. `notification_instances`
+  lists the instances a process runs, each built with
+  `NotificationConsumer::for_instance`. Odd generations run as the job
+  `events.notifications` under `NOTIFICATIONS_LEASE`, and even ones as
+  `events.notifications_rebuild` under `NOTIFICATIONS_REBUILD_LEASE`
   (key 10). `lorebay-core`'s `applied_position` and `partial_position` read
   a log consumer's position and the event it has partly applied,
   `retire_position` and `remove_position` retire and remove it,
