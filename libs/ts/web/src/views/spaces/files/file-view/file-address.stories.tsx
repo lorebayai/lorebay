@@ -5,10 +5,12 @@ import {
 } from "../../../../sample/space-story-route";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import type { RouteId } from "../../../../routes";
-import { expect } from "storybook/test";
+import { expect, within } from "storybook/test";
 import { routePath } from "../../../../routes";
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { sampleFileAddress } from "../../../../sample/file-address";
 import { FileViewStory } from "../../../../sample/file-view-story";
+import { requiredFixture } from "../../../../sample/required-fixture";
 import { fileFixtures, fileHref } from "../../../../sample/space-files";
 import { listTaskFixtures } from "../../../../sample/space-tasks";
 import { world } from "@lorebay/ui/story-data";
@@ -154,15 +156,22 @@ export const RepeatedVersion: Story = {
 };
 
 const overlappingBase = fileHref("preview", "T-19");
-const faqTask = routePath("task", {
+const previewTitle = "Crew launch preview";
+const previewAddress = sampleFileAddress(
+  requiredFixture(
+    world.files.find(({ id }) => id === "crew-launch-preview"),
+    previewTitle,
+  ),
+);
+const previewTask = routePath("task", {
   namespace: world.org.slug,
   space: "crew",
-  key: "T-19",
+  key: "T-29",
 });
 
 function MountedFileAddress({ routes }: { routes: readonly RouteId[] }) {
   const session = useSpaceStorySession();
-  const [href, setHref] = useState(faqAddress);
+  const [href, setHref] = useState(previewAddress);
   return (
     <FrameWebBase.Provider value={overlappingBase}>
       <SpaceStoryDestination
@@ -172,7 +181,7 @@ function MountedFileAddress({ routes }: { routes: readonly RouteId[] }) {
         restrictedTo={routes}
         navigate={setHref}
         onBack={() => {
-          setHref(faqAddress);
+          setHref(previewAddress);
         }}
       />
     </FrameWebBase.Provider>
@@ -183,32 +192,39 @@ export const FileOnlyRoute: Story = {
   name: "File-only navigation with task and goal withheld",
   render: () => <MountedFileAddress routes={["file"]} />,
   play: async ({ canvas }) => {
+    const file = await canvas.findByRole("article", { name: previewTitle });
+    await expect(file).toBeVisible();
+    const details = within(file);
+    await expect(details.getByText("Task", { exact: true })).toBeVisible();
     await expect(
-      await canvas.findByRole("article", { name: "Crew FAQ" }),
+      details.getByText("Crew launch", { exact: true }),
     ).toBeVisible();
     await expect(
-      canvas.queryByRole("link", { name: /Crew FAQ and emails/ }),
+      details.queryByRole("link", { name: previewTitle }),
     ).not.toBeInTheDocument();
     await expect(
-      canvas.queryByRole("link", { name: "Crew launch" }),
+      details.queryByRole("link", { name: "Crew launch" }),
     ).not.toBeInTheDocument();
   },
 };
 
 export const FileTaskAtOverlappingMount: Story = {
   name: "Open the file’s task at an overlapping mount",
-  render: () => <MountedFileAddress routes={["file", "task"]} />,
+  render: () => <MountedFileAddress routes={["file", "task", "goal"]} />,
   play: async ({ canvas, userEvent }) => {
-    const link = await canvas.findByRole("link", {
-      name: /Crew FAQ and emails/,
+    const file = await canvas.findByRole("article", { name: previewTitle });
+    const details = within(file);
+    await expect(
+      details.getByRole("link", { name: "Crew launch" }),
+    ).toBeVisible();
+    const link = details.getByRole("link", {
+      name: previewTitle,
     });
-    await expect(link).toHaveAttribute("href", overlappingBase + faqTask);
+    await expect(link).toHaveAttribute("href", overlappingBase + previewTask);
     await userEvent.click(link);
     await expect(
-      await canvas.findByRole("heading", { name: "Crew FAQ and emails" }),
+      await canvas.findByRole("heading", { name: previewTitle }),
     ).toBeVisible();
-    await expect(
-      canvas.queryByRole("article", { name: "Crew FAQ" }),
-    ).not.toBeInTheDocument();
+    await expect(file).not.toBeInTheDocument();
   },
 };

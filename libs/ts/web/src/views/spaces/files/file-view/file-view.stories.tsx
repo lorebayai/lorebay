@@ -494,6 +494,7 @@ export const RefusedStaleRestore: Story = {
   play: async (context) => {
     const { canvasElement, userEvent } = context;
     await userEvent.click(await offerRestore(context));
+    await offerRestore(context);
     const page = within(canvasElement.ownerDocument.body);
     await expect(
       await page.findByText("The change was refused."),
