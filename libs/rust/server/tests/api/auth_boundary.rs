@@ -1,6 +1,5 @@
-use std::collections::HashSet;
 use std::fs;
-use std::net::{SocketAddr, TcpListener as PortReservation};
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
@@ -10,23 +9,23 @@ use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Method, Request, StatusCode};
 use axum::response::Response;
 use lorebay_auth::{
-    AuthState, FileUserStore, Identity, MCP_SURFACE, OrgTenant, UserStore, WEB_API_SURFACE,
-    begin_org_write, caller_resolver, hash_password, sync_people,
+    AuthState, FileUserStore, Identity, OrgTenant, UserStore, WEB_API_SURFACE, begin_org_write,
+    caller_resolver, hash_password, sync_people,
 };
 use lorebay_core::{
-    Caller, CallerResolver, FileStorage, LibraryState, NewSpace, PersonDetails, SpaceRole,
-    TenantError, TenantKind, UploadSpec, WriteOperation, WriteScope, add_person,
-    create_space_as_owner, people_in_tenant, read_role, resolve_space,
+    Caller, FileStorage, NewSpace, PersonDetails, SpaceRole, TenantError, TenantKind, UploadSpec,
+    WriteOperation, WriteScope, add_person, create_space_as_owner, people_in_tenant, read_role,
+    resolve_space,
 };
 use lorebay_database::{Database, DatabaseOptions, is_database_timeout};
 use lorebay_server::{LocalDirectory, Server, ServerCommand};
-use lorebay_types::{Parts, Released};
-use lorebay_web_api::{LocalFiles, LocalFilesError, WebApiState};
+use lorebay_types::Parts;
+use lorebay_web_api::LocalFilesError;
 use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
 use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, Func, LockBehavior, LockType, Query};
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DbBackend, SqliteTransactionMode, TransactionOptions,
-    TransactionTrait,
+    ConnectionTrait, DatabaseConnection, DbBackend, DbErr, DeriveIden, SqliteTransactionMode,
+    TransactionOptions, TransactionTrait,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -46,8 +45,8 @@ use url::{Position, Url, form_urlencoded};
 use uuid::Uuid;
 
 use crate::helpers::{
-    Commit, Fixture, Records, WriteBoundary, assert_sqlite_busy, observed_library,
-    recording_library, set_sqlite_busy_timeout, start_then_stop, wait_for_database_lock_waiters,
+    Fixture, Records, WriteBoundary, assert_sqlite_busy, public_listener, recording_library,
+    set_sqlite_busy_timeout, start_then_stop, wait_for_database_lock_waiters,
     wait_for_person_tenant_lock,
 };
 
@@ -162,10 +161,7 @@ async fn with_auth(
     fixture: &Fixture,
     run: impl AsyncFnOnce(AuthState) -> Result<()>,
 ) -> Result<()> {
-    with_mounted(fixture, "127.0.0.1:0".parse()?, async |mounted| {
-        run(mounted.auth).await
-    })
-    .await
+    with_mounted(fixture, async |mounted| run(mounted.auth).await).await
 }
 
 struct Mounted {
@@ -175,7 +171,6 @@ struct Mounted {
 
 async fn with_mounted(
     fixture: &Fixture,
-    public: SocketAddr,
     run: impl AsyncFnOnce(Mounted) -> Result<()>,
 ) -> Result<()> {
     let path = fixture.directory.path().join("users.json");
@@ -186,7 +181,7 @@ async fn with_mounted(
     )?;
     let mut config = fixture.config.clone();
     config.users_file = Some(path);
-    config.listen_address = public;
+    config.listen_address = "127.0.0.1:0".parse()?;
     config.internal_listen_address = Some("127.0.0.1:0".parse()?);
     config.render_listen_address = Some("127.0.0.1:0".parse()?);
     let (send_auth, receive_auth) = oneshot::channel();
@@ -196,14 +191,19 @@ async fn with_mounted(
             .map_err(|_| anyhow::anyhow!("auth receiver closed"))?;
         Ok(Box::pin(async {}))
     })]);
-    let serving = tokio::spawn(builder.command(ServerCommand::Serve).run());
-    let result = match receive_auth.await {
-        Ok(auth) => run(Mounted { auth, public }).await,
-        Err(error) => {
-            serving.await??;
-            return Err(error.into());
-        }
-    };
+    let (dispatch, listening) = public_listener();
+    let serving = tokio::spawn(
+        builder
+            .command(ServerCommand::Serve)
+            .run()
+            .with_subscriber(dispatch),
+    );
+    let result = async {
+        let auth = receive_auth.await?;
+        let public = timeout(Duration::from_secs(10), listening).await??;
+        run(Mounted { auth, public }).await
+    }
+    .await;
     serving.abort();
     match serving.await {
         Ok(result) => result?,
@@ -1389,7 +1389,6 @@ async fn credential_refusal(
         error.downcast_ref::<TenantError>(),
         Some(TenantError::NotFound)
     ));
-    credential_boundaries(fixture, auth, &mut parts, bearer, client).await?;
     let response = request(&target, Method::GET, "/users", Some(bearer)).await?;
     let body = credential_body(response, StatusCode::NOT_FOUND).await?;
     assert_eq!(body["code"], "not_found.generic");
@@ -1459,11 +1458,7 @@ const MCP_HEADERS: &str = "Content-Type: application/json\r\nAccept: application
 #[tokio::test]
 async fn mounted_callers_and_signed_files_keep_active_outcomes() {
     let fixture = Fixture::new().await;
-    let public = PortReservation::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap();
-    with_mounted(&fixture, public, async |mounted| {
+    with_mounted(&fixture, async |mounted| {
         let auth = &mounted.auth;
         let observer = credential_observer(&fixture).await?;
         let person = log_in(auth).await?;
@@ -1492,6 +1487,7 @@ async fn mounted_callers_and_signed_files_keep_active_outcomes() {
         let tools = mounted_body(&mounted_request(address, ("POST", "/mcp", Some(agent), MCP_HEADERS, MCP_TOOLS)).await, 200);
         assert!(!tools["result"]["tools"].as_array().unwrap().is_empty());
         signed_files_refuse_deleted_tenant(&fixture, &mounted, &files, agent, &download).await?;
+        mounted_callers_refuse_deleted_tenant(&mounted, &person, agent).await;
         Ok(())
     }).await.unwrap();
     fixture.close().await;
@@ -1512,31 +1508,46 @@ async fn mounted_upload(address: SocketAddr, file: &Value, body: &str) -> Result
     .await)
 }
 
-fn assert_signed_file_tenant_refusal(response: &str) {
+fn assert_mounted_tenant_refusal(response: &str) {
     let problem = mounted_body(response, 404);
-    assert!(response.contains("content-type: application/problem+json\r\n"));
+    let headers = response.split_once("\r\n\r\n").unwrap().0;
+    let content_type = headers
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+        .map(|(_, value)| value.trim());
+    assert_eq!(content_type, Some("application/problem+json"));
     assert_eq!(
         problem,
         json!({"type":"about:blank","title":"Not found","status":404,"code":"not_found.generic","errors":[]})
     );
 }
 
-async fn mark_tenant_deleted(fixture: &Fixture, auth: &AuthState) -> Result<()> {
-    let observer = credential_observer(fixture).await?;
+#[derive(DeriveIden)]
+enum SpaceTenant {
+    DeletedAt,
+    Id,
+    Table,
+}
+
+async fn mark_tenant_deleted(auth: &AuthState) -> Result<()> {
     let tenant = Uuid::parse_str(auth.org_tenant.get().context("missing org")?)?;
+    let deleted_at = DateTimeUtc::from(auth.clock.now()).fixed_offset();
     // Tenant deletion has no public operation yet; only the lifecycle marker is set here.
-    let changed = observer
-        .execute(
-            Query::update()
-                .table(Alias::new("space_tenant"))
-                .value(
-                    Alias::new("deleted_at"),
-                    DateTimeUtc::from(auth.clock.now()).fixed_offset(),
+    auth.database
+        .write(async |transaction| {
+            let changed = transaction
+                .execute(
+                    Query::update()
+                        .table(SpaceTenant::Table)
+                        .value(SpaceTenant::DeletedAt, deleted_at)
+                        .and_where(Expr::col(SpaceTenant::Id).eq(tenant)),
                 )
-                .and_where(Expr::col(Alias::new("id")).eq(tenant)),
-        )
+                .await?;
+            assert_eq!(changed.rows_affected(), 1);
+            Ok::<_, DbErr>(())
+        })
         .await?;
-    assert_eq!(changed.rows_affected(), 1);
     Ok(())
 }
 
@@ -1580,15 +1591,15 @@ async fn signed_files_refuse_deleted_tenant(
             lifetime: mounted.auth.library.settings().upload_url_lifetime,
         })
         .await?;
-    mark_tenant_deleted(fixture, &mounted.auth).await?;
+    mark_tenant_deleted(&mounted.auth).await?;
     let response = mounted_request(
         address,
         ("GET", &download[Position::BeforePath..], None, "", ""),
     )
     .await;
-    assert_signed_file_tenant_refusal(&response);
+    assert_mounted_tenant_refusal(&response);
     let response = mounted_upload(address, pending, "Refused bytes").await?;
-    assert_signed_file_tenant_refusal(&response);
+    assert_mounted_tenant_refusal(&response);
     assert!(matches!(
         directory.open_download(location).await,
         Err(LocalFilesError::NotFound)
@@ -1603,87 +1614,19 @@ async fn signed_files_refuse_deleted_tenant(
     Ok(())
 }
 
-#[derive(Clone)]
-struct TenantApi {
-    library: LibraryState,
-    caller: Arc<dyn CallerResolver>,
-    local_files: LocalDirectory,
-}
-
-impl WebApiState for TenantApi {
-    fn library(&self) -> &LibraryState {
-        &self.library
+async fn mounted_callers_refuse_deleted_tenant(mounted: &Mounted, person: &str, agent: &str) {
+    for bearer in [person, agent] {
+        let response = mounted_request(
+            mounted.public,
+            ("GET", "/api/v1/spaces", Some(bearer), "", ""),
+        )
+        .await;
+        assert_mounted_tenant_refusal(&response);
     }
-    fn caller_resolver(&self) -> &dyn CallerResolver {
-        self.caller.as_ref()
-    }
-    fn local_files(&self) -> &dyn LocalFiles {
-        &self.local_files
-    }
-}
-
-async fn credential_boundaries(
-    fixture: &Fixture,
-    auth: &AuthState,
-    parts: &mut Parts,
-    bearer: &str,
-    client: &str,
-) -> Result<()> {
-    let api = TenantApi {
-        library: auth.library.clone(),
-        caller: caller_resolver(parts, WEB_API_SURFACE)?,
-        local_files: LocalDirectory::open(&fixture.config, 100).await?,
-    };
-    let request = Request::builder()
-        .uri("/spaces")
-        .header("authorization", format!("Bearer {bearer}"))
-        .body(Body::empty())?;
-    let router = lorebay_web_api::routes().with_state(api);
-    let response = router.oneshot(request).await?;
-    let problem = json!({"type":"about:blank","title":"Not found","status":404,"code":"not_found.generic","errors":[]});
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    assert_eq!(
-        response.headers()["content-type"],
-        "application/problem+json"
-    );
-    let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
-    assert_eq!(body, problem);
-    if client == "lorebay-cli" {
-        return Ok(());
-    }
-    let caller = caller_resolver(parts, MCP_SURFACE)?;
-    let library = observed_library(
-        fixture,
-        &auth.database,
-        Records::default(),
-        Commit::Save,
-        caller,
+    let response = mounted_request(
+        mounted.public,
+        ("POST", "/mcp", Some(agent), MCP_HEADERS, MCP_TOOLS),
     )
-    .await?;
-    parts.insert(library);
-    let request = Request::builder()
-        .method(Method::POST)
-        .uri("/mcp")
-        .header("authorization", format!("Bearer {bearer}"))
-        .header("content-type", "application/json")
-        .header("accept", "application/json, text/event-stream")
-        .header("mcp-protocol-version", "2025-03-26")
-        .header("mcp-method", "tools/list")
-        .body(Body::from(MCP_TOOLS))?;
-    parts.insert(
-        Released::builder()
-            .surfaces(HashSet::from([MCP_SURFACE]))
-            .build(),
-    );
-    let state = lorebay_mcp::state(parts)?;
-    let router = lorebay_mcp::transport_routes().with_state(state);
-    let response = router.oneshot(request).await?;
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    assert_eq!(
-        response.headers()["content-type"],
-        "application/problem+json"
-    );
-    let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
-    assert_eq!(body, problem);
-    Ok(())
+    .await;
+    assert_mounted_tenant_refusal(&response);
 }
