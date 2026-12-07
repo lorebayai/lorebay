@@ -3,4 +3,5 @@
 pub mod database;
 pub mod object_store;
 
+mod conformance;
 mod container;

@@ -10,7 +10,7 @@ use futures_util::future::BoxFuture;
 use futures_util::poll;
 use futures_util::stream::BoxStream;
 use futures_util::{FutureExt, StreamExt};
-use lorebay_core::{Hint, LiveBus, LiveMessage, Presence, Resync, Scope};
+use lorebay_core::{Hint, LiveBus, LiveMessage, Resync, Scope};
 use lorebay_database::{Backend, Database, DatabaseOptions, WriteError};
 use lorebay_live::PostgresLiveBus;
 use lorebay_types::Secret;
@@ -203,58 +203,6 @@ async fn drain_reports_deferred_commit_failure_to_coalesced_callers() -> Result<
         LiveMessage::Hints(vec![failed]),
         "a later drain can hand off the row rolled back by the shared claim"
     );
-    Ok(())
-}
-
-#[tokio::test]
-async fn drain_delivers_committed_hint_to_independent_bus() -> Result<()> {
-    if backend() != Backend::Postgres {
-        return Ok(());
-    }
-    let db = test_database().await?;
-    let writer = PostgresLiveBus::new(db.database.clone(), db.url.clone());
-    let peer = PostgresLiveBus::new(db.database.clone(), db.url.clone());
-    let mut local = writer.subscribe().await?;
-    writer.wake().await?;
-    assert_eq!(
-        message(&mut local).await?,
-        LiveMessage::Wake,
-        "the writer's receiver is active before publication"
-    );
-    let mut remote = peer.subscribe().await?;
-    peer.wake().await?;
-    assert_eq!(
-        message(&mut remote).await?,
-        LiveMessage::Wake,
-        "the peer's receiver is active before publication"
-    );
-
-    let target = hint("task");
-    commit(&db.database, &writer, slice::from_ref(&target)).await?;
-    timeout(WAIT, writer.drain(&db.database, Duration::ZERO)).await??;
-    peer.wake().await?;
-    assert_eq!(
-        message(&mut remote).await?,
-        LiveMessage::Hints(vec![target.clone()]),
-        "committing the drain delivers a hint to the other bus before its own wake"
-    );
-    assert_eq!(message(&mut remote).await?, LiveMessage::Wake);
-    assert_eq!(message(&mut local).await?, LiveMessage::Wake);
-    assert_eq!(message(&mut local).await?, LiveMessage::Hints(vec![target]));
-    assert_eq!(message(&mut local).await?, LiveMessage::Wake);
-
-    let presence = Presence::builder()
-        .stream_id(Uuid::now_v7())
-        .person_id(Uuid::now_v7())
-        .live_view(Uuid::now_v7())
-        .build();
-    writer.announce(presence.clone()).await?;
-    assert_eq!(
-        message(&mut remote).await?,
-        LiveMessage::Presence(presence),
-        "presence reaches the independent subscriber without an outbox drain"
-    );
-    assert!(writer.capabilities().multi_replica);
     Ok(())
 }
 

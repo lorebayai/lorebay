@@ -5,9 +5,8 @@ use std::time::Duration;
 
 use anyhow::{Result, bail};
 use chrono::{TimeDelta, Utc};
-use futures_util::{FutureExt, StreamExt};
 use lorebay_core::{Hint, LiveBus, LiveMessage, Presence, RESYNC_KIND, Resync, Scope};
-use lorebay_database::{Backend, Database, WriteError};
+use lorebay_database::{Backend, Database};
 use lorebay_jobs::JobRunner;
 use lorebay_live::{InProcessLiveBus, LiveOutboxJob};
 use sea_orm::sea_query::{Alias, Expr, Query};
@@ -16,63 +15,9 @@ use tokio::sync::oneshot;
 use tokio::time::timeout;
 use uuid::Uuid;
 
-use crate::helpers::{PublishError, WAIT, commit, message, test_database};
+use crate::helpers::{WAIT, commit, message, test_database};
 #[cfg(feature = "postgres")]
 use crate::postgres::{PostgresCommitGate, hold_trigger};
-
-#[tokio::test]
-async fn drain_delivers_committed_hints_when_publisher_rolls_back_another() -> Result<()> {
-    let db = test_database().await?;
-    let bus = db.bus();
-    let mut stream = bus.subscribe().await?;
-    bus.wake().await?;
-    assert_eq!(
-        message(&mut stream).await?,
-        LiveMessage::Wake,
-        "an open subscriber receives a direct wake"
-    );
-
-    let tenant_id = Uuid::now_v7();
-    let discarded = [hint(Scope::Tenant { tenant_id }, "file")];
-    let rollback = db
-        .database
-        .write(async |transaction| {
-            bus.publish(transaction, &discarded).await?;
-            assert!(
-                stream.next().now_or_never().is_none(),
-                "a publisher's open transaction cannot send a hint"
-            );
-            Err::<(), _>(PublishError::Rollback)
-        })
-        .await;
-    assert!(
-        matches!(rollback, Err(WriteError::Operation(PublishError::Rollback))),
-        "the publisher reaches its deliberate rollback after writing the hint"
-    );
-
-    let wildcard = [hint(Scope::All, "file")];
-    let rejected = commit(&db.database, &*bus, &wildcard).await;
-    assert!(
-        rejected.is_err(),
-        "only a resync kind may target every stream"
-    );
-
-    let target = hint(Scope::Tenant { tenant_id }, "task");
-    commit(&db.database, &*bus, slice::from_ref(&target)).await?;
-    bus.drain(&db.database, Duration::ZERO).await?;
-    bus.wake().await?;
-    assert_eq!(
-        message(&mut stream).await?,
-        LiveMessage::Hints(vec![target]),
-        "drain delivers the committed hint alone before the next direct wake"
-    );
-    assert_eq!(
-        message(&mut stream).await?,
-        LiveMessage::Wake,
-        "the rolled-back transaction sent no separate hint"
-    );
-    Ok(())
-}
 
 #[tokio::test]
 async fn drain_delivers_committing_claim_when_caller_cancels() -> Result<()> {

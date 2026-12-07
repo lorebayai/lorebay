@@ -408,6 +408,15 @@ that depends on a crate under `libs/rust/` can observe.
   than 41 days old.
 - `lorebay-testkit` adds `object_store::LockMode` and
   `TestObjectStore::locked_bucket`.
+- `lorebay-testkit` adds conformance sets for the infrastructure ports:
+  `conformance_key_provider!`, `conformance_blob_store!`,
+  `conformance_job_leases!`, `conformance_rate_limiter!` and
+  `conformance_live_bus!`. Each expands, in a test target, to the scenarios
+  every adapter of its port passes, given the name of an async function that
+  builds the adapter. The job leases, rate limiter and live bus sets take two
+  processes' adapters, one shared value for a single-process adapter, and on
+  a multi-replica adapter pass only where each process sees the other's
+  leases, counts and hints.
 - **Breaking:** `lorebay-audit`'s existing `create_audit` migration changes
   in place to create `audit_event`, and `retention_rules` now sweeps that
   table. Recreate databases that already applied the migration.

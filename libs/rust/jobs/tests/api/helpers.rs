@@ -34,8 +34,8 @@ impl TestDatabase {
                 Arc::new(PostgresLeases::new(self.url.clone())),
             ),
             Backend::Sqlite => {
-                let leases = InProcessLeases::default();
-                (Arc::new(leases.clone()), Arc::new(leases))
+                let leases: Arc<dyn JobLeases> = Arc::new(InProcessLeases::default());
+                (Arc::clone(&leases), leases)
             }
         }
     }

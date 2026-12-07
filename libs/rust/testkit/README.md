@@ -8,6 +8,12 @@ keeps each process's container running while it has open database handles.
 S3-compatible test service, SeaweedFS, which one test run shares in a Docker
 container. Crates take it as a dev-dependency only.
 `TestObjectStore::locked_bucket` makes a bucket with Object Lock retention.
+`conformance_key_provider!`, `conformance_blob_store!`,
+`conformance_job_leases!`, `conformance_rate_limiter!` and
+`conformance_live_bus!` expand, in a test target, to the scenarios every
+adapter of that port passes, given the name of an async function that builds
+the adapter; the job leases, rate limiter and live bus sets take two
+processes' adapters.
 
 ## Usage
 

@@ -1,5 +1,6 @@
 //! Live API scenarios.
 
+mod bus;
 mod helpers;
 mod hints;
 mod hub;
