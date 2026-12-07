@@ -126,8 +126,7 @@ web, the CLI or MCP.
   journeys reuse that sign-in; only journeys about signing in start signed
   out. No binary has a test-only sign-in.
 - The journeys run nightly. Their moon tasks set `runInCI: false`, which
-  keeps them out of pull request CI. Run the Core journeys locally with
-  `moon run tests/e2e:e2e`.
+  keeps them out of pull request CI.
 - `@lorebay/e2e` also holds the story sweep, which opens every story of the
   built Storybooks in Chromium, Firefox and WebKit and fails on horizontal
   overflow, a console error or an axe violation, and on a word broken

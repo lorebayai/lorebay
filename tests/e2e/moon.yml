@@ -1,22 +1,9 @@
-language: "python"
+language: "typescript"
 layer: "automation"
 
-dependsOn:
-  - apps/cli
-  - services/daemon
-
-tasks:
-  check:
-    command: "python3 -B tests/e2e/check.py"
-    inputs:
-      - "**/*"
-      - "/tests/common/**/*"
-    options:
-      runFromWorkspaceRoot: true
-  e2e:
-    command: "python3 -B tests/e2e/run.py"
-    deps: ["apps/cli:build", "services/daemon:build"]
-    options:
-      cache: false
-      runInCI: false
-      runFromWorkspaceRoot: true
+fileGroups:
+  typescript:
+    - "/libs/ts/web/src/**/*"
+    - "/libs/ts/web/package.json"
+    - "/libs/ts/ui/src/**/*"
+    - "/libs/ts/ui/package.json"
