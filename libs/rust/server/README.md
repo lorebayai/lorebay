@@ -56,30 +56,30 @@ moon run libs/rust/server:entities-check
 | `database_url` | Required | Secret file-backed SQLite or Postgres URL (TCP host or Unix socket) |
 | `data_directory` | `data` | Signing keys and local file storage |
 | `web_process_url` | None | HTTP(S) upstream origin (default ports normalize) for streamed Public web fallback; unset forwards nothing; native consent/device pages, health and API/MCP win; Internal/Render never forward |
-| `public_url` | `http://127.0.0.1:8080` | Public origin for library and file URLs |
+| `bases.web` | `http://127.0.0.1:8080` | Public web and signed-file base; omission logs one notice |
+| `bases.api` | Web origin + `/api` | Web API `/v1`, OAuth protocol and issuer base |
+| `bases.mcp` | Web origin + `/mcp` | MCP endpoint and allowed Origin |
+| `bases.previews` | None | Optional preview base; omission serves native `/previews` beneath web |
 | `users_file` | None | Optional YAML or JSON users file |
 | `org.name`, `org.slug` | `Team`, `team` | Name and slug of the bootstrap org |
 | `org.bootstrap` | `true` | Creates or renames the org at start; off refuses a users file |
 | `identity` | 900s access tokens, 2592000s refresh tokens | Token lifetimes, sign-in and registration limits |
 | `upload_url_lifetime_seconds` | `900` | Upload and download URL lifetime |
 | `upload_size_limit_bytes` | `5000000000` | Maximum upload size |
-| `upload_concurrency_limit` | `4` | Concurrent uploads |
-| `upload_idle_timeout_seconds` | `30` | Upload read timeout |
-| `abandoned_file_lifetime_seconds` | `86400` | Abandoned file cleanup age |
-| `orphaned_file_lifetime_seconds` | `86400` | Orphaned file cleanup age |
+| `upload_concurrency_limit`, `upload_idle_timeout_seconds` | `4`, `30` | Concurrent uploads and upload read timeout |
+| `abandoned_file_lifetime_seconds`, `orphaned_file_lifetime_seconds` | `86400` | Abandoned and orphaned file cleanup ages |
 | `release.<surface>` | On, except `personal_spaces` | Overrides for Core and host surfaces; unknown names are ignored and logged |
 | `audit` | `false` | Parsed; no effect on `lorebayd` |
 | `storage` | Local key file under the data directory | Key file, object root and S3 settings |
 | `http`, `jobs`, `telemetry` | Each crate's defaults | HTTP proxies, leases and telemetry |
 | `notifier`, `notifications`, `previews`, `live` | Empty | Owning crate's configuration |
 | `file_cleanup_interval_seconds` | `3600` | File worker interval |
-| `credential_cleanup_interval_seconds` | `300` | Credential worker interval |
-| `unused_client_lifetime_seconds` | `2592000` | Unused client cleanup age |
+| `credential_cleanup_interval_seconds`, `unused_client_lifetime_seconds` | `300`, `2592000` | Credential worker interval and unused-client cleanup age |
 
 `LOREBAY__ROLES=serve,work` sets roles in dotenv or the environment.
 `ServerConfig::load(&SectionSources)` loads and validates the sectioned config.
-Builder entry points validate before touching directories or databases.
-
+Builder entry points refuse non-HTTPS bases outside loopback, unreserved first
+segments and overlaps (except root web) before directory or database effects.
 `release.<surface>` accepts `true` or `false`, quoted or not, from JSON,
 dotenv or the environment. After these sources merge, any other value
 refuses loading with the full key.

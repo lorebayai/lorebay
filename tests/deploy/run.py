@@ -856,7 +856,7 @@ class Suite:
             "listen_address": "127.0.0.1:18080",
             "internal_listen_address": "127.0.0.1:18081",
             "render_listen_address": "127.0.0.1:18082",
-            "public_url": "http://127.0.0.1:18080",
+            "bases": {"web": "http://127.0.0.1:18080"},
         }
         self.execute(name, "sh", "-c", "cat > /srv/other.json", input=json.dumps(config))
         self.execute(
@@ -1078,7 +1078,7 @@ class Suite:
         config = json.loads(original)
         try:
             for loopback in (True, False):
-                changed = config | {"public_url": "http://127.0.0.1:8080" if loopback else self.origin}
+                changed = config | {"bases": {"web": "http://127.0.0.1:8080" if loopback else self.origin}}
                 self.execute(name, "sh", "-c", "cat > /etc/lorebay/lorebayd.json", input=json.dumps(changed))
                 self.execute(name, "systemctl", "restart", "lorebay")
                 self.ready()
@@ -1305,7 +1305,7 @@ class Suite:
             "listen_address": "127.0.0.1:8080",
             "internal_listen_address": "127.0.0.1:8081",
             "render_listen_address": "127.0.0.1:8082",
-            "public_url": "http://127.0.0.1:8080",
+            "bases": {"web": "http://127.0.0.1:8080"},
             "identity": {"login_rate_limit": 1000, "registration_rate_limit": 1000},
         }
         self.execute(name, "sh", "-c", "cat > /work/config.json", input=json.dumps(config))

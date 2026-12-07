@@ -1,9 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use aws_lc_rs::digest::{SHA256, digest};
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -35,7 +32,7 @@ async fn read_authorization_request_returns_client_and_default_agent_name() {
     let tokens = server.tokens().await;
     for resource in [
         Value::Null,
-        json!(format!("http://{}", server.address)),
+        json!(format!("http://{}/api", server.address)),
         input["resource"].clone(),
     ] {
         let mut input = input.clone();
@@ -294,7 +291,7 @@ async fn read_authorization_request_fails_when_client_is_unknown() {
 #[tokio::test]
 async fn decide_authorization_returns_redirect_with_code_when_person_approves() {
     let server = Server::configured(|config| {
-        config["public_url"] = json!("https://lorebay.test:8443/".to_owned());
+        config["bases"]["web"] = json!("https://lorebay.test:8443/".to_owned());
     })
     .await;
     let mut input = registered_request(&server).await;
@@ -409,11 +406,11 @@ async fn decide_authorization_fails_when_agent_name_is_too_long() {
 #[tokio::test]
 async fn decide_authorization_returns_access_denied_redirect_when_person_declines() {
     let server = Server::configured(|config| {
-        config["public_url"] = json!("https://lorebay.test:8443/".to_owned());
+        config["bases"]["web"] = json!("https://lorebay.test:8443/".to_owned());
     })
     .await;
     let mut input = registered_request(&server).await;
-    input["resource"] = json!("https://lorebay.test:8443");
+    input["resource"] = json!("https://lorebay.test:8443/api");
     input["decision"] = json!("decline");
     let tokens = server.tokens().await;
     let query = decide(&server, input.clone(), &tokens).await;
@@ -468,51 +465,32 @@ async fn decide_authorization_returns_redirect_with_code_when_client_is_cli() {
 
 #[tokio::test]
 async fn get_authorization_page_returns_page_without_external_scripts() {
-    let server = Server::start().await;
-    let response = server
-        .get(&oauth("/authorize?client_id=untrusted%3Cscript%3E"))
-        .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(
-        response.headers()["content-type"],
-        "text/html; charset=utf-8"
-    );
-    assert_eq!(response.headers()["cache-control"], "no-store");
-    assert_eq!(response.headers()["referrer-policy"], "no-referrer");
-    assert_eq!(response.headers()["x-frame-options"], "DENY");
-    let policy = response.headers()["content-security-policy"]
-        .to_str()
-        .unwrap()
-        .to_owned();
-    let page = response.text().await.unwrap();
-    let script = page
-        .split_once("<script>")
-        .unwrap()
-        .1
-        .split_once("</script>")
-        .unwrap()
-        .0;
-    let hash = STANDARD.encode(digest(&SHA256, script.as_bytes()).as_ref());
-    assert_eq!(
-        policy,
-        format!(
-            "default-src 'none'; script-src 'sha256-{hash}'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-        )
-    );
-    assert_eq!(page.matches("<script").count(), 1);
-    for external in [
-        "src=",
-        "href=",
-        "http://",
-        "https://",
-        "localStorage",
-        "sessionStorage",
-        "document.cookie",
-        "untrusted<script>",
+    for (web_path, api_path) in [
+        ("", None),
+        ("/web", None),
+        ("", Some("/v2")),
+        ("/web", Some("/v2/nested/")),
+        ("", Some("/v2/%22%3Cscript%3E")),
     ] {
-        assert!(!page.contains(external), "page contains {external}");
+        let server = Server::configured(|config| {
+            let origin = Url::parse(config["bases"]["web"].as_str().unwrap())
+                .unwrap()
+                .origin()
+                .ascii_serialization();
+            config["bases"]["web"] = json!(format!("{origin}{web_path}"));
+            if let Some(api_path) = api_path {
+                config["bases"]["api"] = json!(format!("{origin}{api_path}"));
+            }
+        })
+        .await;
+        server
+            .consent_page(
+                &format!("{web_path}/oauth/authorize?client_id=untrusted%3Cscript%3E"),
+                api_path.unwrap_or("/api").trim_end_matches('/'),
+            )
+            .await;
+        server.stop().await;
     }
-    server.stop().await;
 }
 
 #[tokio::test]
@@ -679,7 +657,7 @@ async fn decide(server: &Server, input: Value, tokens: &Value) -> HashMap<String
         .collect();
     assert_eq!(query.len(), redirect.query_pairs().count());
     let metadata = server
-        .get("/.well-known/oauth-authorization-server")
+        .get("/.well-known/oauth-authorization-server/api")
         .await
         .json::<Value>()
         .await

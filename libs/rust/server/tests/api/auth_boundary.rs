@@ -122,7 +122,7 @@ async fn person_bearer_is_unauthorized_without_org_even_when_database_is_closed(
         let org_tenant = OrgTenant::default();
         auth.identity = Arc::new(Identity::new(
             &auth.config,
-            &auth.public_url,
+            auth.bases.api.as_str(),
             fixture.directory.path(),
             &parts,
             org_tenant.clone(),
@@ -1730,7 +1730,7 @@ async fn credential_refusal(
     parts.insert(auth.rate_limits.clone());
     parts.insert(Arc::new(Identity::new(
         &auth.config,
-        &auth.public_url,
+        auth.bases.api.as_str(),
         fixture.directory.path(),
         &parts,
         target.org_tenant.clone(),

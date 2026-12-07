@@ -3,7 +3,7 @@ use axum::extract::rejection::FormRejection;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::{Form, Json};
-use lorebay_types::Secret;
+use lorebay_types::{Bases, Secret};
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 
@@ -28,10 +28,10 @@ pub(super) struct TokenRequest {
 }
 
 impl TokenRequest {
-    fn validate(self, public_url: &str) -> Result<TokenGrant, OAuthError> {
+    fn validate(self, bases: &Bases) -> Result<TokenGrant, OAuthError> {
         if self.resource.as_deref().is_some_and(|resource| {
-            resource != authorization_server_metadata(public_url).issuer
-                && resource != mcp_resource(public_url)
+            resource != authorization_server_metadata(bases).issuer
+                && resource != mcp_resource(bases)
         }) {
             return Err(OAuthError::InvalidTarget);
         }
@@ -83,7 +83,7 @@ pub(super) async fn token(
         };
         OAuthError::InvalidTokenRequest(status)
     })?;
-    let grant = request.validate(&state.public_url)?;
+    let grant = request.validate(&state.bases)?;
     let tokens = grant_tokens(&state, &state.database, grant).await?;
     Ok((no_store_headers(), Json(TokenResponse::from(tokens))).into_response())
 }

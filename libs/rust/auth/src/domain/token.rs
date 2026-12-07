@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use tempfile::Builder;
 use typed_builder::TypedBuilder;
 
-use super::{authorization_server_metadata, random_id};
+use super::random_id;
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -48,13 +48,13 @@ pub(crate) struct TokenSigner {
 }
 
 impl TokenSigner {
-    pub fn load(directory: &Path, public_url: &str) -> Result<Self> {
+    pub fn load(directory: &Path, issuer: &str) -> Result<Self> {
         let path = directory.join(SIGNING_KEY_FILE);
         let key = load_key(&path)
             .with_context(|| format!("could not load signing key {}", path.display()))?;
         Ok(Self {
             key,
-            issuer: authorization_server_metadata(public_url).issuer,
+            issuer: issuer.trim_end_matches('/').to_owned(),
         })
     }
 

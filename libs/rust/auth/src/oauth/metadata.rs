@@ -49,5 +49,5 @@ impl From<AuthorizationServer> for AuthorizationServerResponse {
 pub(super) async fn authorization_server(
     State(state): State<AuthState>,
 ) -> Json<AuthorizationServerResponse> {
-    Json(domain::authorization_server_metadata(&state.public_url).into())
+    Json(domain::authorization_server_metadata(&state.bases).into())
 }

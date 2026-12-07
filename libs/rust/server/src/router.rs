@@ -1,18 +1,26 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use axum::Router;
+use axum::extract::Request;
+use axum::http::{StatusCode, Uri};
+use axum::response::IntoResponse;
 use lorebay_auth::{MCP_SURFACE, WEB_API_SURFACE};
 use lorebay_http::{
-    Config, ListenerKind, ProblemSettings, apply_limits, apply_listener, apply_problems,
+    Config, ListenerKind, NOT_FOUND_GENERIC, ProblemResponse, ProblemSettings, apply_limits,
+    apply_listener, apply_problems,
 };
-use lorebay_problem::ExitCodes;
+use lorebay_problem::{ExitCodes, Problem};
 use lorebay_types::Surface;
 use lorebay_web_api::{WebApiState, file_routes};
+use tower::{ServiceExt, service_fn};
+use url::Url;
 
+use crate::bases::{base_authority, request_authority};
 use crate::previews;
 use crate::release_gate::gate;
-use crate::web_proxy::public_web;
+use crate::web_proxy::{WebProxy, public_web};
 use crate::{AppState, HostRoute, Listener, fallback, health};
 
 pub(crate) struct Routers {
@@ -28,26 +36,40 @@ impl Routers {
         ready: Arc<AtomicBool>,
         http: &Config,
     ) -> Self {
-        let serve = |kind, routes| listener(application(routes), &state, kind, http);
+        let public = public_routes(&state, host_routes.clone(), http);
+        let (api, web) = branches(&state, host_routes, Listener::Internal);
+        let internal = api
+            .merge(web)
+            .merge(oauth(&state))
+            .merge(gate(
+                lorebay_mcp::metadata_routes(),
+                &state,
+                MCP_SURFACE,
+                None,
+            ))
+            .merge(transport(&state))
+            .merge(preview(&state))
+            .with_state(state.clone());
         Self {
-            public: finish(
-                serve(
-                    ListenerKind::Public,
-                    router(state.clone(), host_routes.clone(), Listener::Public),
-                ),
-                ready.clone(),
-            ),
+            public: finish(problems(public, &state), ready.clone()),
             internal: finish(
-                serve(
-                    ListenerKind::Internal,
-                    router(state.clone(), host_routes, Listener::Internal),
+                problems(
+                    listener(application(internal), ListenerKind::Internal, http, None),
+                    &state,
                 ),
                 ready,
             ),
-            render: serve(
-                ListenerKind::Render,
-                gate(previews::render_routes(), &state, Surface("previews"), None)
-                    .with_state(state.clone()),
+            render: problems(
+                listener(
+                    application(
+                        gate(previews::render_routes(), &state, Surface("previews"), None)
+                            .with_state(state.clone()),
+                    ),
+                    ListenerKind::Render,
+                    http,
+                    None,
+                ),
+                &state,
             ),
         }
     }
@@ -76,34 +98,142 @@ pub(crate) const OSS_ROUTES: &[&str] = &[
     "/readyz",
 ];
 
-fn router(state: AppState, host_routes: Vec<HostRoute>, listener: Listener) -> Router {
-    let mut api = api_routes(&state);
-    let mut router = oss_routes(&state);
-    for route in host_routes
+fn public_routes(state: &AppState, host_routes: Vec<HostRoute>, http: &Config) -> Router {
+    let origins: Vec<_> = origin_routes(state, host_routes)
         .into_iter()
-        .filter(|route| route.listener == listener)
-    {
-        let routes = apply_limits(route.router, route.limits);
-        let routes = match route.surface {
-            Some(surface) => gate(routes, &state, surface, Some(WEB_API_SURFACE)),
-            None => routes,
-        };
-        if route.path.starts_with("/v1/") {
-            api = api.nest(route.path, routes);
-        } else {
-            router = router.nest(route.path, routes);
-        }
+        .map(|(base, routes)| {
+            let router = listener(
+                application(routes.with_state(state.clone())),
+                ListenerKind::Public,
+                http,
+                (base.origin() == state.bases.web.origin())
+                    .then(|| state.web_proxy.clone())
+                    .flatten(),
+            );
+            (base, router)
+        })
+        .collect();
+    if origins.len() == 1 {
+        return origins[0].1.clone();
     }
-    match listener {
-        Listener::Public => router.nest("/api", api),
-        Listener::Internal => router.merge(api),
-    }
-    .with_state(state)
+    let unknown = Router::new().fallback(|| async {
+        ProblemResponse::from(
+            Problem::builder()
+                .code(NOT_FOUND_GENERIC)
+                .detail("This route doesn't exist.")
+                .build(),
+        )
+    });
+    Router::new().fallback_service(service_fn(move |request: Request| {
+        let mut hosts = request.headers().get_all("host").iter();
+        let authority = hosts
+            .next()
+            .filter(|_| hosts.next().is_none())
+            .and_then(|host| host.to_str().ok())
+            .and_then(request_authority);
+        let mut matches = origins.iter().filter(|(base, _)| {
+            authority.as_ref().is_some_and(|(host, port)| {
+                base_authority(base).is_some_and(|(candidate, effective)| {
+                    host == &candidate
+                        && port.or_else(|| match base.scheme() {
+                            "http" => Some(80),
+                            "https" => Some(443),
+                            _ => None,
+                        }) == Some(effective)
+                })
+            })
+        });
+        let first = matches.next();
+        let router = first
+            .filter(|_| matches.next().is_none())
+            .map_or_else(|| unknown.clone(), |(_, router)| router.clone());
+        router.oneshot(request)
+    }))
 }
 
-fn api_routes(state: &AppState) -> Router<AppState> {
-    Router::new().nest(
-        API_PREFIX,
+fn origin_routes(state: &AppState, host_routes: Vec<HostRoute>) -> Vec<(Url, Router<AppState>)> {
+    let (api, web) = branches(state, host_routes, Listener::Public);
+    let protocol = ["/oauth/token", "/oauth/device", "/oauth/register"]
+        .into_iter()
+        .fold(Router::new(), |routes, path| {
+            routes.merge(endpoint(path, path, oauth(state), state))
+        });
+    let pages = ["/oauth/authorize", "/oauth/device/verify"]
+        .into_iter()
+        .fold(Router::new(), |routes, path| {
+            routes.merge(endpoint(path, path, oauth(state), state))
+        });
+    let mut web = web.merge(pages);
+    if state.bases.previews.is_none() {
+        web = web.merge(preview(state));
+    }
+    let bases = &state.bases;
+    let mut origins: BTreeMap<String, (Url, Router<AppState>)> = BTreeMap::new();
+    let mut branches = vec![
+        (&bases.web, web),
+        (&bases.api, api.merge(protocol)),
+        (&bases.mcp, endpoint("/", "/mcp", transport(state), state)),
+    ];
+    if let Some(base) = &bases.previews {
+        branches.push((base, preview(state)));
+    }
+    for (base, routes) in branches {
+        let entry = origins
+            .entry(base.origin().ascii_serialization())
+            .or_insert_with(|| (base.clone(), Router::new()));
+        let prefix = base.path().trim_end_matches('/');
+        entry.1 = entry.1.clone().merge(if prefix.is_empty() {
+            routes
+        } else {
+            Router::new().nest(prefix, routes)
+        });
+    }
+    origins
+        .into_values()
+        .map(|(base, routes)| {
+            let metadata_origin = [&bases.web, &bases.api, &bases.mcp]
+                .iter()
+                .any(|surface| surface.origin() == base.origin());
+            (
+                base,
+                if metadata_origin {
+                    routes.merge(metadata(state))
+                } else {
+                    routes
+                },
+            )
+        })
+        .collect()
+}
+
+fn metadata(state: &AppState) -> Router<AppState> {
+    endpoint(
+        &format!(
+            "/.well-known/oauth-authorization-server{}",
+            state.bases.api.path().trim_end_matches('/')
+        ),
+        "/.well-known/oauth-authorization-server",
+        oauth(state),
+        state,
+    )
+    .merge(endpoint(
+        &format!(
+            "/.well-known/oauth-protected-resource{}",
+            state.bases.mcp.path().trim_end_matches('/')
+        ),
+        "/.well-known/oauth-protected-resource/mcp",
+        gate(lorebay_mcp::metadata_routes(), state, MCP_SURFACE, None),
+        state,
+    ))
+}
+
+fn branches(
+    state: &AppState,
+    host_routes: Vec<HostRoute>,
+    listener: Listener,
+) -> (Router<AppState>, Router<AppState>) {
+    let mut api = Router::new().nest(
+        "/v1",
         gate(
             lorebay_auth::routes().merge(lorebay_web_api::routes()),
             state,
@@ -112,38 +242,82 @@ fn api_routes(state: &AppState) -> Router<AppState> {
         )
         .merge(lorebay_live::routes())
         .merge(lorebay_notifications::routes()),
+    );
+    let mut web = file_routes();
+    for route in host_routes
+        .into_iter()
+        .filter(|route| route.listener == listener)
+    {
+        let routes = apply_limits(route.router, route.limits);
+        let routes = match route.surface {
+            Some(surface) => gate(routes, state, surface, Some(WEB_API_SURFACE)),
+            None => routes,
+        };
+        if route.path.starts_with("/v1/") {
+            api = api.nest(route.path, routes);
+        } else {
+            web = web.nest(route.path, routes);
+        }
+    }
+    (api, web)
+}
+
+fn endpoint(
+    path: &str,
+    target: &'static str,
+    routes: Router<AppState>,
+    state: &AppState,
+) -> Router<AppState> {
+    let service: Router = routes.with_state(state.clone());
+    Router::new().route_service(
+        path,
+        service_fn(move |mut request: Request| {
+            let service = service.clone();
+            async move {
+                let path = request
+                    .uri()
+                    .query()
+                    .map_or_else(|| target.to_owned(), |query| format!("{target}?{query}"));
+                match Uri::builder().path_and_query(path).build() {
+                    Ok(uri) => {
+                        *request.uri_mut() = uri;
+                        service.oneshot(request).await
+                    }
+                    Err(_) => Ok(StatusCode::BAD_REQUEST.into_response()),
+                }
+            }
+        }),
     )
 }
 
-fn oss_routes(state: &AppState) -> Router<AppState> {
-    let gated = |routes, surface, caller| gate(routes, state, surface, caller);
-    Router::new()
-        .merge(gated(
-            lorebay_auth::oauth_routes().merge(lorebay_mcp::metadata_routes()),
-            Surface("oauth"),
-            None,
-        ))
-        .merge(file_routes())
-        .merge(gated(
-            lorebay_mcp::transport_routes(),
-            MCP_SURFACE,
-            Some(MCP_SURFACE),
-        ))
-        .merge(gated(previews::routes(), Surface("previews"), None))
+fn oauth(state: &AppState) -> Router<AppState> {
+    gate(lorebay_auth::oauth_routes(), state, Surface("oauth"), None)
+}
+fn transport(state: &AppState) -> Router<AppState> {
+    gate(
+        lorebay_mcp::transport_routes(),
+        state,
+        MCP_SURFACE,
+        Some(MCP_SURFACE),
+    )
+}
+fn preview(state: &AppState) -> Router<AppState> {
+    gate(previews::routes(), state, Surface("previews"), None)
 }
 
-fn listener(router: Router, state: &AppState, kind: ListenerKind, http: &Config) -> Router {
-    let host = state.library().settings().server_name.clone();
-    let router = apply_listener(router, kind, http.trusted_proxies.clone());
-    let router = match kind {
-        ListenerKind::Public => public_web(router, state.web_proxy.clone()),
-        _ => router,
-    };
+fn listener(router: Router, kind: ListenerKind, http: &Config, proxy: Option<WebProxy>) -> Router {
+    public_web(
+        apply_listener(router, kind, http.trusted_proxies.clone()),
+        proxy,
+    )
+}
+
+fn problems(router: Router, state: &AppState) -> Router {
     apply_problems(
         router,
         ProblemSettings::builder()
             .exit_codes(ExitCodes::Include)
-            .host(host)
+            .host(state.library().settings().server_name.clone())
             .build(),
     )
 }
@@ -157,5 +331,3 @@ fn application(router: Router) -> Router {
 fn finish(router: Router, ready: Arc<AtomicBool>) -> Router {
     router.merge(health::routes(ready).method_not_allowed_fallback(fallback::method_not_allowed))
 }
-
-const API_PREFIX: &str = "/v1";

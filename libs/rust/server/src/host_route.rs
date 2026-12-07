@@ -14,7 +14,7 @@ pub enum Listener {
     Public,
 }
 
-/// Host routes on one listener; logical `/v1/...` paths gain `/api` on Public.
+/// Public logical `/v1/...` routes mount beneath `bases.api` (`/api/v1` by default); Internal stays direct.
 /// With a surface, routes must not contain `internal_only`; select `Listener::Internal` for Internal-only host routes.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]

@@ -76,7 +76,7 @@ impl Identity {
     /// Loads or creates the signing key in directory and validates the sign-in rate limits.
     pub fn new(
         config: &Config,
-        public_url: &str,
+        issuer: &str,
         directory: &Path,
         parts: &Parts,
         org_tenant: OrgTenant,
@@ -88,7 +88,7 @@ impl Identity {
                     .get::<Arc<dyn UserStore>>()
                     .context("missing UserStore")?,
             )
-            .signer(TokenSigner::load(directory, public_url)?)
+            .signer(TokenSigner::load(directory, issuer)?)
             .rate_limits(
                 parts
                     .get::<Arc<dyn RateLimitStore>>()

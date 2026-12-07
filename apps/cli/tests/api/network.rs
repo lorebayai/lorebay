@@ -497,7 +497,7 @@ impl Proxy {
     async fn configured(mut settings: Value) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
-        settings["public_url"] = json!(url);
+        settings["bases"]["web"] = json!(url);
         let server = Server::configured(settings).await;
         let fault = Arc::new(AtomicU8::new(0));
         let calls = Arc::new(AtomicUsize::new(0));

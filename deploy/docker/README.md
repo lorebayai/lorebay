@@ -92,6 +92,9 @@ All supplied paths are absolute. Every bind refuses a missing source.
 | `HTTPS_PORT` | Published nginx port; default `443` |
 | `HTTPS_SUFFIX` | Empty for `443`; otherwise `:<HTTPS_PORT>` for the public origin |
 
-The shipped config raises the four application budgets for shared proxy traffic; nginx
-owns per-caller policy. Match its `/files/` upload limit when changing
-`upload_size_limit_bytes` ([all keys](../../services/daemon/README.md#configuration)); run `moon run deploy:check`.
+Shared [nginx](../common/nginx.conf.in) sets default-layout caller limits;
+app budgets are raised. Custom API prefixes must update its login,
+registration, device and verification maps; a web prefix moves `/files/`.
+Match its upload limit to `upload_size_limit_bytes`; validate with `nginx -t`
+inside the nginx container, then reload. Run `moon run deploy:check`;
+[all keys](../../services/daemon/README.md#configuration).

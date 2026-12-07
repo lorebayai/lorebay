@@ -7,7 +7,7 @@ use lorebay_config::{SectionSources, SectionsError, comma_list, load_sections};
 use lorebay_core::{TENANT_NAME_MAX_CHARS, TENANT_SLUG_MAX_BYTES, TenantInputError, TenantSlug};
 use lorebay_database::DatabaseOptions;
 use lorebay_jobs::ProcessRole;
-use lorebay_types::Secret;
+use lorebay_types::{Bases, Secret};
 use serde::de::IntoDeserializer;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
@@ -15,7 +15,9 @@ use tracing_subscriber::EnvFilter;
 use typed_builder::TypedBuilder;
 use url::Url;
 
-/// Persistence, public origin, upload settings and each crate's config section.
+use crate::bases::resolve as resolve_bases;
+
+/// Persistence, public surface bases, upload settings and each crate's config section.
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[serde(default)]
 #[builder(field_defaults(default = Default::default(), setter(into)))]
@@ -35,10 +37,8 @@ pub struct ServerConfig {
     #[builder(default = vec![ProcessRole::Serve, ProcessRole::Work])]
     #[serde(deserialize_with = "process_roles")]
     pub roles: Vec<ProcessRole>,
-    // TODO(#347): replace the single origin with surface bases.
-    /// HTTP(S) origin used for authentication metadata and library and file URLs.
-    #[builder(default = DEFAULT_PUBLIC_URL.to_owned())]
-    pub public_url: String,
+    /// Canonical public addresses, resolved and checked before startup effects.
+    pub bases: BasesConfig,
     /// Optional HTTP(S) origin for Public web fallback; no forwarding when absent.
     pub web_process_url: Option<String>,
     /// None uses an empty user list; a path loads a nonempty YAML or JSON users file.
@@ -89,6 +89,24 @@ pub struct ServerConfig {
     pub org: OrgConfig,
     pub telemetry: lorebay_telemetry::Config,
     pub storage: lorebay_storage::Config,
+}
+
+/// Omitted API and MCP bases derive from the web origin; previews stay on web.
+#[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
+#[serde(default, deny_unknown_fields)]
+#[builder(field_defaults(default = Default::default(), setter(into)))]
+pub struct BasesConfig {
+    pub web: Option<String>,
+    pub api: Option<String>,
+    pub mcp: Option<String>,
+    pub previews: Option<String>,
+}
+
+impl BasesConfig {
+    /// Resolves defaults and refuses invalid or overlapping surface bases.
+    pub fn resolve(&self) -> Result<Bases, SectionsError> {
+        resolve_bases(self)
+    }
 }
 
 /// Bootstrap org, defaulting to Team/team; changing its name or slug renames it at startup.
@@ -172,7 +190,7 @@ impl ServerConfig {
     pub(crate) fn web_process_origin(&self) -> Result<Option<Url>, SectionsError> {
         self.web_process_url
             .as_ref()
-            .map(|value| Self::origin(value, "web_process_url", false))
+            .map(|value| Self::origin(value, "web_process_url"))
             .transpose()
     }
 
@@ -380,7 +398,7 @@ impl ServerConfig {
     }
 
     fn validate_registration(&self) -> Result<(), SectionsError> {
-        self.validate_public_url()?;
+        resolve_bases(&self.bases)?;
         self.validate_registration_limits()?;
         if self.identity.registration_rate_limit == 0 {
             return Err(invalid(
@@ -423,11 +441,7 @@ impl ServerConfig {
         Ok(())
     }
 
-    fn validate_public_url(&self) -> Result<(), SectionsError> {
-        Self::origin(&self.public_url, "public_url", true).map(|_| ())
-    }
-
-    fn origin(value: &str, key: &str, canonical: bool) -> Result<Url, SectionsError> {
+    fn origin(value: &str, key: &str) -> Result<Url, SectionsError> {
         let invalid = || {
             invalid(
                 key,
@@ -445,9 +459,6 @@ impl ServerConfig {
             || !value.parse::<Uri>().is_ok_and(|uri| {
                 uri.authority().is_some() && uri.path() == "/" && uri.query().is_none()
             })
-            || canonical
-                && value != url.origin().ascii_serialization()
-                && value != format!("{}/", url.origin().ascii_serialization())
         {
             return Err(invalid());
         }
@@ -459,7 +470,6 @@ const DEFAULT_BIND: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST)
 const DEFAULT_DATA_DIRECTORY: &str = "data";
 const DEFAULT_ORG_NAME: &str = "Team";
 const DEFAULT_ORG_SLUG: &str = "team";
-const DEFAULT_PUBLIC_URL: &str = "http://127.0.0.1:8080";
 const DEFAULT_UPLOAD_URL_LIFETIME_SECONDS: u64 = 900;
 const MAX_UPLOAD_SIZE_BYTES: u64 = 5_000_000_000;
 const DEFAULT_UPLOAD_CONCURRENCY_LIMIT: u32 = 4;

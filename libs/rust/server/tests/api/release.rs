@@ -304,7 +304,7 @@ async fn unreleased_surface_verifies_a_sent_credential_first() {
         response.headers()["www-authenticate"],
         format!(
             "Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp\"",
-            fixture.config.public_url
+            "http://127.0.0.1:8080"
         )
     );
     fixture.close().await;
@@ -317,9 +317,9 @@ async fn surface_without_a_caller_verifier_answers_501_before_credentials() {
     let builder = Server::builder(fixture.config.clone());
     let router = builder.build().await.unwrap();
     for path in [
-        "/oauth/token",
-        "/oauth/register",
-        "/.well-known/oauth-authorization-server",
+        "/api/oauth/token",
+        "/api/oauth/register",
+        "/.well-known/oauth-authorization-server/api",
     ] {
         assert_unsupported(call(&router, "DELETE", path, Some("bad")).await, "oauth").await;
     }
@@ -381,7 +381,7 @@ async fn assert_unsupported(response: Response, feature: &str) {
 }
 
 #[tokio::test]
-async fn protected_resource_metadata_follows_the_oauth_gate() {
+async fn protected_resource_metadata_follows_the_mcp_gate() {
     for (mcp, oauth) in [(false, true), (true, false)] {
         let mut fixture = Fixture::new().await;
         fixture.config.release.insert("mcp".into(), mcp);
@@ -397,17 +397,17 @@ async fn protected_resource_metadata_follows_the_oauth_gate() {
             )
             .await;
             assert!(!response.headers().contains_key("www-authenticate"));
-            if oauth {
+            if mcp {
                 assert_eq!(response.status(), StatusCode::OK);
                 assert_eq!(
                     response_json(response).await,
                     json!({
-                        "resource": format!("{}/mcp", fixture.config.public_url),
-                        "authorization_servers": [fixture.config.public_url],
+                        "resource": format!("{}/mcp", "http://127.0.0.1:8080"),
+                        "authorization_servers": ["http://127.0.0.1:8080/api"],
                     })
                 );
             } else {
-                assert_unsupported(response, "oauth").await;
+                assert_unsupported(response, "mcp").await;
             }
         }
         let response = call(&router, "POST", "/mcp", None).await;

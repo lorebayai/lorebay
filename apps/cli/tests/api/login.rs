@@ -86,14 +86,31 @@ async fn login_ignores_requests_when_callback_does_not_match() {
     let login = server
         .signing_in(&["login", &server.url, "--no-browser"])
         .await;
+    let canonical_issuer = format!("{}/api", server.url);
+    let metadata = server
+        .client
+        .get(format!(
+            "{}/.well-known/oauth-authorization-server/api",
+            server.url
+        ))
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(metadata["issuer"], canonical_issuer);
     let redirect = query(&login.link, "redirect_uri");
     let state = query(&login.link, "state");
     for (path, state, issuer) in [
-        ("/favicon.ico", state.as_str(), server.url.as_str()),
-        ("/callback", "wrong", server.url.as_str()),
+        ("/favicon.ico", state.as_str(), canonical_issuer.as_str()),
+        ("/callback", "wrong", canonical_issuer.as_str()),
         ("/callback", state.as_str(), "https://elsewhere.invalid"),
         ("/callback", state.as_str(), ""),
     ] {
+        if path != "/callback" || state == "wrong" {
+            assert_eq!(issuer, metadata["issuer"].as_str().unwrap());
+        }
         let mut stray = Url::parse(&redirect).unwrap();
         stray.set_path(path);
         stray

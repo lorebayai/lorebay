@@ -13,6 +13,7 @@ pub use org_directory::*;
 pub use refusals::ServerError;
 
 mod app_state;
+mod bases;
 mod builder;
 mod command;
 mod config;

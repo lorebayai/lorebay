@@ -1,13 +1,16 @@
+use std::ptr;
 use std::sync::Arc;
 
 use lorebay_jobs::{Job, RunnerError, check_jobs};
 use lorebay_notifications::TypeRegistryError;
 use lorebay_storage::{ErasureCause, ScopeKind};
-use lorebay_types::is_reserved;
+use lorebay_types::{Bases, is_reserved};
 use thiserror::Error;
+use url::Url;
 
-use crate::HostRoute;
+use crate::bases::join;
 use crate::router::OSS_ROUTES;
+use crate::{HostRoute, Listener};
 
 /// The item that prevents a server from starting.
 #[derive(Debug, Error)]
@@ -80,6 +83,41 @@ pub(crate) fn check_routes(routes: &[HostRoute]) -> Result<(), ServerError> {
     check_host_overlaps(routes)
 }
 
+pub(crate) fn check_public_routes(routes: &[HostRoute], bases: &Bases) -> Result<(), ServerError> {
+    for route in routes
+        .iter()
+        .filter(|route| route.listener == Listener::Public)
+    {
+        let base = if route.path.starts_with("/v1/") {
+            &bases.api
+        } else {
+            &bases.web
+        };
+        let path = join(base, route.path);
+        let native = public_families(bases)
+            .into_iter()
+            .filter(|(owner, _)| owner.origin() == base.origin())
+            .map(|(_, path)| path)
+            .chain(["/healthz".to_owned(), "/readyz".to_owned()]);
+        let exclusive = [&bases.api, &bases.mcp]
+            .into_iter()
+            .chain(bases.previews.iter())
+            .filter(|other| other.origin() == base.origin() && !ptr::eq(*other, base))
+            .map(|other| other.path().trim_end_matches('/').to_owned())
+            .chain(
+                (bases.previews.is_none() && base.origin() == bases.web.origin())
+                    .then(|| join(&bases.web, "/previews")),
+            );
+        if let Some(oss_route) = native.chain(exclusive).find(|oss| overlapping(&path, oss)) {
+            return Err(ServerError::HostRouteCollidesWithOssRoute {
+                path: route.path.into(),
+                oss_route,
+            });
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn check_server_jobs(jobs: &[Arc<dyn Job>]) -> anyhow::Result<()> {
     check_jobs(jobs).map_err(|error| match error {
         RunnerError::DuplicateJob { key } => ServerError::DuplicateJob { key }.into(),
@@ -88,6 +126,42 @@ pub(crate) fn check_server_jobs(jobs: &[Arc<dyn Job>]) -> anyhow::Result<()> {
         }
         error => error.into(),
     })
+}
+
+fn public_families(bases: &Bases) -> Vec<(&Url, String)> {
+    let mut families: Vec<_> = OSS_ROUTES
+        .iter()
+        .filter(|path| {
+            path.starts_with("/v1/")
+                || matches!(**path, "/oauth/token" | "/oauth/device" | "/oauth/register")
+        })
+        .map(|path| (&bases.api, join(&bases.api, path)))
+        .chain(
+            [
+                "/oauth/authorize",
+                "/oauth/device/verify",
+                "/files/{location}",
+            ]
+            .into_iter()
+            .map(|path| (&bases.web, join(&bases.web, path))),
+        )
+        .collect();
+    families.push((
+        &bases.mcp,
+        bases.mcp.path().trim_end_matches('/').to_owned(),
+    ));
+    for origin in [&bases.web, &bases.api, &bases.mcp] {
+        for (prefix, base) in [
+            ("/.well-known/oauth-authorization-server", &bases.api),
+            ("/.well-known/oauth-protected-resource", &bases.mcp),
+        ] {
+            families.push((
+                origin,
+                format!("{prefix}{}", base.path().trim_end_matches('/')),
+            ));
+        }
+    }
+    families
 }
 
 fn check_host_overlaps(routes: &[HostRoute]) -> Result<(), ServerError> {
@@ -109,7 +183,7 @@ fn check_host_overlaps(routes: &[HostRoute]) -> Result<(), ServerError> {
     Ok(())
 }
 
-fn overlapping(first: &str, second: &str) -> bool {
+pub(crate) fn overlapping(first: &str, second: &str) -> bool {
     first
         .split('/')
         .zip(second.split('/'))

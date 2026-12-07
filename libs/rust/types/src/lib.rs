@@ -1,8 +1,8 @@
+pub use bases::*;
 pub use clock::*;
 pub use cursor::*;
 pub use hash::*;
 pub use parts::*;
-pub use public_url::*;
 pub use released::*;
 pub use reserved::*;
 pub use secret::*;
@@ -11,11 +11,11 @@ pub use time::*;
 pub use unix_millis::*;
 pub use unsupported::*;
 
+mod bases;
 mod clock;
 mod cursor;
 mod hash;
 mod parts;
-mod public_url;
 mod released;
 mod reserved;
 mod secret;

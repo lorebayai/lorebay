@@ -25,7 +25,7 @@ fn decision_path() -> String {
 #[tokio::test]
 async fn request_device_code_returns_user_code_and_verification_address() {
     let server = Server::configured(|config| {
-        config["public_url"] = json!("https://lorebay.test/".to_owned())
+        config["bases"]["web"] = json!("https://lorebay.test/".to_owned())
     })
     .await;
     let request = device_request(&server, CLI_CLIENT).await;
@@ -263,29 +263,34 @@ async fn read_device_request_fails_when_caller_is_agent() {
 
 #[tokio::test]
 async fn get_device_page_returns_page_without_external_scripts() {
-    let server = Server::start().await;
-    let response = server
-        .get(&oauth("/device/verify?user_code=BCDF-GHJK"))
+    for (web_path, api_path) in [
+        ("", None),
+        ("/web", None),
+        ("", Some("/v2")),
+        ("/web", Some("/v2/nested/")),
+        ("", Some("/v2/%22%3Cscript%3E")),
+    ] {
+        let server = Server::configured(|config| {
+            let origin = Url::parse(config["bases"]["web"].as_str().unwrap())
+                .unwrap()
+                .origin()
+                .ascii_serialization();
+            config["bases"]["web"] = json!(format!("{origin}{web_path}"));
+            if let Some(api_path) = api_path {
+                config["bases"]["api"] = json!(format!("{origin}{api_path}"));
+            }
+        })
         .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(response.headers()["cache-control"], "no-store");
-    assert_eq!(response.headers()["referrer-policy"], "no-referrer");
-    let policy = response.headers()["content-security-policy"]
-        .to_str()
-        .unwrap()
-        .to_owned();
-    assert!(policy.starts_with("default-src 'none'; script-src 'sha256-"));
-    assert!(policy.ends_with(
-        "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-    ));
-    let page = response.text().await.unwrap();
-    assert!(page.contains("Confirm only a sign-in you started"));
-    assert!(page.contains("Requested at:"));
-    assert!(page.contains("<script>"));
-    assert!(!page.contains("src="));
-    assert!(!page.contains("localStorage"));
-    assert!(!page.contains("sessionStorage"));
-    server.stop().await;
+        let page = server
+            .consent_page(
+                &format!("{web_path}/oauth/device/verify?user_code=BCDF-GHJK"),
+                api_path.unwrap_or("/api").trim_end_matches('/'),
+            )
+            .await;
+        assert!(page.contains("Confirm only a sign-in you started"));
+        assert!(page.contains("Requested at:"));
+        server.stop().await;
+    }
 }
 
 async fn device_request(server: &Server, client: &str) -> Response {

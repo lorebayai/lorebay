@@ -8,15 +8,15 @@ use tokio::time::sleep;
 use crate::helpers::{Server, mcp_path, oauth};
 
 #[tokio::test]
-async fn get_authorization_server_metadata_returns_endpoints_under_public_url() {
+async fn get_authorization_server_metadata_returns_endpoints_under_bases() {
     let server = Server::configured(|config| {
-        config["public_url"] = json!("https://lorebay.test:8443/".to_owned());
+        config["bases"]["web"] = json!("https://lorebay.test:8443/".to_owned());
     })
     .await;
     let response = server
         .client
         .get(format!(
-            "http://{}/.well-known/oauth-authorization-server",
+            "http://{}/.well-known/oauth-authorization-server/api",
             server.address
         ))
         .header("host", "untrusted.invalid")
@@ -29,8 +29,8 @@ async fn get_authorization_server_metadata_returns_endpoints_under_public_url() 
     assert_eq!(
         response.json::<Value>().await.unwrap(),
         json!({
-            "issuer": "https://lorebay.test:8443",
-            "authorization_endpoint": format!("https://lorebay.test:8443{}", oauth("/authorize")),
+            "issuer": "https://lorebay.test:8443/api",
+            "authorization_endpoint": "https://lorebay.test:8443/oauth/authorize",
             "token_endpoint": format!("https://lorebay.test:8443{}", oauth("/token")),
             "registration_endpoint": format!("https://lorebay.test:8443{}", oauth("/register")),
             "device_authorization_endpoint": format!("https://lorebay.test:8443{}", oauth("/device")),
@@ -40,6 +40,13 @@ async fn get_authorization_server_metadata_returns_endpoints_under_public_url() 
             "token_endpoint_auth_methods_supported": ["none"],
             "authorization_response_iss_parameter_supported": true
         })
+    );
+    assert_eq!(
+        server
+            .get("/.well-known/oauth-authorization-server")
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
     );
     server.stop().await;
 }
@@ -59,7 +66,7 @@ async fn get_protected_resource_metadata_names_authorization_server() {
         response.json::<Value>().await.unwrap(),
         json!({
             "resource": format!("http://{}{}", server.address, mcp_path()),
-            "authorization_servers": [format!("http://{}", server.address)]
+            "authorization_servers": [format!("http://{}/api", server.address)]
         })
     );
     server.stop().await;

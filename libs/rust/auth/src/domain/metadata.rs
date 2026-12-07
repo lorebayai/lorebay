@@ -1,6 +1,6 @@
 use typed_builder::TypedBuilder;
 
-use lorebay_mcp::MCP_PATH;
+use lorebay_types::Bases;
 
 pub(crate) const AUTHORIZATION_PATH: &str = "/oauth/authorize";
 pub(crate) const TOKEN_PATH: &str = "/oauth/token";
@@ -18,17 +18,18 @@ pub(crate) struct AuthorizationServer {
     pub device_authorization_endpoint: String,
 }
 
-pub(crate) fn authorization_server_metadata(public_url: &str) -> AuthorizationServer {
-    let issuer = public_url.trim_end_matches('/');
+pub(crate) fn authorization_server_metadata(bases: &Bases) -> AuthorizationServer {
+    let issuer = bases.api.as_str().trim_end_matches('/');
+    let web = bases.web.as_str().trim_end_matches('/');
     AuthorizationServer::builder()
         .issuer(issuer)
-        .authorization_endpoint(format!("{issuer}{AUTHORIZATION_PATH}"))
+        .authorization_endpoint(format!("{web}{AUTHORIZATION_PATH}"))
         .token_endpoint(format!("{issuer}{TOKEN_PATH}"))
         .registration_endpoint(format!("{issuer}{REGISTRATION_PATH}"))
         .device_authorization_endpoint(format!("{issuer}{DEVICE_AUTHORIZATION_PATH}"))
         .build()
 }
 
-pub(crate) fn mcp_resource(public_url: &str) -> String {
-    format!("{}{MCP_PATH}", public_url.trim_end_matches('/'))
+pub(crate) fn mcp_resource(bases: &Bases) -> String {
+    bases.mcp.as_str().trim_end_matches('/').to_owned()
 }

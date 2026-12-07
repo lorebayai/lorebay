@@ -351,7 +351,7 @@ def install(args):
                 fail("Data directory is not empty; refusing an existing database")
             config = {
                 "database_url": f"sqlite:{args.data}/lorebay.sqlite3",
-                "public_url": f"https://{args.domain}",
+                "bases": {"web": f"https://{args.domain}"},
                 "data_directory": str(args.data),
                 "listen_address": "127.0.0.1:8080",
                 "internal_listen_address": "127.0.0.1:8081",

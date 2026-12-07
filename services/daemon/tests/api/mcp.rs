@@ -3,6 +3,7 @@ use std::time::Duration;
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use tokio::time::sleep;
+use url::Url;
 
 use crate::helpers::{
     ACCEPT_TYPES, NEWEST_VERSION, SESSION_HEADER, Server, Settings, TEST_PASSWORD, VERSION_HEADER,
@@ -39,6 +40,38 @@ async fn call_mcp_fails_with_authorization_challenge_when_token_is_missing() {
         )
         .await;
     }
+    server.stop().await;
+    let server = Server::configured(|config| {
+        config["bases"]["mcp"] = json!("http://127.0.0.2/mcp");
+    })
+    .await;
+    let response = server
+        .client
+        .post(format!("http://{}/mcp", server.address))
+        .header("host", "127.0.0.2")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let challenge = response.headers()["www-authenticate"].to_str().unwrap();
+    assert_eq!(
+        challenge,
+        "Bearer resource_metadata=\"http://127.0.0.2/.well-known/oauth-protected-resource/mcp\""
+    );
+    let metadata_url = challenge.split('"').nth(1).unwrap();
+    let metadata_url = Url::parse(metadata_url).unwrap();
+    let response = server
+        .client
+        .get(format!("http://{}{}", server.address, metadata_url.path()))
+        .header("host", metadata_url.host_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.json::<Value>().await.unwrap(),
+        json!({"resource":"http://127.0.0.2/mcp", "authorization_servers":[format!("{}/api",server.public_url)]})
+    );
     server.stop().await;
 }
 
@@ -364,13 +397,17 @@ async fn call_mcp_succeeds_when_proxy_rewrites_host() {
 }
 
 #[tokio::test]
-async fn call_mcp_fails_when_origin_differs_from_public_url() {
-    let server = Server::start().await;
+async fn call_mcp_fails_when_origin_differs_from_mcp_base() {
+    let server = Server::configured(|config| {
+        config["bases"]["mcp"] = json!("https://127.0.0.2/mcp");
+    })
+    .await;
     let agent = server.authorize_agent("MCP agent").await;
     let token = agent.tokens["access_token"].as_str().unwrap();
     let origin = format!("http://{}", server.address);
     for (origin, expected) in [
-        (origin.as_str(), StatusCode::OK),
+        ("https://127.0.0.2", StatusCode::OK),
+        (origin.as_str(), StatusCode::FORBIDDEN),
         ("https://untrusted.invalid", StatusCode::FORBIDDEN),
         ("null", StatusCode::FORBIDDEN),
         ("http://127.0.0.1:1", StatusCode::FORBIDDEN),
@@ -379,6 +416,7 @@ async fn call_mcp_fails_when_origin_differs_from_public_url() {
         let response = server
             .client
             .post(format!("http://{}{}", server.address, mcp_path()))
+            .header("host", "127.0.0.2:443")
             .bearer_auth(token)
             .header("origin", origin)
             .header("accept", ACCEPT_TYPES)
@@ -418,6 +456,10 @@ async fn assert_challenge(response: Response, server: &Server) {
         .json::<Value>()
         .await
         .unwrap();
+    assert_eq!(
+        metadata["authorization_servers"],
+        json!([format!("{}/api", server.public_url.trim_end_matches('/'))])
+    );
     assert_eq!(
         metadata["resource"],
         format!("{}{}", server.public_url.trim_end_matches('/'), mcp_path())

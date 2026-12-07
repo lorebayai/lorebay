@@ -3,7 +3,7 @@
 Shared primitives for library consumers include the redacted `Secret<T>`,
 `sha256_hex`, the cursor codec, conversion from `SystemTime` to Unix
 milliseconds, `now_millis`, the injectable `Clock` and `SystemClock`,
-`Parts`, a map holding one value per type, `PublicUrl`, the public origin a Host
+`Parts`, a map holding one value per type, `Bases`, the surface addresses a Host
 puts in `Parts`, `Surface`, the name of a part of the product that release gates
 turn on or off, and the `Unsupported` error a port's adapter returns for an
 operation it doesn't offer.

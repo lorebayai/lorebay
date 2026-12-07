@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use url::Url;
 
-use super::{Server, TEST_PASSWORD, TEST_USERNAME, api, mcp_path, oauth};
+use super::{Server, TEST_PASSWORD, TEST_USERNAME, api, oauth};
 
 pub const REDIRECT_URI: &str = "http://127.0.0.1:46137/callback";
 pub const PKCE_VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
@@ -68,9 +68,6 @@ impl Server {
     }
 
     pub async fn assert_token_issuer(&self, tokens: &Value) {
-        let metadata = self.get("/.well-known/oauth-authorization-server").await;
-        assert_eq!(metadata.status(), StatusCode::OK);
-        let metadata = metadata.json::<Value>().await.unwrap();
         let payload = tokens["access_token"]
             .as_str()
             .unwrap()
@@ -79,6 +76,12 @@ impl Server {
             .unwrap();
         let claims: Value =
             serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).unwrap()).unwrap();
+        assert_eq!(claims["iss"], self.api_issuer);
+        let metadata = self
+            .get("/.well-known/oauth-authorization-server/api")
+            .await;
+        assert_eq!(metadata.status(), StatusCode::OK);
+        let metadata = metadata.json::<Value>().await.unwrap();
         assert_eq!(claims["iss"], metadata["issuer"]);
     }
 
@@ -141,10 +144,7 @@ impl Server {
             ("code", code),
             ("redirect_uri", REDIRECT_URI),
             ("code_verifier", PKCE_VERIFIER),
-            (
-                "resource",
-                &format!("{}{}", self.public_url.trim_end_matches('/'), mcp_path()),
-            ),
+            ("resource", &self.mcp_resource),
         ])
         .await
     }
@@ -163,10 +163,7 @@ impl Server {
             ("grant_type", "refresh_token"),
             ("client_id", client_id),
             ("refresh_token", token),
-            (
-                "resource",
-                &format!("{}{}", self.public_url.trim_end_matches('/'), mcp_path()),
-            ),
+            ("resource", &self.mcp_resource),
         ])
         .await
     }

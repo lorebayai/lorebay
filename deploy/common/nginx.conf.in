@@ -13,11 +13,11 @@ map "$request_method:$uri" $lorebay_login {
 }
 map "$request_method:$uri" $lorebay_registration {
     default "";
-    "POST:/oauth/register" $lorebay_caller;
+    "POST:/api/oauth/register" $lorebay_caller;
 }
 map "$request_method:$uri" $lorebay_device {
     default "";
-    "POST:/oauth/device" $lorebay_caller;
+    "POST:/api/oauth/device" $lorebay_caller;
 }
 map "$request_method:$uri" $lorebay_verification {
     default "";

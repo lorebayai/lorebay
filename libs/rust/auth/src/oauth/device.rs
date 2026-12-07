@@ -37,7 +37,7 @@ pub(super) async fn request(
     let codes = request_device_code(&state, &state.database, peer.ip(), &input.client_id).await?;
     let verification_uri = format!(
         "{}{DEVICE_VERIFICATION_PATH}",
-        state.public_url.trim_end_matches('/')
+        state.bases.web.as_str().trim_end_matches('/')
     );
     let body = DeviceResponse::builder()
         .verification_uri_complete(format!(

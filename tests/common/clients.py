@@ -219,14 +219,14 @@ class Clients:
         context = None
         try:
             redirect = f"http://127.0.0.1:{callback.server_port}/callback"
-            registered = self.api("POST", "/oauth/register", {
+            registered = self.api("POST", "/api/oauth/register", {
                 "client_name": name, "redirect_uris": [redirect], "token_endpoint_auth_method": "none",
             }, expected=201)
             parameters = {
                 "client_id": registered["client_id"], "redirect_uri": redirect, "response_type": "code",
                 "code_challenge": challenge, "code_challenge_method": "S256", "state": state,
             }
-            metadata = self.api("GET", "/.well-known/oauth-authorization-server")
+            metadata = self.api("GET", "/.well-known/oauth-authorization-server/api")
             context, page = self.page()
             page.goto(metadata["authorization_endpoint"] + "?" + urllib.parse.urlencode(parameters))
             self.browser_sign_in(page, person)
@@ -235,7 +235,7 @@ class Clients:
             expect(page.get_by_text("Authorization received", exact=True)).to_be_visible()
             require(len(codes) == 1 and "code" in codes[0] and codes[0].get("state") == [state],
                     "Agent callback did not receive its authorization")
-            token = self.api("POST", "/oauth/token", {
+            token = self.api("POST", "/api/oauth/token", {
                 "grant_type": "authorization_code", "client_id": registered["client_id"],
                 "redirect_uri": redirect, "code": codes[0]["code"][0], "code_verifier": verifier,
             }, form=True)["access_token"]

@@ -25,7 +25,15 @@ pub fn file_key(number: impl Display) -> String {
 }
 
 pub fn oauth(path: &str) -> String {
-    format!("/oauth{path}")
+    let base = if matches!(
+        path.split('?').next(),
+        Some("/authorize" | "/device/verify")
+    ) {
+        ""
+    } else {
+        "/api"
+    };
+    format!("{base}/oauth{path}")
 }
 
 pub fn mcp_path() -> String {

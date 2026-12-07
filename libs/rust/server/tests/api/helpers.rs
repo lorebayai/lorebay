@@ -327,11 +327,11 @@ pub async fn observed_library(
     let identity = Arc::new(NoIdentity);
     LibraryState::new(
         LibrarySettings::builder()
-            .public_url(fixture.config.public_url.clone())
+            .public_url("http://127.0.0.1:8080".to_owned())
             .mcp_path("/mcp".to_owned())
             .server_name("test".to_owned())
             .server_version("0".to_owned())
-            .authorization_server(fixture.config.public_url.clone())
+            .authorization_server("http://127.0.0.1:8080/api".to_owned())
             .upload_size_limit(100_u64)
             .upload_url_lifetime(Duration::from_secs(30))
             .download_url_lifetime(Duration::from_secs(30))

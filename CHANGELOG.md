@@ -31,6 +31,22 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- **Breaking:** server configuration uses `bases.web`, `bases.api`,
+  `bases.mcp` and optional `bases.previews` instead of `public_url`.
+  Public routing follows those bases across shared or separate origins;
+  omitted API and MCP bases derive from the web origin. Invalid URLs,
+  unreserved prefixes, path segments with route syntax and overlapping bases
+  refuse startup. Origins must have distinguishable authorities. Root web may
+  contain other bases; equal bases are refused. An omitted web base logs its
+  loopback default once. Preview misses stay native.
+- **Breaking:** OAuth issuer and protocol endpoints use the API base;
+  authorization and device pages stay on web and use the configured API
+  path. While serving these embedded pages, `lorebayd` refuses an API
+  origin different from web. Authorization-server and
+  protected-resource metadata mirror on every web, API and MCP origin.
+  Protected-resource metadata follows the `mcp` release gate. The CLI
+  queries the default `/.well-known/oauth-authorization-server/api` metadata
+  path. Access tokens carrying the former issuer are rejected.
 - Item keys use one letter: tasks `T-1`, Knowledge entries `K-1`, requests
   `R-1` and files `F-1`.
 - Web API task, Knowledge, request and file paths take an item's key or its
@@ -122,9 +138,13 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** `lorebay-types::Bases` replaces `PublicUrl` in `Parts`,
+  `ServerConfig.bases` replaces `public_url`, and `AuthState.bases`
+  replaces `public_url`. `Identity::new` takes the API issuer. Signed
+  file URLs stay beneath the web base.
 - **Breaking:** Host Web API routes declare logical `/v1/...` paths.
-  Public mounts them under `/api`; Internal serves `/v1` directly and no
-  longer serves `/api/v1`. Public OSS API paths remain `/api/v1`.
+  Public mounts them beneath `bases.api` (`/api/v1` by default); Internal
+  serves `/v1` directly and no longer serves `/api/v1`.
   Host route paths allow only whole-segment `{name}` parameters and no
   literal braces, including the escaped `{{` and `}}` forms.
 - **Breaking:** MCP's tool catalog is built at startup from Core's tools and

@@ -78,7 +78,7 @@ For a container, use `--directory` for the host-mounted certificate directory,
 Uninstall retains nginx, transfers kept data and its contents to root, removes
 the service account, and reloads running nginx. Reinstall with a new empty path.
 
-For single-host use, set `public_url` in `/etc/lorebay/lorebayd.json` to the exact
+For single-host use, set `bases.web` in `/etc/lorebay/lorebayd.json` to the
 loopback origin, e.g. `http://127.0.0.1:8080`, and `systemctl restart lorebay`; SSH
 forwarding needs the same local port (`ssh -L 8080:127.0.0.1:8080 server`). Domain
 sign-ins are refused while set; changing origin invalidates access tokens (`lorebay logout` ends one). Restore HTTPS and restart.
@@ -87,12 +87,14 @@ Run `moon run deploy:check` from the repo root with Docker, OpenSSL and Python 3
 
 ## Configuration
 
-Paths must be absolute, using letters, digits, `/`, `.`, `_` and `-`. Required:
-`--domain` (lowercase DNS name), `--users`, `--certificate`, `--key`, `--data`.
-Optional `--org-slug`/`--org-name` default to `team`/`Team`.
-Loopback ports 8080, 8081 and 8082 must be free.
-Select the release explicitly with `--version`. Service keys are in
-`/etc/lorebay/lorebayd.json`; see [the reference](../../services/daemon/README.md#configuration).
-The four application budgets are 1000; per-caller rate and connection limits are
-in [nginx.conf.in](../common/nginx.conf.in) and [helpers.py](../common/helpers.py). Match `/files/`
-`client_max_body_size` to `upload_size_limit_bytes`; run `nginx -t` before reload.
+Paths must be absolute, using letters, digits, `/`, `.`, `_` and `-`.
+Required: `--domain` (lowercase DNS), `--users`, `--certificate`, `--key`,
+`--data`; optional `--org-slug`/`--org-name` default to `team`/`Team`.
+Loopback ports 8080, 8081 and 8082 must be free; select `--version` explicitly.
+Service config: `/etc/lorebay/lorebayd.json`;
+[all keys](../../services/daemon/README.md#configuration).
+Shared [nginx](../common/nginx.conf.in) uses default bases and application
+budgets of 1000. Custom API prefixes require its `$lorebay_login`,
+`$lorebay_registration`, `$lorebay_device` and `$lorebay_verification` maps
+to follow; a web prefix also moves `/files/`. Match `client_max_body_size`
+to `upload_size_limit_bytes`; validate with `nginx -t`, then reload nginx.
