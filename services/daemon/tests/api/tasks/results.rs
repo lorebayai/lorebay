@@ -264,7 +264,7 @@ async fn assert_unwritten(server: &Server, person: &Value, path: &str) {
 
 async fn check_history_queries(server: &Server, agent: &Value) {
     for query in [
-        "include_results=true&include_scratchpad=true",
+        "include_results=true&include_outline=true",
         "include_results=true&cursor=invalid",
         "include_results=true&page_size=0",
     ] {

@@ -90,7 +90,7 @@
             "path": ["result"]
           },
           "op": "contains",
-          "value": "#FL-"
+          "value": "#F-"
         },
         {
           "label": "result references the proposal",
@@ -99,7 +99,7 @@
             "path": ["result"]
           },
           "op": "contains",
-          "value": "#RQ-"
+          "value": "#R-"
         }
       ]
     }

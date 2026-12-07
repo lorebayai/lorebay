@@ -13,7 +13,7 @@ use crate::repository::{KnowledgeRepository, KnowledgeVersionRepository, SpaceRe
 use crate::{Caller, LibraryState, OperationHandle, Write, WriteOperation};
 
 use super::id::primary_key;
-use super::key::format_key;
+use super::key::{KeyKind, format_key};
 use super::space_access::{READ_ROLES, SpaceRole, check_space};
 use super::time::now_millis;
 use super::{
@@ -227,7 +227,7 @@ pub(super) async fn named_entry(
         .ok_or_else(|| anyhow::anyhow!("Person name is missing"))?;
     let kind = KnowledgeVersionKind::try_from(version.kind.as_str())?;
     Ok(KnowledgeEntry {
-        key: format_key("KN", entry.number),
+        key: format_key(KeyKind::Knowledge, entry.number),
         name: entry.name,
         version: version.version,
         kind,

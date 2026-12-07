@@ -59,7 +59,7 @@ async fn run_write_in_transaction_leaves_no_writes_when_product_rolls_back() {
             .items
             .is_empty()
         );
-        assert_eq!(fixture.task("After rollback").await.key, "TK-1");
+        assert_eq!(fixture.task("After rollback").await.key, "T-1");
     })
     .await;
 }
@@ -88,7 +88,7 @@ async fn run_write_in_transaction_leaves_no_writes_when_second_operation_fails()
         .await
         .unwrap();
         assert!(tasks.items.is_empty());
-        assert_eq!(fixture.task("After failure").await.key, "TK-1");
+        assert_eq!(fixture.task("After failure").await.key, "T-1");
     })
     .await;
 }
@@ -126,7 +126,7 @@ async fn run_write_in_transaction_rejects_caught_registration_error() {
             "space.not_found"
         );
         assert!(fixture.read(&task).await.files.is_empty());
-        assert_eq!(fixture.task("After refusal").await.key, "TK-2");
+        assert_eq!(fixture.task("After refusal").await.key, "T-2");
     })
     .await;
 }
@@ -154,8 +154,8 @@ async fn ordered_records(fixture: &Fixture) {
         .await
         .unwrap();
     let (space, planned, started) = &outcome.value;
-    assert_eq!(planned.key, "TK-1");
-    assert_eq!(started.key, "TK-2");
+    assert_eq!(planned.key, "T-1");
+    assert_eq!(started.key, "T-2");
     assert_eq!(outcome.records.len(), 3);
     assert!(records.lock().unwrap().is_empty());
     state
@@ -265,8 +265,8 @@ async fn run_write_in_transaction_finishes_when_handed_transactions_overlap() {
         assert_eq!(second.records.len(), 1);
         let first = finish_registration(fixture, &first_task, first.value).await;
         let second = finish_registration(fixture, &second_task, second.value).await;
-        assert_eq!(first.key, "FL-1");
-        assert_eq!(second.key, "FL-2");
+        assert_eq!(first.key, "F-1");
+        assert_eq!(second.key, "F-2");
         assert_eq!(fixture.read(&first_task).await.files[0].key, first.key);
         assert_eq!(fixture.read(&second_task).await.files[0].key, second.key);
     })
@@ -320,17 +320,9 @@ async fn run_write_finishes_when_handed_transaction_refuses_existing_task() {
         transaction.rollback().await.unwrap();
         let file = timeout(TIMEOUT, registration).await.unwrap().unwrap();
         let file = file.issue_upload(&fixture.state).await.unwrap();
-        assert_eq!(file.key, "FL-1");
-        assert!(
-            fixture
-                .read(&task)
-                .await
-                .scratchpad
-                .unwrap()
-                .items
-                .is_empty()
-        );
-        assert_eq!(fixture.task("Counter restored").await.key, "TK-2");
+        assert_eq!(file.key, "F-1");
+        assert!(fixture.read(&task).await.outline.unwrap().items.is_empty());
+        assert_eq!(fixture.task("Counter restored").await.key, "T-2");
     })
     .await;
 }
@@ -375,7 +367,7 @@ async fn run_write_in_transaction_refuses_existing_space_after_create() {
             .items
             .is_empty()
         );
-        assert_eq!(fixture.task("After refusal").await.key, "TK-1");
+        assert_eq!(fixture.task("After refusal").await.key, "T-1");
     })
     .await;
 }

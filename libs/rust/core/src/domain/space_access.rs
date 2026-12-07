@@ -8,7 +8,7 @@ use crate::operation::OperationAccess;
 use crate::repository::SpaceRepository;
 use crate::{Caller, LibraryState, OperationHandle, TenantError, require_live_tenant};
 
-use super::key::parse_key;
+use super::key::{KeyKind, parse_key};
 
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -131,7 +131,7 @@ pub(super) async fn tenant_space(
     caller: &Caller,
     key: &str,
 ) -> Result<Model, SpaceAccessError> {
-    let number = parse_key("SPACE", key).ok_or(SpaceAccessError::NotFound)?;
+    let number = parse_key(KeyKind::Space, key).ok_or(SpaceAccessError::NotFound)?;
     SpaceRepository::builder()
         .connection(transaction)
         .build()

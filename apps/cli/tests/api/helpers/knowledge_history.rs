@@ -232,13 +232,13 @@ pub async fn assert_version_usage(server: &mut Server, space: &str) {
 pub async fn assert_key_history(server: &Server, space: &str) {
     for entry in [
         &*knowledge_key(2),
-        "kn-1",
-        "KN-01",
-        "KN-0",
-        "KN-+1",
-        "KN-1.md",
-        "KN-1a",
-        "KN-9223372036854775808",
+        "k-1_",
+        "K-01",
+        "K-0",
+        "K-+1",
+        "K-1.md",
+        "K-1a",
+        "K-9223372036854775808",
     ] {
         let original = show_entry(server, space, entry).await;
         assert_eq!(read_entry_version(server, space, entry, 1).await, original);
@@ -246,10 +246,10 @@ pub async fn assert_key_history(server: &Server, space: &str) {
         assert_eq!(history.as_array().unwrap().len(), 1);
         assert_eq!(history[0]["version"], 1);
     }
-    let restored = knowledge_json(server, &["rollback", space, "KN-01", "1"]).await;
+    let restored = knowledge_json(server, &["rollback", space, "K-01", "1"]).await;
     assert_eq!(restored["version"], 2);
     assert_eq!(restored["content"], "Named content");
-    assert_eq!(show_entry(server, space, "KN-01").await, restored);
+    assert_eq!(show_entry(server, space, "K-01").await, restored);
 }
 
 pub fn assert_rollback_content(restored: &Value, original: &Value, name: &str, version: i64) {

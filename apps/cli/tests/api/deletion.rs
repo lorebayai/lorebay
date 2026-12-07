@@ -28,10 +28,6 @@ async fn task_delete_removes_task() {
             .await;
         assert_cancelled(&cancelled, mode, &format!("task {id} in {space}"));
         assert_eq!(read_task(&server, &space, key).await, expected);
-        let wrong_key = server
-            .run(&["task", "delete", &space, key, "--yes", "--output", mode])
-            .await;
-        assert_task_error(&wrong_key, mode, "task.not_found");
         let deleted = server
             .run(&["task", "delete", &space, &id, "--yes", "--output", mode])
             .await;
@@ -65,19 +61,6 @@ async fn checkpoint_delete_removes_checkpoint_named_by_printed_time() {
         let printed = checkpoints_output(&server, &space, key, mode).await;
         let time = printed_checkpoint_time(&printed, mode);
         assert_eq!(time, expected_time(&checkpoints[index]["time"], mode));
-        let wrong_key = server
-            .run(&[
-                "checkpoint",
-                "delete",
-                &space,
-                key,
-                &time,
-                "--yes",
-                "--output",
-                mode,
-            ])
-            .await;
-        assert_task_error(&wrong_key, mode, "task.not_found");
         let deleted = server
             .run(&[
                 "checkpoint",

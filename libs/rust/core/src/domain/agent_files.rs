@@ -15,7 +15,7 @@ use crate::{
 };
 
 use super::id::primary_key;
-use super::key::{format_key, parse_key};
+use super::key::{ItemRef, KeyKind, format_key};
 use super::space_access::{READ_ROLES, SpaceAccessError, check_space};
 use super::task_access::{TaskAccessError, TaskAction, check_task};
 use super::time::now_millis;
@@ -133,7 +133,7 @@ impl TryFrom<agent_file::Model> for AgentFile {
 
     fn try_from(model: agent_file::Model) -> Result<Self, Self::Error> {
         Ok(Self::builder()
-            .key(format_key("FL", model.number))
+            .key(format_key(KeyKind::File, model.number))
             .agent_name(model.agent_name)
             .file_name(model.file_name)
             .summary(model.summary)
@@ -208,11 +208,13 @@ pub async fn get_agent_file_download_url(
         .run_read(async |handle| {
             let access = OperationAccess::Read(state, handle);
             let space = check_space(access, caller, space, READ_ROLES).await?;
-            let number = agent_file_number(key)?;
             AgentFileRepository::builder()
                 .connection(handle.transaction())
                 .build()
-                .completed_by_space_number(&space.space.id.to_string(), number)
+                .completed_in_space(
+                    &space.space.id.to_string(),
+                    ItemRef::parse(KeyKind::File, key),
+                )
                 .await?
                 .ok_or(AgentFileError::NotFound)
         })
@@ -237,7 +239,7 @@ pub async fn register_agent_file(
     caller.agent()?;
     let (number, location, task_title) = insert_registration(write, caller, target, input).await?;
     Ok(AgentFileRegistration::builder()
-        .key(format_key("FL", number))
+        .key(format_key(KeyKind::File, number))
         .location(location)
         .task_title(task_title)
         .build())
@@ -286,11 +288,10 @@ pub async fn delete_agent_file(
         target.check(TaskAction::DeleteAgentFile),
     )
     .await?;
-    let number = agent_file_number(key)?;
     let file = AgentFileRepository::builder()
         .connection(write.transaction())
         .build()
-        .delete_completed(&task.id.to_string(), number)
+        .delete_completed(&task.id.to_string(), ItemRef::parse(KeyKind::File, key))
         .await?
         .ok_or(AgentFileError::NotFound)?;
     let refs = agent_file_refs(&file);
@@ -449,22 +450,17 @@ async fn checked_agent_file(
 ) -> Result<(task::Model, agent_file::Model), AgentFileError> {
     let handle = access.handle();
     let task = check_task(access, caller, target.check(TaskAction::CompleteAgentFile)).await?;
-    let number = agent_file_number(key)?;
     let agent_file = AgentFileRepository::builder()
         .connection(handle.transaction())
         .build()
-        .by_number(
+        .by_item(
             &task.id.to_string(),
-            number,
+            ItemRef::parse(KeyKind::File, key),
             matches!(handle, OperationHandle::Write(_)),
         )
         .await?
         .ok_or(AgentFileError::NotFound)?;
     Ok((task, agent_file))
-}
-
-fn agent_file_number(key: &str) -> Result<i64, AgentFileError> {
-    parse_key("FL", key).ok_or(AgentFileError::NotFound)
 }
 
 fn completed(

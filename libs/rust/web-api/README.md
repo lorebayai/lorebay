@@ -5,7 +5,8 @@ Core's `LibraryState`, a `CallerResolver` accepting person and agent sign-ins,
 and the signed-URL `LocalFiles` store. `routes()` exports paths relative to
 the host's API prefix; `file_routes()` serves `/files/{location}` at the
 root, with streaming body limits and download security headers. Neither
-router installs a global fallback.
+router installs a global fallback. An item's path segment is its key, such as
+`T-41`, or its ID.
 
 ## Usage
 

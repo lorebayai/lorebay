@@ -88,8 +88,11 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
         let mut query = Entity::find().filter(Column::SpaceId.eq(stored_id(space)));
         query = if let Some(name) = &target.name {
             query.filter(Column::NameKey.eq(name.to_lowercase()))
-        } else if let Some(number) = target.number() {
-            query.filter(Column::Number.eq(number))
+        } else if let Some(condition) = target
+            .item()
+            .and_then(|item| item.condition(Column::Number, Column::Id))
+        {
+            query.filter(condition)
         } else {
             return Ok(None);
         };

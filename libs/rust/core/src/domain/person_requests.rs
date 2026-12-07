@@ -13,7 +13,7 @@ use crate::repository::{KnowledgeRepository, PersonRequestRepository, SpaceRepos
 use crate::{Caller, LibraryState, OperationHandle, Write, WriteOperation};
 
 use super::id::primary_key;
-use super::key::parse_key;
+use super::key::{ItemRef, KeyKind, format_key};
 use super::person_request_list::{PersonRequestListItem, named_items};
 use super::space_access::{READ_ROLES, WRITE_ROLES, check_space};
 use super::task_access::{TaskAction, check_task};
@@ -53,7 +53,7 @@ pub struct PersonRequestSpace {
 impl From<space::Model> for PersonRequestSpace {
     fn from(space: space::Model) -> Self {
         Self {
-            key: super::key::format_key("SPACE", space.number),
+            key: format_key(KeyKind::Space, space.number),
             name: space.name,
         }
     }
@@ -105,12 +105,11 @@ pub async fn read_person_request_with_space(
         .run_read(async |handle| {
             let access = OperationAccess::Read(state, handle);
             let space = check_space(access, caller, space, READ_ROLES).await?;
-            let number = parse_key("RQ", key).ok_or(PersonRequestError::NotFound)?;
             let request = person_request_result(
                 &caller.tenant_id,
                 handle,
                 &space.space.id.to_string(),
-                number,
+                ItemRef::parse(KeyKind::Request, key),
             )
             .await?;
             Ok((request, space.space.into()))
@@ -150,8 +149,13 @@ async fn submit_request(
         .build()
         .insert(model.into_active_model())
         .await?;
-    let result =
-        person_request_result(&caller.tenant_id, write.handle(), &space_id, number).await?;
+    let result = person_request_result(
+        &caller.tenant_id,
+        write.handle(),
+        &space_id,
+        ItemRef::Key(number),
+    )
+    .await?;
     write.record(WriteOperation::SubmitPersonRequest, &caller.tenant_id, refs);
     Ok((
         SubmittedPersonRequest {
@@ -166,12 +170,12 @@ pub(super) async fn person_request_result(
     tenant: &str,
     handle: OperationHandle<'_>,
     space: &str,
-    number: i64,
+    item: ItemRef<'_>,
 ) -> Result<PersonRequest, PersonRequestError> {
     let row = PersonRequestRepository::builder()
         .connection(handle.transaction())
         .build()
-        .read(space, number)
+        .read(space, item)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
     let names = people_names(
@@ -207,7 +211,7 @@ pub(super) async fn person_request_result(
         new_content: row.model.new_content,
         from_task_key: row
             .task_number
-            .map(|number| super::key::format_key("TK", number)),
+            .map(|number| format_key(KeyKind::Task, number)),
         base_version: row.model.base_version,
         decided_by,
         decided_at: row.model.decided_at.map(wire_time),
@@ -322,7 +326,10 @@ async fn wait_for_request(
     }
     task.state = "waiting".to_owned();
     super::task_state::record_state_change(&mut task, caller, now_millis()?)?;
-    task.state_reason = Some(format!("Waiting on request RQ-{number}"));
+    task.state_reason = Some(format!(
+        "Waiting on request {}",
+        format_key(KeyKind::Request, number)
+    ));
     task.waiting_request_id = Some(require_stored_id(request_id)?);
     repository
         .update(task.into_active_model().reset_all())

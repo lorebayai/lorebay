@@ -31,9 +31,9 @@ async fn task_list_returns_tasks_in_activity_order() {
         } else {
             let text = String::from_utf8(first.stdout).unwrap();
             assert_eq!(text.lines().count(), 3);
-            assert!(text.contains(&format!("TK-1\t**First**\\nLine\\tTab\\u{{1b}}[0m\\u{{202e}}\tworking\t{}\tTask agent\tTask agent\t\t\t\t{readable_time}\n", server.username)));
+            assert!(text.contains(&format!("T-1\t**First**\\nLine\\tTab\\u{{1b}}[0m\\u{{202e}}\tworking\t{}\tTask agent\tTask agent\t\t\t\t{readable_time}\n", server.username)));
             assert!(!text.contains("Second"));
-            assert!(String::from_utf8_lossy(&last.stdout).contains("TK-2\tSecond\t"));
+            assert!(String::from_utf8_lossy(&last.stdout).contains("T-2\tSecond\t"));
         }
     }
     let empty = create(&server, "Empty", "No tasks").await;
@@ -73,7 +73,7 @@ async fn task_show_prints_result_task_id_and_agent_files() {
     assert_eq!(
         String::from_utf8(human.stdout).unwrap(),
         format!(
-            "Key: TK-1\nTask ID: {id}\nTitle: # Work\n  State: canceled\n  - source\ttext\\u{{1b}}[0m\\r\\u{{7}}\\u{{2066}}\nState: waiting\nPerson: {}\nAgent name: Continuing agent\nHolder: Continuing agent\nReason: Awaiting review\nState changed by: {}\nState changed agent: Continuing agent\nState changed at: {changed_at}\nPlanner: \nPlanner agent: \nCreated at: {started}\nStarted at: {started}\nEnded at: \nLast activity at: {last_activity}\nResult: # Findings\n  Task ID: another-task\n  \n  - **Done**\tcode\\u{{1b}}[0m\\r\\u{{7}}\\u{{202e}}\n  \nResult version: 1\nFiles: {agent_files}\n",
+            "Key: T-1\nTask ID: {id}\nTitle: # Work\n  State: canceled\n  - source\ttext\\u{{1b}}[0m\\r\\u{{7}}\\u{{2066}}\nState: waiting\nPerson: {}\nAgent name: Continuing agent\nHolder: Continuing agent\nReason: Awaiting review\nState changed by: {}\nState changed agent: Continuing agent\nState changed at: {changed_at}\nPlanner: \nPlanner agent: \nCreated at: {started}\nStarted at: {started}\nEnded at: \nLast activity at: {last_activity}\nResult: # Findings\n  Task ID: another-task\n  \n  - **Done**\tcode\\u{{1b}}[0m\\r\\u{{7}}\\u{{202e}}\n  \nResult version: 1\nFiles: {agent_files}\n",
             server.username, server.username
         )
     );
@@ -126,14 +126,14 @@ async fn task_cancel_cancels_task_named_by_task_id() {
 }
 
 #[tokio::test]
-async fn task_cancel_fails_with_server_error_when_given_task_key() {
+async fn task_cancel_fails_with_server_error_when_given_unknown_task() {
     let (server, space, agent) = task_context().await;
     let task = create_task(&server, &space, &agent, "Keep task").await;
     let key = task["key"].as_str().unwrap();
     let expected = read_task(&server, &space, key).await;
     assert_eq!(expected["state"], "working");
     for mode in ["human", "json"] {
-        for argument in [key, "task/id?query#fragment%"] {
+        for argument in ["task/id?query#fragment%"] {
             let output = server
                 .run(&[
                     "task", "cancel", &space, argument, "--reason", "Stopped", "--output", mode,
@@ -271,11 +271,11 @@ async fn task_reads_preserve_server_errors_and_encoded_path_segments() {
                 "task.not_found",
             ),
             (
-                vec!["task", "show", &space, "TK-1/../TK-1?query#fragment%"],
+                vec!["task", "show", &space, "T-1/../T-1?query#fragment%"],
                 "task.not_found",
             ),
             (
-                vec!["task", "scratchpad", &space, "TK-1/../TK-1?query#fragment%"],
+                vec!["task", "scratchpad", &space, "T-1/../T-1?query#fragment%"],
                 "task.not_found",
             ),
             (

@@ -505,17 +505,17 @@ async fn knowledge_show_reads_key_form_as_key() {
     let key_2 = knowledge_key(2);
     let (server, space) = knowledge_context().await;
     let first = create_entry(&server, &space, "guide.md", "First", "First content").await;
-    let second = create_entry(&server, &space, &key_1, "Key-shaped name", "Second content").await;
+    let second = create_entry(&server, &space, "K-1_", "Key-shaped name", "Second content").await;
     assert_eq!(show_entry(&server, &space, &key_1).await, first);
     assert_eq!(show_entry(&server, &space, &key_2).await, second);
-    assert_eq!(show_entry(&server, &space, "kn-1").await, second);
+    assert_eq!(show_entry(&server, &space, "k-1_").await, second);
     for name in [
-        "KN-01",
-        "KN-0",
-        "KN-+1",
-        "KN-1.md",
-        "KN-1a",
-        "KN-9223372036854775808",
+        "K-01",
+        "K-0",
+        "K-+1",
+        "K-1.md",
+        "K-1a",
+        "K-9223372036854775808",
     ] {
         let entry = create_entry(&server, &space, name, "Name", "Named content").await;
         assert_eq!(show_entry(&server, &space, name).await, entry);
@@ -547,7 +547,7 @@ async fn knowledge_show_reads_key_form_as_key() {
                 "knowledge",
                 "delete",
                 &space,
-                "KN-01",
+                "K-01",
                 "--yes",
                 "--version",
                 "2",
@@ -555,7 +555,7 @@ async fn knowledge_show_reads_key_form_as_key() {
             .await,
     );
     assert_eq!(
-        show_entry(&server, &space, "KN-01").await["kind"],
+        show_entry(&server, &space, "K-01").await["kind"],
         "deletion"
     );
 }
@@ -625,7 +625,7 @@ async fn knowledge_show_prints_old_version() {
 #[tokio::test]
 async fn knowledge_deleted_lists_deleted_entry() {
     let (server, space) = knowledge_context().await;
-    let names = ["first.md", &knowledge_key(99), "last.md"];
+    let names = ["first.md", "K-99.txt", "last.md"];
     let mut expected = Vec::new();
     for name in names {
         let entry = create_entry(&server, &space, name, "Delete", "Old content").await;

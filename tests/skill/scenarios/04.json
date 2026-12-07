@@ -72,7 +72,7 @@
             "path": ["state_reason"]
           },
           "op": "contains",
-          "value": "RQ-"
+          "value": "R-"
         },
         {
           "label": "one request awaits decision",

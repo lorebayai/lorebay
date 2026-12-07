@@ -1,6 +1,8 @@
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
+use super::key::{KeyKind, is_key_shaped};
+
 pub const AGENT_FILE_NAME_MAX_BYTES: usize = 255;
 pub const AGENT_FILE_SUMMARY_MAX_CHARACTERS: usize = 500;
 
@@ -9,6 +11,8 @@ pub const AGENT_FILE_SUMMARY_MAX_CHARACTERS: usize = 500;
 pub enum AgentFileTextError {
     #[error("Must not be empty.")]
     Empty,
+    #[error("Must not start with a level shaped like a file key, such as F-3.")]
+    KeyShapedName,
     #[error("Must be at most {0} bytes.")]
     TooManyBytes(usize),
     #[error("Must be at most {0} characters.")]
@@ -41,6 +45,13 @@ impl TryFrom<String> for AgentFileName {
         }
         if value.len() > AGENT_FILE_NAME_MAX_BYTES {
             return Err(AgentFileTextError::TooManyBytes(AGENT_FILE_NAME_MAX_BYTES));
+        }
+        if value
+            .split('/')
+            .next()
+            .is_some_and(|level| is_key_shaped(KeyKind::File, level))
+        {
+            return Err(AgentFileTextError::KeyShapedName);
         }
         Ok(Self { value })
     }

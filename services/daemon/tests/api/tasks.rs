@@ -22,7 +22,7 @@ mod results;
 #[tokio::test]
 async fn create_task_returns_task_id_and_key() {
     let (server, person, agent) = setup().await;
-    let created = create(&server, &agent, SPACE, "Research #KN-999").await;
+    let created = create(&server, &agent, SPACE, "Research #K-999").await;
     let id = created["task_id"].as_str().unwrap();
     assert_eq!(id.len(), 26);
     assert!(
@@ -31,7 +31,7 @@ async fn create_task_returns_task_id_and_key() {
     );
     assert_eq!(created["key"], task_key(1));
     let task = read(&server, &person, &task_key(1)).await;
-    assert_eq!(task["title"], "Research #KN-999");
+    assert_eq!(task["title"], "Research #K-999");
     assert_eq!(task["state"], "working");
     assert_eq!(task["person"], "alice");
     assert_eq!(task["agent_name"], "Research agent");
@@ -41,7 +41,7 @@ async fn create_task_returns_task_id_and_key() {
     assert!(task["ended_at"].is_null());
     assert_eq!(task["result"], "");
     assert_eq!(task["files"], json!([]));
-    assert!(task.get("scratchpad").is_none());
+    assert!(task.get("outline").is_none());
     assert_eq!(read(&server, &agent, &task_key(1)).await, task);
     assert_eq!(scratchpad(&server, &person, &task_key(1)).await, json!([]));
     server.stop().await;
@@ -234,7 +234,7 @@ async fn add_checkpoint_appends_to_scratchpad_and_updates_last_activity() {
     let (server, person, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "Research").await;
     let initial = read(&server, &person, &task_key(1)).await;
-    let checkpoint = append(&server, &agent, &task, "Found #KN-999\nDetails").await;
+    let checkpoint = append(&server, &agent, &task, "Found #K-999\nDetails").await;
     assert_eq!(checkpoint["task_title"], "Research");
     assert!(checkpoint["time"].as_i64().unwrap() >= initial["started_at"].as_i64().unwrap());
     let mut expected = initial;
@@ -242,7 +242,7 @@ async fn add_checkpoint_appends_to_scratchpad_and_updates_last_activity() {
     assert_eq!(read(&server, &person, &task_key(1)).await, expected);
     assert_eq!(
         scratchpad(&server, &person, &task_key(1)).await,
-        json!([{"time":checkpoint["time"], "agent_name":"Research agent", "content":"Found #KN-999\nDetails"}])
+        json!([{"time":checkpoint["time"], "agent_name":"Research agent", "content":"Found #K-999\nDetails"}])
     );
     server.stop().await;
 }
@@ -294,7 +294,7 @@ async fn add_checkpoint_gives_each_checkpoint_a_distinct_increasing_time() {
     let first_page = list_page(
         &server,
         &person,
-        &format!("{}/{}/scratchpad", tasks_path(), task_key(1)),
+        &format!("{}/{}/outline", tasks_path(), task_key(1)),
         &[],
     )
     .await;
@@ -316,7 +316,6 @@ async fn add_checkpoint_fails_when_task_id_does_not_exist() {
     let mut expected = None;
     for (space, id) in [
         (SPACE, "unknown"),
-        (SPACE, &task_key(1)),
         ("SPACE-2", id),
         (SPACE, &id.to_uppercase()),
     ] {
@@ -504,7 +503,7 @@ async fn read_task_returns_scratchpad_page_when_requested() {
             walk(
                 &server,
                 tokens,
-                &format!("{}/{}/scratchpad", tasks_path(), task_key(1)),
+                &format!("{}/{}/outline", tasks_path(), task_key(1)),
                 "2",
                 5
             )
@@ -544,9 +543,9 @@ async fn read_task_fails_when_task_is_in_another_space() {
     for path in [
         format!("{}/tasks/{}", space_path("SPACE-2"), task_key(1)),
         format!("{}/{}", tasks_path(), task_key(999)),
-        format!("{}/TK-01", tasks_path()),
+        format!("{}/T-01", tasks_path()),
     ] {
-        for suffix in ["", "/scratchpad", "/results"] {
+        for suffix in ["", "/outline", "/results"] {
             let error = assert_problem(
                 request(
                     &server,

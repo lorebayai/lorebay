@@ -74,21 +74,14 @@ async fn person_request_create_submits_pending_person_request() {
 async fn person_request_delete_submits_person_request_without_confirmation() {
     let (server, space) = knowledge_context().await;
     let first = create_entry(&server, &space, "guides/a ?#%+.md", "First", "Keep").await;
-    let second = create_entry(
-        &server,
-        &space,
-        &knowledge_key(1),
-        "Key-shaped name",
-        "Second",
-    )
-    .await;
-    let third = create_entry(&server, &space, "KN-01", "Name", "Third").await;
+    let second = create_entry(&server, &space, "K-1.txt", "Key-shaped name", "Second").await;
+    let third = create_entry(&server, &space, "K-01", "Name", "Third").await;
     for (index, (entry, expected, target)) in [
-        ("guides/A ?#%+.md", &first, "KN-1 guides/a ?#%+.md"),
-        (&knowledge_key(1), &first, "KN-1 guides/a ?#%+.md"),
-        (&knowledge_key(2), &second, "KN-2 KN-1"),
-        ("kn-1", &second, "KN-2 KN-1"),
-        ("KN-01", &third, "KN-3 KN-01"),
+        ("guides/A ?#%+.md", &first, "K-1 guides/a ?#%+.md"),
+        (&knowledge_key(1), &first, "K-1 guides/a ?#%+.md"),
+        (&knowledge_key(2), &second, "K-2 K-1.txt"),
+        ("k-1.txt", &second, "K-2 K-1.txt"),
+        ("K-01", &third, "K-3 K-01"),
     ]
     .into_iter()
     .enumerate()
@@ -208,11 +201,11 @@ async fn person_request_list_filters_by_status() {
             "pending",
             vec![
                 (7, r#"draft "quoted"\new.md"#),
-                (6, r#"KN-1 guide "quoted"\path.md"#),
-                (5, r#"KN-1 guide "quoted"\path.md"#),
+                (6, r#"K-1 guide "quoted"\path.md"#),
+                (5, r#"K-1 guide "quoted"\path.md"#),
             ],
         ),
-        ("approved", vec![(2, "KN-3 two.md"), (1, "KN-2 one.md")]),
+        ("approved", vec![(2, "K-3 two.md"), (1, "K-2 one.md")]),
         ("rejected", vec![(4, "four.md"), (3, "three.md")]),
     ] {
         assert_person_request_pages(
@@ -228,8 +221,8 @@ async fn person_request_list_filters_by_status() {
     assert_success(&list);
     let text = String::from_utf8(list.stdout).unwrap();
     assert!(text.starts_with("Key\tAction\tStatus\tOutdated\tTarget\tProposed summary\n"));
-    assert!(text.contains(r#"KN-1 guide "quoted"\path.md"#));
-    assert!(text.contains("RQ-7\tcreate\tpending\tfalse\tdraft \"quoted\"\\new.md\tDraft"));
+    assert!(text.contains(r#"K-1 guide "quoted"\path.md"#));
+    assert!(text.contains("R-7\tcreate\tpending\tfalse\tdraft \"quoted\"\\new.md\tDraft"));
     assert!(text.contains("New\\n\\t\\u{1b}[31m"));
     assert_person_request_usage(&mut server, &space).await;
 }
@@ -263,11 +256,11 @@ async fn person_request_list_filters_by_keyword() {
         &server,
         &["request", "list", &space, "--keyword", keyword],
         &[
-            (6, r"KN-2 needle 'quoted' %_\ &?"),
-            (5, r"KN-2 needle 'quoted' %_\ &?"),
+            (6, r"K-2 needle 'quoted' %_\ &?"),
+            (5, r"K-2 needle 'quoted' %_\ &?"),
             (3, r"needle 'quoted' %_\ &?"),
             (2, "two.md"),
-            (1, "KN-1 one.md"),
+            (1, "K-1 one.md"),
         ],
     )
     .await;
@@ -283,8 +276,8 @@ async fn person_request_list_filters_by_keyword() {
             keyword,
         ],
         &[
-            (6, r"KN-2 needle 'quoted' %_\ &?"),
-            (5, r"KN-2 needle 'quoted' %_\ &?"),
+            (6, r"K-2 needle 'quoted' %_\ &?"),
+            (5, r"K-2 needle 'quoted' %_\ &?"),
             (3, r"needle 'quoted' %_\ &?"),
         ],
     )
@@ -359,7 +352,7 @@ async fn person_request_show_marks_outdated() {
     let shown = show_person_request(&server, &space, &key).await;
     assert_eq!(shown["outdated"], true);
     let human = server.run(&["request", "show", &space, &key]).await;
-    assert_person_request_fields(&human, &shown, r#"KN-1 guides/a "quoted"\path ?#%+.md"#);
+    assert_person_request_fields(&human, &shown, r#"K-1 guides/a "quoted"\path ?#%+.md"#);
     assert!(
         String::from_utf8(human.stdout)
             .unwrap()
@@ -370,7 +363,7 @@ async fn person_request_show_marks_outdated() {
         .run(&["request", "approve", &space, &key, "--revision", "2"])
         .await;
     let decided = show_person_request(&server, &space, &key).await;
-    assert_person_request_fields(&approved, &decided, "KN-1 renamed.md");
+    assert_person_request_fields(&approved, &decided, "K-1 renamed.md");
     assert_eq!(decided["status"], "approved");
     assert_eq!(decided["decided_by"], server.username);
     assert!(decided["decided_at"].is_i64());

@@ -8,7 +8,7 @@ use crate::operation::object_refs;
 use crate::repository::{KnowledgeRepository, PersonRequestRepository};
 use crate::{Caller, Write, WriteOperation};
 
-use super::key::parse_key;
+use super::key::{ItemRef, KeyKind};
 use super::person_requests::person_request_result;
 use super::space_access::{WRITE_ROLES, check_space};
 use super::time::now_millis;
@@ -44,12 +44,12 @@ pub async fn revise_person_request_with_space(
 ) -> Result<(RevisedPersonRequest, PersonRequestSpace), PersonRequestError> {
     write.begin_operation(Some(caller))?;
     let space = check_space(write.access(), caller, space, WRITE_ROLES).await?;
-    let number = parse_key("RQ", key).ok_or(PersonRequestError::NotFound)?;
+    let item = ItemRef::parse(KeyKind::Request, key);
     let requests = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build();
     let mut model = requests
-        .locked(&space.space.id.to_string(), number)
+        .locked(&space.space.id.to_string(), item)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
     if Some(model.requested_by) != stored_id(&caller.person_id) {
@@ -74,6 +74,7 @@ pub async fn revise_person_request_with_space(
     model.revised_by = Some(require_stored_id(&caller.person_id)?);
     model.reviser_agent_name = caller.agent_name.clone();
     model.revised_at = Some(stored_time(now_millis()?)?);
+    let number = model.number;
     let mut refs = object_refs("request", model.id, Some(model.space_id));
     refs.version = Some(model.revision);
     requests
@@ -83,7 +84,7 @@ pub async fn revise_person_request_with_space(
         &caller.tenant_id,
         write.handle(),
         &space.space.id.to_string(),
-        number,
+        ItemRef::Key(number),
     )
     .await?;
     write.record(

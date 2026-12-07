@@ -98,7 +98,7 @@ async fn call_list_spaces_returns_spaces_with_capped_role() {
 #[tokio::test]
 async fn call_create_task_returns_task_id_and_key() {
     let (server, person, agent) = tasks::setup().await;
-    let title = "Research #KN-999";
+    let title = "Research #K-999";
     let created = call(
         &server,
         &agent,
@@ -354,20 +354,21 @@ async fn call_get_task_returns_scratchpad_page_when_requested() {
     let mut rows = Vec::new();
     loop {
         let page = call(&server, &agent, "get_task", arguments.clone()).await;
-        let mut query = vec![("include_scratchpad", "true"), ("page_size", "2")];
+        let mut query = vec![("include_outline", "true"), ("page_size", "2")];
         if let Some(cursor) = arguments["cursor"].as_str() {
             query.push(("cursor", cursor));
         }
-        assert_eq!(
-            page,
-            list_page(
-                &server,
-                &person,
-                &format!("{}/{}", tasks_path(), task_key(1)),
-                &query
-            )
-            .await["data"]
-        );
+        let mut web = list_page(
+            &server,
+            &person,
+            &format!("{}/{}", tasks_path(), task_key(1)),
+            &query,
+        )
+        .await["data"]
+            .clone();
+        let outline = web.as_object_mut().unwrap().remove("outline").unwrap();
+        web["scratchpad"] = outline;
+        assert_eq!(page, web);
         rows.extend(
             page["scratchpad"]["data"]
                 .as_array()

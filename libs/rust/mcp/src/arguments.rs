@@ -88,7 +88,7 @@ impl Arguments {
             return self.page().map(TaskInclude::Results).map(Some);
         }
         if self.enabled("include_scratchpad") {
-            return self.page().map(TaskInclude::Scratchpad).map(Some);
+            return self.page().map(TaskInclude::Outline).map(Some);
         }
         if self.values.contains_key("page_size") {
             return Err(invalid_query("page_size"));

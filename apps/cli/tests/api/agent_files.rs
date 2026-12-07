@@ -30,11 +30,7 @@ async fn agent_file_url_prints_url_that_serves_uploaded_bytes() {
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.bytes().await.unwrap(), AGENT_FILE_BYTES.as_bytes());
-        for invalid in [
-            &*file_key(3),
-            &*file_key(999),
-            "FL-1/../FL-1?query#fragment%",
-        ] {
+        for invalid in [&*file_key(3), &*file_key(999), "F-1/../F-1?query#fragment%"] {
             let refused = server
                 .run(&["file", "url", &space, invalid, "--output", mode])
                 .await;

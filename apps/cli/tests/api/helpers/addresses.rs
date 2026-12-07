@@ -9,19 +9,19 @@ pub fn space_path(space: impl Display) -> String {
 }
 
 pub fn task_key(number: impl Display) -> String {
-    format!("TK-{number}")
+    format!("T-{number}")
 }
 
 pub fn knowledge_key(number: impl Display) -> String {
-    format!("KN-{number}")
+    format!("K-{number}")
 }
 
 pub fn request_key(number: impl Display) -> String {
-    format!("RQ-{number}")
+    format!("R-{number}")
 }
 
 pub fn file_key(number: impl Display) -> String {
-    format!("FL-{number}")
+    format!("F-{number}")
 }
 
 pub fn oauth(path: &str) -> String {

@@ -4,9 +4,7 @@ use reqwest::Response;
 use serde_json::{Value, json};
 use url::Url;
 
-use super::{
-    Server, assert_cancelled, assert_success, assert_task_error, body, piped_yes, read_task,
-};
+use super::{Server, assert_cancelled, assert_success, body, piped_yes, read_task};
 
 pub fn printed_agent_file_url(output: &Output, mode: &str) -> Url {
     let text = if mode == "json" {
@@ -74,11 +72,5 @@ pub async fn assert_agent_file_delete_refusals(
         mode,
         &format!("file {key} of task {id} in {space}"),
     );
-    let refused = server
-        .run(&[
-            "file", "delete", space, task_key, key, "--yes", "--output", mode,
-        ])
-        .await;
-    assert_task_error(&refused, mode, "task.not_found");
     assert_eq!(read_task(server, space, task_key).await, *task);
 }
