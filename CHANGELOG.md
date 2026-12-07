@@ -65,6 +65,15 @@ that depends on a crate under `libs/rust/` can observe.
   tokens carrying the former issuer are rejected.
 - With the local blob store at its default path, `lorebayd` startup creates
   `blobs/` in its data directory.
+- **Breaking:** `identity.hash_key` is required: 64 lowercase hexadecimal
+  characters, shared across processes. Missing or invalid keys refuse startup.
+  The native installer generates it in a `root:lorebay` 0640 config; Docker
+  requires `HASH_KEY`. Keep the key with backups.
+- Identity limits use keyed HMAC-SHA-256 keys and the listener's client
+  address; shipped nginx forwards that address through trusted proxies.
+  SQLite keeps counters in memory; Postgres shares them across restarts
+  and processes. A limiter database timeout answers 503 `server.timeout`
+  with `Retry-After: 1`.
 - Item keys use one letter: tasks `T-1`, Knowledge entries `K-1`, requests
   `R-1` and files `F-1`.
 - Web API task, Knowledge, request and file paths take an item's key or its
@@ -209,6 +218,10 @@ that depends on a crate under `libs/rust/` can observe.
   `ServerConfig.bases` replaces `public_url`, and `AuthState.bases`
   replaces `public_url`. `Identity::new` takes the API issuer. Signed
   file URLs stay beneath the web base.
+- **Breaking:** Auth `Config` adds required `hash_key` and `validate()`;
+  `Identity::new` validates it. `AuthState.rate_limits` is removed; Identity
+  holds the limiter and its prebuilt registration window. Auth routes require
+  the listener's `ClientIp` extension.
 - **Breaking:** The `account_id` foreign keys of `person_sign_in`,
   `agent_sign_in`, `oauth_code` and `device_sign_in_request` reference
   `account`; recreate existing databases. `PersonCaller.account_id` and

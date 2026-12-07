@@ -12,7 +12,7 @@ use anyhow::{Context, Result};
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Request};
 use futures_util::future::BoxFuture;
-use lorebay_auth::hash_password;
+use lorebay_auth::{Config as IdentityConfig, hash_password};
 use lorebay_core::{
     Caller, CallerResolver, DatabaseTransactions, LibraryInterfaces, LibrarySettings, LibraryState,
     Membership, MembershipPage, NewTenant, OperationHandle, OperationWriteRecord, SpaceRole,
@@ -45,6 +45,8 @@ mod sqlite_busy;
 
 pub use sqlite_busy::*;
 
+pub const TEST_HASH_KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
 pub struct Fixture {
     pub config: ServerConfig,
     pub directory: TempDir,
@@ -74,6 +76,11 @@ impl Fixture {
                 (None, Some(file), url)
             };
         let config = ServerConfig::builder()
+            .identity(
+                IdentityConfig::builder()
+                    .hash_key(Some(Secret::from(TEST_HASH_KEY.to_owned())))
+                    .build(),
+            )
             .database_url(Some(Secret::from(url)))
             .data_directory(directory.path())
             .build();

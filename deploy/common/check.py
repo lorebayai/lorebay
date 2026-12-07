@@ -6,7 +6,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from helpers import HERE, render, run
+from helpers import HERE, render, run, without_comments
 
 for source in HERE.parent.rglob("*.py"):
     compile(source.read_bytes(), str(source), "exec")
@@ -31,7 +31,15 @@ compose = run(
     "-f", HERE.parent / "docker/compose.yml", "config", "--format", "json",
     capture_output=True, env={**os.environ, "ACTIONS_KEY": "check"},
 )
-IMAGE = json.loads(compose.stdout)["services"]["nginx"]["image"]
+details = json.loads(compose.stdout)
+IMAGE = details["services"]["nginx"]["image"]
+subnets = [
+    entry["subnet"]
+    for entry in details["networks"]["default"].get("ipam", {}).get("config", [])
+]
+config = json.loads((HERE.parent / "docker/lorebayd.json").read_text())
+if len(subnets) != 1 or config.get("http", {}).get("trusted_proxies") != subnets:
+    raise SystemExit("lorebayd must trust exactly the fixed Compose default subnet")
 
 
 with tempfile.TemporaryDirectory(prefix="lorebay-nginx-") as temporary:
@@ -63,7 +71,7 @@ with tempfile.TemporaryDirectory(prefix="lorebay-nginx-") as temporary:
         "server { listen 443 ssl default_server; listen [::]:443 ssl default_server;"
         " ssl_reject_handshake on; }\n}\n"
     )
-    run(
+    dump = run(
         "docker",
         "run",
         "--rm",
@@ -74,9 +82,19 @@ with tempfile.TemporaryDirectory(prefix="lorebay-nginx-") as temporary:
         "--mount",
         f"type=bind,source={directory},target=/check,readonly",
         IMAGE,
-        "-t",
+        "-T",
         "-c",
         "/check/nginx.conf",
+        capture_output=True,
+        text=True,
     )
+    locations = {
+        name.strip(): body
+        for name, body in re.findall(r"\blocation\s+([^{]+)\{([^{}]*)\}", without_comments(dump.stdout))
+    }
+    for location in ("~ ^/files/[^/]+$", "/"):
+        header = r"\bproxy_set_header\s+X-Forwarded-For\s+\$remote_addr\s*;"
+        if len(re.findall(header, locations.get(location, ""))) != 1:
+            raise SystemExit(f"nginx must forward the client address in location {location}")
 run("sh", "-n", HERE.parent / "docker/start-nginx.sh")
-print("Deployment Python syntax, registration/device maps and pinned nginx configuration checks passed")
+print("Deployment Python syntax, registration/device maps, trusted Compose subnet and nginx forwarded-header checks passed")

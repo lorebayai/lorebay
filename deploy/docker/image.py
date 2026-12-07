@@ -67,7 +67,7 @@ def smoke():
             users = temporary / "users.json"
             users.write_text(json.dumps([{"username": "smoke", "password_hash": hashed}]))
             users.chmod(0o444)
-            run("docker", "run", "--detach", "--env", "LOREBAY__ORG__SLUG=smoke-org", "--env", "LOREBAY__ORG__NAME=Smoke", "--name", name, "--network", "none",
+            run("docker", "run", "--detach", "--env", "LOREBAY__IDENTITY__HASH_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "--env", "LOREBAY__ORG__SLUG=smoke-org", "--env", "LOREBAY__ORG__NAME=Smoke", "--name", name, "--network", "none",
                 "--tmpfs", "/data:uid=65532,gid=65532,mode=0700",
                 "--mount", f"type=bind,source={users},target=/etc/lorebay/users.yaml,readonly",
                 "--mount", f"type=bind,source={ROOT}/deploy/docker/lorebayd.json,target=/etc/lorebay/lorebayd.json,readonly", image)

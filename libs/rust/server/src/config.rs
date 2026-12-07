@@ -156,6 +156,7 @@ impl ServerConfig {
     /// Refuses invalid startup settings, naming keys without revealing their values.
     pub fn validate(&self) -> Result<(), SectionsError> {
         self.validate_database_url()?;
+        self.identity.validate()?;
         self.validate_org()?;
         if self.roles.is_empty() {
             return Err(invalid("roles", "must contain serve, work, or both"));

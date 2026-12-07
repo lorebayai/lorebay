@@ -5,7 +5,7 @@ use chrono::DateTime;
 use aws_lc_rs::digest::{SHA256, digest};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use reqwest::{Method, Response, StatusCode};
+use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use sea_orm::sea_query::{Alias, Expr, Query};
 use sea_orm::{ConnectionTrait, DeriveIden, ExprTrait};
 use serde_json::{Value, json};
@@ -25,6 +25,15 @@ pub struct AuthorizedAgent {
 }
 
 impl Server {
+    pub fn internal(&self, method: Method, path: &str, address: &str) -> RequestBuilder {
+        self.client
+            .request(
+                method,
+                format!("http://{}{path}", self.internal_listen_address),
+            )
+            .header("Lorebay-Client-Address", address)
+    }
+
     pub async fn log_in(&self, username: &str, password: &str) -> Response {
         self.json(
             Method::POST,

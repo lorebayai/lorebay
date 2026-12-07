@@ -1,10 +1,9 @@
-use std::net::SocketAddr;
-
 use axum::extract::State;
 use axum::extract::rejection::FormRejection;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Form, Json};
+use lorebay_http::ClientIp;
 use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
@@ -22,7 +21,7 @@ pub(super) struct DeviceRequest {
 
 pub(super) async fn request(
     State(state): State<AuthState>,
-    Extension(peer): Extension<SocketAddr>,
+    Extension(ClientIp(address)): Extension<ClientIp>,
     body: Result<Form<DeviceRequest>, FormRejection>,
 ) -> Result<Response, OAuthError> {
     let Form(input) = body.map_err(|error| {
@@ -34,7 +33,7 @@ pub(super) async fn request(
     if input.client_id.is_empty() {
         return Err(OAuthError::InvalidDeviceRequest(StatusCode::BAD_REQUEST));
     }
-    let codes = request_device_code(&state, &state.database, peer.ip(), &input.client_id).await?;
+    let codes = request_device_code(&state, &state.database, address, &input.client_id).await?;
     let verification_uri = format!(
         "{}{DEVICE_VERIFICATION_PATH}",
         state.bases.web.as_str().trim_end_matches('/')

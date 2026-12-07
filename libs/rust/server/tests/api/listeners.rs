@@ -19,7 +19,7 @@ use tokio::time::{sleep, timeout};
 
 use tracing::instrument::WithSubscriber;
 
-use crate::helpers::{Fixture, ListenerAddresses, public_listener};
+use crate::helpers::{Fixture, ListenerAddresses, TEST_HASH_KEY, public_listener};
 use crate::{CONNECT_RETRY_DELAY, REQUEST_TIMEOUT};
 
 #[tokio::test]
@@ -264,6 +264,7 @@ async fn missing_listener_address_refuses_startup_naming_it() {
 }
 
 fn configuration_sources(fixture: &Fixture, mut settings: Value) -> SectionSources {
+    settings["identity"]["hash_key"] = json!(TEST_HASH_KEY);
     settings["database_url"] = json!(fixture.config.database_url.as_ref().unwrap().expose());
     settings["data_directory"] = json!(fixture.config.data_directory);
     let path = fixture.directory.path().join("config.json");

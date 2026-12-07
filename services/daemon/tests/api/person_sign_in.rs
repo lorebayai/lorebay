@@ -302,6 +302,14 @@ async fn log_in_fails_when_rate_limit_is_exceeded() {
             .status(),
         StatusCode::OK
     );
+    let response = server
+        .internal(Method::POST, "/v1/sign-in", "192.0.2.1")
+        .json(&json!({"username": TEST_USERNAME, "password": TEST_PASSWORD}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(response.json::<Value>().await.unwrap()["data"]["refresh_token"].is_string());
     server.stop().await;
 }
 

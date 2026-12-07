@@ -370,6 +370,7 @@ async fn recording_upstream() -> (String, JoinHandle<()>, mpsc::UnboundedReceive
 fn origin_config(fixture: &Fixture, bases: &Value, upstream: &str) -> ServerConfig {
     let mut config: ServerConfig =
         serde_json::from_value(json!({"bases":bases, "web_process_url":upstream})).unwrap();
+    config.identity.hash_key = fixture.config.identity.hash_key.clone();
     config.database_url = fixture.config.database_url.clone();
     config.data_directory = fixture.directory.path().to_owned();
     config.users_file = fixture.config.users_file.clone();

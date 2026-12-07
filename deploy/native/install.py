@@ -6,6 +6,7 @@ import os
 import platform
 import pwd
 import re
+import secrets
 import shutil
 import socket
 import stat
@@ -357,7 +358,9 @@ def install(args):
                 "internal_listen_address": "127.0.0.1:8081",
                 "render_listen_address": "127.0.0.1:8082",
                 "users_file": "/run/credentials/lorebay.service/users",
+                "http": {"trusted_proxies": ["127.0.0.1/32"]},
                 "identity": {
+                    "hash_key": secrets.token_hex(32),
                     "login_rate_limit": 1000,
                     "registration_rate_limit": 1000,
                     "device_rate_limit": 1000,
@@ -371,8 +374,9 @@ def install(args):
             }
             if org:
                 config["org"] = org
-            # The TCP peer is nginx, so application budgets cover the whole team.
-            atomic_write(CONFIG / "lorebayd.json", json.dumps(config, indent=2) + "\n")
+            atomic_write(CONFIG / "lorebayd.json", json.dumps(config, indent=2) + "\n", mode=0o600)
+            os.chown(CONFIG / "lorebayd.json", 0, account.pw_gid)
+            (CONFIG / "lorebayd.json").chmod(0o640)
             CONFIG.chmod(0o755)
             service = (HERE / "lorebay.service").read_text()
             atomic_write(

@@ -798,6 +798,15 @@ class Suite:
         self.native_persistence(name)
         self.drive("revoke")
         self.loopback_checks(name, network)
+        config = json.loads(self.execute(name, "cat", "/etc/lorebay/lorebayd.json").stdout)
+        require(
+            re.fullmatch(r"[0-9a-f]{64}", config["identity"]["hash_key"]) is not None
+            and config["http"]["trusted_proxies"] == ["127.0.0.1/32"]
+            and self.execute(name, "stat", "-c", "%U:%G %a", "/etc/lorebay/lorebayd.json").stdout.strip()
+            == "root:lorebay 640",
+            "Native config must have a private hash key and trust loopback nginx",
+        )
+        self.say("PASS native_config_preserves_private_hash_key_and_trusted_proxy")
         self.native_removal(name, base)
 
     def native_start(self, base):
@@ -857,6 +866,7 @@ class Suite:
             "internal_listen_address": "127.0.0.1:18081",
             "render_listen_address": "127.0.0.1:18082",
             "bases": {"web": "http://127.0.0.1:18080"},
+            "identity": {"hash_key": secrets.token_hex(32)},
         }
         self.execute(name, "sh", "-c", "cat > /srv/other.json", input=json.dumps(config))
         self.execute(
@@ -1140,7 +1150,8 @@ class Suite:
         (tls / "live").symlink_to("initial")
         env = self.root / "compose.env"
         env.write_text(
-            f"ORG_SLUG=team\nORG_NAME=Team\nDOMAIN={self.domain}\nHTTPS_PORT=127.0.0.1:{self.port}\nHTTPS_SUFFIX=\n"
+            f"HASH_KEY={secrets.token_hex(32)}\nORG_SLUG=team\nORG_NAME=Team\n"
+            f"DOMAIN={self.domain}\nHTTPS_PORT=127.0.0.1:{self.port}\nHTTPS_SUFFIX=\n"
             f"DATA_DIRECTORY={data}\nUSERS_FILE={self.root}/users.yaml\n"
             f"CONFIG_FILE={self.bundle}/deploy/docker/lorebayd.json\nCERTIFICATE_DIRECTORY={tls}\n"
         )
@@ -1306,7 +1317,7 @@ class Suite:
             "internal_listen_address": "127.0.0.1:8081",
             "render_listen_address": "127.0.0.1:8082",
             "bases": {"web": "http://127.0.0.1:8080"},
-            "identity": {"login_rate_limit": 1000, "registration_rate_limit": 1000},
+            "identity": {"hash_key": secrets.token_hex(32), "login_rate_limit": 1000, "registration_rate_limit": 1000},
         }
         self.execute(name, "sh", "-c", "cat > /work/config.json", input=json.dumps(config))
         self.execute(name, "sh", "-c", "/work/lorebayd --config /work/config.json > /work/server.log 2>&1 &")

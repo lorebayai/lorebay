@@ -20,6 +20,7 @@ use lorebay_core::{
     resolve_space,
 };
 use lorebay_database::{Database, DatabaseOptions, is_database_timeout};
+use lorebay_http::{ClientIp, RateLimitStore};
 use lorebay_server::{LocalDirectory, Server, ServerCommand};
 use lorebay_types::Parts;
 use lorebay_web_api::LocalFilesError;
@@ -60,7 +61,7 @@ const PEOPLE: &str = "/namespaces/team/people";
 #[tokio::test]
 async fn sync_people_refuses_empty_snapshot_without_removing_people_or_credentials() {
     let fixture = Fixture::new().await;
-    with_auth(&fixture, async |auth| {
+    with_auth(&fixture, async |auth, _| {
         let token = log_in(&auth).await?;
         let tenant_id = auth.org_tenant.get().context("missing org")?;
         let transaction = auth.database.connection().begin().await?;
@@ -114,13 +115,17 @@ async fn sync_people_refuses_empty_snapshot_without_removing_people_or_credentia
 #[tokio::test]
 async fn person_bearer_is_unauthorized_without_org_even_when_database_is_closed() {
     let fixture = Fixture::new().await;
-    with_auth(&fixture, async |mut auth| {
+    with_auth(&fixture, async |mut auth, source_parts| {
         let token = log_in(&auth).await?;
         let mut parts = Parts::default();
         let users: Arc<dyn UserStore> =
             Arc::new(FileUserStore::load(&fixture.directory.path().join("users.json")).await?);
         parts.insert(users);
-        parts.insert(auth.rate_limits.clone());
+        parts.insert(
+            source_parts
+                .get::<Arc<dyn RateLimitStore>>()
+                .context("missing RateLimitStore")?,
+        );
         let org_tenant = OrgTenant::default();
         auth.identity = Arc::new(Identity::new(
             &auth.config,
@@ -164,14 +169,18 @@ impl UserStore for EmptyUsers {
 
 async fn with_auth(
     fixture: &Fixture,
-    run: impl AsyncFnOnce(AuthState) -> Result<()>,
+    run: impl AsyncFnOnce(AuthState, Parts) -> Result<()>,
 ) -> Result<()> {
-    with_mounted(fixture, async |mounted| run(mounted.auth).await).await
+    with_mounted(fixture, async |mounted| {
+        run(mounted.auth, mounted.parts).await
+    })
+    .await
 }
 
 struct Mounted {
     auth: AuthState,
     public: SocketAddr,
+    parts: Parts,
 }
 
 async fn with_mounted(
@@ -191,8 +200,14 @@ async fn with_mounted(
     config.render_listen_address = Some("127.0.0.1:0".parse()?);
     let (send_auth, receive_auth) = oneshot::channel();
     let builder = Server::builder(config).workers(vec![Box::new(move |parts, _| {
+        let mut caller_parts = Parts::default();
+        caller_parts.insert(
+            parts
+                .get::<Arc<dyn RateLimitStore>>()
+                .context("missing RateLimitStore")?,
+        );
         send_auth
-            .send(lorebay_auth::state(parts)?)
+            .send((lorebay_auth::state(parts)?, caller_parts))
             .map_err(|_| anyhow::anyhow!("auth receiver closed"))?;
         Ok(Box::pin(async {}))
     })]);
@@ -204,12 +219,17 @@ async fn with_mounted(
             .with_subscriber(dispatch),
     );
     let result = async {
-        let auth = receive_auth.await?;
+        let (auth, parts) = receive_auth.await?;
         let public = timeout(Duration::from_secs(10), listening)
             .await??
             .0
             .context("Public listener missing")?;
-        run(Mounted { auth, public }).await
+        run(Mounted {
+            auth,
+            public,
+            parts,
+        })
+        .await
     }
     .await;
     serving.abort();
@@ -241,6 +261,7 @@ async fn request(
         .method(method)
         .uri(path)
         .extension(SocketAddr::from(([127, 0, 0, 1], 12345)))
+        .extension(ClientIp([127, 0, 0, 1].into()))
         .header("content-type", "application/json");
     if let Some(token) = token {
         request = request.header("authorization", format!("Bearer {token}"));
@@ -257,7 +278,7 @@ async fn request(
 #[tokio::test]
 async fn overlapping_syncs_keep_one_person_id_per_username() {
     let fixture = Fixture::new().await;
-    with_auth(&fixture, async |auth| {
+    with_auth(&fixture, async |auth, _| {
         let options = DatabaseOptions::from_url(
             fixture
                 .config
@@ -320,7 +341,7 @@ async fn overlapping_syncs_keep_one_person_id_per_username() {
 #[tokio::test]
 async fn account_writes_lock_account_then_tenant_then_link() {
     let fixture = Fixture::new().await;
-    with_auth(&fixture, async |mut auth| {
+    with_auth(&fixture, async |mut auth, _| {
         let tenant = auth.org_tenant.get().context("missing org")?.to_owned();
         sync_people(&auth, &Snapshot, &tenant).await?;
         let [account, namespace, personal] = personal_account_ids(&auth, "alice").await?;
@@ -555,7 +576,7 @@ async fn org_lock_timeout_keeps_acquire_error_when_rollback_fails() {
         fixture.close().await;
         return;
     }
-    with_auth(&fixture, async |auth| {
+    with_auth(&fixture, async |auth, _| {
         let holder = begin_org_write(&auth.database).await?;
         // The fixture gate is unbounded; the tested waiter keeps its normal one-second deadline.
         holder
@@ -600,13 +621,13 @@ impl UserStore for WithoutAlice {
 async fn sync_people_forwards_add_remove_and_restore_records_with_original_effects() {
     use crate::helpers::{Records, recording_library, rollback_library};
     let fixture = Fixture::new().await;
-    with_auth(&fixture, async |mut auth| {
+    with_auth(&fixture, async |mut auth, source_parts| {
         let token = log_in(&auth).await?;
         let tenant = auth.org_tenant.get().context("missing org")?.to_owned();
         let transaction = auth.database.connection().begin().await?;
         let alice = people_in_tenant(&transaction, &tenant).await?.remove(0);
         transaction.commit().await?;
-        assert_resolved_people(&fixture, &auth, &token, &alice.id, None).await?;
+        assert_resolved_people(&fixture, (&auth, &source_parts), &token, &alice.id, None).await?;
         let caller = Caller {
             person_id: alice.id.clone(),
             tenant_id: tenant.clone(),
@@ -648,7 +669,7 @@ async fn sync_people_forwards_add_remove_and_restore_records_with_original_effec
 
 async fn assert_resolved_people(
     fixture: &Fixture,
-    auth: &AuthState,
+    (auth, source_parts): (&AuthState, &Parts),
     token: &str,
     alice: &str,
     agent_name: Option<&str>,
@@ -662,7 +683,7 @@ async fn assert_resolved_people(
         (auth.org_tenant.clone(), alice.to_owned(), TenantKind::Org),
         (personal_tenant, personal.to_string(), TenantKind::Personal),
     ] {
-        let parts = caller_parts(fixture, auth, target.clone()).await?;
+        let parts = caller_parts(fixture, (auth, source_parts), target.clone()).await?;
         let resolved = caller_resolver(&parts, WEB_API_SURFACE)?
             .resolve(&headers)
             .await?
@@ -998,7 +1019,7 @@ async fn personal_account_ids(auth: &AuthState, username: &str) -> Result<[Uuid;
 #[tokio::test]
 async fn sync_people_adds_org_person_at_next_start_when_stopped_between_writes() {
     let fixture = Fixture::new().await;
-    with_auth(&fixture, async |mut auth| {
+    with_auth(&fixture, async |mut auth, _| {
         let tenant = auth.org_tenant.get().unwrap().to_owned();
         let records = Records::default();
         let mut parts = Parts::default();
@@ -1249,7 +1270,7 @@ async fn assert_sync_access(
 #[tokio::test]
 async fn sync_people_removes_by_link_and_restores_the_linked_person_among_username_matches() {
     let fixture = Fixture::new().await;
-    with_auth(&fixture, async |mut auth| {
+    with_auth(&fixture, async |mut auth, _| {
         let tenant = auth.org_tenant.get().context("missing org")?.to_owned();
         let token = log_in(&auth).await?;
         let original = people_in_tenant(auth.database.connection(), &tenant)
@@ -1431,7 +1452,7 @@ async fn assert_credentials(auth: &AuthState, retained: &[Value]) -> Result<()> 
 #[tokio::test]
 async fn sync_people_keeps_active_identity_after_direct_person_writer_commits() {
     let fixture = Fixture::new().await;
-    with_auth(&fixture, async |auth| {
+    with_auth(&fixture, async |auth, _| {
         let tenant = auth.org_tenant.get().context("missing org")?.to_owned();
         let (original, _) = remove_original_alice(&auth, &tenant).await?;
         let options = DatabaseOptions::from_url(
@@ -1561,6 +1582,7 @@ async fn credential_request(auth: &AuthState, call: CredentialCall<'_>) -> Resul
         .method(method)
         .uri(path)
         .extension(SocketAddr::from(([127, 0, 0, 1], 12345)))
+        .extension(ClientIp([127, 0, 0, 1].into()))
         .header("content-type", content_type);
     if let Some(token) = token {
         request = request.header("authorization", format!("Bearer {token}"));
@@ -1817,7 +1839,7 @@ async fn credentials_replay_revokes_rotation_committed_between_discovery_reads()
         fixture.close().await;
         return;
     }
-    with_auth(&fixture, async |auth| {
+    with_auth(&fixture, async |auth, _| {
         let tokens = credential_body(credential_request(&auth, (Method::POST, "/sign-in", json!({"username":"alice","password":PASSWORD}), None)).await?, StatusCode::OK).await?;
         let refresh = tokens["refresh_token"].clone();
         let (entered, observed) = oneshot::channel();
@@ -1849,7 +1871,7 @@ async fn credentials_replay_revokes_rotation_committed_between_discovery_reads()
 #[tokio::test]
 async fn credentials_keep_person_rotation_replay_and_logout_under_tenant_lock() {
     let fixture = Fixture::new().await;
-    with_auth(&fixture, async |auth| {
+    with_auth(&fixture, async |auth, source_parts| {
         let observer = credential_observer(&fixture).await?;
         let login = json!({"username":"alice", "password":PASSWORD});
         let original = credential_step(
@@ -1859,7 +1881,7 @@ async fn credentials_keep_person_rotation_replay_and_logout_under_tenant_lock() 
             StatusCode::OK,
         )
         .await?;
-        credential_refusal(&fixture, &auth, &original, "lorebay-cli").await?;
+        credential_refusal(&fixture, (&auth, &source_parts), &original, "lorebay-cli").await?;
         let refresh = json!({"refresh_token":original["refresh_token"]});
         let timed = credential_step(
             &auth,
@@ -1972,7 +1994,7 @@ async fn credential_code(
 #[tokio::test]
 async fn credentials_keep_oauth_code_rotation_replay_and_revoke_under_tenant_lock() {
     let fixture = Fixture::new().await;
-    with_auth(&fixture, async |auth| {
+    with_auth(&fixture, async |auth, source_parts| {
         let observer = credential_observer(&fixture).await?;
         let bearer = log_in(&auth).await?;
         let registered = credential_body(credential_request(&auth, (Method::POST, "/oauth/register", json!({"client_name":"Worker", "redirect_uris":[CREDENTIAL_REDIRECT], "token_endpoint_auth_method":"none"}), None)).await?, StatusCode::CREATED).await?;
@@ -1984,7 +2006,7 @@ async fn credentials_keep_oauth_code_rotation_replay_and_revoke_under_tenant_loc
             let refused = credential_body(credential_request(&auth, (Method::POST, "/oauth/token", invalid, None)).await?, StatusCode::BAD_REQUEST).await?;
             assert_eq!(refused["error"], "invalid_grant");
             let tokens = credential_step(&auth, &observer, (Method::POST, "/oauth/token", code.clone(), None), StatusCode::OK).await?;
-            let missing = credential_refusal(&fixture, &auth, &tokens, client).await?;
+            let missing = credential_refusal(&fixture, (&auth, &source_parts), &tokens, client).await?;
             let person = people_in_tenant(auth.database.connection(), auth.org_tenant.get().unwrap()).await?.remove(0);
             auth.library.run_write(async |write| lorebay_core::change_person(write, &person.tenant_id, &person.id, PersonDetails::new("renamed".into(), person.name.clone())?).await).await?;
             credential_body(credential_request(&missing, (Method::GET, PEOPLE, json!({}), Some(credential_bearer(&tokens)))).await?, StatusCode::UNAUTHORIZED).await?;
@@ -2082,7 +2104,7 @@ async fn assert_authorization_removal(
 #[tokio::test]
 async fn credentials_keep_bound_device_slowdown_and_exchange_under_tenant_lock() {
     let fixture = Fixture::new().await;
-    with_auth(&fixture, async |auth| {
+    with_auth(&fixture, async |auth, _| {
         let observer = credential_observer(&fixture).await?;
         let bearer = log_in(&auth).await?;
         let global_holder = if fixture.postgres.is_some() {
@@ -2150,7 +2172,7 @@ async fn credentials_recheck_device_binding_without_holding_request_lock() {
         fixture.close().await;
         return;
     }
-    with_auth(&fixture, async |auth| {
+    with_auth(&fixture, async |auth, _| {
         let observer = credential_observer(&fixture).await?;
         let tenant_connection = credential_observer(&fixture).await?;
         let bearer = log_in(&auth).await?;
@@ -2193,12 +2215,20 @@ async fn credentials_recheck_device_binding_without_holding_request_lock() {
     fixture.close().await;
 }
 
-async fn caller_parts(fixture: &Fixture, auth: &AuthState, tenant: OrgTenant) -> Result<Parts> {
+async fn caller_parts(
+    fixture: &Fixture,
+    (auth, source_parts): (&AuthState, &Parts),
+    tenant: OrgTenant,
+) -> Result<Parts> {
     let mut parts = Parts::default();
     let users: Arc<dyn UserStore> =
         Arc::new(FileUserStore::load(&fixture.directory.path().join("users.json")).await?);
     parts.insert(users);
-    parts.insert(auth.rate_limits.clone());
+    parts.insert(
+        source_parts
+            .get::<Arc<dyn RateLimitStore>>()
+            .context("missing RateLimitStore")?,
+    );
     parts.insert(Arc::new(Identity::new(
         &auth.config,
         auth.bases.api.as_str(),
@@ -2212,7 +2242,7 @@ async fn caller_parts(fixture: &Fixture, auth: &AuthState, tenant: OrgTenant) ->
 
 async fn credential_refusal(
     fixture: &Fixture,
-    auth: &AuthState,
+    (auth, source_parts): (&AuthState, &Parts),
     tokens: &Value,
     client: &str,
 ) -> Result<AuthState> {
@@ -2220,7 +2250,7 @@ async fn credential_refusal(
     target.org_tenant = OrgTenant::default();
     target.org_tenant.set(Uuid::now_v7().to_string())?;
     let bearer = credential_bearer(tokens);
-    let parts = caller_parts(fixture, auth, target.org_tenant.clone()).await?;
+    let parts = caller_parts(fixture, (auth, source_parts), target.org_tenant.clone()).await?;
     let mut headers = HeaderMap::new();
     headers.insert("authorization", format!("Bearer {bearer}").parse()?);
     let resolver = caller_resolver(&parts, WEB_API_SURFACE)?;
@@ -2307,7 +2337,7 @@ async fn mounted_callers_and_signed_files_keep_active_outcomes() {
         let tokens = credential_step(auth, &observer, (Method::POST, "/oauth/token", code, None), StatusCode::OK).await?;
         let agent = credential_bearer(&tokens);
         let owner = people_in_tenant(auth.database.connection(), auth.org_tenant.get().unwrap()).await?.remove(0);
-        assert_resolved_people(&fixture, auth, agent, &owner.id, Some("Worker")).await?;
+        assert_resolved_people(&fixture, (auth, &mounted.parts), agent, &owner.id, Some("Worker")).await?;
         let address = mounted.public;
         let json_header = "Content-Type: application/json\r\n";
         let space = mounted_body(&mounted_request(address, ("POST", "/api/v1/namespaces/team/spaces", Some(&person), json_header, &json!({"name":"Team","summary":"Shared work"}).to_string())).await, 201);

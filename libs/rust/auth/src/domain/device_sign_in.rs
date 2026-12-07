@@ -3,6 +3,7 @@ use std::net::IpAddr;
 use anyhow::anyhow;
 use lorebay_core::TenantError;
 use lorebay_database::Database;
+use lorebay_http::address_key;
 use lorebay_types::{Secret, now_millis, sha256_hex};
 use sea_orm::{DatabaseConnection, DatabaseTransaction, DbErr, Set, SqlErr, TransactionTrait};
 use thiserror::Error;
@@ -88,8 +89,10 @@ pub(crate) async fn request_device_code(
 ) -> Result<DeviceCodes, DeviceError> {
     check_rate_limit(
         state.identity.rate_limits.as_ref(),
-        DEVICE_SIGN_IN_PREFIX,
-        address,
+        &state
+            .identity
+            .hash_key
+            .limiter_key(DEVICE_SIGN_IN_PREFIX, &address_key(address)),
         &state.identity.device_window,
     )
     .await?;
@@ -144,8 +147,10 @@ pub(crate) async fn read_device_request(
     caller.person()?;
     check_rate_limit(
         state.identity.rate_limits.as_ref(),
-        DEVICE_VERIFICATION_PREFIX,
-        input.address,
+        &state
+            .identity
+            .hash_key
+            .limiter_key(DEVICE_VERIFICATION_PREFIX, &address_key(input.address)),
         &state.identity.device_verification_window,
     )
     .await?;
@@ -176,8 +181,10 @@ pub(crate) async fn decide_device_request(
     let caller = caller.person()?;
     check_rate_limit(
         state.identity.rate_limits.as_ref(),
-        DEVICE_VERIFICATION_PREFIX,
-        input.address,
+        &state
+            .identity
+            .hash_key
+            .limiter_key(DEVICE_VERIFICATION_PREFIX, &address_key(input.address)),
         &state.identity.device_verification_window,
     )
     .await?;

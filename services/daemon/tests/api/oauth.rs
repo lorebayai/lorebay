@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use reqwest::{Response, StatusCode};
+use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use tokio::time::sleep;
 
@@ -238,6 +238,14 @@ async fn register_client_fails_when_rate_limit_is_exceeded() {
         "Too many registration attempts; retry after the indicated wait.",
     )
     .await;
+    let response = server
+        .internal(Method::POST, "/oauth/register", "192.0.2.1")
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert!(response.json::<Value>().await.unwrap()["client_id"].is_string());
     sleep(Duration::from_secs(1)).await;
     assert_eq!(register(&server, &body).await.status(), StatusCode::CREATED);
     server.stop().await;

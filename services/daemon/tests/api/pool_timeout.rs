@@ -12,8 +12,8 @@ use tokio::time::timeout;
 
 use crate::agent_files::helpers::{complete, register};
 use crate::helpers::{
-    ACCEPT_TYPES, NEWEST_VERSION, Server, VERSION_HEADER, assert_problem, file_url, mcp_path,
-    namespace_path, oauth, read_headers, request, request_body, space_path, upload_ok,
+    ACCEPT_TYPES, NEWEST_VERSION, Server, TEST_USERNAME, VERSION_HEADER, assert_problem, file_url,
+    mcp_path, namespace_path, oauth, read_headers, request, request_body, space_path, upload_ok,
     wait_for_postgres_locks,
 };
 use crate::tasks::helpers::{SPACE, create, setup, tasks_path};
@@ -178,6 +178,8 @@ fn timeout_requests(
         server.client.post(format!("{origin}{}", oauth("/register")))
             .json(&json!({"client_name": "Overload client", "redirect_uris": ["http://127.0.0.1:49152/callback"], "token_endpoint_auth_method": "none"})),
         server.client.get(file_url(server, download["url"].as_str().unwrap())),
+        server.client.post(format!("{origin}/api/v1/sign-in"))
+            .json(&json!({"username": TEST_USERNAME, "password": "wrong-password"})),
     ]
 }
 

@@ -27,8 +27,7 @@ use tokio::time::timeout;
 use tower::ServiceExt;
 
 use crate::REQUEST_TIMEOUT;
-
-use crate::helpers::Fixture;
+use crate::helpers::{Fixture, TEST_HASH_KEY};
 use crate::listeners::{self, configure, request};
 
 const CHUNKS: usize = 2048;
@@ -168,7 +167,7 @@ async fn web_fallback_refuses_invalid_origins_and_bounds_upstream_failure() {
         &file,
         json!({
             "database_url": fixture.config.database_url.as_ref().unwrap().expose(),
-            "data_directory": data, "web_process_url": origin,
+            "data_directory": data, "web_process_url": origin, "identity": {"hash_key": TEST_HASH_KEY},
         })
         .to_string(),
     )
