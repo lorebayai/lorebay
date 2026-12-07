@@ -168,14 +168,14 @@ async fn help_and_usage_use_documented_exit_codes() {
         vec!["--output=json", "invalid"],
         vec!["agent", "list", "--page-size", "-1", "--output=json"],
         vec!["agent", "revoke"],
-        vec!["file", "url", "SPACE-1"],
-        vec!["file", "delete", "SPACE-1", "task-id"],
+        vec!["file", "url", "team"],
+        vec!["file", "delete", "team", "task-id"],
         vec!["task", "list"],
-        vec!["task", "show", "SPACE-1"],
-        vec!["task", "cancel", "SPACE-1"],
-        vec!["task", "delete", "SPACE-1"],
-        vec!["checkpoint", "delete", "SPACE-1", "task-id"],
-        vec!["task", "scratchpad", "SPACE-1"],
+        vec!["task", "show", "team"],
+        vec!["task", "cancel", "team"],
+        vec!["task", "delete", "team"],
+        vec!["checkpoint", "delete", "team", "task-id"],
+        vec!["task", "scratchpad", "team"],
     ] {
         let output = server.run(&arguments).await;
         assert_eq!(output.status.code(), Some(2));

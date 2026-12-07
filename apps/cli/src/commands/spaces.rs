@@ -26,8 +26,8 @@ pub(super) async fn run(command: SpaceCommand, store: &Store, mode: OutputMode) 
                 Listing::builder()
                     .path(api_path(&[SPACES])?)
                     .command("space list")
-                    .columns(vec!["Key", "Name", "Summary", "Role"])
-                    .fields(vec!["key", "name", "summary", "role"])
+                    .columns(vec!["Slug", "Name", "Summary", "Role"])
+                    .fields(vec!["slug", "name", "summary", "role"])
                     .build(),
             )
             .await
@@ -85,7 +85,7 @@ fn space_output(body: Value) -> Outcome {
     let fields = Fields::builder()
         .values(
             [
-                ("Key", "key"),
+                ("Slug", "slug"),
                 ("Name", "name"),
                 ("Summary", "summary"),
                 ("Role", "role"),

@@ -12,7 +12,7 @@ pub const USERS: &[(&str, &str)] = &[
 ];
 
 pub fn members_path() -> String {
-    format!("{}/members", space_path("SPACE-1"))
+    format!("{}/members", space_path("team"))
 }
 
 pub async fn setup() -> (Server, Value) {
@@ -62,14 +62,14 @@ pub async fn assert_role(server: &Server, tokens: &Value, role: &str) {
         server,
         tokens,
         Method::GET,
-        &space_path("SPACE-1"),
+        &space_path("team"),
         Value::Null,
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
     let space = response.json::<Value>().await.unwrap()["data"].clone();
     assert_eq!(space["role"], role);
-    assert_eq!(space["key"], "SPACE-1");
+    assert_eq!(space["slug"], "team");
     assert_eq!(list(server, tokens, &api("/spaces")).await, json!([space]));
 }
 

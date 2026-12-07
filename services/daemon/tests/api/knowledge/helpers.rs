@@ -8,7 +8,7 @@ pub const CONTENT_LIMIT: usize = 1024 * 1024;
 pub const ENTRY_BODY_LIMIT: usize = 6 * CONTENT_LIMIT + 12 * (200 + 500 + 200) + 6 + 1024;
 
 pub fn knowledge_path() -> String {
-    format!("{}/knowledge", space_path("SPACE-1"))
+    format!("{}/knowledge", space_path("team"))
 }
 
 pub async fn setup() -> (Server, Value) {

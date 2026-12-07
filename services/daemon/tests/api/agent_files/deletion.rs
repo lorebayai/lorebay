@@ -46,7 +46,7 @@ async fn delete_agent_file_fails_when_caller_is_agent() {
     let task = create(&server, &agent, SPACE, "Agent cannot delete").await;
     let agent_file = uploaded(&server, &agent, &task).await;
     let before = read(&server, &person, &task_key(1)).await;
-    for space in [SPACE, "SPACE-999"] {
+    for space in [SPACE, "missing"] {
         assert_problem(
             remove(&server, &agent, space, &task, &file_key(1)).await,
             StatusCode::FORBIDDEN,
@@ -85,7 +85,7 @@ async fn delete_agent_file_fails_when_agent_file_belongs_to_another_person() {
     upload_ok(&server, &own_agent_file, "Owner removed file").await;
     space_member(&server, &owner, Method::DELETE, "").await;
     create_space(&server, &bob, "Other", "Bob space").await;
-    for (space, code) in [("SPACE-2", "task.not_found"), (SPACE, "space.not_found")] {
+    for (space, code) in [("other", "task.not_found"), (SPACE, "space.not_found")] {
         assert_problem(
             remove(&server, &bob, space, &task, &file_key(1)).await,
             StatusCode::NOT_FOUND,

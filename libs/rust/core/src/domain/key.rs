@@ -14,7 +14,6 @@ pub(crate) enum KeyKind {
     File,
     Knowledge,
     Request,
-    Space,
     Task,
 }
 
@@ -38,7 +37,6 @@ impl KeyKind {
             Self::File => "F",
             Self::Knowledge => "K",
             Self::Request => "R",
-            Self::Space => "SPACE",
             Self::Task => "T",
         }
     }

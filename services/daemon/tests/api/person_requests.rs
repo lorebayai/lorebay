@@ -53,7 +53,7 @@ async fn submit_person_request_returns_pending_person_request_with_key() {
 async fn submit_person_request_records_source_task_when_agent_submits() {
     let (server, owner) = setup().await;
     let agent = authorize_for(&server, &owner, "Writer").await;
-    let task = create_task(&server, &agent, "SPACE-1", "Improve guide").await;
+    let task = create_task(&server, &agent, "team", "Improve guide").await;
     let result = submit_from_task(&server, &agent, &task).await;
     assert_eq!(result["task_title"], "Improve guide");
     assert_eq!(result["from_task_key"], task["key"]);
@@ -74,7 +74,7 @@ async fn submit_person_request_records_source_task_when_agent_submits() {
         .await;
     }
     create_space(&server, &owner, "Other", "Other work").await;
-    let other_path = task_path(&task).replace("SPACE-1", "SPACE-2");
+    let other_path = task_path(&task).replace("team", "other");
     assert_problem(
         request(
             &server,
@@ -95,7 +95,7 @@ async fn submit_person_request_records_source_task_when_agent_submits() {
 async fn submit_person_request_succeeds_when_task_is_done() {
     let (server, owner) = setup().await;
     let agent = authorize_for(&server, &owner, "Writer").await;
-    let task = create_task(&server, &agent, "SPACE-1", "Finished work").await;
+    let task = create_task(&server, &agent, "team", "Finished work").await;
     data(
         request(
             &server,
@@ -103,7 +103,7 @@ async fn submit_person_request_succeeds_when_task_is_done() {
             Method::PATCH,
             &format!(
                 "{}/tasks/{}",
-                space_path("SPACE-1"),
+                space_path("team"),
                 task["task_id"].as_str().unwrap()
             ),
             json!({"state":"done"}),
@@ -128,7 +128,7 @@ async fn submit_person_request_fails_when_person_is_viewer() {
     space_member(&server, &owner, Method::POST, "contributor").await;
     let bob = login(&server, "bob").await;
     let agent = authorize_for(&server, &bob, "Viewer").await;
-    let task = create_task(&server, &agent, "SPACE-1", "Existing task").await;
+    let task = create_task(&server, &agent, "team", "Existing task").await;
     space_member(&server, &owner, Method::PATCH, "viewer").await;
     for (caller, path) in [(&bob, requests_path()), (&agent, task_path(&task))] {
         assert_problem(
@@ -180,7 +180,7 @@ async fn submit_person_request_fails_when_change_carries_no_field() {
 async fn submit_person_request_fails_when_task_belongs_to_another_party() {
     let (server, owner) = setup().await;
     let owner_agent = authorize_for(&server, &owner, "Owner writer").await;
-    let task = create_task(&server, &owner_agent, "SPACE-1", "Owner work").await;
+    let task = create_task(&server, &owner_agent, "team", "Owner work").await;
     space_member(&server, &owner, Method::POST, "contributor").await;
     let bob = login(&server, "bob").await;
     let agent = authorize_for(&server, &bob, "Other writer").await;
@@ -388,7 +388,7 @@ async fn list_person_requests_matches_keyword_in_proposed_name_summary_and_targe
 async fn submit_person_request_accepts_content_at_size_limit() {
     let (server, owner) = setup().await;
     let agent = authorize_for(&server, &owner, "Writer").await;
-    let task = create_task(&server, &agent, "SPACE-1", "Large request").await;
+    let task = create_task(&server, &agent, "team", "Large request").await;
     seed(&server, &owner, &"\u{1f680}".repeat(200)).await;
     for (caller, path) in [(&owner, requests_path()), (&agent, task_path(&task))] {
         for action in ["create", "change"] {
@@ -527,7 +527,7 @@ async fn read_person_request_marks_outdated_when_create_name_exists() {
 async fn read_person_request_keeps_person_request_when_source_task_was_deleted() {
     let (server, owner) = setup().await;
     let agent = authorize_for(&server, &owner, "Writer").await;
-    let task = create_task(&server, &agent, "SPACE-1", "Work").await;
+    let task = create_task(&server, &agent, "team", "Work").await;
     submit_from_task(&server, &agent, &task).await;
     let response = request(
         &server,
@@ -535,7 +535,7 @@ async fn read_person_request_keeps_person_request_when_source_task_was_deleted()
         Method::DELETE,
         &format!(
             "{}/tasks/{}",
-            space_path("SPACE-1"),
+            space_path("team"),
             task["task_id"].as_str().unwrap()
         ),
         Value::Null,
@@ -577,7 +577,7 @@ async fn approve_person_request_fails_when_contributor_approves_own_partys_perso
     let bob = login(&server, "bob").await;
     submit(&server, &bob, creation("Person guide")).await;
     let agent = authorize_for(&server, &bob, "Writer").await;
-    let task = create_task(&server, &agent, "SPACE-1", "Work").await;
+    let task = create_task(&server, &agent, "team", "Work").await;
     submit_from_task(&server, &agent, &task).await;
     for key in [request_key(1), request_key(2)] {
         assert_problem(
@@ -633,7 +633,7 @@ async fn approve_person_request_succeeds_when_another_contributor_approves() {
                 &server,
                 &owner,
                 Method::POST,
-                &format!("{}/members/{person}", space_path("SPACE-1")),
+                &format!("{}/members/{person}", space_path("team")),
                 json!({"role":"contributor"}),
             )
             .await,
@@ -884,7 +884,7 @@ async fn reject_person_request_withdraws_own_partys_person_request() {
     let bob = login(&server, "bob").await;
     submit(&server, &bob, creation("Person guide")).await;
     let agent = authorize_for(&server, &bob, "Writer").await;
-    let task = create_task(&server, &agent, "SPACE-1", "Work").await;
+    let task = create_task(&server, &agent, "team", "Work").await;
     submit_from_task(&server, &agent, &task).await;
     for key in [request_key(1), request_key(2)] {
         assert_eq!(reject(&server, &bob, &key).await["status"], "rejected");
@@ -906,7 +906,7 @@ async fn approve_person_request_adds_version_with_approver_and_person_request() 
     space_member(&server, &owner, Method::POST, "contributor").await;
     let bob = login(&server, "bob").await;
     let agent = authorize_for(&server, &owner, "Writer").await;
-    let task = create_task(&server, &agent, "SPACE-1", "Revise guide").await;
+    let task = create_task(&server, &agent, "team", "Revise guide").await;
     let person_request = data(request(&server, &agent, Method::POST, &task_path(&task),
         json!({"action":"change","target_key":knowledge_key(1),"summary":"Approved summary","content":"Approved content"})).await,
         StatusCode::CREATED).await;

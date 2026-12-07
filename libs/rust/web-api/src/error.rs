@@ -192,6 +192,7 @@ impl From<SpaceError> for WebApiError {
             SpaceError::InvalidPageSize(_) => {
                 return invalid_query(PageSizeError::FIELD).with_library_code(code);
             }
+            SpaceError::SlugTaken { .. } => StatusCode::CONFLICT,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
         Self::library(status, code, error)

@@ -8,11 +8,11 @@ use crate::helpers::{
 pub const BODY_LIMIT: usize = 6 * 1024 * 1024 + 12 * (200 + 500 + 200) + 6 + 1024;
 
 pub fn knowledge_path() -> String {
-    format!("{}/knowledge", space_path("SPACE-1"))
+    format!("{}/knowledge", space_path("team"))
 }
 
 pub fn requests_path() -> String {
-    format!("{}/requests", space_path("SPACE-1"))
+    format!("{}/requests", space_path("team"))
 }
 
 pub async fn setup() -> (Server, Value) {
@@ -103,7 +103,7 @@ pub async fn entry(server: &Server, caller: &Value, key: &str) -> Value {
 pub fn task_path(task: &Value) -> String {
     format!(
         "{}/tasks/{}/requests",
-        space_path("SPACE-1"),
+        space_path("team"),
         task["task_id"].as_str().unwrap()
     )
 }

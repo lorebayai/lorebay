@@ -371,7 +371,7 @@ async fn change_task_fails_when_path_names_no_task_of_space() {
         for (space, id) in [
             (SPACE, "unknown"),
             (SPACE, uppercase.as_str()),
-            ("SPACE-2", id),
+            ("other", id),
         ] {
             let error = assert_problem(
                 change_request(&server, tokens, space, id, json!({"state":"done"})).await,
@@ -605,8 +605,8 @@ async fn assert_change_denied(server: &Server, tokens: &Value, task: &Value, cha
 
 async fn assert_task_hidden(server: &Server, tokens: &Value, task: &Value) {
     for (path_space, missing_space, code) in [
-        ("SPACE-2", "SPACE-2", "task.not_found"),
-        (SPACE, "SPACE-999", "space.not_found"),
+        ("bob-only", "bob-only", "task.not_found"),
+        (SPACE, "missing", "space.not_found"),
     ] {
         let missing = assert_problem(
             change_request(

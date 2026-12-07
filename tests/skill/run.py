@@ -34,7 +34,7 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
     sessions, result, checks = {}, {"expectations": [], "sessions": {}, "error": None}, None
     try:
         space = clients.cli("space", "create", "--name", "Skill acceptance " + uuid.uuid4().hex[:12],
-                            "--summary", scenario["name"])["key"]
+                            "--summary", scenario["name"])["slug"]
         clients.cli("member", "add", space, people[1]["username"], "--role", "contributor")
         clients.cli("member", "add", space, people[2]["username"], "--role", "contributor")
         clients.cli("member", "set-role", space, people[2]["username"], "--role", "admin")

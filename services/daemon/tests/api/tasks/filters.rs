@@ -27,7 +27,7 @@ async fn list_tasks_returns_only_matching_tasks_when_filtered_by_person_agent_an
     }
     end_task(&server, &person, 5).await;
     create_space(&server, &person, "Other space", "Excluded").await;
-    create(&server, &shared, "SPACE-2", "Outside list").await;
+    create(&server, &shared, "other-space", "Outside list").await;
     for tokens in [&person, &agent] {
         for (query, expected) in [
             (vec![("person", "alice")], vec![5, 2, 1]),

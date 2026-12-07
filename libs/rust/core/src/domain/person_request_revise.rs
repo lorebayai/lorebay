@@ -97,7 +97,7 @@ pub async fn revise_person_request_with_space(
             person_request: result,
             was_outdated,
         },
-        space.space.into(),
+        space.into(),
     ))
 }
 

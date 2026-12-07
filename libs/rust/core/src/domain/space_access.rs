@@ -5,10 +5,10 @@ use typed_builder::TypedBuilder;
 
 use crate::entity::space::Model;
 use crate::operation::OperationAccess;
-use crate::repository::SpaceRepository;
+use crate::repository::{SpaceRepository, SpaceSlugRepository};
 use crate::{Caller, LibraryState, OperationHandle, TenantError, require_live_tenant};
 
-use super::key::{KeyKind, parse_key};
+use super::stored::stored_id;
 
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -94,19 +94,17 @@ impl SpaceRole {
 #[builder(field_defaults(setter(into)))]
 pub struct SpaceReference {
     pub id: String,
-    pub number: i64,
 }
 
 pub async fn resolve_space(
     transaction: &DatabaseTransaction,
     caller: &Caller,
-    key: &str,
+    slug: &str,
 ) -> Result<SpaceReference, SpaceAccessError> {
     require_live_tenant(transaction, &caller.tenant_id).await?;
-    let space = tenant_space(transaction, caller, key).await?;
+    let (space, _) = tenant_space(transaction, caller, slug).await?;
     Ok(SpaceReference {
         id: space.id.to_string(),
-        number: space.number,
     })
 }
 
@@ -123,32 +121,49 @@ pub(super) const WRITE_ROLES: &[SpaceRole] =
 #[builder(field_defaults(setter(into)))]
 pub(super) struct AuthorizedSpace {
     pub space: Model,
+    pub slug: String,
     pub role: SpaceRole,
 }
 
 pub(super) async fn tenant_space(
     transaction: &DatabaseTransaction,
     caller: &Caller,
-    key: &str,
-) -> Result<Model, SpaceAccessError> {
-    let number = parse_key(KeyKind::Space, key).ok_or(SpaceAccessError::NotFound)?;
-    SpaceRepository::builder()
+    slug: &str,
+) -> Result<(Model, String), SpaceAccessError> {
+    let slugs = SpaceSlugRepository::builder()
+        .connection(transaction)
+        .build();
+    let row = slugs
+        .by_slug(&caller.tenant_id, slug)
+        .await?
+        .ok_or(SpaceAccessError::NotFound)?;
+    let space_id = row.space_id.to_string();
+    let space = SpaceRepository::builder()
         .connection(transaction)
         .build()
-        .by_number(&caller.tenant_id, number)
+        .by_id(&space_id)
         .await?
-        .ok_or(SpaceAccessError::NotFound)
+        .filter(|space| Some(space.tenant_id) == stored_id(&caller.tenant_id))
+        .ok_or(SpaceAccessError::NotFound)?;
+    if row.retained_at.is_none() {
+        return Ok((space, row.slug));
+    }
+    let current = slugs
+        .current(&space_id)
+        .await?
+        .ok_or(SpaceAccessError::NotFound)?;
+    Ok((space, current.slug))
 }
 
 pub(super) async fn check_space(
     access: OperationAccess<'_>,
     caller: &Caller,
-    key: &str,
+    slug: &str,
     allowed_roles: &[SpaceRole],
 ) -> Result<AuthorizedSpace, SpaceAccessError> {
     let handle = access.handle();
     handle.check_live_tenant(&caller.tenant_id).await?;
-    let space = tenant_space(handle.transaction(), caller, key).await?;
+    let (space, slug) = tenant_space(handle.transaction(), caller, slug).await?;
     access.check_space(&space.id.to_string())?;
     let role = role_in_space(access.state(), handle, caller, &space.id.to_string())
         .await?
@@ -156,7 +171,7 @@ pub(super) async fn check_space(
     if !allowed_roles.contains(&role) {
         return Err(SpaceAccessError::PermissionRequired);
     }
-    Ok(AuthorizedSpace { space, role })
+    Ok(AuthorizedSpace { space, slug, role })
 }
 
 pub(super) async fn role_in_space(

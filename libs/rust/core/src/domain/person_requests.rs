@@ -9,13 +9,15 @@ use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::{space, space_person_request as person_request};
 use crate::operation::OperationAccess;
 use crate::operation::object_refs;
-use crate::repository::{KnowledgeRepository, PersonRequestRepository, SpaceRepository};
+use crate::repository::{
+    KnowledgeRepository, PersonRequestRepository, SpaceRepository, SpaceSlugRepository,
+};
 use crate::{Caller, LibraryState, OperationHandle, Write, WriteOperation};
 
 use super::id::primary_key;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::person_request_list::{PersonRequestListItem, named_items};
-use super::space_access::{READ_ROLES, WRITE_ROLES, check_space};
+use super::space_access::{AuthorizedSpace, READ_ROLES, WRITE_ROLES, check_space};
 use super::task_access::{TaskAction, check_task};
 use super::time::now_millis;
 use super::{KnowledgeError, PersonRequestContent, PersonRequestError, PersonRequestSource};
@@ -46,15 +48,15 @@ pub struct SubmittedPersonRequest {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct PersonRequestSpace {
-    pub key: String,
+    pub slug: String,
     pub name: String,
 }
 
-impl From<space::Model> for PersonRequestSpace {
-    fn from(space: space::Model) -> Self {
+impl From<AuthorizedSpace> for PersonRequestSpace {
+    fn from(authorized: AuthorizedSpace) -> Self {
         Self {
-            key: format_key(KeyKind::Space, space.number),
-            name: space.name,
+            slug: authorized.slug,
+            name: authorized.space.name,
         }
     }
 }
@@ -82,7 +84,19 @@ pub async fn submit_person_request_with_space(
         .by_id(&space_id)
         .await?
         .ok_or_else(|| anyhow::anyhow!("Request space is missing"))?;
-    Ok((request, space.into()))
+    let slug = SpaceSlugRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .current(&space_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("Request space has no slug"))?;
+    Ok((
+        request,
+        PersonRequestSpace {
+            slug: slug.slug,
+            name: space.name,
+        },
+    ))
 }
 
 pub async fn read_person_request(
@@ -112,7 +126,7 @@ pub async fn read_person_request_with_space(
                 ItemRef::parse(KeyKind::Request, key),
             )
             .await?;
-            Ok((request, space.space.into()))
+            Ok((request, space.into()))
         })
         .await
 }

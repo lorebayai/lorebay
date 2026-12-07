@@ -27,7 +27,6 @@ pub async fn create_space_as_owner(
                 .insert(member::ActiveModel {
                     id: Set(Uuid::now_v7()),
                     space_id: Set(require_stored_id(&reference.id)?),
-                    space_number: Set(reference.number),
                     account_id: Set(require_stored_id(&caller.person_id)?),
                     role: Set(role.as_str().to_owned()),
                     created_at: Set(stored_time(now)?),
