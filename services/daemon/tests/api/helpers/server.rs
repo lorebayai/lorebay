@@ -9,6 +9,9 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use argon2::password_hash::PasswordHasher;
 use argon2::{Algorithm, Argon2, Params, Version};
+use aws_lc_rs::digest::{SHA256, digest};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use lorebay_server::ServerCommand;
 use reqwest::{Client, Method, Response, StatusCode};
 use sea_orm::DatabaseConnection;
@@ -49,6 +52,8 @@ pub struct Server {
     pub internal_listen_address: SocketAddr,
     pub listener_addresses: [SocketAddr; 3],
     pub public_url: String,
+    pub mcp_resource: String,
+    pub api_issuer: String,
     task: ServerTask,
     pub directory: Directory,
 }
@@ -81,7 +86,7 @@ impl Server {
         fs::write(
             &config,
             serde_json::to_vec(&json!({
-                "listen_address":"127.0.0.1:0", "public_url":public_url,
+                "listen_address":"127.0.0.1:0", "bases":{"web":public_url},
                 "internal_listen_address":"127.0.0.1:0",
                 "render_listen_address":"127.0.0.1:0",
                 "users_file":users, "data_directory":directory.path().join("data"),
@@ -103,6 +108,8 @@ impl Server {
             address,
             internal_listen_address: listener_addresses[1],
             listener_addresses,
+            mcp_resource: format!("{}/mcp", public_url.trim_end_matches('/')),
+            api_issuer: format!("{}/api", public_url.trim_end_matches('/')),
             public_url,
             directory,
             task,
@@ -186,6 +193,54 @@ impl Server {
 
     pub fn api_base(&self) -> String {
         format!("http://{}/api", self.address)
+    }
+
+    pub async fn consent_page(&self, path: &str, api_path: &str) -> String {
+        let response = self.get(path).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers()["content-type"],
+            "text/html; charset=utf-8"
+        );
+        assert_eq!(response.headers()["cache-control"], "no-store");
+        assert_eq!(response.headers()["referrer-policy"], "no-referrer");
+        assert_eq!(response.headers()["x-frame-options"], "DENY");
+        let policy = response.headers()["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .to_owned();
+        let document_url = response.url().clone();
+        let page = response.text().await.unwrap();
+        let script = page
+            .split_once("<script>")
+            .unwrap()
+            .1
+            .split_once("</script>")
+            .unwrap()
+            .0;
+        let hash = STANDARD.encode(digest(&SHA256, script.as_bytes()).as_ref());
+        assert_eq!(
+            policy,
+            format!(
+                "default-src 'none'; script-src 'sha256-{hash}'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+            )
+        );
+        assert_eq!(page.matches("<script").count(), 1);
+        for external in [
+            "src=",
+            "href=",
+            "http://",
+            "https://",
+            "localStorage",
+            "sessionStorage",
+            "document.cookie",
+            "untrusted<script>",
+        ] {
+            assert!(!page.contains(external), "page contains {external}");
+        }
+        self.assert_consent_submission(script, api_path, &document_url)
+            .await;
+        page
     }
 
     pub async fn get(&self, path: &str) -> Response {
@@ -303,6 +358,48 @@ impl Server {
         stream
     }
 
+    async fn assert_consent_submission(&self, script: &str, api_path: &str, document_url: &Url) {
+        let mut child = Command::new("node")
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/consent-page.mjs"
+            ))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let input = json!({
+            "script":script,"documentUrl":document_url.as_str(),
+            "username":TEST_USERNAME,"password":TEST_PASSWORD,
+        })
+        .to_string();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .await
+            .unwrap();
+        let output = timeout(TEST_TIMEOUT, child.wait_with_output())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+            json!({
+                "url":format!("http://{}{api_path}/v1/sign-in", self.address),
+                "method":"POST","status":200,"credentials":"omit",
+            })
+        );
+    }
+
     async fn start_with(
         directory: impl Into<Directory>,
         users: &[(&str, &str)],
@@ -311,10 +408,24 @@ impl Server {
     ) -> Self {
         let directory = directory.into().prepare().await;
         let mut config = start_config(&directory, users).await;
-        let public_url_file = directory.path().join("public-url");
+        let public_url_file = directory.path().join("bases-web");
         configure(&mut config);
-        fs::write(public_url_file, config["public_url"].as_str().unwrap()).unwrap();
-        let public_url = config["public_url"].as_str().unwrap().to_owned();
+        fs::write(public_url_file, config["bases"]["web"].as_str().unwrap()).unwrap();
+        let public_url = config["bases"]["web"].as_str().unwrap().to_owned();
+        let api_issuer = Url::parse(config["bases"]["api"].as_str().unwrap_or(
+            &format!("{}/api", Url::parse(&public_url).unwrap().origin().ascii_serialization()),
+        ))
+        .unwrap()
+        .as_str()
+        .trim_end_matches('/')
+        .to_owned();
+        let mcp_resource = Url::parse(config["bases"]["mcp"].as_str().unwrap_or(
+            &format!("{}/mcp", Url::parse(&public_url).unwrap().origin().ascii_serialization()),
+        ))
+        .unwrap()
+        .as_str()
+        .trim_end_matches('/')
+        .to_owned();
         let config_file = directory.path().join("server.json");
         fs::write(&config_file, serde_json::to_vec(&config).unwrap()).unwrap();
         let (task, listener_addresses) =
@@ -329,6 +440,8 @@ impl Server {
             address,
             internal_listen_address: listener_addresses[1],
             listener_addresses,
+            mcp_resource,
+            api_issuer,
             public_url,
             directory,
             task,
@@ -641,7 +754,7 @@ impl Drop for ServerTask {
 async fn start_config(directory: &Directory, users: &[(&str, &str)]) -> Value {
     let users_file = directory.path().join("users.json");
     write_users(&users_file, users).await;
-    let public_url_file = directory.path().join("public-url");
+    let public_url_file = directory.path().join("bases-web");
     let public_url = if public_url_file.exists() {
         fs::read_to_string(&public_url_file).unwrap()
     } else {
@@ -653,7 +766,7 @@ async fn start_config(directory: &Directory, users: &[(&str, &str)]) -> Value {
         "render_listen_address": "127.0.0.1:0",
         "data_directory": directory.path().join("data"),
         "users_file": users_file,
-        "public_url": public_url,
+        "bases":{"web":public_url},
         "database_url": directory.database_url().unwrap_or_else(|| format!("sqlite:{}", directory.path().join("data/lorebay.sqlite3").display())),
         "org": {"name":"Team", "slug":"team"},
         "identity": {}, "telemetry": {}

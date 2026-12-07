@@ -23,7 +23,6 @@ lorebay-core.workspace = true
 lorebay-database.workspace = true
 lorebay-http.workspace = true
 lorebay-jobs.workspace = true
-lorebay-mcp.workspace = true
 lorebay-problem.workspace = true
 lorebay-types.workspace = true
 sea-orm = { workspace = true, features = ["with-chrono", "with-uuid"] }

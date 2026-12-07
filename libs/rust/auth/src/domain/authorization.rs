@@ -12,7 +12,7 @@ use url::{Host, Url};
 
 use super::access::PersonCaller;
 use super::caller::{PersonCallerError, VerifiedCaller};
-use super::{authorization_server_metadata, primary_key, random_id};
+use super::{primary_key, random_id};
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::oauth_code::ActiveModel;
 use crate::repository::OAuthClientRepository;
@@ -86,7 +86,7 @@ pub(crate) async fn decide_authorization(
     caller: &VerifiedCaller,
     input: AuthorizationInput,
     decision: AuthorizationDecision,
-    public_url: &str,
+    issuer: &str,
 ) -> Result<Secret<String>, AuthorizationError> {
     let caller = caller.person()?;
     let transaction = database.begin_write().await?;
@@ -116,7 +116,7 @@ pub(crate) async fn decide_authorization(
         }
         AuthorizationDecision::Decline => ("error", Secret::from("access_denied".to_owned())),
     };
-    let redirect = redirect_url(&input, public_url, response)?;
+    let redirect = redirect_url(&input, issuer, response)?;
     database.commit_write(transaction).await?;
     Ok(redirect)
 }
@@ -288,7 +288,7 @@ fn chosen_agent_name(
 
 fn redirect_url(
     input: &AuthorizationInput,
-    public_url: &str,
+    issuer: &str,
     response: (&str, Secret<String>),
 ) -> Result<Secret<String>, AuthorizationError> {
     let mut redirect = Url::parse(&input.redirect_uri)
@@ -305,7 +305,7 @@ fn redirect_url(
     if let Some(state) = &input.state {
         parameters.append_pair("state", state);
     }
-    parameters.append_pair("iss", &authorization_server_metadata(public_url).issuer);
+    parameters.append_pair("iss", issuer.trim_end_matches('/'));
     drop(parameters);
     Ok(Secret::from(String::from(redirect)))
 }

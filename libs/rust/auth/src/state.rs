@@ -8,7 +8,7 @@ use lorebay_config::SectionsError;
 use lorebay_core::LibraryState;
 use lorebay_database::Database;
 use lorebay_http::RateLimitStore;
-use lorebay_types::{Clock, Parts, PublicUrl};
+use lorebay_types::{Bases, Clock, Parts};
 use typed_builder::TypedBuilder;
 
 use crate::rate_limit::FixedRateLimit;
@@ -45,8 +45,8 @@ pub struct AuthState {
     pub rate_limits: Arc<dyn RateLimitStore>,
     pub clock: Arc<dyn Clock>,
     pub config: Config,
-    /// The public origin supplied as [`PublicUrl`] in Parts.
-    pub public_url: String,
+    /// Canonical surface addresses supplied as [`Bases`] in Parts.
+    pub bases: Bases,
 }
 
 impl Debug for AuthState {
@@ -83,7 +83,7 @@ pub fn state(parts: &Parts) -> Result<AuthState> {
                 .context("missing RateLimitStore")?,
         )
         .clock(parts.get::<Arc<dyn Clock>>().context("missing Clock")?)
-        .public_url(parts.get::<PublicUrl>().context("missing public URL")?.0)
+        .bases(parts.get::<Bases>().context("missing Bases")?)
         .config(config)
         .build())
 }

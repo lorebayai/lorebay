@@ -6,6 +6,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_http::Envelope;
 use lorebay_problem::FieldError;
+use lorebay_types::Bases;
 use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
@@ -45,7 +46,7 @@ pub(crate) struct DecisionRequest {
 }
 
 impl AuthorizationRequest {
-    fn validate(self, public_url: &str) -> Result<AuthorizationInput, AuthError> {
+    fn validate(self, bases: &Bases) -> Result<AuthorizationInput, AuthError> {
         if self.client_id.is_empty() {
             return Err(invalid_parameter("client_id"));
         }
@@ -69,8 +70,8 @@ impl AuthorizationRequest {
             return Err(invalid_parameter("code_challenge_method"));
         }
         if self.resource.as_deref().is_some_and(|resource| {
-            resource != authorization_server_metadata(public_url).issuer
-                && resource != mcp_resource(public_url)
+            resource != authorization_server_metadata(bases).issuer
+                && resource != mcp_resource(bases)
         }) {
             return Err(invalid_parameter("resource"));
         }
@@ -114,7 +115,7 @@ pub(crate) async fn read(
     body: Result<Json<AuthorizationRequest>, JsonRejection>,
 ) -> Result<Response, AuthError> {
     let Json(request) = body.map_err(invalid_json)?;
-    let input = request.validate(&state.public_url)?;
+    let input = request.validate(&state.bases)?;
     let details =
         authorization::read_authorization_request(state.database.connection(), &caller, &input)
             .await?;
@@ -130,8 +131,8 @@ pub(crate) async fn decide(
     body: Result<Json<DecisionRequest>, JsonRejection>,
 ) -> Result<Response, AuthError> {
     let Json(request) = body.map_err(invalid_json)?;
-    let public_url = &state.public_url;
-    let input = request.authorization.validate(public_url)?;
+    let bases = &state.bases;
+    let input = request.authorization.validate(bases)?;
     let decision = match request.decision {
         Decision::Approve => AuthorizationDecision::Approve {
             agent_name: request.agent_name,
@@ -143,9 +144,14 @@ pub(crate) async fn decide(
         },
         Decision::Decline => AuthorizationDecision::Decline,
     };
-    let redirect =
-        authorization::decide_authorization(&state.database, &caller, input, decision, public_url)
-            .await?;
+    let redirect = authorization::decide_authorization(
+        &state.database,
+        &caller,
+        input,
+        decision,
+        bases.api.as_str(),
+    )
+    .await?;
     let body = Envelope::<DecisionResponse>::builder()
         .data(DecisionResponse::builder().redirect_url(redirect).build())
         .build();

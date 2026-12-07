@@ -16,12 +16,12 @@ use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
 use lorebay_auth::ConsentPages;
 use lorebay_config::SectionSources;
-use lorebay_http::{BODY_IDLE_LIMIT, ROUTE_TIMEOUT};
+use lorebay_http::{BODY_IDLE_LIMIT, ROUTE_TIMEOUT, serve as serve_http};
 use lorebay_server::{Server, ServerCommand, ServerConfig};
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::{Notify, mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use tower::ServiceExt;
@@ -36,7 +36,7 @@ const CHUNK_SIZE: usize = 65536;
 #[tokio::test]
 async fn web_fallback_streams_browser_requests_and_responses() {
     let mut fixture = Fixture::new().await;
-    fixture.config.public_url = "https://lorebay.example.com:8443".into();
+    fixture.config.bases.web = Some("https://lorebay.example.com:8443".into());
     let uploaded = Arc::new(Notify::new());
     let sent = Arc::new(AtomicUsize::new(0));
     let finished = Arc::new(Notify::new());
@@ -239,11 +239,12 @@ async fn check_absolute_form(fixture: &Fixture) {
     upstream.abort();
 }
 
-async fn serve(router: Router) -> (String, JoinHandle<()>) {
+pub(crate) async fn serve(router: Router) -> (String, JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
     let serving = tokio::spawn(async move {
-        axum::serve(listener, router).await.unwrap();
+        let (_running, stopped) = watch::channel(false);
+        serve_http(listener, router, stopped).await.unwrap();
     });
     (origin, serving)
 }
@@ -458,6 +459,7 @@ async fn check_native(config: &ServerConfig) {
         ("GET", "/api", "404 Not Found"),
         ("GET", "/api/v1/missing", "404 Not Found"),
         ("GET", "/api/missing", "404 Not Found"),
+        ("GET", "/previews/x", "404 Not Found"),
         ("PUT", "/api/v1/sign-in", "405 Method Not Allowed"),
         ("GET", "/mcp/missing", "404 Not Found"),
     ] {

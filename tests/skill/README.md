@@ -25,7 +25,7 @@ moon run tests/skill:skill -- /path/to/config.json
 
 The direct equivalent is `python3 -B tests/skill/run.py CONFIG.json`.
 Add `--start-server SERVER.json` to manage a local server. Its users file and
-data directory must match the authorized homes, `public_url` the suite origin,
+data directory must match the authorized homes, `bases.web` the suite origin,
 and it must set `database_url`, `internal_listen_address` and
 `render_listen_address`. `--database-url POSTGRES_URL` selects
 a provisioned Postgres database. `--server PATH` selects the executable

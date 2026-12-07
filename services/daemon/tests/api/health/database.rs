@@ -5,7 +5,7 @@ use lorebay_database::MIGRATION_LOCK;
 
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
-use serde_json::json;
+use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::process::Child;
 use tokio::process::Command;
@@ -107,7 +107,7 @@ async fn startup_waits_for_postgres_transaction_lock_before_migrations() {
     wait_for_startup_lock(&observer, &startup).await;
     assert!(table_names(&observer).await.is_empty());
     transaction.commit().await.unwrap();
-    let mut child = startup.await.unwrap();
+    let (mut child, _) = startup.await.unwrap();
     assert!(
         table_names(&observer)
             .await
@@ -120,7 +120,10 @@ async fn startup_waits_for_postgres_transaction_lock_before_migrations() {
     assert!(!directory.path().join("data/lorebay.sqlite3").exists());
 }
 
-async fn wait_for_startup_lock(database: &DatabaseConnection, startup: &JoinHandle<Child>) {
+async fn wait_for_startup_lock(
+    database: &DatabaseConnection,
+    startup: &JoinHandle<(Child, Vec<Value>)>,
+) {
     timeout(TEST_TIMEOUT, async {
         loop {
             let waiting = database

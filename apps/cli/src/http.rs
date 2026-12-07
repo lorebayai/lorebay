@@ -69,7 +69,8 @@ impl Http {
     }
 
     pub async fn metadata(&self, server: &Url) -> Result<Metadata> {
-        let url = endpoint(server, "/.well-known/oauth-authorization-server")?;
+        // TODO(#352): discover the configured API base.
+        let url = endpoint(server, "/.well-known/oauth-authorization-server/api")?;
         let response = self
             .client
             .get(url)

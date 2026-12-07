@@ -625,9 +625,9 @@ async fn token_grants_fail_when_resource_is_not_lorebay() {
     form.pop();
     form.push(("resource", ""));
     assert_oauth_error(server.token_request(&form).await, "invalid_target").await;
-    let public_url = format!("http://{}", server.address);
+    let issuer = format!("http://{}/api", server.address);
     form.pop();
-    form.push(("resource", &public_url));
+    form.push(("resource", &issuer));
     let tokens = assert_tokens(server.token_request(&form).await).await;
     let mut refresh = vec![
         ("grant_type", "refresh_token"),
@@ -637,7 +637,7 @@ async fn token_grants_fail_when_resource_is_not_lorebay() {
     ];
     assert_oauth_error(server.token_request(&refresh).await, "invalid_target").await;
     refresh.pop();
-    refresh.push(("resource", &public_url));
+    refresh.push(("resource", &issuer));
     let renewed = assert_tokens(server.token_request(&refresh).await).await;
     assert_tokens(
         server

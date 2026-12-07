@@ -1,9 +1,29 @@
 #!/usr/bin/env python3
 import json
+import re
+import sys
 import tempfile
 from pathlib import Path
 
 from helpers import HERE, render, run
+
+for source in HERE.parent.rglob("*.py"):
+    compile(source.read_bytes(), str(source), "exec")
+rendered = render("lorebay.example.com", "/check")
+for name, endpoint in [("registration", "register"), ("device", "device")]:
+    block = re.search(
+        rf'map "\$request_method:\$uri" \$lorebay_{name} \{{(.*?)\n\}}',
+        rendered, re.S,
+    )
+    assert block is not None, f"Missing {name} map"
+    entries = dict(re.findall(
+        r'^\s*"([^"\n]+)"\s+(\$lorebay_caller);\s*$', block[1], re.M,
+    ))
+    assert entries == {f"POST:/api/oauth/{endpoint}": "$lorebay_caller"}, name
+    assert re.search(r'default\s+"";', block[1]), name
+if "--no-docker" in sys.argv[1:]:
+    print("Deployment Python syntax and registration/device maps passed; Docker checks skipped")
+    raise SystemExit(0)
 
 compose = run(
     "docker", "compose", "--env-file", HERE.parent / "docker/example.env",
@@ -13,8 +33,6 @@ compose = run(
 IMAGE = json.loads(compose.stdout)["services"]["nginx"]["image"]
 
 
-for source in HERE.parent.rglob("*.py"):
-    compile(source.read_bytes(), str(source), "exec")
 with tempfile.TemporaryDirectory(prefix="lorebay-nginx-") as temporary:
     directory = Path(temporary)
     run(
@@ -36,7 +54,7 @@ with tempfile.TemporaryDirectory(prefix="lorebay-nginx-") as temporary:
         directory / "certificate.pem",
         capture_output=True,
     )
-    (directory / "site.conf").write_text(render("lorebay.example.com", "/check"))
+    (directory / "site.conf").write_text(rendered)
     (directory / "live").symlink_to(".")
     (directory / "nginx.conf").write_text(
         "pid /tmp/nginx.pid;\nerror_log stderr;\nevents {}\nhttp {\n"
@@ -60,4 +78,4 @@ with tempfile.TemporaryDirectory(prefix="lorebay-nginx-") as temporary:
         "/check/nginx.conf",
     )
 run("sh", "-n", HERE.parent / "docker/start-nginx.sh")
-print("Deployment Python syntax and pinned nginx configuration checks passed")
+print("Deployment Python syntax, registration/device maps and pinned nginx configuration checks passed")

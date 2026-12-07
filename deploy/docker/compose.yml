@@ -5,7 +5,7 @@ services:
     image: ghcr.io/lorebayai/lorebayd:0.1.4
     restart: unless-stopped
     environment:
-      LOREBAY__PUBLIC_URL: https://${DOMAIN:?Set DOMAIN}${HTTPS_SUFFIX:-}
+      LOREBAY__BASES__WEB: https://${DOMAIN:?Set DOMAIN}${HTTPS_SUFFIX:-}
       LOREBAY__ORG__SLUG: ${ORG_SLUG:-team}
       LOREBAY__ORG__NAME: ${ORG_NAME:-Team}
       LOREBAY__LISTEN_ADDRESS: 0.0.0.0:8080

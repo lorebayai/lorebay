@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, Permissions};
+use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
@@ -27,7 +28,9 @@ async fn readiness_command_reports_ready_and_unreachable_servers() {
     let dotenv = server.directory.path().join("probe.env");
     fs::write(
         &config,
-        json!({"database_url":format!("sqlite:{}", server.directory.path().join("probe.sqlite3").display()), "org":{"name":"Team", "slug":"team"}, "listen_address": "127.0.0.1:0"}).to_string(),
+        json!({"database_url":format!("sqlite:{}", server.directory.path().join("probe.sqlite3").display()), "org":{"name":"Team", "slug":"team"}, "listen_address": "127.0.0.1:0",
+            "bases":{"web":"https://lorebay.test","api":"https://api.lorebay.test/v2"},
+            "telemetry":{"otlp_endpoint":"file:///tmp/lorebay-collector"}}).to_string(),
     )
     .unwrap();
     fs::write(
@@ -226,6 +229,33 @@ async fn shut_down_finishes_when_client_stalls() {
 
 #[tokio::test]
 async fn startup_creates_data_directory_private_to_its_user() {
+    let directory = Directory::from(TempDir::new().unwrap()).prepare().await;
+    let data = directory.path().join("notice-data");
+    let config = executable_config(directory.path(), &data, directory.database_url()).await;
+    let mut settings: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    for (bases, count) in [(json!({}), 1), (json!({"web":"http://127.0.0.1:8080"}), 0)] {
+        settings["bases"] = bases;
+        fs::write(&config, settings.to_string()).unwrap();
+        let (mut child, logs) = start_executable(&config).await;
+        let notices: Vec<_> = logs
+            .iter()
+            .filter(|entry| {
+                entry["fields"]["message"]
+                    .as_str()
+                    .is_some_and(|message| message.starts_with("bases.web is not set;"))
+            })
+            .collect();
+        assert_eq!(notices.len(), count, "{logs:?}");
+        if count == 1 {
+            assert!(
+                notices[0]["fields"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("http://127.0.0.1:8080")
+            );
+        }
+        stop_executable(&mut child).await;
+    }
     let directory = TempDir::new().unwrap();
     let data = directory.path().join("missing-parent/data");
     let database = data.join("lorebay.sqlite3");
@@ -237,7 +267,7 @@ async fn startup_creates_data_directory_private_to_its_user() {
             fs::set_permissions(&data, Permissions::from_mode(directory_mode)).unwrap();
             fs::set_permissions(&database, Permissions::from_mode(database_mode)).unwrap();
         }
-        let mut child = start_executable(&config).await;
+        let (mut child, _) = start_executable(&config).await;
         for (path, expected) in [
             (data.clone(), directory_mode),
             (database.clone(), database_mode),
@@ -626,7 +656,7 @@ async fn executable_config(directory: &Path, data: &Path, database_url: Option<S
             "listen_address": "127.0.0.1:0",
             "internal_listen_address": "127.0.0.1:0",
             "render_listen_address": "127.0.0.1:0",
-            "public_url": "http://127.0.0.1:8080",
+            "bases": {"web":"http://127.0.0.1:8080"},
             "users_file": users,
             "data_directory": data,
             "database_url": database_url.unwrap_or_else(|| format!("sqlite:{}", data.join("lorebay.sqlite3").display())),
@@ -638,7 +668,7 @@ async fn executable_config(directory: &Path, data: &Path, database_url: Option<S
     config
 }
 
-async fn start_executable(config: &Path) -> Child {
+async fn start_executable(config: &Path) -> (Child, Vec<Value>) {
     let mut child = Command::new("/bin/sh")
         .args(["-c", "umask 022; exec \"$0\" --config \"$1\""])
         .arg(env!("CARGO_BIN_EXE_lorebayd"))
@@ -651,6 +681,7 @@ async fn start_executable(config: &Path) -> Child {
         .kill_on_drop(true)
         .spawn()
         .unwrap();
+    let mut logs = Vec::new();
     let address = timeout(STARTUP_TIMEOUT, async {
         let mut lines = BufReader::new(child.stdout.as_mut().unwrap()).lines();
         loop {
@@ -660,8 +691,13 @@ async fn start_executable(config: &Path) -> Child {
                 .unwrap()
                 .expect("server stopped before listening");
             let entry: Value = serde_json::from_str(&line).unwrap();
-            if let Some(address) = entry["fields"]["listen_address"].as_str() {
-                break address.to_owned();
+            let address = entry["fields"]["listen_address"]
+                .as_str()
+                .or_else(|| entry["fields"]["internal_listen_address"].as_str())
+                .map(str::to_owned);
+            logs.push(entry);
+            if let Some(address) = address {
+                break address;
             }
         }
     })
@@ -677,7 +713,7 @@ async fn start_executable(config: &Path) -> Child {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-    child
+    (child, logs)
 }
 
 async fn stop_executable(child: &mut Child) {
@@ -731,6 +767,53 @@ async fn startup_refuses_empty_users_file() {
     assert_no_ready_log(&output.stdout);
     assert!(!data.join("signing.key").exists());
     assert!(!data.join("file-url-signing.key").exists());
+}
+
+#[tokio::test]
+async fn startup_refuses_cross_origin_api_for_embedded_pages() {
+    let web = "https://lorebay.test";
+    let api = "https://api.lorebay.test/v2";
+    let http_web = "http://127.0.0.1";
+    let https_loopback = "https://127.0.0.1/v2";
+    let other_port = "https://lorebay.test:8443/v2";
+    let default_port_web = "https://lorebay.test:443/web";
+    let same_origin_api = "https://lorebay.test/v2";
+    let ipv6_web = "http://[::1]:80/web";
+    let ipv6_api = "http://[::1]/api";
+    for (web, api, role, oauth, refused) in [
+        (http_web, https_loopback, "serve", true, true),
+        (web, api, "serve", true, true),
+        (web, other_port, "serve", true, true),
+        (default_port_web, same_origin_api, "serve", true, false),
+        (ipv6_web, ipv6_api, "serve", true, false),
+        (web, api, "work", true, false),
+        (web, api, "serve", false, false),
+    ] {
+        let directory = TempDir::new().unwrap();
+        let data = directory.path().join("data");
+        let config = executable_config(directory.path(), &data, None).await;
+        let mut settings: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+        settings["bases"] = json!({"web":web,"api":api});
+        settings["roles"] = json!([role]);
+        settings["release"] = json!({"oauth":oauth});
+        if refused {
+            settings["telemetry"] = json!({"otlp_endpoint":"file:///tmp/lorebay-collector"});
+            let occupied = TcpListener::bind("127.0.0.1:0").unwrap();
+            settings["listen_address"] = json!(occupied.local_addr().unwrap().to_string());
+            let output = refused_config(&config, &settings).await;
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(1), "{web}: {api}");
+            for expected in ["bases.api", "embedded pages", "same origin", "#353"] {
+                assert!(error.contains(expected), "{api}: {error}");
+            }
+            assert!(!error.contains("exporter"), "{error}");
+            assert!(!data.exists());
+        } else {
+            fs::write(&config, settings.to_string()).unwrap();
+            let (mut child, _) = start_executable(&config).await;
+            stop_executable(&mut child).await;
+        }
+    }
 }
 
 #[tokio::test]
@@ -887,7 +970,7 @@ async fn startup_refuses_users_file_without_bootstrap_org() {
     assert!(!data.exists());
     settings.as_object_mut().unwrap().remove("users_file");
     fs::write(&config, settings.to_string()).unwrap();
-    let mut child = start_executable(&config).await;
+    let (mut child, _) = start_executable(&config).await;
     stop_executable(&mut child).await;
 }
 

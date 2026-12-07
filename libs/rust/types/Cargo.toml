@@ -14,6 +14,7 @@ base64.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 typed-builder.workspace = true
+url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]

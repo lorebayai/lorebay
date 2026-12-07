@@ -17,27 +17,31 @@ use hyper_rustls::{HttpsConnectorBuilder, MaybeHttpsStream};
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use lorebay_http::{BODY_IDLE_LIMIT, ProblemResponse, ROUTE_TIMEOUT, server_internal};
+use lorebay_types::Bases;
 use tokio::net::TcpStream;
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep, sleep_until};
 use tower::BoxError;
 use tower::timeout::Timeout;
 use tower::util::BoxCloneSyncService;
-use url::{Position, Url};
+use url::Position;
 
 use crate::ServerConfig;
+use crate::bases::contains;
 
 #[derive(Clone, Debug)]
 pub(crate) struct WebProxy {
     client: Client<WebConnector, Body>,
     upstream: Uri,
     authority: HeaderValue,
+    web_path: String,
+    native_paths: Vec<String>,
 }
 
 type WebConnector = BoxCloneSyncService<Uri, MaybeHttpsStream<TokioIo<TcpStream>>, BoxError>;
 
 impl WebProxy {
-    pub fn new(config: &ServerConfig) -> Result<Option<Self>> {
+    pub fn new(config: &ServerConfig, bases: &Bases) -> Result<Option<Self>> {
         let Some(upstream) = config.web_process_origin()? else {
             return Ok(None);
         };
@@ -56,8 +60,20 @@ impl WebProxy {
                     ROUTE_TIMEOUT,
                 ))),
             upstream: upstream.origin().ascii_serialization().parse::<Uri>()?,
-            authority: Url::parse(&config.public_url)?[Position::BeforeHost..Position::AfterPort]
-                .parse()?,
+            authority: bases.web[Position::BeforeHost..Position::AfterPort].parse()?,
+            web_path: bases.web.path().trim_end_matches('/').to_owned(),
+            native_paths: [&bases.api, &bases.mcp]
+                .into_iter()
+                .chain(bases.previews.iter())
+                .filter(|base| base.origin() == bases.web.origin())
+                .map(|base| base.path().trim_end_matches('/').to_owned())
+                .chain(
+                    bases
+                        .previews
+                        .is_none()
+                        .then(|| format!("{}/previews", bases.web.path().trim_end_matches('/'))),
+                )
+                .collect(),
         }))
     }
 
@@ -103,14 +119,13 @@ pub(crate) fn public_web(router: Router, proxy: Option<WebProxy>) -> Router {
 
 async fn dispatch(State(proxy): State<WebProxy>, request: Request, next: Next) -> Response {
     let path = request.uri().path();
-    let native_branch = ["/api", "/mcp"].iter().any(|prefix| {
-        path == *prefix
-            || path
-                .strip_prefix(prefix)
-                .is_some_and(|tail| tail.starts_with('/'))
-    });
+    let native_branch = proxy
+        .native_paths
+        .iter()
+        .any(|prefix| contains(prefix, path));
     if request.extensions().get::<MatchedPath>().is_some()
         || native_branch
+        || !contains(&proxy.web_path, path)
         || request.method() == Method::CONNECT
         || request.uri().scheme().is_some()
         || request.uri().authority().is_some()

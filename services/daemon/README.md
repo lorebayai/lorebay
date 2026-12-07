@@ -53,7 +53,10 @@ changes no process environment. Relative paths use the working directory.
 | `data_directory` | `data` | Nonempty directory for signing keys and local files |
 | `users_file` | Unset | Optional nonempty YAML or JSON users file |
 | `web_process_url` | None | HTTP(S) upstream origin (default ports normalize) for streamed Public web fallback; unset forwards nothing; native consent/device pages, health and API/MCP win; Internal/Render never forward |
-| `public_url` | `http://127.0.0.1:8080` | HTTP(S) origin; optional trailing `/` |
+| `bases.web` | `http://127.0.0.1:8080` | Public web and signed-file base; omission logs one notice; a web prefix also requires moving nginx's `/files/` upload location |
+| `bases.api` | Web origin + `/api` | Web API `/v1`, OAuth protocol and issuer base; must share the web origin while serving embedded consent pages; stock Docker/native nginx covers default bases only: custom API prefixes require updating the login, registration, device and verification per-caller maps in [nginx.conf.in](../../deploy/common/nginx.conf.in), then validating with `nginx -t` and reloading nginx |
+| `bases.mcp` | Web origin + `/mcp` | MCP endpoint and allowed Origin |
+| `bases.previews` | None | Optional preview base; omission serves native `/previews` beneath web |
 | `org.name` | `Team` | 1..100 characters, with at least one non-whitespace character |
 | `org.slug` | `team` | 1..63 lowercase ASCII letters, digits or hyphens, starting and ending with a letter or digit; words on the [shared reserved list](../../libs/rust/types/src/reserved.rs) and all one- or two-character words are refused |
 | `org.bootstrap` | `true` | Off refuses a users file |
@@ -79,19 +82,17 @@ changes no process environment. Relative paths use the working directory.
 | `notifier`, `notifications`, `previews`, `live` | Empty | Owning crate's configuration |
 | `upload_url_lifetime_seconds` | `900` | Positive upload and download URL lifetime |
 | `upload_size_limit_bytes` | `5000000000` | 1..5000000000 bytes |
-| `upload_concurrency_limit` | `4` | Positive concurrent upload limit |
-| `upload_idle_timeout_seconds` | `30` | Positive wait for an upload chunk |
+| `upload_concurrency_limit`, `upload_idle_timeout_seconds` | `4`, `30` | Positive concurrent upload limit and wait for an upload chunk |
 | `file_cleanup_interval_seconds` | `3600` | Positive file worker interval |
-| `credential_cleanup_interval_seconds` | `300` | Positive credential worker interval |
-| `unused_client_lifetime_seconds` | `2592000` | Positive unused-client cleanup age |
+| `credential_cleanup_interval_seconds`, `unused_client_lifetime_seconds` | `300`, `2592000` | Positive credential worker interval and unused-client cleanup age |
 | `abandoned_file_lifetime_seconds`, `orphaned_file_lifetime_seconds` | `86400` | Greater than upload URL lifetime; orphan age also exceeds idle timeout |
 
 `LOREBAY__ROLES=serve,work` sets roles in dotenv or the environment.
 Each process on a shared host needs distinct listener addresses.
 A changed org name or slug renames the same org at the next start. Set
-`public_url` to the origin clients reach, including through a TLS proxy.
-Use HTTPS outside loopback. Rate limits group IPv4 peers and IPv6 /64s;
-behind a proxy callers share its budget unless trusted proxies are configured.
+`bases` to the addresses clients reach. Use HTTPS outside loopback.
+First segments must be reserved; overlaps are refused except root web.
+Rate limits group IPv4 peers and IPv6 /64s; untrusted proxies share a budget.
 Logs exclude configuration dumps and credentials. Startup creates the data
 directory, `uploads/` and `agent_files/` with mode `0700`. New SQLite files
 use `0600`; existing modes stay unchanged. `signing.key` and

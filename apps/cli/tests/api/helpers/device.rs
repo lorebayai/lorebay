@@ -12,10 +12,10 @@ pub async fn reject_device_login(server: &Server, error: &str) -> Output {
     let url = format!("http://{}", listener.local_addr().unwrap());
     let replies = [
         (
-            "GET /.well-known/oauth-authorization-server ".to_owned(),
+            "GET /.well-known/oauth-authorization-server/api ".to_owned(),
             "200 OK",
             json!({
-                "issuer": url,
+                "issuer": format!("{url}/api"),
                 "authorization_endpoint": format!("{url}{}", oauth("/authorize")),
                 "token_endpoint": format!("{url}{}", oauth("/token")),
                 "device_authorization_endpoint": format!("{url}{}", oauth("/device")),

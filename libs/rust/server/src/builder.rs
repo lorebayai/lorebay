@@ -26,19 +26,20 @@ use lorebay_storage::{
     ErasureRegistry, KeyProvider, PurgeFunction, StorageError, default_blob_store,
     default_key_provider, purge_functions,
 };
-use lorebay_types::{Clock, Parts, PublicUrl, Surface, SystemClock};
+use lorebay_types::{Bases, Clock, Parts, Surface, SystemClock};
 use sea_orm::DatabaseConnection;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tokio::time::{sleep, timeout};
 
+use crate::bases::resolve as resolve_bases;
 use crate::consumers::oss_consumers;
 use crate::data_directory::create_data_directory;
 use crate::jobs::oss_jobs;
 use crate::library::{library_settings, library_state};
 use crate::listeners::Listeners;
-use crate::refusals::{check_routes, check_server_jobs};
+use crate::refusals::{check_public_routes, check_routes, check_server_jobs};
 use crate::release_gates::released;
 use crate::router::Routers;
 use crate::server_setting;
@@ -223,6 +224,8 @@ impl ServerBuilder {
 
     async fn run_server(self) -> Result<()> {
         self.config.validate()?;
+        check_routes(&self.routes)?;
+        check_public_routes(&self.routes, &resolve_bases(&self.config.bases)?)?;
         let listeners = Listeners::bind(&self.config).await?;
         let mut interrupt = signal(SignalKind::interrupt()).context("cannot watch SIGINT")?;
         let mut terminate = signal(SignalKind::terminate()).context("cannot watch SIGTERM")?;
@@ -282,6 +285,8 @@ impl ServerBuilder {
     async fn assemble(&mut self) -> Result<(Routers, Arc<AtomicBool>, DatabaseConnection)> {
         self.config.validate()?;
         check_routes(&self.routes)?;
+        let bases = resolve_bases(&self.config.bases)?;
+        check_public_routes(&self.routes, &bases)?;
         let jobs = [oss_jobs(&self.config), take(&mut self.jobs)].concat();
         check_server_jobs(&jobs)?;
         let types = TypeRegistry::new([core_types(), take(&mut self.notification_types)].concat())
@@ -298,7 +303,10 @@ impl ServerBuilder {
         self.parts.insert(jobs);
         self.parts.insert(take(&mut self.mcp_tools));
         self.parts.insert(released(&self.config, self.surfaces));
-        // TODO(#347): insert the surface bases.
+        if self.config.bases.web.is_none() {
+            tracing::info!("bases.web is not set; using the default http://127.0.0.1:8080");
+        }
+        self.parts.insert(bases);
         let (state, database) = self.open_parts().await?;
         let ready = Arc::new(AtomicBool::new(false));
         let routers = Routers::new(
@@ -404,7 +412,11 @@ impl ServerBuilder {
         let org_tenant = self.parts.get::<OrgTenant>().context("missing OrgTenant")?;
         let identity = Arc::new(Identity::new(
             &self.config.identity,
-            &self.config.public_url,
+            self.parts
+                .get::<Bases>()
+                .context("missing Bases")?
+                .api
+                .as_str(),
             &self.config.data_directory,
             &self.parts,
             org_tenant.clone(),
@@ -413,9 +425,10 @@ impl ServerBuilder {
         if self.parts.get::<Arc<dyn ConsentPages>>().is_none() {
             self.parts.insert(default_consent_pages());
         }
-        let settings = library_settings(&self.config, &self.mcp_server_name);
+        let bases = self.parts.get::<Bases>().context("missing Bases")?;
+        let settings = library_settings(&self.config, &bases, &self.mcp_server_name);
         let storage = Arc::new(
-            LocalDirectory::open(&self.config, settings.upload_size_limit)
+            LocalDirectory::open_with_web(&self.config, settings.upload_size_limit, &bases.web)
                 .await
                 .with_context(|| {
                     format!(
@@ -439,7 +452,6 @@ impl ServerBuilder {
 
 fn insert_sections(parts: &mut Parts, config: &ServerConfig) {
     parts.insert(config.identity.clone());
-    parts.insert(PublicUrl(config.public_url.clone()));
     parts.insert(config.core.clone());
     parts.insert(config.http.clone());
     parts.insert(config.jobs.clone());

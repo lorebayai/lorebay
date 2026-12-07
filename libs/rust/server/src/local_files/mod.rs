@@ -30,6 +30,7 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::ServerConfig;
+use crate::bases::resolve as resolve_bases;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -45,6 +46,15 @@ pub struct LocalDirectory {
 
 impl LocalDirectory {
     pub async fn open(config: &ServerConfig, size_limit: u64) -> Result<Self> {
+        let bases = resolve_bases(&config.bases)?;
+        Self::open_with_web(config, size_limit, &bases.web).await
+    }
+
+    pub(crate) async fn open_with_web(
+        config: &ServerConfig,
+        size_limit: u64,
+        web: &Url,
+    ) -> Result<Self> {
         let files = config.data_directory.join("agent_files");
         let temporary = config.data_directory.join("uploads");
         create_storage_directory(&files).await?;
@@ -56,7 +66,7 @@ impl LocalDirectory {
             .files(files)
             .temporary(temporary)
             .key(load_key(&config.data_directory)?)
-            .origin(config.public_url.trim_end_matches('/'))
+            .origin(web.as_str().trim_end_matches('/'))
             .size_limit(size_limit)
             .idle_timeout(Duration::from_secs(config.upload_idle_timeout_seconds))
             .slots(Arc::new(Semaphore::new(

@@ -1,6 +1,7 @@
 "use strict";
 
 (() => {
+  const apiPath = "__LOREBAY_API_PATH__";
   interface Tokens {
     access_token: string;
     refresh_token: string;
@@ -58,7 +59,7 @@
       "Content-Type": "application/json",
     };
     if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
-    const response = await fetch(`/api/v1/${path}`, {
+    const response = await fetch(`${apiPath}/v1/${path}`, {
       method,
       headers,
       body: JSON.stringify(body),
