@@ -1,0 +1,160 @@
+import { execFile, spawn } from "node:child_process";
+import { createInterface } from "node:readline";
+import { promisify } from "node:util";
+
+/** A CLI failure, as `--output json` prints it on standard error. */
+export interface CliProblem {
+  readonly code: string;
+  readonly exit_code: number;
+  readonly detail: string;
+  readonly errors?: readonly unknown[];
+}
+
+/** What one CLI command printed with `--output json`, and how it exited. */
+export interface CliResult {
+  readonly exitCode: number;
+  /** Each JSON object printed on standard output, in order. */
+  readonly output: readonly unknown[];
+  /** The failure printed on standard error; absent when it printed none, as a `waiting` or `partly_done` result does. */
+  readonly problem?: CliProblem;
+}
+
+/** The CLI under test, run with one person's home. */
+export interface Cli {
+  /** Runs `lorebay <args> --output json`. */
+  run(...args: string[]): Promise<CliResult>;
+}
+
+/** The executable, its home folder and the authority it trusts. */
+export interface CliSetup {
+  readonly executable: string;
+  readonly home: string;
+  readonly certificateFile?: string;
+}
+
+const run = promisify(execFile);
+const codeLine = /Code ([0-9A-Z]+-[0-9A-Z]+)\./;
+
+function environment({ home, certificateFile }: CliSetup) {
+  return certificateFile
+    ? { LOREBAY_HOME: home, SSL_CERT_FILE: certificateFile }
+    : { LOREBAY_HOME: home };
+}
+
+function jsonLines(text: string): unknown[] {
+  return text
+    .split("\n")
+    .filter((line) => line.trim() !== "")
+    .map((line): unknown => JSON.parse(line));
+}
+
+function detail(text: string): string {
+  return text.trim() ? `: ${text.trim()}` : "";
+}
+
+function isExit(
+  error: unknown,
+): error is { code: number; stdout: string; stderr: string } {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    typeof error.code === "number"
+  );
+}
+
+function readExit(
+  exitCode: number,
+  stdout: string,
+  stderr: string,
+): CliResult | undefined {
+  try {
+    const output = jsonLines(stdout);
+    if (stderr.trim()) {
+      return { exitCode, output, problem: JSON.parse(stderr) as CliProblem };
+    }
+    return output.length > 0 ? { exitCode, output } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function cliFor(setup: CliSetup): Cli {
+  return {
+    async run(...args) {
+      try {
+        const { stdout } = await run(
+          setup.executable,
+          [...args, "--output", "json"],
+          {
+            env: environment(setup),
+            timeout: 60_000,
+            maxBuffer: 64 * 1024 * 1024,
+          },
+        );
+        return { exitCode: 0, output: jsonLines(stdout) };
+      } catch (error) {
+        if (!isExit(error)) throw error;
+        const result = readExit(error.code, error.stdout, error.stderr);
+        if (result) return result;
+        const command = ["lorebay", ...args.slice(0, 1)].join(" ");
+        throw new Error(
+          `${command} exited ${String(error.code)} without JSON output${detail(error.stderr)}`,
+        );
+      }
+    },
+  };
+}
+
+/** Runs `lorebay login`, hands the code it prints to `confirm`, and waits for the CLI to sign in. */
+export async function logIn(
+  setup: CliSetup,
+  server: string,
+  confirm: (code: string) => Promise<void>,
+): Promise<void> {
+  const child = spawn(setup.executable, ["login", server], {
+    env: environment(setup),
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 120_000,
+  });
+  const errorLines: string[] = [];
+  const closed = new Promise<{ ok: boolean; how: string }>(
+    (resolve, reject) => {
+      child.once("error", reject);
+      child.once("close", (code, signal) => {
+        resolve({
+          ok: code === 0,
+          how: signal ? `terminated by ${signal}` : `exited ${String(code)}`,
+        });
+      });
+    },
+  );
+  try {
+    const code = await new Promise<string>((resolve, reject) => {
+      for (const stream of [child.stdout, child.stderr]) {
+        createInterface({ input: stream }).on("line", (line) => {
+          if (stream === child.stderr) errorLines.push(line);
+          const match = codeLine.exec(line);
+          if (match?.[1]) resolve(match[1]);
+        });
+      }
+      void closed.then(({ how }) => {
+        reject(
+          new Error(
+            `lorebay login ${how} before printing a code${detail(errorLines.join(" "))}`,
+          ),
+        );
+      }, reject);
+    });
+    await confirm(code);
+    const { ok, how } = await closed;
+    if (!ok) {
+      const said = errorLines.filter((line) => !line.includes(code));
+      throw new Error(
+        `lorebay login ${how} after its code was confirmed${detail(said.join(" "))}`,
+      );
+    }
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+  }
+}

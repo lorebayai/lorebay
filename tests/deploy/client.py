@@ -16,6 +16,7 @@ from playwright.sync_api import sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "common"))
 from clients import Agent, Clients, require
+# TODO(#468): run the @lorebay/e2e journeys from this client image.
 from journeys import run_journeys
 
 

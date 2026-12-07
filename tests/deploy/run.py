@@ -404,6 +404,7 @@ class Suite:
         self.copy(self.root / "lorebay/lorebay", name, "/usr/local/bin/lorebay")
         self.copy(HERE / "fixtures.py", name, "/fixtures.py")
         self.copy(HERE.parent / "common/clients.py", name, "/common/clients.py")
+        # TODO(#468): run the @lorebay/e2e journeys from this client image.
         self.copy(HERE.parent / "e2e/journeys.py", name, "/journeys.py")
         self.execute(name, "certutil", "-N", "--empty-password", "-d", "sql:/root/.pki/nssdb")
         self.execute(

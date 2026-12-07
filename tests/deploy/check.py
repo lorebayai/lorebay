@@ -4,7 +4,7 @@ from pathlib import Path
 
 directory = Path(__file__).parent
 paths = [*directory.glob("*.py"), *directory.glob("Dockerfile.*"), *directory.parent.glob("common/*.py")]
-for path in [*paths, directory.parent / "e2e/journeys.py"]:
+for path in paths:
     source = path.read_text()
     if path.suffix == ".py":
         compile(source, str(path), "exec")
