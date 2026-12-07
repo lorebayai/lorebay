@@ -5,6 +5,15 @@ use typed_builder::TypedBuilder;
 
 use crate::AppState;
 
+/// Capabilities a host's routes contribute to discovery.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Capability {
+    /// Offered only when the route has no surface or its surface is released.
+    CreateOrg,
+    /// Offered whenever the route declares it, regardless of its surface.
+    ManyOrgs,
+}
+
 /// The listener that serves a host route.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Listener {
@@ -26,7 +35,7 @@ pub struct HostRoute {
     pub limits: RouteLimits,
     #[builder(default = None)]
     pub surface: Option<Surface>,
-    /// The capability these routes provide, such as `many_orgs`.
-    #[builder(default = None)]
-    pub provides: Option<&'static str>,
+    /// The capabilities these routes provide.
+    #[builder(default = Vec::new())]
+    pub provides: Vec<Capability>,
 }

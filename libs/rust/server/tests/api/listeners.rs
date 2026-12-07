@@ -370,6 +370,7 @@ async fn internal_route_is_unreachable_on_the_public_listener() {
             "{response}"
         );
     }
+    assert_discovery_listeners(&config).await;
     let response = request(config.listen_address, "POST", "/help/plain", "bad body").await;
     assert!(response.starts_with("HTTP/1.1 404 Not Found"), "{response}");
     let response = request(config.listen_address, "POST", "/docs/private", "bad body").await;
@@ -378,6 +379,28 @@ async fn internal_route_is_unreachable_on_the_public_listener() {
     serving.abort();
     let _ = serving.await;
     fixture.close().await;
+}
+
+async fn assert_discovery_listeners(config: &ServerConfig) {
+    let internal_discovery = request(
+        config.internal_listen_address.unwrap(),
+        "GET",
+        "/v1/discovery",
+        "",
+    )
+    .await;
+    let public_discovery = request(config.listen_address, "GET", "/api/v1/discovery", "").await;
+    for response in [&internal_discovery, &public_discovery] {
+        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+        assert!(
+            response.contains("content-type: application/json"),
+            "{response}"
+        );
+    }
+    assert_eq!(
+        internal_discovery.split_once("\r\n\r\n").unwrap().1,
+        public_discovery.split_once("\r\n\r\n").unwrap().1
+    );
 }
 
 #[tokio::test]

@@ -15,10 +15,12 @@ pub use refusals::ServerError;
 mod app_state;
 mod bases;
 mod builder;
+mod capabilities;
 mod command;
 mod config;
 mod consumers;
 mod data_directory;
+mod discovery;
 #[expect(
     clippy::arbitrary_source_item_ordering,
     reason = "sea-orm-cli emits columns in database order"

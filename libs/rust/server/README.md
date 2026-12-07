@@ -12,8 +12,8 @@ identity and constructs the library, auth and Web API states, returning the
 Public router without binding listeners. Both entry points insert absent
 `server_setting` defaults: unlimited quotas, everyone as creators and admins
 as ownerless takers; existing values and timestamps survive restarts. It adds
-health, readiness and problem fallback routes. With `org.bootstrap` on, the org
-directory creates or renames the org at start, with or without a users file.
+health, readiness, discovery and problem fallback routes. With `org.bootstrap`
+on, it creates or renames the org at start, with or without a users file.
 Org changes commit through Core's `finish_write` with their full records;
 an unchanged org forwards an empty collection in the original transaction.
 It creates users-file accounts and personal namespaces, then syncs org people.

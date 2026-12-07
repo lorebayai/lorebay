@@ -18,10 +18,11 @@ use tower::{ServiceExt, service_fn};
 use url::Url;
 
 use crate::bases::{base_authority, request_authority};
-use crate::previews;
+use crate::discovery::DISCOVERY_PATH;
 use crate::release_gate::gate;
 use crate::web_proxy::{WebProxy, public_web};
 use crate::{AppState, HostRoute, Listener, fallback, health};
+use crate::{discovery, previews};
 
 pub(crate) struct Routers {
     pub public: Router,
@@ -77,6 +78,7 @@ impl Routers {
 
 /// Logical OSS route families; edits to OSS or health routes must update this list.
 pub(crate) const OSS_ROUTES: &[&str] = &[
+    DISCOVERY_PATH,
     "/v1/agents",
     "/v1/users",
     "/v1/device-sign-in-request",
@@ -191,19 +193,26 @@ fn origin_routes(state: &AppState, host_routes: Vec<HostRoute>) -> Vec<(Url, Rou
     origins
         .into_values()
         .map(|(base, routes)| {
-            let metadata_origin = [&bases.web, &bases.api, &bases.mcp]
-                .iter()
-                .any(|surface| surface.origin() == base.origin());
-            (
-                base,
-                if metadata_origin {
-                    routes.merge(metadata(state))
-                } else {
-                    routes
-                },
-            )
+            let routes = origin_mirrors(&base, routes, state);
+            (base, routes)
         })
         .collect()
+}
+
+fn origin_mirrors(base: &Url, routes: Router<AppState>, state: &AppState) -> Router<AppState> {
+    let bases = &state.bases;
+    if ![&bases.web, &bases.api, &bases.mcp]
+        .iter()
+        .any(|surface| surface.origin() == base.origin())
+    {
+        return routes;
+    }
+    let routes = routes.merge(metadata(state));
+    if base.origin() == bases.api.origin() && bases.api.path() == "/" {
+        routes
+    } else {
+        routes.nest("/v1", discovery::routes())
+    }
 }
 
 fn metadata(state: &AppState) -> Router<AppState> {
@@ -240,6 +249,7 @@ fn branches(
             WEB_API_SURFACE,
             Some(WEB_API_SURFACE),
         )
+        .merge(discovery::routes())
         .merge(lorebay_live::routes())
         .merge(lorebay_notifications::routes()),
     );

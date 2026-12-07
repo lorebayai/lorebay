@@ -4,7 +4,7 @@ use lorebay_types::{Released, Surface};
 
 use crate::ServerConfig;
 
-pub(crate) fn released(config: &ServerConfig, host: &[Surface]) -> Released {
+pub(crate) fn released(config: &ServerConfig, host: &[Surface]) -> (Released, Vec<Surface>) {
     let mut defaults: HashMap<_, _> = CORE_RELEASES
         .iter()
         .map(|(surface, on)| (surface.0, *on))
@@ -21,14 +21,17 @@ pub(crate) fn released(config: &ServerConfig, host: &[Surface]) -> Released {
             );
         }
     }
-    Released::builder()
-        .surfaces(
-            defaults
-                .into_iter()
-                .filter_map(|(name, on)| on.then_some(Surface(name)))
-                .collect::<HashSet<_>>(),
-        )
-        .build()
+    let mut seen = HashSet::new();
+    let surfaces: Vec<_> = CORE_RELEASES
+        .iter()
+        .map(|(surface, _)| *surface)
+        .chain(host.iter().copied())
+        .filter(|surface| defaults[surface.0] && seen.insert(*surface))
+        .collect();
+    let released = Released::builder()
+        .surfaces(surfaces.iter().copied().collect::<HashSet<_>>())
+        .build();
+    (released, surfaces)
 }
 
 const CORE_RELEASES: &[(Surface, bool)] = &[

@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use axum::body::Bytes;
 use axum::extract::FromRef;
 use lorebay_auth::AuthState;
 use lorebay_live::LiveState;
@@ -21,11 +22,13 @@ pub struct AppState {
     mcp: McpState,
     notifications: NotificationsState,
     released: Released,
+    discovery: Bytes,
 }
 
 impl AppState {
     pub(crate) fn new(parts: &Parts, config: &ServerConfig) -> Result<Self> {
         Ok(Self {
+            discovery: parts.get::<Bytes>().context("missing discovery")?,
             bases: parts.get::<Bases>().context("missing Bases")?,
             web_api: WebApiParts::new(parts)?,
             web_proxy: WebProxy::new(config, &parts.get::<Bases>().context("missing Bases")?)?,
@@ -65,5 +68,11 @@ impl FromRef<AppState> for NotificationsState {
 impl FromRef<AppState> for Released {
     fn from_ref(state: &AppState) -> Self {
         state.released.clone()
+    }
+}
+
+impl FromRef<AppState> for Bytes {
+    fn from_ref(state: &AppState) -> Self {
+        state.discovery.clone()
     }
 }

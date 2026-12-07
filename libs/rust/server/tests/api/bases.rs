@@ -6,10 +6,12 @@ use hyper_util::rt::TokioExecutor;
 use lorebay_server::{Server, ServerConfig};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
 use tower::ServiceExt;
 use url::Url;
 
 use crate::helpers::{Fixture, sign_in};
+use crate::release::CORE_SURFACES;
 use crate::web_proxy::serve;
 
 type Reply = (StatusCode, HeaderMap, Bytes);
@@ -27,17 +29,8 @@ async fn same_paths_under_one_two_and_three_hosts() {
     ] {
         let mut fixture = Fixture::new().await;
         let _ = sign_in(&mut fixture).await;
-        let (observed, mut calls) = mpsc::unbounded_channel();
-        let (upstream_url, upstream) = serve(Router::new().fallback(move || {
-            observed.send(()).unwrap();
-            async { "web" }
-        }))
-        .await;
-        let mut config: ServerConfig =
-            serde_json::from_value(json!({"bases":bases, "web_process_url":upstream_url})).unwrap();
-        config.database_url = fixture.config.database_url.clone();
-        config.data_directory = fixture.directory.path().to_owned();
-        config.users_file = fixture.config.users_file.clone();
+        let (upstream_url, upstream, mut calls) = recording_upstream().await;
+        let config = origin_config(&fixture, &bases, &upstream_url);
         let web = Url::parse(bases["web"].as_str().unwrap()).unwrap();
         let api = Url::parse(
             &bases["api"]
@@ -130,29 +123,7 @@ async fn assert_topology(
     calls: &mut mpsc::UnboundedReceiver<()>,
 ) {
     let (public, serving) = serve(router).await;
-    let client = Client::builder(TokioExecutor::new()).build_http::<Body>();
-    let call = async |method: &str, path: &str, host: &str, token: Option<&str>, body: Value| {
-        let mut request = Request::builder()
-            .method(method)
-            .uri(format!("{public}{path}"))
-            .header("host", host)
-            .header("content-type", "application/json")
-            .header("forwarded", "host=unknown.invalid")
-            .header("x-forwarded-host", "unknown.invalid");
-        if let Some(token) = token {
-            request = request.header("authorization", format!("Bearer {token}"));
-        }
-        let response = client
-            .request(request.body(Body::from(body.to_string())).unwrap())
-            .await
-            .unwrap();
-        let (parts, body) = response.into_parts();
-        (
-            parts.status,
-            parts.headers,
-            to_bytes(Body::new(body), 65536).await.unwrap(),
-        )
-    };
+    let call = caller(public);
     let token = assert_api_and_mcp(bases, &call).await;
     assert!(calls.try_recv().is_err());
     assert_metadata_mirrors(bases, &call).await;
@@ -381,4 +352,124 @@ async fn assert_mcp_endpoint(
             mcp.path().trim_end_matches('/')
         )
     );
+}
+
+async fn recording_upstream() -> (String, JoinHandle<()>, mpsc::UnboundedReceiver<()>) {
+    let (observed, calls) = mpsc::unbounded_channel();
+    let (url, serving) = serve(Router::new().fallback(move || {
+        observed.send(()).unwrap();
+        async { "web" }
+    }))
+    .await;
+    (url, serving, calls)
+}
+
+fn origin_config(fixture: &Fixture, bases: &Value, upstream: &str) -> ServerConfig {
+    let mut config: ServerConfig =
+        serde_json::from_value(json!({"bases":bases, "web_process_url":upstream})).unwrap();
+    config.database_url = fixture.config.database_url.clone();
+    config.data_directory = fixture.directory.path().to_owned();
+    config.users_file = fixture.config.users_file.clone();
+    config
+}
+
+fn caller(public: String) -> impl AsyncFn(&str, &str, &str, Option<&str>, Value) -> Reply {
+    let client = Client::builder(TokioExecutor::new()).build_http::<Body>();
+    async move |method: &str, path: &str, host: &str, token: Option<&str>, body: Value| {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(format!("{public}{path}"))
+            .header("host", host)
+            .header("content-type", "application/json")
+            .header("forwarded", "host=unknown.invalid")
+            .header("x-forwarded-host", "unknown.invalid");
+        if let Some(token) = token {
+            request = request.header("authorization", format!("Bearer {token}"));
+        }
+        let response = client
+            .request(request.body(Body::from(body.to_string())).unwrap())
+            .await
+            .unwrap();
+        let (parts, body) = response.into_parts();
+        (
+            parts.status,
+            parts.headers,
+            to_bytes(Body::new(body), 65536).await.unwrap(),
+        )
+    }
+}
+
+#[tokio::test]
+async fn discovery_from_any_base_names_the_others() {
+    for bases in [
+        json!({}),
+        json!({"web":"https://lorebay.test", "api":"https://api.lorebay.test", "mcp":"https://mcp.lorebay.test"}),
+        json!({"web":"https://lorebay.test", "api":"https://api.lorebay.test", "mcp":"https://mcp.lorebay.test", "previews":"https://previews.lorebay.test"}),
+    ] {
+        let fixture = Fixture::new().await;
+        let (upstream_url, upstream, mut calls) = recording_upstream().await;
+        let router = Server::builder(origin_config(&fixture, &bases, &upstream_url))
+            .build()
+            .await
+            .unwrap();
+        let (public, serving) = serve(router).await;
+        let call = caller(public);
+        let web = bases["web"].as_str().unwrap_or("http://127.0.0.1:8080");
+        let api = bases["api"].as_str().unwrap_or("http://127.0.0.1:8080/api");
+        let mcp = bases["mcp"].as_str().unwrap_or("http://127.0.0.1:8080/mcp");
+        let expected =
+            default_discovery(json!({"web":web,"api":api,"mcp":mcp,"previews":bases["previews"]}));
+        let mut canonical = None;
+        for (base, path) in [
+            (web, "/v1/discovery"),
+            (api, "/v1/discovery"),
+            (mcp, "/v1/discovery"),
+            (
+                api,
+                if bases["api"].is_null() {
+                    "/api/v1/discovery"
+                } else {
+                    "/v1/discovery"
+                },
+            ),
+        ] {
+            let host = Url::parse(base).unwrap().authority().to_owned();
+            for bearer in [None, Some("bad")] {
+                let (status, headers, body) = call("GET", path, &host, bearer, Value::Null).await;
+                assert_eq!(status, 200, "{host}{path}");
+                assert_eq!(headers["content-type"], "application/json");
+                assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), expected);
+                assert_eq!(&body, canonical.get_or_insert_with(|| body.clone()));
+            }
+        }
+        if let Some(previews) = bases["previews"].as_str() {
+            let host = Url::parse(previews).unwrap().authority().to_owned();
+            assert_eq!(
+                call("GET", "/v1/discovery", &host, None, Value::Null)
+                    .await
+                    .0,
+                404
+            );
+        }
+        assert!(calls.try_recv().is_err());
+        serving.abort();
+        upstream.abort();
+        fixture.close().await;
+    }
+}
+
+fn default_discovery(bases: Value) -> Value {
+    json!({
+        "edition":"self-hosted", "bases":bases,
+        "surfaces":CORE_SURFACES.split_whitespace()
+            .filter(|name| *name != "personal_spaces").collect::<Vec<_>>(),
+        "capabilities":{
+            "sign_up":null, "account":[],
+            "flow_modes":{"sign_up":"run","recovery":"run","email_change":"run","social_sign_in":"run","session_token":"run"},
+            "sign_in_methods":{"password":false,"oidc":[],"email_link":false,"device_code":false},
+            "bot_check":null, "notifier_channels":[], "many_orgs":false,
+            "create_org":false, "org_join_prompt":false, "limits_shown":false,
+            "preview_kinds":[], "search_ranking":false
+        }, "extensions":[], "commands":[]
+    })
 }

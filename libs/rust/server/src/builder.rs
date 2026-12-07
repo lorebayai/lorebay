@@ -42,11 +42,11 @@ use crate::listeners::Listeners;
 use crate::refusals::{check_public_routes, check_routes, check_server_jobs};
 use crate::release_gates::released;
 use crate::router::Routers;
-use crate::server_setting;
 use crate::{
     AppState, HostRoute, LocalDirectory, MigrationRefusal, OrgDirectory, OssMigrator,
     ServerCommand, ServerConfig, ServerError, default_org_directory,
 };
+use crate::{discovery, server_setting};
 
 // TODO(#347): replace host worker loops with registered jobs.
 /// Starts one host loop from the opened parts; it returns once `stopped` turns true.
@@ -302,11 +302,14 @@ impl ServerBuilder {
             .insert([oss_consumers(&self.config), take(&mut self.consumers)].concat());
         self.parts.insert(jobs);
         self.parts.insert(take(&mut self.mcp_tools));
-        self.parts.insert(released(&self.config, self.surfaces));
+        let (released, surfaces) = released(&self.config, self.surfaces);
+        self.parts.insert(released);
         if self.config.bases.web.is_none() {
             tracing::info!("bases.web is not set; using the default http://127.0.0.1:8080");
         }
         self.parts.insert(bases);
+        self.parts
+            .insert(discovery::build(&self.parts, &self.routes, &surfaces)?);
         let (state, database) = self.open_parts().await?;
         let ready = Arc::new(AtomicBool::new(false));
         let routers = Routers::new(
