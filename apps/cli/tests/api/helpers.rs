@@ -38,7 +38,7 @@ pub use task_filters::*;
 pub use tasks::*;
 pub use team::*;
 
-pub const SECOND_USERNAME: &str = "teammate /?#+%";
+pub const SECOND_USERNAME: &str = "user-two";
 
 pub const CREDENTIALS_FILE: &str = "credentials.json";
 pub const WAIT: Duration = Duration::from_secs(30);
@@ -83,6 +83,9 @@ impl Server {
             .unwrap()
             .to_str()
             .unwrap()
+            .to_ascii_lowercase()
+            .replace(|character: char| !character.is_ascii_alphanumeric(), "-")
+            .trim_matches('-')
             .to_owned();
         let users = directory.path().join("users.json");
         write_users(&users, &username).await;

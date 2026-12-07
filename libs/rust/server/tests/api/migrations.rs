@@ -679,7 +679,7 @@ async fn host_table_replacement_refuses_startup_and_preserves_rows_and_history()
     let options = DatabaseOptions::from_url(fixture.config.database_url.clone().unwrap()).unwrap();
     let database = options.connect_for_migrations().await.unwrap();
     let before = tenant_names(&database).await;
-    assert_eq!(before, vec!["Team"]);
+    assert_eq!(before, vec!["Team", "alice"]);
     let history = versions(&database, "lorebay_migration").await;
     database.close().await.unwrap();
     let error = Server::builder(fixture.config.clone())
@@ -700,7 +700,7 @@ async fn host_table_replacement_refuses_startup_and_preserves_rows_and_history()
 }
 
 async fn tenant_names(database: &DatabaseConnection) -> Vec<String> {
-    database
+    let mut names: Vec<String> = database
         .query_all(
             Query::select()
                 .column(Alias::new("name"))
@@ -710,7 +710,9 @@ async fn tenant_names(database: &DatabaseConnection) -> Vec<String> {
         .unwrap()
         .into_iter()
         .map(|row| row.try_get_by_index(0).unwrap())
-        .collect()
+        .collect();
+    names.sort();
+    names
 }
 
 #[tokio::test]

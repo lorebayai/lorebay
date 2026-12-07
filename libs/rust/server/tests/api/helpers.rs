@@ -18,7 +18,7 @@ use lorebay_auth::hash_password;
 use lorebay_core::{
     Caller, CallerResolver, DatabaseTransactions, LibraryInterfaces, LibrarySettings, LibraryState,
     Membership, MembershipPage, NewTenant, OperationHandle, OperationWriteRecord, SpaceRole,
-    SpaceRoles, WriteRecord, create_tenant,
+    SpaceRoles, WriteRecord, WriteScope, create_tenant,
 };
 use lorebay_database::{Database, DatabaseOptions, begin_read};
 use lorebay_server::{LocalDirectory, Server, ServerCommand, ServerConfig};
@@ -238,6 +238,7 @@ pub type Records = Arc<Mutex<Vec<Vec<OperationWriteRecord>>>>;
 
 pub enum Commit {
     Fail,
+    FailScope(WriteScope),
     Save,
 }
 
@@ -266,7 +267,9 @@ impl DatabaseTransactions for Transactions {
         records: &'a [WriteRecord<'a>],
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            if matches!(self.commit, Commit::Fail) {
+            if matches!(self.commit, Commit::Fail)
+                || matches!(&self.commit, Commit::FailScope(scope) if records.iter().any(|record| record.scope == scope))
+            {
                 transaction.rollback().await?;
                 anyhow::bail!("commit refused by host adapter");
             }

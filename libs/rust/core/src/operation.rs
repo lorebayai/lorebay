@@ -458,6 +458,7 @@ pub enum WriteOperation {
     ChangeTenant,
     ClaimTask,
     CompleteAgentFile,
+    CreateAccount,
     CreateKnowledgeEntry,
     CreateSpace,
     CreateTask,
@@ -481,6 +482,7 @@ pub enum WriteOperation {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum WriteScope {
+    Account(String),
     SystemCleanup,
     Tenant(String),
 }

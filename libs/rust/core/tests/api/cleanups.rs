@@ -640,9 +640,10 @@ async fn retained_prefix(fixture: &Fixture) {
     let owners: Vec<_> = committed
         .iter()
         .flatten()
+        .inspect(|record| assert!(!matches!(record.scope, WriteScope::Account(_))))
         .filter_map(|record| match &record.scope {
             WriteScope::Tenant(tenant) => Some((tenant.clone(), record.refs[0].clone())),
-            WriteScope::SystemCleanup => None,
+            WriteScope::SystemCleanup | WriteScope::Account(_) => None,
         })
         .collect();
     assert_eq!(owners, vec![expected.clone()]);
