@@ -24,12 +24,13 @@ use url::Url;
 
 use lorebay_core::{
     Caller, KNOWLEDGE_FIELDS_MAX_JSON_BYTES, KNOWLEDGE_NAME_MAX_CHARACTERS, LibraryState,
+    TenantError,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_types::Released;
 
 use arguments::Arguments;
-use error::{ToolError, timeout_response};
+use error::{ToolError, not_found_response, timeout_response};
 use registry::{RegisteredTool, ToolHandler, ToolRegistry};
 
 pub use mcp_tool::*;
@@ -262,6 +263,12 @@ async fn authenticated(
             if is_database_timeout(error.as_ref()) {
                 tracing::warn!(%error, "caller resolution failed");
                 return timeout_response();
+            }
+            if matches!(
+                error.downcast_ref::<TenantError>(),
+                Some(TenantError::NotFound)
+            ) {
+                return not_found_response();
             }
             tracing::error!(%error, "caller resolution failed");
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();

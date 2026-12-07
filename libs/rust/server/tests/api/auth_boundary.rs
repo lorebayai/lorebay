@@ -1,5 +1,6 @@
+use std::collections::HashSet;
 use std::fs;
-use std::net::SocketAddr;
+use std::net::{SocketAddr, TcpListener as PortReservation};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
@@ -9,16 +10,18 @@ use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Method, Request, StatusCode};
 use axum::response::Response;
 use lorebay_auth::{
-    AuthState, FileUserStore, Identity, OrgTenant, UserStore, WEB_API_SURFACE, begin_org_write,
-    caller_resolver, hash_password, sync_people,
+    AuthState, FileUserStore, Identity, MCP_SURFACE, OrgTenant, UserStore, WEB_API_SURFACE,
+    begin_org_write, caller_resolver, hash_password, sync_people,
 };
 use lorebay_core::{
-    Caller, NewSpace, PersonDetails, SpaceRole, TenantError, TenantKind, WriteOperation,
-    WriteScope, add_person, create_space_as_owner, people_in_tenant, read_role, resolve_space,
+    Caller, CallerResolver, LibraryState, NewSpace, PersonDetails, SpaceRole, TenantError,
+    TenantKind, WriteOperation, WriteScope, add_person, create_space_as_owner, people_in_tenant,
+    read_role, resolve_space,
 };
 use lorebay_database::{Database, DatabaseOptions, is_database_timeout};
-use lorebay_server::{Server, ServerCommand};
-use lorebay_types::Parts;
+use lorebay_server::{LocalDirectory, Server, ServerCommand};
+use lorebay_types::{Parts, Released};
+use lorebay_web_api::{LocalFiles, WebApiState};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, Func, LockBehavior, LockType, Query};
 use sea_orm::{
@@ -26,10 +29,12 @@ use sea_orm::{
     TransactionTrait,
 };
 use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
 use tokio::runtime::Builder;
 use tokio::sync::oneshot;
 use tokio::task::{JoinHandle, spawn_blocking};
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 use tower::ServiceExt;
 use tracing::instrument::WithSubscriber;
 use tracing::span::Id;
@@ -37,12 +42,12 @@ use tracing::subscriber::NoSubscriber;
 use tracing::{Dispatch, Subscriber};
 use tracing_subscriber::layer::{Context as LayerContext, SubscriberExt};
 use tracing_subscriber::{Layer, registry::LookupSpan};
-use url::{Url, form_urlencoded};
+use url::{Position, Url, form_urlencoded};
 use uuid::Uuid;
 
 use crate::helpers::{
-    Fixture, Records, WriteBoundary, assert_sqlite_busy, recording_library,
-    set_sqlite_busy_timeout, start_then_stop, wait_for_database_lock_waiters,
+    Commit, Fixture, Records, WriteBoundary, assert_sqlite_busy, observed_library,
+    recording_library, set_sqlite_busy_timeout, start_then_stop, wait_for_database_lock_waiters,
     wait_for_person_tenant_lock,
 };
 
@@ -157,6 +162,22 @@ async fn with_auth(
     fixture: &Fixture,
     run: impl AsyncFnOnce(AuthState) -> Result<()>,
 ) -> Result<()> {
+    with_mounted(fixture, "127.0.0.1:0".parse()?, async |mounted| {
+        run(mounted.auth).await
+    })
+    .await
+}
+
+struct Mounted {
+    auth: AuthState,
+    public: SocketAddr,
+}
+
+async fn with_mounted(
+    fixture: &Fixture,
+    public: SocketAddr,
+    run: impl AsyncFnOnce(Mounted) -> Result<()>,
+) -> Result<()> {
     let path = fixture.directory.path().join("users.json");
     fs::write(
         &path,
@@ -165,7 +186,7 @@ async fn with_auth(
     )?;
     let mut config = fixture.config.clone();
     config.users_file = Some(path);
-    config.listen_address = "127.0.0.1:0".parse()?;
+    config.listen_address = public;
     config.internal_listen_address = Some("127.0.0.1:0".parse()?);
     config.render_listen_address = Some("127.0.0.1:0".parse()?);
     let (send_auth, receive_auth) = oneshot::channel();
@@ -177,7 +198,7 @@ async fn with_auth(
     })]);
     let serving = tokio::spawn(builder.command(ServerCommand::Serve).run());
     let result = match receive_auth.await {
-        Ok(auth) => run(auth).await,
+        Ok(auth) => run(Mounted { auth, public }).await,
         Err(error) => {
             serving.await??;
             return Err(error.into());
@@ -1362,14 +1383,13 @@ async fn credential_refusal(
     parts.insert(auth.database.connection().clone());
     let mut headers = HeaderMap::new();
     headers.insert("authorization", format!("Bearer {bearer}").parse()?);
-    let error = caller_resolver(&parts, WEB_API_SURFACE)?
-        .resolve(&headers)
-        .await
-        .unwrap_err();
+    let resolver = caller_resolver(&parts, WEB_API_SURFACE)?;
+    let error = resolver.resolve(&headers).await.unwrap_err();
     assert!(matches!(
         error.downcast_ref::<TenantError>(),
         Some(TenantError::NotFound)
     ));
+    credential_boundaries(fixture, auth, &mut parts, bearer, client).await?;
     let response = request(&target, Method::GET, "/users", Some(bearer)).await?;
     let body = credential_body(response, StatusCode::NOT_FOUND).await?;
     assert_eq!(body["code"], "not_found.generic");
@@ -1401,4 +1421,164 @@ async fn credential_refusal(
         .await?;
     }
     Ok(target)
+}
+
+async fn mounted_request(
+    address: SocketAddr,
+    call: (&str, &str, Option<&str>, &str, &str),
+) -> String {
+    let (method, path, bearer, headers, body) = call;
+    timeout(Duration::from_secs(10), async {
+        let mut connection = loop {
+            if let Ok(connection) = TcpStream::connect(address).await {
+                break connection;
+            }
+            sleep(Duration::from_millis(10)).await;
+        };
+        let authorization = bearer.map(|token| format!("Authorization: Bearer {token}\r\n")).unwrap_or_default();
+        connection.write_all(format!(
+            "{method} {path} HTTP/1.1\r\nHost: {address}\r\n{authorization}{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len(),
+        ).as_bytes()).await.unwrap();
+        let mut response = String::new();
+        connection.read_to_string(&mut response).await.unwrap();
+        response
+    }).await.unwrap()
+}
+
+fn mounted_body(response: &str, status: u16) -> Value {
+    assert!(
+        response.starts_with(&format!("HTTP/1.1 {status} ")),
+        "{response}"
+    );
+    serde_json::from_str::<Value>(response.split_once("\r\n\r\n").unwrap().1).unwrap()
+}
+
+const MCP_TOOLS: &str = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#;
+const MCP_HEADERS: &str = "Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\nMcp-Protocol-Version: 2025-03-26\r\nMcp-Method: tools/list\r\n";
+
+#[tokio::test]
+async fn mounted_callers_and_signed_files_keep_active_outcomes() {
+    let fixture = Fixture::new().await;
+    let public = PortReservation::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    with_mounted(&fixture, public, async |mounted| {
+        let auth = mounted.auth;
+        let observer = credential_observer(&fixture).await?;
+        let person = log_in(&auth).await?;
+        let registered = credential_body(credential_request(&auth, (Method::POST, "/oauth/register", json!({"client_name":"Worker", "redirect_uris":[CREDENTIAL_REDIRECT], "token_endpoint_auth_method":"none"}), None)).await?, StatusCode::CREATED).await?;
+        let code = credential_code(&auth, &observer, registered["client_id"].as_str().unwrap(), &person).await?;
+        let tokens = credential_step(&auth, &observer, (Method::POST, "/oauth/token", code, None), StatusCode::OK).await?;
+        let agent = credential_bearer(&tokens);
+        let address = mounted.public;
+        let json_header = "Content-Type: application/json\r\n";
+        let space = mounted_body(&mounted_request(address, ("POST", "/api/v1/spaces", Some(&person), json_header, &json!({"name":"Team","summary":"Shared work"}).to_string())).await, 201);
+        let space_path = format!("/api/v1/spaces/{}", space["data"]["key"].as_str().unwrap());
+        let task = mounted_body(&mounted_request(address, ("POST", &format!("{space_path}/tasks"), Some(agent), json_header, &json!({"title":"File work"}).to_string())).await, 201);
+        let files = format!("{space_path}/tasks/{}/files", task["data"]["task_id"].as_str().unwrap());
+        let registered = mounted_body(&mounted_request(address, ("POST", &files, Some(agent), json_header, &json!({"file_name":"report.txt","summary":"The report"}).to_string())).await, 201);
+        let file = &registered["data"];
+        let upload = Url::parse(file["upload_url"].as_str().unwrap())?;
+        let headers = file["headers"].as_object().unwrap().iter().map(|(key, value)| format!("{key}: {}\r\n", value.as_str().unwrap())).collect::<String>();
+        let file_content = "File content";
+        let uploaded = mounted_request(address, ("PUT", &upload[Position::BeforePath..], None, &headers, file_content)).await;
+        assert!(uploaded.starts_with("HTTP/1.1 201 "), "{uploaded}");
+        let key = file["key"].as_str().unwrap();
+        mounted_body(&mounted_request(address, ("POST", &format!("{files}/{key}/complete"), Some(agent), json_header, "null")).await, 200);
+        let download = mounted_body(&mounted_request(address, ("GET", &format!("{space_path}/files/{key}/url"), Some(&person), "", "")).await, 200);
+        let download = Url::parse(download["data"]["url"].as_str().unwrap())?;
+        let content = mounted_request(address, ("GET", &download[Position::BeforePath..], None, "", "")).await;
+        assert!(content.starts_with("HTTP/1.1 200 "), "{content}");
+        assert_eq!(content.split_once("\r\n\r\n").unwrap().1, file_content);
+        let tools = mounted_body(&mounted_request(address, ("POST", "/mcp", Some(agent), MCP_HEADERS, MCP_TOOLS)).await, 200);
+        assert!(!tools["result"]["tools"].as_array().unwrap().is_empty());
+        Ok(())
+    }).await.unwrap();
+    fixture.close().await;
+}
+
+#[derive(Clone)]
+struct TenantApi {
+    library: LibraryState,
+    caller: Arc<dyn CallerResolver>,
+    local_files: LocalDirectory,
+}
+
+impl WebApiState for TenantApi {
+    fn library(&self) -> &LibraryState {
+        &self.library
+    }
+    fn caller_resolver(&self) -> &dyn CallerResolver {
+        self.caller.as_ref()
+    }
+    fn local_files(&self) -> &dyn LocalFiles {
+        &self.local_files
+    }
+}
+
+async fn credential_boundaries(
+    fixture: &Fixture,
+    auth: &AuthState,
+    parts: &mut Parts,
+    bearer: &str,
+    client: &str,
+) -> Result<()> {
+    let api = TenantApi {
+        library: auth.library.clone(),
+        caller: caller_resolver(parts, WEB_API_SURFACE)?,
+        local_files: LocalDirectory::open(&fixture.config, 100).await?,
+    };
+    let request = Request::builder()
+        .uri("/spaces")
+        .header("authorization", format!("Bearer {bearer}"))
+        .body(Body::empty())?;
+    let router = lorebay_web_api::routes().with_state(api);
+    let response = router.oneshot(request).await?;
+    let problem = json!({"type":"about:blank","title":"Not found","status":404,"code":"not_found.generic","errors":[]});
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        response.headers()["content-type"],
+        "application/problem+json"
+    );
+    let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
+    assert_eq!(body, problem);
+    if client == "lorebay-cli" {
+        return Ok(());
+    }
+    let caller = caller_resolver(parts, MCP_SURFACE)?;
+    let library = observed_library(
+        fixture,
+        &auth.database,
+        Records::default(),
+        Commit::Save,
+        caller,
+    )
+    .await?;
+    parts.insert(library);
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/mcp")
+        .header("authorization", format!("Bearer {bearer}"))
+        .header("content-type", "application/json")
+        .header("accept", "application/json, text/event-stream")
+        .header("mcp-protocol-version", "2025-03-26")
+        .header("mcp-method", "tools/list")
+        .body(Body::from(MCP_TOOLS))?;
+    parts.insert(
+        Released::builder()
+            .surfaces(HashSet::from([MCP_SURFACE]))
+            .build(),
+    );
+    let state = lorebay_mcp::state(parts)?;
+    let router = lorebay_mcp::transport_routes().with_state(state);
+    let response = router.oneshot(request).await?;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        response.headers()["content-type"],
+        "application/problem+json"
+    );
+    let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
+    assert_eq!(body, problem);
+    Ok(())
 }

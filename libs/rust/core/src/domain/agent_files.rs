@@ -185,17 +185,31 @@ pub async fn check_agent_file_download(
                 .completed_by_storage_key(location)
                 .await?
                 .ok_or(AgentFileError::NotFound)?;
-            let space = SpaceRepository::builder()
-                .connection(handle.transaction())
-                .build()
-                .by_id(&file.space_id.to_string())
-                .await?
-                .ok_or(AgentFileError::NotFound)?;
-            require_live_tenant(handle.transaction(), &space.tenant_id.to_string()).await?;
+            require_live_owner(handle, &file).await?;
             Ok::<_, AgentFileError>(file.file_name)
         })
         .await?;
     Ok(presentation(state, file_name))
+}
+
+/// Requires a live tenant for registered locations; unregistered locations remain allowed.
+pub async fn check_agent_file_upload(
+    state: &LibraryState,
+    location: &str,
+) -> Result<(), AgentFileError> {
+    state
+        .run_read(async |handle| {
+            if let Some(file) = AgentFileRepository::builder()
+                .connection(handle.transaction())
+                .build()
+                .by_storage_key(location)
+                .await?
+            {
+                require_live_owner(handle, &file).await?;
+            }
+            Ok(())
+        })
+        .await
 }
 
 pub async fn get_agent_file_download_url(
@@ -481,4 +495,17 @@ pub(super) fn agent_file_refs(file: &agent_file::Model) -> Refs {
     let mut refs = object_refs("file", file.id, Some(file.space_id));
     refs.outermost = Some(object_ref("task", file.task_id));
     refs
+}
+
+async fn require_live_owner(
+    handle: OperationHandle<'_>,
+    file: &agent_file::Model,
+) -> Result<(), AgentFileError> {
+    let space = SpaceRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_id(&file.space_id.to_string())
+        .await?
+        .ok_or(AgentFileError::NotFound)?;
+    Ok(require_live_tenant(handle.transaction(), &space.tenant_id.to_string()).await?)
 }

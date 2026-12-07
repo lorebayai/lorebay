@@ -236,7 +236,7 @@ impl SpaceRoles for NoIdentity {
 
 pub type Records = Arc<Mutex<Vec<Vec<OperationWriteRecord>>>>;
 
-enum Commit {
+pub enum Commit {
     Fail,
     Save,
 }
@@ -301,7 +301,8 @@ pub async fn recording_library(
     database: &Database,
     records: Records,
 ) -> Result<LibraryState> {
-    observed_library(fixture, database, records, Commit::Save).await
+    let caller = Arc::new(NoIdentity);
+    observed_library(fixture, database, records, Commit::Save, caller).await
 }
 
 pub async fn rollback_library(
@@ -309,14 +310,16 @@ pub async fn rollback_library(
     database: &Database,
     records: Records,
 ) -> Result<LibraryState> {
-    observed_library(fixture, database, records, Commit::Fail).await
+    let caller = Arc::new(NoIdentity);
+    observed_library(fixture, database, records, Commit::Fail, caller).await
 }
 
-async fn observed_library(
+pub async fn observed_library(
     fixture: &Fixture,
     database: &Database,
     records: Records,
     commit: Commit,
+    caller: Arc<dyn CallerResolver>,
 ) -> Result<LibraryState> {
     let identity = Arc::new(NoIdentity);
     LibraryState::new(
@@ -334,7 +337,7 @@ async fn observed_library(
             .orphaned_file_lifetime(Duration::from_secs(60))
             .build(),
         LibraryInterfaces::builder()
-            .caller(identity.clone())
+            .caller(caller)
             .roles(identity)
             .database(Arc::new(Transactions {
                 commit,
