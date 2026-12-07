@@ -1,4 +1,5 @@
 use askama::{Error, Template};
+use typed_builder::TypedBuilder;
 use url::Url;
 
 use crate::{Category, EmailRule, NotificationClass, RenderedText};
@@ -25,6 +26,16 @@ pub(crate) struct EmailContext<'a> {
     pub(crate) settings: Option<Url>,
     pub(crate) relay_entries: &'a [RenderedText],
     pub(crate) digest_rows: &'a [DigestRow],
+    pub(crate) request: Option<RequestWhy>,
+}
+
+/// What the footer of a request or reminder email states of why it was sent.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct RequestWhy {
+    pub(crate) kind_word: &'static str,
+    pub(crate) namespace: String,
+    pub(crate) has_chat: bool,
 }
 
 pub(crate) enum EmailFooter<'a> {
@@ -63,6 +74,21 @@ pub(crate) fn footer(class: &NotificationClass, email: &EmailRule) -> Vec<String
     }
 }
 
+fn request_footer(why: &RequestWhy) -> Vec<String> {
+    let chat = if why.has_chat {
+        " or in your own agent's chat"
+    } else {
+        ""
+    };
+    vec![
+        format!(
+            "Sent because this {} waits on you in {}.",
+            why.kind_word, why.namespace
+        ),
+        format!("Answer on the page{chat}."),
+    ]
+}
+
 /// Renders the plain-text and HTML parts with the footer links supplied for this category.
 pub(crate) fn render_email(
     rendered: &RenderedText,
@@ -75,7 +101,11 @@ pub(crate) fn render_email(
                 NotificationClass::Activity { category } => category.map(category_label),
                 NotificationClass::Security | NotificationClass::Transactional => None,
             };
-            (category, footer(&class, rule))
+            let lines = match &context.request {
+                Some(why) => request_footer(why),
+                None => footer(&class, rule),
+            };
+            (category, lines)
         }
         EmailFooter::RelayCopy => (None, vec![
             "Not you? Open it and choose Not me.".into(),

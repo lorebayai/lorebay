@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use jiff::Timestamp;
 use jiff::tz::{Offset, TimeZone};
+use jiff::{Timestamp, ZonedDateTime};
 use lorebay_core::HandlerFailure;
 use uuid::Uuid;
 
@@ -19,20 +19,40 @@ pub(crate) fn zoned_time(at: DateTime<Utc>, zone: &TimeZone) -> String {
         return at.format("%H:%M UTC on %B %-d, %Y").to_string();
     };
     let local = timestamp.to_zoned_datetime(zone.clone());
+    let date = local.strftime("%B %-d, %Y");
+    format!("{} on {date}", clock_time(&local))
+}
+
+/// When a request began waiting: the time on the day the reminder fell due, else the weekday.
+pub(crate) fn waiting_since(started: DateTime<Utc>, due: DateTime<Utc>, zone: &TimeZone) -> String {
+    let (Ok(started_at), Ok(due_at)) = (
+        Timestamp::from_second(started.timestamp()),
+        Timestamp::from_second(due.timestamp()),
+    ) else {
+        return zoned_time(started, zone);
+    };
+    let started_local = started_at.to_zoned_datetime(zone.clone());
+    if started_local.date() == due_at.to_zoned_datetime(zone.clone()).date() {
+        clock_time(&started_local)
+    } else {
+        started_local.strftime("%A").to_string()
+    }
+}
+
+fn clock_time(local: &ZonedDateTime) -> String {
+    let zone = local.time_zone();
     let place = zone
         .iana_name()
         .filter(|name| !name.starts_with("Etc/"))
         .and_then(|name| name.rsplit_once('/'))
         .map(|(_, city)| city.replace('_', " "));
     let time = local.strftime("%H:%M");
-    let date = local.strftime("%B %-d, %Y");
     if let Some(place) = place {
-        format!("{time} {place} time on {date}")
+        format!("{time} {place} time")
     } else if local.offset() == Offset::UTC {
-        format!("{time} UTC on {date}")
+        format!("{time} UTC")
     } else {
-        let abbreviation = local.strftime("%Z");
-        format!("{time} {abbreviation} on {date}")
+        format!("{time} {}", local.strftime("%Z"))
     }
 }
 

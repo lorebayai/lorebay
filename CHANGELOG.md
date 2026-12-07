@@ -1097,6 +1097,21 @@ Version 0.1.0, the first version, not yet tagged.
   `namespace_slugs`, which the delivery worker reads once per batch,
   retrying while the read fails, and `RenderContext` gains `slugs`, each
   namespace's slug for its web address.
+- `lorebay_notifications::core_types()` adds `requests.waiting` and
+  `requests.reminder`: the email of a Question, an Approval or a Blocking
+  request waiting on a person, and its one reminder, outside the agent's
+  hour. Request emails state what Core's read at send gives in
+  `NotificationFacts::request`; the batched summary and the digest link to
+  Waiting on you at `/inbox?namespace=<slug>`.
+- **Breaking:** `lorebay_notifications::RecipientDirectory` requires
+  `identical_questions`, which the consumer reads before its write when a
+  batch asks a question of someone whose Waiting on you email is on while an
+  earlier one may still wait on them; a failed read fails the batch's read,
+  so Core retries it.
+  `NotificationFacts` and `RenderContext` gain `request`, and `EmailPace`
+  gains `Reminder`, which the registry accepts only for a Waiting on you
+  type with `EmailRule::ByCategory`. A read for a `requests.waiting` or
+  `requests.reminder` email that answers `Ready` without `request` retries.
 
 ## 0.1.4
 

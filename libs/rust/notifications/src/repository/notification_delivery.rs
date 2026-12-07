@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::prelude::{DateTimeWithTimeZone, Json};
 use sea_orm::sea_query::{
     Expr, ExprTrait, Func, InsertStatement, LockBehavior, LockType, OnConflict, Query,
 };
@@ -10,7 +10,7 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
-use crate::delivery::{DIGEST_PURPOSE, DeliveryState};
+use crate::delivery::{DIGEST_PURPOSE, DeliveryState, REQUEST_PURPOSE};
 use crate::entity::notification_delivery::{ActiveModel, Column, Entity, Model};
 
 pub(crate) struct DeliveryRows<'a, C> {
@@ -233,6 +233,45 @@ impl<'a, C: ConnectionTrait> DeliveryRows<'a, C> {
             .into_tuple()
             .all(self.connection)
             .await
+    }
+
+    /// The requests the accounts hold sent intents, or pending ones not yet expired, of one type for in a tenant, oldest first.
+    pub(crate) async fn pending_or_sent_request_intents(
+        &self,
+        accounts: &[Uuid],
+        tenant: Uuid,
+        type_key: &str,
+        now: DateTimeWithTimeZone,
+    ) -> Result<Vec<(Uuid, Uuid, Json)>, DbErr> {
+        let live = Condition::any()
+            .add(Column::State.eq(DeliveryState::Sent.to_value()))
+            .add(
+                Condition::all()
+                    .add(Column::State.eq(DeliveryState::Pending.to_value()))
+                    .add(Column::ExpiresAt.gt(now)),
+            );
+        let mut rows = Vec::new();
+        for batch in accounts.chunks(900) {
+            rows.extend(
+                Entity::find()
+                    .select_only()
+                    .columns([Column::RecipientId, Column::RecordId, Column::Fields])
+                    .filter(Column::RecipientId.is_in(batch.iter().copied()))
+                    .filter(Column::TenantId.eq(tenant))
+                    .filter(Column::Purpose.eq(REQUEST_PURPOSE))
+                    .filter(live.clone())
+                    .filter(Column::TypeKey.eq(type_key))
+                    .order_by_asc(Column::CreatedAt)
+                    .order_by_asc(Column::Id)
+                    .into_tuple::<(Uuid, Option<Uuid>, Json)>()
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows
+            .into_iter()
+            .filter_map(|(account, request, fields)| Some((account, request?, fields)))
+            .collect())
     }
 
     pub(crate) async fn batch_associations(

@@ -72,7 +72,7 @@ fn core_catalog_registers_tenancy_moments() -> Result<()> {
             "Access losses need a home that survives the reader's access to the org"
         );
     }
-    assert_eq!(registry.types().count(), 18);
+    assert_eq!(registry.types().count(), 20);
     Ok(())
 }
 

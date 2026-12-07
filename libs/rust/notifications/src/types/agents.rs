@@ -8,10 +8,9 @@ use uuid::Uuid;
 
 use super::moments::{ACTOR_PERSON_ID, AGENT_ID, SPACE_ID, TENANT_ID};
 use super::{
-    Action, EmailPace, EmailRule, Fields, Link, NotificationClass, NotificationType, RenderContext,
+    Action, EmailPace, EmailRule, Fields, NotificationClass, NotificationType, RenderContext,
     RenderedText, TypeHandler, UpdateKind, moments,
 };
-use crate::email::action_url;
 use crate::zone::zoned_time;
 
 const AT: &str = "at";
@@ -91,23 +90,7 @@ impl TypeHandler for NewSignIn {
         let time = zoned_time(at, &context.zone);
         let line = format!("New sign-in for {agent}: {tool}{unverified} in {namespace} at {time}.");
         // TODO(#448): link the agent's own page once a read gives its address.
-        let link = context
-            .web_base
-            .as_ref()
-            .zip(
-                context
-                    .slugs
-                    .get(&tenant_id)
-                    .filter(|slug| !slug.trim().is_empty()),
-            )
-            .and_then(|(base, slug)| {
-                let mut url = action_url(base, AGENTS_PATH)?;
-                url.query_pairs_mut().append_pair("namespace", slug);
-                Some(Link {
-                    label: "Disconnect it".into(),
-                    url,
-                })
-            });
+        let link = context.namespace_link(tenant_id, AGENTS_PATH, "Disconnect it");
         Some(RenderedText {
             subject: format!("New sign-in for {agent}"),
             lines: vec![line],

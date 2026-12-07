@@ -8,10 +8,10 @@ use uuid::Uuid;
 
 use crate::delivery::{
     ACCOUNT_RECIPIENT, BATCHED_PURPOSE, DIGEST_PURPOSE, DIGEST_TYPE_KEY, NOTICE_PURPOSE,
-    RECORD_RECIPIENT, RELAY_COPY_TYPE_KEY, RELAY_PURPOSE, REQUEST_PURPOSE,
+    RECORD_RECIPIENT, RELAY_COPY_TYPE_KEY, RELAY_PURPOSE, REMINDER_PURPOSE, REQUEST_PURPOSE,
 };
 use crate::email::{
-    DigestRow, EmailContext, EmailFooter, action_url, render_email, valid_web_base,
+    DigestRow, EmailContext, EmailFooter, RequestWhy, action_url, render_email, valid_web_base,
 };
 use crate::entity::notification_delivery::Model;
 use crate::repository::notification_relay_item::{RelayItemRows, RelayPartition};
@@ -19,8 +19,9 @@ use crate::{
     Action, AddressedSend, Category, CurrentNotification, DeliveryWorker, EmailClass, EmailPace,
     EmailRule, Fields, NotificationCandidate, NotificationClass, NotificationFacts,
     NotificationObject, NotificationReadKind, NotificationRefs, NotificationSource,
-    NotificationType, RenderContext, RenderedEmail, RenderedText, one_click_unsubscribe,
-    unsubscribe_page, unsubscribe_token, with_moment_facts,
+    NotificationType, RenderContext, RenderedEmail, RenderedText, is_request_type,
+    one_click_unsubscribe, stored_kind_word, unsubscribe_page, unsubscribe_token,
+    with_moment_facts,
 };
 
 use super::claim::{Reason, Resolution};
@@ -79,7 +80,7 @@ impl DeliveryWorker {
         } else {
             BTreeMap::new()
         };
-        let context = self.render_context(zone, base, facts.names, slugs);
+        let context = self.render_context(zone, base, facts, slugs);
         let mut content = match policy {
             Policy::Declared(notice) => self.notice(row, notice, &context).await?,
             Policy::Digest => self.compose_digest(database, row, &context).await?,
@@ -113,6 +114,7 @@ impl DeliveryWorker {
         let (mut context, unsubscribe) = self.category_links(row, policy.category())?;
         context.relay_entries = &content.entries;
         context.digest_rows = &content.digest_rows;
+        context.request.clone_from(&content.request_why);
         let (text, html) =
             render_email(&content.text, policy.footer(), &context).map_err(|_| unrenderable())?;
         Ok(RenderedEmail {
@@ -158,7 +160,7 @@ impl DeliveryWorker {
         &self,
         zone: TimeZone,
         base: &Url,
-        names: BTreeMap<Uuid, String>,
+        facts: NotificationFacts,
         slugs: BTreeMap<Uuid, String>,
     ) -> RenderContext {
         RenderContext {
@@ -166,8 +168,9 @@ impl DeliveryWorker {
             web_base: Some(base.clone()),
             released: self.settings.released.clone(),
             offers_email: true,
-            names,
+            names: facts.names,
             slugs,
+            request: facts.request,
         }
     }
 
@@ -175,7 +178,7 @@ impl DeliveryWorker {
         match (row.purpose.as_str(), row.type_key.as_str()) {
             (DIGEST_PURPOSE, DIGEST_TYPE_KEY) => Ok(Policy::Digest),
             (RELAY_PURPOSE, RELAY_COPY_TYPE_KEY) => Ok(Policy::Relay),
-            (NOTICE_PURPOSE | REQUEST_PURPOSE | BATCHED_PURPOSE, key) => {
+            (NOTICE_PURPOSE | REQUEST_PURPOSE | REMINDER_PURPOSE | BATCHED_PURPOSE, key) => {
                 let notice = self.registry.get(key).ok_or_else(unrenderable)?;
                 if notice
                     .surface
@@ -216,7 +219,9 @@ impl DeliveryWorker {
         if row.recipient_kind == RECORD_RECIPIENT {
             text.action = action;
         }
-        Ok(text.into())
+        let mut content = Content::from(text);
+        content.request_why = request_why(row, &fields, context);
+        Ok(content)
     }
 
     async fn compose_relay(&self, database: &Database, row: &Model) -> Result<Content, Resolution> {
@@ -283,8 +288,10 @@ impl DeliveryWorker {
 }
 
 const WAITING_ACTION: &str = "Open Waiting on you to answer them.";
+const WAITING_PATH: &str = "/inbox";
 
 struct Content {
+    request_why: Option<RequestWhy>,
     text: RenderedText,
     entries: Vec<RenderedText>,
     digest_rows: Vec<DigestRow>,
@@ -311,6 +318,7 @@ impl Content {
 impl From<RenderedText> for Content {
     fn from(text: RenderedText) -> Self {
         Self {
+            request_why: None,
             text,
             entries: Vec::new(),
             digest_rows: Vec::new(),
@@ -398,6 +406,7 @@ impl<'a> RelayContent<'a> {
             format!("{count} decisions")
         };
         Ok(Content {
+            request_why: None,
             text: RenderedText {
                 subject: format!("{agents} recorded {decisions} in your name · {spaces}"),
                 lines: Vec::new(),
@@ -421,6 +430,9 @@ async fn recipient(
             } else {
                 reads.facts(row).await?
             };
+            if is_request_row(row) && facts.request.is_none() {
+                return Err(Resolution::unavailable());
+            }
             let zone = reads.zone(row.recipient_id).await?;
             facts.names = with_moment_facts(facts.names, reads.kept(row).await?.as_ref());
             Ok((address, zone, facts))
@@ -440,6 +452,25 @@ async fn recipient(
         }
         _ => Err(unrenderable()),
     }
+}
+
+fn is_request_row(row: &Model) -> bool {
+    matches!(row.purpose.as_str(), REQUEST_PURPOSE | REMINDER_PURPOSE)
+        && is_request_type(&row.type_key)
+}
+
+fn request_why(row: &Model, fields: &Fields, context: &RenderContext) -> Option<RequestWhy> {
+    if !is_request_row(row) {
+        return None;
+    }
+    let request = context.request.as_deref()?;
+    Some(
+        RequestWhy::builder()
+            .kind_word(stored_kind_word(fields))
+            .namespace(context.name(row.tenant_id).unwrap_or("your org"))
+            .has_chat(request.has_chat)
+            .build(),
+    )
 }
 
 async fn addressed_action(
@@ -471,14 +502,15 @@ fn batch_text(row: &Model, context: &RenderContext) -> Result<RenderedText, Reso
         return Err(unrenderable());
     };
     let agent = named(&context.names, agent)?;
-    let tenant = named(&context.names, tenant)?;
+    let namespace = named(&context.names, tenant)?;
     Ok(RenderedText {
         subject: format!("More from {agent} are waiting · open your Inbox"),
-        lines: vec![format!("More from {agent} are waiting on you in {tenant}.")],
-        // TODO(#407): link to Waiting on you when the requests page is available.
+        lines: vec![format!(
+            "More from {agent} are waiting on you in {namespace}."
+        )],
         action: Some(Action {
             sentence: WAITING_ACTION.into(),
-            link: None,
+            link: context.namespace_link(tenant, WAITING_PATH, "Open Waiting on you"),
         }),
     })
 }

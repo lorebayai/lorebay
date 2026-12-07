@@ -7,11 +7,15 @@ pub(super) const SPACE_ID: &str = "space_id";
 pub(super) const TENANT_ID: &str = "tenant_id";
 pub(super) const AGENT_ID: &str = "agent_id";
 pub(super) const ACTOR_PERSON_ID: &str = "actor_person_id";
+pub(super) const KIND: &str = "kind";
+pub(super) const BLOCKING: &str = "blocking";
+pub(super) const ASKER_AGENT: &str = "asker_agent";
 
 /// The record kinds the types read from an event's refs.
 pub(super) const AGENT_RECORD: &str = "agent";
 pub(super) const KNOWLEDGE_RECORD: &str = "knowledge";
 pub(super) const PERSON_RECORD: &str = "person";
+pub(super) const REQUEST_RECORD: &str = "request";
 pub(super) const TASK_RECORD: &str = "task";
 pub(super) const TOKEN_RECORD: &str = "token";
 

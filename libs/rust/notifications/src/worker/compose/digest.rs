@@ -4,6 +4,7 @@ use std::ops::Range;
 use chrono::{DateTime, Utc};
 use jiff::Timestamp;
 use lorebay_database::Database;
+use uuid::Uuid;
 
 use crate::email::DigestRow;
 use crate::entity::notification_delivery::Model;
@@ -16,7 +17,9 @@ use crate::{
     NotificationSource, RenderContext, RenderedText, with_moment_facts,
 };
 
-use super::{Content, Reason, Resolution, WAITING_ACTION, named, reader, unrenderable};
+use super::{
+    Content, Reason, Resolution, WAITING_ACTION, WAITING_PATH, named, reader, unrenderable,
+};
 
 impl DeliveryWorker {
     pub(super) async fn compose_digest(
@@ -65,7 +68,7 @@ impl DeliveryWorker {
         } else {
             digest_rows(&ask.updates, &contributions)
         };
-        let action = digest_action(context, !contributions.requests.is_empty());
+        let action = digest_action(context, tenant, !contributions.requests.is_empty());
         digest_content(action, &ask, namespace, cadence, rows)
     }
 
@@ -324,6 +327,7 @@ fn digest_content(
         .strftime("%b %-d")
         .to_string();
     Ok(Content {
+        request_why: None,
         text: RenderedText {
             subject: cadence.title(tenant, &date),
             lines: Vec::new(),
@@ -334,12 +338,11 @@ fn digest_content(
     })
 }
 
-fn digest_action(context: &RenderContext, has_requests: bool) -> Action {
+fn digest_action(context: &RenderContext, tenant_id: Uuid, has_requests: bool) -> Action {
     if has_requests {
-        // TODO(#407): link to Waiting on you when the requests page is available.
         return Action {
             sentence: WAITING_ACTION.into(),
-            link: None,
+            link: context.namespace_link(tenant_id, WAITING_PATH, "Answer what waits on you"),
         };
     }
     Action {

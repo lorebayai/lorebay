@@ -193,43 +193,37 @@ fn registry_rejects_inbox_kind_for_addressed_type() {
 #[test]
 fn registry_enforces_class_and_email_matrix() {
     let key = "example.reviewed";
-    let rules = [
-        always(),
-        EmailRule::ByCategory {
-            pace: EmailPace::Batched,
-        },
-        EmailRule::Never,
-    ];
+    let rules = matrix_rules();
     let address_read: Arc<dyn AddressRead> = Arc::new(AddressedNotice);
     for (class, plain, addressed) in [
         (
             NotificationClass::Activity { category: None },
-            [false, false, true],
-            [true, false, false],
+            [false, false, true, false, false],
+            [true, false, false, false, false],
         ),
         (
             NotificationClass::Activity {
                 category: Some(Category::Digest),
             },
-            [false, true, false],
-            [false, false, false],
+            [false, true, false, false, false],
+            [false; 5],
         ),
         (
             NotificationClass::Activity {
                 category: Some(Category::WaitingOnYou),
             },
-            [false, true, false],
-            [false, false, false],
+            [false, true, false, false, true],
+            [false; 5],
         ),
         (
             NotificationClass::Security,
-            [true, false, false],
-            [false, false, false],
+            [true, false, false, false, false],
+            [false; 5],
         ),
         (
             NotificationClass::Transactional,
-            [true, false, true],
-            [false, false, false],
+            [true, false, true, false, false],
+            [false; 5],
         ),
     ] {
         for (address, outcomes) in [(None, plain), (Some(address_read.clone()), addressed)] {
@@ -249,6 +243,23 @@ fn registry_enforces_class_and_email_matrix() {
             }
         }
     }
+}
+
+fn matrix_rules() -> [EmailRule; 5] {
+    [
+        always(),
+        EmailRule::ByCategory {
+            pace: EmailPace::Batched,
+        },
+        EmailRule::Never,
+        EmailRule::Always {
+            phrase: "emails about your exports".into(),
+            pace: EmailPace::Reminder,
+        },
+        EmailRule::ByCategory {
+            pace: EmailPace::Reminder,
+        },
+    ]
 }
 
 #[test]

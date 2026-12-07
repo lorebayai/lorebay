@@ -199,6 +199,7 @@ async fn digest_inbox(db: &TestDatabase, clock: &Arc<TestClock>) -> Result<Direc
     let person = template.recipients[0];
     add_member(&mut directory, ACCOUNT, tenant, person, "Europe/Berlin");
     directory.addresses.insert(ACCOUNT, TEST_ADDRESS.into());
+    directory.slugs.insert(tenant, "acme".into());
     directory
         .digest_scopes
         .insert((ACCOUNT, tenant), current_org(tenant, "Acme"));
@@ -377,6 +378,12 @@ fn assert_messages(mail: &[RenderedEmail]) -> Result<()> {
         assert!(!text.contains("Next slot org"));
         assert!(email.subject.contains("Acme"));
         assert!(text.contains("Open Waiting on you to answer them."));
+        assert!(
+            text.contains(
+                "Answer what waits on you: https://lorebay.example.com/team/inbox?namespace=acme"
+            ) && email.html.contains("/team/inbox?namespace=acme"),
+            "the digest's one action opens Waiting on you in its namespace"
+        );
         assert!(!text.contains("Open Home"));
         assert_row_links(email);
     }
