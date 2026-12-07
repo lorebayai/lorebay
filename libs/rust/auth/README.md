@@ -18,10 +18,12 @@ and account link, in one write before the org join. Each person change
 and its membership and credential effects commit together through Core's
 `finish_write`, forwarding the complete operation records.
 
-User synchronization restores a sole removed identity with its original
-name and first-added time. Several removed candidates for one username
-refuse startup with an ambiguous-restoration diagnostic. Selection holds
-Core's person-write tenant lock through commit. Current callers carry
+User synchronization joins, restores and removes org people through each
+account's link. A first join links a new person as `member`; rejoining keeps
+the linked person's ID, name and first-added time without restoring space
+roles. Removal keeps the account, personal namespace and link. Selection holds
+the account key-share lock before Core's person-write tenant lock through
+commit. Current callers carry
 `TenantKind::Org`. Credential transactions take the live tenant's key-share
 lock before credential row locks and mutations, including replay revocation.
 Device requests without an account remain global; exchange rechecks their

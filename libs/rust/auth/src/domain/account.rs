@@ -4,10 +4,9 @@ use std::slice::from_ref;
 use anyhow::{Context, Result, ensure};
 use lorebay_core::{
     LibraryState, NewTenant, OperationWriteRecord, Person, PersonDetails, RecordRef, Refs,
-    TenantDetails, TenantKind, TenantSlug, WriteOperation, WriteOutcome, WriteScope,
-    active_person_by_username, add_person, create_tenant, delete_memberships_by_accounts,
-    lock_tenant_for_person_change, people_in_tenant, remove_person, removed_people_by_username,
-    tenants_by_slug,
+    TenantDetails, TenantKind, TenantSlug, WriteOperation, WriteOutcome, WriteScope, add_person,
+    create_tenant, delete_memberships_by_accounts, lock_tenant_for_person_change, people_in_tenant,
+    person_by_id, remove_person, tenants_by_slug,
 };
 use lorebay_database::Database;
 use lorebay_types::now_millis;
@@ -37,36 +36,54 @@ pub async fn sync_people(
     let state = &state.library;
     let usernames = validated_users(users)?;
     let transaction = database.connection().begin().await?;
-    let mut people: BTreeMap<_, _> = people_in_tenant(&transaction, org_tenant_id)
+    let people: BTreeMap<_, _> = people_in_tenant(&transaction, org_tenant_id)
         .await?
         .into_iter()
         .filter(|person| person.removed_at.is_none())
-        .map(|person| (person.username.clone(), person))
+        .map(|person| (person.id.clone(), person))
+        .collect();
+    let links = AccountPersonRepository::builder()
+        .connection(&transaction)
+        .build()
+        .in_tenant(require_stored_id(org_tenant_id)?)
+        .await?;
+    let linked: BTreeMap<_, _> = links
+        .iter()
+        .map(|link| (link.account_id, link.person_id))
         .collect();
     let existing = existing_accounts(&transaction, usernames.keys().cloned().collect()).await?;
     transaction.commit().await?;
+    let mut file_accounts = BTreeSet::new();
     // Each person change and its product effects require their own handed transaction.
     for (username, details) in usernames {
-        if !existing.contains(&username) {
-            provision_account(state, database, &username, details)
+        let account = match existing.get(&username) {
+            Some(id) => *id,
+            None => provision_account(state, database, &username, details)
                 .await
-                .with_context(|| format!("could not provision account for username {username}"))?;
-        }
-        if people.remove(&username).is_some() {
+                .with_context(|| format!("could not provision account for username {username}"))?,
+        };
+        file_accounts.insert(account);
+        if linked
+            .get(&account)
+            .is_some_and(|id| people.contains_key(&id.to_string()))
+        {
             continue;
         }
-        add_user(state, database, org_tenant_id, &username).await?;
+        join_org(state, database, org_tenant_id, account, &username)
+            .await
+            .with_context(|| format!("could not add username {username} to the org"))?;
     }
-    for person in people.into_values() {
-        let transaction = begin_change(database).await?;
-        let result = state
-            .run_write_in_transaction(&transaction, async |write| {
-                remove_person(write, org_tenant_id, &person.id).await?;
-                remove_credentials(write.transaction(), &person).await?;
-                Ok::<_, anyhow::Error>(())
-            })
-            .await;
-        finish_change(state, transaction, result.map(Some)).await?;
+    for link in links {
+        if file_accounts.contains(&link.account_id) {
+            continue;
+        }
+        if let Some(person) = people.get(&link.person_id.to_string()) {
+            remove_member(state, database, org_tenant_id, link.account_id)
+                .await
+                .with_context(|| {
+                    format!("could not remove username {} from the org", person.username)
+                })?;
+        }
     }
     Ok(())
 }
@@ -88,8 +105,8 @@ fn validated_users(users: &dyn UserStore) -> Result<BTreeMap<String, TenantDetai
 async fn existing_accounts(
     transaction: &DatabaseTransaction,
     usernames: Vec<String>,
-) -> Result<BTreeSet<String>> {
-    let mut existing = BTreeSet::new();
+) -> Result<BTreeMap<String, Uuid>> {
+    let mut existing = BTreeMap::new();
     // Bound parameters for both slug and namespace lookups on every backend.
     for batch in usernames.chunks(ACCOUNT_LOOKUP_BATCH_SIZE) {
         let tenants = tenants_by_slug(transaction, batch).await?;
@@ -104,12 +121,11 @@ async fn existing_accounts(
             .build()
             .namespace_ids(&ids)
             .await?;
-        existing.extend(
-            current
-                .into_iter()
-                .filter(|(_, id)| namespaces.contains(id))
-                .map(|(username, _)| username.clone()),
-        );
+        existing.extend(current.into_iter().filter_map(|(username, id)| {
+            namespaces
+                .get(&id)
+                .map(|account| (username.clone(), *account))
+        }));
     }
     Ok(existing)
 }
@@ -137,14 +153,15 @@ async fn provision_account(
     database: &Database,
     username: &str,
     details: TenantDetails,
-) -> Result<()> {
-    let account_id = primary_key();
+) -> Result<Uuid> {
+    let mut account_id = primary_key();
     let tenant_id = primary_key();
     let person_id = primary_key();
     let transaction = begin_org_write(database).await?;
     let result = async {
         // Another startup may have provisioned this miss since the batched read.
-        if find_account(&transaction, username).await?.is_some() {
+        if let Some(account) = find_account(&transaction, username).await? {
+            account_id = account.id;
             return Ok::<_, anyhow::Error>(None);
         }
         let mut outcome = state
@@ -182,7 +199,8 @@ async fn provision_account(
         Ok(Some(outcome))
     }
     .await;
-    finish_change(state, transaction, result).await
+    finish_change(state, transaction, result).await?;
+    Ok(account_id)
 }
 
 fn account_record(id: Uuid) -> OperationWriteRecord {
@@ -243,37 +261,64 @@ async fn insert_account<C: ConnectionTrait>(
     Ok(())
 }
 
-async fn add_user(
+async fn join_org(
     state: &LibraryState,
     database: &Database,
     org_tenant_id: &str,
+    account_id: Uuid,
     username: &str,
 ) -> Result<()> {
     let transaction = begin_org_write(database).await?;
     let result = async {
-        lock_tenant_for_person_change(&transaction, org_tenant_id).await?;
-        if active_person_by_username(&transaction, org_tenant_id, username)
+        AccountRepository::builder()
+            .connection(&transaction)
+            .build()
+            .lock_key_share(account_id)
             .await?
-            .is_some()
-        {
-            return Ok::<_, anyhow::Error>(None);
-        }
-        let mut candidates =
-            removed_people_by_username(&transaction, org_tenant_id, username).await?;
-        ensure!(
-            candidates.len() <= 1,
-            "ambiguous restoration for username {username}: multiple removed people"
-        );
-        let (id, input) = match candidates.pop() {
-            Some(person) => (person.id, PersonDetails::new(person.username, person.name)?),
-            None => (
-                primary_key().to_string(),
+            .context("missing account")?;
+        lock_tenant_for_person_change(&transaction, org_tenant_id).await?;
+        let tenant_id = require_stored_id(org_tenant_id)?;
+        let links = AccountPersonRepository::builder()
+            .connection(&transaction)
+            .build();
+        let link = links.by_account_and_tenant(account_id, tenant_id).await?;
+        let (id, input) = if let Some(link) = &link {
+            let person = person_by_id(&transaction, org_tenant_id, &link.person_id.to_string())
+                .await?
+                .context("missing linked org person")?;
+            if person.removed_at.is_none() {
+                return Ok::<_, anyhow::Error>(None);
+            }
+            (
+                link.person_id,
+                PersonDetails::new(person.username, person.name)?,
+            )
+        } else {
+            (
+                primary_key(),
                 PersonDetails::new(username.to_owned(), username.to_owned())?,
-            ),
+            )
         };
         let outcome = state
             .run_write_in_transaction(&transaction, async |write| {
-                add_person(write, org_tenant_id, TenantKind::Org, &id, input).await?;
+                add_person(
+                    write,
+                    org_tenant_id,
+                    TenantKind::Org,
+                    &id.to_string(),
+                    input,
+                )
+                .await?;
+                if link.is_none() {
+                    let model = account_person::Model {
+                        account_id,
+                        tenant_id,
+                        person_id: id,
+                        role: Some("member".into()),
+                    }
+                    .into_active_model();
+                    links.insert(model).await?;
+                }
                 Ok::<_, anyhow::Error>(())
             })
             .await?;
@@ -281,6 +326,40 @@ async fn add_user(
     }
     .await;
     finish_change(state, transaction, result).await
+}
+
+async fn remove_member(
+    state: &LibraryState,
+    database: &Database,
+    org_tenant_id: &str,
+    account_id: Uuid,
+) -> Result<()> {
+    let transaction = begin_change(database).await?;
+    let result = async {
+        AccountRepository::builder()
+            .connection(&transaction)
+            .build()
+            .lock_key_share(account_id)
+            .await?
+            .context("missing account")?;
+        lock_tenant_for_person_change(&transaction, org_tenant_id).await?;
+        let link = AccountPersonRepository::builder()
+            .connection(&transaction)
+            .build()
+            .lock_for_removal(account_id, require_stored_id(org_tenant_id)?)
+            .await?
+            .context("missing org account link")?;
+        state
+            .run_write_in_transaction(&transaction, async |write| {
+                let person =
+                    remove_person(write, org_tenant_id, &link.person_id.to_string()).await?;
+                remove_credentials(write.transaction(), &person).await?;
+                Ok::<_, anyhow::Error>(())
+            })
+            .await
+    }
+    .await;
+    finish_change(state, transaction, result.map(Some)).await
 }
 
 async fn begin_change(database: &Database) -> Result<DatabaseTransaction> {
