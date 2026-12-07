@@ -19,9 +19,11 @@ that depends on a crate under `libs/rust/` can observe.
   settings.
 - `lorebayd serve` starts the server; omission still selects `serve`.
 - Unreleased surfaces answer 501 `server.feature_unsupported` with response
-  field `exit_code: 7` before method, media-type and body checks. A sent
-  credential is verified first where the route group has a verifier;
-  groups without one answer 501 directly, as do calls without credentials.
+  field `exit_code: 7` before method and media-type checks. Signed callbacks
+  read the body within their limits and check the signature before 501.
+  Other routes answer 501 before body checks, after verifying a sent
+  credential where the route group has a verifier; groups without one
+  answer 501 directly, as do calls without credentials.
 - The `release.<surface>` configuration accepts `true` or `false`, quoted
   or not, from JSON, dotenv or the environment. After these sources merge,
   any other value refuses loading with the full key. It overrides Core's
@@ -159,7 +161,10 @@ that depends on a crate under `libs/rust/` can observe.
   The path is reserved for discovery on every MCP origin; choose another
   MCP base path.
 - **Breaking:** `HostRoute.provides` takes a list of `Capability` values,
-  `ManyOrgs` and `CreateOrg`, for discovery.
+  `ManyOrgs` and `CreateOrg`, for discovery. `HostRoute.signature` declares
+  a callback's signature check: a missing or bad signature answers the
+  check's 401; a verified one answers 501 where its surface is unreleased.
+  The body is read within the route's limits before the signature check.
 - **Breaking:** `AccountFlow` names `EmailChange`, `Recovery`, `SessionToken`,
   `SignUp` and `SocialSignIn`; `SignIn` is removed.
 - **Breaking:** `lorebay-types::Bases` replaces `PublicUrl` in `Parts`,
