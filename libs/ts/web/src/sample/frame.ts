@@ -1,11 +1,13 @@
-import type { Surface } from "../api/discovery";
-import { everySurface } from "../release";
+import { surfaces, type Surface } from "../api/discovery";
 import { matchRoute, routePath } from "../routes";
 import type { RouteNavigation } from "../shell/route-navigation";
 import { world } from "@lorebay/ui/story-data";
 import type { AppFrameProps, FrameSpace } from "../shell/app-frame";
 import { frameSearchGroups } from "./frame-search-data";
 import { pinnedFirst } from "./space-order";
+
+/** Every release gate the shared web knows, for stories of a server that releases them all. */
+export const everySurface: ReadonlySet<Surface> = new Set(surfaces);
 
 type FrameSample = Omit<
   AppFrameProps,
@@ -50,12 +52,13 @@ const researchCrumb = {
 };
 
 export const sharedFrame: FrameSample = {
+  released: everySurface,
   rail: ["home", "search", "inbox", "feed", "spaces", "agents"],
   namespace,
   viewer,
   area: "spaces",
   counts: sampleCounts(waiting.length, spaces),
-  searchGroups: frameSearchGroups(undefined),
+  searchGroups: frameSearchGroups(everySurface),
   spaces,
   spaceId: "research",
   section: "overview",
@@ -160,7 +163,7 @@ export const noSpacesFrame: FrameSample = {
   ...sharedFrame,
   counts: sampleCounts(0),
   spaces: [],
-  searchGroups: frameSearchGroups(undefined, { allowedSpaces: [] }),
+  searchGroups: frameSearchGroups(everySurface, { allowedSpaces: [] }),
   spaceId: undefined,
   section: undefined,
   breadcrumb: { ancestors: [namespaceCrumb], current: "All spaces" },
@@ -169,7 +172,7 @@ export const noSpacesFrame: FrameSample = {
 export const phoneFrame: FrameSample = {
   ...sharedFrame,
   spaceId: "ops",
-  searchGroups: frameSearchGroups(undefined, { spaceId: "ops" }),
+  searchGroups: frameSearchGroups(everySurface, { spaceId: "ops" }),
   section: "tasks",
   breadcrumb: {
     ancestors: [
@@ -186,7 +189,7 @@ export const arrangeFrame: FrameSample = {
   ...sharedFrame,
   spaceId: "crew",
   section: "overview",
-  searchGroups: frameSearchGroups(undefined, { spaceId: "crew" }),
+  searchGroups: frameSearchGroups(everySurface, { spaceId: "crew" }),
   spaces: pinnedFirst(spaces, ["crew"]),
   breadcrumb: {
     ancestors: [

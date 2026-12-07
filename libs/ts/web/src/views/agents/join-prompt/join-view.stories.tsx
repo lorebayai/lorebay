@@ -11,6 +11,7 @@ import {
   refuseClipboard,
   trackClipboardRefusal,
 } from "../../../sample/story-clipboard";
+import { everySurface } from "../../../sample/frame";
 import { JoinFlow, type ToolConnection } from "./join-view";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, waitFor, within } from "storybook/test";
@@ -222,6 +223,7 @@ function ThreeTools({ view = "connect" }: { view?: "prompt" | "connect" }) {
   return (
     <JoinFlow
       view={view}
+      released={everySurface}
       target={target}
       targets={[target]}
       namespace={world.org.name}
@@ -276,11 +278,13 @@ function CustomServerJoin() {
       </Button>
       <JoinFlow
         view="connect"
+        released={everySurface}
         target={target}
         targets={[target]}
         namespace={personalSpaceNamespace.name}
         navigation={{
           namespace: world.me.personal,
+          released: everySurface,
           restrictedTo: connector ? undefined : [],
         }}
         tools={tools}

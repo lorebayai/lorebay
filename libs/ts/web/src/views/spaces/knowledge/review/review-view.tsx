@@ -1,6 +1,6 @@
 "use client";
 
-import { isReleased } from "../../../../release";
+import { isReleased } from "../../../../capabilities";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import {

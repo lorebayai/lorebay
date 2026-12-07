@@ -13,7 +13,7 @@ import {
   sceneScopeKey,
   type SceneNavigation,
 } from "../../../../shell/route-navigation";
-import { isReleased } from "../../../../release";
+import { isReleased } from "../../../../capabilities";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { OverlayPresence } from "../../../../shell/overlay-presence";
 import { Button } from "@lorebay/ui/button";

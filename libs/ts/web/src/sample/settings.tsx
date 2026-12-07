@@ -8,7 +8,7 @@ import { FocusedPage } from "@lorebay/ui/focused-page";
 import { Logo } from "@lorebay/ui/logo";
 import { world } from "@lorebay/ui/story-data";
 import { createContext, useContext, useState } from "react";
-import { sharedFrame } from "./frame";
+import { everySurface, sharedFrame } from "./frame";
 import { mountedStoryFrame, withStorySearch } from "./frame-search";
 import {
   intersectSampleRouteScope,
@@ -142,7 +142,7 @@ export function settingsStoryData(
     ...sharedFrame,
     ...callbacks,
     spaces: sharedFrame.spaces.map((space) => ({ ...space, changed: false })),
-    released,
+    released: released ?? everySurface,
     personalLinks: personalSettingsLinks,
     phoneNotificationsSummary: "Waiting on you · daily digest at 08:00",
     settingsNamespace: {

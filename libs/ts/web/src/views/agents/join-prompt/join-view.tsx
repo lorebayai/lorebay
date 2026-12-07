@@ -39,7 +39,7 @@ import {
   type Ref,
 } from "react";
 import type { Surface } from "../../../api/discovery";
-import { isReleased } from "../../../release";
+import { isReleased } from "../../../capabilities";
 import { FrameWebBase } from "../../../shell/app-frame";
 import { copyText } from "../../../shell/copy-text";
 import {
@@ -83,7 +83,7 @@ export interface JoinCardProps {
 
 export interface JoinFlowProps extends JoinCardProps {
   view: "prompt" | "connect";
-  released?: ReadonlySet<Surface>;
+  released: ReadonlySet<Surface>;
   navigation?: RouteNavigation;
   tools: readonly Tool[];
   tool?: Tool;
@@ -499,7 +499,7 @@ function JoinToolInstructions({
   tool: Tool;
   phone: boolean;
   offline: boolean;
-  released?: ReadonlySet<Surface>;
+  released: ReadonlySet<Surface>;
   navigation: RouteNavigation;
   adminAddress?: string;
   adminHref?: string;
@@ -731,7 +731,7 @@ export function JoinToolConnection({
   connection: ToolConnection;
   phone: boolean;
   offline: boolean;
-  released?: ReadonlySet<Surface>;
+  released: ReadonlySet<Surface>;
   navigation?: RouteNavigation;
   server?: string;
   connectView?: boolean;
@@ -742,16 +742,13 @@ export function JoinToolConnection({
   onContinue?: () => void;
 }) {
   const base = useContext(FrameWebBase);
-  const navigation = {
-    ...navigationInput,
-    released: released ?? navigationInput?.released,
-  };
+  const navigation = { ...navigationInput, released };
   let adminAddress: string | undefined;
   if (tool?.kind === "chat") {
     const options = {
       params: { tool: tool.id === "claude-app" ? "claude" : tool.id },
     };
-    const scope = { namespace: navigation.namespace };
+    const scope = { namespace: navigation.namespace, released };
     adminAddress = allowedRouteHref(
       base,
       scope,

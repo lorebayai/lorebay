@@ -7,7 +7,7 @@ import { connection } from "next/server";
 import type { ReactNode } from "react";
 
 import { getAppearance } from "../../api/accounts";
-import { isReleased } from "../../release";
+import { isReleased } from "../../capabilities";
 import { readInboxDocumentRestriction } from "../../server/address";
 import { call } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";

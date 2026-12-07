@@ -119,7 +119,7 @@ import {
   type SetStateAction,
   useState,
 } from "react";
-import { sampleCounts, sharedFrame } from "./frame";
+import { everySurface, sampleCounts, sharedFrame } from "./frame";
 import {
   agentSearchItem,
   frameSearchGroups,
@@ -1374,7 +1374,7 @@ export function signedInSearchGroups(
       ];
     }),
   );
-  const groups = frameSearchGroups(undefined, {
+  const groups = frameSearchGroups(everySurface, {
     viewer: reader.viewer.name,
     namespaceId:
       reader.organizationRole || reader.fixtureSpace
@@ -2825,6 +2825,7 @@ function SpaceStoryRouteBody({
   searchVisit = false,
   retain,
 }: SpaceStoryDestinationProps & {
+  released: ReadonlySet<Surface>;
   searchVisit?: boolean;
   retain: (href: string, opening: VisitOpening) => void;
 }) {

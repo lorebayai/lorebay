@@ -48,7 +48,7 @@ import {
 } from "lucide-react";
 import { Fragment, useContext, useId, useState, type ReactNode } from "react";
 import { SpaceNotice, type SpaceNoticeData } from "../space-notice";
-import { isReleased } from "../../../../release";
+import { isReleased } from "../../../../capabilities";
 import { routePath } from "../../../../routes";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {

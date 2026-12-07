@@ -4,8 +4,7 @@ import { host } from "@host";
 import { z } from "zod";
 
 import { resendConfirmation, startOidc } from "../../api/accounts";
-import { releasedSurfaces } from "../../api/discovery";
-import { isReleased } from "../../release";
+import { isReleased, releasedSurfaces } from "../../capabilities";
 import { call, newIdempotencyKey } from "../../server/caller";
 import { readAccountDiscovery } from "../../server/discovery";
 import {

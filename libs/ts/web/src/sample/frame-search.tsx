@@ -15,7 +15,7 @@ import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { copyText } from "../shell/copy-text";
 import { routeIsVisible } from "../shell/route-navigation";
 import { ActionDialog } from "../shell/dialog-parts";
-import { isReleased } from "../release";
+import { isReleased } from "../capabilities";
 import {
   AppFrame,
   FrameWebBase,

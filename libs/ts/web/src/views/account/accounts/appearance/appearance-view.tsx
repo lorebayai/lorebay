@@ -12,7 +12,7 @@ import { SwitchRow } from "@lorebay/ui/switch";
 import { SettingsTray } from "@lorebay/ui/tray";
 import { Palette } from "lucide-react";
 import { useId, useSyncExternalStore } from "react";
-import { isReleased } from "../../../../release";
+import { isReleased } from "../../../../capabilities";
 import { AccountPage, type AccountPageProps } from "../account-page";
 import styles from "./appearance-view.module.css";
 

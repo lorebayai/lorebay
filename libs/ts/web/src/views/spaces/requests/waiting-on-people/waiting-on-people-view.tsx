@@ -13,7 +13,7 @@ import { PhonePane } from "@lorebay/ui/request-pane";
 import { StackedBar } from "@lorebay/ui/stacked-bar";
 import { VerbCounts } from "@lorebay/ui/verb-counts";
 import { useContext, useState, type ReactNode } from "react";
-import { isReleased } from "../../../../release";
+import { isReleased } from "../../../../capabilities";
 import { routePath } from "../../../../routes";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {

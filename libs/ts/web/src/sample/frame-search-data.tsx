@@ -1,6 +1,6 @@
 import { routePath } from "../routes";
 import type { Surface } from "../api/discovery";
-import { isReleased } from "../release";
+import { isReleased } from "../capabilities";
 import type { SpaceSection } from "../shell/app-frame";
 import type { AgentRecord } from "../views/agents/my-agents/model";
 import type {
@@ -239,7 +239,7 @@ const namedGroups: readonly FrameSearchGroup[] = [
 ];
 
 export function frameSearchGroups(
-  released: ReadonlySet<Surface> | undefined,
+  released: ReadonlySet<Surface>,
   {
     viewer = world.me.name,
     spaceId = "research",

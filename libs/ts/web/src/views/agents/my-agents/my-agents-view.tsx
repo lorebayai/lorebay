@@ -40,7 +40,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { isReleased } from "../../../release";
+import { isReleased } from "../../../capabilities";
 import {
   allowedRouteHref,
   basedRouteHref,

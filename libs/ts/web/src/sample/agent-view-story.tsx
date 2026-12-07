@@ -1194,6 +1194,7 @@ function AgentStory({
       >
         <AgentView
           navigation={navigation}
+          released={navigation.released}
           phone={phone}
           phoneFooter={phoneFooter}
 

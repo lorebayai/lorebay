@@ -179,7 +179,7 @@ export const storyFeedHome = {
 export const storyFeedInOps = {
   ...storyFeedHome,
   spaceId: "research",
-  seeAll: { href: "/spaces/research/activity" },
+  seeAll: { href: "/spaces/research/feed" },
 } satisfies FeedProps;
 
 export const storyFeedGallery = {

@@ -8,7 +8,7 @@ import {
   sceneRouteHref,
   sceneScopeKey,
 } from "../../../../shell/route-navigation";
-import { isReleased } from "../../../../release";
+import { isReleased } from "../../../../capabilities";
 import {
   projectTaskFile,
   type FileRecord,

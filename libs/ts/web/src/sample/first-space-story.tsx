@@ -15,6 +15,7 @@ import {
   type ToolConnection,
 } from "../views/agents/join-prompt/join-view";
 import { agentServer, joinTools } from "./people";
+import { everySurface } from "./frame";
 import { mountedStoryFrame } from "./frame-search";
 import { SpaceStoryLinks } from "./space-story-route";
 import styles from "./first-space-story.module.css";
@@ -54,7 +55,8 @@ export function FirstSpaceContent({
           target={target}
           targets={[target]}
           namespace={namespace.name}
-          navigation={{ namespace: slug, onNavigate }}
+          released={everySurface}
+          navigation={{ namespace: slug, released: everySurface, onNavigate }}
           connected={Object.values(connections).includes("connected")}
           offline={false}
           primary

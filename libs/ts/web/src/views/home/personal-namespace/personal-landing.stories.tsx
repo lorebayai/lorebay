@@ -3,10 +3,13 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { world } from "@lorebay/ui/story-data";
 import { expect, waitFor, within } from "storybook/test";
 import { useContext, useState } from "react";
-import { everySurface } from "../../../release";
 import { routePath, type RouteId } from "../../../routes";
 import { FrameWebBase } from "../../../shell/app-frame";
-import { noSpacesFrame, sampleNavigation } from "../../../sample/frame";
+import {
+  everySurface,
+  noSpacesFrame,
+  sampleNavigation,
+} from "../../../sample/frame";
 import { mountedStoryFrame } from "../../../sample/frame-search";
 import { PersonalNamespaceStory } from "../../../sample/personal-first-space-story";
 import {

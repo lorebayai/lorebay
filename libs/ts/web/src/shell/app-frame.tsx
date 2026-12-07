@@ -60,7 +60,7 @@ import {
   type ReactNode,
 } from "react";
 import type { Surface } from "../api/discovery";
-import { isReleased } from "../release";
+import { isReleased } from "../capabilities";
 import { routePath, routes, type RouteId } from "../routes";
 import { AccountMenuItems } from "./account-menu-items";
 import css from "./app-frame.module.css";
@@ -114,7 +114,7 @@ export type FramePersonalLinks = {
 };
 
 export interface AppFrameProps {
-  released?: ReadonlySet<Surface>;
+  released: ReadonlySet<Surface>;
   restrictedTo?: readonly RouteId[] | null;
   rail?: readonly Area[];
   namespace: { name: string; initial: string; href: string; logo?: string };
@@ -266,7 +266,7 @@ const sections = [
 
 function sectionsFor(
   space: FrameSpace,
-  released?: ReadonlySet<Surface>,
+  released: ReadonlySet<Surface>,
   restrictedTo?: readonly RouteId[] | null,
 ) {
   return sections.filter(

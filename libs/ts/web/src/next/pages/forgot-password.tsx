@@ -1,4 +1,4 @@
-import { releasedSurfaces } from "../../api/discovery";
+import { releasedSurfaces } from "../../capabilities";
 import { readAccountDiscovery } from "../../server/discovery";
 import { gate } from "../../server/gate";
 import { forgotPasswordAction } from "../actions/forgot-password";

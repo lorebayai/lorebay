@@ -1,4 +1,4 @@
-import { everySurface } from "../../../../release";
+import { everySurface } from "../../../../sample/frame";
 import {
   intersectSampleRouteScope,
   SampleRouteScope,

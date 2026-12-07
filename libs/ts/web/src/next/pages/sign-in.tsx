@@ -1,4 +1,4 @@
-import { releasedSurfaces } from "../../api/discovery";
+import { releasedSurfaces, signUpOffered } from "../../capabilities";
 import { readAccountDiscovery } from "../../server/discovery";
 import { gate } from "../../server/gate";
 import { signInAction } from "../actions/sign-in";
@@ -28,7 +28,7 @@ export default withAuthPageRetry(async function SignInPage() {
   const next = supplied === undefined ? undefined : returnPath(supplied);
   const { methods, providers } = entryMethods(discovery);
   const released = releasedSurfaces(discovery);
-  const { sign_up: signUp, bot_check: config } = discovery.capabilities;
+  const { bot_check: config } = discovery.capabilities;
   const botCheck = await documentBotCheck(methods.password ? config : null);
   return (
     <SignInClient
@@ -40,7 +40,7 @@ export default withAuthPageRetry(async function SignInPage() {
       botCheck={botCheck}
       delivery={botCheck ? await challengeDelivery() : undefined}
       signUpHref={
-        signUp === "open" || signUp === "allowlist"
+        signUpOffered(discovery, false)
           ? releasedEntryAddress("sign_up", released, next)
           : undefined
       }

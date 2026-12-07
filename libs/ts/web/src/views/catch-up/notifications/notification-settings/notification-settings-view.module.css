@@ -245,7 +245,7 @@
   inline-size: 75%;
 }
 
-.layout[data-compact] {
+.layout:is([data-compact], [data-without-email]) {
   grid-template-columns: minmax(0, 1fr);
 }
 

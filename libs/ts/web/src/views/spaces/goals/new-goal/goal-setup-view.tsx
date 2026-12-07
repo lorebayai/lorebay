@@ -2,7 +2,7 @@
 
 import { Button } from "@lorebay/ui/button";
 import { Checkbox, CheckboxIndicator } from "@lorebay/ui/checkbox";
-import { isReleased } from "../../../../release";
+import { isReleased } from "../../../../capabilities";
 import type { Surface } from "../../../../api/discovery";
 import { DatePicker, type DatePickerProps } from "@lorebay/ui/date-picker";
 import { Input } from "@lorebay/ui/input";
@@ -221,7 +221,7 @@ export function GoalSetupView({
 }: {
   space: string;
   owner: string;
-  released?: ReadonlySet<Surface>;
+  released: ReadonlySet<Surface>;
   today: string;
   members: readonly { id: string; name: string }[];
   initialKind?: CheckKind;

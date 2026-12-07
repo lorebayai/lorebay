@@ -3,7 +3,7 @@
 import { Button } from "@lorebay/ui/button";
 import { Textarea } from "@lorebay/ui/textarea";
 import { useId, useState } from "react";
-import { isReleased } from "../../../../release";
+import { isReleased } from "../../../../capabilities";
 import { suggestionWithdrawal, type TaskLiveRecord } from "./model";
 import { recordAddress, type TaskPanelContext } from "./panel-context";
 import { PanelFrame } from "./panel-frame";

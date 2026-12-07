@@ -14,6 +14,7 @@ import {
   type RouteNavigation,
 } from "../shell/route-navigation";
 import { matchRoute, type RouteId } from "../routes";
+import { everySurface } from "./frame";
 import { sampleBases } from "./ways-in";
 import type { SignedInStoryReader, StorySession } from "./space-story-route";
 import {
@@ -35,13 +36,13 @@ export const SampleRouteRoot = createContext<
   ((href: string, replace?: boolean) => void) | undefined
 >(undefined);
 
-type RouteScope = Pick<RouteNavigation, "released" | "restrictedTo">;
+type RouteScope = Partial<Pick<RouteNavigation, "released" | "restrictedTo">>;
 export const SampleRouteScope = createContext<RouteScope>({});
 
 export function intersectSampleRouteScope(
   outer: RouteScope,
   inner?: RouteScope,
-): RouteScope {
+): Pick<RouteNavigation, "released" | "restrictedTo"> {
   const { released, restrictedTo } = outer;
   return {
     released:
@@ -49,7 +50,7 @@ export function intersectSampleRouteScope(
         ? new Set(
             [...released].filter((surface) => inner.released?.has(surface)),
           )
-        : (released ?? inner?.released),
+        : (released ?? inner?.released ?? everySurface),
     restrictedTo:
       restrictedTo && inner?.restrictedTo
         ? restrictedTo.filter((route) => inner.restrictedTo?.includes(route))
@@ -68,7 +69,7 @@ export function packageRouteAddress(href: string, scope: RouteScope) {
   const target = URL.parse(href, sampleBases.web);
   if (!target) return;
   const match = matchRoute(target.pathname);
-  return match && routeIsVisible(scope, match.id)
+  return match && routeIsVisible(intersectSampleRouteScope(scope), match.id)
     ? { ...match, href: target.pathname + target.search + target.hash }
     : undefined;
 }

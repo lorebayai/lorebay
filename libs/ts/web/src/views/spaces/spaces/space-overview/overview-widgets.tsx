@@ -30,7 +30,7 @@ import { Count, RequestCounts, Rows } from "@lorebay/ui/widget-content";
 import { WidgetFrame, type WidgetFrameProps } from "@lorebay/ui/widget-frame";
 import { ChevronRight, type LucideIcon } from "lucide-react";
 import type { ChapterActor } from "@lorebay/ui/goal-history-list";
-import { isReleased } from "../../../../release";
+import { isReleased } from "../../../../capabilities";
 import { routePath, type RouteId } from "../../../../routes";
 import {
   allowedRouteHref,

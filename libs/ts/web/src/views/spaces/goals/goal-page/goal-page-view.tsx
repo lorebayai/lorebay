@@ -40,7 +40,7 @@ import {
   type SceneNavigation,
 } from "../../../../shell/route-navigation";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
-import { isReleased } from "../../../../release";
+import { isReleased } from "../../../../capabilities";
 import { ChecksTab, type ChecksTabProps } from "./checks-tab";
 import { DetailsTab, type DetailsTabProps } from "./details-tab";
 import {

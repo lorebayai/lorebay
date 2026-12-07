@@ -18,7 +18,7 @@ import {
 import { ReasonDecision } from "../confirm-achieved/reason-decision";
 import { Cancel, DecisionShell } from "../decision-shell/decision-shell";
 import type { DecisionReview } from "../../../../api/decision-review";
-import { isReleased } from "../../../../release";
+import { isReleased } from "../../../../capabilities";
 import {
   goalChangeKey,
   hasBoundDecision,

@@ -20,7 +20,7 @@ import {
   routeIsVisible,
   type RouteNavigation,
 } from "../../../shell/route-navigation";
-import { isReleased } from "../../../release";
+import { isReleased } from "../../../capabilities";
 import { type RouteId } from "../../../routes";
 import type { PersonalLandingState } from "../personal-namespace/personal-namespace-model";
 import { AddressStateView } from "../../../shell/not-found/address-state-view";
@@ -430,7 +430,6 @@ export function HomePageView(props: HomePageViewProps) {
   } = props;
   const navigation: RouteNavigation = {
     ...suppliedNavigation,
-    released: suppliedNavigation.released ?? frame?.released,
     restrictedTo:
       suppliedNavigation.restrictedTo === undefined
         ? frame?.restrictedTo

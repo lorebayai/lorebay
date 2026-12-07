@@ -24,7 +24,7 @@ export type UnsubscribeCategory = "waiting-on-you" | "digest";
 
 type Settings = {
   settingsHref?: string;
-  navigation?: RouteNavigation;
+  navigation: RouteNavigation;
   webBase?: string;
 };
 
@@ -133,7 +133,7 @@ function TurnOff({
 export function UnsubscribeView(props: UnsubscribeViewProps) {
   const inheritedBase = useContext(FrameWebBase);
   const base = props.webBase ?? inheritedBase;
-  const navigation = props.navigation ?? {};
+  const navigation = props.navigation;
   const settingsHref = allowedRouteHref(
     base,
     navigation,

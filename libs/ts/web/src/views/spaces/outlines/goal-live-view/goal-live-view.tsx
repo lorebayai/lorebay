@@ -21,7 +21,7 @@ import {
   sceneRouteHref,
   sceneScopeKey,
 } from "../../../../shell/route-navigation";
-import { isReleased } from "../../../../release";
+import { isReleased } from "../../../../capabilities";
 import { routePath } from "../../../../routes";
 import { CopyButton } from "@lorebay/ui/copy-button";
 import { ManualCopy } from "@lorebay/ui/manual-copy";

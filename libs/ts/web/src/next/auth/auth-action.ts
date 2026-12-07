@@ -18,7 +18,6 @@ import {
   requireViewer,
 } from "../../server/session";
 import type { ActionResult } from "../../shell/action-result";
-import { allowedRouteHref } from "../../shell/route-navigation";
 
 export const nonempty = z.string().trim().min(1);
 export const opaqueCode = z
@@ -98,17 +97,9 @@ export function returnAddress(value: unknown): URL {
 export function localAuthDestination(
   answer: Exclude<AuthAnswer, { kind: "refused" }>,
 ): URL {
-  if (answer.kind === "signed_in") return returnAddress(answer.next);
-  const expected =
-    answer.page === "second_step"
-      ? "second_step"
-      : answer.page === "username"
-        ? "sign_in_username"
-        : undefined;
-  const path = returnPath(answer.address);
-  const known =
-    expected && allowedRouteHref(host.bases.web, {}, path, expected);
-  return known ? new URL(known) : returnAddress(path);
+  return returnAddress(
+    answer.kind === "signed_in" ? answer.next : answer.address,
+  );
 }
 
 export function redirectAfterAuth(value: unknown): never {

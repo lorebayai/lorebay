@@ -10,6 +10,7 @@ import type { FrameSpace } from "../shell/app-frame";
 import { world } from "@lorebay/ui/story-data";
 import { sampleBases } from "./ways-in";
 import { crewJoinPrompt } from "./crew-join-prompt";
+import { everySurface } from "./frame";
 import { MembersStory } from "./members-story";
 import { joinTargets, joinTools } from "./people";
 import {
@@ -178,6 +179,7 @@ export function useSpaceMenu({
             primary
             connected={connected}
             offline={false}
+            released={everySurface}
 
             view={joinView}
             tools={tools}

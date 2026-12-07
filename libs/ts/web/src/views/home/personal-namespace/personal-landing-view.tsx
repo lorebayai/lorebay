@@ -7,7 +7,7 @@ import { Seal } from "@lorebay/ui/seal";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { useContext } from "react";
-import { isReleased } from "../../../release";
+import { isReleased } from "../../../capabilities";
 import { AppFrame, FrameWebBase } from "../../../shell/app-frame";
 import { AddressStateView } from "../../../shell/not-found/address-state-view";
 import {
@@ -117,7 +117,6 @@ export function PersonalLandingView(props: PersonalLandingProps) {
   const { frame, location = "home", navigation: suppliedNavigation } = props;
   const navigation = {
     ...suppliedNavigation,
-    released: suppliedNavigation.released ?? frame?.released,
     restrictedTo:
       suppliedNavigation.restrictedTo === undefined
         ? frame?.restrictedTo

@@ -70,7 +70,10 @@ import {
   personalSpaceJoinCode,
   personalSpaceJoinPrompt,
 } from "./personal-space";
-import { SampleRouteScope } from "./sample-destination";
+import {
+  intersectSampleRouteScope,
+  SampleRouteScope,
+} from "./sample-destination";
 import {
   currentPersonalSpace,
   PersonalSpaceDestination,
@@ -216,7 +219,7 @@ function SpaceSettingsScenario({
   state?: string;
   phone?: boolean;
 }) {
-  const routeScope = useContext(SampleRouteScope);
+  const routeScope = intersectSampleRouteScope(useContext(SampleRouteScope));
   const personal = state.startsWith("personal");
   const linkSession = useSpaceStorySession();
   const [opening] = useState(() =>

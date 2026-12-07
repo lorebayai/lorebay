@@ -2,11 +2,8 @@ import "server-only";
 
 import { cache } from "react";
 
-import {
-  getDiscovery,
-  releasedSurfaces,
-  type Discovery,
-} from "../api/discovery";
+import { getDiscovery, type Discovery } from "../api/discovery";
+import { releasedSurfaces } from "../capabilities";
 import {
   projectAccountDiscovery,
   readAccountDocument,

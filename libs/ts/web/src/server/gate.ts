@@ -6,7 +6,7 @@ import { cache } from "react";
 
 import type { Surface } from "../api/discovery";
 import type { NavMode } from "../host";
-import { isReleased } from "../release";
+import { isReleased } from "../capabilities";
 import { routes, type RouteId } from "../routes";
 import type { ConfirmationKind } from "./auth";
 import { requestAddress } from "./address";

@@ -6,11 +6,11 @@ import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
 import type { z } from "zod";
 
-import { releasedSurfaces, type Surface } from "../api/discovery";
+import type { Surface } from "../api/discovery";
 import { getNamespace, listNamespaces } from "../api/namespaces";
+import { isReleased, releasedSurfaces } from "../capabilities";
 import type { Bases } from "../host";
 import { liveSlug } from "../live/scope";
-import { isReleased } from "../release";
 import { isReserved, routePath } from "../routes";
 import { firstPathSegment } from "../routes/namespace";
 import { namespaceHeader, requestAddress, webAddress } from "./address";

@@ -1,7 +1,7 @@
 "use client";
 
 import type { Surface } from "../../../api/discovery";
-import { isReleased } from "../../../release";
+import { isReleased } from "../../../capabilities";
 import { FrameWebBase } from "../../../shell/app-frame";
 import { ActionDialog } from "../../../shell/dialog-parts";
 import {
@@ -46,7 +46,7 @@ import css from "./agent-view.module.css";
 export type { AgentViewRecord } from "../my-agents/agent-detail";
 export type AgentViewProps = {
   phone: boolean;
-  released?: ReadonlySet<Surface>;
+  released: ReadonlySet<Surface>;
   state: "ready" | "loading" | "unknown" | "no-access";
   record?: AgentViewRecord;
   roster?: {
@@ -128,10 +128,7 @@ export function AgentView({
   phoneFooter,
 }: AgentViewProps) {
   const webBase = useContext(FrameWebBase);
-  const navigation = {
-    ...navigationInput,
-    released: released ?? navigationInput.released,
-  };
+  const navigation = { ...navigationInput, released };
   const { namespace, onNavigate } = navigation;
   const backHref = namespace
     ? allowedRouteHref(

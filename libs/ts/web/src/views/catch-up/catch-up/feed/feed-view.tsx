@@ -34,7 +34,7 @@ import { Seal } from "@lorebay/ui/seal";
 import { SidePanel } from "@lorebay/ui/side-panel";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { Dot } from "@lorebay/ui/space-list";
-import { isReleased } from "../../../../release";
+import { isReleased } from "../../../../capabilities";
 import { FrameSpaceScope, FrameWebBase } from "../../../../shell/app-frame";
 import {
   allowedRouteHref,

@@ -41,7 +41,7 @@ import {
   type SpaceDraft,
 } from "../create-a-space/create-a-space-view";
 import { OwnerJoin, SpaceRecord } from "./space-record";
-import { isReleased } from "../../../../release";
+import { isReleased } from "../../../../capabilities";
 import { routePath } from "../../../../routes";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {

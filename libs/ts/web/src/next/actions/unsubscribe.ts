@@ -1,6 +1,6 @@
 "use server";
 
-import { isReleased } from "../../release";
+import { isReleased } from "../../capabilities";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { unsubscribe, unsubscribeToken } from "../../server/unsubscribe";
 import { WebApiError } from "../../server/caller";

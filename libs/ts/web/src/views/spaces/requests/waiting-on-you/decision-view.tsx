@@ -5,7 +5,7 @@ import { CheckPip, CheckPipsTrack } from "@lorebay/ui/check-pips";
 import { Link } from "@lorebay/ui/link";
 import { Textarea } from "@lorebay/ui/textarea";
 import { useContext, useId, useRef, useState } from "react";
-import { isReleased } from "../../../../release";
+import { isReleased } from "../../../../capabilities";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
   allowedRouteHref,

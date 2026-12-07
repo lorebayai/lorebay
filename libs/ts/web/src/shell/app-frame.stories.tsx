@@ -11,11 +11,11 @@ import { brokenStoryLogo, orgLogos, world } from "@lorebay/ui/story-data";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import { expect, waitFor, within } from "storybook/test";
-import { everySurface } from "../release";
 import { routePath, type RouteId } from "../routes";
 import {
   arrangeFrame,
   arrangeManyFrame,
+  everySurface,
   fewerSectionsFrame,
   joinableFrame,
   joinableSpace,

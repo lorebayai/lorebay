@@ -9,7 +9,7 @@ import {
   type ProvenanceSegment,
 } from "@lorebay/ui/provenance-line";
 import { RequestChip } from "@lorebay/ui/request-chip";
-import { isReleased } from "../../../../release";
+import { isReleased } from "../../../../capabilities";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
   allowedRouteHref,

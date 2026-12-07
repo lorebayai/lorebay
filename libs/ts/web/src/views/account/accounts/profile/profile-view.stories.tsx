@@ -13,7 +13,7 @@ import { ProfileView } from "./profile-view";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import type { ComponentProps } from "react";
 import { ProfileStory } from "../../../../sample/me-page";
-import { everySurface } from "../../../../release";
+import { everySurface } from "../../../../sample/frame";
 
 const meta = {
   title: "Account/Accounts/Profile",

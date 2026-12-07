@@ -37,7 +37,7 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
-import { isReleased } from "../../../../release";
+import { isReleased } from "../../../../capabilities";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
   allowedRouteHref,

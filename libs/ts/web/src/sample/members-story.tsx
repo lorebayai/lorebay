@@ -2015,6 +2015,7 @@ export function OrgMembersStory({
       ) : (
         <OrgRosterView
           namespace={namespace}
+          released={mountedFrame.released}
           roles={coreRoles}
           viewerId={viewerId}
           members={visible.slice((page - 1) * pageSize, page * pageSize)}
@@ -2034,6 +2035,7 @@ export function OrgMembersStory({
           {current && (
             <PersonRecordView
               namespace={namespace}
+              released={mountedFrame.released}
               viewerId={viewerId}
               roles={coreRoles}
               member={current}

@@ -26,7 +26,7 @@ import {
   type DecisionDetails,
   type Request,
 } from "../../../spaces/requests/request";
-import { isReleased } from "../../../../release";
+import { isReleased } from "../../../../capabilities";
 import {
   allowedRouteHref,
   basedRouteHref,

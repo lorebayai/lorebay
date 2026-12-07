@@ -49,6 +49,7 @@ export function NewGoalView(props: NewGoalViewProps) {
 }
 
 function ScopedNewGoal({
+  navigation,
   space,
   today,
   phone,
@@ -64,6 +65,7 @@ function ScopedNewGoal({
       space={space}
       today={today}
       phone={phone}
+      released={navigation.released}
       owner=""
       members={[]}
       initial={initial}

@@ -1,13 +1,13 @@
 import type { MouseEvent } from "react";
 import type { Surface } from "../api/discovery";
-import { isReleased } from "../release";
+import { isReleased } from "../capabilities";
 import { matchRoute, routePath, routes, type RouteId } from "../routes";
 
 type Params = Readonly<Record<string, string>>;
 type NavigationSpace = { id: string; href: string; lead?: boolean };
 
 export type RouteNavigation = {
-  released?: ReadonlySet<Surface>;
+  released: ReadonlySet<Surface>;
   restrictedTo?: readonly RouteId[] | null;
   namespace?: string;
   permissions?: ReadonlySet<string>;

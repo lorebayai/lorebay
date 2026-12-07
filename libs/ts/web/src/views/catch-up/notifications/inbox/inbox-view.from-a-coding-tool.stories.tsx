@@ -4,9 +4,13 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, within } from "storybook/test";
 import { useContext, useState } from "react";
 import { flushSync } from "react-dom";
-import { everySurface, isReleased } from "../../../../release";
+import { isReleased } from "../../../../capabilities";
 import type { RouteId } from "../../../../routes";
-import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
+import {
+  everySurface,
+  sampleNavigation,
+  sharedFrame,
+} from "../../../../sample/frame";
 import { mountedStoryFrame } from "../../../../sample/frame-search";
 import type { OwnAgentCase, OwnAgentState } from "../../../../sample/inbox";
 import {
@@ -45,7 +49,7 @@ function OwnAgentStepUpStory({
 }) {
   const parentBase = useContext(FrameWebBase);
   const webBase = suppliedBase ?? parentBase;
-  const scope = useContext(SampleRouteScope);
+  const scope = intersectSampleRouteScope(useContext(SampleRouteScope));
   const owner = useOwnAgentDecisionStory(
     kind,
     landed === "receipt" ? "decided" : state,

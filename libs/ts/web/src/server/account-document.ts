@@ -5,13 +5,8 @@ import { cache } from "react";
 import { z } from "zod";
 
 import { getSetupLink } from "../api/accounts";
-import {
-  capabilitiesSchema,
-  releasedSurfaces,
-  surfaces,
-  type Discovery,
-} from "../api/discovery";
-import { isReleased } from "../release";
+import { capabilitiesSchema, surfaces, type Discovery } from "../api/discovery";
+import { isReleased, releasedSurfaces } from "../capabilities";
 import { routes } from "../routes";
 import { WebApiError } from "./caller";
 
@@ -109,13 +104,6 @@ export function endedSetupLink(error: unknown): SetupLink | undefined {
   if (error.code === "setup_link.ended")
     return { kind: "ended", sentence: error.detail };
   if (error.code === "not_found.generic") return { kind: "ended" };
-}
-
-export function signUpOffered(discovery: AccountDiscovery, setup: boolean) {
-  const policy = discovery.capabilities.sign_up;
-  return Boolean(
-    policy && policy !== "closed" && (policy !== "invite_only" || setup),
-  );
 }
 
 export function routeReleased(
