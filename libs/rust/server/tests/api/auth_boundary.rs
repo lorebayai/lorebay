@@ -1,6 +1,8 @@
 use std::fs;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use axum::body::{Body, to_bytes};
@@ -11,19 +13,31 @@ use lorebay_auth::{
     caller_resolver, hash_password, sync_people,
 };
 use lorebay_core::{
-    Caller, NewSpace, PersonDetails, SpaceRole, TenantKind, WriteOperation, WriteScope, add_person,
-    create_space_as_owner, people_in_tenant, read_role, resolve_space,
+    Caller, NewSpace, PersonDetails, SpaceRole, TenantError, TenantKind, WriteOperation,
+    WriteScope, add_person, create_space_as_owner, people_in_tenant, read_role, resolve_space,
 };
 use lorebay_database::{Database, DatabaseOptions, is_database_timeout};
 use lorebay_server::{Server, ServerCommand};
 use lorebay_types::Parts;
-use sea_orm::sea_query::{Alias, Asterisk, Func, Query};
-use sea_orm::{ConnectionTrait, DbBackend, TransactionTrait};
+use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, Func, LockBehavior, LockType, Query};
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection, DbBackend, SqliteTransactionMode, TransactionOptions,
+    TransactionTrait,
+};
 use serde_json::{Value, json};
+use tokio::runtime::Builder;
 use tokio::sync::oneshot;
-use tokio::task::JoinHandle;
+use tokio::task::{JoinHandle, spawn_blocking};
+use tokio::time::timeout;
 use tower::ServiceExt;
 use tracing::instrument::WithSubscriber;
+use tracing::span::Id;
+use tracing::subscriber::NoSubscriber;
+use tracing::{Dispatch, Subscriber};
+use tracing_subscriber::layer::{Context as LayerContext, SubscriberExt};
+use tracing_subscriber::{Layer, registry::LookupSpan};
+use url::{Url, form_urlencoded};
 use uuid::Uuid;
 
 use crate::helpers::{
@@ -830,4 +844,561 @@ async fn sync_against_writer(
     }
     assert!(!syncing.is_finished());
     Ok(syncing)
+}
+
+const CREDENTIAL_VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+const CREDENTIAL_CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+const CREDENTIAL_REDIRECT: &str = "http://127.0.0.1:49152/callback";
+
+type CredentialCall<'a> = (Method, &'static str, Value, Option<&'a str>);
+
+async fn credential_request(auth: &AuthState, call: CredentialCall<'_>) -> Result<Response> {
+    let (method, path, body, token) = call;
+    let (content_type, body) = if matches!(path, "/oauth/token" | "/oauth/device") {
+        let mut encoded = form_urlencoded::Serializer::new(String::new());
+        for (key, value) in body.as_object().context("missing form")? {
+            encoded.append_pair(key, value.as_str().context("non-string form value")?);
+        }
+        ("application/x-www-form-urlencoded", encoded.finish())
+    } else {
+        ("application/json", body.to_string())
+    };
+    let mut request = Request::builder()
+        .method(method)
+        .uri(path)
+        .extension(SocketAddr::from(([127, 0, 0, 1], 12345)))
+        .header("content-type", content_type);
+    if let Some(token) = token {
+        request = request.header("authorization", format!("Bearer {token}"));
+    }
+    Ok(lorebay_auth::routes()
+        .merge(lorebay_auth::oauth_routes())
+        .with_state(auth.clone())
+        .oneshot(request.body(Body::from(body))?)
+        .await?)
+}
+
+async fn credential_body(response: Response, expected: StatusCode) -> Result<Value> {
+    let status = response.status();
+    let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
+    assert_eq!(status, expected, "{body}");
+    Ok(body.get("data").cloned().unwrap_or(body))
+}
+
+async fn credential_timeout(response: Response, oauth: bool) -> Result<Value> {
+    assert_eq!(response.headers()["retry-after"], "1");
+    if !oauth {
+        return credential_body(response, StatusCode::SERVICE_UNAVAILABLE).await;
+    }
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        response.headers()["content-type"],
+        "application/problem+json"
+    );
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    assert_eq!(response.headers()["pragma"], "no-cache");
+    let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
+    assert_eq!(
+        body,
+        json!({"type":"about:blank","title":"Server busy","status":503,"code":"server.timeout","errors":[]})
+    );
+    Ok(body)
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "SeaQuery has no LOCK TABLE builder"
+)]
+async fn credential_step(
+    auth: &AuthState,
+    observer: &DatabaseConnection,
+    call: CredentialCall<'_>,
+    expected: StatusCode,
+) -> Result<Value> {
+    let holder = observer
+        .begin_with_options(TransactionOptions {
+            sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
+            ..Default::default()
+        })
+        .await?;
+    let postgres = observer.get_database_backend() == DbBackend::Postgres;
+    if postgres {
+        holder
+            .execute_unprepared("LOCK TABLE person_sign_in, oauth_code IN SHARE MODE")
+            .await?;
+        for table in [
+            "space_tenant",
+            "oauth_client",
+            "person_sign_in",
+            "agent_sign_in",
+            "oauth_code",
+            "device_sign_in_request",
+        ] {
+            holder
+                .query_all(
+                    Query::select()
+                        .column(Asterisk)
+                        .from(Alias::new(table))
+                        .lock(LockType::Update),
+                )
+                .await?;
+        }
+    }
+    // Untraced first calls must not cache the begin span as disabled.
+    let _untraced = Dispatch::new(NoSubscriber::default());
+    let boundary = WriteBoundary::default();
+    let actor = auth.clone();
+    let (method, path, body, token) = call;
+    let token = token.map(str::to_owned);
+    let running = tokio::spawn(
+        async move { credential_request(&actor, (method, path, body, token.as_deref())).await }
+            .with_subscriber(boundary.dispatch()),
+    );
+    if postgres {
+        let waiting = wait_for_database_lock_waiters(auth.database.connection(), 1).await?;
+        assert!(
+            waiting[0].contains("space_tenant") && waiting[0].contains("FOR KEY SHARE"),
+            "{waiting:?}"
+        );
+    } else {
+        boundary.wait(1).await?;
+    }
+    assert!(!running.is_finished());
+    if expected == StatusCode::SERVICE_UNAVAILABLE {
+        let response = running.await??;
+        holder.rollback().await?;
+        return credential_timeout(response, path == "/oauth/token").await;
+    }
+    holder.commit().await?;
+    credential_body(running.await??, expected).await
+}
+
+async fn credential_observer(fixture: &Fixture) -> Result<DatabaseConnection> {
+    Ok(DatabaseOptions::from_url(
+        fixture
+            .config
+            .database_url
+            .clone()
+            .context("missing database URL")?,
+    )?
+    .connect_for_migrations()
+    .await?)
+}
+
+fn credential_bearer(tokens: &Value) -> &str {
+    tokens["access_token"].as_str().unwrap()
+}
+
+struct RefreshPause {
+    entered: Mutex<Option<oneshot::Sender<()>>>,
+    resume: Mutex<mpsc::Receiver<()>>,
+}
+
+impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for RefreshPause {
+    fn on_close(&self, id: Id, context: LayerContext<'_, S>) {
+        if context.span(&id).unwrap().metadata().name() == "query_one_raw"
+            && let Some(entered) = self.entered.lock().unwrap().take()
+        {
+            entered.send(()).unwrap();
+            self.resume
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn credentials_replay_revokes_rotation_committed_between_discovery_reads() {
+    let fixture = Fixture::new().await;
+    if fixture.postgres.is_none() {
+        fixture.close().await;
+        return;
+    }
+    with_auth(&fixture, async |auth| {
+        let tokens = credential_body(credential_request(&auth, (Method::POST, "/sign-in", json!({"username":"alice","password":PASSWORD}), None)).await?, StatusCode::OK).await?;
+        let refresh = tokens["refresh_token"].clone();
+        let (entered, observed) = oneshot::channel();
+        let (release, resume) = mpsc::channel();
+        let _untraced = Dispatch::new(NoSubscriber::default());
+        let dispatch = Dispatch::new(tracing_subscriber::registry().with(RefreshPause { entered: Mutex::new(Some(entered)), resume: Mutex::new(resume) }));
+        let actor = auth.clone();
+        let input = json!({"refresh_token":refresh});
+        let losing = thread::spawn(move || {
+            Builder::new_current_thread().enable_all().build()?.block_on(
+                credential_request(&actor, (Method::POST, "/sign-in/refresh", input, None)).with_subscriber(dispatch),
+            )
+        });
+        let winner = async {
+            timeout(Duration::from_secs(5), observed).await??;
+            credential_body(credential_request(&auth, (Method::POST, "/oauth/token", json!({"grant_type":"refresh_token","client_id":"lorebay-cli","refresh_token":refresh}), None)).await?, StatusCode::OK).await
+        }.await;
+        let _ = release.send(());
+        let refused = spawn_blocking(move || losing.join().map_err(|_| anyhow::anyhow!("refresh thread panicked"))?).await??;
+        let renewed = winner?;
+        credential_body(refused, StatusCode::UNAUTHORIZED).await?;
+        credential_body(request(&auth, Method::GET, "/users", Some(credential_bearer(&renewed))).await?, StatusCode::UNAUTHORIZED).await?;
+        credential_body(credential_request(&auth, (Method::POST, "/sign-in/refresh", json!({"refresh_token":renewed["refresh_token"]}), None)).await?, StatusCode::UNAUTHORIZED).await?;
+        Ok(())
+    }).await.unwrap();
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn credentials_keep_person_rotation_replay_and_logout_under_tenant_lock() {
+    let fixture = Fixture::new().await;
+    with_auth(&fixture, async |auth| {
+        let observer = credential_observer(&fixture).await?;
+        let login = json!({"username":"alice", "password":PASSWORD});
+        let original = credential_step(
+            &auth,
+            &observer,
+            (Method::POST, "/sign-in", login, None),
+            StatusCode::OK,
+        )
+        .await?;
+        credential_refusal(&fixture, &auth, &original, "lorebay-cli").await?;
+        let refresh = json!({"refresh_token":original["refresh_token"]});
+        let timed = credential_step(
+            &auth,
+            &observer,
+            (Method::POST, "/sign-in/refresh", refresh.clone(), None),
+            StatusCode::SERVICE_UNAVAILABLE,
+        )
+        .await?;
+        assert_eq!(timed["code"], "server.timeout");
+        let renewed = credential_step(
+            &auth,
+            &observer,
+            (Method::POST, "/sign-in/refresh", refresh.clone(), None),
+            StatusCode::OK,
+        )
+        .await?;
+        assert_ne!(original["refresh_token"], renewed["refresh_token"]);
+        let replay = credential_step(
+            &auth,
+            &observer,
+            (Method::POST, "/sign-in/refresh", refresh, None),
+            StatusCode::UNAUTHORIZED,
+        )
+        .await?;
+        assert_eq!(replay["code"], "auth.unauthorized");
+        credential_body(
+            request(
+                &auth,
+                Method::GET,
+                "/users",
+                Some(credential_bearer(&renewed)),
+            )
+            .await?,
+            StatusCode::UNAUTHORIZED,
+        )
+        .await?;
+        credential_logout(&auth, &observer).await?;
+        observer.close().await?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    fixture.close().await;
+}
+
+async fn credential_logout(auth: &AuthState, observer: &DatabaseConnection) -> Result<()> {
+    let token = log_in(auth).await?;
+    credential_step(
+        auth,
+        observer,
+        (Method::DELETE, "/sign-in", json!({}), Some(&token)),
+        StatusCode::OK,
+    )
+    .await?;
+    let wrong = json!({"username":"alice","password":"wrong"});
+    credential_body(
+        credential_request(auth, (Method::POST, "/sign-in", wrong, None)).await?,
+        StatusCode::UNAUTHORIZED,
+    )
+    .await?;
+    assert!(sign_in_rows(auth).await?.is_empty());
+    Ok(())
+}
+
+fn credential_authorization(client: &str) -> Value {
+    let mut input = json!({"client_id":client, "redirect_uri":CREDENTIAL_REDIRECT,
+        "response_type":"code", "code_challenge":CREDENTIAL_CHALLENGE,
+        "code_challenge_method":"S256", "decision":"approve"});
+    if client != "lorebay-cli" {
+        input["agent_name"] = json!("Worker");
+    }
+    input
+}
+
+async fn credential_code(
+    auth: &AuthState,
+    observer: &DatabaseConnection,
+    client: &str,
+    bearer: &str,
+) -> Result<Value> {
+    let issued = credential_step(
+        auth,
+        observer,
+        (
+            Method::POST,
+            "/authorization-decision",
+            credential_authorization(client),
+            Some(bearer),
+        ),
+        StatusCode::OK,
+    )
+    .await?;
+    let redirect = Url::parse(
+        issued["redirect_url"]
+            .as_str()
+            .context("missing redirect")?,
+    )?;
+    let code = redirect
+        .query_pairs()
+        .find(|(key, _)| key == "code")
+        .context("missing code")?
+        .1
+        .into_owned();
+    Ok(
+        json!({"grant_type":"authorization_code", "client_id":client, "code":code,
+        "redirect_uri":CREDENTIAL_REDIRECT, "code_verifier":CREDENTIAL_VERIFIER}),
+    )
+}
+
+#[tokio::test]
+async fn credentials_keep_oauth_code_rotation_replay_and_revoke_under_tenant_lock() {
+    let fixture = Fixture::new().await;
+    with_auth(&fixture, async |auth| {
+        let observer = credential_observer(&fixture).await?;
+        let bearer = log_in(&auth).await?;
+        let registered = credential_body(credential_request(&auth, (Method::POST, "/oauth/register", json!({"client_name":"Worker", "redirect_uris":[CREDENTIAL_REDIRECT], "token_endpoint_auth_method":"none"}), None)).await?, StatusCode::CREATED).await?;
+        for client in ["lorebay-cli", registered["client_id"].as_str().context("missing client")?] {
+            let code = credential_code(&auth, &observer, client, &bearer).await?;
+            let mut invalid = code.clone();
+            invalid["code_verifier"] = json!("wrong-verifier-that-is-still-valid-and-long-enough");
+            let refused = credential_body(credential_request(&auth, (Method::POST, "/oauth/token", invalid, None)).await?, StatusCode::BAD_REQUEST).await?;
+            assert_eq!(refused["error"], "invalid_grant");
+            let tokens = credential_step(&auth, &observer, (Method::POST, "/oauth/token", code.clone(), None), StatusCode::OK).await?;
+            let missing = credential_refusal(&fixture, &auth, &tokens, client).await?;
+            let person = people_in_tenant(auth.database.connection(), auth.org_tenant.get().unwrap()).await?.remove(0);
+            auth.library.run_write(async |write| lorebay_core::change_person(write, &person.tenant_id, &person.id, PersonDetails::new("renamed".into(), person.name.clone())?).await).await?;
+            credential_body(credential_request(&missing, (Method::GET, "/users", json!({}), Some(credential_bearer(&tokens)))).await?, StatusCode::UNAUTHORIZED).await?;
+            auth.library.run_write(async |write| lorebay_core::change_person(write, &person.tenant_id, &person.id, PersonDetails::new(person.username.clone(), person.name.clone())?).await).await?;
+            auth.library.run_write(async |write| lorebay_core::remove_person(write, &person.tenant_id, &person.id).await).await?;
+            credential_body(credential_request(&missing, (Method::GET, "/users", json!({}), Some(credential_bearer(&tokens)))).await?, StatusCode::UNAUTHORIZED).await?;
+            auth.library.run_write(async |write| add_person(write, &person.tenant_id, TenantKind::Org, &person.id, PersonDetails::new(person.username.clone(), person.name.clone())?).await).await?;
+
+            let mut invalid = code.clone();
+            invalid["code_verifier"] = json!("wrong-verifier-that-is-still-valid-and-long-enough");
+            credential_body(credential_request(&missing, (Method::POST, "/oauth/token", invalid, None)).await?, StatusCode::BAD_REQUEST).await?;
+            let replay = credential_step(&auth, &observer, (Method::POST, "/oauth/token", code, None), StatusCode::BAD_REQUEST).await?;
+            assert_eq!(replay["error"], "invalid_grant");
+            credential_body(credential_request(&auth, (Method::GET, "/users", json!({}), Some(credential_bearer(&tokens)))).await?, StatusCode::UNAUTHORIZED).await?;
+            let code = credential_code(&auth, &observer, client, &bearer).await?;
+            if client != "lorebay-cli" {
+                let hash = lorebay_types::sha256_hex(code["code"].as_str().unwrap());
+                let stored_name = |name| Query::update().table(Alias::new("oauth_code")).value(Alias::new("agent_name"), name).and_where(Expr::col(Alias::new("code_hash")).eq(hash.clone())).to_owned();
+                observer.execute(&stored_name("..")).await?;
+                let refused = credential_body(credential_request(&missing, (Method::POST, "/oauth/token", code.clone(), None)).await?, StatusCode::BAD_REQUEST).await?;
+                assert_eq!(refused["error"], "invalid_grant");
+                observer.execute(&stored_name("Worker")).await?;
+            }
+            let tokens = credential_step(&auth, &observer, (Method::POST, "/oauth/token", code, None), StatusCode::OK).await?;
+            let refresh = json!({"grant_type":"refresh_token", "client_id":client, "refresh_token":tokens["refresh_token"]});
+            if client == "lorebay-cli" {
+                let timed = credential_step(&auth, &observer, (Method::POST, "/oauth/token", refresh.clone(), None), StatusCode::SERVICE_UNAVAILABLE).await?;
+                assert_eq!(timed["code"], "server.timeout");
+            }
+            let rotated = credential_step(&auth, &observer, (Method::POST, "/oauth/token", refresh.clone(), None), StatusCode::OK).await?;
+            assert_ne!(tokens["refresh_token"], rotated["refresh_token"]);
+            let replay = credential_step(&auth, &observer, (Method::POST, "/oauth/token", refresh, None), StatusCode::BAD_REQUEST).await?;
+            assert_eq!(replay["error"], "invalid_grant");
+            credential_body(credential_request(&auth, (Method::GET, "/users", json!({}), Some(credential_bearer(&rotated)))).await?, StatusCode::UNAUTHORIZED).await?;
+        }
+        let client = registered["client_id"].as_str().unwrap();
+        let code = credential_code(&auth, &observer, client, &bearer).await?;
+        credential_step(&auth, &observer, (Method::POST, "/oauth/token", code, None), StatusCode::OK).await?;
+        let listed = credential_body(credential_request(&auth, (Method::GET, "/agents", json!({}), Some(&bearer))).await?, StatusCode::OK).await?;
+        assert_eq!(listed[0]["name"], "Worker");
+        credential_step(&auth, &observer, (Method::DELETE, "/agents/Worker", json!({}), Some(&bearer)), StatusCode::OK).await?;
+        observer.close().await?;
+        Ok(())
+    }).await.unwrap();
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn credentials_keep_bound_device_slowdown_and_exchange_under_tenant_lock() {
+    let fixture = Fixture::new().await;
+    with_auth(&fixture, async |auth| {
+        let observer = credential_observer(&fixture).await?;
+        let bearer = log_in(&auth).await?;
+        let global_holder = if fixture.postgres.is_some() {
+            let transaction = observer.begin().await?;
+            transaction.query_all(Query::select().column(Asterisk).from(Alias::new("space_tenant")).lock(LockType::Update)).await?;
+            Some(transaction)
+        } else { None };
+        let codes = credential_body(credential_request(&auth, (Method::POST, "/oauth/device", json!({"client_id":"lorebay-cli"}), None)).await?, StatusCode::OK).await?;
+        let input = json!({"grant_type":"urn:ietf:params:oauth:grant-type:device_code", "client_id":"lorebay-cli", "device_code":codes["device_code"]});
+        let pending = credential_body(credential_request(&auth, (Method::POST, "/oauth/token", input.clone(), None)).await?, StatusCode::BAD_REQUEST).await?;
+        assert_eq!(pending["error"], "authorization_pending");
+        if let Some(transaction) = global_holder { transaction.commit().await?; }
+        credential_step(&auth, &observer, (Method::POST, "/device-sign-in-decision", json!({"user_code":codes["user_code"],"decision":"approve"}), Some(&bearer)), StatusCode::OK).await?;
+        let slow = credential_step(&auth, &observer, (Method::POST, "/oauth/token", input.clone(), None), StatusCode::BAD_REQUEST).await?;
+        assert_eq!(slow["error"], "slow_down");
+        let person = people_in_tenant(auth.database.connection(), auth.org_tenant.get().unwrap()).await?.remove(0);
+        auth.library.run_write(async |write| lorebay_core::remove_person(write, &person.tenant_id, &person.id).await).await?;
+        let future_poll = "2100-01-01T00:00:00+00:00".parse::<DateTimeWithTimeZone>()?;
+        observer.execute(Query::update().table(Alias::new("device_sign_in_request")).value(Alias::new("last_polled_at"), future_poll).value(Alias::new("poll_interval_seconds"), 5)).await?;
+        let slow = credential_body(credential_request(&auth, (Method::POST, "/oauth/token", input.clone(), None)).await?, StatusCode::BAD_REQUEST).await?;
+        assert_eq!(slow["error"], "slow_down");
+        let scheduled = observer.query_one(Query::select().column(Asterisk).from(Alias::new("device_sign_in_request"))).await?.unwrap();
+        assert_eq!(scheduled.try_get::<i64>("", "poll_interval_seconds")?, 10);
+        assert!(scheduled.try_get::<DateTimeWithTimeZone>("", "last_polled_at")? < future_poll);
+        observer.execute(Query::update().table(Alias::new("device_sign_in_request")).value(Alias::new("last_polled_at"), Option::<DateTimeWithTimeZone>::None)).await?;
+        let mut missing = auth.clone(); missing.org_tenant = OrgTenant::default(); missing.org_tenant.set(Uuid::now_v7().to_string())?;
+        let refused = credential_body(credential_request(&missing, (Method::POST, "/oauth/token", input.clone(), None)).await?, StatusCode::BAD_REQUEST).await?;
+        assert_eq!(refused["error"], "invalid_grant");
+        auth.library.run_write(async |write| add_person(write, &person.tenant_id, TenantKind::Org, &person.id, PersonDetails::new(person.username.clone(), person.name.clone())?).await).await?;
+        let refusal = credential_body(credential_request(&missing, (Method::POST, "/oauth/token", input.clone(), None)).await?, StatusCode::NOT_FOUND).await?;
+        assert_eq!(refusal["error"], "not_found.generic");
+        let expired = "2000-01-01T00:00:00+00:00".parse::<DateTimeWithTimeZone>()?;
+        observer.execute(Query::update().table(Alias::new("device_sign_in_request")).value(Alias::new("expires_at"), expired)).await?;
+        let mut unset = auth.clone(); unset.org_tenant = OrgTenant::default();
+        for target in [&missing, &unset] {
+            let refusal = credential_body(credential_request(target, (Method::POST, "/oauth/token", input.clone(), None)).await?, StatusCode::BAD_REQUEST).await?;
+            assert_eq!(refusal["error"], "expired_token");
+        }
+        let retained = observer.query_one(Query::select().column(Asterisk).from(Alias::new("device_sign_in_request"))).await?.unwrap();
+        assert_eq!(retained.try_get::<i64>("", "poll_interval_seconds")?, 10);
+        assert_eq!(retained.try_get::<Option<DateTimeWithTimeZone>>("", "last_polled_at")?, None);
+        let future = "2100-01-01T00:00:00+00:00".parse::<DateTimeWithTimeZone>()?;
+        observer.execute(Query::update().table(Alias::new("device_sign_in_request")).value(Alias::new("expires_at"), future)).await?;
+        let tokens = credential_step(&auth, &observer, (Method::POST, "/oauth/token", input.clone(), None), StatusCode::OK).await?;
+        assert!(tokens["access_token"].is_string());
+        let replay = credential_body(credential_request(&auth, (Method::POST, "/oauth/token", input, None)).await?, StatusCode::BAD_REQUEST).await?;
+        assert_eq!(replay["error"], "invalid_grant");
+        observer.close().await?;
+        Ok(())
+    }).await.unwrap();
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn credentials_recheck_device_binding_without_holding_request_lock() {
+    let fixture = Fixture::new().await;
+    if fixture.postgres.is_none() {
+        fixture.close().await;
+        return;
+    }
+    with_auth(&fixture, async |auth| {
+        let observer = credential_observer(&fixture).await?;
+        let tenant_connection = credential_observer(&fixture).await?;
+        let bearer = log_in(&auth).await?;
+        let codes = credential_body(credential_request(&auth, (Method::POST, "/oauth/device", json!({"client_id":"lorebay-cli"}), None)).await?, StatusCode::OK).await?;
+        let request_holder = observer.begin().await?;
+        request_holder.query_all(Query::select().column(Asterisk).from(Alias::new("device_sign_in_request")).lock(LockType::Update)).await?;
+        let approving = auth.clone();
+        let user_code = codes["user_code"].clone();
+        let approval = tokio::spawn(async move {
+            credential_request(&approving, (Method::POST, "/device-sign-in-decision", json!({"user_code":user_code,"decision":"approve"}), Some(&bearer))).await
+        });
+        let waiting = wait_for_database_lock_waiters(auth.database.connection(), 1).await?;
+        assert!(waiting[0].contains("device_sign_in_request"));
+        let tenant = tokio::spawn(async move {
+            let transaction = tenant_connection.begin().await?;
+            transaction.query_all(Query::select().column(Asterisk).from(Alias::new("space_tenant")).lock(LockType::Update)).await?;
+            Ok::<_, anyhow::Error>((transaction, tenant_connection))
+        });
+        wait_for_database_lock_waiters(auth.database.connection(), 2).await?;
+        let polling = auth.clone();
+        let input = json!({"grant_type":"urn:ietf:params:oauth:grant-type:device_code", "client_id":"lorebay-cli", "device_code":codes["device_code"]});
+        let poll = tokio::spawn(async move {
+            credential_request(&polling, (Method::POST, "/oauth/token", input, None)).await
+        });
+        let waiting = wait_for_database_lock_waiters(auth.database.connection(), 3).await?;
+        assert_eq!(waiting.iter().filter(|query| query.contains("device_sign_in_request")).count(), 2);
+        request_holder.commit().await?;
+        credential_body(approval.await??, StatusCode::OK).await?;
+        let (tenant_holder, tenant_connection) = tenant.await??;
+        let waiting = wait_for_database_lock_waiters(auth.database.connection(), 1).await?;
+        assert!(waiting[0].contains("space_tenant") && waiting[0].contains("FOR KEY SHARE"));
+        tenant_holder.query_all(Query::select().column(Asterisk).from(Alias::new("device_sign_in_request")).lock_with_behavior(LockType::Update, LockBehavior::Nowait)).await?;
+        tenant_holder.commit().await?;
+        let tokens = credential_body(poll.await??, StatusCode::OK).await?;
+        assert!(tokens["access_token"].is_string());
+        observer.close().await?;
+        tenant_connection.close().await?;
+        Ok(())
+    }).await.unwrap();
+    fixture.close().await;
+}
+
+async fn credential_refusal(
+    fixture: &Fixture,
+    auth: &AuthState,
+    tokens: &Value,
+    client: &str,
+) -> Result<AuthState> {
+    let mut target = auth.clone();
+    target.org_tenant = OrgTenant::default();
+    target.org_tenant.set(Uuid::now_v7().to_string())?;
+    let bearer = credential_bearer(tokens);
+    let mut parts = Parts::default();
+    let users: Arc<dyn UserStore> =
+        Arc::new(FileUserStore::load(&fixture.directory.path().join("users.json")).await?);
+    parts.insert(users);
+    parts.insert(auth.rate_limits.clone());
+    parts.insert(Arc::new(Identity::new(
+        &auth.config,
+        &auth.public_url,
+        fixture.directory.path(),
+        &parts,
+        target.org_tenant.clone(),
+    )?));
+    parts.insert(auth.database.connection().clone());
+    let mut headers = HeaderMap::new();
+    headers.insert("authorization", format!("Bearer {bearer}").parse()?);
+    let error = caller_resolver(&parts, WEB_API_SURFACE)?
+        .resolve(&headers)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error.downcast_ref::<TenantError>(),
+        Some(TenantError::NotFound)
+    ));
+    let response = request(&target, Method::GET, "/users", Some(bearer)).await?;
+    let body = credential_body(response, StatusCode::NOT_FOUND).await?;
+    assert_eq!(body["code"], "not_found.generic");
+    let input = json!({"client_id":client, "grant_type":"refresh_token", "refresh_token":tokens["refresh_token"]});
+    let response = credential_request(&target, (Method::POST, "/oauth/token", input, None)).await?;
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    let body = credential_body(response, StatusCode::NOT_FOUND).await?;
+    assert_eq!(body["error"], "not_found.generic");
+    let response = request(&target, Method::GET, "/users", Some("forged")).await?;
+    assert_eq!(response.headers()["www-authenticate"], "Bearer");
+    let body = credential_body(response, StatusCode::UNAUTHORIZED).await?;
+    assert_eq!(body["code"], "auth.unauthorized");
+    for (path, input, expected) in [
+        (
+            "/sign-in/refresh",
+            json!({"refresh_token":"unknown"}),
+            StatusCode::UNAUTHORIZED,
+        ),
+        (
+            "/oauth/token",
+            json!({"client_id":client,"grant_type":"refresh_token","refresh_token":"unknown"}),
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        credential_body(
+            credential_request(&target, (Method::POST, path, input, None)).await?,
+            expected,
+        )
+        .await?;
+    }
+    Ok(target)
 }

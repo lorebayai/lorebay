@@ -36,6 +36,18 @@ impl<C: ConnectionTrait> PersonRepository<'_, C> {
             .await
     }
 
+    pub async fn identity_matches(&self, id: &str, username: Option<&str>) -> Result<bool, DbErr> {
+        let query = Entity::find()
+            .filter(Column::Id.eq(stored_id(id)))
+            .filter(Column::RemovedAt.is_null());
+        let query = if let Some(username) = username {
+            query.filter(Column::Username.eq(username))
+        } else {
+            query
+        };
+        Ok(query.one(self.connection).await?.is_some())
+    }
+
     pub async fn active_by_username(
         &self,
         tenant: &str,

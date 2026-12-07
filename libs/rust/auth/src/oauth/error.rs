@@ -3,6 +3,7 @@ use std::error::Error as StdError;
 use axum::Json;
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use lorebay_core::TenantError;
 use lorebay_database::is_database_timeout;
 use lorebay_http::SERVER_TIMEOUT;
 use lorebay_problem::{ABOUT_BLANK, ProblemDetails};
@@ -13,6 +14,7 @@ use typed_builder::TypedBuilder;
 use crate::domain::OAuthClientError;
 use crate::domain::device_sign_in::DeviceError;
 use crate::domain::oauth_token::TokenError;
+use crate::domain::person_sign_in::LoginError;
 use crate::rate_limit::RateLimitError;
 
 #[derive(Debug, Error)]
@@ -39,6 +41,8 @@ pub(super) enum OAuthError {
     InvalidTokenRequest(StatusCode),
     #[error("method not allowed")]
     MethodNotAllowed,
+    #[error("Not found")]
+    NotFound,
     #[error("registration rate limit exceeded")]
     RateLimited(u64),
     #[error("{}", SERVER_TIMEOUT.title)]
@@ -50,6 +54,9 @@ pub(super) enum OAuthError {
 impl From<DeviceError> for OAuthError {
     fn from(error: DeviceError) -> Self {
         match error {
+            DeviceError::Tenant(error) | DeviceError::Login(LoginError::Tenant(error)) => {
+                error.into()
+            }
             DeviceError::AccessDenied => {
                 Self::Device("access_denied", "The person declined this request.")
             }
@@ -80,6 +87,7 @@ impl From<DeviceError> for OAuthError {
 impl From<TokenError> for OAuthError {
     fn from(error: TokenError) -> Self {
         match error {
+            TokenError::Tenant(error) => error.into(),
             TokenError::Device(error) => error.into(),
             TokenError::AgentNameTaken | TokenError::InvalidGrant => Self::InvalidGrant,
             error => Self::internal(&error, "OAuth token operation failed"),
@@ -169,11 +177,8 @@ impl OAuthError {
                 "invalid_request",
                 "The request method is not supported.",
             ),
-            Self::RateLimited(_) => (
-                StatusCode::TOO_MANY_REQUESTS,
-                "slow_down",
-                "Too many registration attempts; retry after the indicated wait.",
-            ),
+            Self::NotFound => (StatusCode::NOT_FOUND, "not_found.generic", "Not found"),
+            Self::RateLimited(_) => registration_rate_limit_details(),
             Self::UnsupportedGrantType => (
                 StatusCode::BAD_REQUEST,
                 "unsupported_grant_type",
@@ -247,5 +252,23 @@ fn device_rate_limit_details() -> (StatusCode, &'static str, &'static str) {
         StatusCode::TOO_MANY_REQUESTS,
         "slow_down",
         "Too many device sign-in attempts; retry after the indicated wait.",
+    )
+}
+
+impl From<TenantError> for OAuthError {
+    fn from(error: TenantError) -> Self {
+        if matches!(error, TenantError::NotFound) {
+            Self::NotFound
+        } else {
+            Self::internal(&error, "tenant check failed")
+        }
+    }
+}
+
+fn registration_rate_limit_details() -> (StatusCode, &'static str, &'static str) {
+    (
+        StatusCode::TOO_MANY_REQUESTS,
+        "slow_down",
+        "Too many registration attempts; retry after the indicated wait.",
     )
 }

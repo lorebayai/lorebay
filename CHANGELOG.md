@@ -110,6 +110,12 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** Auth credential transactions lock the live tenant before
+  child credential locks and writes, including refresh/code replay and
+  bound device polling. Direct agent listing checks the live tenant;
+  revocation holds its tenant lock through commit. Auth and OAuth map
+  typed tenant refusals to HTTP 404 `not_found.generic`, retaining their
+  existing response formats, unauthorized challenges and timeouts.
 - **Breaking:** Core's tenancy schema adds nullable `deleted_at`; recreate
   existing databases. Tenant and person access refuses missing or deleted
   tenants with `not_found.generic`; bulk tenant discovery omits them.

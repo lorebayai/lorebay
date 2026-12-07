@@ -24,6 +24,13 @@ impl<C: ConnectionTrait> OauthCodeRepository<'_, C> {
         query.one(self.connection).await
     }
 
+    pub async fn read_by_hash(&self, hash: &str) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::CodeHash.eq(hash))
+            .one(self.connection)
+            .await
+    }
+
     pub async fn update(&self, model: ActiveModel) -> Result<(), DbErr> {
         model.update(self.connection).await?;
         Ok(())

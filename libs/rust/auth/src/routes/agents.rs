@@ -32,6 +32,7 @@ impl From<Agent> for AgentResponse {
 impl From<AgentError> for AuthError {
     fn from(error: AgentError) -> Self {
         match error {
+            AgentError::Tenant(error) => error.into(),
             AgentError::Caller(error) => error.into(),
             AgentError::InvalidCursor => invalid_query("cursor"),
             AgentError::NotFound(name) => Self::AgentNotFound(vec![

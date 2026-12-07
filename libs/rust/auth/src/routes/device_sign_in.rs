@@ -35,6 +35,8 @@ pub(crate) struct DecisionRequest {
 impl From<DeviceError> for AuthError {
     fn from(error: DeviceError) -> Self {
         match error {
+            DeviceError::Tenant(error) => error.into(),
+            DeviceError::Login(error) => error.into(),
             DeviceError::Caller(error) => error.into(),
             DeviceError::InvalidUserCode => Self::InvalidBody(vec![
                 FieldError::builder()

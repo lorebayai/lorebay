@@ -1,7 +1,7 @@
 use std::net::IpAddr;
 
 use anyhow::anyhow;
-use lorebay_core::{TenantError, person_by_id};
+use lorebay_core::{TenantError, lock_tenant_for_write, person_by_id, person_matches_identity};
 use lorebay_database::Database;
 use lorebay_types::{Secret, now_millis, sha256_hex};
 use sea_orm::{DatabaseConnection, DatabaseTransaction, DbErr, Set, SqlErr, TransactionTrait};
@@ -179,6 +179,7 @@ pub(crate) async fn decide_device_request(
     )
     .await?;
     let transaction = begin_write(database).await?;
+    lock_tenant_for_write(&transaction, &caller.tenant_id).await?;
     let repository = DeviceSignInRequestRepository::builder()
         .connection(&transaction)
         .build();
@@ -215,35 +216,18 @@ pub(crate) async fn exchange_device_code(
     let repository = DeviceSignInRequestRepository::builder()
         .connection(&transaction)
         .build();
-    let row = repository
-        .by_device_hash(&sha256_hex(device_code.expose()))
-        .await?
-        .ok_or(DeviceError::InvalidGrant)?;
+    let row = lock_device_request(state, &transaction, &sha256_hex(device_code.expose())).await?;
     let now = now_millis().map_err(anyhow::Error::from)?;
-    if wire_time(row.expires_at) <= now {
-        return Err(DeviceError::ExpiredToken);
-    }
-    let status = DeviceStatus::try_from(row.status.as_str())?;
-    if matches!(status, DeviceStatus::Declined) {
-        return Err(DeviceError::AccessDenied);
-    }
-    let too_fast = row
-        .last_polled_at
-        .is_some_and(|last| now - wire_time(last) < row.poll_interval_seconds * MILLIS_PER_SECOND);
-    if too_fast || matches!(status, DeviceStatus::Pending) {
+    if let Some(poll) = device_poll(&row, now)? {
         let interval = row.poll_interval_seconds;
         let mut model: ActiveModel = row.into();
         model.last_polled_at = Set(Some(stored_time(now)?));
-        if too_fast {
+        if matches!(poll, DeviceError::SlowDown) {
             model.poll_interval_seconds = Set(interval.saturating_add(SLOW_DOWN_SECONDS));
         }
         repository.update(model).await?;
         database.commit_write(transaction).await?;
-        return Err(if too_fast {
-            DeviceError::SlowDown
-        } else {
-            DeviceError::AuthorizationPending
-        });
+        return Err(poll);
     }
     let tokens = complete_device_request(state, &transaction, &row).await?;
     repository.delete(row.id).await?;
@@ -337,4 +321,77 @@ fn new_user_code() -> Result<Secret<String>, DeviceError> {
         }
     }
     Ok(display_user_code(&code.into()))
+}
+
+async fn lock_device_request(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    hash: &str,
+) -> Result<Model, DeviceError> {
+    let repository = DeviceSignInRequestRepository::builder()
+        .connection(transaction)
+        .build();
+    let discovered = repository
+        .read_by_device_hash(hash)
+        .await?
+        .ok_or(DeviceError::InvalidGrant)?;
+    if discovered.account_id.is_none() {
+        // Rolling back the savepoint releases a stale discovery's request lock.
+        let attempt = transaction.begin().await?;
+        let row = DeviceSignInRequestRepository::builder()
+            .connection(&attempt)
+            .build()
+            .by_device_hash(hash)
+            .await?
+            .ok_or(DeviceError::InvalidGrant)?;
+        if row.account_id.is_none() {
+            attempt.commit().await?;
+            return Ok(row);
+        }
+        attempt.rollback().await?;
+    }
+    let Some(tenant) = state.org_tenant.get() else {
+        let row = repository
+            .read_by_device_hash(hash)
+            .await?
+            .ok_or(DeviceError::InvalidGrant)?;
+        let _ = device_poll(&row, now_millis().map_err(anyhow::Error::from)?)?;
+        return Err(DeviceError::InvalidGrant);
+    };
+    if let Err(error) = lock_tenant_for_write(transaction, tenant).await {
+        if matches!(error, TenantError::NotFound) {
+            let row = repository
+                .read_by_device_hash(hash)
+                .await?
+                .ok_or(DeviceError::InvalidGrant)?;
+            if device_poll(&row, now_millis().map_err(anyhow::Error::from)?)?.is_none()
+                && let Some(account) = row.account_id
+                && !person_matches_identity(transaction, &account.to_string(), None).await?
+            {
+                return Err(DeviceError::InvalidGrant);
+            }
+        }
+        return Err(error.into());
+    }
+    repository
+        .by_device_hash(hash)
+        .await?
+        .ok_or(DeviceError::InvalidGrant)
+}
+
+fn device_poll(row: &Model, now: i64) -> Result<Option<DeviceError>, DeviceError> {
+    if wire_time(row.expires_at) <= now {
+        return Err(DeviceError::ExpiredToken);
+    }
+    let status = DeviceStatus::try_from(row.status.as_str())?;
+    if matches!(status, DeviceStatus::Declined) {
+        return Err(DeviceError::AccessDenied);
+    }
+    if row
+        .last_polled_at
+        .is_some_and(|last| now - wire_time(last) < row.poll_interval_seconds * MILLIS_PER_SECOND)
+    {
+        return Ok(Some(DeviceError::SlowDown));
+    }
+    Ok(matches!(status, DeviceStatus::Pending).then_some(DeviceError::AuthorizationPending))
 }

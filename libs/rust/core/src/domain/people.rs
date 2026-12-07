@@ -254,6 +254,19 @@ pub async fn remove_person(
     Ok(model.into())
 }
 
+/// Checks stored credential identity without granting tenant access or returning person data.
+pub async fn person_matches_identity<C: ConnectionTrait>(
+    connection: &C,
+    id: &str,
+    username: Option<&str>,
+) -> Result<bool, DbErr> {
+    PersonRepository::builder()
+        .connection(connection)
+        .build()
+        .identity_matches(id, username)
+        .await
+}
+
 /// Includes removed people so a product can synchronize its source without losing identity.
 pub async fn people_in_tenant<'a>(
     connection: impl Into<DatabaseExecutor<'a>>,
