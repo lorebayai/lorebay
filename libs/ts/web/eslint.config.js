@@ -61,7 +61,7 @@ export default defineConfig([
       patterns: [noNextButNavigation, ...noServer],
     },
     {
-      files: ["src/{routes,api,live,tables}/**", "src/release.ts"],
+      files: ["src/{routes,api,live,tables}/**", "src/capabilities/**"],
       patterns: [noNext, ...noServer, noSample],
     },
     {

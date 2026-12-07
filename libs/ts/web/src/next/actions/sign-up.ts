@@ -8,11 +8,13 @@ import {
   resendConfirmation,
   startOidc,
 } from "../../api/accounts";
-import { releasedSurfaces } from "../../api/discovery";
-import { isReleased } from "../../release";
+import {
+  isReleased,
+  releasedSurfaces,
+  signUpOffered,
+} from "../../capabilities";
 import type { SetupLinkContext } from "../../server/auth";
 import { call, newIdempotencyKey } from "../../server/caller";
-import { signUpOffered } from "../../server/account-document";
 import { readAccountDiscovery } from "../../server/discovery";
 import { getViewer } from "../../server/session";
 import {

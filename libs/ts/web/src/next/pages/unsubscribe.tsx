@@ -1,6 +1,6 @@
 import { host } from "@host";
 
-import { isReleased } from "../../release";
+import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
 import { requestAddress } from "../../server/address";
 import { WebApiError } from "../../server/caller";

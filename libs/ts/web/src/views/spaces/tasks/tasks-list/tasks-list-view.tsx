@@ -12,7 +12,7 @@ import {
   viewStateKey,
   type SceneNavigation,
 } from "../../../../shell/route-navigation";
-import { isReleased } from "../../../../release";
+import { isReleased } from "../../../../capabilities";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { Link } from "@lorebay/ui/link";
 import { Button } from "@lorebay/ui/button";

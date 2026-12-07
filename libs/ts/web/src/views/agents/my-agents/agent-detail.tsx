@@ -31,7 +31,7 @@ import { SettingsRow } from "@lorebay/ui/settings-row";
 import { TrackRecord } from "@lorebay/ui/track-record";
 import { TrayHeader } from "@lorebay/ui/tray";
 import { useContext, useState, type ReactNode } from "react";
-import { isReleased } from "../../../release";
+import { isReleased } from "../../../capabilities";
 import { FrameWebBase } from "../../../shell/app-frame";
 import {
   allowedRouteHref,

@@ -5,6 +5,7 @@ import {
   UnsubscribeView,
   type UnsubscribeViewProps,
 } from "../views/catch-up/notifications/unsubscribe/unsubscribe-view";
+import { everySurface } from "./frame";
 import { waysInAddresses } from "./ways-in";
 import styles from "./ways-in-story.module.css";
 
@@ -101,10 +102,12 @@ function UnsubscribeScenario({ start }: { start: State }) {
     },
   };
 
+  const navigation = { released: everySurface };
   let view: UnsubscribeViewProps;
   switch (screen) {
     case "confirm":
       view = {
+        navigation,
         state: screen,
         ...category,
         onUnsubscribe: unsubscribe,
@@ -117,6 +120,7 @@ function UnsubscribeScenario({ start }: { start: State }) {
       break;
     case "on":
       view = {
+        navigation,
         state: "kept",
         ...category,
         ...settings,
@@ -125,13 +129,13 @@ function UnsubscribeScenario({ start }: { start: State }) {
       };
       break;
     case "off":
-      view = { state: screen, ...category, ...settings };
+      view = { navigation, state: screen, ...category, ...settings };
       break;
     case "invalid":
-      view = { state: screen, ...settings };
+      view = { navigation, state: screen, ...settings };
       break;
     default:
-      view = { state: "loading" };
+      view = { navigation, state: "loading" };
   }
 
   return (

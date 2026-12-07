@@ -98,7 +98,7 @@ export const storySinceYouLookedHome = {
 export const storySinceYouLookedInOps = {
   changes,
   space: { id: ops.id, name: ops.name },
-  seeAll: { href: "/spaces/research/activity" },
+  seeAll: { href: "/spaces/research/feed" },
 } satisfies SinceYouLookedProps;
 
 export const storySinceYouLookedFirstVisit = {

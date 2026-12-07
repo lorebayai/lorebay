@@ -1,6 +1,6 @@
 "use client";
 
-import { isReleased } from "../../../../release";
+import { isReleased } from "../../../../capabilities";
 import { routePath } from "../../../../routes";
 import { OverlayPresence } from "../../../../shell/overlay-presence";
 import { ConfirmDialogPresence } from "../../../../shell/confirm-dialog-presence";

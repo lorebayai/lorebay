@@ -156,14 +156,6 @@ export const discoverySchema = z.object({
 /** The public discovery answer shared by signed-in and signed-out callers. */
 export type Discovery = z.infer<typeof discoverySchema>;
 
-/** Keeps only release gates the shared web recognizes. */
-export function releasedSurfaces(
-  discovery: Pick<Discovery, "surfaces">,
-): ReadonlySet<Surface> {
-  const listed = new Set(discovery.surfaces);
-  return new Set(surfaces.filter((surface) => listed.has(surface)));
-}
-
 export const getDiscovery = {
   method: "GET",
   path: "/v1/discovery",

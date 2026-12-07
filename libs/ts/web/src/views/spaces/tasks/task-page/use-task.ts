@@ -23,7 +23,7 @@ import type { HistoryChapter, HistoryRequest } from "./history/history";
 import type { Ask, Scene, TaskActor, Tested } from "./model";
 import type { TaskRecord } from "./task-record";
 import type { SceneNavigation } from "../../../../shell/route-navigation";
-import { isReleased } from "../../../../release";
+import { isReleased } from "../../../../capabilities";
 import { requiresInboxHandoff } from "../../../../api/requests";
 import type { StepUpDecision } from "../../requests/step-up/model";
 import type {

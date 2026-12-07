@@ -5,7 +5,7 @@ import {
   allowedSourceHref,
   type SceneNavigation,
 } from "../../../../shell/route-navigation";
-import { isReleased } from "../../../../release";
+import { isReleased } from "../../../../capabilities";
 
 export type FileGroup = "review" | "support" | "links";
 export type FileMark = "Checked" | "Returned" | "Accepted";

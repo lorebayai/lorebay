@@ -1,7 +1,7 @@
 import { FrameWebBase } from "../shell/app-frame";
 import { sampleCounts, sampleNavigation } from "./frame";
 import { routePath } from "../routes";
-import { isReleased } from "../release";
+import { isReleased } from "../capabilities";
 import {
   routeIsVisible,
   type RouteNavigation,
@@ -1378,7 +1378,7 @@ export function useOwnAgentDecisionStory(
   initial: OwnAgentState,
   { refuseFirstApproval = false, channel = "in Lorebay" } = {},
 ) {
-  const { released } = useContext(SampleRouteScope);
+  const { released } = intersectSampleRouteScope(useContext(SampleRouteScope));
   const creationReleased = isReleased("personal_spaces", released);
   const currentCreationReleased = useRef(creationReleased);
   useLayoutEffect(() => {
@@ -1518,7 +1518,7 @@ export function OwnAgentInbox({
   owner: OwnAgentDecisionStory;
 }) {
   const webBase = useContext(FrameWebBase);
-  const routeScope = useContext(SampleRouteScope);
+  const routeScope = intersectSampleRouteScope(useContext(SampleRouteScope));
   const narrow = useMedia(settingsCompactViewport);
   const phone = phoneStory || narrow;
   const grouped = landed === "grouped";

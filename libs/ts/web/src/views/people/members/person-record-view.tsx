@@ -16,7 +16,7 @@ import {
 import { ArrowLeft } from "lucide-react";
 import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
 import type { HostRole, HostRoleAdapter, RoleChange } from "../../../host";
-import { isReleased } from "../../../release";
+import { isReleased } from "../../../capabilities";
 import { FrameWebBase } from "../../../shell/app-frame";
 import { AddressStateView } from "../../../shell/not-found/address-state-view";
 import { OfflineNotice } from "../../../shell/state-view";

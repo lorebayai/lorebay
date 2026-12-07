@@ -4,6 +4,7 @@ import type { SceneNavigation } from "../shell/route-navigation";
 import type { DecisionReview } from "../api/decision-review";
 import type { BoundRequestAuthority } from "../views/spaces/requests/step-up/model";
 import type { GoalConfirmation } from "../api/goal-confirmation";
+import { everySurface } from "./frame";
 import { useSampleCopy } from "./frame-search";
 
 import { AgentMark } from "@lorebay/ui/agent-mark";
@@ -229,6 +230,7 @@ export function GoalDecisionStory({
       return (
         <GoalSetupView
           phone={phone}
+          released={everySurface}
           today={today}
           space={space}
           owner={sample.owner}

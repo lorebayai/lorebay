@@ -635,6 +635,7 @@ export function DirectoryStory({
               matchRoute(createNamespace)?.params.namespace ?? world.org.slug,
             spaces: frameSpaces,
             permissions: new Set(["read_tenant", "read_content"]),
+            released: base.released,
             onNavigate: navigate,
           }}
           phone={phone}

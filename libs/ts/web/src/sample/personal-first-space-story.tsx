@@ -12,7 +12,10 @@ import { FirstSpaceStory } from "./first-space-story";
 import { noSpacesFrame } from "./frame";
 import { mountedStoryFrame } from "./frame-search";
 import { personalSpaceJoinPrompt } from "./personal-space";
-import { SampleRouteScope } from "./sample-destination";
+import {
+  intersectSampleRouteScope,
+  SampleRouteScope,
+} from "./sample-destination";
 import {
   currentPersonalSpace,
   PersonalSpaceDestination,
@@ -102,7 +105,7 @@ export function PersonalNamespaceStory({
   const [refused, setRefused] = useState(false);
   const { space, listed } = currentPersonalSpace(session);
   const namespace = session.personalNamespace.slug;
-  const scope = useContext(SampleRouteScope);
+  const scope = intersectSampleRouteScope(useContext(SampleRouteScope));
   const webBase = useContext(FrameWebBase);
   const frame = {
     ...noSpacesFrame,

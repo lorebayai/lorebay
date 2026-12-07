@@ -1,5 +1,5 @@
 import { routePath } from "../routes";
-import { isReleased } from "../release";
+import { isReleased } from "../capabilities";
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import type { SettingsFrameData } from "../shell/settings-frame";
 import { FrameWebBase, type AppFrameProps } from "../shell/app-frame";

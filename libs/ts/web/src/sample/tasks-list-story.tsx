@@ -1,7 +1,7 @@
 "use client";
 
 import type { DecisionDetails } from "../views/spaces/requests/request";
-import { sampleNavigation } from "./frame";
+import { everySurface, sampleNavigation } from "./frame";
 import { matchRoute, routePath } from "../routes";
 
 import { withStoryPins } from "./story-pin-controls";
@@ -1325,6 +1325,7 @@ function TasksListScenario({
                   primary
                   connected={connected}
                   offline={status === "offline"}
+                  released={everySurface}
 
                   view={joinView}
                   tools={tools}

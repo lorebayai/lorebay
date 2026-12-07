@@ -755,6 +755,7 @@ export function NotificationSettingsStory({
       frame={mountedFrame}
       state={state === "offline-cached" ? "offline-cached" : "ready"}
       accountId={scope?.readerId ?? world.me.person}
+      capabilities={{ notifier_channels: ["email"] }}
       preferences={preferences}
       example={currentPreview}
       mutedItems={mutedItems}

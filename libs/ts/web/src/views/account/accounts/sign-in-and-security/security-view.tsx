@@ -1,6 +1,6 @@
 "use client";
 
-import { isReleased } from "../../../../release";
+import { isReleased } from "../../../../capabilities";
 import { ConfirmDialogPresence } from "../../../../shell/confirm-dialog-presence";
 
 import { Button } from "@lorebay/ui/button";

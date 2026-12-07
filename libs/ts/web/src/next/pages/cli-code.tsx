@@ -1,8 +1,7 @@
 import { redirect } from "next/navigation";
 
 import { getDeviceRequest, getProfile } from "../../api/accounts";
-import { releasedSurfaces } from "../../api/discovery";
-import { isReleased } from "../../release";
+import { isReleased, releasedSurfaces } from "../../capabilities";
 import { readDiscovery } from "../../server/discovery";
 import { call, WebApiError } from "../../server/caller";
 import { gate } from "../../server/gate";

@@ -2,7 +2,8 @@
 
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import { OfflineNotice } from "../../../../shell/state-view";
-import { isReleased } from "../../../../release";
+import type { Capabilities } from "../../../../api/discovery";
+import { emailOffered, isReleased } from "../../../../capabilities";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
   allowedRouteHref,
@@ -63,6 +64,7 @@ type ViewState =
   | {
       state: "ready" | "offline-cached";
       accountId: string;
+      capabilities: Pick<Capabilities, "notifier_channels">;
       preferences: NotificationPreferences;
       example?: NotificationExample;
       mutedItems: readonly MutedItem[];
@@ -192,6 +194,7 @@ function Preferences({
   props: Extract<ViewState, { state: "ready" | "offline-cached" }>;
 }) {
   const {
+    capabilities,
     preferences,
     example,
     mutedItems,
@@ -206,11 +209,13 @@ function Preferences({
   const disabled = !canEdit || props.state === "offline-cached";
   const { digest, requestEmails } = preferences;
   const mode = preview;
+  const email = emailOffered(capabilities);
   const timeId = useId();
   const frequencyId = useId();
   const zoneId = useId();
   const previewTrigger = useRef<HTMLButtonElement>(null);
   const alwaysSent = useRef<HTMLElement>(null);
+  const noEmail = useRef<HTMLParagraphElement>(null);
   const unmuteButtons = useRef(new Map<string, HTMLButtonElement>());
   const unmuteFocus = useRef<{
     id: string;
@@ -229,7 +234,7 @@ function Preferences({
       (origin.previousId && unmuteButtons.current.get(origin.previousId)) ||
       unmuteButtons.current.get(mutedItems.at(-1)?.id ?? "");
     if (target && !target.disabled) target.focus();
-    else alwaysSent.current?.focus();
+    else (alwaysSent.current ?? noEmail.current)?.focus();
   }, [mutedItems]);
 
   function unmute(item: MutedItem, button: HTMLElement) {
@@ -257,12 +262,19 @@ function Preferences({
   }
 
   return (
-    <div className={styles.layout} data-compact={compact || undefined}>
+    <div
+      className={styles.layout}
+      data-compact={compact || undefined}
+      data-without-email={!email || undefined}
+    >
       <SettingsTray
         icon={Bell}
         heading="Email preferences"
-        description="These choices apply in every organization."
+        description={
+          email ? "These choices apply in every organization." : undefined
+        }
         actions={
+          email &&
           compact && (
             <Button
               ref={previewTrigger}
@@ -278,28 +290,37 @@ function Preferences({
           )
         }
       >
-        <ToggleSetting
-          label="Email me at once when something waits on me"
-          description="When off, requests still show in your Inbox and the digest."
-          checked={requestEmails}
-          disabled={disabled}
-          onChange={(checked) => {
-            if (!disabled)
-              onPreferencesChange(
-                { ...preferences, requestEmails: checked },
-                "request",
-              );
-          }}
-        />
-        <ToggleSetting
-          label="Send the digest"
-          checked={digest.enabled}
-          disabled={disabled}
-          onChange={(enabled) => {
-            changeDigest({ enabled });
-          }}
-        />
-        {digest.enabled && (
+        {!email && (
+          <p ref={noEmail} tabIndex={-1}>
+            This Lorebay server doesn't support email.
+          </p>
+        )}
+        {email && (
+          <ToggleSetting
+            label="Email me at once when something waits on me"
+            description="When off, requests still show in your Inbox and the digest."
+            checked={requestEmails}
+            disabled={disabled}
+            onChange={(checked) => {
+              if (!disabled)
+                onPreferencesChange(
+                  { ...preferences, requestEmails: checked },
+                  "request",
+                );
+            }}
+          />
+        )}
+        {email && (
+          <ToggleSetting
+            label="Send the digest"
+            checked={digest.enabled}
+            disabled={disabled}
+            onChange={(enabled) => {
+              changeDigest({ enabled });
+            }}
+          />
+        )}
+        {email && digest.enabled && (
           <>
             <SettingsRow
               empty
@@ -428,18 +449,21 @@ function Preferences({
             )}
           </Fold>
         )}
-        <Fold
-          label="Always sent"
-          initiallyOpen={initialDisclosure === "always-sent"}
-          summaryRef={alwaysSent}
-        >
-          <p>
-            Security notices, answers to your requests and changes to your
-            access, your exports and copies of decisions recorded in your name.
-          </p>
-        </Fold>
+        {email && (
+          <Fold
+            label="Always sent"
+            initiallyOpen={initialDisclosure === "always-sent"}
+            summaryRef={alwaysSent}
+          >
+            <p>
+              Security notices, answers to your requests and changes to your
+              access, your exports and copies of decisions recorded in your
+              name.
+            </p>
+          </Fold>
+        )}
       </SettingsTray>
-      {compact ? (
+      {!email ? null : compact ? (
         <SettingsSheet
           title="Email preview"
           open={previewOpen}
@@ -477,7 +501,7 @@ export function NotificationSettingsView(props: NotificationSettingsViewProps) {
   const namespace = currentSettingsNamespace(frame);
   const navigation: RouteNavigation = {
     ...props.navigation,
-    released: frame.released ?? props.navigation?.released,
+    released: frame.released,
     restrictedTo:
       frame.restrictedTo === undefined
         ? props.navigation?.restrictedTo
@@ -497,18 +521,19 @@ export function NotificationSettingsView(props: NotificationSettingsViewProps) {
     { selectNamespace: true },
   );
   const ready = "preferences" in props;
-  const summary = ready
-    ? [
-        props.preferences.requestEmails
-          ? "Waiting on you"
-          : "Request emails off",
-        props.preferences.digest.enabled
-          ? `${props.preferences.digest.frequency === "weekly" ? "weekly" : "daily"} digest at ${digestTime(props.preferences.digest.time)}`
-          : "Digest off",
-      ]
-        .filter(Boolean)
-        .join(" · ")
-    : undefined;
+  const summary =
+    ready && emailOffered(props.capabilities)
+      ? [
+          props.preferences.requestEmails
+            ? "Waiting on you"
+            : "Request emails off",
+          props.preferences.digest.enabled
+            ? `${props.preferences.digest.frequency === "weekly" ? "weekly" : "daily"} digest at ${digestTime(props.preferences.digest.time)}`
+            : "Digest off",
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : undefined;
   return (
     <FrameWebBase.Provider value={base}>
       <SettingsFrame

@@ -16,8 +16,8 @@ import {
 } from "react";
 import { z } from "zod";
 
+import { isReleased } from "../../capabilities";
 import { useLiveStream } from "../../live/live-stream";
-import { isReleased } from "../../release";
 import {
   isRouteId,
   matchRoute,

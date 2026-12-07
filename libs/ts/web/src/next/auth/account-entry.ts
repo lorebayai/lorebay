@@ -1,12 +1,8 @@
 import { host } from "@host";
 import { headers } from "next/headers";
 
-import {
-  releasedSurfaces,
-  type Capabilities,
-  type Surface,
-} from "../../api/discovery";
-import { isReleased } from "../../release";
+import type { Capabilities, Surface } from "../../api/discovery";
+import { isReleased, releasedSurfaces } from "../../capabilities";
 import { routePath, routes, type RouteId } from "../../routes";
 import {
   readAccountDocument,

@@ -1,5 +1,4 @@
-import { releasedSurfaces } from "../../api/discovery";
-import { signUpOffered } from "../../server/account-document";
+import { releasedSurfaces, signUpOffered } from "../../capabilities";
 import { readAccountDiscovery } from "../../server/discovery";
 import { gate } from "../../server/gate";
 import type { SetupLinkContext } from "../../server/auth";

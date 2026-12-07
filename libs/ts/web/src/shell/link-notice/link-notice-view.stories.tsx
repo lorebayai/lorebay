@@ -1,4 +1,5 @@
 import { expect, waitFor } from "storybook/test";
+import { everySurface } from "../../sample/frame";
 import { refuseClipboard } from "../../sample/story-clipboard";
 import { world } from "@lorebay/ui/story-data";
 import type { Meta, StoryObj } from "@storybook/react-vite";
@@ -22,6 +23,7 @@ const meta = {
     );
     return (
       <AppFrame
+        released={everySurface}
         namespace={{
           name: world.org.name,
           initial: world.org.initial,

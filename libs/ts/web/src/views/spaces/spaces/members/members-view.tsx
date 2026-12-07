@@ -64,7 +64,7 @@ import {
   type RosterPerson,
   type SpaceRole,
 } from "./members-model";
-import { isReleased } from "../../../../release";
+import { isReleased } from "../../../../capabilities";
 import { routePath, type RouteId } from "../../../../routes";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import { copyText } from "../../../../shell/copy-text";

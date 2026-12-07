@@ -22,7 +22,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
-import { isReleased } from "../release";
+import { isReleased } from "../capabilities";
 import { routes, type RouteId } from "../routes";
 import {
   AppFrame,

@@ -6,7 +6,7 @@ import { needsStepUp, type Request } from "../../requests/request";
 import { matchedQuestion } from "../../tasks/task-page/model";
 import { useQuestionAcceptance } from "../../tasks/task-page/use-task";
 import { requestTargetHref } from "../../requests/request-target";
-import { isReleased } from "../../../../release";
+import { isReleased } from "../../../../capabilities";
 import { routePath, type RouteId } from "../../../../routes";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {

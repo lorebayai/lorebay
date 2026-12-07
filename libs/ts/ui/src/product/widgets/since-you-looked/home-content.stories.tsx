@@ -56,7 +56,7 @@ const meta = {
   args: {
     changes,
     spaces,
-    activityHref: (id) => `${spaceHref(id)}/activity`,
+    activityHref: (id) => `${spaceHref(id)}/feed`,
     phone: false,
     onOpen: fn(),
   },

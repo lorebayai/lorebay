@@ -196,7 +196,7 @@ export type FileWidgetData = {
   storage: {
     namespace: string;
     value: number;
-    limit: number;
+    limit?: number;
     local?: string;
     parts?: readonly (readonly [string, string])[];
     trend?: readonly number[];
@@ -246,33 +246,40 @@ export function FileWidgetBody({
         maximumFractionDigits: 2,
       });
       const gb = (value: number) => `${amount.format(value)} GB`;
-      const stop = `New files stop at ${gb(data.limit)}`;
+      const { limit } = data;
+      const stop = limit === undefined ? "" : `New files stop at ${gb(limit)}`;
       const percentage =
-        data.limit > 0
-          ? ` (${amount.format((data.value / data.limit) * 100)}%)`
+        limit !== undefined && limit > 0
+          ? ` (${amount.format((data.value / limit) * 100)}%)`
           : "";
-      const reading = `${data.namespace} ${amount.format(data.value)} of ${gb(data.limit)}${percentage}`;
+      const reading =
+        limit === undefined
+          ? `${data.namespace} ${gb(data.value)}`
+          : `${data.namespace} ${amount.format(data.value)} of ${gb(limit)}${percentage}`;
+      const label = data.local ? (
+        <>
+          <strong>{data.local} GB here</strong> · {reading}
+        </>
+      ) : (
+        reading
+      );
       return (
         <div className={css.storage}>
-          <MeterGauge
-            name={`${data.namespace} storage`}
-            value={data.value}
-            max={data.limit}
-            formatValue={gb}
-            label={
-              data.local ? (
-                <>
-                  <strong>{data.local} GB here</strong> · {reading}
-                </>
-              ) : (
-                reading
-              )
-            }
-            context={stop}
-            valueText={`${reading}. ${stop}.`}
-            end={stop}
-            tickLabels={false}
-          />
+          {limit === undefined ? (
+            <p>{label}</p>
+          ) : (
+            <MeterGauge
+              name={`${data.namespace} storage`}
+              value={data.value}
+              max={limit}
+              formatValue={gb}
+              label={label}
+              context={stop}
+              valueText={`${reading}. ${stop}.`}
+              end={stop}
+              tickLabels={false}
+            />
+          )}
           {data.parts && (
             <ul className={css.fileRows}>
               {data.parts.map(([label, amount]) => (
@@ -283,7 +290,7 @@ export function FileWidgetBody({
               ))}
             </ul>
           )}
-          {data.value >= data.limit && (
+          {limit !== undefined && data.value >= limit && (
             <p>
               At the limit, agents can’t store new files. Links still work, and
               everything stays viewable.
@@ -297,7 +304,7 @@ export function FileWidgetBody({
                 label: `Week ${String(index + 1)}`,
                 value,
               }))}
-              max={Math.max(data.limit, ...data.trend)}
+              max={Math.max(data.limit ?? 0, ...data.trend)}
               height={56}
               unit={(value) => `${String(value)} GB`}
               values="none"

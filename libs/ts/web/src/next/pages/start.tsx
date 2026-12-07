@@ -1,8 +1,7 @@
 import { host } from "@host";
 import { redirect } from "next/navigation";
 
-import { releasedSurfaces } from "../../api/discovery";
-import { isReleased } from "../../release";
+import { isReleased, releasedSurfaces } from "../../capabilities";
 import { routePath } from "../../routes";
 import { requestAddress, webAddress } from "../../server/address";
 import { readDiscovery } from "../../server/discovery";

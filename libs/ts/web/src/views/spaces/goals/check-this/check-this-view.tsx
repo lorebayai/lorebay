@@ -8,7 +8,7 @@ import {
   sceneScopeKey,
   type SceneNavigation,
 } from "../../../../shell/route-navigation";
-import { isReleased } from "../../../../release";
+import { isReleased } from "../../../../capabilities";
 import type { OverlayLifecycle } from "../../../../shell/overlay-presence";
 import { Button } from "@lorebay/ui/button";
 import { Input } from "@lorebay/ui/input";

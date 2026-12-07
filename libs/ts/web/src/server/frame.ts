@@ -6,7 +6,7 @@ import type { z } from "zod";
 
 import { getAppearance, getProfile } from "../api/accounts";
 import { listSpaces } from "../api/spaces";
-import { isReleased } from "../release";
+import { isReleased } from "../capabilities";
 import { routePath } from "../routes";
 import type { AppFrameProps } from "../shell/app-frame";
 import {

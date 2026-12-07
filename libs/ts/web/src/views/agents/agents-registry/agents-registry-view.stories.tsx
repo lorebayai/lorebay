@@ -85,7 +85,11 @@ function RegistryStory({
           filters={filters}
           onFiltersChange={setFilters}
           disconnect={disconnect}
-          navigation={{ namespace: namespace.id, onNavigate: frame.onNavigate }}
+          navigation={{
+            namespace: namespace.id,
+            released: frame.released,
+            onNavigate: frame.onNavigate,
+          }}
           onBack={() => {
             showSettings(true);
           }}

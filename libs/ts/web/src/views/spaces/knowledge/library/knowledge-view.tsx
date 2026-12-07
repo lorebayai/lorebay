@@ -1,6 +1,6 @@
 "use client";
 
-import { isReleased } from "../../../../release";
+import { isReleased } from "../../../../capabilities";
 import { copyText } from "../../../../shell/copy-text";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { routePath } from "../../../../routes";

@@ -3,10 +3,10 @@ import "server-only";
 import { host } from "@host";
 import { cache } from "react";
 
-import { releasedSurfaces, type Discovery } from "../api/discovery";
+import type { Discovery } from "../api/discovery";
 import { getInboxCounts } from "../api/notifications";
 import { listRequests } from "../api/requests";
-import { isReleased } from "../release";
+import { isReleased, releasedSurfaces } from "../capabilities";
 import { isRouteId, routes } from "../routes";
 import { call } from "./caller";
 import type { PageNamespace } from "./namespace";
