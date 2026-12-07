@@ -17,7 +17,7 @@ use crate::{Caller, LibraryState, MembershipPage, OperationHandle, Write, WriteO
 
 use super::CallerError;
 use super::id::primary_key;
-use super::key::format_key;
+use super::key::{KeyKind, format_key};
 use super::pagination::{Page, PageOptions, PageSizeError};
 use super::space_access::{
     AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceReference, SpaceRole, check_space,
@@ -116,7 +116,7 @@ pub struct Space {
 impl From<(AuthorizedSpace, String)> for Space {
     fn from((authorized, caller_person): (AuthorizedSpace, String)) -> Self {
         Self {
-            key: format_key("SPACE", authorized.space.number),
+            key: format_key(KeyKind::Space, authorized.space.number),
             name: authorized.space.name,
             summary: authorized.space.summary,
             role: authorized.role,

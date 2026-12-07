@@ -87,7 +87,7 @@ impl Fixture {
             &self.person,
             space,
             &task.key,
-            Some(TaskInclude::Scratchpad(page())),
+            Some(TaskInclude::Outline(page())),
         )
         .await
         .unwrap()

@@ -73,7 +73,7 @@ pub async fn scratchpad(server: &Server, tokens: &Value, key: &str) -> Value {
     list_page(
         server,
         tokens,
-        &format!("{}/{key}/scratchpad", tasks_path()),
+        &format!("{}/{key}/outline", tasks_path()),
         &[("page_size", "100")],
     )
     .await["data"]
@@ -101,13 +101,13 @@ pub async fn read_checkpoint_pages(server: &Server, tokens: &Value, key: &str, e
     let mut rows = Vec::new();
     let mut cursor: Option<String> = None;
     loop {
-        let mut query = vec![("include_scratchpad", "true"), ("page_size", "2")];
+        let mut query = vec![("include_outline", "true"), ("page_size", "2")];
         if let Some(cursor) = &cursor {
             query.push(("cursor", cursor));
         }
         let page = list_page(server, tokens, &path, &query).await;
         assert_eq!(page["data"]["key"], key);
-        let checkpoints = &page["data"]["scratchpad"];
+        let checkpoints = &page["data"]["outline"];
         let items = checkpoints["data"].as_array().unwrap();
         assert!(items.len() <= 2);
         rows.extend(items.iter().cloned());
@@ -131,15 +131,15 @@ pub async fn assert_checkpoint_cursors(
     expected: &[Value],
 ) {
     let path = format!("{}/{}", tasks_path(), task_key(1));
-    let scratchpad = format!("{path}/scratchpad");
+    let scratchpad = format!("{path}/outline");
     let page = list_page(
         server,
         person,
         &path,
-        &[("include_scratchpad", "true"), ("page_size", "2")],
+        &[("include_outline", "true"), ("page_size", "2")],
     )
     .await;
-    let cursor = page["data"]["scratchpad"]["meta"]["next_cursor"]
+    let cursor = page["data"]["outline"]["meta"]["next_cursor"]
         .as_str()
         .unwrap();
     let tail = list_page(server, person, &scratchpad, &[("cursor", cursor)]).await;
@@ -149,7 +149,7 @@ pub async fn assert_checkpoint_cursors(
             &path,
             server,
             bob,
-            &[("include_scratchpad", "true"), ("cursor", cursor)],
+            &[("include_outline", "true"), ("cursor", cursor)],
         )
         .await,
         StatusCode::BAD_REQUEST,
@@ -172,7 +172,7 @@ pub async fn assert_checkpoint_cursors(
     let agent = authorize_for(server, person, "Paging agent").await;
     let other = create(server, &agent, SPACE, "Other task").await;
     let other_path = format!(
-        "{}/{}/scratchpad",
+        "{}/{}/outline",
         tasks_path(),
         other["key"].as_str().unwrap()
     );

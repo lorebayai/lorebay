@@ -25,7 +25,7 @@ pub(super) fn list_knowledge() -> (ToolName, Tool) {
 pub(super) fn read_knowledge() -> (ToolName, Tool) {
     tool(
         ToolName::ReadKnowledge,
-        "Read the latest version of one Knowledge entry in a space, including its content and summary. Provide exactly one of name or key, such as KN-1. Deleted entries are not found.",
+        "Read the latest version of one Knowledge entry in a space, including its content and summary. Provide exactly one of name or key, such as K-1. Deleted entries are not found.",
         json!({"space":space(), "name":name(), "key":{"type":"string"}}),
         &["space"],
         true,
@@ -67,7 +67,7 @@ pub(super) fn list_person_requests() -> (ToolName, Tool) {
 pub(super) fn get_person_request() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::GetPersonRequest,
-        "Read one request in a space by key, such as RQ-1, including proposed content, status, revision, rejection reason, submitting and last revising agents and, while pending, whether it is outdated.",
+        "Read one request in a space by key, such as R-1, including proposed content, status, revision, rejection reason, submitting and last revising agents and, while pending, whether it is outdated.",
         json!({"space":space(), "key":{"type":"string"}}),
         &["space", "key"],
         true,

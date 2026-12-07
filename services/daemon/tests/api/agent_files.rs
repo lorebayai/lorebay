@@ -391,7 +391,7 @@ async fn complete_agent_file_fails_when_file_was_not_uploaded() {
         "agent_file.not_uploaded",
     )
     .await;
-    for key in [&*file_key(999), "FL-01", &*task_key(1)] {
+    for key in [&*file_key(999), "F-01", &*task_key(1)] {
         assert_problem(
             complete(&server, &agent, &task, key).await,
             StatusCode::NOT_FOUND,

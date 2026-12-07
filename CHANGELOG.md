@@ -31,6 +31,16 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- Item keys use one letter: tasks `T-1`, Knowledge entries `K-1`, requests
+  `R-1` and files `F-1`.
+- Web API task, Knowledge, request and file paths take an item's key or its
+  ID, on reads and writes; a key needs the space in the path.
+- The task outline replaces the scratchpad on the Web API:
+  `GET /spaces/{space}/tasks/{task}/outline`, the `include_outline` query and
+  the `outline` field.
+- Knowledge refuses an entry name, or a list prefix, whose first level is
+  shaped like an entry key, such as `k-3`, and file registration refuses a
+  file name whose first level is shaped like a file key, such as `f-3`.
 - Existing databases must be recreated: `create_server` now creates
   `server_setting`.
 - The first start creates the org with a generated ID and no creator;
@@ -122,6 +132,10 @@ that depends on a crate under `libs/rust/` can observe.
   tools do. `lorebay_mcp::state(&Parts)` requires `Released` in `Parts` and
   reads any `Vec<McpTool>` stored there. `McpTool.input_schema` is a JSON
   object (`serde_json::Map`).
+- **Breaking:** `TaskInclude::Outline`, `TaskRead.outline` and `read_outline`
+  replace the scratchpad names; `TaskTarget.task_id` also takes the task's key
+  when `path_space` names its space; `KnowledgeInputError::KeyShapedName` and
+  `AgentFileTextError::KeyShapedName` are new.
 - **Breaking:** Auth credential transactions lock the live tenant before
   child credential locks and writes, including refresh/code replay and
   bound device polling. Direct agent listing checks the live tenant;

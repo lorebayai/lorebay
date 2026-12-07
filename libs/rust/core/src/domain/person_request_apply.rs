@@ -6,7 +6,7 @@ use crate::operation::object_refs;
 use crate::repository::{KnowledgeRepository, PersonRequestRepository, TaskRepository};
 use crate::{Caller, Refs, Write, WriteOperation};
 
-use super::key::parse_key;
+use super::key::{ItemRef, KeyKind};
 use super::knowledge::{
     append_version, apply_changes, ensure_name_available, insert_entry, next_version,
 };
@@ -56,7 +56,7 @@ pub async fn approve_person_request(
         &caller.tenant_id,
         write.handle(),
         &space_id.to_string(),
-        number,
+        ItemRef::Key(number),
     )
     .await?;
     write.record(
@@ -96,7 +96,7 @@ pub async fn reject_person_request(
         &caller.tenant_id,
         write.handle(),
         &space_id.to_string(),
-        number,
+        ItemRef::Key(number),
     )
     .await?;
     write.record(WriteOperation::RejectPersonRequest, &caller.tenant_id, refs);
@@ -114,12 +114,12 @@ async fn decision_person_request(
     if space.role == SpaceRole::Viewer {
         return Err(SpaceAccessError::PermissionRequired.into());
     }
-    let number = parse_key("RQ", key).ok_or(PersonRequestError::NotFound)?;
+    let item = ItemRef::parse(KeyKind::Request, key);
     let requests = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build();
     let observed = requests
-        .read(&space.space.id.to_string(), number)
+        .read(&space.space.id.to_string(), item)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
     if let Some(task_id) = &observed.model.from_task_id {
@@ -130,7 +130,7 @@ async fn decision_person_request(
             .await?;
     }
     let model = requests
-        .locked(&space.space.id.to_string(), number)
+        .locked(&space.space.id.to_string(), item)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
     if model.status != "pending" {

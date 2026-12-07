@@ -35,37 +35,37 @@ cargo run -p lorebay-cli -- member remove SPACE-1 alice
 cargo run -p lorebay-cli -- task list SPACE-1 --page-size 20 --output json
 cargo run -p lorebay-cli -- task list SPACE-1 --person alice --agent 'Claude Code' --state working --keyword review
 cargo run -p lorebay-cli -- task list SPACE-1 --own-open
-cargo run -p lorebay-cli -- task show SPACE-1 TK-1
-cargo run -p lorebay-cli -- task results SPACE-1 TK-1 --page-size 20
-cargo run -p lorebay-cli -- task scratchpad SPACE-1 TK-1 --page-size 20
+cargo run -p lorebay-cli -- task show SPACE-1 T-1
+cargo run -p lorebay-cli -- task results SPACE-1 T-1 --page-size 20
+cargo run -p lorebay-cli -- task scratchpad SPACE-1 T-1 --page-size 20
 cargo run -p lorebay-cli -- task plan SPACE-1 --title 'Queued work'
 cargo run -p lorebay-cli -- task cancel SPACE-1 '<task-id>' --reason 'No longer needed'
 cargo run -p lorebay-cli -- task delete SPACE-1 '<task-id>' --yes
 cargo run -p lorebay-cli -- checkpoint delete SPACE-1 '<task-id>' '<checkpoint-time>' --yes
-cargo run -p lorebay-cli -- file url SPACE-1 FL-1
-cargo run -p lorebay-cli -- file delete SPACE-1 '<task-id>' FL-1 --yes
+cargo run -p lorebay-cli -- file url SPACE-1 F-1
+cargo run -p lorebay-cli -- file delete SPACE-1 '<task-id>' F-1 --yes
 cargo run -p lorebay-cli -- knowledge list SPACE-1 --prefix deploy/ --page-size 20
 cargo run -p lorebay-cli -- knowledge list SPACE-1 --keyword staging --output json
-cargo run -p lorebay-cli -- knowledge show SPACE-1 KN-1
+cargo run -p lorebay-cli -- knowledge show SPACE-1 K-1
 cargo run -p lorebay-cli -- knowledge show SPACE-1 deploy/staging.md --version 1
-cargo run -p lorebay-cli -- knowledge history SPACE-1 KN-1 --page-size 20
+cargo run -p lorebay-cli -- knowledge history SPACE-1 K-1 --page-size 20
 cargo run -p lorebay-cli -- knowledge deleted SPACE-1 --page-size 20
 cargo run -p lorebay-cli -- knowledge create SPACE-1 deploy/staging.md --summary 'Staging steps' --content '# Staging'
 cargo run -p lorebay-cli -- knowledge create SPACE-1 deploy/production.md --summary 'Production steps' --content-file guide.md
-cargo run -p lorebay-cli -- knowledge change SPACE-1 KN-1 --name deploy/test.md --summary 'Test steps' --content '# Test' --version 1
+cargo run -p lorebay-cli -- knowledge change SPACE-1 K-1 --name deploy/test.md --summary 'Test steps' --content '# Test' --version 1
 cargo run -p lorebay-cli -- knowledge change SPACE-1 deploy/test.md --content-file - < guide.md --version 1
-cargo run -p lorebay-cli -- knowledge delete SPACE-1 KN-1 --yes --version 1
-cargo run -p lorebay-cli -- knowledge rollback SPACE-1 KN-1 1 --version 1
+cargo run -p lorebay-cli -- knowledge delete SPACE-1 K-1 --yes --version 1
+cargo run -p lorebay-cli -- knowledge rollback SPACE-1 K-1 1 --version 1
 cargo run -p lorebay-cli -- request list SPACE-1 --status pending --keyword staging --page-size 20
-cargo run -p lorebay-cli -- request show SPACE-1 RQ-1
+cargo run -p lorebay-cli -- request show SPACE-1 R-1
 cargo run -p lorebay-cli -- request create SPACE-1 deploy/staging.md --summary 'Staging steps' --content '# Staging'
 cargo run -p lorebay-cli -- request create SPACE-1 deploy/production.md --summary 'Production steps' --content-file guide.md
-cargo run -p lorebay-cli -- request change SPACE-1 KN-1 --name deploy/test.md --summary 'Test steps' --content '# Test'
+cargo run -p lorebay-cli -- request change SPACE-1 K-1 --name deploy/test.md --summary 'Test steps' --content '# Test'
 cargo run -p lorebay-cli -- request change SPACE-1 deploy/test.md --content-file - < guide.md
-cargo run -p lorebay-cli -- request delete SPACE-1 KN-1
-cargo run -p lorebay-cli -- request revise SPACE-1 RQ-1 --summary 'Revised'
-cargo run -p lorebay-cli -- request approve SPACE-1 RQ-1 --revision 1
-cargo run -p lorebay-cli -- request reject SPACE-1 RQ-1 --reason 'Superseded' --revision 1
+cargo run -p lorebay-cli -- request delete SPACE-1 K-1
+cargo run -p lorebay-cli -- request revise SPACE-1 R-1 --summary 'Revised'
+cargo run -p lorebay-cli -- request approve SPACE-1 R-1 --revision 1
+cargo run -p lorebay-cli -- request reject SPACE-1 R-1 --reason 'Superseded' --revision 1
 cargo run -p lorebay-cli -- logout
 cargo run -p lorebay-cli -- --help
 ```

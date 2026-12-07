@@ -69,7 +69,7 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         list_tasks(),
         tool(
             ToolName::GetTask,
-            "Read a task by space and key such as TK-1, including who set its state and when, its result and result_version, and files with each registering agent. Set include_scratchpad for checkpoints or include_results for result history, newest first with each writer and time. Choose at most one; page_size and cursor page that history.",
+            "Read a task by space and key such as T-1, including who set its state and when, its result and result_version, and files with each registering agent. Set include_scratchpad for checkpoints or include_results for result history, newest first with each writer and time. Choose at most one; page_size and cursor page that history.",
             paged(
                 json!({"space":space(), "key":{"type":"string"}, "include_scratchpad":{"type":"boolean", "default":false}, "include_results":{"type":"boolean", "default":false}}),
             ),
@@ -172,7 +172,7 @@ fn create_agent_file() -> (ToolName, Tool) {
 fn complete_agent_file() -> (ToolName, Tool) {
     tool(
         ToolName::CompleteAgentFile,
-        "Report a file upload complete using task_id and its file key, such as FL-1. Call after a successful upload or HTTP 412. Checks that the file content is in storage and returns the file with its size and the current task title. Repeating completion succeeds without changing it; a registered upload may be completed after the task ends.",
+        "Report a file upload complete using task_id and its file key, such as F-1. Call after a successful upload or HTTP 412. Checks that the file content is in storage and returns the file with its size and the current task title. Repeating completion succeeds without changing it; a registered upload may be completed after the task ends.",
         json!({"task_id":{"type":"string"}, "key":{"type":"string"}}),
         &["task_id", "key"],
         false,
@@ -182,7 +182,7 @@ fn complete_agent_file() -> (ToolName, Tool) {
 fn get_agent_file_url() -> (ToolName, Tool) {
     tool(
         ToolName::GetAgentFileUrl,
-        "Get a short-lived download URL and its expiry for a completed file in a space, using its key such as FL-1. Everyone in the space can read its files. Download the file's content over HTTP GET using the returned url; file content never passes through MCP.",
+        "Get a short-lived download URL and its expiry for a completed file in a space, using its key such as F-1. Everyone in the space can read its files. Download the file's content over HTTP GET using the returned url; file content never passes through MCP.",
         json!({"space":space(), "key":{"type":"string"}}),
         &["space", "key"],
         true,

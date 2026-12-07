@@ -101,7 +101,7 @@ async fn create_task_assigns_distinct_keys_when_created_concurrently() {
             }
         }))
         .await;
-        assert_consecutive(tasks.into_iter().map(|task| task.key), "TK");
+        assert_consecutive(tasks.into_iter().map(|task| task.key), "T");
         let listed = list_tasks(
             &fixture.state,
             &fixture.person,
@@ -111,7 +111,7 @@ async fn create_task_assigns_distinct_keys_when_created_concurrently() {
         )
         .await
         .unwrap();
-        assert_consecutive(listed.items.into_iter().map(|task| task.key), "TK");
+        assert_consecutive(listed.items.into_iter().map(|task| task.key), "T");
         assert!(listed.next_cursor.is_none());
     })
     .await;
@@ -135,7 +135,7 @@ async fn create_agent_file_assigns_distinct_keys_when_registered_concurrently() 
             }
         }))
         .await;
-        assert_consecutive(registrations.iter().map(|(_, item)| item.key.clone()), "FL");
+        assert_consecutive(registrations.iter().map(|(_, item)| item.key.clone()), "F");
         for (task, item) in registrations {
             fixture.storage.upload(&item, b"result");
             complete_agent_file(&fixture.state, &fixture.agent, target(task), &item.key)
@@ -149,7 +149,7 @@ async fn create_agent_file_assigns_distinct_keys_when_registered_concurrently() 
                 .unwrap();
             keys.extend(read.files.into_iter().map(|agent_file| agent_file.key));
         }
-        assert_consecutive(keys, "FL");
+        assert_consecutive(keys, "F");
     })
     .await;
 }
@@ -187,11 +187,11 @@ async fn add_checkpoint_keeps_times_increasing_when_appended_concurrently() {
             &fixture.person,
             SPACE,
             &task.key,
-            Some(TaskInclude::Scratchpad(page())),
+            Some(TaskInclude::Outline(page())),
         )
         .await
         .unwrap();
-        let checkpoints = read.scratchpad.unwrap();
+        let checkpoints = read.outline.unwrap();
         assert_eq!(
             checkpoints
                 .items
@@ -257,12 +257,12 @@ async fn add_checkpoint_fails_when_task_ends_concurrently() {
             &fixture.person,
             SPACE,
             &task.key,
-            Some(TaskInclude::Scratchpad(page())),
+            Some(TaskInclude::Outline(page())),
         )
         .await
         .unwrap();
         assert_eq!(read.task.state, TaskState::Done);
-        assert!(read.scratchpad.unwrap().items.is_empty());
+        assert!(read.outline.unwrap().items.is_empty());
     })
     .await;
 }
@@ -365,7 +365,7 @@ async fn remove_abandoned_agent_files_keeps_agent_file_when_completed_concurrent
         let read = read_task(&fixture.state, &fixture.person, SPACE, &task.key, None)
             .await
             .unwrap();
-        assert_eq!(read.files[0].key, "FL-1");
+        assert_eq!(read.files[0].key, "F-1");
         assert!(fixture.storage.contains(&location, b"kept"));
     })
     .await;
@@ -398,13 +398,13 @@ async fn list_tasks_matches_keyword_when_ascii_case_differs() {
             .await
             .unwrap();
         for (keyword, expected) in [
-            ("build", vec!["TK-1", "TK-2", "TK-3"]),
+            ("build", vec!["T-1", "T-2", "T-3"]),
             ("a%_b\\", vec![matched.key.as_str()]),
             ("%", vec![matched.key.as_str()]),
             ("_", vec![matched.key.as_str()]),
             ("\\", vec![matched.key.as_str()]),
             ("\u{00C4}", vec![matched.key.as_str()]),
-            ("\u{00E4}", vec!["TK-2"]),
+            ("\u{00E4}", vec!["T-2"]),
         ] {
             let listed = list_tasks(
                 &fixture.state,
@@ -463,14 +463,14 @@ async fn delete_task_keeps_rows_and_files_when_product_rolls_back() {
             &fixture.person,
             SPACE,
             &task.key,
-            Some(TaskInclude::Scratchpad(page())),
+            Some(TaskInclude::Outline(page())),
         )
         .await
         .unwrap();
         assert_eq!(read.task.key, task.key);
-        let scratchpad = read.scratchpad.unwrap();
-        assert_eq!(scratchpad.items[0].time, checkpoint.time);
-        assert_eq!(scratchpad.items[0].content, "Keep this checkpoint");
+        let outline = read.outline.unwrap();
+        assert_eq!(outline.items[0].time, checkpoint.time);
+        assert_eq!(outline.items[0].content, "Keep this checkpoint");
         assert_eq!(read.files[0].key, agent_file.key);
         let download =
             get_agent_file_download_url(&fixture.state, &fixture.person, SPACE, &agent_file.key)
@@ -813,7 +813,7 @@ async fn run_write_preserves_registration_and_refusal_atomicity_when_product_aba
             "product abandoned registration"
         );
         let item = register(&fixture.state, &fixture.agent, &task).await;
-        assert_eq!(item.key, "FL-1");
+        assert_eq!(item.key, "F-1");
         let location = fixture.storage.upload(&item, &[0; 101]);
         let prepared =
             prepare_agent_file_completion(&state, &fixture.agent, target(&task), &item.key)

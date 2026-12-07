@@ -14,7 +14,7 @@ use crate::repository::{
 };
 use crate::{Caller, LibraryState};
 
-use super::key::format_key;
+use super::key::{KeyKind, format_key};
 use super::space_access::{READ_ROLES, check_space};
 use super::{
     Page, PageOptions, PersonRequestAction, PersonRequestError, PersonRequestFilters,
@@ -156,7 +156,7 @@ pub(super) fn named_item(
         _ => return Err(anyhow::anyhow!("Invalid request action").into()),
     };
     Ok(PersonRequestListItem {
-        key: format_key("RQ", model.number),
+        key: format_key(KeyKind::Request, model.number),
         action,
         status: PersonRequestStatus::try_from(model.status.as_str())?,
         requested_by: names
@@ -195,7 +195,7 @@ pub(super) fn named_item(
             .zip(row.target_number)
             .map(|(name, number)| PersonRequestEntry {
                 name,
-                key: format_key("KN", number),
+                key: format_key(KeyKind::Knowledge, number),
             }),
         new_name: model.new_name.clone(),
         new_summary: model.new_summary.clone(),

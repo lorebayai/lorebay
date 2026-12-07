@@ -2,11 +2,13 @@ use sea_orm::{DatabaseTransaction, DbErr};
 use thiserror::Error;
 
 use crate::domain::stored::stored_id;
+use crate::entity::space;
 use crate::entity::space_task::Model;
 use crate::operation::OperationAccess;
 use crate::repository::{SpaceRepository, TaskRepository};
 use crate::{Caller, OperationHandle};
 
+use super::key::{ItemRef, KeyKind};
 use super::space_access::{SpaceAccessError, SpaceRole, role_in_space, tenant_space};
 
 #[derive(Debug, Error)]
@@ -97,7 +99,7 @@ pub(super) async fn check_task(
         Some(key) => Some(tenant_space(connection, caller, key).await?),
         None => None,
     };
-    let task = tenant_task(connection, caller, check.task_id)
+    let task = resolve_task(connection, caller, path.as_ref(), check.task_id)
         .await?
         .filter(|task| path.as_ref().is_none_or(|space| task.space_id == space.id));
     if access.is_later_write() && task.is_none() {
@@ -142,6 +144,23 @@ pub(super) async fn check_task(
     }
     check_task_state(&task, caller, check.action)?;
     Ok(task)
+}
+
+pub(super) async fn resolve_task(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    path: Option<&space::Model>,
+    task: &str,
+) -> Result<Option<Model>, TaskAccessError> {
+    match (ItemRef::parse(KeyKind::Task, task), path) {
+        (ItemRef::Key(number), Some(space)) => Ok(TaskRepository::builder()
+            .connection(transaction)
+            .build()
+            .by_number(&space.id.to_string(), number)
+            .await?),
+        (ItemRef::Key(_), None) => Ok(None),
+        (ItemRef::Id(id), _) => tenant_task(transaction, caller, id).await,
+    }
 }
 
 async fn tenant_task(

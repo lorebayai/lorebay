@@ -24,22 +24,14 @@ async fn delete_task_removes_task_and_scratchpad() {
         scratchpad(&server, &person, &task_key(1)).await[0]["time"],
         checkpoint["time"]
     );
-    for time in [None, Some(checkpoint["time"].to_string())] {
-        assert_problem(
-            remove(&server, &person, SPACE, &task_key(1), time.as_deref()).await,
-            StatusCode::NOT_FOUND,
-            "task.not_found",
-        )
-        .await;
-    }
-    assert_deleted(remove(&server, &person, SPACE, id, None).await).await;
+    assert_deleted(remove(&server, &person, SPACE, &task_key(1), None).await).await;
     assert_eq!(
         list_page(&server, &person, &tasks_path(), &[]).await["data"],
         json!([])
     );
     for path in [
         format!("{}/{}", tasks_path(), task_key(1)),
-        format!("{}/{}/scratchpad", tasks_path(), task_key(1)),
+        format!("{}/{}/outline", tasks_path(), task_key(1)),
     ] {
         assert_problem(
             request(&server, &person, Method::GET, &path, Value::Null).await,

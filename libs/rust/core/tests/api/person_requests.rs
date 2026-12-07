@@ -62,7 +62,7 @@ async fn approve_person_request_decides_once_when_approved_concurrently() {
         assert_eq!(entry.version, 1);
         assert_eq!(entry.content.as_deref(), Some("Proposed"));
         assert_eq!(
-            read_person_request(&fixture.state, &fixture.person, SPACE, "RQ-1")
+            read_person_request(&fixture.state, &fixture.person, SPACE, "R-1")
                 .await
                 .unwrap()
                 .details
@@ -164,14 +164,14 @@ async fn submit_person_request_assigns_distinct_keys_when_submitted_concurrently
         fixture.wait_for_lock(next_pid(&mut pid).await).await;
         held.release();
         let first = submission.await.unwrap().unwrap();
-        assert_eq!(first.person_request.details.key, "RQ-1");
+        assert_eq!(first.person_request.details.key, "R-1");
         let second = concurrent.await.unwrap().unwrap();
-        assert_eq!(second.person_request.details.key, "RQ-2");
+        assert_eq!(second.person_request.details.key, "R-2");
         assert_eq!(second.task_title.as_deref(), Some("Concurrent requests"));
         let submissions = submit_many(&fixture.state, &fixture.person).await.unwrap();
         assert_eq!(
             submissions.into_iter().collect::<BTreeSet<_>>(),
-            (3..=22).map(|number| format!("RQ-{number}")).collect()
+            (3..=22).map(|number| format!("R-{number}")).collect()
         );
         let listed = list_person_requests(
             &fixture.state,
@@ -219,11 +219,11 @@ async fn approve(
     state: &LibraryState,
     caller: &Caller,
 ) -> Result<PersonRequest, PersonRequestError> {
-    decide(state, caller, "RQ-1", 1).await
+    decide(state, caller, "R-1", 1).await
 }
 
 fn target() -> Result<KnowledgeTarget, KnowledgeInputError> {
-    KnowledgeTarget::new(None, Some("KN-1".to_owned()))
+    KnowledgeTarget::new(None, Some("K-1".to_owned()))
 }
 
 async fn prepare_change(state: &LibraryState, caller: &Caller) -> Result<(), PersonRequestError> {

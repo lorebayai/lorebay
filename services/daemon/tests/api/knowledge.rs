@@ -185,7 +185,7 @@ async fn list_knowledge_versions_fails_when_caller_is_agent() {
 #[tokio::test]
 async fn read_knowledge_version_returns_old_content() {
     let (server, owner) = setup().await;
-    let name = "docs/KN-2 #?&+.md";
+    let name = "docs/K-2 #?&+.md";
     let first = seed(&server, &owner, name).await;
     let second = change(
         &server,
@@ -397,12 +397,12 @@ async fn roll_back_knowledge_entry_adds_version_copying_old_content() {
 #[tokio::test]
 async fn roll_back_knowledge_entry_restores_deleted_entry_as_new_version() {
     let (server, owner) = setup().await;
-    let first = seed(&server, &owner, &knowledge_key(99)).await;
+    let first = seed(&server, &owner, "K-99.txt").await;
     let deleted = delete(&server, &owner, &by_key(&knowledge_key(1))).await;
-    let rolled = roll_back(&server, &owner, &by_name("kn-99"), 1).await;
+    let rolled = roll_back(&server, &owner, &by_name("k-99.txt"), 1).await;
     assert_eq!(rolled["version"], 3);
     assert_eq!(rolled["kind"], "content");
-    assert_eq!(rolled["name"], knowledge_key(99));
+    assert_eq!(rolled["name"], "K-99.txt");
     assert_eq!(rolled["content"], first["content"]);
     assert_eq!(rolled["summary"], first["summary"]);
     let agent = authorize_for(&server, &owner, "Reader").await;
@@ -419,12 +419,7 @@ async fn roll_back_knowledge_entry_restores_deleted_entry_as_new_version() {
         knowledge_key(1)
     );
     assert_eq!(
-        list(
-            &server,
-            &owner,
-            &resource(&by_name(&knowledge_key(99)), "versions")
-        )
-        .await,
+        list(&server, &owner, &resource(&by_name("K-99.txt"), "versions")).await,
         json!([
             version_metadata(&rolled),
             version_metadata(&deleted),
@@ -1079,7 +1074,7 @@ async fn read_knowledge_entry_finds_entry_when_name_case_differs() {
 async fn read_knowledge_entry_finds_entry_by_key() {
     let (server, owner) = setup().await;
     let first = seed(&server, &owner, "Guide").await;
-    let key_named = seed(&server, &owner, &knowledge_key(1)).await;
+    let key_named = seed(&server, &owner, "K-1.txt").await;
     assert_eq!(
         read(&server, &owner, &by_key(&knowledge_key(1))).await,
         first
@@ -1088,10 +1083,7 @@ async fn read_knowledge_entry_finds_entry_by_key() {
         read(&server, &owner, &by_key(&knowledge_key(2))).await,
         key_named
     );
-    assert_eq!(
-        read(&server, &owner, &by_name(&knowledge_key(1))).await,
-        key_named
-    );
+    assert_eq!(read(&server, &owner, &by_name("K-1.txt")).await, key_named);
     for path in [
         format!("{}/entry", knowledge_path()),
         format!("{}?name=Guide", by_key(&knowledge_key(1))),

@@ -234,7 +234,7 @@ async fn call_complete_agent_file_fails_when_file_was_not_uploaded() {
     let (server, person, agent) = tasks::setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Pending upload").await;
     let registered = register(&server, &agent, &task).await;
-    for key in [&*file_key(1), &*file_key(999), "FL-01", &*task_key(1)] {
+    for key in [&*file_key(1), &*file_key(999), "F-01", &*task_key(1)] {
         let error = call_error(
             &server,
             &agent,

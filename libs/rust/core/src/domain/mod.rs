@@ -51,7 +51,7 @@ mod agent_file_cleanup;
 mod agent_file_input;
 mod agent_files;
 pub(crate) mod id;
-mod key;
+pub(crate) mod key;
 mod knowledge;
 mod knowledge_error;
 mod knowledge_history;

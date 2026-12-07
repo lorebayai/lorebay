@@ -18,17 +18,11 @@ async fn change_task_sets_end_time_and_persists_done() {
     let (server, person, agent) = setup().await;
     let created = create(&server, &agent, SPACE, "Original").await;
     let original = read(&server, &person, &task_key(1)).await;
-    change(
-        &server,
-        &agent,
-        &created,
-        json!({"title":"Revised #KN-999"}),
-    )
-    .await;
+    change(&server, &agent, &created, json!({"title":"Revised #K-999"})).await;
     let done = change(&server, &agent, &created, json!({"state":"done"})).await;
     assert!(done["ended_at"].as_i64().unwrap() >= original["started_at"].as_i64().unwrap());
     assert_eq!(done["state"], "done");
-    assert_eq!(done["title"], "Revised #KN-999");
+    assert_eq!(done["title"], "Revised #K-999");
     assert!(done["holder"].is_null());
     let directory = server.stop().await;
     let server = Server::restart_with_users(
@@ -77,11 +71,11 @@ async fn change_task_replaces_result_and_updates_last_activity() {
         &server,
         &agent,
         &first,
-        json!({"result":"# Findings\nFirst result with #KN-999"}),
+        json!({"result":"# Findings\nFirst result with #K-999"}),
     )
     .await;
     let mut expected = original.clone();
-    expected["result"] = json!("# Findings\nFirst result with #KN-999");
+    expected["result"] = json!("# Findings\nFirst result with #K-999");
     expected["result_version"] = json!(1);
     expected["last_activity_at"] = changed["last_activity_at"].clone();
     assert_eq!(changed, expected);
@@ -365,7 +359,7 @@ async fn change_task_fails_when_task_belongs_to_another_party() {
 }
 
 #[tokio::test]
-async fn change_task_fails_when_path_names_task_by_key() {
+async fn change_task_fails_when_path_names_no_task_of_space() {
     let (server, person, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "Original").await;
     let original = read(&server, &person, &task_key(1)).await;
@@ -375,7 +369,6 @@ async fn change_task_fails_when_path_names_task_by_key() {
     let mut expected = None;
     for tokens in [&person, &agent] {
         for (space, id) in [
-            (SPACE, &*task_key(1)),
             (SPACE, "unknown"),
             (SPACE, uppercase.as_str()),
             ("SPACE-2", id),

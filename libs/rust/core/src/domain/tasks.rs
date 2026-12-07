@@ -23,10 +23,10 @@ use crate::repository::{
 use crate::{Caller, LibraryState, OperationHandle, Write, WriteOperation};
 
 use super::id::{encode_task_id, primary_key, random_task_id};
-use super::key::{format_key, parse_key};
+use super::key::{KeyKind, format_key};
 use super::pagination::{Page, PageOptions, PageSizeError};
 use super::space_access::{READ_ROLES, SpaceAccessError, WRITE_ROLES, check_space};
-use super::task_access::{TaskAccessError, TaskAction, TaskCheck, check_task};
+use super::task_access::{TaskAccessError, TaskAction, TaskCheck, check_task, resolve_task};
 use super::task_results::{record_result, result_page};
 use super::task_state::change_state;
 use super::time::now_millis;
@@ -131,15 +131,15 @@ pub struct TaskChanges {
 #[builder(field_defaults(setter(into)))]
 pub struct TaskRead {
     pub task: Task,
-    pub scratchpad: Option<Page<Checkpoint>>,
+    pub outline: Option<Page<Checkpoint>>,
     pub files: Vec<AgentFile>,
     pub results: Option<Page<TaskResultVersion>>,
 }
 
 #[derive(Clone, Debug)]
 pub enum TaskInclude {
+    Outline(PageOptions),
     Results(PageOptions),
-    Scratchpad(PageOptions),
 }
 
 #[derive(Debug, Error)]
@@ -167,7 +167,7 @@ impl TryFrom<(task::Model, String)> for Task {
 
     fn try_from((task, person): (task::Model, String)) -> Result<Self, Self::Error> {
         Ok(Self::builder()
-            .key(format_key("TK", task.number))
+            .key(format_key(KeyKind::Task, task.number))
             .task_id(Secret::from(encode_task_id(task.random_id)))
             .title(task.title)
             .state(
@@ -517,9 +517,9 @@ pub async fn read_task(
 ) -> Result<TaskRead, TaskError> {
     state
         .run_read(async |handle| {
-            let task = task_by_key(state, handle, caller, space, key).await?;
+            let task = task_in_space(state, handle, caller, space, key).await?;
             let checkpoints = match &include {
-                Some(TaskInclude::Scratchpad(options)) => Some(
+                Some(TaskInclude::Outline(options)) => Some(
                     checkpoint_page(handle.transaction(), caller, &task, space, options.clone())
                         .await?,
                 ),
@@ -538,7 +538,7 @@ pub async fn read_task(
         .await
 }
 
-pub async fn read_scratchpad(
+pub async fn read_outline(
     state: &LibraryState,
     caller: &Caller,
     space: &str,
@@ -547,7 +547,7 @@ pub async fn read_scratchpad(
 ) -> Result<Page<Checkpoint>, TaskError> {
     state
         .run_read(async |handle| {
-            let task = task_by_key(state, handle, caller, space, key).await?;
+            let task = task_in_space(state, handle, caller, space, key).await?;
             checkpoint_page(handle.transaction(), caller, &task, space, options).await
         })
         .await
@@ -557,6 +557,7 @@ pub async fn read_scratchpad(
 #[builder(field_defaults(setter(into)))]
 pub struct TaskTarget<'a> {
     pub path_space: Option<&'a str>,
+    /// The task's ID, or its key when `path_space` names its space.
     pub task_id: &'a str,
 }
 
@@ -636,7 +637,7 @@ async fn create_new_task(
     );
     Ok(CreatedTask {
         task_title: task.title,
-        key: format_key("TK", number),
+        key: format_key(KeyKind::Task, number),
         task_id: Secret::from(encode_task_id(task_id)),
     })
 }
@@ -754,27 +755,24 @@ pub(super) async fn full_task(
         .ok_or_else(|| DbErr::Type("Missing state changer person name".into()))?;
     Ok(TaskRead {
         task,
-        scratchpad: checkpoints,
+        outline: checkpoints,
         files,
         results: None,
     })
 }
 
-pub(super) async fn task_by_key(
+pub(super) async fn task_in_space(
     state: &LibraryState,
     handle: OperationHandle<'_>,
     caller: &Caller,
     space: &str,
-    key: &str,
+    task: &str,
 ) -> Result<task::Model, TaskError> {
     let access = OperationAccess::Read(state, handle);
     let authorized = check_space(access, caller, space, READ_ROLES).await?;
-    let number = parse_key("TK", key).ok_or(TaskError::NotFound)?;
-    TaskRepository::builder()
-        .connection(handle.transaction())
-        .build()
-        .by_number(&authorized.space.id.to_string(), number)
+    resolve_task(handle.transaction(), caller, Some(&authorized.space), task)
         .await?
+        .filter(|found| found.space_id == authorized.space.id)
         .ok_or(TaskError::NotFound)
 }
 

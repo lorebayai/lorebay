@@ -6,6 +6,7 @@ use sea_orm::{
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 
+use crate::domain::key::ItemRef;
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::space_person_request::{ActiveModel, Column, Entity, Model};
 use crate::entity::{space_knowledge as entry, space_task as task};
@@ -54,10 +55,13 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         model.update(self.connection).await
     }
 
-    pub async fn locked(&self, space: &str, number: i64) -> Result<Option<Model>, DbErr> {
+    pub async fn locked(&self, space: &str, item: ItemRef<'_>) -> Result<Option<Model>, DbErr> {
+        let Some(condition) = item.condition(Column::Number, Column::Id) else {
+            return Ok(None);
+        };
         let query = Entity::find()
             .filter(Column::SpaceId.eq(stored_id(space)))
-            .filter(Column::Number.eq(number));
+            .filter(condition);
         let query = if self.connection.get_database_backend() == DbBackend::Postgres {
             query.lock_exclusive()
         } else {
@@ -66,9 +70,16 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         query.one(self.connection).await
     }
 
-    pub async fn read(&self, space: &str, number: i64) -> Result<Option<PersonRequestRow>, DbErr> {
+    pub async fn read(
+        &self,
+        space: &str,
+        item: ItemRef<'_>,
+    ) -> Result<Option<PersonRequestRow>, DbErr> {
+        let Some(condition) = item.condition(Column::Number, Column::Id) else {
+            return Ok(None);
+        };
         let mut query = rows(space, true);
-        query.and_where(Expr::col((Entity, Column::Number)).eq(number));
+        query.and_where(condition);
         self.connection
             .query_one(&query)
             .await?

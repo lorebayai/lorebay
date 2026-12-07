@@ -10,7 +10,7 @@ use crate::repository::TaskResultRepository;
 use crate::{Caller, LibraryState, OperationHandle};
 
 use super::id::primary_key;
-use super::tasks::task_by_key;
+use super::tasks::task_in_space;
 use super::{Page, PageOptions, TaskError};
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -32,7 +32,7 @@ pub async fn read_task_results(
 ) -> Result<Page<TaskResultVersion>, TaskError> {
     state
         .run_read(async |handle| {
-            let task = task_by_key(state, handle, caller, space, key).await?;
+            let task = task_in_space(state, handle, caller, space, key).await?;
             result_page(handle, caller, &task, options).await
         })
         .await

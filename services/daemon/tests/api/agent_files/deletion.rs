@@ -23,19 +23,6 @@ async fn delete_agent_file_removes_agent_file_from_task_and_its_file() {
         2
     );
     assert_exists(&server, &agent_file).await;
-    assert_problem(
-        remove(
-            &server,
-            &person,
-            SPACE,
-            &json!({"task_id":task_key(1)}),
-            &file_key(1),
-        )
-        .await,
-        StatusCode::NOT_FOUND,
-        "task.not_found",
-    )
-    .await;
     let before = set_status(&server, &agent, &task, "done").await;
     assert_deleted(remove(&server, &person, SPACE, &task, &file_key(1)).await).await;
     let mut expected = before;

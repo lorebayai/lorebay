@@ -43,7 +43,7 @@ async fn create_knowledge_entry_keeps_one_entry_when_one_name_is_created_concurr
             );
         fixture.wait_for_lock(next_pid(&mut pid).await).await;
         held.release();
-        assert_eq!(creation.await.unwrap().unwrap().key, "KN-1");
+        assert_eq!(creation.await.unwrap().unwrap().key, "K-1");
         assert_eq!(
             duplicate.await.unwrap().unwrap_err().code(),
             "knowledge.name_taken"
@@ -155,13 +155,13 @@ async fn list_knowledge_matches_keyword_when_ascii_case_differs() {
         .await
         .unwrap();
         for (keyword, expected) in [
-            ("build", vec!["KN-1", "KN-2", "KN-3"]),
-            ("a%_b\\", vec!["KN-1"]),
-            ("%", vec!["KN-1"]),
-            ("_", vec!["KN-1"]),
-            ("\\", vec!["KN-1"]),
-            ("\u{00C4}", vec!["KN-1"]),
-            ("\u{00E4}", vec!["KN-2"]),
+            ("build", vec!["K-1", "K-2", "K-3"]),
+            ("a%_b\\", vec!["K-1"]),
+            ("%", vec!["K-1"]),
+            ("_", vec!["K-1"]),
+            ("\\", vec!["K-1"]),
+            ("\u{00C4}", vec!["K-1"]),
+            ("\u{00E4}", vec!["K-2"]),
         ] {
             let listed = list_knowledge(
                 &fixture.state,
@@ -228,5 +228,5 @@ async fn change(
 }
 
 fn target() -> Result<KnowledgeTarget, KnowledgeInputError> {
-    KnowledgeTarget::new(None, Some("KN-1".to_owned()))
+    KnowledgeTarget::new(None, Some("K-1".to_owned()))
 }

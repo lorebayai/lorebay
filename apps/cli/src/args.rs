@@ -26,7 +26,7 @@ pub(crate) enum AgentFileCommand {
         space: String,
         #[arg(help = "Task ID containing the file")]
         task_id: String,
-        #[arg(help = "File key, such as FL-1")]
+        #[arg(help = "File key, such as F-1")]
         file: String,
         #[arg(long, help = "Confirm deletion without prompting")]
         yes: bool,
@@ -35,7 +35,7 @@ pub(crate) enum AgentFileCommand {
     Url {
         #[arg(help = "Space containing the file")]
         space: String,
-        #[arg(help = "File key, such as FL-1")]
+        #[arg(help = "File key, such as F-1")]
         file: String,
     },
 }
@@ -114,7 +114,7 @@ pub(crate) enum KnowledgeCommand {
     Change {
         #[arg(help = "Space containing the entry")]
         space: String,
-        #[arg(help = "Entry key, such as KN-1, or entry name")]
+        #[arg(help = "Entry key, such as K-1, or entry name")]
         entry: String,
         #[arg(long, help = "Current version being replaced")]
         version: i64,
@@ -138,7 +138,7 @@ pub(crate) enum KnowledgeCommand {
     Delete {
         #[arg(help = "Space containing the entry")]
         space: String,
-        #[arg(help = "Entry key, such as KN-1, or entry name")]
+        #[arg(help = "Entry key, such as K-1, or entry name")]
         entry: String,
         #[arg(long, help = "Current version being deleted")]
         version: i64,
@@ -156,7 +156,7 @@ pub(crate) enum KnowledgeCommand {
     History {
         #[arg(help = "Space containing the entry")]
         space: String,
-        #[arg(help = "Entry key, such as KN-1, or entry name")]
+        #[arg(help = "Entry key, such as K-1, or entry name")]
         entry: String,
         #[command(flatten)]
         page: Page,
@@ -176,7 +176,7 @@ pub(crate) enum KnowledgeCommand {
     Rollback {
         #[arg(help = "Space containing the entry")]
         space: String,
-        #[arg(help = "Entry key, such as KN-1, or entry name")]
+        #[arg(help = "Entry key, such as K-1, or entry name")]
         entry: String,
         #[arg(allow_negative_numbers = true, help = "Version number to restore")]
         source_version: i64,
@@ -187,7 +187,7 @@ pub(crate) enum KnowledgeCommand {
     Show {
         #[arg(help = "Space containing the entry")]
         space: String,
-        #[arg(help = "Entry key, such as KN-1, or entry name")]
+        #[arg(help = "Entry key, such as K-1, or entry name")]
         entry: String,
         #[arg(long, allow_negative_numbers = true, help = "Version number to show")]
         version: Option<i64>,
@@ -267,7 +267,7 @@ pub(crate) enum PersonRequestCommand {
     Approve {
         #[arg(help = "Space containing the request")]
         space: String,
-        #[arg(value_name = "REQUEST", help = "Request key, such as RQ-1")]
+        #[arg(value_name = "REQUEST", help = "Request key, such as R-1")]
         person_request: String,
         #[arg(long, help = "Request revision you read")]
         revision: i64,
@@ -278,7 +278,7 @@ pub(crate) enum PersonRequestCommand {
     Change {
         #[arg(help = "Space containing the entry")]
         space: String,
-        #[arg(help = "Entry key, such as KN-1, or entry name")]
+        #[arg(help = "Entry key, such as K-1, or entry name")]
         entry: String,
         #[command(flatten)]
         changes: KnowledgeChanges,
@@ -300,7 +300,7 @@ pub(crate) enum PersonRequestCommand {
     Delete {
         #[arg(help = "Space containing the entry")]
         space: String,
-        #[arg(help = "Entry key, such as KN-1, or entry name")]
+        #[arg(help = "Entry key, such as K-1, or entry name")]
         entry: String,
     },
     /// List one page of requests, optionally by status and keyword.
@@ -318,7 +318,7 @@ pub(crate) enum PersonRequestCommand {
     Reject {
         #[arg(help = "Space containing the request")]
         space: String,
-        #[arg(value_name = "REQUEST", help = "Request key, such as RQ-1")]
+        #[arg(value_name = "REQUEST", help = "Request key, such as R-1")]
         person_request: String,
         #[arg(
             long,
@@ -332,7 +332,7 @@ pub(crate) enum PersonRequestCommand {
     Revise {
         #[arg(help = "Space containing the request")]
         space: String,
-        #[arg(value_name = "REQUEST", help = "Request key, such as RQ-1")]
+        #[arg(value_name = "REQUEST", help = "Request key, such as R-1")]
         person_request: String,
         #[command(flatten)]
         changes: KnowledgeChanges,
@@ -341,7 +341,7 @@ pub(crate) enum PersonRequestCommand {
     Show {
         #[arg(help = "Space containing the request")]
         space: String,
-        #[arg(value_name = "REQUEST", help = "Request key, such as RQ-1")]
+        #[arg(value_name = "REQUEST", help = "Request key, such as R-1")]
         person_request: String,
     },
 }
@@ -433,7 +433,7 @@ pub(crate) enum TaskCommand {
     Results {
         #[arg(help = "Space containing the task")]
         space: String,
-        #[arg(help = "Task key, such as TK-1, or task ID")]
+        #[arg(help = "Task key, such as T-1, or task ID")]
         task: String,
         #[command(flatten)]
         page: Page,
@@ -442,7 +442,7 @@ pub(crate) enum TaskCommand {
     Scratchpad {
         #[arg(help = "Space containing the task")]
         space: String,
-        #[arg(help = "Task key, such as TK-1, or task ID")]
+        #[arg(help = "Task key, such as T-1, or task ID")]
         task: String,
         #[command(flatten)]
         page: Page,
@@ -451,7 +451,7 @@ pub(crate) enum TaskCommand {
     Show {
         #[arg(help = "Space containing the task")]
         space: String,
-        #[arg(help = "Task key, such as TK-1, or task ID")]
+        #[arg(help = "Task key, such as T-1, or task ID")]
         task: String,
     },
 }

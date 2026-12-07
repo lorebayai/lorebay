@@ -156,8 +156,8 @@ fn target(task_id: &str) -> TaskTarget<'_> {
 fn task_response(read: TaskRead) -> Result<Value, ToolError> {
     let mut result = value(read.task)?;
     result["files"] = value(read.files)?;
-    if let Some(scratchpad) = read.scratchpad {
-        result["scratchpad"] = page_response(scratchpad)?;
+    if let Some(outline) = read.outline {
+        result["scratchpad"] = page_response(outline)?;
     }
     if let Some(results) = read.results {
         result["results"] = page_response(results)?;

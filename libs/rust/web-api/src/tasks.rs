@@ -8,7 +8,7 @@ use lorebay_core::{
     TaskChanges, TaskError, TaskFilters, TaskInclude, TaskKeyword, TaskRead, TaskResult,
     TaskResultVersion, TaskState, TaskStateError, TaskSummary, TaskTarget, TaskTextError,
     TaskTitle, add_checkpoint, change_task, create_task, delete_checkpoint, delete_task,
-    list_tasks, plan_task, read_scratchpad, read_task, read_task_results,
+    list_tasks, plan_task, read_outline, read_task, read_task_results,
 };
 use lorebay_http::{Envelope, ListQuery, Meta};
 use lorebay_problem::FieldError;
@@ -70,7 +70,7 @@ pub(crate) struct ListTasksQuery {
 #[serde(deny_unknown_fields)]
 pub(crate) struct ReadTaskQuery {
     #[serde(default)]
-    include_scratchpad: bool,
+    include_outline: bool,
     #[serde(default)]
     include_results: bool,
     page_size: Option<String>,
@@ -99,7 +99,7 @@ pub(crate) struct TaskResponse {
     ended_at: Option<i64>,
     files: Vec<AgentFile>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    scratchpad: Option<Envelope<Vec<Checkpoint>>>,
+    outline: Option<Envelope<Vec<Checkpoint>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     results: Option<Envelope<Vec<TaskResultVersion>>>,
 }
@@ -201,10 +201,10 @@ impl TryFrom<ListTasksQuery> for (PageOptions, TaskFilters) {
 
 impl ReadTaskQuery {
     pub(crate) fn include(self) -> Result<Option<TaskInclude>, WebApiError> {
-        if self.include_scratchpad && self.include_results {
+        if self.include_outline && self.include_results {
             return Err(invalid_query("query"));
         }
-        if !self.include_scratchpad && !self.include_results {
+        if !self.include_outline && !self.include_results {
             if self.page_size.is_some() {
                 return Err(invalid_query("page_size"));
             }
@@ -221,7 +221,7 @@ impl ReadTaskQuery {
         Ok(Some(if self.include_results {
             TaskInclude::Results(options)
         } else {
-            TaskInclude::Scratchpad(options)
+            TaskInclude::Outline(options)
         }))
     }
 }
@@ -245,7 +245,7 @@ impl From<TaskRead> for TaskResponse {
             .ended_at(read.task.ended_at)
             .summary(TaskSummary::from(read.task))
             .files(read.files)
-            .scratchpad(read.scratchpad.map(checkpoint_page))
+            .outline(read.outline.map(checkpoint_page))
             .results(read.results.map(result_page))
             .build()
     }
@@ -388,7 +388,7 @@ pub(crate) async fn read<S: WebApiState>(
     Ok(Envelope::builder().data(task).build())
 }
 
-pub(crate) async fn scratchpad<S: WebApiState>(
+pub(crate) async fn outline<S: WebApiState>(
     State(state): State<S>,
     ApiCaller(caller): ApiCaller,
     path: Result<Path<(String, String)>, PathRejection>,
@@ -396,8 +396,7 @@ pub(crate) async fn scratchpad<S: WebApiState>(
 ) -> Result<Envelope<Vec<Checkpoint>>, WebApiError> {
     let Path((space, key)) = path.map_err(invalid_path)?;
     let Query(query) = query.map_err(|_| invalid_query("query"))?;
-    let page =
-        read_scratchpad(state.library(), &caller, &space, &key, list_options(query)?).await?;
+    let page = read_outline(state.library(), &caller, &space, &key, list_options(query)?).await?;
     Ok(checkpoint_page(page))
 }
 
@@ -474,7 +473,7 @@ fn invalid_path(_error: PathRejection) -> WebApiError {
         FieldError::builder()
             .field("path")
             .code("invalid")
-            .message("Expected valid UTF-8 space and task identifiers.")
+            .message("Expected valid UTF-8 space and task segments.")
             .build(),
     ])
 }
@@ -494,9 +493,6 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
             "/spaces/{space}/tasks/{task}/checkpoints/{time}",
             delete_route(remove_checkpoint::<S>),
         )
-        .route(
-            "/spaces/{space}/tasks/{task}/scratchpad",
-            get(scratchpad::<S>),
-        )
+        .route("/spaces/{space}/tasks/{task}/outline", get(outline::<S>))
         .route("/spaces/{space}/tasks/{task}/results", get(results::<S>))
 }

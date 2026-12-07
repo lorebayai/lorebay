@@ -1,6 +1,6 @@
 use thiserror::Error;
 
-use super::key::parse_key;
+use super::key::{ItemRef, KeyKind, is_key_shaped};
 
 pub const KNOWLEDGE_NAME_MAX_CHARACTERS: usize = 200;
 pub const KNOWLEDGE_SUMMARY_MAX_CHARACTERS: usize = 500;
@@ -17,6 +17,8 @@ pub enum KnowledgeInputError {
     Empty(&'static str),
     #[error("Provide exactly one of name and key.")]
     InvalidTarget,
+    #[error("Choose a name whose first level isn't shaped like an entry key, such as K-3.")]
+    KeyShapedName,
     #[error(
         "Expected nonempty path levels without dot levels, control characters or surrounding whitespace."
     )]
@@ -40,7 +42,7 @@ impl KnowledgeInputError {
             | Self::TooManyBytes(field, _)
             | Self::TooManyCharacters(field, _) => field,
             Self::InvalidTarget => "target",
-            Self::Name => "name",
+            Self::KeyShapedName | Self::Name => "name",
             Self::NoChanges => "body",
             Self::RollbackVersion | Self::Version => "version",
         }
@@ -64,8 +66,10 @@ impl KnowledgeTarget {
         Ok(Self { name, key })
     }
 
-    pub(crate) fn number(&self) -> Option<i64> {
-        self.key.as_deref().and_then(|key| parse_key("KN", key))
+    pub(crate) fn item(&self) -> Option<ItemRef<'_>> {
+        self.key
+            .as_deref()
+            .map(|key| ItemRef::parse(KeyKind::Knowledge, key))
     }
 }
 
@@ -150,6 +154,13 @@ pub(super) fn validate_knowledge_name(name: &str) -> Result<(), KnowledgeInputEr
             || level.chars().any(char::is_control)
     }) {
         return Err(KnowledgeInputError::Name);
+    }
+    if name
+        .split('/')
+        .next()
+        .is_some_and(|level| is_key_shaped(KeyKind::Knowledge, level))
+    {
+        return Err(KnowledgeInputError::KeyShapedName);
     }
     Ok(())
 }

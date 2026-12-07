@@ -6,7 +6,7 @@ use crate::operation::OperationAccess;
 use crate::repository::{KnowledgeListRequest, KnowledgeListRow, KnowledgeRepository};
 use crate::{Caller, LibraryState};
 
-use super::key::format_key;
+use super::key::{KeyKind, format_key};
 use super::knowledge_input::validate_knowledge_name;
 use super::space_access::{READ_ROLES, check_space};
 use super::{KnowledgeError, Page, PageOptions, TaskKeyword};
@@ -117,7 +117,7 @@ fn listed_item(row: KnowledgeListRow, level: usize, search: bool) -> KnowledgeLi
     } else {
         KnowledgeListItem {
             name: row.name,
-            key: Some(format_key("KN", row.number)),
+            key: Some(format_key(KeyKind::Knowledge, row.number)),
             summary: Some(row.summary),
         }
     }

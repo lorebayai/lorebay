@@ -6,6 +6,7 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use crate::domain::key::ItemRef;
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::space;
 use crate::entity::space_agent_file::{ActiveModel, Column, Entity, Model, Relation};
@@ -70,28 +71,34 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
             .await
     }
 
-    pub async fn completed_by_space_number(
+    pub async fn completed_in_space(
         &self,
         space_id: &str,
-        number: i64,
+        item: ItemRef<'_>,
     ) -> Result<Option<Model>, DbErr> {
+        let Some(condition) = item.condition(Column::Number, Column::Id) else {
+            return Ok(None);
+        };
         Entity::find()
             .filter(Column::SpaceId.eq(stored_id(space_id)))
-            .filter(Column::Number.eq(number))
+            .filter(condition)
             .filter(Column::CompletedAt.is_not_null())
             .one(self.connection)
             .await
     }
 
-    pub async fn by_number(
+    pub async fn by_item(
         &self,
         task_id: &str,
-        number: i64,
+        item: ItemRef<'_>,
         lock: bool,
     ) -> Result<Option<Model>, DbErr> {
+        let Some(condition) = item.condition(Column::Number, Column::Id) else {
+            return Ok(None);
+        };
         let query = Entity::find()
             .filter(Column::TaskId.eq(stored_id(task_id)))
-            .filter(Column::Number.eq(number));
+            .filter(condition);
         let query = if lock && self.connection.get_database_backend() == DbBackend::Postgres {
             query.lock_exclusive()
         } else {
@@ -121,13 +128,16 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
     pub async fn delete_completed(
         &self,
         task_id: &str,
-        number: i64,
+        item: ItemRef<'_>,
     ) -> Result<Option<Model>, DbErr> {
+        let Some(condition) = item.condition(Column::Number, Column::Id) else {
+            return Ok(None);
+        };
         let rows = self
             .delete_returning(
                 Column::TaskId
                     .eq(stored_id(task_id))
-                    .and(Column::Number.eq(number))
+                    .and(condition)
                     .and(Column::CompletedAt.is_not_null()),
             )
             .await?;

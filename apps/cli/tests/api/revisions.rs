@@ -104,9 +104,9 @@ async fn request_list_shows_outdated_pending_and_empty_decided_marks() {
         text,
         concat!(
             "Key\tAction\tStatus\tOutdated\tTarget\tProposed summary\n",
-            "RQ-3\tcreate\trejected\t\tDecided\tWithdrawn\n",
-            "RQ-2\tcreate\tpending\tfalse\tAvailable\tCurrent\n",
-            "RQ-1\tchange\tpending\ttrue\tKN-1 Guide\t\n",
+            "R-3\tcreate\trejected\t\tDecided\tWithdrawn\n",
+            "R-2\tcreate\tpending\tfalse\tAvailable\tCurrent\n",
+            "R-1\tchange\tpending\ttrue\tK-1 Guide\t\n",
         )
     );
     let listed = person_request_json(&server, &["list", &space]).await;
@@ -143,12 +143,12 @@ async fn request_approve_guides_reconciliation_and_revise_reports_prior_state() 
     )
     .await;
     let own_guidance = format!(
-        "Read the current entry, reconcile your proposal, then run `lorebay request revise '{space}' 'RQ-1'` with the reconciled changes. Then run `lorebay request show '{space}' 'RQ-1'` and approve the revision it returns."
+        "Read the current entry, reconcile your proposal, then run `lorebay request revise '{space}' 'R-1'` with the reconciled changes. Then run `lorebay request show '{space}' 'R-1'` and approve the revision it returns."
     );
     assert_outdated_approval(&server, &space, None, &own_guidance).await;
     contributor(&server, &space).await;
     let other_guidance = format!(
-        "Ask the requester or their agent to revise the request against the current entry. Then run `lorebay request show '{space}' 'RQ-1'` and approve the revision it returns."
+        "Ask the requester or their agent to revise the request against the current entry. Then run `lorebay request show '{space}' 'R-1'` and approve the revision it returns."
     );
     assert_outdated_approval(&server, &space, Some(SECOND_USERNAME), &other_guidance).await;
     assert_revision_output(&server, &space, "true").await;

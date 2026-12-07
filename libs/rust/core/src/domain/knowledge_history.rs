@@ -13,7 +13,7 @@ use crate::repository::{
 };
 use crate::{Caller, LibraryState, OperationHandle};
 
-use super::key::format_key;
+use super::key::{KeyKind, format_key};
 use super::knowledge::named_entry;
 use super::space_access::{READ_ROLES, check_space};
 use super::{
@@ -210,7 +210,7 @@ fn named_version(
         applied_at: wire_time(row.created_at),
         request_key: row
             .person_request_number
-            .map(|number| format_key("RQ", number)),
+            .map(|number| format_key(KeyKind::Request, number)),
     })
 }
 
@@ -219,7 +219,7 @@ fn deleted_entry(
     names: &HashMap<String, String>,
 ) -> Result<DeletedKnowledgeEntry, KnowledgeError> {
     Ok(DeletedKnowledgeEntry {
-        key: format_key("KN", row.number),
+        key: format_key(KeyKind::Knowledge, row.number),
         name: row.name,
         deleted_by: person_name(names, &row.applied_by.to_string())?,
         deleted_at: wire_time(row.deleted_at),

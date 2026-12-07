@@ -59,7 +59,7 @@ When a task was already created in any of those cases:
 
 - if the person may delete it, tell them to run
   `lorebay task delete <space> <task-id>`, giving its space key and its task ID,
-  not its key such as `TK-12`;
+  not its key such as `T-12`;
 - if they may no longer delete it, leave the task as it is (a viewer's agent
   cannot change or end it), give no delete command, and tell the person once:
   "The rest of this session will not be recorded. You can no longer delete this
@@ -164,7 +164,7 @@ again, and register a new file to upload a smaller file.
 
 ### 7. Write references
 
-Write references as `#KN-1`. Fix a wrong one where it was written; a checkpoint
+Write references as `#K-1`. Fix a wrong one where it was written; a checkpoint
 cannot be edited, so append a checkpoint that corrects it.
 
 ### 8. Choose where knowledge goes
@@ -197,7 +197,7 @@ would be empty:
 
 - **Deliverables:** what was delivered, with links where possible, such as
   pull requests, commits or files. Link a file by its reference, such
-  as `#FL-1`.
+  as `#F-1`.
 - **Decisions:** what was decided.
 - **Open:** what is unresolved.
 - **Next:** the suggested next step.
@@ -208,7 +208,7 @@ far, not just the last stretch. On `task.result_changed`, read the latest
 result and reconcile it before writing again.
 
 When continuing someone else's `done` task, reference it in the result, such
-as `#TK-12`. Carry over what is still unresolved in its Open, so a reader
+as `#T-12`. Carry over what is still unresolved in its Open, so a reader
 needs only the latest task.
 
 ### 11. Propose Knowledge
@@ -229,7 +229,7 @@ A change the person asks for by name counts as confirmed.
 
 The task may be `done` by then: the confirmation answers your question and is
 no ask for more work, so submit from the task without reopening it, then
-add the request's reference, such as `#RQ-3`, to the result's Deliverables. A
+add the request's reference, such as `#R-3`, to the result's Deliverables. A
 session with no task proposes nothing: tell the person what you would have
 proposed.
 

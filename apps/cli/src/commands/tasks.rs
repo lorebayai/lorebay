@@ -58,7 +58,7 @@ pub(super) async fn run(command: TaskCommand, store: &Store, mode: OutputMode) -
 }
 
 const OWN_OPEN: &str = "own_open";
-const SCRATCHPAD: &str = "scratchpad";
+const OUTLINE: &str = "outline";
 const SPACES: &str = "spaces";
 const TASKS: &str = "tasks";
 
@@ -139,7 +139,7 @@ async fn scratchpad(
         page,
         mode,
         Listing::builder()
-            .path(api_path(&[SPACES, space, TASKS, task, SCRATCHPAD])?)
+            .path(api_path(&[SPACES, space, TASKS, task, OUTLINE])?)
             .command(format!(
                 "task scratchpad {} {}",
                 output::shell_word(space),

@@ -70,9 +70,9 @@ pub(super) async fn run(
 
 pub(super) fn is_entry_key(entry: &str) -> bool {
     entry
-        .strip_prefix("KN-")
+        .strip_prefix("K-")
         .and_then(|number| number.parse::<i64>().ok())
-        .is_some_and(|number| number > 0 && entry == format!("KN-{number}"))
+        .is_some_and(|number| number > 0 && entry == format!("K-{number}"))
 }
 
 const KNOWLEDGE: &str = "knowledge";

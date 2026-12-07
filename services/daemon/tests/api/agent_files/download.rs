@@ -137,7 +137,7 @@ async fn get_agent_file_download_url_fails_when_agent_file_is_in_another_space()
     for (space, key, code) in [
         ("SPACE-2", agent_file.as_str(), "agent_file.not_found"),
         (SPACE, &file_key(999), "agent_file.not_found"),
-        (SPACE, "FL-01", "agent_file.not_found"),
+        (SPACE, "F-01", "agent_file.not_found"),
         (SPACE, &task_key(1), "agent_file.not_found"),
         ("SPACE-999", agent_file.as_str(), "space.not_found"),
     ] {
