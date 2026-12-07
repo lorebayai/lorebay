@@ -43,15 +43,30 @@ pub enum ServerError {
 pub(crate) fn check_routes(routes: &[HostRoute]) -> Result<(), ServerError> {
     for route in routes {
         let path = route.path;
-        if !path.starts_with('/') || path == "/" || path.ends_with('/') {
+        if !path.starts_with('/')
+            || path == "/"
+            || path.ends_with('/')
+            || path.split('/').any(|segment| {
+                segment.contains(['{', '}'])
+                    && segment
+                        .strip_prefix('{')
+                        .and_then(|name| name.strip_suffix('}'))
+                        .is_none_or(|name| name.is_empty() || name.contains(['{', '}', '*']))
+            })
+        {
             return Err(ServerError::InvalidRoutePath { path: path.into() });
         }
     }
     for route in routes {
-        if let Some(oss_route) = OSS_ROUTES.iter().find(|oss| overlapping(route.path, oss)) {
+        if let Some(oss_route) = OSS_ROUTES
+            .iter()
+            .copied()
+            .chain(["/api/v1"])
+            .find(|oss| overlapping(route.path, oss))
+        {
             return Err(ServerError::HostRouteCollidesWithOssRoute {
                 path: route.path.into(),
-                oss_route: (*oss_route).into(),
+                oss_route: oss_route.into(),
             });
         }
     }

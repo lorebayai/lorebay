@@ -184,9 +184,18 @@ impl Server {
         .await
     }
 
+    pub fn api_base(&self) -> String {
+        format!("http://{}/api", self.address)
+    }
+
     pub async fn get(&self, path: &str) -> Response {
+        let base = if path == "/v1" || path.starts_with("/v1/") {
+            self.api_base()
+        } else {
+            format!("http://{}", self.address)
+        };
         self.client
-            .get(format!("http://{}{path}", self.address))
+            .get(format!("{base}{path}"))
             .send()
             .await
             .unwrap()
@@ -199,9 +208,14 @@ impl Server {
         body: Value,
         token: Option<&str>,
     ) -> Response {
+        let base = if path == "/v1" || path.starts_with("/v1/") {
+            self.api_base()
+        } else {
+            format!("http://{}", self.address)
+        };
         let mut request = self
             .client
-            .request(method, format!("http://{}{path}", self.address))
+            .request(method, format!("{base}{path}"))
             .json(&body);
         if let Some(token) = token {
             request = request.bearer_auth(token);
@@ -270,8 +284,13 @@ impl Server {
 
     pub async fn begin_upload(&self, address: SocketAddr) -> TcpStream {
         let mut stream = TcpStream::connect(address).await.unwrap();
+        let prefix = if address == self.internal_listen_address {
+            ""
+        } else {
+            "/api"
+        };
         let head = format!(
-            "POST {} HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n",
+            "POST {prefix}{} HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n",
             api("/unknown")
         );
         stream.write_all(head.as_bytes()).await.unwrap();
@@ -358,7 +377,7 @@ pub async fn list_response(
     tokens: &Value,
     query: &[(&str, &str)],
 ) -> Response {
-    let mut url = Url::parse(&format!("http://{}{path}", server.address)).unwrap();
+    let mut url = Url::parse(&format!("{}{path}", server.api_base())).unwrap();
     url.query_pairs_mut().extend_pairs(query.iter().copied());
     server
         .client

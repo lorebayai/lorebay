@@ -147,7 +147,7 @@ async fn logout_ends_cli_sign_in_and_removes_credentials() {
     assert_eq!(
         server
             .client
-            .get(format!("{}{}", server.url, api("/agents")))
+            .get(format!("{}/api{}", server.url, api("/agents")))
             .bearer_auth(saved["access_token"].as_str().unwrap())
             .send()
             .await
@@ -272,7 +272,7 @@ async fn logout_preserves_server_error_when_caller_is_agent() {
     assert!(!server.home().join(CREDENTIALS_FILE).exists());
     let response = server
         .client
-        .get(format!("{}{}", server.url, api("/agents")))
+        .get(format!("{}/api{}", server.url, api("/agents")))
         .bearer_auth(original["access_token"].as_str().unwrap())
         .send()
         .await

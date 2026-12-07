@@ -22,6 +22,9 @@ async fn call_web_api_fails_with_not_found_when_path_is_unknown() {
             server.get(path).await,
             server.json(Method::DELETE, path, Value::Null, token).await,
         ] {
+            if path == api("") {
+                assert_eq!(response.url().path(), "/api/v1");
+            }
             assert_eq!(response.status(), StatusCode::NOT_FOUND);
             assert_eq!(
                 response.headers()["content-type"],

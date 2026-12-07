@@ -234,7 +234,7 @@ async fn unreleased_surface_answers_not_released() {
     fixture.config.release.insert("mcp".into(), false);
     let host = HostRoute::builder()
         .listener(Listener::Public)
-        .path("/docs")
+        .path("/v1/ref")
         .surface(Some(Surface("personal_spaces")))
         .limits(
             RouteLimits::builder()
@@ -254,25 +254,25 @@ async fn unreleased_surface_answers_not_released() {
         .unwrap();
     for (method, path, feature) in [
         ("GET", "/mcp", "mcp"),
-        ("GET", "/docs/closed", "personal_spaces"),
+        ("GET", "/api/v1/ref/closed", "personal_spaces"),
     ] {
         let response = call(&router, method, path, None).await;
         assert_unsupported(response, feature).await;
     }
     for bearer in [None, Some(token.as_str())] {
         assert_unsupported(
-            call(&router, "POST", "/docs/closed", bearer).await,
+            call(&router, "POST", "/api/v1/ref/closed", bearer).await,
             "personal_spaces",
         )
         .await;
     }
-    let denied = call(&router, "POST", "/docs/closed", Some("bad")).await;
+    let denied = call(&router, "POST", "/api/v1/ref/closed", Some("bad")).await;
     assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(denied.headers()["www-authenticate"], "Bearer");
     assert_eq!(response_json(denied).await["code"], "auth.unauthorized");
     let oversized = Request::builder()
         .method("POST")
-        .uri("/docs/closed")
+        .uri("/api/v1/ref/closed")
         .header("content-type", "application/octet-stream")
         .header("content-length", "2")
         .body(Body::from("{}"))

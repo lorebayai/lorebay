@@ -1,7 +1,7 @@
 use std::fmt::Display;
 
 pub fn api(path: &str) -> String {
-    format!("/api/v1{path}")
+    format!("/v1{path}")
 }
 
 pub fn space_path(space: impl Display) -> String {

@@ -126,7 +126,7 @@ pub async fn submit_from_task(server: &Server, agent: &Value, task: &Value) -> V
 pub async fn raw(server: &Server, caller: &Value, path: &str, body: String) -> Response {
     server
         .client
-        .post(format!("http://{}{path}", server.address))
+        .post(format!("{}{path}", server.api_base()))
         .bearer_auth(caller["access_token"].as_str().unwrap())
         .header("content-type", "application/json")
         .body(body)

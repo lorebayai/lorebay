@@ -122,6 +122,11 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** Host Web API routes declare logical `/v1/...` paths.
+  Public mounts them under `/api`; Internal serves `/v1` directly and no
+  longer serves `/api/v1`. Public OSS API paths remain `/api/v1`.
+  Host route paths allow only whole-segment `{name}` parameters and no
+  literal braces, including the escaped `{{` and `}}` forms.
 - **Breaking:** MCP's tool catalog is built at startup from Core's tools and
   the host's `.mcp_tools()`. A host tool's name carries its prefix, a
   lowercase word and `_`, such as `ref_list_reviews`. A duplicate name or a

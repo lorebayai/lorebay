@@ -40,15 +40,15 @@ async fn health_answers_on_both_listeners() {
         .build();
     let builder = Server::builder(config.clone()).routes(vec![route]);
     let serving = tokio::spawn(builder.command(ServerCommand::Serve).run());
-    for address in [
-        config.listen_address,
-        config.internal_listen_address.unwrap(),
+    for (address, prefix) in [
+        (config.listen_address, "/api"),
+        (config.internal_listen_address.unwrap(), ""),
     ] {
-        assert_health_and_application_fallbacks(address).await;
+        assert_health_and_application_fallbacks(address, prefix).await;
         let response = request(
             address,
             "POST",
-            "/api/v1/sign-in",
+            &format!("{prefix}/v1/sign-in"),
             r#"{"username":"unknown","password":"incorrect"}"#,
         )
         .await;
@@ -385,31 +385,60 @@ async fn client_address_header_is_trusted_on_the_internal_listener_alone() {
     let mut fixture = Fixture::new().await;
     configure(&mut fixture.config);
     fixture.config.http.trusted_proxies = vec!["127.0.0.1/32".parse().unwrap()];
-    let routes = [(Listener::Public, "/docs"), (Listener::Internal, "/help")]
-        .into_iter()
-        .map(|(listener, path)| {
-            HostRoute::builder()
-                .listener(listener)
-                .path(path)
-                .router(Router::new().route("/address", get(client_address)))
-                .build()
-        })
-        .collect();
+    let routes = [
+        (Listener::Public, "/v1/ref/public"),
+        (Listener::Internal, "/v1/ref/internal"),
+    ]
+    .into_iter()
+    .map(|(listener, path)| {
+        HostRoute::builder()
+            .listener(listener)
+            .path(path)
+            .router(Router::new().route("/address", get(client_address)))
+            .build()
+    })
+    .collect();
     let config = fixture.config.clone();
+    let internal = config.internal_listen_address.unwrap();
     let builder = Server::builder(config.clone()).routes(routes);
     let serving = tokio::spawn(builder.command(ServerCommand::Serve).run());
+    let response = request(config.listen_address, "GET", "/v1/ref/public/address", "").await;
+    assert!(response.starts_with("HTTP/1.1 404 Not Found"), "{response}");
+    assert!(
+        response.contains("\"code\":\"http.not_found\""),
+        "{response}"
+    );
     for (address, path, expected) in [
-        (config.listen_address, "/docs/address", "Public 192.0.2.2"),
         (
-            config.internal_listen_address.unwrap(),
-            "/help/address",
-            "Internal 192.0.2.1",
+            config.listen_address,
+            "/api/v1/ref/public/address",
+            "Public 192.0.2.2",
         ),
+        (internal, "/v1/ref/internal/address", "Internal 192.0.2.1"),
     ] {
         let response = request_headers(address, "GET", path, "", "Cookie: session=ignored\r\nLorebay-Client-Address: 192.0.2.1\r\nX-Forwarded-For: 192.0.2.2\r\n").await;
         assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
         assert!(response.ends_with(expected), "{response}");
     }
+    let mut statuses = Vec::new();
+    for (address, path) in [
+        (internal, "/v1/sign-in"),
+        (internal, "/api/v1/sign-in"),
+        (config.listen_address, "/api/v1/ref/internal/address"),
+        (internal, "/v1/ref/public/address"),
+    ] {
+        let response = request(address, "GET", path, "").await;
+        statuses.push(response.lines().next().unwrap().to_owned());
+    }
+    assert_eq!(
+        statuses,
+        [
+            "HTTP/1.1 405 Method Not Allowed",
+            "HTTP/1.1 404 Not Found",
+            "HTTP/1.1 404 Not Found",
+            "HTTP/1.1 404 Not Found",
+        ]
+    );
     serving.abort();
     let _ = serving.await;
     fixture.close().await;
@@ -426,7 +455,7 @@ async fn client_address(
     format!("{kind:?} {ip}")
 }
 
-async fn assert_health_and_application_fallbacks(address: SocketAddr) {
+async fn assert_health_and_application_fallbacks(address: SocketAddr, prefix: &str) {
     for path in ["/healthz", "/readyz"] {
         let response = request(address, "GET", path, "").await;
         assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
@@ -439,7 +468,11 @@ async fn assert_health_and_application_fallbacks(address: SocketAddr) {
     }
     for (method, path, status) in [
         ("GET", "/missing", "404 Not Found"),
-        ("PUT", "/api/v1/sign-in", "405 Method Not Allowed"),
+        (
+            "PUT",
+            &*format!("{prefix}/v1/sign-in"),
+            "405 Method Not Allowed",
+        ),
     ] {
         let response = request(address, method, path, "").await;
         assert!(
