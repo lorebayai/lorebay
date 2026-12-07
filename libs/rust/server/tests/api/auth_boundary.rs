@@ -14,15 +14,15 @@ use lorebay_auth::{
     begin_org_write, caller_resolver, hash_password, sync_people,
 };
 use lorebay_core::{
-    Caller, CallerResolver, LibraryState, NewSpace, PersonDetails, SpaceRole, TenantError,
-    TenantKind, WriteOperation, WriteScope, add_person, create_space_as_owner, people_in_tenant,
-    read_role, resolve_space,
+    Caller, CallerResolver, FileStorage, LibraryState, NewSpace, PersonDetails, SpaceRole,
+    TenantError, TenantKind, UploadSpec, WriteOperation, WriteScope, add_person,
+    create_space_as_owner, people_in_tenant, read_role, resolve_space,
 };
 use lorebay_database::{Database, DatabaseOptions, is_database_timeout};
 use lorebay_server::{LocalDirectory, Server, ServerCommand};
 use lorebay_types::{Parts, Released};
-use lorebay_web_api::{LocalFiles, WebApiState};
-use sea_orm::prelude::DateTimeWithTimeZone;
+use lorebay_web_api::{LocalFiles, LocalFilesError, WebApiState};
+use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
 use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, Func, LockBehavior, LockType, Query};
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DbBackend, SqliteTransactionMode, TransactionOptions,
@@ -1464,12 +1464,12 @@ async fn mounted_callers_and_signed_files_keep_active_outcomes() {
         .local_addr()
         .unwrap();
     with_mounted(&fixture, public, async |mounted| {
-        let auth = mounted.auth;
+        let auth = &mounted.auth;
         let observer = credential_observer(&fixture).await?;
-        let person = log_in(&auth).await?;
-        let registered = credential_body(credential_request(&auth, (Method::POST, "/oauth/register", json!({"client_name":"Worker", "redirect_uris":[CREDENTIAL_REDIRECT], "token_endpoint_auth_method":"none"}), None)).await?, StatusCode::CREATED).await?;
-        let code = credential_code(&auth, &observer, registered["client_id"].as_str().unwrap(), &person).await?;
-        let tokens = credential_step(&auth, &observer, (Method::POST, "/oauth/token", code, None), StatusCode::OK).await?;
+        let person = log_in(auth).await?;
+        let registered = credential_body(credential_request(auth, (Method::POST, "/oauth/register", json!({"client_name":"Worker", "redirect_uris":[CREDENTIAL_REDIRECT], "token_endpoint_auth_method":"none"}), None)).await?, StatusCode::CREATED).await?;
+        let code = credential_code(auth, &observer, registered["client_id"].as_str().unwrap(), &person).await?;
+        let tokens = credential_step(auth, &observer, (Method::POST, "/oauth/token", code, None), StatusCode::OK).await?;
         let agent = credential_bearer(&tokens);
         let address = mounted.public;
         let json_header = "Content-Type: application/json\r\n";
@@ -1479,10 +1479,8 @@ async fn mounted_callers_and_signed_files_keep_active_outcomes() {
         let files = format!("{space_path}/tasks/{}/files", task["data"]["task_id"].as_str().unwrap());
         let registered = mounted_body(&mounted_request(address, ("POST", &files, Some(agent), json_header, &json!({"file_name":"report.txt","summary":"The report"}).to_string())).await, 201);
         let file = &registered["data"];
-        let upload = Url::parse(file["upload_url"].as_str().unwrap())?;
-        let headers = file["headers"].as_object().unwrap().iter().map(|(key, value)| format!("{key}: {}\r\n", value.as_str().unwrap())).collect::<String>();
         let file_content = "File content";
-        let uploaded = mounted_request(address, ("PUT", &upload[Position::BeforePath..], None, &headers, file_content)).await;
+        let uploaded = mounted_upload(address, file, file_content).await?;
         assert!(uploaded.starts_with("HTTP/1.1 201 "), "{uploaded}");
         let key = file["key"].as_str().unwrap();
         mounted_body(&mounted_request(address, ("POST", &format!("{files}/{key}/complete"), Some(agent), json_header, "null")).await, 200);
@@ -1493,9 +1491,116 @@ async fn mounted_callers_and_signed_files_keep_active_outcomes() {
         assert_eq!(content.split_once("\r\n\r\n").unwrap().1, file_content);
         let tools = mounted_body(&mounted_request(address, ("POST", "/mcp", Some(agent), MCP_HEADERS, MCP_TOOLS)).await, 200);
         assert!(!tools["result"]["tools"].as_array().unwrap().is_empty());
+        signed_files_refuse_deleted_tenant(&fixture, &mounted, &files, agent, &download).await?;
         Ok(())
     }).await.unwrap();
     fixture.close().await;
+}
+
+async fn mounted_upload(address: SocketAddr, file: &Value, body: &str) -> Result<String> {
+    let upload = Url::parse(file["upload_url"].as_str().context("missing upload URL")?)?;
+    let headers = file["headers"]
+        .as_object()
+        .context("missing upload headers")?
+        .iter()
+        .map(|(key, value)| format!("{key}: {}\r\n", value.as_str().unwrap()))
+        .collect::<String>();
+    Ok(mounted_request(
+        address,
+        ("PUT", &upload[Position::BeforePath..], None, &headers, body),
+    )
+    .await)
+}
+
+fn assert_signed_file_tenant_refusal(response: &str) {
+    let problem = mounted_body(response, 404);
+    assert!(response.contains("content-type: application/problem+json\r\n"));
+    assert_eq!(
+        problem,
+        json!({"type":"about:blank","title":"Not found","status":404,"code":"not_found.generic","errors":[]})
+    );
+}
+
+async fn mark_tenant_deleted(fixture: &Fixture, auth: &AuthState) -> Result<()> {
+    let observer = credential_observer(fixture).await?;
+    let tenant = Uuid::parse_str(auth.org_tenant.get().context("missing org")?)?;
+    // Tenant deletion has no public operation yet; only the lifecycle marker is set here.
+    let changed = observer
+        .execute(
+            Query::update()
+                .table(Alias::new("space_tenant"))
+                .value(
+                    Alias::new("deleted_at"),
+                    DateTimeUtc::from(auth.clock.now()).fixed_offset(),
+                )
+                .and_where(Expr::col(Alias::new("id")).eq(tenant)),
+        )
+        .await?;
+    assert_eq!(changed.rows_affected(), 1);
+    Ok(())
+}
+
+async fn signed_files_refuse_deleted_tenant(
+    fixture: &Fixture,
+    mounted: &Mounted,
+    files: &str,
+    agent: &str,
+    download: &Url,
+) -> Result<()> {
+    let address = mounted.public;
+    let pending = mounted_body(
+        &mounted_request(
+            address,
+            (
+                "POST",
+                files,
+                Some(agent),
+                "Content-Type: application/json\r\n",
+                &json!({"file_name":"pending.txt","summary":"Pending upload"}).to_string(),
+            ),
+        )
+        .await,
+        201,
+    );
+    let pending = &pending["data"];
+    let upload = Url::parse(
+        pending["upload_url"]
+            .as_str()
+            .context("missing upload URL")?,
+    )?;
+    let location = upload
+        .path()
+        .strip_prefix("/files/")
+        .context("missing file location")?;
+    let directory = LocalDirectory::open(&fixture.config, 100).await?;
+    let unregistered = Uuid::now_v7().to_string();
+    let legacy = directory
+        .upload_url(UploadSpec {
+            location: &unregistered,
+            lifetime: mounted.auth.library.settings().upload_url_lifetime,
+        })
+        .await?;
+    mark_tenant_deleted(fixture, &mounted.auth).await?;
+    let response = mounted_request(
+        address,
+        ("GET", &download[Position::BeforePath..], None, "", ""),
+    )
+    .await;
+    assert_signed_file_tenant_refusal(&response);
+    let response = mounted_upload(address, pending, "Refused bytes").await?;
+    assert_signed_file_tenant_refusal(&response);
+    assert!(matches!(
+        directory.open_download(location).await,
+        Err(LocalFilesError::NotFound)
+    ));
+    let body = "Unregistered content";
+    let response = mounted_upload(address, &serde_json::to_value(legacy)?, body).await?;
+    assert!(response.starts_with("HTTP/1.1 201 "), "{response}");
+    let (mut stored, _) = directory.open_download(&unregistered).await?;
+    let mut content = String::new();
+    stored.read_to_string(&mut content).await?;
+    assert_eq!(content, body);
+    Ok(())
 }
 
 #[derive(Clone)]
