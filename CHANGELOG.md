@@ -1150,13 +1150,14 @@ Version 0.1.0, the first version, not yet tagged.
   `Facts` with its builder.
 - `Extract`, `ExtractedRun` and `HiddenKind` describe an extract's answer; a
   hidden run's kind includes `hidden_style`, text the document itself marks
-  hidden, a hidden slide's included. A hidden slide, which `pages` leaves out,
-  has no place. `Extract.text_sha256` is the SHA-256 of the whole text as 64
-  lowercase hex digits. `Extract.places` is null for a document whose pages
-  LibreOffice can't lay out within 40 seconds of the job's start; decks and
-  spreadsheets always have places. `HiddenRun::overlaps` tells whether a run
-  shares a byte with a range. `RendererClient::render` streams an extract's
-  JSON and resolves its facts empty.
+  hidden, that of hidden slides, sheets, rows and columns included. A hidden
+  slide, which `pages` leaves out, has no place. `Extract.text_sha256` is the
+  SHA-256 of the whole text as 64 lowercase hex digits. `Extract.places` is
+  null for a document whose pages LibreOffice can't lay out within 40 seconds
+  of the job's start; decks and spreadsheets always have places.
+  `HiddenRun::overlaps` tells whether a run shares a byte with a range.
+  `RendererClient::render` streams an extract's JSON and resolves its facts
+  empty.
 
 ## 0.1.4
 

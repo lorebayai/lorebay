@@ -34,7 +34,7 @@ pub enum HiddenKind {
     BackgroundColor,
     /// A bidirectional embedding, override or isolate control, U+202A to U+202E or U+2066 to U+2069.
     BidiControl,
-    /// Text the file's own style hides, such as a hidden font effect, `text:display="none"` or a hidden slide.
+    /// Text the file hides: a hidden font effect, `text:display="none"`, or a hidden slide, sheet, row or column.
     HiddenStyle,
     /// An HTML comment, from `<!--` to where an HTML parser ends it, or to the text's end.
     HtmlComment,

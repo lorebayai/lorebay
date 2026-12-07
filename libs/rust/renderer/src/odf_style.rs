@@ -16,13 +16,15 @@ pub(crate) enum Area {
     Unknown,
 }
 
-/// The style families whose properties decide how text looks or what lies beneath it.
+/// The style families whose properties decide how text looks, what lies beneath it or whether its slide or sheet is
+/// hidden.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) enum Family {
     DrawingPage,
     Graphic,
     Paragraph,
     Presentation,
+    Table,
     TableCell,
     Text,
 }
@@ -200,8 +202,8 @@ impl Props {
         self.area.resolved()
     }
 
-    /// Whether a drawing-page style leaves its slide out of the show.
-    pub(crate) fn hides_slide(&self) -> bool {
+    /// Whether a drawing-page style leaves its slide out of the show, or a table style hides its sheet.
+    pub(crate) fn hides_place(&self) -> bool {
         self.area.hidden == Some(true)
     }
 }
@@ -300,7 +302,7 @@ impl Styles {
                 .or(layout.area.resolved())
                 .over(Some(WHITE)),
             size: layout.width.zip(layout.height),
-            hidden: own.hides_slide(),
+            hidden: own.hides_place(),
         }
     }
 
@@ -419,11 +421,12 @@ const COMPLEX: [RangeInclusive<char>; 9] = [
 ];
 const COMPLEX_FONT_SIZE: &str = "style:font-size-complex";
 const DISPLAY: &str = "text:display";
-const FAMILIES: [(&str, Family); 6] = [
+const FAMILIES: [(&str, Family); 7] = [
     ("drawing-page", Family::DrawingPage),
     ("graphic", Family::Graphic),
     ("paragraph", Family::Paragraph),
     ("presentation", Family::Presentation),
+    ("table", Family::Table),
     ("table-cell", Family::TableCell),
     ("text", Family::Text),
 ];
@@ -440,6 +443,7 @@ const PAGE_HEIGHT: &str = "fo:page-height";
 const PAGE_WIDTH: &str = "fo:page-width";
 const PERCENT: char = '%';
 const POINTS_PER_INCH: f64 = 72.0;
+const TABLE_DISPLAY: &str = "table:display";
 const TEXT_POSITION: &str = "style:text-position";
 const TRANSPARENT: &str = "transparent";
 const UNITS: [(&str, f64); 5] = [
@@ -480,7 +484,7 @@ struct AreaProps {
     fill: Option<Fill>,
     fill_color: Option<Rgb>,
     background: Option<Area>,
-    /// Whether a drawing-page style leaves its slide out of the show.
+    /// Whether a drawing-page style leaves its slide out of the show, or a table style hides its sheet.
     hidden: Option<bool>,
 }
 
@@ -510,6 +514,7 @@ impl AreaProps {
             BACKGROUND_COLOR => self.background = background(value).or(self.background),
             FILL => self.fill = fill(value).or(self.fill),
             FILL_COLOR => self.fill_color = rgb(value).or(self.fill_color),
+            TABLE_DISPLAY => self.hidden = table_display_hides(value).or(self.hidden),
             VISIBILITY => self.hidden = visibility_hides(value).or(self.hidden),
             _ => {}
         }
@@ -645,6 +650,14 @@ fn size(value: &str) -> Option<Size> {
         fraction(value).map(Size::Relative)
     } else {
         points(value).map(|points| Size::Points(points as f32))
+    }
+}
+
+fn table_display_hides(value: &str) -> Option<bool> {
+    match value {
+        "false" => Some(true),
+        "true" => Some(false),
+        _ => None,
     }
 }
 

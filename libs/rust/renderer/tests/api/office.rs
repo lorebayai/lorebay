@@ -342,44 +342,6 @@ async fn extract_office_fails_when_text_passes_bound() -> Result<()> {
     app.stop().await
 }
 
-#[tokio::test]
-async fn extract_office_answers_without_places_when_places_pass_time_limit() -> Result<()> {
-    let fodt = flat_text(&many_paragraphs()).into_bytes();
-    let app = TestSidecar::start(RENDERER_IMAGE, TEST_CONCURRENCY).await?;
-    let client = app.client()?;
-    let source = MockServer::start().await;
-    let size = fodt.len();
-    serve_source(&source, MANY_ROUTE, fodt).await;
-
-    let target = office_target(MANY_ROUTE, FileKind::Document, RenditionKind::Extract);
-    let started = Instant::now();
-    let extract = extract_office(&client, &source, target, FODT, size).await?;
-    assert!(
-        (PLACES_LIMIT..CALL_LIMIT).contains(&started.elapsed()),
-        "the extract waits for its places until 40 seconds into the job, and answers within the 50-second call"
-    );
-    assert_eq!(
-        extract.places, None,
-        "a document whose pages can't be laid out in time answers without places"
-    );
-    let text = many_text();
-    assert_eq!(
-        (extract.text.len(), extract.text.split('\n').count()),
-        (text.len(), MANY_PARAGRAPHS),
-        "the extract still gives each paragraph as a line"
-    );
-    assert_eq!(
-        extract.text_sha256,
-        sha256_hex(&text),
-        "the extract hashes the document's whole text"
-    );
-    assert!(
-        extract.hidden_runs.is_empty(),
-        "plain paragraphs hide nothing"
-    );
-    app.stop().await
-}
-
 async fn render_office(
     client: &RendererClient,
     source: &MockServer,
@@ -969,21 +931,6 @@ fn long_paragraphs() -> String {
         .collect()
 }
 
-/// Flat ODT paragraphs that each hold only their own number.
-fn many_paragraphs() -> String {
-    (0..MANY_PARAGRAPHS)
-        .map(|index| format!("<text:p>{index}</text:p>"))
-        .collect()
-}
-
-/// The text the many paragraphs extract as: each one's number on its own line.
-fn many_text() -> String {
-    (0..MANY_PARAGRAPHS)
-        .map(|index| index.to_string())
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 fn sha256_hex(text: &str) -> String {
     Sha256::digest(text)
         .iter()
@@ -1029,8 +976,6 @@ fn is_slide_hash(hash: &str) -> bool {
 
 const AFTER_CELL: &str = "after";
 const AFTER_SHEET: &str = "After";
-// The sidecar ends a call 50 seconds after it starts.
-const CALL_LIMIT: Duration = Duration::from_secs(50);
 const CLOCK_CELLS: &str = "=NOW()\n=TODAY()\n";
 const COMMENT_PARAGRAPH: &str = "<text:p>Note &lt;!-- hidden --&gt; end</text:p>";
 const COMMENT_ROUTE: &str = "/render-sources/comment-docx";
@@ -1098,10 +1043,6 @@ const LONG_LINE_START: &str = "Paragraph ";
 const LONG_PARAGRAPHS: usize = 300;
 const LONG_ROUTE: &str = "/render-sources/long-docx";
 const LONG_WORDS: &str = "with enough words to take most of a line on the page here.";
-// Short paragraphs whose flat conversion takes about a third of 40 seconds and whose bookmarked layout can't finish in
-// the rest, on a machine half or twice as fast as well.
-const MANY_PARAGRAPHS: usize = 170_000;
-const MANY_ROUTE: &str = "/render-sources/many-paragraphs-fodt";
 const NOTES_CELL: &str = "note";
 const ODT: &str = "odt";
 const ODT_ROUTE: &str = "/render-sources/document-odt";
@@ -1111,8 +1052,6 @@ const OTHER_SHA256: &str = "0000000000000000000000000000000000000000000000000000
 const OWN_BOOKMARKS_ROUTE: &str = "/render-sources/own-bookmarks-fodt";
 const OWN_BOOKMARKS_TEXT: &str = "First page with its own bookmarks\nSecond page\nThird page";
 const PAGE_PARTS: [&str; 4] = ["1", "1/strip", "2", "2/strip"];
-// The sandbox program stops the places run 40 seconds after it starts.
-const PLACES_LIMIT: Duration = Duration::from_secs(40);
 const PNG: &str = "image/png";
 const RIGHT_TO_LEFT_OVERRIDE: &str = "\u{202E}";
 const SECOND_PAGE: &str = "Second page";

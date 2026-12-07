@@ -194,6 +194,8 @@ const FIXED: &str = "text:fixed";
 const FIXED_TRUE: &str = "true";
 const FORMULA: &str = "table:formula";
 const GROUP: &str = "draw:g";
+// A row or column a person collapsed, or one a filter leaves out, shows none of its cells.
+const HIDDEN_VISIBILITIES: [&str; 2] = ["collapse", "filter"];
 const LINE_BREAK: &str = "text:line-break";
 const LINK: &str = "text:a";
 const MASTER_PAGE: &str = "style:master-page";
@@ -213,12 +215,13 @@ const PAGE_LAYOUT_NAME: &str = "style:page-layout-name";
 const PAGE_LAYOUT_PROPERTIES: &str = "style:page-layout-properties";
 const PARENT_STYLE: &str = "style:parent-style-name";
 const PRESENTATION_STYLE: &str = "presentation:style-name";
-const PROPERTIES: [(&str, PropertiesOf); 6] = [
+const PROPERTIES: [(&str, PropertiesOf); 7] = [
     ("loext:graphic-properties", PropertiesOf::Area),
     ("style:drawing-page-properties", PropertiesOf::Area),
     ("style:graphic-properties", PropertiesOf::Area),
     ("style:paragraph-properties", PropertiesOf::Area),
     ("style:table-cell-properties", PropertiesOf::Area),
+    ("style:table-properties", PropertiesOf::Area),
     ("style:text-properties", PropertiesOf::Text),
 ];
 const ROW: &str = "table:table-row";
@@ -273,6 +276,7 @@ const TEXT_STYLE: &str = "text:style-name";
 const TIME: &str = "text:time";
 // What a time field that updates itself shows, since LibreOffice rewrites its stored value at each conversion.
 const TIME_STAND_IN: &str = "[time]";
+const VISIBILITY: &str = "table:visibility";
 
 /// Each script class with the hidden kind of its text, if it is hidden.
 type ScriptKinds = [(Script, Option<HiddenKind>); SCRIPTS.len()];
@@ -361,7 +365,8 @@ struct Flat {
 }
 
 /// An open element: its role, the properties its text and new paragraphs take, what lies beneath it, the page the
-/// shapes in it are measured against, whether it lies off that page and whether a hidden section or slide holds it.
+/// shapes in it are measured against, whether it lies off that page and whether a hidden section, slide, sheet or row
+/// holds it.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct Frame {
@@ -420,6 +425,8 @@ struct Row {
 struct Sheet {
     cells: SheetCells,
     columns: Vec<ColumnStyle>,
+    /// The hidden columns, as disjoint ranges in order.
+    hidden_columns: Vec<Range<u64>>,
     next_column: u64,
     next_row: u64,
     last_row: Option<u64>,
@@ -935,9 +942,14 @@ impl Flat {
             .rows(Vec::new())
             .build();
         self.sheet = Some(Sheet::new(cells));
+        let style = self
+            .styles
+            .with_default(Family::Table, attribute(element, TABLE_STYLE)?.as_deref());
+        let top = self.top();
         Ok(Some(Frame {
             role: Role::Sheet,
-            ..self.top()
+            hidden: top.hidden || style.hides_place(),
+            ..top
         }))
     }
 
@@ -951,7 +963,8 @@ impl Flat {
         };
         if name == COLUMN {
             let columns = repeat(element, COLUMNS_REPEATED)?;
-            sheet.add_columns(columns, attribute(element, DEFAULT_CELL_STYLE)?);
+            let style = attribute(element, DEFAULT_CELL_STYLE)?;
+            sheet.add_columns(columns, style, hides_cells(element)?);
             return Ok(None);
         }
         if COLUMN_GROUPS.contains(&name) || ROW_GROUPS.contains(&name) {
@@ -975,9 +988,12 @@ impl Flat {
             Piece::new(room),
             shown,
         ));
+        let hidden = hides_cells(element)?;
+        let top = self.top();
         Ok(Some(Frame {
             role: Role::Row,
-            ..self.top()
+            hidden: top.hidden || hidden,
+            ..top
         }))
     }
 
@@ -1062,11 +1078,14 @@ impl Flat {
     }
 
     fn finish_cell(&mut self) {
-        let Some(row) = self.sheet.as_mut().and_then(|sheet| sheet.row.as_mut()) else {
+        let Some(sheet) = self.sheet.as_mut() else {
+            return;
+        };
+        let Some(row) = sheet.row.as_mut() else {
             return;
         };
         if let Some(cell) = row.cell.take() {
-            row.add_cell(&cell, &mut self.budget);
+            row.add_cell(&cell, &sheet.hidden_columns, &mut self.budget);
         }
     }
 
@@ -1227,23 +1246,35 @@ impl Piece {
 
     /// Writes `times` copies of `separator` followed by `piece`, with the piece's runs in each kept copy.
     fn append(&mut self, separator: &str, piece: &Self, times: u64) {
+        self.append_marked(separator, &piece.sink, &piece.runs, times);
+    }
+
+    /// Writes `times` copies of `separator` followed by `text`, with `runs`, counted from the text's start, in each
+    /// kept copy.
+    fn append_marked(
+        &mut self,
+        separator: &str,
+        text: &TextSink,
+        runs: &[ExtractedRun],
+        times: u64,
+    ) {
         let lead = Part::of(separator);
         let part = Part {
-            len: lead.len.saturating_add(piece.sink.len),
-            breaks: lead.breaks.saturating_add(piece.sink.breaks()),
+            len: lead.len.saturating_add(text.len),
+            breaks: lead.breaks.saturating_add(text.breaks()),
         };
         let start = self.sink.len;
         let copies = if separator.is_empty() {
-            self.sink.add(&piece.sink.kept, part, times)
+            self.sink.add(&text.kept, part, times)
         } else {
             self.sink
-                .add(&[separator, &piece.sink.kept].concat(), part, times)
+                .add(&[separator, &text.kept].concat(), part, times)
         };
         for copy in 0..copies {
             let offset = start
                 .saturating_add(part.len.saturating_mul(copy))
                 .saturating_add(lead.len);
-            for run in &piece.runs {
+            for run in runs {
                 let (start, end) = (
                     run.start.saturating_add(offset),
                     run.end.saturating_add(offset),
@@ -1269,8 +1300,9 @@ impl Row {
         }
     }
 
-    /// Adds a finished cell after the row's last cell with text, the empty cells between written as tabs.
-    fn add_cell(&mut self, cell: &CellText, budget: &mut Budget) {
+    /// Adds a finished cell after the row's last cell with text, the empty cells between written as tabs and each copy
+    /// in a `hidden` column marked hidden.
+    fn add_cell(&mut self, cell: &CellText, hidden: &[Range<u64>], budget: &mut Budget) {
         self.next_column = cell.column.saturating_add(cell.repeat);
         let text = &cell.lines.piece;
         if text.sink.len == 0 {
@@ -1282,11 +1314,31 @@ impl Row {
         let tabs = lead.saturating_add(cell.column.saturating_sub(first));
         self.piece.write("\t", tabs, None);
         let start = self.piece.sink.len;
-        self.piece.append("", text, 1);
-        self.piece.append("\t", text, cell.repeat.saturating_sub(1));
+        self.append_copies(cell, hidden);
         self.last_column = Some(cell.column.saturating_add(cell.repeat).saturating_sub(1));
         self.show_empty(first..cell.column, empty_start, budget);
         self.show_copies(text, start, cell.repeat, budget);
+    }
+
+    /// Writes a cell's copies, each after a tab but the first; a copy in a `hidden` column is hidden whole, and any
+    /// other keeps the cell's own runs.
+    fn append_copies(&mut self, cell: &CellText, hidden: &[Range<u64>]) {
+        let text = &cell.lines.piece;
+        let whole = [ExtractedRun {
+            start: 0,
+            end: count(text.sink.kept.len()),
+            kind: HiddenKind::HiddenStyle,
+        }];
+        let columns = cell.column..cell.column.saturating_add(cell.repeat);
+        for (span, span_hidden) in column_spans(&columns, hidden) {
+            let runs: &[ExtractedRun] = if span_hidden { &whole } else { &text.runs };
+            let mut copies = span.end.saturating_sub(span.start);
+            if span.start == columns.start {
+                self.piece.append_marked("", &text.sink, runs, 1);
+                copies = copies.saturating_sub(1);
+            }
+            self.piece.append_marked("\t", &text.sink, runs, copies);
+        }
     }
 
     /// Shows the empty cells of `columns`, the first starting at `start`.
@@ -1357,6 +1409,7 @@ impl Sheet {
         Self {
             cells,
             columns: Vec::new(),
+            hidden_columns: Vec::new(),
             next_column: 0,
             next_row: 0,
             last_row: None,
@@ -1364,9 +1417,15 @@ impl Sheet {
         }
     }
 
-    fn add_columns(&mut self, columns: u64, style: Option<String>) {
+    fn add_columns(&mut self, columns: u64, style: Option<String>, hidden: bool) {
         let start = self.next_column;
         self.next_column = start.saturating_add(columns);
+        if hidden {
+            match self.hidden_columns.last_mut() {
+                Some(last) if last.end == start => last.end = self.next_column,
+                _ => self.hidden_columns.push(start..self.next_column),
+            }
+        }
         if let Some(style) = style {
             self.columns.push(ColumnStyle {
                 start,
@@ -1464,6 +1523,30 @@ fn calls_at(formula: &str, at: usize, name: &str) -> bool {
     !joined && called
 }
 
+/// `columns` in order, split into spans each wholly inside or wholly outside the disjoint, ordered `hidden` ranges,
+/// with whether each is hidden.
+fn column_spans(columns: &Range<u64>, hidden: &[Range<u64>]) -> Vec<(Range<u64>, bool)> {
+    let first = hidden.partition_point(|range| range.end <= columns.start);
+    let mut spans = Vec::new();
+    let mut next = columns.start;
+    for range in hidden
+        .iter()
+        .skip(first)
+        .take_while(|range| range.start < columns.end)
+    {
+        let start = range.start.max(next);
+        if next < start {
+            spans.push((next..start, false));
+        }
+        next = range.end.min(columns.end);
+        spans.push((start..next, true));
+    }
+    if next < columns.end {
+        spans.push((next..columns.end, false));
+    }
+    spans
+}
+
 fn for_each_attribute(
     element: &BytesStart,
     mut apply: impl FnMut(&str, &str),
@@ -1476,6 +1559,12 @@ fn for_each_attribute(
         apply(attribute.key.into_inner(), &value);
     }
     Ok(())
+}
+
+/// Whether a row's or column's `table:visibility` hides its cells.
+fn hides_cells(element: &BytesStart) -> Result<bool, ConvertError> {
+    Ok(attribute(element, VISIBILITY)?
+        .is_some_and(|visibility| HIDDEN_VISIBILITIES.contains(&visibility.as_str())))
 }
 
 fn is_block(name: &str) -> bool {
