@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
+use axum::http::Uri;
 use lorebay_config::{SectionSources, SectionsError, comma_list, load_sections};
 use lorebay_core::{TENANT_NAME_MAX_CHARS, TENANT_SLUG_MAX_BYTES, TenantInputError, TenantSlug};
 use lorebay_database::DatabaseOptions;
@@ -38,6 +39,8 @@ pub struct ServerConfig {
     /// HTTP(S) origin used for authentication metadata and library and file URLs.
     #[builder(default = DEFAULT_PUBLIC_URL.to_owned())]
     pub public_url: String,
+    /// Optional HTTP(S) origin for Public web fallback; no forwarding when absent.
+    pub web_process_url: Option<String>,
     /// None uses an empty user list; a path loads a nonempty YAML or JSON users file.
     pub users_file: Option<PathBuf>,
     // TODO(#350): replace signed URLs with BlobStore operations.
@@ -160,9 +163,17 @@ impl ServerConfig {
         self.validate_agent_file_cleanup()?;
         self.validate_device()?;
         self.validate_registration()?;
+        self.web_process_origin()?;
         EnvFilter::try_new(&self.telemetry.log_filter)
             .map_err(|_| invalid("telemetry.log_filter", "invalid tracing filter"))?;
         Ok(())
+    }
+
+    pub(crate) fn web_process_origin(&self) -> Result<Option<Url>, SectionsError> {
+        self.web_process_url
+            .as_ref()
+            .map(|value| Self::origin(value, "web_process_url", false))
+            .transpose()
     }
 
     fn validate_durations(&self) -> Result<(), SectionsError> {
@@ -413,13 +424,17 @@ impl ServerConfig {
     }
 
     fn validate_public_url(&self) -> Result<(), SectionsError> {
+        Self::origin(&self.public_url, "public_url", true).map(|_| ())
+    }
+
+    fn origin(value: &str, key: &str, canonical: bool) -> Result<Url, SectionsError> {
         let invalid = || {
             invalid(
-                "public_url",
+                key,
                 "expected an HTTP(S) origin without credentials, path, query or fragment",
             )
         };
-        let url = Url::parse(&self.public_url).map_err(|_| invalid())?;
+        let url = Url::parse(value).map_err(|_| invalid())?;
         if !matches!(url.scheme(), "http" | "https")
             || !url.has_host()
             || !url.username().is_empty()
@@ -427,12 +442,16 @@ impl ServerConfig {
             || url.path() != "/"
             || url.query().is_some()
             || url.fragment().is_some()
-            || self.public_url != url.origin().ascii_serialization()
-                && self.public_url != format!("{}/", url.origin().ascii_serialization())
+            || !value.parse::<Uri>().is_ok_and(|uri| {
+                uri.authority().is_some() && uri.path() == "/" && uri.query().is_none()
+            })
+            || canonical
+                && value != url.origin().ascii_serialization()
+                && value != format!("{}/", url.origin().ascii_serialization())
         {
             return Err(invalid());
         }
-        Ok(())
+        Ok(url)
     }
 }
 

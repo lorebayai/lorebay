@@ -16,9 +16,12 @@ sqlite = ["lorebay-database/sqlite", "lorebay-core/sqlite", "sea-orm/sqlx-sqlite
 
 [dependencies]
 anyhow.workspace = true
-axum = { workspace = true, features = ["http1", "tokio"] }
+axum = { workspace = true, features = ["http1", "matched-path", "tokio"] }
 clap.workspace = true
 futures-util.workspace = true
+http-body.workspace = true
+hyper-rustls = { workspace = true, features = ["aws-lc-rs", "http1", "rustls-platform-verifier", "tls12"] }
+hyper-util = { workspace = true, features = ["client-legacy", "http1"] }
 lorebay-audit.workspace = true
 lorebay-auth.workspace = true
 lorebay-config.workspace = true
@@ -43,6 +46,7 @@ serde_json.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "net", "rt", "signal", "sync", "time"] }
+tower = { workspace = true, features = ["timeout", "util"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 typed-builder.workspace = true
@@ -54,7 +58,6 @@ lorebay-server = { path = ".", features = ["sqlite", "postgres"] }
 lorebay-testkit.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt"] }
-tower = { workspace = true, features = ["util"] }
 
 [[bin]]
 name = "prepare-entity-database"

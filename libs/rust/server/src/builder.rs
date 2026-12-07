@@ -337,7 +337,7 @@ impl ServerBuilder {
             if let Some(id) = directory.bootstrap(&library, &database).await? {
                 org_tenant.set(id)?;
             }
-            let state = AppState::new(&self.parts)?;
+            let state = AppState::new(&self.parts, &self.config)?;
             self.sync_users(&state).await?;
             Ok(state)
         }

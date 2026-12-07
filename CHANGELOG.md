@@ -8,6 +8,8 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Optional `web_process_url` forwards unmatched Public web requests with
+  streamed bodies; native pages, health and API/MCP routes take precedence.
 - Absent server settings start with persisted unlimited quotas, everyone as
   space creators and admins as ownerless takers; restarts preserve existing
   settings.
@@ -126,6 +128,9 @@ that depends on a crate under `libs/rust/` can observe.
   revocation holds its tenant lock through commit. Auth and OAuth map
   typed tenant refusals to HTTP 404 `not_found.generic`, retaining their
   existing response formats, unauthorized challenges and timeouts.
+- `ServerConfig.web_process_url` selects an optional HTTP(S) web upstream.
+  Public fallback preserves cookies, redirects and streamed bodies;
+  Internal and Render never forward web requests.
 - **Breaking:** Core's tenancy schema adds nullable `deleted_at`; recreate
   existing databases. Tenant and person access refuses missing or deleted
   tenants with `not_found.generic`; bulk tenant discovery omits them.

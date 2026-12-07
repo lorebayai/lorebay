@@ -24,6 +24,7 @@ mod refusals;
 mod release;
 mod route_limits;
 mod server_settings;
+mod web_proxy;
 mod writes;
 
 #[tokio::test]

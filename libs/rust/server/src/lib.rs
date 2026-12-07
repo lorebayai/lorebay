@@ -41,3 +41,4 @@ mod repository;
 mod router;
 mod server_setting;
 mod web_api_state;
+mod web_proxy;
