@@ -196,19 +196,31 @@ impl From<TaskChangeError> for ToolError {
     }
 }
 
+pub(super) fn not_found_response() -> Response {
+    problem_response(404, "Not found", "not_found.generic")
+}
+
 pub(super) fn timeout_response() -> Response {
-    let mut response = ProblemDetails::builder()
-        .problem_type(ABOUT_BLANK)
-        .title(SERVER_TIMEOUT.title)
-        .status(SERVER_TIMEOUT.status)
-        .code(SERVER_TIMEOUT.code)
-        .errors(Vec::new())
-        .build()
-        .into_response();
+    let mut response = problem_response(
+        SERVER_TIMEOUT.status,
+        SERVER_TIMEOUT.title,
+        SERVER_TIMEOUT.code,
+    );
     response
         .headers_mut()
         .insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
     response
+}
+
+fn problem_response(status: u16, title: &str, code: &'static str) -> Response {
+    ProblemDetails::builder()
+        .problem_type(ABOUT_BLANK)
+        .title(title)
+        .status(status)
+        .code(code)
+        .errors(Vec::new())
+        .build()
+        .into_response()
 }
 
 pub(super) fn invalid_query(field: &str) -> ToolError {

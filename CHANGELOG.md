@@ -136,6 +136,11 @@ that depends on a crate under `libs/rust/` can observe.
   replace the scratchpad names; `TaskTarget.task_id` also takes the task's key
   when `path_space` names its space; `KnowledgeInputError::KeyShapedName` and
   `AgentFileTextError::KeyShapedName` are new.
+- **Breaking:** Web API and MCP caller boundaries and signed downloads map
+  typed tenant refusals to HTTP 404 `not_found.generic` instead of 500,
+  retaining unauthorized challenges and timeouts. Signed uploads check the
+  registered file's live tenant before accepting bytes through Core's new
+  `check_agent_file_upload`; unregistered locations remain allowed.
 - **Breaking:** Auth credential transactions lock the live tenant before
   child credential locks and writes, including refresh/code replay and
   bound device polling. Direct agent listing checks the live tenant;

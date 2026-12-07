@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use futures_util::future::{BoxFuture, ready};
@@ -28,7 +28,7 @@ use uuid::Uuid;
 
 use super::helpers::{TestDatabase, WAIT, append, until, with_database};
 use super::inbox::inbox_query;
-use super::pipeline::{Directory, account_event, consumer, fan_out, hints_for, run};
+use super::pipeline::{Directory, account_event, consumer, fan_out, hints_for};
 
 #[tokio::test]
 async fn pipeline_job_advances_mixed_batch_through_fan_out() -> Result<()> {
@@ -50,7 +50,7 @@ async fn pipeline_job_advances_mixed_batch_through_fan_out() -> Result<()> {
         let mut events = (1000..1099).rev().map(account_event).collect::<Result<Vec<_>>>()?;
         events.extend([fan_out, account_event(2000)?]);
         append(database, &events).await?;
-        let jobs = run(db, original).await?;
+        let jobs = run(db, observed(original)).await?;
         let drained = drain_as_peer(db, &interrupted, 500).await;
         interrupted.stop(jobs).await?;
         let first_write: BTreeSet<_> = (1..=401).chain(1000..1099).map(Uuid::from_u128).collect();
@@ -67,7 +67,7 @@ async fn pipeline_job_advances_mixed_batch_through_fan_out() -> Result<()> {
         let bus = Arc::new(InProcessLiveBus::default());
         let successor = consumer(core_types(), directory, bus.clone(), 1)?;
         let mut inbox = bus.subscribe().await?;
-        let jobs = run(db, successor).await?;
+        let jobs = run(db, observed(successor)).await?;
         let resynced = hints_for(&mut inbox, "resync", 500).await;
         assert_eq!(resynced?, first_write,
             "takeover rebuilds every committed account scope before resuming the partial write");
@@ -95,7 +95,7 @@ async fn pipeline_job_advances_full_backlog_for_one_account() -> Result<()> {
         events.push(account_event(2)?);
         append(&db.database, &events).await?;
 
-        let running = run(db, handler).await?;
+        let running = run(db, observed(handler)).await?;
         let drained = drain_as_peer(db, &interrupted, 1).await;
         interrupted.stop(running).await?;
         assert_eq!(drained?, BTreeSet::from([account]));
@@ -147,7 +147,7 @@ async fn pipeline_job_commits_multi_recipient_backlog_in_one_write() -> Result<(
         events.push(account_event(3)?);
         append(&db.database, &events).await?;
 
-        let jobs = run(db, handler).await?;
+        let jobs = run(db, observed(handler)).await?;
         let drained = drain_as_peer(db, &bus, 1).await;
         bus.stop(jobs).await?;
         let accounts = BTreeSet::from([Uuid::from_u128(1), Uuid::from_u128(2)]);
@@ -187,7 +187,7 @@ async fn pipeline_job_advances_when_recipient_target_is_full() -> Result<()> {
         db.register(handler.clone()).await?;
         append(&db.database, &[event.clone(), account_event.clone(), next.clone()]).await?;
 
-        let jobs = run(db, handler).await?;
+        let jobs = run(db, observed(handler)).await?;
         let committed = timeout(WAIT, bus.reached.notified()).await;
         bus.stop(jobs).await?;
         committed.context("the first write did not commit")?;
@@ -267,9 +267,9 @@ async fn pipeline_job_preserves_directory_failure_and_replays_parked_event() -> 
 
         let bus = Arc::new(InProcessLiveBus::default());
         let handler = consumer(core_types(), directory, bus.clone(), 3)?;
-        let resumed = Arc::new(ObserveReplay {
+        let resumed = Arc::new(ObservedHandler {
             handler,
-            event_id: event.id,
+            event_id: Some(event.id),
             cursors: Mutex::default(),
         });
         // The retiring holder can stop before acknowledging its last delivered account hint.
@@ -314,7 +314,7 @@ async fn interrupt_partial_replay(
 ) -> Result<InboxUpdate> {
     let interrupted = Arc::new(InterruptedDrain::default());
     let predecessor = consumer(core_types(), directory.clone(), interrupted.clone(), 1)?;
-    let jobs = run(db, predecessor).await?;
+    let jobs = run(db, observed(predecessor)).await?;
     let drained = drain_as_peer(db, &interrupted, 500).await;
     interrupted.stop(jobs).await?;
     assert_eq!(drained?, (1..=500).map(Uuid::from_u128).collect());
@@ -352,7 +352,7 @@ async fn park_removal(db: &TestDatabase, event: &Event, directory: &Directory) -
     let later = Uuid::from_u128(901);
     append(&db.database, &[event.clone(), account_event(901)?]).await?;
     let mut inbox = bus.subscribe().await?;
-    let jobs = run(db, handler).await?;
+    let jobs = run(db, observed(handler)).await?;
     let progressed = hints_for(&mut inbox, "inbox", 1).await;
     jobs.stop().await;
     assert_eq!(
@@ -377,7 +377,7 @@ async fn recover_without_removal_registration(db: &TestDatabase) -> Result<()> {
         .collect();
     let handler = consumer(remaining, Directory::default(), bus.clone(), 2)?;
     let mut inbox = bus.subscribe().await?;
-    let jobs = run(db, handler).await?;
+    let jobs = run(db, observed(handler)).await?;
     let recovered = hints_for(&mut inbox, "resync", 500).await;
     assert_eq!(
         recovered?,
@@ -507,6 +507,45 @@ impl LiveBus for InterruptedDrain {
     }
 }
 
+async fn run(db: &TestDatabase, consumer: Arc<dyn ChangeConsumer>) -> Result<RunningJobs> {
+    let job = LogConsumerJob::new(consumer, EventWake::default(), Arc::new(SystemClock))?;
+    let observed = ObservedJob {
+        job,
+        finished: Notify::new(),
+        run_entries: AtomicUsize::new(0),
+    };
+    Ok(JobRunner::start(db.runner_settings(), vec![Arc::new(observed)]).await?)
+}
+
+fn observed(handler: Arc<NotificationConsumer>) -> Arc<ObservedHandler> {
+    Arc::new(ObservedHandler {
+        handler,
+        event_id: None,
+        cursors: Mutex::default(),
+    })
+}
+
+#[expect(
+    clippy::print_stderr,
+    reason = "Test timing records are captured and shown when a recovery scenario fails."
+)]
+fn timed<'a, T: Send + 'a>(
+    step: String,
+    future: BoxFuture<'a, Result<T>>,
+) -> BoxFuture<'a, Result<T>> {
+    Box::pin(async move {
+        let started = Instant::now();
+        eprintln!("notification timing: {step} started");
+        let result = future.await;
+        eprintln!(
+            "notification timing: {step} elapsed={:?} error={:?}",
+            started.elapsed(),
+            result.as_ref().err()
+        );
+        result
+    })
+}
+
 struct ObservedJob {
     job: LogConsumerJob,
     finished: Notify,
@@ -528,21 +567,25 @@ impl Job for ObservedJob {
 
     fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            self.run_entries.fetch_add(1, Ordering::Relaxed);
-            let result = self.job.run(context).await;
+            let run = self.run_entries.fetch_add(1, Ordering::Relaxed) + 1;
+            let result = timed(
+                format!("job {} run={run}", self.key()),
+                self.job.run(context),
+            )
+            .await;
             self.finished.notify_one();
             result
         })
     }
 }
 
-struct ObserveReplay {
+struct ObservedHandler {
     handler: Arc<NotificationConsumer>,
-    event_id: Uuid,
+    event_id: Option<Uuid>,
     cursors: Mutex<Vec<Option<Uuid>>>,
 }
 
-impl ChangeConsumer for ObserveReplay {
+impl ChangeConsumer for ObservedHandler {
     fn name(&self) -> &str {
         self.handler.name()
     }
@@ -552,7 +595,11 @@ impl ChangeConsumer for ObserveReplay {
     }
 }
 
-impl LogHandler for ObserveReplay {
+impl LogHandler for ObservedHandler {
+    fn job_key(&self) -> Option<&str> {
+        self.handler.job_key()
+    }
+
     fn handler_version(&self) -> HandlerVersion {
         self.handler.handler_version()
     }
@@ -574,7 +621,10 @@ impl LogHandler for ObserveReplay {
         database: &'a Database,
         events: &'a [Event],
     ) -> BoxFuture<'a, Result<Parts>> {
-        self.handler.read(database, events)
+        timed(
+            format!("read events={}", events.len()),
+            self.handler.read(database, events),
+        )
     }
 
     fn apply<'a>(
@@ -585,13 +635,17 @@ impl LogHandler for ObserveReplay {
         after: Option<Uuid>,
     ) -> BoxFuture<'a, Result<Applied>> {
         Box::pin(async move {
-            if event.id == self.event_id {
+            if Some(event.id) == self.event_id {
                 self.cursors
                     .lock()
                     .map_err(|error| anyhow::anyhow!("{error}"))?
                     .push(after);
             }
-            self.handler.apply(transaction, event, read, after).await
+            timed(
+                format!("apply event={} after={after:?}", event.id),
+                self.handler.apply(transaction, event, read, after),
+            )
+            .await
         })
     }
 
@@ -600,7 +654,10 @@ impl LogHandler for ObserveReplay {
         database: &'a Database,
         events: &'a [Event],
     ) -> BoxFuture<'a, Result<()>> {
-        self.handler.committed(database, events)
+        timed(
+            format!("committed events={}", events.len()),
+            self.handler.committed(database, events),
+        )
     }
 
     fn resync<'a>(
@@ -608,6 +665,9 @@ impl LogHandler for ObserveReplay {
         database: &'a Database,
         events: &'a [Event],
     ) -> BoxFuture<'a, Result<()>> {
-        self.handler.resync(database, events)
+        timed(
+            format!("resync events={}", events.len()),
+            self.handler.resync(database, events),
+        )
     }
 }

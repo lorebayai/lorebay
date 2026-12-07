@@ -236,7 +236,7 @@ impl SpaceRoles for NoIdentity {
 
 pub type Records = Arc<Mutex<Vec<Vec<OperationWriteRecord>>>>;
 
-enum Commit {
+pub enum Commit {
     Fail,
     Save,
 }
@@ -301,7 +301,8 @@ pub async fn recording_library(
     database: &Database,
     records: Records,
 ) -> Result<LibraryState> {
-    observed_library(fixture, database, records, Commit::Save).await
+    let caller = Arc::new(NoIdentity);
+    observed_library(fixture, database, records, Commit::Save, caller).await
 }
 
 pub async fn rollback_library(
@@ -309,14 +310,16 @@ pub async fn rollback_library(
     database: &Database,
     records: Records,
 ) -> Result<LibraryState> {
-    observed_library(fixture, database, records, Commit::Fail).await
+    let caller = Arc::new(NoIdentity);
+    observed_library(fixture, database, records, Commit::Fail, caller).await
 }
 
-async fn observed_library(
+pub async fn observed_library(
     fixture: &Fixture,
     database: &Database,
     records: Records,
     commit: Commit,
+    caller: Arc<dyn CallerResolver>,
 ) -> Result<LibraryState> {
     let identity = Arc::new(NoIdentity);
     LibraryState::new(
@@ -334,7 +337,7 @@ async fn observed_library(
             .orphaned_file_lifetime(Duration::from_secs(60))
             .build(),
         LibraryInterfaces::builder()
-            .caller(identity.clone())
+            .caller(caller)
             .roles(identity)
             .database(Arc::new(Transactions {
                 commit,
@@ -468,6 +471,15 @@ pub fn assert_sqlite_busy(error: &(dyn StdError + 'static)) {
     );
 }
 
+pub fn public_listener() -> (Dispatch, oneshot::Receiver<SocketAddr>) {
+    let (send, receive) = oneshot::channel();
+    let listener = Listening(Mutex::new(Some(send)));
+    (
+        Dispatch::new(tracing_subscriber::registry().with(listener)),
+        receive,
+    )
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct SettingsGate {
@@ -495,6 +507,36 @@ impl<S: Subscriber> Layer<S> for SettingsGate {
                     .is_ok()
         {
             self.passed.store(true, Ordering::Release);
+        }
+    }
+}
+
+struct Listening(Mutex<Option<oneshot::Sender<SocketAddr>>>);
+
+impl<S: Subscriber> Layer<S> for Listening {
+    fn on_event(&self, event: &Event<'_>, _context: LayerContext<'_, S>) {
+        if event.metadata().target() != "lorebay_server::listeners" {
+            return;
+        }
+        let mut address = ListenerAddress::default();
+        event.record(&mut address);
+        if let Some(address) = address.0
+            && let Some(send) = self.0.lock().unwrap().take()
+        {
+            let _ = send.send(address);
+        }
+    }
+}
+
+#[derive(Default)]
+struct ListenerAddress(Option<SocketAddr>);
+
+impl Visit for ListenerAddress {
+    fn record_debug(&mut self, _field: &Field, _value: &dyn Debug) {}
+
+    fn record_str(&mut self, field: &Field, value: &str) {
+        if field.name() == "listen_address" {
+            self.0 = value.parse().ok();
         }
     }
 }

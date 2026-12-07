@@ -10,7 +10,9 @@ use axum::routing::put;
 use axum::{Json, Router};
 use futures_util::StreamExt;
 use futures_util::stream::try_unfold;
-use lorebay_core::{AgentFileError, check_agent_file_download};
+use lorebay_core::{
+    AgentFileError, TenantError, check_agent_file_download, check_agent_file_upload,
+};
 use lorebay_problem::ProblemDetails;
 use lorebay_storage::FileOperation;
 use lorebay_types::Secret;
@@ -44,6 +46,8 @@ enum FileError {
     Length,
     #[error(transparent)]
     Storage(#[from] LocalFilesError),
+    #[error(transparent)]
+    Tenant(#[from] TenantError),
 }
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -65,13 +69,15 @@ struct DownloadQuery {
 
 impl IntoResponse for FileError {
     fn into_response(self) -> Response {
-        let (status, code) = match &self {
+        let title = self.to_string();
+        let (status, code) = match self {
             Self::Encoding => (StatusCode::UNSUPPORTED_MEDIA_TYPE, "file.content_encoding"),
             Self::Internal(error) => {
-                return WebApiError::internal(error.as_ref(), "file download failed")
+                return WebApiError::internal(error.as_ref(), "file content operation failed")
                     .into_response();
             }
             Self::Header => (StatusCode::FORBIDDEN, "file.headers_required"),
+            Self::Tenant(error) => return WebApiError::from(error).into_response(),
             Self::Length => (StatusCode::BAD_REQUEST, "file.invalid_length"),
             Self::Storage(error) => match error {
                 LocalFilesError::AlreadyExists => {
@@ -92,7 +98,7 @@ impl IntoResponse for FileError {
         let title = if status == StatusCode::INTERNAL_SERVER_ERROR {
             "Internal Server Error".to_owned()
         } else {
-            self.to_string()
+            title
         };
         let problem = ProblemDetails::builder()
             .problem_type("about:blank")
@@ -119,6 +125,7 @@ impl IntoResponse for FileError {
 impl From<AgentFileError> for FileError {
     fn from(error: AgentFileError) -> Self {
         match error {
+            AgentFileError::Tenant(error) => Self::Tenant(error),
             AgentFileError::NotFound => Self::Storage(LocalFilesError::NotFound),
             error => Self::Internal(error.into()),
         }
@@ -195,6 +202,7 @@ async fn upload<S: WebApiState>(
         query.signature.expose(),
     )?;
     validate_headers(request.headers(), state.local_files().size_limit())?;
+    check_agent_file_upload(state.library(), &location).await?;
     let _permit = state.local_files().admit()?;
     state
         .local_files()

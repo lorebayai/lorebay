@@ -63,6 +63,13 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
             .await
     }
 
+    pub async fn by_storage_key(&self, location: &str) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::StorageKey.eq(location))
+            .one(self.connection)
+            .await
+    }
+
     pub async fn completed_by_storage_key(&self, location: &str) -> Result<Option<Model>, DbErr> {
         Entity::find()
             .filter(Column::StorageKey.eq(location))
