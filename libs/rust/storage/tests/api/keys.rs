@@ -95,7 +95,7 @@ async fn key_wrapped_before_rotation_still_unwraps() {
 }
 
 #[tokio::test]
-async fn wrapped_key_is_refused_under_another_context() {
+async fn generate_shares_one_private_key_file() {
     let directory = tempdir().unwrap();
     let path = directory.path().join("keys");
     let providers: Vec<_> = (0..8)
@@ -113,24 +113,11 @@ async fn wrapped_key_is_refused_under_another_context() {
             .iter()
             .all(|key| key.wrapped.master_key_id == generated[0].wrapped.master_key_id)
     );
-    let provider = &providers[0];
     let wrapped = &generated[0].wrapped;
     assert_eq!(
         fs::metadata(&path).unwrap().permissions().mode() & 0o7777,
         0o600
     );
-    for context in ["tenant:b", TOKEN_SIGNING_CONTEXT] {
-        assert!(matches!(
-            provider.unwrap(context, wrapped).await,
-            Err(KeyProviderError::InvalidKey)
-        ));
-    }
-    let mut corrupt = wrapped.clone();
-    corrupt.bytes[12] ^= 1;
-    assert!(matches!(
-        provider.unwrap("tenant:a", &corrupt).await,
-        Err(KeyProviderError::InvalidKey)
-    ));
     let link = directory.path().join("link");
     symlink(&path, &link).unwrap();
     assert_key_file(

@@ -59,7 +59,6 @@ pub struct NotesState {
 }
 
 pub struct RateLimitDatabase {
-    pub clock: Arc<ManualClock>,
     options: DatabaseOptions,
     _guard: DatabaseGuard,
 }
@@ -133,9 +132,6 @@ pub async fn notes_database_at(received_at: SystemTime) -> NotesDatabase {
 pub async fn rate_limit_database() -> RateLimitDatabase {
     let (options, _, guard) = migrated_database().await;
     RateLimitDatabase {
-        clock: Arc::new(ManualClock::new(
-            UNIX_EPOCH + Duration::from_secs(1_800_000_000),
-        )),
         options,
         _guard: guard,
     }
