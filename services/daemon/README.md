@@ -52,6 +52,7 @@ changes no process environment. Relative paths use the working directory.
 | `listen_address` | `127.0.0.1:8080` | IP and port; 0 selects a free port |
 | `data_directory` | `data` | Nonempty directory for signing keys and local files |
 | `users_file` | Unset | Optional nonempty YAML or JSON users file |
+| `web_process_url` | None | HTTP(S) upstream origin (default ports normalize) for streamed Public web fallback; unset forwards nothing; native consent/device pages, health and API/MCP win; Internal/Render never forward |
 | `public_url` | `http://127.0.0.1:8080` | HTTP(S) origin; optional trailing `/` |
 | `org.name` | `Team` | 1..100 characters, with at least one non-whitespace character |
 | `org.slug` | `team` | 1..63 lowercase ASCII letters, digits or hyphens, starting and ending with a letter or digit; words on the [shared reserved list](../../libs/rust/types/src/reserved.rs) and all one- or two-character words are refused |

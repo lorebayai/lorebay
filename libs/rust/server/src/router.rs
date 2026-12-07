@@ -12,6 +12,7 @@ use lorebay_web_api::{WebApiState, file_routes};
 
 use crate::previews;
 use crate::release_gate::gate;
+use crate::web_proxy::public_web;
 use crate::{AppState, HostRoute, Listener, fallback, health};
 
 pub(crate) struct Routers {
@@ -119,8 +120,13 @@ fn oss_routes(state: &AppState) -> Router<AppState> {
 
 fn listener(router: Router, state: &AppState, kind: ListenerKind, http: &Config) -> Router {
     let host = state.library().settings().server_name.clone();
+    let router = apply_listener(router, kind, http.trusted_proxies.clone());
+    let router = match kind {
+        ListenerKind::Public => public_web(router, state.web_proxy.clone()),
+        _ => router,
+    };
     apply_problems(
-        apply_listener(router, kind, http.trusted_proxies.clone()),
+        router,
         ProblemSettings::builder()
             .exit_codes(ExitCodes::Include)
             .host(host)

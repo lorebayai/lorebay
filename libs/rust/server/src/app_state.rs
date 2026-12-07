@@ -6,12 +6,15 @@ use lorebay_mcp::McpState;
 use lorebay_notifications::NotificationsState;
 use lorebay_types::{Parts, Released};
 
+use crate::ServerConfig;
 use crate::web_api_state::WebApiParts;
+use crate::web_proxy::WebProxy;
 
 /// What every route of a server shares: each route-serving crate's state, whole.
 #[derive(Clone, Debug)]
 pub struct AppState {
     pub(crate) web_api: WebApiParts,
+    pub(crate) web_proxy: Option<WebProxy>,
     auth: AuthState,
     live: LiveState,
     mcp: McpState,
@@ -20,9 +23,10 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub(crate) fn new(parts: &Parts) -> Result<Self> {
+    pub(crate) fn new(parts: &Parts, config: &ServerConfig) -> Result<Self> {
         Ok(Self {
             web_api: WebApiParts::new(parts)?,
+            web_proxy: WebProxy::new(config)?,
             auth: lorebay_auth::state(parts)?,
             live: lorebay_live::state(parts),
             mcp: lorebay_mcp::state(parts)?,

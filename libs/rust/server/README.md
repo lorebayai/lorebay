@@ -55,6 +55,7 @@ moon run libs/rust/server:entities-check
 | `listen_address` | `127.0.0.1:8080` | The address the public listener binds |
 | `database_url` | Required | Secret file-backed SQLite or Postgres URL (TCP host or Unix socket) |
 | `data_directory` | `data` | Signing keys and local file storage |
+| `web_process_url` | None | HTTP(S) upstream origin (default ports normalize) for streamed Public web fallback; unset forwards nothing; native consent/device pages, health and API/MCP win; Internal/Render never forward |
 | `public_url` | `http://127.0.0.1:8080` | Public origin for library and file URLs |
 | `users_file` | None | Optional YAML or JSON users file |
 | `org.name`, `org.slug` | `Team`, `team` | Name and slug of the bootstrap org |

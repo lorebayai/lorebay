@@ -28,6 +28,7 @@ http-body = "1.1.0"
 http-body-util = "0.1.5"
 httpdate = "1.0.3"
 hyper = { version = "1.12.0", features = ["http1", "server"] }
+hyper-rustls = { version = "0.27.10", default-features = false }
 hyper-util = { version = "0.1.21", features = ["service", "tokio"] }
 image = { version = "0.25.10", default-features = false }
 ipnet = { version = "2.12.2", features = ["serde"] }
