@@ -249,9 +249,10 @@ impl Server {
         body: Value,
         token: Option<&str>,
     ) -> Value {
+        let prefix = if path.starts_with("/v1/") { "/api" } else { "" };
         let mut request = self
             .client
-            .request(method, format!("{}{path}", self.url))
+            .request(method, format!("{}{prefix}{path}", self.url))
             .json(&body);
         if let Some(token) = token {
             request = request.bearer_auth(token);
@@ -570,7 +571,7 @@ async fn ready(client: &Client, url: &str, process: &mut Daemon, username: &str)
 
 async fn owns_server(client: &Client, url: &str, username: &str) -> bool {
     let Ok(response) = client
-        .post(format!("{url}{}", api("/sign-in")))
+        .post(format!("{url}/api{}", api("/sign-in")))
         .json(&json!({"username": username, "password": PASSWORD}))
         .send()
         .await
@@ -587,7 +588,7 @@ async fn owns_server(client: &Client, url: &str, username: &str) -> bool {
         return false;
     };
     client
-        .delete(format!("{url}{}", api("/sign-in")))
+        .delete(format!("{url}/api{}", api("/sign-in")))
         .bearer_auth(token)
         .send()
         .await

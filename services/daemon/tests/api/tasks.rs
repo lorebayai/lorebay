@@ -255,8 +255,8 @@ async fn add_checkpoint_gives_each_checkpoint_a_distinct_increasing_time() {
     for number in 0..50 {
         let client = server.client.clone();
         let url = format!(
-            "http://{}{}/{}/checkpoints",
-            server.address,
+            "{}{}/{}/checkpoints",
+            server.api_base(),
             tasks_path(),
             task["task_id"].as_str().unwrap()
         );

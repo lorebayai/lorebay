@@ -87,7 +87,7 @@ async fn authenticated_operations(
     let mut operations = Vec::new();
     for (path, body) in [
         (
-            format!("{}/{task_id}/checkpoints", tasks_path()),
+            format!("/api{}/{task_id}/checkpoints", tasks_path()),
             json!({"content": "Web API timeout"}),
         ),
         (mcp_path(), mcp),
@@ -144,7 +144,7 @@ fn block_pool(server: &Server, agent: &Value) -> JoinSet<Response> {
     for _ in 0..10 {
         let request = server
             .client
-            .get(format!("http://{}{}", server.address, tasks_path()))
+            .get(format!("{}{}", server.api_base(), tasks_path()))
             .bearer_auth(agent["access_token"].as_str().unwrap())
             .timeout(Duration::from_secs(90));
         requests.spawn(async move { request.send().await.unwrap() });
@@ -160,7 +160,7 @@ fn timeout_requests(
 ) -> Vec<RequestBuilder> {
     let origin = format!("http://{}", server.address);
     vec![
-        server.client.get(format!("{origin}{}", api("/spaces")))
+        server.client.get(format!("{}{}", server.api_base(), api("/spaces")))
             .bearer_auth(person["access_token"].as_str().unwrap()),
         server.client.post(format!("{origin}{}", mcp_path()))
             .bearer_auth(agent["access_token"].as_str().unwrap())

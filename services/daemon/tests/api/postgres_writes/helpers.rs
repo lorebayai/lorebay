@@ -146,7 +146,7 @@ pub fn send(
 ) -> JoinHandle<Response> {
     let request = server
         .client
-        .request(method, format!("http://{}{path}", server.address))
+        .request(method, format!("{}{path}", server.api_base()))
         .bearer_auth(tokens["access_token"].as_str().unwrap())
         .json(&body);
     tokio::spawn(async move { request.send().await.unwrap() })

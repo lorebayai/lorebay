@@ -97,4 +97,4 @@ Rust edge service, beside [rust-services.md](rust-services.md).
 - The service serves the document at `GET /openapi.json` under
   `AuthPolicy::Public`. A public service serves its internal router's
   document, on its Internal listener alone, so it describes the BFF-only
-  routes and the `/api/v1` routes the BFF calls.
+  routes and the `/v1` routes the BFF calls.

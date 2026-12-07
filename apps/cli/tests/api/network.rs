@@ -753,7 +753,7 @@ fn server_error_response(fault: &AtomicU8) -> Option<Vec<u8>> {
 }
 
 fn change_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> io::Result<Vec<u8>> {
-    if headers.starts_with(&format!("GET {}", api("/agents")))
+    if headers.starts_with(&format!("GET /api{}", api("/agents")))
         && take_fault(&state.fault, DELAYED_POOL_TIMEOUT)
     {
         let body = json!({"type": "about:blank", "code": "server.timeout",
@@ -761,19 +761,19 @@ fn change_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> io::
         .to_string();
         return Ok(format!("HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/problem+json\r\nRetry-After: 1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes());
     }
-    if headers.starts_with(&format!("GET {}", api("/agents")))
+    if headers.starts_with(&format!("GET /api{}", api("/agents")))
         && take_fault(&state.fault, CALENDAR_TIMES)
     {
         let body = calendar_body().to_string();
         return Ok(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes());
     }
-    if headers.starts_with(&format!("GET {}", api("/agents")))
+    if headers.starts_with(&format!("GET /api{}", api("/agents")))
         && take_fault(&state.fault, CONTROL_CHARACTERS)
     {
         let body = control_character_error().to_string();
         return Ok(format!("HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes());
     }
-    if headers.starts_with(&format!("GET {}", api("/agents")))
+    if headers.starts_with(&format!("GET /api{}", api("/agents")))
         && take_fault(&state.fault, REDIRECT_CALL)
     {
         let location = fs::read_to_string(&state.redirect_path)?;
@@ -820,8 +820,8 @@ fn take_fault(fault: &AtomicU8, value: u8) -> bool {
 }
 
 async fn record_request(requests: &Mutex<Vec<Value>>, headers: &str, body: &[u8], response: &[u8]) {
-    if headers.starts_with(&format!("DELETE {}", api("/agents/")))
-        || headers.starts_with(&format!("POST {} ", api("/spaces")))
+    if headers.starts_with(&format!("DELETE /api{}", api("/agents/")))
+        || headers.starts_with(&format!("POST /api{} ", api("/spaces")))
     {
         let status = String::from_utf8_lossy(response)
             .split_whitespace()

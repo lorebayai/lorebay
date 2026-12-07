@@ -53,16 +53,16 @@ impl Routers {
     }
 }
 
-/// Every path OSS mounts; edits to oss_routes() or health::routes() must update this list.
+/// Logical OSS route families; edits to OSS or health routes must update this list.
 pub(crate) const OSS_ROUTES: &[&str] = &[
-    "/api/v1/agents",
-    "/api/v1/users",
-    "/api/v1/device-sign-in-request",
-    "/api/v1/device-sign-in-decision",
-    "/api/v1/authorization-request",
-    "/api/v1/authorization-decision",
-    "/api/v1/sign-in",
-    "/api/v1/spaces",
+    "/v1/agents",
+    "/v1/users",
+    "/v1/device-sign-in-request",
+    "/v1/device-sign-in-decision",
+    "/v1/authorization-request",
+    "/v1/authorization-decision",
+    "/v1/sign-in",
+    "/v1/spaces",
     "/oauth/authorize",
     "/oauth/token",
     "/oauth/device",
@@ -77,31 +77,47 @@ pub(crate) const OSS_ROUTES: &[&str] = &[
 ];
 
 fn router(state: AppState, host_routes: Vec<HostRoute>, listener: Listener) -> Router {
-    host_routes
+    let mut api = api_routes(&state);
+    let mut router = oss_routes(&state);
+    for route in host_routes
         .into_iter()
         .filter(|route| route.listener == listener)
-        .fold(oss_routes(&state), |router, route| {
-            let routes = apply_limits(route.router, route.limits);
-            let routes = match route.surface {
-                Some(surface) => gate(routes, &state, surface, Some(WEB_API_SURFACE)),
-                None => routes,
-            };
-            router.nest(route.path, routes)
-        })
-        .with_state(state)
+    {
+        let routes = apply_limits(route.router, route.limits);
+        let routes = match route.surface {
+            Some(surface) => gate(routes, &state, surface, Some(WEB_API_SURFACE)),
+            None => routes,
+        };
+        if route.path.starts_with("/v1/") {
+            api = api.nest(route.path, routes);
+        } else {
+            router = router.nest(route.path, routes);
+        }
+    }
+    match listener {
+        Listener::Public => router.nest("/api", api),
+        Listener::Internal => router.merge(api),
+    }
+    .with_state(state)
+}
+
+fn api_routes(state: &AppState) -> Router<AppState> {
+    Router::new().nest(
+        API_PREFIX,
+        gate(
+            lorebay_auth::routes().merge(lorebay_web_api::routes()),
+            state,
+            WEB_API_SURFACE,
+            Some(WEB_API_SURFACE),
+        )
+        .merge(lorebay_live::routes())
+        .merge(lorebay_notifications::routes()),
+    )
 }
 
 fn oss_routes(state: &AppState) -> Router<AppState> {
     let gated = |routes, surface, caller| gate(routes, state, surface, caller);
     Router::new()
-        .nest(
-            API_PREFIX,
-            gated(
-                lorebay_auth::routes().merge(lorebay_web_api::routes()),
-                WEB_API_SURFACE,
-                Some(WEB_API_SURFACE),
-            ),
-        )
         .merge(gated(
             lorebay_auth::oauth_routes().merge(lorebay_mcp::metadata_routes()),
             Surface("oauth"),
@@ -113,8 +129,6 @@ fn oss_routes(state: &AppState) -> Router<AppState> {
             MCP_SURFACE,
             Some(MCP_SURFACE),
         ))
-        .merge(lorebay_live::routes())
-        .merge(lorebay_notifications::routes())
         .merge(gated(previews::routes(), Surface("previews"), None))
 }
 
@@ -144,4 +158,4 @@ fn finish(router: Router, ready: Arc<AtomicBool>) -> Router {
     router.merge(health::routes(ready).method_not_allowed_fallback(fallback::method_not_allowed))
 }
 
-const API_PREFIX: &str = "/api/v1";
+const API_PREFIX: &str = "/v1";

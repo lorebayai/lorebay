@@ -247,7 +247,7 @@ async fn create_task_reports_body_when_json_is_not_object() {
     }
     let response = server
         .client
-        .post(format!("http://{}{}", server.address, tasks_path()))
+        .post(format!("{}{}", server.api_base(), tasks_path()))
         .bearer_auth(agent["access_token"].as_str().unwrap())
         .header("content-type", "application/json")
         .body("{\"title\":\"private-sentinel\"")

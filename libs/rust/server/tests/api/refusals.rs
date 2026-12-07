@@ -1,4 +1,3 @@
-use std::env;
 use std::sync::Arc;
 
 use axum::Router;
@@ -16,14 +15,14 @@ use tower::ServiceExt;
 use crate::helpers::Fixture;
 
 const MOUNTED_PATHS: &[&str] = &[
-    "/api/v1/agents",
-    "/api/v1/users",
-    "/api/v1/device-sign-in-request",
-    "/api/v1/device-sign-in-decision",
-    "/api/v1/authorization-request",
-    "/api/v1/authorization-decision",
-    "/api/v1/sign-in",
-    "/api/v1/spaces",
+    "/v1/agents",
+    "/v1/users",
+    "/v1/device-sign-in-request",
+    "/v1/device-sign-in-decision",
+    "/v1/authorization-request",
+    "/v1/authorization-decision",
+    "/v1/sign-in",
+    "/v1/spaces",
     "/oauth/authorize",
     "/oauth/token",
     "/oauth/device",
@@ -48,9 +47,23 @@ fn route(path: &'static str) -> HostRoute {
 #[tokio::test]
 async fn invalid_host_route_path_fails_startup_with_its_path() {
     let fixture = Fixture::new().await;
-    for path in ["", "/", "docs", "/docs/"] {
-        let error = Server::builder(fixture.config.clone())
-            .routes(vec![route(path)])
+    for (listener, path) in [
+        (Listener::Public, ""),
+        (Listener::Public, "/"),
+        (Listener::Public, "docs"),
+        (Listener::Public, "/docs/"),
+        (Listener::Public, "/api/v{version}/ref"),
+        (Listener::Internal, "/api/v{version}/ref"),
+        (Listener::Public, "/v1/sp{ending}"),
+        (Listener::Public, "/v1/ref/{*rest}"),
+        (Listener::Public, "/v1/ref/{id*part}"),
+    ] {
+        let mut host = route(path);
+        host.listener = listener;
+        let mut config = fixture.config.clone();
+        config.data_directory = fixture.directory.path().join("refused");
+        let error = Server::builder(config)
+            .routes(vec![host])
             .build()
             .await
             .unwrap_err();
@@ -58,7 +71,14 @@ async fn invalid_host_route_path_fails_startup_with_its_path() {
             matches!(error.downcast_ref::<ServerError>(), Some(ServerError::InvalidRoutePath { path: invalid }) if invalid == path)
         );
         assert!(error.to_string().contains(path));
+        assert!(!fixture.directory.path().join("refused").exists());
     }
+    let host = Server::builder(fixture.config.clone())
+        .routes(vec![route("/v1/ref/{id}")])
+        .build()
+        .await
+        .unwrap();
+    drop(host);
     fixture.close().await;
 }
 
@@ -115,9 +135,6 @@ async fn host_route_outside_reserved_roots_fails_startup_with_its_path() {
 
 #[tokio::test]
 async fn host_route_colliding_with_an_oss_route_fails_startup_with_its_path() {
-    if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres") {
-        return;
-    }
     let fixture = Fixture::new().await;
     let router = Server::builder(fixture.config.clone())
         .build()
@@ -129,7 +146,11 @@ async fn host_route_colliding_with_an_oss_route_fails_startup_with_its_path() {
             .oneshot(
                 Request::builder()
                     .method("OPTIONS")
-                    .uri(path)
+                    .uri(if path.starts_with("/v1/") {
+                        format!("/api{path}")
+                    } else {
+                        path.to_owned()
+                    })
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -143,12 +164,20 @@ async fn host_route_colliding_with_an_oss_route_fails_startup_with_its_path() {
             Some(Value::from("http.not_found")),
             "{path}"
         );
-        assert_collision(&fixture, path, None).await;
+        assert_collision(&fixture, route(path), None).await;
     }
-    assert_collision(&fixture, "/oauth", Some("/oauth/")).await;
-    assert_collision(&fixture, "/api/v1/spaces/x", Some("/api/v1/spaces")).await;
+    assert_collision(&fixture, route("/oauth"), Some("/oauth/")).await;
+    assert_collision(&fixture, route("/v1"), Some("/v1/")).await;
+    assert_collision(&fixture, route("/v1/spaces/x"), Some("/v1/spaces")).await;
+    for listener in [Listener::Public, Listener::Internal] {
+        for path in ["/api", "/api/v1", "/api/v1/spaces", "/api/v1/ref"] {
+            let mut host = route(path);
+            host.listener = listener;
+            assert_collision(&fixture, host, Some("/api/v1")).await;
+        }
+    }
     let host = Server::builder(fixture.config.clone())
-        .routes(vec![route("/api/v1/ref")])
+        .routes(vec![route("/v1/ref")])
         .build()
         .await
         .unwrap();
@@ -165,9 +194,13 @@ async fn host_route_colliding_with_an_oss_route_fails_startup_with_its_path() {
     fixture.close().await;
 }
 
-async fn assert_collision(fixture: &Fixture, path: &'static str, expected: Option<&str>) {
-    let error = Server::builder(fixture.config.clone())
-        .routes(vec![route(path)])
+async fn assert_collision(fixture: &Fixture, mut host: HostRoute, expected: Option<&str>) {
+    let path = host.path;
+    host.router = Router::new().route("/", get(|| async { "pong" }));
+    let mut config = fixture.config.clone();
+    config.data_directory = fixture.directory.path().join("refused");
+    let error = Server::builder(config)
+        .routes(vec![host])
         .build()
         .await
         .unwrap_err();
@@ -185,6 +218,7 @@ async fn assert_collision(fixture: &Fixture, path: &'static str, expected: Optio
         other => panic!("unexpected error: {other}"),
     }
     assert!(error.to_string().contains(path));
+    assert!(!fixture.directory.path().join("refused").exists());
 }
 
 #[tokio::test]

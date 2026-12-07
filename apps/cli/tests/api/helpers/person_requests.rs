@@ -461,7 +461,7 @@ async fn person_request_problem(server: &Server, request: (&str, &str, &str, Val
     let response = server
         .client
         .post(format!(
-            "{}{}/requests/{key}/{action}",
+            "{}/api{}/requests/{key}/{action}",
             server.url,
             space_path(space)
         ))

@@ -14,7 +14,7 @@ pub enum Listener {
     Public,
 }
 
-/// A host's own routes, nested under `path` on one listener.
+/// Host routes on one listener; logical `/v1/...` paths gain `/api` on Public.
 /// With a surface, routes must not contain `internal_only`; select `Listener::Internal` for Internal-only host routes.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]

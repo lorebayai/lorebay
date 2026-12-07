@@ -200,7 +200,7 @@ pub async fn raw(
 ) -> Response {
     server
         .client
-        .request(method, format!("http://{}{path}", server.address))
+        .request(method, format!("{}{path}", server.api_base()))
         .bearer_auth(owner["access_token"].as_str().unwrap())
         .header("content-type", "application/json")
         .body(body)

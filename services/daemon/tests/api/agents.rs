@@ -430,7 +430,7 @@ async fn seed_agents(server: &Server, person: &Value) {
 }
 
 async fn revoke(server: &Server, name: &str, token: Option<&str>) -> Response {
-    let mut url = Url::parse(&format!("http://{}{}", server.address, api("/agents"))).unwrap();
+    let mut url = Url::parse(&format!("{}{}", server.api_base(), api("/agents"))).unwrap();
     url.path_segments_mut().unwrap().push(name);
     let mut request = server.client.delete(url);
     if let Some(token) = token {
