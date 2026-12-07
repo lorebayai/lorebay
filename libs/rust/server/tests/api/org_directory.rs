@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use anyhow::{Context, Result};
 use lorebay_core::{
-    NewTenant, Tenant, TenantDetails, TenantError, change_tenant, tenant_slug_availability,
-    tenants_by_slug, tenants_without_creator,
+    NewTenant, Tenant, TenantDetails, TenantError, TenantKind, change_tenant, delete_tenant,
+    tenant_slug_availability, tenants_by_slug, tenants_without_creator,
 };
 use lorebay_database::{Database, DatabaseOptions};
 use lorebay_server::default_org_directory;
@@ -89,6 +89,18 @@ async fn restart_with_a_new_org_slug_renames_and_retains_the_old() {
     assert!(retained_at.is_some());
     transaction.commit().await.unwrap();
     database.close().await.unwrap();
+    let options = DatabaseOptions::from_url(fixture.config.database_url.clone().unwrap()).unwrap();
+    let database = Database::connect(&options).await.unwrap();
+    let library = seed_library(&fixture, &database).await.unwrap();
+    library
+        .run_write(async |write| delete_tenant(write, None, &original.id, TenantKind::Org).await)
+        .await
+        .unwrap();
+    database.connection().clone().close().await.unwrap();
+    assert!(read_orgs(&fixture).await.unwrap().is_empty());
+    let error = start_then_stop(fixture.config.clone()).await.unwrap_err();
+    assert_slug_conflict(&error);
+    assert!(read_orgs(&fixture).await.unwrap().is_empty());
     fixture.close().await;
 }
 

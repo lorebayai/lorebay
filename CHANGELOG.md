@@ -141,6 +141,18 @@ that depends on a crate under `libs/rust/` can observe.
   replace the scratchpad names; `TaskTarget.task_id` also takes the task's key
   when `path_space` names its space; `KnowledgeInputError::KeyShapedName` and
   `AgentFileTextError::KeyShapedName` are new.
+- **Breaking:** `WriteOperation` gains `DeleteTenant`. Host-only
+  `delete_tenant` tombstones and records a tenant as its entry's sole
+  operation, refusing personal namespaces with `tenant.personal_namespace`.
+  Bulk tenant ID, slug and creatorless discovery reads omit deleted tenants;
+  slug reservation still reports their held slugs. Other tenant-scoped Core
+  access and otherwise valid Auth calls refuse with `not_found.generic`.
+  Auth keeps bad-credential, replay and expiry precedence; OAuth keeps its
+  own error envelope. Web API and MCP refuse otherwise valid callers for
+  deleted tenants. Signed URLs for registered content refuse new requests
+  after commit. Restarting bootstrap with a deleted org's held slug fails.
+  Abandoned-upload scans exclude deleted tenants before pagination, keep
+  their rows, and recheck liveness under the cleanup group's lock.
 - **Breaking:** Web API and MCP caller boundaries and signed downloads map
   typed tenant refusals to HTTP 404 `not_found.generic` instead of 500,
   retaining unauthorized challenges and timeouts. Signed uploads check the

@@ -466,6 +466,7 @@ pub enum WriteOperation {
     DeleteCheckpoint,
     DeleteKnowledgeEntry,
     DeleteTask,
+    DeleteTenant,
     RefuseAgentFile,
     RegisterAgentFile,
     RejectPersonRequest,

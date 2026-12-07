@@ -5,8 +5,9 @@ use lorebay_core::{
     Caller, CallerError, LibraryState, NewTenant, Person, PersonDetails, SpaceChanges, Tenant,
     TenantDetails, TenantError, TenantInputError, TenantKind, TenantSlug, Write, WriteOperation,
     WriteScope, add_person, change_person, change_space, change_tenant, create_tenant,
-    people_in_tenant, read_space, remove_person, tenant_slug_availability, tenants_by_id,
-    tenants_by_slug, tenants_without_creator,
+    delete_tenant, list_spaces, people_in_tenant, person_by_id, read_role, read_space,
+    remove_person, resolve_space, tenant_slug_availability, tenants_by_id, tenants_by_slug,
+    tenants_without_creator,
 };
 use lorebay_types::RESERVED_WORDS;
 use sea_orm::{DbBackend, TransactionTrait};
@@ -399,6 +400,7 @@ async fn tenant_operations_keep_explicit_ids_and_actor_attribution() {
 }
 
 #[tokio::test]
+#[expect(clippy::too_many_lines, reason = "one shared agent-refusal scenario")]
 async fn tenant_operations_refuse_agent_callers_without_changing_tenants() {
     let scenario = async |fixture: &Fixture| {
         let original = create(fixture, FIRST_TENANT_ID, "Acme", "acme")
@@ -436,6 +438,16 @@ async fn tenant_operations_refuse_agent_callers_without_changing_tenants() {
         assert!(matches!(
             error,
             TenantError::Caller(CallerError::PersonRequired)
+        ));
+        let agent = Some(&fixture.agent);
+        let id = FIRST_TENANT_ID;
+        let result = fixture
+            .state
+            .run_write(async |write| delete_tenant(write, agent, id, TenantKind::Org).await)
+            .await;
+        assert!(matches!(
+            result,
+            Err(TenantError::Caller(CallerError::PersonRequired))
         ));
         assert_tenant_readback(fixture, &original).await.unwrap();
         let transaction = fixture.database.begin().await.unwrap();
@@ -1239,13 +1251,17 @@ enum CoreWriter {
 }
 
 #[tokio::test]
-async fn tenant_locks_precede_child_writes_and_last_through_commit() {
+async fn tenant_locks_precede_child_writes_and_deletion_refuses_waiting_writers() {
     with_postgres(async |fixture| tenant_lock_races(fixture, fixture).await.unwrap()).await;
     with_sqlite(async |fixture, other| tenant_lock_races(fixture, other).await.unwrap()).await;
 }
 
+#[expect(clippy::too_many_lines, reason = "one ordered deletion scenario")]
 async fn tenant_lock_races(fixture: &Fixture, other: &Fixture) -> anyhow::Result<()> {
-    use lorebay_core::{SpaceRole, add_space_member, create_space_as_owner};
+    use super::helpers::{SPACE, assert_sqlite_busy, page, sqlite_no_wait};
+    use lorebay_core::{RecordRef, Refs, SpaceRole, add_space_member, create_space_as_owner};
+    let state = &fixture.state;
+    let person = &fixture.person;
     create_space_as_owner(
         &fixture.state,
         &fixture.person,
@@ -1263,17 +1279,189 @@ async fn tenant_lock_races(fixture: &Fixture, other: &Fixture) -> anyhow::Result
     )
     .await?;
     let task = fixture.task("Lock ordering").await;
-    for (writer, mode) in [
+    let writers = [
         (CoreWriter::Counter, "FOR UPDATE"),
         (CoreWriter::Member, "FOR KEY SHARE"),
         (CoreWriter::Person, "FOR NO KEY UPDATE"),
         (CoreWriter::Task, "FOR KEY SHARE"),
-    ] {
+    ];
+    for (writer, mode) in writers {
         for (reverse, mode) in [(false, mode), (true, "FOR UPDATE")] {
             active_lock_race(fixture, other, &task, &bob, (writer, reverse, mode)).await?;
         }
     }
+    let tx = fixture.database.begin().await?;
+    let space = resolve_space(&tx, person, SPACE).await?;
+    tx.commit().await?;
+    let records = Records::default();
+    let recording = fixture.recording_state(&records);
+    let delete = async |id, kind| {
+        recording
+            .run_write(async |write| delete_tenant(write, None, id, kind).await)
+            .await
+    };
+    let assert_missing = async |id| {
+        let result = delete(id, TenantKind::Org).await;
+        assert!(matches!(result, Err(TenantError::NotFound)));
+    };
+    let original = rename(fixture, TENANT_ID, "team-retained").await?;
+    let Err(error) = delete(TENANT_ID, TenantKind::Personal).await else {
+        anyhow::bail!("personal deletion was accepted");
+    };
+    assert!(
+        matches!(&error, TenantError::PersonalNamespaceDeletion { name } if name == &original.name)
+    );
+    assert_eq!(error.code(), "tenant.personal_namespace");
+    assert_tenant_readback(fixture, &original).await?;
+
+    for (deletion_first, expected) in [
+        (false, "first library operation"),
+        (true, "complete every library operation"),
+    ] {
+        let tx = fixture.database.begin().await?;
+        let mut created_key = None;
+        let result = state
+            .run_write_in_transaction(&tx, async |write| {
+                if deletion_first {
+                    delete_tenant(write, None, TENANT_ID, TenantKind::Org).await?;
+                    assert!(new_space(write, person).await.is_err());
+                } else {
+                    created_key = Some(new_space(write, person).await?.0.key);
+                    delete_tenant(write, None, TENANT_ID, TenantKind::Org).await?;
+                }
+                Ok::<_, anyhow::Error>(())
+            })
+            .await;
+        let error = result.err().context("entry was accepted")?;
+        assert!(error.to_string().contains(expected), "{error:#}");
+        tx.rollback().await?;
+        assert_tenant_readback(fixture, &original).await?;
+        if let Some(key) = created_key {
+            let error = read_space(state, person, &key).await;
+            assert!(matches!(error, Err(e) if e.code() == "space.not_found"));
+        }
+    }
+    assert_missing(FIRST_TENANT_ID).await;
+
+    create(fixture, SECOND_TENANT_ID, "Other", "other-org").await?;
+    let foreign = Caller {
+        tenant_id: SECOND_TENANT_ID.into(),
+        person_id: Uuid::now_v7().to_string(),
+        ..person.clone()
+    };
+    add_identity(state, SECOND_TENANT_ID, TenantKind::Org, &foreign.person_id).await?;
+    state
+        .run_write(async |write| new_space(write, &foreign).await)
+        .await?;
+
+    let pause = Pause::default();
+    let gates = Gates {
+        before_commit: Some(pause.gate()),
+        records: Some(records.clone()),
+        ..Gates::default()
+    };
+    let holder = fixture.state_with(gates, false);
+    let caller = person.clone();
+    let deleting = tokio::spawn(async move {
+        holder
+            .run_write(async |write| {
+                delete_tenant(write, Some(&caller), TENANT_ID, TenantKind::Org).await
+            })
+            .await
+    });
+    pause.reached().await;
+    let postgres = fixture.database.get_database_backend() == DbBackend::Postgres;
+    if !postgres {
+        sqlite_no_wait(&other.database).await?;
+    }
+    let username = format!("person-{bob}");
+    let run_child = |state: LibraryState, writer| {
+        let caller = fixture.agent.clone();
+        let task_id = task.task_id.expose().to_owned();
+        let username = username.clone();
+        tokio::spawn(async move {
+            active_child_write(&state, &caller, &task_id, &username, writer).await
+        })
+    };
+    let mut waiting = Vec::new();
+    for (writer, mode) in writers {
+        if postgres {
+            let (state, mut pid) = other.state_reporting_pid();
+            let child = run_child(state, writer);
+            fixture
+                .wait_for_tenant_lock(next_pid(&mut pid).await, mode)
+                .await;
+            assert!(!child.is_finished());
+            waiting.push(child);
+        } else {
+            let result = run_child(other.state.clone(), writer).await?;
+            let error = result.err().context("SQLite admitted a competing writer")?;
+            assert_sqlite_busy(error.as_ref());
+        }
+    }
+    pause.release();
+    deleting.await??;
+    if !postgres {
+        waiting.extend(writers.map(|(writer, _)| run_child(other.state.clone(), writer)));
+    }
+    for child in waiting {
+        let result = child.await?;
+        let error = result.err().context("writer accepted after deletion")?;
+        assert_writer_refuses_deleted_tenant(&error);
+    }
+
+    assert_missing(TENANT_ID).await;
+    let committed = records.lock().map_err(|e| anyhow::anyhow!("{e}"))?.clone();
+    assert_eq!(committed.len(), 1);
+    assert_eq!(committed[0].len(), 1);
+    let record = &committed[0][0];
+    assert_eq!(record.operation, WriteOperation::DeleteTenant);
+    assert_eq!(record.scope, WriteScope::Tenant(TENANT_ID.into()));
+    assert!(record.space_id.is_none());
+    let actor = record.caller.as_ref().context("missing actor")?;
+    assert_eq!(actor.person_id, person.person_id);
+    assert_eq!(actor.tenant_id, person.tenant_id);
+    assert_eq!(actor.agent_name, person.agent_name);
+    assert_eq!(actor.tenant_kind, person.tenant_kind);
+    let id = Uuid::parse_str(TENANT_ID)?;
+    let tenant = RecordRef::builder().kind("tenant").id(id).build();
+    let refs = Refs::builder().record(Some(tenant)).build();
+    assert_eq!(record.refs, [refs]);
+
+    let tx = fixture.database.begin().await?;
+    assert!(tenants_by_id(&tx, from_ref(&original.id)).await?.is_empty());
+    for slug in ["team", "team-retained"] {
+        let alias = slug.to_owned();
+        assert!(tenants_by_slug(&tx, from_ref(&alias)).await?.is_empty());
+        let availability = tenant_slug_availability(&tx, &alias.try_into()?).await?;
+        assert!(!availability.available);
+    }
+    let missing = "not_found.generic";
+    assert!(matches!(person_by_id(&tx, TENANT_ID, PERSON_ID).await, Err(e) if e.code() == missing));
+    assert!(matches!(read_role(&tx, PERSON_ID, &space.id).await, Err(e) if e.code() == missing));
+    tx.commit().await?;
+    assert!(matches!(list_spaces(state, person, page()).await, Err(e) if e.code() == missing));
+    assert!(matches!(read_space(state, person, SPACE).await, Err(e) if e.code() == missing));
+    read_space(state, &foreign, SPACE).await?;
     Ok(())
+}
+
+fn assert_writer_refuses_deleted_tenant(error: &anyhow::Error) {
+    use lorebay_core::{PersonError, SpaceError, SpaceMemberError, TaskError};
+    use lorebay_core::{SpaceAccessError::Tenant, TaskAccessError::Space, TenantError::NotFound};
+    assert!(
+        matches!(error.downcast_ref(), Some(SpaceError::Tenant(NotFound)))
+            || matches!(error.downcast_ref(), Some(PersonError::Tenant(NotFound)))
+            || matches!(
+                error.downcast_ref(),
+                Some(SpaceMemberError::Access(Tenant(NotFound)))
+            )
+            || matches!(
+                error.downcast_ref(),
+                Some(TaskError::Access(Space(Tenant(NotFound))))
+            ),
+        "{error:#}"
+    );
 }
 
 async fn active_lock_race(

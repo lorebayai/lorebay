@@ -35,7 +35,7 @@ use sea_orm::{
 use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
 use tokio::sync::{Notify, Semaphore, mpsc};
 use tokio::task::{JoinHandle, yield_now};
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 pub const PERSON_ID: &str = "019b0200-0000-7000-8000-000000000011";
@@ -395,6 +395,7 @@ async fn initialize_tenant(fixture: &Fixture) {
 
 #[derive(Default)]
 pub struct Gates {
+    pub empty_commit_delay: Option<Duration>,
     pub begin_started: Option<Arc<Notify>>,
     pub begin_finished: Option<Arc<Notify>>,
     pub before_begin: Option<Arc<Gate>>,
@@ -721,6 +722,11 @@ impl DatabaseTransactions for Transactions {
         records: &'a [WriteRecord<'a>],
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
+            if records.is_empty()
+                && let Some(delay) = self.gates.empty_commit_delay
+            {
+                sleep(delay).await;
+            }
             if let Some(gate) = &self.gates.before_commit {
                 gate.hold().await?;
             }

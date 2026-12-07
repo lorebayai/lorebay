@@ -10,7 +10,7 @@ use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::space_tenant;
 use crate::operation::object_refs;
 use crate::repository::{TenantRepository, TenantSlugRepository};
-use crate::{Caller, CallerError, Write, WriteOperation};
+use crate::{Caller, CallerError, TenantKind, Write, WriteOperation};
 
 use super::tenant_input::{TENANT_SLUG_MAX_BYTES, TenantDetails, TenantInputError, TenantSlug};
 use super::time::now_millis;
@@ -32,6 +32,8 @@ pub enum TenantError {
     NotFound,
     #[error("No one else can join {name}'s personal namespace.")]
     PersonalNamespace { name: String },
+    #[error("{name}'s personal namespace is deleted only with its account.")]
+    PersonalNamespaceDeletion { name: String },
     #[error("Tenant slug is already in use; try {suggestion}")]
     SlugTaken { suggestion: String },
 }
@@ -44,7 +46,9 @@ impl TenantError {
             Self::IdTaken => "tenant.id_taken",
             Self::Input(_) => "request.invalid_body",
             Self::NotFound => "not_found.generic",
-            Self::PersonalNamespace { .. } => "tenant.personal_namespace",
+            Self::PersonalNamespace { .. } | Self::PersonalNamespaceDeletion { .. } => {
+                "tenant.personal_namespace"
+            }
             Self::SlugTaken { .. } => "tenant.slug_taken",
         }
     }
@@ -183,6 +187,44 @@ pub async fn change_tenant(
         vec![object_refs("tenant", tenant.id, None)],
     );
     Ok(tenant.into())
+}
+
+/// The Host authorizes deletion and resolves the target tenant's `kind`; `caller` supplies attribution only.
+/// The entry's sole operation; refuses personal namespaces and retains deleted tenants' data and slugs.
+pub async fn delete_tenant(
+    write: &mut Write<'_>,
+    caller: Option<&Caller>,
+    tenant_id: &str,
+    kind: TenantKind,
+) -> Result<(), TenantError> {
+    write.begin_operation(caller)?;
+    if let Some(caller) = caller {
+        caller.person()?;
+    }
+    let repository = TenantRepository::builder()
+        .connection(write.transaction())
+        .build();
+    repository
+        .by_id(tenant_id)
+        .await?
+        .ok_or(TenantError::NotFound)?;
+    write.require_first_operation()?;
+    let tenant = repository
+        .lock_by_id(tenant_id)
+        .await?
+        .ok_or(TenantError::NotFound)?;
+    if kind == TenantKind::Personal {
+        return Err(TenantError::PersonalNamespaceDeletion { name: tenant.name });
+    }
+    let mut model = tenant.into_active_model();
+    model.deleted_at = Set(Some(stored_time(now_millis()?)?));
+    let tenant = repository.update(model).await?;
+    write.record(
+        WriteOperation::DeleteTenant,
+        tenant_id,
+        vec![object_refs("tenant", tenant.id, None)],
+    );
+    Ok(())
 }
 
 /// Missing IDs are omitted; the product controls which tenant metadata the caller may see.
