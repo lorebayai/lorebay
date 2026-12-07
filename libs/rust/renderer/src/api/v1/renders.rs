@@ -18,16 +18,16 @@ use tracing::warn;
 use utoipa::openapi::{KnownFormat, ObjectBuilder, RefOr, Schema, SchemaFormat, Type};
 use utoipa::{PartialSchema, ToSchema};
 
-use crate::job::{MAX_EXTENSION_CHARS, MAX_RENDITION_SOURCE_SIZE, SandboxJob};
+use crate::job::{MAX_EXTENSION_CHARS, SandboxJob, source_limit};
 use crate::problems::{UnrenderableProblem, render_problem};
 use crate::runtime::{CallBudget, JobError, RenderJob, Rendition, RenditionCut, render};
 use crate::sidecar::ServiceState;
-use crate::wire::{FACTS_TRAILER, JsonObject, OCTET_STREAM};
-use crate::{Facts, FileKind, PreviewKind, RenderRequest, RenditionKind, SIDECAR_KINDS};
+use crate::wire::{FACTS_TRAILER, JSON, JsonObject, OCTET_STREAM};
+use crate::{Extract, Facts, FileKind, PreviewKind, RenderRequest, RenditionKind, SIDECAR_KINDS};
 
-/// Streams a rendition followed by its facts once the sandbox exits cleanly.
+/// Streams a rendition followed by its facts once the sandbox exits cleanly; an extract streams its JSON alone.
 #[utoipa::path(post, path = "/v1/renders", request_body = RenderRequest, responses(
-    (status = 200, description = "The rendition's pack, then the Lorebay-Facts trailer", content_type = "application/octet-stream", body = inline(RenditionPack)),
+    (status = 200, description = "The rendition's pack, then the Lorebay-Facts trailer; or an extract's JSON", content((inline(RenditionPack) = "application/octet-stream"), (Extract = "application/json"))),
     (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
     (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
     (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
@@ -54,6 +54,7 @@ pub(crate) async fn post_render(State(state): State<ServiceState>, request: Requ
         return ProblemResponse::from(validation_failed(errors)).into_response();
     }
     let attempt_id = request.attempt_id;
+    let rendition_kind = request.rendition_kind;
     match render(
         &state.capacity,
         &state.sandboxes,
@@ -63,7 +64,7 @@ pub(crate) async fn post_render(State(state): State<ServiceState>, request: Requ
     )
     .await
     {
-        Ok(rendition) => match streamed(rendition) {
+        Ok(rendition) => match streamed(rendition, rendition_kind) {
             Ok(response) => response,
             Err(error) => render_problem(error.into()),
         },
@@ -91,6 +92,7 @@ impl ToSchema for RenditionPack {}
 
 const JSON_BODY_LIMIT: usize = 2 * 1024 * 1024;
 const MAX_HIDDEN_RUNS: usize = 10_000;
+const SHA256_DIGITS: usize = 64;
 
 fn facts_trailer(facts: &Facts) -> Result<HeaderMap, RenditionCut> {
     let json = serde_json::to_vec(facts)
@@ -105,10 +107,10 @@ fn facts_trailer(facts: &Facts) -> Result<HeaderMap, RenditionCut> {
 
 fn invalid_fields(request: &RenderRequest) -> Vec<InvalidField> {
     let mut errors = Vec::new();
-    if request.size > MAX_RENDITION_SOURCE_SIZE {
+    if request.size > source_limit(request.rendition_kind) {
         errors.push(invalid_field(
             "size",
-            "The source can have at most 40,000,000 bytes.",
+            "The source can have at most 40,000,000 bytes, or 100,000,000 for extract.",
         ));
     }
     if request.bound == 0 || request.bound > request.rendition_kind.bound_limit() {
@@ -117,14 +119,7 @@ fn invalid_fields(request: &RenderRequest) -> Vec<InvalidField> {
             "The bound must be positive and within the rendition kind's limit.",
         ));
     }
-    if request.hidden_runs.len() > MAX_HIDDEN_RUNS
-        || request.hidden_runs.iter().any(|run| run.start >= run.end)
-    {
-        errors.push(invalid_field(
-            "hidden_runs",
-            "Use at most 10,000 hidden runs, each starting before it ends.",
-        ));
-    }
+    errors.extend(hidden_run_errors(request));
     if request
         .extension
         .as_ref()
@@ -173,6 +168,52 @@ fn offered(kind: PreviewKind, file_kind: FileKind, rendition_kind: RenditionKind
     }
 }
 
+/// The errors of `hidden_runs` and of the `text_sha256` that must come with them on every rendition but an extract,
+/// which takes no runs and so needs no hash.
+fn hidden_run_errors(request: &RenderRequest) -> Vec<InvalidField> {
+    let mut errors = Vec::new();
+    if request.hidden_runs.len() > MAX_HIDDEN_RUNS
+        || request.hidden_runs.iter().any(|run| run.start >= run.end)
+    {
+        errors.push(invalid_field(
+            "hidden_runs",
+            "Use at most 10,000 hidden runs, each starting before it ends.",
+        ));
+    } else if request.rendition_kind == RenditionKind::Extract && !request.hidden_runs.is_empty() {
+        errors.push(invalid_field(
+            "hidden_runs",
+            "An extract takes no hidden runs.",
+        ));
+    }
+    if request
+        .text_sha256
+        .as_deref()
+        .is_some_and(|hash| !is_sha256(hash))
+    {
+        errors.push(invalid_field(
+            "text_sha256",
+            "Use the extract's text_sha256: 64 lowercase hex digits.",
+        ));
+    } else if request.rendition_kind != RenditionKind::Extract
+        && request.text_sha256.is_none()
+        && !request.hidden_runs.is_empty()
+    {
+        errors.push(invalid_field(
+            "text_sha256",
+            "Send the extract's text_sha256 with its hidden runs.",
+        ));
+    }
+    errors
+}
+
+/// Whether `hash` is a SHA-256 as 64 lowercase hex digits.
+fn is_sha256(hash: &str) -> bool {
+    hash.len() == SHA256_DIGITS
+        && hash
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
 fn invalid_field(field: &str, detail: &str) -> InvalidField {
     InvalidField::builder()
         .field(field)
@@ -194,7 +235,12 @@ fn rejected_json(rejection: JsonRejection) -> Response {
     ProblemResponse::from(problem).into_response()
 }
 
-fn streamed(rendition: Rendition) -> Result<Response, RenditionCut> {
+/// Streams the pack and then the facts trailer, or an extract's JSON alone, whose facts are always empty.
+fn streamed(rendition: Rendition, rendition_kind: RenditionKind) -> Result<Response, RenditionCut> {
+    if rendition_kind == RenditionKind::Extract {
+        let headers = [(CONTENT_TYPE, HeaderValue::from_static(JSON))];
+        return Ok((headers, Body::from_stream(rendition.bytes)).into_response());
+    }
     let trailers = facts_trailer(&rendition.facts)?;
     let frames = stream::unfold(Some((rendition.bytes, trailers)), |state| async move {
         let (mut bytes, trailers) = state?;
@@ -219,6 +265,7 @@ impl From<RenderRequest> for RenderJob {
             .size(request.size)
             .bound(request.bound)
             .hidden_runs(request.hidden_runs)
+            .text_sha256(request.text_sha256)
             .extension(request.extension)
             .build();
         Self::builder()

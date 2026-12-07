@@ -1,27 +1,31 @@
 use std::cmp::Ordering;
 use std::convert::Infallible;
+use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use axum::Json;
 use axum::Router;
 use axum::body::Body;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use bytes::Bytes;
+use futures_util::future::ready;
 use futures_util::{StreamExt, stream};
 use http_body::Frame;
 use http_body_util::StreamBody;
 use image::load_from_memory;
 use lorebay_renderer::{
-    Facts, PreviewKind, PreviewRenderer, RenderError, RenderRequest, RenderStream, RendererClient,
-    RenditionKind, SIDECAR_KINDS, read_pack,
+    Facts, FileKind, HiddenRun, PreviewKind, PreviewRenderer, RenderError, RenderRequest,
+    RenderStream, RendererClient, RenditionKind, SIDECAR_KINDS, read_pack,
 };
 use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue, RETRY_AFTER, TE, TRAILER};
 use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::sync::{Notify, watch};
+use tokio::task::yield_now;
 use tokio::time::timeout;
 use url::Url;
 use wiremock::matchers::{header, method, path};
@@ -209,11 +213,27 @@ async fn render_fails_when_response_ends_without_facts() -> Result<()> {
 
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let base = Url::parse(&format!("http://{}", listener.local_addr()?))?;
-    let client = RendererClient::new(base, vec![PreviewKind::Pdf])?;
-    let app = Router::new().route(RENDERS_PATH, post(|| async { array_facts_response() }));
+    let client = RendererClient::new(base, vec![PreviewKind::Office, PreviewKind::Pdf])?;
+    let app = Router::new().route(
+        RENDERS_PATH,
+        post(|Json(request): Json<RenderRequest>| async move {
+            if request.rendition_kind == RenditionKind::Extract {
+                cut_extract_response()
+            } else {
+                array_facts_response()
+            }
+        }),
+    );
     let (stopped, shutdown) = watch::channel(false);
     let server = tokio::spawn(lorebay_http::serve(listener, app, shutdown));
     assert_incomplete_render(client.render(&request).await?).await;
+
+    // An extract needs no trailer, so a body cut by an error must still fail rather than end as complete.
+    let mut extract = request;
+    extract.kind = PreviewKind::Office;
+    extract.file_kind = FileKind::Document;
+    extract.rendition_kind = RenditionKind::Extract;
+    assert_incomplete_render(client.render(&extract).await?).await;
     stopped.send_replace(true);
     server.await?
 }
@@ -232,6 +252,18 @@ fn array_facts_response() -> Response {
     (headers, Body::new(StreamBody::new(frames))).into_response()
 }
 
+fn cut_extract_response() -> Response {
+    let data = Ok(Frame::data(Bytes::from_static(INCOMPLETE_RENDITION)));
+    // Yielding once lets the server flush the data before the error aborts the response.
+    let cut = async {
+        yield_now().await;
+        Err(io::Error::other("the sandbox stopped mid-answer"))
+    };
+    let frames = stream::once(ready(data)).chain(stream::once(cut));
+    let headers = [(CONTENT_TYPE, "application/json")];
+    (headers, Body::new(StreamBody::new(frames))).into_response()
+}
+
 async fn assert_incomplete_render(mut render: RenderStream) {
     let mut received = Vec::new();
     let ending = loop {
@@ -246,7 +278,7 @@ async fn assert_incomplete_render(mut render: RenderStream) {
     );
     assert!(
         matches!(ending, Some(Err(RenderError::Unrenderable { reason })) if reason == "failed"),
-        "the rendition is incomplete without a facts object"
+        "an answer missing its facts, or cut short, fails as incomplete"
     );
     assert!(
         render.bytes.next().await.is_none(),
@@ -386,17 +418,99 @@ async fn assert_pack_schema(base: &Url) -> Result<()> {
         "the advertised media type carries opaque pack bytes"
     );
     assert_eq!(
+        responses["200"]["content"]["application/json"]["schema"],
+        json!({"$ref": "#/components/schemas/Extract"}),
+        "the same response advertises an extract's JSON"
+    );
+    let extract = &openapi["components"]["schemas"]["Extract"];
+    assert!(
+        extract.is_object(),
+        "the document defines the extract's schema it refers to"
+    );
+    let required = extract["required"]
+        .as_array()
+        .context("the extract's schema lists its required fields")?;
+    assert!(
+        ["text_sha256", "places"]
+            .iter()
+            .all(|field| required.contains(&json!(field))),
+        "an extract always carries its hash and its places, null or not"
+    );
+    assert_eq!(
         responses["500"]["description"], "server.internal",
         "the schema advertises renderer infrastructure failures"
     );
     Ok(())
 }
 
-async fn assert_invalid_fields_refused(base: &Url, mut request: RenderRequest) -> Result<()> {
-    request.size = 40_000_001;
-    request.extension = Some(String::new());
-    request.kind = PreviewKind::Archive;
-    let response = post_render(&Client::new(), base, &request).await?;
+async fn assert_invalid_fields_refused(base: &Url, request: RenderRequest) -> Result<()> {
+    let mut invalid = request.clone();
+    invalid.size = 40_000_001;
+    invalid.text_sha256 = Some(UPPERCASE_SHA256.to_owned());
+    invalid.extension = Some(String::new());
+    invalid.kind = PreviewKind::Archive;
+    assert_eq!(
+        refused_fields(base, &invalid).await?,
+        ["size", "text_sha256", "extension", "rendition_kind"],
+        "callers can correct every invalid field at once, a hash in lowercase hex among them"
+    );
+
+    let mut text = request.clone();
+    text.kind = PreviewKind::Office;
+    text.file_kind = FileKind::Document;
+    text.rendition_kind = RenditionKind::Text;
+    text.hidden_runs = vec![HiddenRun::builder().start(0_u64).end(1_u64).build()];
+    assert_eq!(
+        refused_fields(base, &text).await?,
+        ["text_sha256"],
+        "a text render's hidden runs need the hash of the extract they came from"
+    );
+
+    text.hidden_runs = vec![HiddenRun::builder().start(1_u64).end(1_u64).build()];
+    assert_eq!(
+        refused_fields(base, &text).await?,
+        ["hidden_runs", "text_sha256"],
+        "a text render's invalid runs still need their hash, so callers can correct both at once"
+    );
+
+    let mut extract = request;
+    extract.kind = PreviewKind::Office;
+    extract.file_kind = FileKind::Document;
+    extract.rendition_kind = RenditionKind::Extract;
+    extract.size = EXTRACT_SOURCE_LIMIT + 1;
+    extract.hidden_runs = vec![HiddenRun::builder().start(0_u64).end(1_u64).build()];
+    assert_eq!(
+        refused_fields(base, &extract).await?,
+        ["size", "hidden_runs"],
+        "an extract takes a larger source and no hidden runs, so it is not asked for their hash"
+    );
+
+    extract.size = EXTRACT_SOURCE_LIMIT;
+    extract.hidden_runs = vec![HiddenRun::builder().start(1_u64).end(1_u64).build()];
+    extract.text_sha256 = Some(LOWERCASE_SHA256.to_owned());
+    assert_eq!(
+        refused_fields(base, &extract).await?,
+        ["hidden_runs"],
+        "an extract's invalid runs name the field once"
+    );
+
+    extract.hidden_runs = Vec::new();
+    extract.text_sha256 = LOWERCASE_SHA256.get(1..).map(str::to_owned);
+    assert_eq!(
+        refused_fields(base, &extract).await?,
+        ["text_sha256"],
+        "a hash has all 64 hex digits"
+    );
+
+    extract.text_sha256 = Some(LOWERCASE_SHA256.to_owned());
+    // The source serves the PDF's bytes, not 100,000,000 of them, so a request that passes validation stops there.
+    let response = post_render(&Client::new(), base, &extract).await?;
+    assert_source_failed(response).await
+}
+
+/// Posts `request` and answers the fields its validation refusal names.
+async fn refused_fields(base: &Url, request: &RenderRequest) -> Result<Vec<String>> {
+    let response = post_render(&Client::new(), base, request).await?;
     let problem = read_problem(
         response,
         StatusCode::UNPROCESSABLE_ENTITY,
@@ -404,24 +518,21 @@ async fn assert_invalid_fields_refused(base: &Url, mut request: RenderRequest) -
         "Some values in this call aren't valid.",
     )
     .await?;
-    let fields: Vec<&str> = problem["errors"]
+    Ok(problem["errors"]
         .as_array()
         .context("validation lists its fields")?
         .iter()
-        .filter_map(|error| error["field"].as_str())
-        .collect();
-    assert_eq!(
-        fields,
-        ["size", "extension", "rendition_kind"],
-        "callers can correct every invalid field at once"
-    );
-    Ok(())
+        .filter_map(|error| error["field"].as_str().map(str::to_owned))
+        .collect())
 }
 
 const ARRAY_FACTS: &str = "W10";
+const EXTRACT_SOURCE_LIMIT: u64 = 100_000_000;
 const FACTS_TRAILER: &str = "lorebay-facts";
 const INCOMPLETE_RENDITION: &[u8] = b"rendition bytes before facts";
+const LOWERCASE_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 const PAGES_BOUND: u64 = 100_000_000;
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 const SOURCE_WITNESS_TIMEOUT: Duration = Duration::from_secs(10);
 const STILL_BOUND: u64 = 4_000_000;
+const UPPERCASE_SHA256: &str = "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855";

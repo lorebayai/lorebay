@@ -210,6 +210,7 @@ pub async fn post_render(http: &Client, base: &Url, request: &RenderRequest) -> 
             "rendition_kind": request.rendition_kind,
             "bound": request.bound,
             "hidden_runs": request.hidden_runs,
+            "text_sha256": request.text_sha256,
             "extension": request.extension,
             "source": request.source.as_str(),
             "grant": request.grant.expose(),

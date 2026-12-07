@@ -27,14 +27,26 @@ mod convert;
 #[cfg(feature = "sidecar")]
 mod cut;
 #[cfg(feature = "sidecar")]
+mod hidden;
+#[cfg(feature = "sidecar")]
 mod job;
 #[cfg(feature = "sidecar")]
 mod media;
+#[cfg(feature = "sidecar")]
+mod odf;
+#[cfg(feature = "sidecar")]
+mod odf_shape;
+#[cfg(feature = "sidecar")]
+mod odf_style;
+#[cfg(feature = "sidecar")]
+mod office;
 mod pack;
 #[cfg(feature = "sidecar")]
 mod page;
 #[cfg(feature = "sidecar")]
 mod pdf;
+#[cfg(feature = "sidecar")]
+mod places;
 #[cfg(feature = "sidecar")]
 mod probe;
 #[cfg(feature = "sidecar")]
@@ -57,6 +69,10 @@ mod source;
 mod stdio;
 #[cfg(feature = "sidecar")]
 mod sweeper;
+#[cfg(feature = "sidecar")]
+mod table;
+#[cfg(feature = "sidecar")]
+mod text;
 #[cfg(feature = "sidecar")]
 mod tool;
 mod wire;

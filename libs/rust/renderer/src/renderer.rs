@@ -19,6 +19,7 @@ use crate::{Config, FileKind, HiddenRun, RenderStream, RenditionKind};
 pub const SIDECAR_KINDS: &[PreviewKind] = &[
     PreviewKind::Archive,
     PreviewKind::Media,
+    PreviewKind::Office,
     PreviewKind::Page,
     PreviewKind::Pdf,
 ];
@@ -78,10 +79,18 @@ pub struct RenderRequest {
     pub rendition_kind: RenditionKind,
     /// The rendition's byte bound. Past it the render fails.
     pub bound: u64,
-    /// At most 10,000 byte ranges of the extracted text that Core hides, `end` excluded.
+    /// At most 10,000 byte ranges of the extracted text that Core hides, `end` excluded; an `extract` takes none.
     #[builder(default = Vec::new())]
     #[serde(default, deserialize_with = "deserialize_objects")]
     pub hidden_runs: Vec<HiddenRun>,
+    /// The `text_sha256` of the extract the hidden runs came from, as 64 lowercase hex digits; required whenever
+    /// `hidden_runs` is not empty. A `text` render whose text hashes otherwise answers `text_changed`. A file whose
+    /// text changes at every conversion, such as a cell computed from one that reads the clock, answers it again after
+    /// a fresh extract, so retry at most once.
+    #[builder(default = None)]
+    #[serde(default)]
+    #[cfg_attr(feature = "sidecar", schema(pattern = "^[0-9a-f]{64}$"))]
+    pub text_sha256: Option<String>,
     /// The file name's extension, without its dot.
     #[builder(default = None)]
     pub extension: Option<String>,

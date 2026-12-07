@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 use crate::Facts;
 use crate::capacity::Capacity;
-use crate::job::{EXIT_PASSWORD_PROTECTED, RenditionHead, SandboxJob};
+use crate::job::{EXIT_PASSWORD_PROTECTED, EXIT_TEXT_CHANGED, RenditionHead, SandboxJob};
 use crate::sandbox::{DockerSandboxes, Removal};
 use crate::source::HttpSources;
 use crate::wire::{JOB_TIMEOUT, JsonObject};
@@ -41,6 +41,8 @@ pub(crate) enum JobError {
     ShuttingDown,
     #[error("the render source failed: {0}")]
     Source(#[source] BoxError),
+    #[error("the text differs from the extract the hidden runs came from")]
+    TextChanged,
 }
 
 /// Why a rendition's answer ended before its trailer.
@@ -236,6 +238,7 @@ impl Running {
         }
         match (&mut self.exit).await {
             Ok(code) if code == i64::from(EXIT_PASSWORD_PROTECTED) => JobError::PasswordProtected,
+            Ok(code) if code == i64::from(EXIT_TEXT_CHANGED) => JobError::TextChanged,
             Ok(code) => cut(format!("the sandbox exited {code} with no rendition")).into(),
             Err(error) => JobError::Sandbox(error),
         }

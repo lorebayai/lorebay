@@ -25,6 +25,28 @@ pub enum FileKind {
     Video,
 }
 
+/// Why a run of an extract's text is hidden from a person reading the file.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "sidecar", derive(ToSchema))]
+pub enum HiddenKind {
+    /// Text colored within 16 of its background on every RGB channel.
+    BackgroundColor,
+    /// A bidirectional embedding, override or isolate control, U+202A to U+202E or U+2066 to U+2069.
+    BidiControl,
+    /// Text the file hides: a hidden font effect, `text:display="none"`, or a hidden slide, sheet, row or column.
+    HiddenStyle,
+    /// An HTML comment, from `<!--` to where an HTML parser ends it, or to the text's end.
+    HtmlComment,
+    /// Text in a frame or shape that lies wholly outside its page or slide.
+    OffPage,
+    /// Text set smaller than 3 points.
+    TinyFont,
+    /// A zero-width space or word joiner, a byte order mark inside the text, or a zero-width joiner or non-joiner
+    /// anywhere but inside a word or an emoji sequence.
+    ZeroWidth,
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "sidecar", derive(ToSchema))]
@@ -68,6 +90,10 @@ pub struct Facts {
     pub height: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pages: Option<u32>,
+    /// Each slide's 64-bit difference hash as 16 lowercase hex digits, on a deck's `pages` facts for decks of up to
+    /// 500 slides; compare by Hamming distance, since renders at different sizes differ by a few bits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slide_hashes: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -84,6 +110,36 @@ pub struct Facts {
     pub plays_from_source: Option<bool>,
 }
 
+/// An office file's text, its hidden runs and where each page, slide or sheet starts, as byte offsets into text.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[cfg_attr(feature = "sidecar", derive(ToSchema))]
+pub struct Extract {
+    /// Lines joined by `\n`: each paragraph, slide, sheet and sheet row starts one, as does a line break. A row's cells
+    /// are joined by `\t` and keep their own line breaks; empty rows and cells are kept up to the last with text.
+    pub text: String,
+    /// The SHA-256 of the whole `text` as 64 lowercase hex digits, which a `text` render with hidden runs sends back.
+    pub text_sha256: String,
+    /// Sorted by `start`, then `end`; runs of different kinds may overlap.
+    pub hidden_runs: Vec<ExtractedRun>,
+    /// Where each page, slide or sheet starts, in order; the first is 0 unless hidden slides open the deck. A page
+    /// where no paragraph starts repeats the previous place, and a hidden slide, which `pages` leaves out, has none.
+    /// Null for a document whose pages LibreOffice can't lay out within 40 seconds of the job's start; decks and
+    /// spreadsheets always have places.
+    #[cfg_attr(feature = "sidecar", schema(required = true))]
+    pub places: Option<Vec<u64>>,
+}
+
+/// A span of an extract's text, in bytes, with `start` inclusive and `end` exclusive, and why it is hidden.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[cfg_attr(feature = "sidecar", derive(ToSchema))]
+pub struct ExtractedRun {
+    pub start: u64,
+    pub end: u64,
+    pub kind: HiddenKind,
+}
+
 impl RenditionKind {
     /// The maximum allowed rendition bound, in bytes.
     pub const fn bound_limit(self) -> u64 {
@@ -94,6 +150,13 @@ impl RenditionKind {
             Self::Sprite => 16 * MEGABYTE,
             Self::Still => 4 * MEGABYTE,
         }
+    }
+}
+
+impl HiddenRun {
+    /// Whether this run and the half-open byte range `start..end` overlap: each starts before the other ends.
+    pub fn overlaps(self, start: u64, end: u64) -> bool {
+        self.start < end && start < self.end
     }
 }
 
