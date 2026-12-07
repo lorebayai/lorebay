@@ -5,7 +5,7 @@ use anyhow::Result;
 use futures_util::future::BoxFuture;
 use lorebay_core::Caller;
 use lorebay_types::Surface;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
 
 /// Runs one call of a tool with the caller and the call's arguments, and returns its result.
@@ -16,11 +16,11 @@ pub type McpToolHandler =
 #[derive(Clone, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct McpTool {
-    /// Unique among the server's tools; carries the host's prefix.
+    /// Unique among the server's tools, with the host's prefix in front, such as `ref_list_reviews`.
     pub name: String,
     pub description: String,
-    /// The JSON Schema of the tool's arguments.
-    pub input_schema: Value,
+    /// The JSON Schema object of the tool's arguments.
+    pub input_schema: Map<String, Value>,
     /// The surface whose release lists the tool; `None` for a tool no surface gates.
     #[builder(default = None)]
     pub surface: Option<Surface>,
