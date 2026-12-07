@@ -4,7 +4,13 @@ import { sampleCounts } from "./frame";
 import { matchRoute, routePath } from "../routes";
 import { useSampleMe } from "./me-navigation";
 import { world } from "@lorebay/ui/story-data";
-import { useContext, useEffect, useState, useSyncExternalStore } from "react";
+import {
+  useContext,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import {
   MyAgentsView,
   type MyAgentsViewProps,
@@ -94,6 +100,10 @@ type StoryProps = {
     onNavigate: (href: string) => void;
     onOpenAgent: (id: string) => void;
   };
+  refusals?: Readonly<Record<string, string>>;
+  myAgentsBand?: ReactNode;
+  myAgentsSetupLine?: ReactNode;
+  agentRefusalEnd?: Readonly<Record<string, ReactNode>>;
 };
 type Selection = MyAgentsViewProps["selection"];
 type History = NonNullable<MyAgentsViewProps["history"]>[number];
@@ -310,6 +320,10 @@ export function PeopleAgentsStory({
 
   phone: forcePhone = false,
   linked,
+  refusals,
+  myAgentsBand,
+  myAgentsSetupLine,
+  agentRefusalEnd,
 }: StoryProps) {
   const webBase = useContext(FrameWebBase);
   const routedFrame = useRoutedSpaceFrame();
@@ -322,7 +336,10 @@ export function PeopleAgentsStory({
   const answerStore =
     requestSession && linked ? storySession : standaloneAnswers;
   const phone = useStoryPhone(forcePhone);
-  const initial = rosterSample(mode);
+  const initial = rosterSample(mode).map((record) => {
+    const refusal = refusals?.[record.id];
+    return refusal ? { ...record, refusal } : record;
+  });
   const [ownRecords, setOwnRecords] = useState<readonly AgentRecord[]>(initial);
   const actorId = signedIn?.access.id ?? world.me.personal;
   const records = (linked?.records ?? ownRecords).map((record) => {
@@ -1061,6 +1078,9 @@ export function PeopleAgentsStory({
       onRefresh={() => {
         setState("ready");
       }}
+      myAgentsBand={myAgentsBand}
+      myAgentsSetupLine={myAgentsSetupLine}
+      agentRefusalEnd={agentRefusalEnd}
     />,
   );
   return (

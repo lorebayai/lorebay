@@ -17,6 +17,19 @@
   font: var(--type-label-md);
 }
 
+.namespaceTrigger {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.namespaceTrigger[data-compact] {
+  min-block-size: var(--space-target-touch);
+}
+
 .namespaceName {
   min-inline-size: 0;
   overflow: hidden;

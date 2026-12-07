@@ -70,6 +70,8 @@ export type InboxViewProps = InboxContentProps & (FramedInbox | UnframedInbox);
 
 interface InboxContentProps {
   namespaceId: string;
+  inboxBanner?: ReactNode;
+  inboxPaneDetails?: Readonly<Record<string, ReactNode>>;
   navigation: RouteNavigation;
   webBase?: string;
   backHref?: string;

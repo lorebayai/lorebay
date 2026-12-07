@@ -26,6 +26,7 @@ import {
 import { framePerson } from "../../../../sample/space-access";
 import { refuseClipboard } from "../../../../sample/story-clipboard";
 import { personalFirstSpaceStory } from "../../../../sample/personal-first-space-story";
+import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { SpaceSettingsStory } from "../../../../sample/space-settings-story";
 
@@ -39,7 +40,12 @@ type Story = StoryObj<typeof meta>;
 
 export const Access: Story = {
   name: "Access choices",
-  args: { state: "access" },
+  args: {
+    state: "access",
+    visibilityConfirmNotice: (
+      <SlotPlaceholder name="visibilityConfirmNotice" layout="block" />
+    ),
+  },
 };
 
 export const AccessPhone: Story = {
@@ -69,7 +75,12 @@ export const AdminPhone: Story = {
 
 export const Advanced: Story = {
   name: "Advanced",
-  args: { state: "advanced" },
+  args: {
+    state: "advanced",
+    spaceAdvancedSettings: (
+      <SlotPlaceholder name="spaceAdvancedSettings" layout="block" />
+    ),
+  },
 };
 
 export const AdvancedPhone: Story = {
@@ -222,7 +233,10 @@ export const Phone: Story = {
 
 export const ReadOnly: Story = {
   name: "Read-only hold",
-  args: { state: "read-only" },
+  args: {
+    state: "read-only",
+    spaceBanner: <SlotPlaceholder name="spaceBanner" layout="block" />,
+  },
 };
 
 export const ReadOnlyPhone: Story = {

@@ -1,6 +1,7 @@
 import { expect, waitFor, within } from "storybook/test";
 import { routePath } from "../../../../routes";
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import { action } from "storybook/actions";
 import { accountProviders } from "../../../../sample/account";
 import { passwordRule } from "./account-validation";
@@ -35,7 +36,14 @@ function story(
   };
 }
 
-export const Default: Story = { ...story("sign-up:default"), name: "Sign up" };
+export const Default: Story = {
+  ...story("sign-up:default"),
+  args: {
+    state: "sign-up:default",
+    signUpNotice: <SlotPlaceholder name="signUpNotice" layout="block" />,
+  },
+  name: "Sign up",
+};
 export const DefaultPhone: Story = {
   ...story("sign-up:default", true),
   name: "Sign up on a phone",

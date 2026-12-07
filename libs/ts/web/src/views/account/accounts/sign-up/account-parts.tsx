@@ -369,6 +369,7 @@ export function AccountAuthPanel({
   description,
   notice,
   noticeBeforeProviders = false,
+  before,
   offline,
   busy,
   loadingLabel,
@@ -389,6 +390,7 @@ export function AccountAuthPanel({
   description?: ReactNode;
   notice?: AccountNotice;
   noticeBeforeProviders?: boolean;
+  before?: ReactNode;
   offline?: boolean;
   busy?: AccountBusy;
   loadingLabel: string;
@@ -415,6 +417,7 @@ export function AccountAuthPanel({
       description={description}
       footer={footer}
     >
+      {before}
       {noticeBeforeProviders && alert}
       {providers}
       {!noticeBeforeProviders && alert}

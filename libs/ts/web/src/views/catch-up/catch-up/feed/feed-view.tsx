@@ -71,6 +71,7 @@ export type FeedViewProps = {
   backHref?: string;
   onBack?: () => void;
   notice?: SpaceNoticeData;
+  spaceBanner?: ReactNode;
   scope?: string;
   filter: {
     fields: readonly FilterField[];
@@ -472,6 +473,7 @@ export function FeedView(props: FeedViewProps) {
           )
         }
       />
+      {props.spaceBanner}
       <SpaceNotice notice={props.notice} />
       <div className={css.tools}>
         {props.phone ? (

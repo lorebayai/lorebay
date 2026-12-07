@@ -21,6 +21,7 @@ import {
   useRef,
   useState,
   type MouseEvent,
+  type ReactNode,
 } from "react";
 import { HealthView } from "../views/spaces/knowledge/health/health-view";
 import { KnowledgeView } from "../views/spaces/knowledge/library/knowledge-view";
@@ -121,6 +122,7 @@ export interface KnowledgeStoryProps {
   phone?: boolean;
 
   linkedLibrary?: LinkedKnowledgeLibrary;
+  limitLineEnd?: ReactNode;
 }
 
 export function KnowledgeStory(props: KnowledgeStoryProps) {
@@ -129,6 +131,7 @@ export function KnowledgeStory(props: KnowledgeStoryProps) {
     phone = false,
 
     linkedLibrary,
+    limitLineEnd,
   } = props;
   return (
     <KnowledgeScenario
@@ -137,6 +140,7 @@ export function KnowledgeStory(props: KnowledgeStoryProps) {
       phone={phone}
 
       linkedLibrary={linkedLibrary}
+      limitLineEnd={limitLineEnd}
     />
   );
 }
@@ -146,8 +150,9 @@ function KnowledgeScenario({
   phone,
 
   linkedLibrary,
-}: Required<Omit<KnowledgeStoryProps, "linkedLibrary">> &
-  Pick<KnowledgeStoryProps, "linkedLibrary">) {
+  limitLineEnd,
+}: Required<Omit<KnowledgeStoryProps, "linkedLibrary" | "limitLineEnd">> &
+  Pick<KnowledgeStoryProps, "linkedLibrary" | "limitLineEnd">) {
   const webBase = useContext(FrameWebBase);
   const session = useSpaceStorySession();
   const routedReader = useSpaceStoryReader();
@@ -682,6 +687,7 @@ function KnowledgeScenario({
                 ? { required: 7, remaining: 0 }
                 : undefined
             }
+            limitLineEnd={limitLineEnd}
             ruleUse={Number(
               ((ruleLimit.used / ruleLimit.max) * 100).toFixed(2),
             )}

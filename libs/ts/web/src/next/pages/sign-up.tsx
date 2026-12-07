@@ -1,7 +1,10 @@
+import { host } from "@host";
+
 import { releasedSurfaces, signUpOffered } from "../../capabilities";
-import { readAccountDiscovery } from "../../server/discovery";
+import { readAccountDiscovery, readDiscovery } from "../../server/discovery";
 import { gate } from "../../server/gate";
 import type { SetupLinkContext } from "../../server/auth";
+import { slotContext } from "../../slots";
 import { signUpAction } from "../actions/sign-up";
 import {
   challengeDelivery,
@@ -43,6 +46,9 @@ export async function SignUpPageContent({
   const botCheck = await documentBotCheck(
     signUpOffered(discovery, Boolean(setup)) ? config : null,
   );
+  const notice = host.slots.signUpNotice?.(
+    slotContext(await readDiscovery(), null, null),
+  );
   return (
     <SignUpClient
       action={signUpAction.bind(null, next, setup)}
@@ -59,6 +65,7 @@ export async function SignUpPageContent({
       delivery={botCheck ? await challengeDelivery() : undefined}
       botCheck={botCheck}
       signInHref={releasedEntryAddress("sign_in", released, next)}
+      signUpNotice={notice}
     />
   );
 }

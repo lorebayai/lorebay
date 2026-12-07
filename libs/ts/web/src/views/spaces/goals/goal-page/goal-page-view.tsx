@@ -85,6 +85,7 @@ export interface GoalPageViewProps extends SceneNavigation {
   menu?: readonly { label: string; run: () => void }[];
   pin?: RecordPinControls;
   availability?: ReactNode;
+  spaceBanner?: ReactNode;
   tab: GoalTab;
   onTab: (tab: GoalTab) => void;
   dialog?: GoalDialog;
@@ -311,6 +312,7 @@ function GoalPage(input: GoalPageViewProps) {
     onComments,
     menu,
     availability,
+    spaceBanner,
     tab,
     onTab,
     dialog,
@@ -445,6 +447,7 @@ function GoalPage(input: GoalPageViewProps) {
             )}
             <h1>{title}</h1>
           </div>
+          {spaceBanner}
           <StatusLine {...status} />
           {availability}
         </header>

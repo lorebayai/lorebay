@@ -8,12 +8,15 @@ import {
   webAddress,
 } from "../../server/address";
 import { WebApiError } from "../../server/caller";
+import { readDiscovery } from "../../server/discovery";
 import { readFrameProjection, readFrameTimeZone } from "../../server/frame";
 import { isInboxScopeDenial, readInboxAccess } from "../../server/gate";
+import { pageNamespace } from "../../server/namespace";
 import {
   AccountStoreUnreachable,
   endSessionOnRefusal,
 } from "../../server/session";
+import { slotContext } from "../../slots";
 import { LinkNoticeView } from "../../shell/link-notice/link-notice-view";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
 import {
@@ -140,12 +143,16 @@ export default async function InboxPage({
     return { ok: true, value: { execute } };
   };
 
+  const ctx = slotContext(await readDiscovery(), await pageNamespace(), null);
+
   return (
     <InboxClient
       key={`${String(result.scope.viewer.length)}:${result.scope.viewer}${result.scope.namespaceId}`}
       {...result}
       actions={{ focusInbox, olderInbox, refreshInbox, prepare }}
       webBase={host.bases.web}
+      inboxBanner={host.slots.inboxBanner?.(ctx)}
+      notificationGroups={host.slots.notificationGroups?.(ctx) ?? null}
     />
   );
 }

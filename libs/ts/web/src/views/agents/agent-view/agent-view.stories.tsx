@@ -1,3 +1,4 @@
+import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import { world } from "@lorebay/ui/story-data";
 import { routePath, type RouteId } from "../../../routes";
 import { sharedFrame } from "../../../sample/frame";
@@ -43,7 +44,14 @@ export const AsPagePhone: Story = {
   ...story("as-page", true),
   name: "As a page on a phone",
 };
-export const Default: Story = { ...story("default"), name: "Waits on you" };
+export const Default: Story = {
+  ...story("default"),
+  name: "Waits on you",
+  args: {
+    state: "default",
+    agentViewLines: <SlotPlaceholder name="agentViewLines" layout="block" />,
+  },
+};
 export const DefaultPhone: Story = {
   ...story("default", true),
   name: "Waits on you on a phone",

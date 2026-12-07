@@ -7,6 +7,7 @@ import { AppFrame } from "./app-frame";
 import { Button } from "@lorebay/ui/button";
 import { Link } from "@lorebay/ui/link";
 import { PageHeader } from "@lorebay/ui/page-header";
+import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import { brokenStoryLogo, orgLogos, world } from "@lorebay/ui/story-data";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
@@ -170,7 +171,16 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 const phone = { viewport: { value: "phone", isRotated: false } };
 
-export const InboxSelected: Story = { name: "The Inbox selected", args: inbox };
+export const InboxSelected: Story = {
+  name: "The Inbox selected",
+  args: {
+    ...inbox,
+    navItems: [{ id: "navItems", label: "‹navItems›", href: "#navItems" }],
+    namespaceMenuEnd: (
+      <SlotPlaceholder name="namespaceMenuEnd" layout="block" />
+    ),
+  },
+};
 export const EverySection: Story = { name: "Space shell, every section" };
 export const FewerSections: Story = {
   name: "Space shell, fewer sections",

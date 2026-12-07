@@ -4,7 +4,8 @@ import { coverColors } from "@lorebay/ui/cover";
 import { Icon } from "@lorebay/ui/icon";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { FileText } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { filled } from "../../../../slots";
 import { mostRead, type Entry, type Folder } from "./model";
 import styles from "./knowledge-view.module.css";
 
@@ -55,12 +56,14 @@ export function RulesLimit({
   attempt,
   setBy,
   phone,
+  end,
 }: {
   count: number;
   percent?: number;
   attempt?: { required: number; remaining: number };
   setBy: string;
   phone?: boolean;
+  end?: ReactNode;
 }) {
   return (
     <div className={styles.limit} data-phone={phone || undefined}>
@@ -68,6 +71,8 @@ export function RulesLimit({
         {count} {count === 1 ? "Rule" : "Rules"}
         {percent !== undefined && ` · ${String(percent)}% of the Rules limit`} ·
         set by {setBy}
+        {filled(end) && " "}
+        {end}
       </p>
       <p>
         Agents read these first. Lorebay can’t force an agent to follow them.

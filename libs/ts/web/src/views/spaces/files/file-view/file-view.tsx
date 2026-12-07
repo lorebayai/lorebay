@@ -117,6 +117,7 @@ export interface FileViewProps extends SceneNavigation {
     | "no-access";
   blockedReason?: string;
   readOnlyNotice?: ReactNode;
+  spaceBanner?: ReactNode;
   address: FileAddress;
   files: readonly FileViewRecord[];
   permissions: FilePermissions;
@@ -637,6 +638,7 @@ function FileRecordView({
   state = "ready",
   blockedReason,
   readOnlyNotice,
+  spaceBanner,
   address,
   files,
   permissions,
@@ -858,6 +860,7 @@ function FileRecordView({
             : undefined
         }
         hideTitle={paneHeader}
+        spaceBanner={spaceBanner}
         fileContext={
           file &&
           copy && {
@@ -1596,6 +1599,7 @@ function FileRecordView({
           }
         />
       )}
+      {!paneHeader && spaceBanner}
       {offline && <OfflineNotice onRetry={onRetry} />}
       {receipt && (
         <Notice tone="success" role="status">

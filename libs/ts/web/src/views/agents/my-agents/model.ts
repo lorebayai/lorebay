@@ -66,6 +66,8 @@ export interface AgentRecord extends AgentIdentity {
   request?: Request;
   decisionTint?: 1 | 2 | 3;
   bringBack?: () => void;
+  /** The sentence of a server's own limit that refuses the agent. */
+  refusal?: string;
 }
 
 export interface AgentActions {

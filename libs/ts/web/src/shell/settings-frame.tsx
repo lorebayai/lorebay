@@ -13,7 +13,7 @@ import {
   type SettingsNavSection,
 } from "@lorebay/ui/settings-nav";
 import { UserMenuMe, type UserMenuMeLabels } from "@lorebay/ui/user-menu";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Blocks } from "lucide-react";
 import {
   createContext,
   useContext,
@@ -24,6 +24,7 @@ import {
 } from "react";
 import { isReleased } from "../capabilities";
 import { routes, type RouteId } from "../routes";
+import type { NavEntry } from "../slots";
 import {
   AppFrame,
   FrameWebBase,
@@ -53,6 +54,8 @@ export type SettingsFrameData = Omit<
   | "accountLinks"
 > & {
   personalLinks: Partial<FramePersonalLinks>;
+  /** The server's entries for the settings this frame draws. */
+  settingsNavItems?: readonly NavEntry[];
   settingsNamespace?: {
     slug: string;
     kind: "org" | "personal";
@@ -166,6 +169,7 @@ export function SettingsFrame({
   const {
     released,
     restrictedTo,
+    settingsNavItems,
     viewer,
     namespace,
     phoneNotificationsSummary,
@@ -270,10 +274,22 @@ export function SettingsFrame({
         sections={(inNamespace ? visibleNamespace : visiblePersonal).map(
           ({ id }) => id,
         )}
-        entries={[]}
+        entries={(settingsNavItems ?? []).map(({ id, label }) => ({
+          id: `host:${id}`,
+          label,
+          icon: Blocks,
+        }))}
         externals={externals}
         current={!compact && !unavailable ? screen : undefined}
         onSelect={(id) => {
+          const hostEntry = settingsNavItems?.find(
+            (entry) => `host:${entry.id}` === id,
+          );
+          if (hostEntry) {
+            setIndex(null);
+            onNavigate(hostEntry.href);
+            return;
+          }
           const entry = visibleNamespace.find((entry) => entry.id === id);
           const personalEntry = visiblePersonal.find(
             (entry) => entry.id === id,
@@ -306,7 +322,8 @@ export function SettingsFrame({
     !unavailable &&
     allowedRoute("namespace_settings") &&
     activeNamespace?.permissions.has("read_tenant") &&
-    visibleNamespace.length > 0;
+    (visibleNamespace.length > 0 ||
+      (inNamespace && (settingsNavItems?.length ?? 0) > 0));
   const computerOnly = [
     ...(visibleNamespace.some(({ id }) => id === "members") &&
     allowedRoute("member") &&
@@ -446,6 +463,13 @@ export function SettingsFrame({
                         allowedRoute("settings_tokens") &&
                         allowedRoute("settings_profile") &&
                         isReleased("account_deletion", released),
+                      entries: inNamespace
+                        ? undefined
+                        : settingsNavItems?.map(({ id, label, href }) => ({
+                            id: `host:${id}`,
+                            label,
+                            href,
+                          })),
                       onNavigate: follow,
                     }}
                     summaries={{ notifications: phoneNotificationsSummary }}

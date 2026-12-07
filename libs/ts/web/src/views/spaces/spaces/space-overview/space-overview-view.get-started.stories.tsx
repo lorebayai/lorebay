@@ -1,3 +1,4 @@
+import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { SpaceOverviewStory } from "../../../../sample/space-overview-story";
 
@@ -33,7 +34,10 @@ export const SetupAgentIdlePhone: Story = {
 
 export const SetupJoin: Story = {
   name: "Get started, one of two steps done",
-  args: { state: "setup-join" },
+  args: {
+    state: "setup-join",
+    setupCardLine: <SlotPlaceholder name="setupCardLine" layout="block" />,
+  },
 };
 
 export const SetupJoinPhone: Story = {

@@ -1151,6 +1151,7 @@ function InboxContent(projection: InboxViewProps) {
             Offline · Your picks stay held until you’re back online.
           </OfflineNotice>
         )}
+        {view.inboxBanner}
         <InboxTabs
           allTab={allTab}
           tab={tab}

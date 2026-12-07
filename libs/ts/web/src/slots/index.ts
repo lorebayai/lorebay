@@ -1,0 +1,132 @@
+import type { ReactNode } from "react";
+
+import type { Discovery } from "../api/discovery";
+import { releasedSurfaces } from "../capabilities";
+import type { HostContext } from "../host";
+
+/** An entry a host adds to a navigation; `href` is a web address. */
+export interface NavEntry {
+  readonly id: string;
+  readonly label: string;
+  readonly href: string;
+}
+
+/** A row of an org's Members page. */
+export interface SlotPerson {
+  readonly id: string;
+  readonly username: string;
+  readonly name: string;
+}
+
+/** An agent on My agents, on its view or in the agents registry. */
+export interface SlotAgent {
+  readonly id: string;
+  readonly name: string;
+}
+
+/** A saved Home widget of a host's own kind. */
+export interface SlotWidget {
+  readonly id: string;
+  readonly kind: string;
+}
+
+/** A product's own request in the Inbox's pane. */
+export interface SlotRequest {
+  readonly id: string;
+  readonly key: string;
+}
+
+/** One limit Entitlements reports: what is used, what it includes, where it stops a write, and who set it. */
+export interface SlotLimit {
+  readonly kind: string;
+  readonly used: number;
+  readonly included: number;
+  readonly stop: number;
+  readonly set_by: string;
+}
+
+/** Add people's state while the typed name matches nobody in the namespace; `space` is the space's ID. */
+export interface AddPeopleForm {
+  readonly text: string;
+  readonly space: string;
+  readonly spaceRole: string;
+}
+
+/** The kind choices of the Inbox's All tab, as `list_inbox` takes them. */
+export const inboxKindChoices = [
+  "requests",
+  "results_and_tasks",
+  "goals",
+  "people_and_spaces",
+  "security",
+] as const;
+
+export type InboxKindChoice = (typeof inboxKindChoices)[number];
+
+/** A host's label for the one kind choice its own updates file under. */
+export interface NotificationGroup {
+  readonly choice: InboxKindChoice;
+  readonly label: string;
+}
+
+/** A host's fills, by the place on a shared page each sits; an absent fill draws nothing. */
+export interface Slots {
+  readonly spaceBanner?: (ctx: HostContext) => ReactNode;
+  readonly membersHeader?: (ctx: HostContext) => ReactNode;
+  readonly memberRowEnd?: (ctx: HostContext, person: SlotPerson) => ReactNode;
+  readonly membersFooter?: (ctx: HostContext) => ReactNode;
+  readonly inboxBanner?: (ctx: HostContext) => ReactNode;
+  readonly navItems?: (ctx: HostContext) => readonly NavEntry[];
+  /** Called with `ctx.namespace` null for the person's own Settings. */
+  readonly settingsNavItems?: (ctx: HostContext) => readonly NavEntry[];
+  readonly namespaceMenuEnd?: (ctx: HostContext) => ReactNode;
+  readonly limitLineEnd?: (ctx: HostContext, limit: SlotLimit) => ReactNode;
+  readonly spacesTabEmpty?: (ctx: HostContext) => ReactNode;
+  readonly homeEmpty?: (ctx: HostContext) => ReactNode;
+  readonly homeUpkeep?: (ctx: HostContext) => ReactNode;
+  /** `null` draws the widget's one-line "can't show" form. */
+  readonly hostWidget?: (ctx: HostContext, widget: SlotWidget) => ReactNode;
+  readonly inboxPaneDetails?: (
+    ctx: HostContext,
+    request: SlotRequest,
+  ) => ReactNode;
+  readonly notificationGroups?: (ctx: HostContext) => NotificationGroup | null;
+  readonly storageFooter?: (ctx: HostContext) => ReactNode;
+  readonly spaceAdvancedSettings?: (ctx: HostContext) => ReactNode;
+  readonly visibilityConfirmNotice?: (ctx: HostContext) => ReactNode;
+  readonly addPeopleOutside?: (
+    ctx: HostContext,
+    form: AddPeopleForm,
+  ) => ReactNode;
+  readonly personalSpaceLineEnd?: (ctx: HostContext) => ReactNode;
+  readonly setupCardLine?: (ctx: HostContext) => ReactNode;
+  readonly myAgentsBand?: (ctx: HostContext) => ReactNode;
+  readonly myAgentsSetupLine?: (ctx: HostContext) => ReactNode;
+  readonly agentRefusalEnd?: (ctx: HostContext, agent: SlotAgent) => ReactNode;
+  readonly agentViewLines?: (ctx: HostContext, agent: SlotAgent) => ReactNode;
+  readonly agentRegistryTop?: (ctx: HostContext) => ReactNode;
+  readonly agentRegistryRowEnd?: (
+    ctx: HostContext,
+    agent: SlotAgent,
+  ) => ReactNode;
+  readonly signUpNotice?: (ctx: HostContext) => ReactNode;
+}
+
+/** The context every fill takes, for the page's namespace and, on a space's pages, its space. */
+export function slotContext(
+  discovery: Pick<Discovery, "surfaces" | "capabilities">,
+  namespace: HostContext["namespace"],
+  space: HostContext["space"],
+): HostContext {
+  return {
+    surfaces: releasedSurfaces(discovery),
+    capabilities: discovery.capabilities,
+    namespace,
+    space,
+  };
+}
+
+/** Whether a fill drew something; layouts that wrap a fill check this before drawing their frame. */
+export function filled(node: ReactNode): boolean {
+  return node !== undefined && node !== null && node !== false && node !== "";
+}

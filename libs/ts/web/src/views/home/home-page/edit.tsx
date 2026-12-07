@@ -225,12 +225,14 @@ function Gallery({
   onAdd,
   preview,
   spaces,
+  homeUpkeep,
 }: {
   gallery: readonly GalleryOption[];
   itemCount: number;
   onAdd: (kind: string, spaceId?: string) => boolean;
   preview: (kind: string, spaceId?: string) => ReactNode;
   spaces: readonly Space[];
+  homeUpkeep?: ReactNode;
 }) {
   const id = useId();
   const limitId = useId();
@@ -334,6 +336,7 @@ function Gallery({
                 </article>
               );
             })}
+            {categoryNames.get(group) === "Upkeep" && homeUpkeep}
           </div>
         </section>
       </div>
@@ -353,6 +356,7 @@ export function EditPanels({
   onAdd,
   preview,
   spaces,
+  homeUpkeep,
 }: {
   panel: Panel | null;
   onClose: () => void;
@@ -364,6 +368,7 @@ export function EditPanels({
   onAdd: (kind: string, spaceId?: string) => boolean;
   preview: (kind: string, spaceId?: string) => ReactNode;
   spaces: readonly Space[];
+  homeUpkeep?: ReactNode;
 }) {
   const [lastPanel, setLastPanel] = useState<Panel>(panel ?? "gallery");
   if (panel && panel !== lastPanel) setLastPanel(panel);
@@ -406,6 +411,7 @@ export function EditPanels({
               onAdd={onAdd}
               preview={preview}
               spaces={spaces}
+              homeUpkeep={homeUpkeep}
             />
           ) : (
             <Templates

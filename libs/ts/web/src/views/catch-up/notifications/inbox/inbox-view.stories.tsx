@@ -1,3 +1,4 @@
+import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import { useState } from "react";
 import { expect, within } from "storybook/test";
 import type { Meta, StoryObj } from "@storybook/react-vite";
@@ -23,7 +24,16 @@ function scenario(state: InboxStoryState, phone = false, name?: string): Story {
   };
 }
 
-export const All = { ...scenario("all"), name: "The All tab" };
+export const All = {
+  ...scenario("all"),
+  args: {
+    state: "all",
+    phone: false,
+    inboxBanner: <SlotPlaceholder name="inboxBanner" layout="block" />,
+    notificationGroups: { choice: "security", label: "‹notificationGroups›" },
+  },
+  name: "The All tab",
+};
 
 export const AllPhone = {
   ...scenario("all", true),
@@ -427,7 +437,12 @@ function productRequest(name: string, props: ProductRequest): Story {
 }
 
 export const ProductRequestOpen: Story = {
-  ...productRequest("Your agent's product request", { kind: "one" }),
+  ...productRequest("Your agent's product request", {
+    kind: "one",
+    inboxPaneDetails: (
+      <SlotPlaceholder name="inboxPaneDetails" layout="block" />
+    ),
+  }),
   name: "Your agent's product request",
 };
 export const ProductRequestPhone: Story = {

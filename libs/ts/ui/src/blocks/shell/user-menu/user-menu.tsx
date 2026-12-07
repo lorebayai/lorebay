@@ -2,6 +2,7 @@
 
 import {
   Bell,
+  Blocks,
   Bot,
   Check,
   ChevronRight,
@@ -13,6 +14,7 @@ import {
   Settings,
   Sun,
   User,
+  type LucideIcon,
 } from "lucide-react";
 import {
   useId,
@@ -147,6 +149,8 @@ export type UserMenuMeProps = UserMenuMePropsBase &
           profileHref: string;
           appearanceHref?: string;
           showComputerOnly?: boolean;
+          /** The server's own settings, after Core's rows. */
+          entries?: readonly { id: string; label: string; href: string }[];
           onNavigate: (event: MouseEvent, href: string) => void;
         };
       }
@@ -569,7 +573,14 @@ export function UserMenuMe({
 }: UserMenuMeProps) {
   const summaryId = useId();
   if (settingsIndex) {
-    const rows = [
+    const rows: {
+      id?: string;
+      label: string;
+      icon: LucideIcon;
+      href?: string;
+      disabled?: boolean;
+      summary?: string;
+    }[] = [
       {
         label: settingsIndex.profileLabel,
         icon: User,
@@ -599,6 +610,12 @@ export function UserMenuMe({
         href: actions?.sessions?.href,
         disabled: actions?.sessions?.disabled,
       },
+      ...(settingsIndex.entries ?? []).map(({ id, label, href }) => ({
+        id,
+        label,
+        icon: Blocks,
+        href,
+      })),
     ];
     return (
       <Sidebar
@@ -608,10 +625,10 @@ export function UserMenuMe({
         aria-label={labels.navigation}
       >
         {rows.map(
-          ({ label, icon, href, summary, disabled }) =>
+          ({ id, label, icon, href, summary, disabled }) =>
             href && (
               <SidebarItem
-                key={href}
+                key={id ?? href}
                 icon={icon}
                 href={disabled ? undefined : href}
                 render={disabled ? <button type="button" /> : undefined}

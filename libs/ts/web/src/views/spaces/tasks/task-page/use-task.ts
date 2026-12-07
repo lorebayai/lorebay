@@ -154,6 +154,7 @@ export interface TaskPageViewProps extends SceneNavigation {
   onBack?: () => void;
   actors?: Readonly<Record<string, TaskActor>>;
   panelList?: ReactNode;
+  spaceBanner?: ReactNode;
   panelOpen?: boolean;
   onPanelOpenChange?: (open: boolean) => void;
   stepUp?: boolean;

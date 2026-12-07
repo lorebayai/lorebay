@@ -57,6 +57,7 @@ export type AllFilesViewProps = SceneNavigation & {
   matches?: readonly { id: string; title: string; count: string }[];
   onClear: () => void;
   heading?: boolean;
+  spaceBanner?: ReactNode;
   searchInPage?: boolean;
   onCopy?: () => void;
   more?: { label: string; show: () => void };
@@ -127,6 +128,7 @@ export function AllFilesView(props: AllFilesViewProps) {
           }
         />
       )}
+      {props.spaceBanner}
       <div className={css.tools}>
         {searchable && !props.searchInPage && (
           <SearchField

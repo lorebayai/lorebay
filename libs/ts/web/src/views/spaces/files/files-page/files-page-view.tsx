@@ -38,7 +38,7 @@ import { Skeleton } from "@lorebay/ui/skeleton";
 import { WidgetFrame } from "@lorebay/ui/widget-frame";
 import { WidgetPage } from "@lorebay/ui/widget-grid";
 import { ChevronRight, type LucideIcon } from "lucide-react";
-import { useContext, useState } from "react";
+import { useContext, useState, type ReactNode } from "react";
 import {
   useSpaceLayout,
   type SpaceLayout,
@@ -87,6 +87,9 @@ export type FilesPageViewProps = SceneNavigation & {
   state: "ready" | "loading" | "offline" | "unknown" | "no-access";
   onRetry: () => void;
   notice?: SpaceNoticeData;
+  spaceBanner?: ReactNode;
+  storageFooter?: ReactNode;
+  limitLineEnd?: ReactNode;
   count: string;
   search: string;
   onSearch: (search: string) => void;
@@ -225,6 +228,8 @@ function FilesPage(
     ...props.widgetData,
     prompt: canWrite ? props.widgetData.prompt : undefined,
     isLead,
+    storageFooter: props.storageFooter,
+    limitLineEnd: props.limitLineEnd,
     storage: {
       ...props.widgetData.storage,
       trim: canTrim ? props.widgetData.storage.trim : undefined,
@@ -501,7 +506,7 @@ function FilesPage(
   );
   const board =
     library?.display === "page" ? (
-      <AllFilesView {...library} {...scope} />
+      <AllFilesView {...library} {...scope} spaceBanner={props.spaceBanner} />
     ) : (
       <WidgetPage
         {...layout}
@@ -518,26 +523,29 @@ function FilesPage(
         items={library?.display === "search" ? [] : props.layout.items}
         name={(kind) => props.widgets[kind]?.name ?? kind}
         header={(edit) => (
-          <PageHeader
-            className={css.pageHeader}
-            title="Files"
-            description={props.count}
-            actions={
-              <>
-                {libraryAvailable && (
-                  <Button
-                    variant="ghost"
-                    size="page-action"
-                    trailingIcon={ChevronRight}
-                    onClick={props.onLibrary}
-                  >
-                    All files
-                  </Button>
-                )}
-                {edit}
-              </>
-            }
-          />
+          <>
+            <PageHeader
+              className={css.pageHeader}
+              title="Files"
+              description={props.count}
+              actions={
+                <>
+                  {libraryAvailable && (
+                    <Button
+                      variant="ghost"
+                      size="page-action"
+                      trailingIcon={ChevronRight}
+                      onClick={props.onLibrary}
+                    >
+                      All files
+                    </Button>
+                  )}
+                  {edit}
+                </>
+              }
+            />
+            {props.spaceBanner}
+          </>
         )}
         renderWidget={(entry, editing) => {
           const widget = props.widgets[entry.kind];
