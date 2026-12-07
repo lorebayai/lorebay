@@ -39,6 +39,9 @@ they run `nginx -t` in a pinned nginx image with a throwaway certificate.
 For release qualification, see the [deployment suite](tests/deploy/README.md)
 for its required tools and local usage.
 
+For the story sweep, install Playwright's Chromium as the
+[E2E suite](tests/e2e/README.md#usage) says.
+
 Install moon, then add `~/.moon/bin` to `PATH`:
 
 ```bash

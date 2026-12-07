@@ -6,7 +6,7 @@ import {
 } from "../../../../sample/space-story-route";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import type { RouteId } from "../../../../routes";
-import { expect, within } from "storybook/test";
+import { expect, waitFor, within } from "storybook/test";
 import { routePath } from "../../../../routes";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { sampleFileAddress } from "../../../../sample/file-address";
@@ -378,9 +378,11 @@ export const CataloguePhysicalVersions: Story = {
     ).toBeVisible();
     const returns = canvas.getByLabelText("Catalogue origin returns");
     await userEvent.click(canvas.getByRole("button", { name: /^Close$/u }));
-    await expect(
-      canvas.queryByRole("article", { name: "Crew FAQ" }),
-    ).not.toBeInTheDocument();
+    await waitFor(async () => {
+      await expect(
+        canvas.queryByRole("article", { name: "Crew FAQ" }),
+      ).not.toBeInTheDocument();
+    });
     await expect(returns).toHaveTextContent(/^0$/u);
     for (const label of faqVersions.slice(1).map(([label]) => label)) {
       await userEvent.click(canvas.getByRole("button", { name: label }));

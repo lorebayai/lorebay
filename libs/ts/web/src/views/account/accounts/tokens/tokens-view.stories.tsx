@@ -315,9 +315,11 @@ export const OnceTokenCopyRefused: Story = {
       );
     });
     await fireEvent.copy(receipt);
-    await expect(
-      await dialog.findByText("Copied. It won't be shown again."),
-    ).toBeVisible();
+    await waitFor(async () => {
+      await expect(
+        dialog.getByText("Copied. It won't be shown again."),
+      ).toBeVisible();
+    });
     await userEvent.click(dialog.getByRole("button", { name: "Done" }));
     await waitFor(async () => {
       await expect(

@@ -776,7 +776,9 @@ export const Me: Story = { args: { initial: { area: "me" } } };
 export const NamespaceMenu: Story = {
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(
-      canvas.getByRole("button", { name: `${world.org.name} menu` }),
+      canvas.getByRole("button", {
+        name: `${world.org.initial} ${world.org.name} menu`,
+      }),
     );
   },
 };

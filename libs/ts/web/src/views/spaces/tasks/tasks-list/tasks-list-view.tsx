@@ -470,7 +470,7 @@ function ScopedTasksList(props: TasksListViewProps) {
     return (
       <section {...surface}>
         {!sidePanel && <Header title="Tasks" />}
-        <div aria-busy="true" aria-label="Loading tasks">
+        <div role="status" aria-busy="true" aria-label="Loading tasks">
           {[1, 2, 3].map((row) => (
             <Skeleton key={row} shape="block" />
           ))}

@@ -6,6 +6,7 @@ import {
   agentsHref,
   joinTargets,
   joinTools,
+  skillHref,
 } from "../../../sample/people";
 import {
   refuseClipboard,
@@ -65,7 +66,7 @@ const completeSkillForAnotherTool: StoryPlay = async ({
   await userEvent.click(chatGptSkill);
   await expect(
     page.getByRole("link", { name: "Get Lorebay’s skill" }),
-  ).toHaveAttribute("href", "/help/agents/skill");
+  ).toHaveAttribute("href", skillHref);
 };
 
 function story(mode: string, phone = false): Story {

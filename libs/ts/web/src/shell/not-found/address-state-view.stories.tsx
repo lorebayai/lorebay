@@ -119,15 +119,11 @@ export const WorstCasePhone: Story = {
   name: "WorstCase on a phone",
 };
 
-function shareCopyRefused(
-  state: "moved" | "removed" | "version",
-  name: string,
-): Story {
+function shareCopyRefused(state: "moved" | "removed" | "version"): Story {
   const { beforeEach, writes } = trackClipboardRefusal();
   const removed = state === "removed";
   return {
     ...story(state, removed),
-    name,
     beforeEach,
     play: async ({ canvasElement, userEvent }) => {
       const page = within(canvasElement.ownerDocument.body);
@@ -152,15 +148,15 @@ function shareCopyRefused(
   };
 }
 
-export const MovedShareCopyRefused = shareCopyRefused(
-  "moved",
-  "Moved entry share link copy refused",
-);
-export const RemovedShareCopyRefused = shareCopyRefused(
-  "removed",
-  "Removed entry share link copy refused",
-);
-export const VersionShareCopyRefused = shareCopyRefused(
-  "version",
-  "Version not kept share link copy refused",
-);
+export const MovedShareCopyRefused: Story = {
+  ...shareCopyRefused("moved"),
+  name: "Moved entry share link copy refused",
+};
+export const RemovedShareCopyRefused: Story = {
+  ...shareCopyRefused("removed"),
+  name: "Removed entry share link copy refused on a phone",
+};
+export const VersionShareCopyRefused: Story = {
+  ...shareCopyRefused("version"),
+  name: "Version not kept share link copy refused",
+};

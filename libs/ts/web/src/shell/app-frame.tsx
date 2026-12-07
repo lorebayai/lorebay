@@ -836,6 +836,7 @@ export function AppFrame({
           size={compact ? "phone" : "md"}
           variant="label"
         />
+        {/* Keeps the visible text "R Name", which the trigger's label starts with. */}{" "}
         <span className={css.namespaceName}>{namespace.name}</span>
       </>
     );
@@ -852,7 +853,7 @@ export function AppFrame({
     return (
       <Menu presentation={compact ? "sheet" : undefined}>
         <MenuTrigger
-          aria-label={`${namespace.name} menu`}
+          aria-label={`${namespace.initial} ${namespace.name} menu`}
           className={[css.namespaceIdentity, css.namespaceTrigger].join(" ")}
           data-compact={compact || undefined}
         >

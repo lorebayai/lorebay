@@ -25,7 +25,7 @@ export function NamespaceMenuStory({
   return (
     <Menu presentation={presentation}>
       <MenuTrigger
-        aria-label={`${name} menu`}
+        aria-label={`${initial} ${name} menu`}
         className={styles.namespaceTrigger}
         data-phone={phone || undefined}
       >
@@ -37,6 +37,7 @@ export function NamespaceMenuStory({
         />
         {phone && (
           <>
+            {/* Keeps the visible text "R Name", which the trigger's label starts with. */}{" "}
             <span className={styles.namespaceLabel}>{name}</span>
             <Icon icon={ChevronDown} size="sm" />
           </>
