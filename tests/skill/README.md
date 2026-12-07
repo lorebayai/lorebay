@@ -6,9 +6,8 @@ transcripts for the person's verdict.
 
 ## Usage
 
-Use Python 3.12+, the pinned Playwright package from the
-[E2E requirements](../e2e/README.md#usage), the compiled CLI and installed
-harnesses. Prepare three
+Use Python 3.12+, Playwright for Python 1.56.0, the compiled CLI and
+installed harnesses. Prepare three
 CLI homes for the owner, another person and an admin; two script-agent homes
 for the owner and other person; and three harness homes: Claude Code and
 Codex for the owner, and Codex for the other person. Authorize each once

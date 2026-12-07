@@ -3,7 +3,7 @@
 Qualify release files as an operator, a person and an agent through native
 Debian 12, native Ubuntu 26.04, Compose and the Alpine archive recipe.
 The suite drives executables, deployment tools, the CLI, HTTP and Chromium.
-Each install runs the same nine [team journeys](../e2e/README.md): HTTPS for
+Each install runs the [team journeys](../e2e/README.md): HTTPS for
 native and Compose installations, loopback HTTP for the Alpine archive.
 Journeys have independent people, spaces and data. Separate journey clients
 preserve the proxy's per-caller limits; streaming, restart and revocation
