@@ -1,14 +1,24 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::Path;
+
 use lorebay_core::tenants_without_creator;
 use reqwest::{Method, StatusCode};
-use sea_orm::TransactionTrait;
+use sea_orm::prelude::{DateTimeWithTimeZone, Uuid};
+use sea_orm::sea_query::{Alias, Asterisk, ColumnDef, Expr, ExprTrait, Func, Query, Table};
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection, DbBackend, FromQueryResult, Order, TransactionTrait,
+};
 use serde_json::{Value, json};
 use tempfile::TempDir;
+use tokio::process::Command;
+use tokio::time::timeout;
 
 use crate::tasks::helpers::{SPACE, create, read, space_member, tasks_path};
 
 use super::helpers::{
-    Server, TEST_PASSWORD, api, assert_problem, authorize_for, call, create_space, list, list_page,
-    list_response, login, request, space_path, task_key, walk,
+    Server, TEST_PASSWORD, TEST_TIMEOUT, api, assert_problem, authorize_for, call, create_space,
+    list, list_page, list_response, login, request, space_path, task_key, walk, write_users,
 };
 
 #[tokio::test]
@@ -297,4 +307,483 @@ async fn assert_historical_task(server: &Server, owner: &Value, task: &Value) {
     assert_eq!(fetched["results"]["data"][0]["person"], "bob");
     let filtered = list_page(server, owner, &tasks_path(), &[("person", "bob")]).await;
     assert_eq!(filtered["data"][0]["task_id"], task["task_id"]);
+}
+
+type SchemaCatalog = BTreeMap<String, Vec<String>>;
+
+#[tokio::test]
+async fn schema_has_account_table() {
+    let server = Server::start().await;
+    let database = server.open_database().await;
+    // Core may add nullable columns without changing the account-person contract.
+    database
+        .execute(
+            Table::alter()
+                .table(Alias::new("space_person"))
+                .add_column(ColumnDef::new(Alias::new("future_note")).text()),
+        )
+        .await
+        .unwrap();
+    let mut catalog = account_constraints(&database).await;
+    for (table, columns) in [
+        (
+            "account",
+            "id namespace_tenant_id name time_zone created_at email? email_key? email_verified_at? username_confirmed_at? photo_object_id? signed_out_before?",
+        ),
+        ("account_identity", "account_id issuer subject linked_at"),
+        ("account_person", "account_id tenant_id person_id role?"),
+        (
+            "space_person",
+            "id tenant_id username name created_at left removed_at?",
+        ),
+    ] {
+        let expected: BTreeMap<_, _> = columns
+            .split_whitespace()
+            .map(|name| (name.trim_end_matches('?').to_owned(), !name.ends_with('?')))
+            .collect();
+        let actual = schema_columns(&database, table, &mut catalog).await;
+        if table == "space_person" {
+            for (name, required) in expected {
+                assert_eq!(actual.get(&name), Some(&required), "{table}.{name}");
+            }
+        } else {
+            assert_eq!(actual, expected, "{table}");
+        }
+    }
+    assert_account_constraints(&database, &catalog).await;
+    for table in ["account_password", "session", "device"] {
+        assert!(
+            schema_columns(&database, table, &mut catalog)
+                .await
+                .is_empty()
+        );
+    }
+    database.close().await.unwrap();
+    server.stop().await;
+}
+
+async fn assert_account_constraints(database: &DatabaseConnection, catalog: &SchemaCatalog) {
+    assert_person_key_index(database).await;
+    for (table, name) in [
+        ("account", "account_pkey"),
+        ("account_person", "account_person_role_check"),
+    ] {
+        assert!(
+            catalog[&format!("{table}:names")].contains(&name.to_owned()),
+            "{catalog:?}"
+        );
+    }
+    for (key, clause) in [
+        ("account:p", "PRIMARYKEY(id)"),
+        ("space_person:p", "PRIMARYKEY(id)"),
+        ("account_identity:p", "PRIMARYKEY(issuer,subject)"),
+        ("account_person:p", "PRIMARYKEY(account_id,tenant_id)"),
+        ("account:u", "UNIQUE(namespace_tenant_id)"),
+        ("account:u", "UNIQUE(email_key)"),
+        ("account_person:u", "UNIQUE(person_id)"),
+        ("space_person:u", "UNIQUE(tenant_id,id)"),
+        (
+            "account:f",
+            "FOREIGNKEY(namespace_tenant_id)REFERENCESspace_tenant(id)",
+        ),
+        (
+            "account_identity:f",
+            "FOREIGNKEY(account_id)REFERENCESaccount(id)",
+        ),
+        (
+            "account_person:f",
+            "FOREIGNKEY(account_id)REFERENCESaccount(id)",
+        ),
+        (
+            "account_person:f",
+            "FOREIGNKEY(tenant_id,person_id)REFERENCESspace_person(tenant_id,id)",
+        ),
+    ] {
+        if key.ends_with(":p") {
+            assert_eq!(catalog.get(key), Some(&vec![clause.to_owned()]), "{key}");
+        } else {
+            assert!(
+                catalog[key].contains(&clause.to_owned()),
+                "{key}: {catalog:?}"
+            );
+        }
+    }
+    let role = if database.get_database_backend() == DbBackend::Postgres {
+        "CHECK((role=ANY(ARRAY['admin'::text,'member'::text])))"
+    } else {
+        "CHECK(roleIN('admin','member'))"
+    };
+    assert_eq!(catalog["account_person:c"], [role]);
+}
+
+async fn schema_columns(
+    database: &DatabaseConnection,
+    table: &str,
+    catalog: &mut SchemaCatalog,
+) -> BTreeMap<String, bool> {
+    let postgres = database.get_database_backend() == DbBackend::Postgres;
+    let mut query = Query::select();
+    if postgres {
+        query
+            .column(Alias::new("column_name"))
+            .expr(Expr::col(Alias::new("is_nullable")).eq("NO"))
+            .expr(Expr::val(0))
+            .from((Alias::new("information_schema"), Alias::new("columns")))
+            .and_where(Expr::col(Alias::new("table_schema")).eq("public"))
+            .and_where(Expr::col(Alias::new("table_name")).eq(table));
+    } else {
+        query
+            .column(Alias::new("name"))
+            .expr(Expr::col(Alias::new("notnull")).eq(1))
+            .column(Alias::new("pk"))
+            .from_function(
+                Func::cust(Alias::new("pragma_table_info")).arg(table),
+                Alias::new("columns"),
+            );
+    }
+    let mut primary = BTreeMap::new();
+    let rows = database.query_all(&query).await.unwrap();
+    let columns = rows
+        .iter()
+        .map(|row| {
+            let name: String = row.try_get_by_index(0).unwrap();
+            let position: i32 = row.try_get_by_index(2).unwrap();
+            if position > 0 {
+                primary.insert(position, name.clone());
+            }
+            (name, row.try_get_by_index::<bool>(1).unwrap())
+        })
+        .collect();
+    if !primary.is_empty() {
+        catalog.insert(
+            format!("{table}:p"),
+            vec![format!(
+                "PRIMARYKEY({})",
+                primary.into_values().collect::<Vec<_>>().join(",")
+            )],
+        );
+    }
+    columns
+}
+
+async fn account_constraints(database: &DatabaseConnection) -> SchemaCatalog {
+    let postgres = database.get_database_backend() == DbBackend::Postgres;
+    let tables = "account account_identity account_person space_person";
+    let mut query = Query::select();
+    if postgres {
+        query
+            .column(Alias::new("relname"))
+            .expr(
+                Func::cust(Alias::new("pg_get_constraintdef"))
+                    .arg(Expr::col((Alias::new("pg_constraint"), Alias::new("oid")))),
+            )
+            .expr(Expr::col(Alias::new("contype")).cast_as(Alias::new("text")))
+            .column(Alias::new("conname"))
+            .from(Alias::new("pg_constraint"))
+            .inner_join(
+                Alias::new("pg_class"),
+                Expr::col(Alias::new("conrelid"))
+                    .equals((Alias::new("pg_class"), Alias::new("oid"))),
+            )
+            .and_where(Expr::col(Alias::new("relname")).is_in(tables.split_whitespace()));
+    } else {
+        query
+            .column(Alias::new("name"))
+            .column(Alias::new("sql"))
+            .from(Alias::new("sqlite_master"))
+            .and_where(Expr::col(Alias::new("type")).eq("table"))
+            .and_where(Expr::col(Alias::new("name")).is_in(tables.split_whitespace()));
+    }
+    let mut catalog: SchemaCatalog = BTreeMap::new();
+    for row in database.query_all(&query).await.unwrap() {
+        let table: String = row.try_get_by_index(0).unwrap();
+        let definition = normalize_schema(&row.try_get_by_index::<String>(1).unwrap());
+        if postgres {
+            let kind: String = row.try_get_by_index(2).unwrap();
+            let names = catalog.entry(format!("{table}:names")).or_default();
+            names.push(row.try_get_by_index(3).unwrap());
+            catalog
+                .entry(format!("{table}:{kind}"))
+                .or_default()
+                .push(definition);
+        } else {
+            let names = [
+                ("account_pkey", "PRIMARYKEY"),
+                ("account_person_role_check", "CHECK"),
+            ]
+            .into_iter()
+            .filter(|(name, kind)| definition.contains(&format!("CONSTRAINT{name}{kind}")))
+            .map(|(name, _)| name.to_owned())
+            .collect();
+            catalog.insert(format!("{table}:names"), names);
+            for (kind, keyword) in [("u", "UNIQUE"), ("c", "CHECK"), ("f", "FOREIGNKEY")] {
+                catalog.insert(
+                    format!("{table}:{kind}"),
+                    schema_clauses(&definition, keyword),
+                );
+            }
+        }
+    }
+    catalog
+}
+
+fn normalize_schema(definition: &str) -> String {
+    let mut quoted = false;
+    definition
+        .chars()
+        .filter(|character| {
+            if *character == '\'' {
+                quoted = !quoted;
+            }
+            quoted || (!character.is_whitespace() && *character != '"')
+        })
+        .collect()
+}
+
+fn schema_clauses(definition: &str, keyword: &str) -> Vec<String> {
+    definition
+        .match_indices(keyword)
+        .filter_map(|(start, _)| {
+            let mut depth = 0;
+            let mut groups = if keyword == "FOREIGNKEY" { 2 } else { 1 };
+            for (offset, character) in definition[start..].char_indices() {
+                match character {
+                    '(' => depth += 1,
+                    ')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            groups -= 1;
+                        }
+                        if groups == 0 {
+                            return Some(definition[start..=start + offset].to_owned());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            None
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn username_held_by_org_slug_refused() {
+    let server = Server::start().await;
+    let mut directory = server.stop().await;
+    let malformed = "Use 1 to 63 lowercase ASCII letters, digits or hyphens, starting and ending with a letter or digit.";
+    let taken = "Tenant slug is already in use; try team-2";
+    for (username, slug, message, mixed) in [
+        ("team", "team", taken, false),
+        ("team", "acme", taken, false),
+        ("inbox", "acme", "This tenant slug is reserved.", true),
+        ("Bad_Name", "acme", malformed, false),
+        ("bad name", "acme", malformed, false),
+        ("bad!name", "acme", malformed, false),
+        ("badéname", "acme", malformed, false),
+        ("z_bad", "acme", malformed, true),
+    ] {
+        let database = directory.open_database().await;
+        let before = if mixed {
+            Some(sync_snapshot(&database).await)
+        } else {
+            None
+        };
+        let mut users = vec![(username, TEST_PASSWORD)];
+        if mixed {
+            users.insert(0, ("bob", TEST_PASSWORD));
+        }
+        write_users(&directory.path().join("users.json"), &users).await;
+        let config_path = directory.path().join("server.json");
+        let mut config: Value = serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
+        config["org"]["slug"] = json!(slug);
+        fs::write(&config_path, config.to_string()).unwrap();
+        refused_users_file(&config_path, username, message).await;
+        assert_refused_username(&database, username, slug).await;
+        if let Some(before) = before {
+            assert_eq!(
+                sync_snapshot(&database).await,
+                before,
+                "invalid snapshot must make no sync write"
+            );
+        }
+        database.close().await.unwrap();
+        let server =
+            Server::restart_configured(directory, |config| config["org"]["slug"] = json!(slug))
+                .await;
+        let owner = server.tokens().await;
+        assert_eq!(
+            list(&server, &owner, &api("/users")).await,
+            json!([{"username":"alice"}])
+        );
+        directory = server.stop().await;
+    }
+}
+
+async fn refused_users_file(config_path: &Path, username: &str, message: &str) {
+    let output = timeout(
+        TEST_TIMEOUT,
+        Command::new(env!("CARGO_BIN_EXE_lorebayd"))
+            .arg("--config")
+            .arg(config_path)
+            .env_clear()
+            .env("TOKIO_WORKER_THREADS", "2")
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .expect("invalid username must refuse startup")
+    .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(&format!(
+            "could not provision account for username {username}"
+        )),
+        "{stderr}"
+    );
+    assert!(
+        stderr.lines().any(|line| line.trim() == message),
+        "{stderr}"
+    );
+}
+
+async fn assert_refused_username(database: &DatabaseConnection, username: &str, slug: &str) {
+    for (table, column) in [
+        ("account", "name"),
+        ("space_person", "username"),
+        ("space_tenant", "slug"),
+    ] {
+        let mut query = Query::select();
+        query
+            .column(Asterisk)
+            .from(Alias::new(table))
+            .and_where(Expr::col(Alias::new(column)).eq(username));
+        if table == "space_tenant" {
+            query.and_where(Expr::col(Alias::new("creator_person_id")).is_not_null());
+        }
+        let rows = database.query_all(&query).await.unwrap();
+        assert!(rows.is_empty(), "{table}: {username}");
+    }
+    let links = database
+        .query_all(
+            Query::select()
+                .column(Asterisk)
+                .from(Alias::new("account_person")),
+        )
+        .await
+        .unwrap();
+    assert_eq!(links.len(), 1);
+    assert_org_claims(database, slug).await;
+}
+
+async fn assert_org_claims(database: &DatabaseConnection, slug: &str) {
+    let slugs = database
+        .query_all(
+            Query::select()
+                .column(Alias::new("slug"))
+                .column(Alias::new("tenant_id"))
+                .column(Alias::new("retained_at"))
+                .from(Alias::new("space_tenant_slug")),
+        )
+        .await
+        .unwrap();
+    let names: BTreeSet<String> = slugs
+        .iter()
+        .map(|row| row.try_get_by_index(0).unwrap())
+        .collect();
+    let expected = if slug == "team" {
+        vec!["alice", "team"]
+    } else {
+        vec!["acme", "alice", "team"]
+    };
+    assert_eq!(names, expected.into_iter().map(str::to_owned).collect());
+    let transaction = database.begin().await.unwrap();
+    let orgs = tenants_without_creator(&transaction).await.unwrap();
+    assert_eq!(orgs.len(), 1);
+    let org_id = Uuid::parse_str(&orgs[0].id).unwrap();
+    for row in &slugs {
+        let name: String = row.try_get_by_index(0).unwrap();
+        if ["team", "acme"].contains(&name.as_str()) {
+            assert_eq!(row.try_get_by_index::<Uuid>(1).unwrap(), org_id);
+            let retained: Option<DateTimeWithTimeZone> = row.try_get_by_index(2).unwrap();
+            assert_eq!(retained.is_some(), name != slug);
+        }
+    }
+    transaction.commit().await.unwrap();
+}
+
+async fn sync_snapshot(database: &DatabaseConnection) -> BTreeMap<String, Vec<Value>> {
+    let mut state = BTreeMap::new();
+    for table in [
+        "account",
+        "account_person",
+        "space_tenant",
+        "space_tenant_slug",
+        "space_person",
+    ] {
+        let rows = database
+            .query_all(Query::select().column(Asterisk).from(Alias::new(table)))
+            .await
+            .unwrap();
+        let mut rows: Vec<_> = rows
+            .iter()
+            .map(|row| Value::from_query_result(row, "").unwrap())
+            .collect();
+        rows.sort_by_key(Value::to_string);
+        state.insert(table.to_owned(), rows);
+    }
+    state
+}
+
+async fn assert_person_key_index(database: &DatabaseConnection) {
+    if database.get_database_backend() == DbBackend::Postgres {
+        let rows = database
+            .query_all(
+                Query::select()
+                    .column(Alias::new("indexdef"))
+                    .from(Alias::new("pg_indexes"))
+                    .and_where(Expr::col(Alias::new("tablename")).eq("space_person")),
+            )
+            .await
+            .unwrap();
+        assert!(rows.iter().any(|row| {
+            let definition: String = row.try_get_by_index(0).unwrap();
+            definition.contains("UNIQUE") && definition.contains("(tenant_id, id)")
+        }));
+    } else {
+        let indexes = database
+            .query_all(
+                Query::select()
+                    .column(Alias::new("name"))
+                    .from_function(
+                        Func::cust(Alias::new("pragma_index_list")).arg("space_person"),
+                        Alias::new("indexes"),
+                    )
+                    .and_where(Expr::col(Alias::new("unique")).eq(1)),
+            )
+            .await
+            .unwrap();
+        let mut found = false;
+        for index in indexes {
+            let name: String = index.try_get_by_index(0).unwrap();
+            let columns = database
+                .query_all(
+                    Query::select()
+                        .column(Alias::new("name"))
+                        .from_function(
+                            Func::cust(Alias::new("pragma_index_info")).arg(name),
+                            Alias::new("columns"),
+                        )
+                        .order_by(Alias::new("seqno"), Order::Asc),
+                )
+                .await
+                .unwrap();
+            let columns: Vec<String> = columns
+                .iter()
+                .map(|row| row.try_get_by_index(0).unwrap())
+                .collect();
+            found |= columns == ["tenant_id", "id"];
+        }
+        assert!(found);
+    }
 }

@@ -4,6 +4,7 @@ use sea_orm_migration::prelude::*;
 pub(super) enum SpacePerson {
     Id,
     Table,
+    TenantId,
 }
 
 #[derive(DeriveIden)]
@@ -81,4 +82,44 @@ pub(super) enum RefreshTokenHistory {
     PersonSignInId,
     Table,
     TokenHash,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum Account {
+    CreatedAt,
+    Email,
+    EmailKey,
+    EmailVerifiedAt,
+    Id,
+    Name,
+    NamespaceTenantId,
+    PhotoObjectId,
+    SignedOutBefore,
+    Table,
+    TimeZone,
+    UsernameConfirmedAt,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum AccountIdentity {
+    AccountId,
+    Issuer,
+    LinkedAt,
+    Subject,
+    Table,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum AccountPerson {
+    AccountId,
+    PersonId,
+    Role,
+    Table,
+    TenantId,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceTenant {
+    Id,
+    Table,
 }

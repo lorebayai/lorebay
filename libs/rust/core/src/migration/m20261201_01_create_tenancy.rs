@@ -68,6 +68,13 @@ fn person() -> TableCreateStatement {
         .col(timestamp_with_time_zone(SpacePerson::CreatedAt))
         .col(timestamp_with_time_zone_null(SpacePerson::RemovedAt))
         .col(boolean(SpacePerson::Left).default(false))
+        .index(
+            Index::create()
+                .name("space_person_tenant_id_id_key")
+                .unique()
+                .col(SpacePerson::TenantId)
+                .col(SpacePerson::Id),
+        )
         .foreign_key(
             ForeignKey::create()
                 .from(SpacePerson::Table, SpacePerson::TenantId)

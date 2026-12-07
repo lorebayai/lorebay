@@ -141,6 +141,14 @@ that depends on a crate under `libs/rust/` can observe.
   replace the scratchpad names; `TaskTarget.task_id` also takes the task's key
   when `path_space` names its space; `KnowledgeInputError::KeyShapedName` and
   `AgentFileTextError::KeyShapedName` are new.
+- **Breaking:** `WriteOperation` gains `CreateAccount`; `WriteScope` gains
+  `Account`. Auth's create migration adds `account`, `account_identity` and
+  `account_person`; recreate existing databases. Each new users-file name
+  gets an account and a personal namespace whose slug is its username, with
+  its person and account link, in one write before joining the org. Names
+  held as current or retained org slugs refuse startup. Users-file names
+  that are reserved or do not have a valid tenant-slug shape also refuse
+  startup.
 - **Breaking:** `WriteOperation` gains `DeleteTenant`. Host-only
   `delete_tenant` tombstones and records a tenant as its entry's sole
   operation, refusing personal namespaces with `tenant.personal_namespace`.

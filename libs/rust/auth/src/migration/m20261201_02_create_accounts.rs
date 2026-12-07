@@ -1,7 +1,7 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    big_integer, text, text_uniq, timestamp_with_time_zone, timestamp_with_time_zone_null, uuid,
-    uuid_null, uuid_uniq,
+    big_integer, text, text_null, text_uniq, timestamp_with_time_zone,
+    timestamp_with_time_zone_null, uuid, uuid_null, uuid_uniq,
 };
 
 use super::identifiers::*;
@@ -12,6 +12,9 @@ pub(crate) struct Migration;
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager.create_table(account()).await?;
+        manager.create_table(account_identity()).await?;
+        manager.create_table(account_person()).await?;
         manager.create_table(person_sign_in()).await?;
         manager.create_table(device_sign_in_request()).await?;
         Ok(())
@@ -54,6 +57,105 @@ fn device_sign_in_request() -> TableCreateStatement {
             ForeignKey::create()
                 .from(DeviceSignInRequest::Table, DeviceSignInRequest::AccountId)
                 .to(SpacePerson::Table, SpacePerson::Id),
+        )
+        .to_owned()
+}
+
+fn account() -> TableCreateStatement {
+    Table::create()
+        .table(Account::Table)
+        .col(uuid(Account::Id))
+        .primary_key(Index::create().name("account_pkey").col(Account::Id))
+        .col(uuid(Account::NamespaceTenantId))
+        .col(text(Account::Name))
+        .col(text_null(Account::Email))
+        .col(text_null(Account::EmailKey))
+        .col(timestamp_with_time_zone_null(Account::EmailVerifiedAt))
+        .col(timestamp_with_time_zone_null(Account::UsernameConfirmedAt))
+        .col(text(Account::TimeZone))
+        .col(uuid_null(Account::PhotoObjectId))
+        .col(timestamp_with_time_zone_null(Account::SignedOutBefore))
+        .col(timestamp_with_time_zone(Account::CreatedAt))
+        .index(
+            Index::create()
+                .name("account_namespace_tenant_id_key")
+                .unique()
+                .col(Account::NamespaceTenantId),
+        )
+        .index(
+            Index::create()
+                .name("account_email_key_key")
+                .unique()
+                .col(Account::EmailKey),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("account_namespace_tenant_id_fkey")
+                .from(Account::Table, Account::NamespaceTenantId)
+                .to(SpaceTenant::Table, SpaceTenant::Id),
+        )
+        .to_owned()
+}
+
+fn account_identity() -> TableCreateStatement {
+    Table::create()
+        .table(AccountIdentity::Table)
+        .col(uuid(AccountIdentity::AccountId))
+        .col(text(AccountIdentity::Issuer))
+        .col(text(AccountIdentity::Subject))
+        .col(timestamp_with_time_zone(AccountIdentity::LinkedAt))
+        .primary_key(
+            Index::create()
+                .name("account_identity_pkey")
+                .col(AccountIdentity::Issuer)
+                .col(AccountIdentity::Subject),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("account_identity_account_id_fkey")
+                .from(AccountIdentity::Table, AccountIdentity::AccountId)
+                .to(Account::Table, Account::Id),
+        )
+        .to_owned()
+}
+
+fn account_person() -> TableCreateStatement {
+    Table::create()
+        .table(AccountPerson::Table)
+        .col(uuid(AccountPerson::AccountId))
+        .col(uuid(AccountPerson::TenantId))
+        .col(uuid(AccountPerson::PersonId))
+        .col(text_null(AccountPerson::Role))
+        .primary_key(
+            Index::create()
+                .name("account_person_pkey")
+                .col(AccountPerson::AccountId)
+                .col(AccountPerson::TenantId),
+        )
+        .index(
+            Index::create()
+                .name("account_person_person_id_key")
+                .unique()
+                .col(AccountPerson::PersonId),
+        )
+        .check((
+            "account_person_role_check",
+            Expr::col(AccountPerson::Role).is_in(["admin", "member"]),
+        ))
+        .foreign_key(
+            ForeignKey::create()
+                .name("account_person_account_id_fkey")
+                .from(AccountPerson::Table, AccountPerson::AccountId)
+                .to(Account::Table, Account::Id),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("account_person_tenant_id_person_id_fkey")
+                .from(
+                    AccountPerson::Table,
+                    (AccountPerson::TenantId, AccountPerson::PersonId),
+                )
+                .to(SpacePerson::Table, (SpacePerson::TenantId, SpacePerson::Id)),
         )
         .to_owned()
 }

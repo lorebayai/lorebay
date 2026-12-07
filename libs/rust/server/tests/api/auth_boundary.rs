@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, mpsc};
@@ -13,9 +14,10 @@ use lorebay_auth::{
     caller_resolver, hash_password, sync_people,
 };
 use lorebay_core::{
-    Caller, FileStorage, NewSpace, PersonDetails, SpaceRole, TenantError, TenantKind, UploadSpec,
-    WriteOperation, WriteScope, add_person, create_space_as_owner, delete_tenant, people_in_tenant,
-    read_role, resolve_space,
+    Caller, FileStorage, NewSpace, OperationWriteRecord, PersonDetails, RecordRef, Refs, SpaceRole,
+    TenantDetails, TenantError, TenantKind, TenantSlug, UploadSpec, WriteOperation, WriteScope,
+    add_person, change_tenant, create_space_as_owner, delete_tenant, people_in_tenant, read_role,
+    resolve_space,
 };
 use lorebay_database::{Database, DatabaseOptions, is_database_timeout};
 use lorebay_server::{LocalDirectory, Server, ServerCommand};
@@ -24,8 +26,8 @@ use lorebay_web_api::LocalFilesError;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, Func, LockBehavior, LockType, Query};
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DbBackend, SqliteTransactionMode, TransactionOptions,
-    TransactionTrait,
+    ConnectionTrait, DatabaseConnection, DbBackend, FromQueryResult, SqliteTransactionMode,
+    TransactionOptions, TransactionTrait,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -36,7 +38,7 @@ use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::{sleep, timeout};
 use tower::ServiceExt;
 use tracing::instrument::WithSubscriber;
-use tracing::span::Id;
+use tracing::span::{Attributes, Id};
 use tracing::subscriber::NoSubscriber;
 use tracing::{Dispatch, Subscriber};
 use tracing_subscriber::layer::{Context as LayerContext, SubscriberExt};
@@ -45,11 +47,12 @@ use url::{Position, Url, form_urlencoded};
 use uuid::Uuid;
 
 use crate::helpers::{
-    Fixture, Records, WriteBoundary, assert_sqlite_busy, public_listener, recording_library,
-    set_sqlite_busy_timeout, start_then_stop, wait_for_database_lock_waiters,
-    wait_for_person_tenant_lock,
+    Commit, Fixture, Records, WriteBoundary, assert_sqlite_busy, observed_library, public_listener,
+    recording_library, rollback_library, set_sqlite_busy_timeout, start_then_stop,
+    wait_for_database_lock_waiters, wait_for_person_tenant_lock,
 };
 
+const COMMIT_REFUSED: &str = "commit refused by host adapter";
 const PASSWORD: &str = "test-password";
 
 #[tokio::test]
@@ -297,8 +300,8 @@ async fn overlapping_syncs_keep_one_person_id_per_username() {
         for task in syncing {
             task.await??;
         }
-        assert_synced_people(&auth, &tenant_id, &bob_id).await?;
-        assert_overlap_records(&records);
+        let ids = assert_synced_people(&auth, &bob_id).await?;
+        assert_overlap_records(&records, &tenant_id, ids);
         for database in databases {
             database.connection().clone().close().await?;
         }
@@ -323,7 +326,10 @@ impl UserStore for Snapshot {
     }
 }
 
-async fn assert_synced_people(auth: &AuthState, tenant_id: &str, bob_id: &str) -> Result<()> {
+async fn assert_synced_people(auth: &AuthState, bob_id: &str) -> Result<[[Uuid; 4]; 2]> {
+    let tenant_id = auth.org_tenant.get().unwrap();
+    let bob = assert_account_rows(auth, "bob").await?;
+    let carol = assert_account_rows(auth, "carol").await?;
     let transaction = auth.database.connection().begin().await?;
     let people = people_in_tenant(&transaction, tenant_id).await?;
     assert_eq!(people.len(), 3);
@@ -339,7 +345,7 @@ async fn assert_synced_people(auth: &AuthState, tenant_id: &str, bob_id: &str) -
         }
     }
     transaction.commit().await?;
-    Ok(())
+    Ok([bob, carol])
 }
 
 async fn sync_actor(
@@ -426,21 +432,31 @@ async fn sync_people_forwards_add_remove_and_restore_records_with_original_effec
         .await?;
         let records = Records::default();
         auth.library = recording_library(&fixture, &auth.database, records.clone()).await?;
+        let users = FileUserStore::load(&fixture.directory.path().join("users.json")).await?;
+        let one_user_reads = SyncReads::steady(&auth, &users, &tenant).await?;
+        assert!(records.lock().unwrap().is_empty());
         sync_people(&auth, &Snapshot, &tenant).await?;
-        assert_eq!(records.lock().unwrap().len(), 2);
-        sync_people(&auth, &Snapshot, &tenant).await?;
-        assert_eq!(records.lock().unwrap().len(), 2);
+        assert_eq!(records.lock().unwrap().len(), 4);
+        let three_user_reads = SyncReads::steady(&auth, &Snapshot, &tenant).await?;
+        assert_eq!(
+            one_user_reads, three_user_reads,
+            "reads must stay bounded within one batch"
+        );
+        assert_eq!(records.lock().unwrap().len(), 4);
         let library = auth.library.clone();
         auth.library = rollback_library(&fixture, &auth.database, records.clone()).await?;
         let error = sync_people(&auth, &WithoutAlice, &tenant)
             .await
             .unwrap_err();
         assert!(format!("{error:#}").contains("commit refused by host adapter"));
-        assert_eq!(records.lock().unwrap().len(), 2);
+        assert_eq!(records.lock().unwrap().len(), 4);
         assert_sync_active(&auth, &caller, &space.key, &token).await?;
         auth.library = library;
         remove_and_restore(&auth, &caller, &space.key, &token, alice.created_at).await?;
-        assert_sync_records(&records, &tenant, &alice.id);
+        let bob = assert_account_rows(&auth, "bob").await?;
+        let carol = assert_account_rows(&auth, "carol").await?;
+        assert_sync_records(&records, &tenant, &alice.id, [bob, carol]);
+        assert_personal_alias_refused(&auth, bob[1]).await?;
         Ok(())
     })
     .await
@@ -448,43 +464,382 @@ async fn sync_people_forwards_add_remove_and_restore_records_with_original_effec
     fixture.close().await;
 }
 
-fn assert_sync_records(records: &Records, tenant: &str, alice: &str) {
+fn assert_sync_records(records: &Records, tenant: &str, alice: &str, people: [[Uuid; 4]; 2]) {
     let committed = records.lock().unwrap().clone();
-    assert_eq!(committed.len(), 5);
-    for (record, (operation, person)) in committed.iter().map(|records| &records[0]).zip([
-        (WriteOperation::AddPerson, None),
-        (WriteOperation::AddPerson, None),
-        (WriteOperation::ChangePerson, Some(alice)),
-        (WriteOperation::RemovePerson, Some(alice)),
-        (WriteOperation::AddPerson, Some(alice)),
+    assert_eq!(committed.len(), 7);
+    assert_provisions(&committed[..4], tenant, people);
+    for (batch, operation) in committed[4..].iter().zip([
+        WriteOperation::ChangePerson,
+        WriteOperation::RemovePerson,
+        WriteOperation::AddPerson,
     ]) {
-        assert_eq!(record.operation, operation);
-        assert_eq!(record.scope, WriteScope::Tenant(tenant.to_owned()));
-        assert!(record.caller.is_none());
-        assert_eq!(record.refs[0].record.as_ref().unwrap().kind, "person");
-        if let Some(person) = person {
-            assert_eq!(
-                record.refs[0].record.as_ref().unwrap().id.to_string(),
-                person
-            );
+        assert_batch(
+            batch,
+            &[person_record(
+                operation,
+                tenant,
+                Uuid::parse_str(alice).unwrap(),
+            )],
+        );
+    }
+}
+
+fn assert_provisions(
+    committed: &[Vec<OperationWriteRecord>],
+    tenant: &str,
+    people: [[Uuid; 4]; 2],
+) {
+    assert_eq!(committed.len(), 4);
+    for (pair, [account, namespace, personal, org]) in
+        committed[..4].as_chunks::<2>().0.iter().zip(people)
+    {
+        assert_batch(&pair[0], &personal_records([account, namespace, personal]));
+        assert_batch(
+            &pair[1],
+            &[person_record(WriteOperation::AddPerson, tenant, org)],
+        );
+    }
+}
+
+fn personal_records([account, tenant, person]: [Uuid; 3]) -> [OperationWriteRecord; 3] {
+    [
+        expected_record(
+            WriteOperation::CreateAccount,
+            WriteScope::Account(account.to_string()),
+            "account",
+            account,
+        ),
+        expected_record(
+            WriteOperation::CreateTenant,
+            WriteScope::Tenant(tenant.to_string()),
+            "tenant",
+            tenant,
+        ),
+        person_record(WriteOperation::AddPerson, &tenant.to_string(), person),
+    ]
+}
+
+fn person_record(operation: WriteOperation, tenant: &str, person: Uuid) -> OperationWriteRecord {
+    expected_record(
+        operation,
+        WriteScope::Tenant(tenant.to_owned()),
+        "person",
+        person,
+    )
+}
+
+fn expected_record(
+    operation: WriteOperation,
+    scope: WriteScope,
+    kind: &str,
+    id: Uuid,
+) -> OperationWriteRecord {
+    let object = RecordRef::builder().kind(kind).id(id).build();
+    let refs = vec![Refs::builder().record(Some(object)).build()];
+    OperationWriteRecord::builder()
+        .operation(operation)
+        .scope(scope)
+        .caller(None)
+        .space_id(None)
+        .refs(refs)
+        .build()
+}
+
+fn same_batch(actual: &[OperationWriteRecord], expected: &[OperationWriteRecord]) -> bool {
+    actual.len() == expected.len()
+        && actual.iter().zip(expected).all(|(actual, expected)| {
+            actual.operation == expected.operation
+                && actual.caller.is_none()
+                && expected.caller.is_none()
+                && actual.scope == expected.scope
+                && actual.space_id == expected.space_id
+                && actual.refs == expected.refs
+        })
+}
+
+fn assert_batch(actual: &[OperationWriteRecord], expected: &[OperationWriteRecord]) {
+    assert!(
+        same_batch(actual, expected),
+        "actual: {actual:#?}\nexpected: {expected:#?}"
+    );
+}
+
+fn assert_overlap_records(records: &Records, tenant: &str, [bob, carol]: [[Uuid; 4]; 2]) {
+    let committed = records.lock().unwrap().clone();
+    assert_eq!(committed.iter().flatten().count(), 7);
+    assert!((4..=5).contains(&committed.iter().filter(|batch| batch.is_empty()).count()));
+    let mut remaining: Vec<_> = committed.iter().filter(|batch| !batch.is_empty()).collect();
+    assert_eq!(remaining.len(), 3);
+    for expected in [
+        personal_records([bob[0], bob[1], bob[2]]).to_vec(),
+        personal_records([carol[0], carol[1], carol[2]]).to_vec(),
+        vec![person_record(WriteOperation::AddPerson, tenant, carol[3])],
+    ] {
+        let index = remaining
+            .iter()
+            .position(|actual| same_batch(actual, &expected))
+            .unwrap_or_else(|| panic!("missing batch {expected:#?}; remaining {remaining:#?}"));
+        remaining.remove(index);
+    }
+    assert!(remaining.is_empty());
+}
+
+async fn assert_personal_alias_refused(auth: &AuthState, namespace: Uuid) -> Result<()> {
+    auth.library
+        .run_write(async |write| {
+            change_tenant(
+                write,
+                None,
+                &namespace.to_string(),
+                TenantDetails::new(
+                    "Bob namespace".into(),
+                    TenantSlug::try_from("robert".to_owned())?,
+                )?,
+            )
+            .await
+        })
+        .await?;
+    let before = account_sync_snapshot(auth).await?;
+    let error = sync_people(auth, &Snapshot, auth.org_tenant.get().unwrap())
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error.downcast_ref::<TenantError>(), Some(TenantError::SlugTaken { suggestion }) if suggestion == "bob-2"),
+        "{error:#}"
+    );
+    assert!(format!("{error:#}").contains("could not provision account for username bob"));
+    assert_eq!(account_sync_snapshot(auth).await?, before);
+    Ok(())
+}
+
+async fn account_sync_snapshot(auth: &AuthState) -> Result<BTreeMap<String, Vec<Value>>> {
+    let mut state = BTreeMap::new();
+    for table in [
+        "account",
+        "account_person",
+        "space_tenant",
+        "space_tenant_slug",
+        "space_person",
+        "member",
+    ] {
+        let mut rows: Vec<_> = account_rows(auth, table)
+            .await?
+            .iter()
+            .map(|row| Value::from_query_result(row, ""))
+            .collect::<Result<_, _>>()?;
+        rows.sort_by_key(Value::to_string);
+        state.insert(table.to_owned(), rows);
+    }
+    Ok(state)
+}
+
+async fn account_rows(auth: &AuthState, table: &str) -> Result<Vec<sea_orm::QueryResult>> {
+    Ok(auth
+        .database
+        .connection()
+        .query_all(Query::select().column(Asterisk).from(Alias::new(table)))
+        .await?)
+}
+
+#[derive(Clone, Default)]
+struct SyncReads(Arc<Mutex<Vec<&'static str>>>);
+
+impl SyncReads {
+    async fn steady(auth: &AuthState, users: &dyn UserStore, tenant: &str) -> Result<usize> {
+        let reads = Self::default();
+        sync_people(auth, users, tenant)
+            .with_subscriber(Dispatch::new(
+                tracing_subscriber::registry().with(reads.clone()),
+            ))
+            .await?;
+        let trace = reads.0.lock().unwrap().clone();
+        let count = users.usernames()?.len();
+        eprintln!("steady sync ({count} users): {trace:?}");
+        assert_eq!(trace.iter().filter(|name| **name == "begin").count(), 1);
+        assert!(!trace.contains(&"execute_raw"));
+        let queries = trace
+            .iter()
+            .filter(|name| name.starts_with("query_"))
+            .count();
+        assert!(queries > 0, "query spans must be observed");
+        Ok(queries)
+    }
+}
+
+impl<S: Subscriber> Layer<S> for SyncReads {
+    fn on_new_span(&self, attributes: &Attributes<'_>, _id: &Id, _context: LayerContext<'_, S>) {
+        let metadata = attributes.metadata();
+        if metadata.target() == "sea_orm::database::transaction"
+            && matches!(
+                metadata.name(),
+                "begin" | "query_one_raw" | "query_all_raw" | "execute_raw"
+            )
+        {
+            self.0.lock().unwrap().push(metadata.name());
         }
     }
 }
 
-fn assert_overlap_records(records: &Records) {
+async fn assert_account_rows(auth: &AuthState, username: &str) -> Result<[Uuid; 4]> {
+    let [id, tenant, personal] = personal_account_ids(auth, username).await?;
+    let tenants = account_rows(auth, "space_tenant").await?;
+    let namespace = tenants
+        .iter()
+        .find(|row| row.try_get::<Uuid>("", "id").unwrap() == tenant)
+        .unwrap();
+    assert_eq!(namespace.try_get::<String>("", "slug")?, username);
+    assert_eq!(
+        namespace.try_get::<Uuid>("", "creator_person_id")?,
+        personal
+    );
+    assert!(account_rows(auth, "account_identity").await?.is_empty());
+    let transaction = auth.database.connection().begin().await?;
+    let people = people_in_tenant(&transaction, &tenant.to_string()).await?;
+    assert_eq!(people.len(), 1);
+    assert_eq!(people[0].id, personal.to_string());
+    assert_eq!(people[0].username, username);
+    let org = people_in_tenant(&transaction, auth.org_tenant.get().unwrap()).await?;
+    let org_person = org
+        .iter()
+        .find(|person| person.username == username)
+        .unwrap();
+    assert_ne!(id.to_string(), personal.to_string());
+    assert_ne!(id.to_string(), org_person.id);
+    assert_ne!(personal.to_string(), org_person.id);
+    assert_ne!(tenant, id);
+    assert_ne!(tenant, personal);
+    for key in [id, tenant, personal] {
+        assert_eq!(key.get_version_num(), 7);
+    }
+    transaction.commit().await?;
+    Ok([id, tenant, personal, Uuid::parse_str(&org_person.id)?])
+}
+
+fn assert_account_defaults(account: &sea_orm::QueryResult) -> Result<()> {
+    assert_eq!(account.try_get::<String>("", "time_zone")?, "UTC");
+    assert!(
+        account
+            .try_get::<Option<DateTimeWithTimeZone>>("", "username_confirmed_at")?
+            .is_some()
+    );
+    assert!(
+        account
+            .try_get::<DateTimeWithTimeZone>("", "created_at")?
+            .timestamp_millis()
+            > 0
+    );
+    let fields = Value::from_query_result(account, "")?;
+    for column in
+        "email email_key email_verified_at signed_out_before photo_object_id".split_whitespace()
+    {
+        assert_eq!(fields.get(column), Some(&Value::Null), "{column}");
+    }
+    Ok(())
+}
+
+async fn personal_account_ids(auth: &AuthState, username: &str) -> Result<[Uuid; 3]> {
+    let accounts = account_rows(auth, "account").await?;
+    let matching: Vec<_> = accounts
+        .iter()
+        .filter(|row| row.try_get::<String>("", "name").unwrap() == username)
+        .collect();
+    assert_eq!(matching.len(), 1);
+    let account = matching[0];
+    let id: Uuid = account.try_get("", "id")?;
+    let tenant: Uuid = account.try_get("", "namespace_tenant_id")?;
+    assert_account_defaults(account)?;
+    let links = account_rows(auth, "account_person").await?;
+    let links: Vec<_> = links
+        .iter()
+        .filter(|row| row.try_get::<Uuid>("", "account_id").unwrap() == id)
+        .collect();
+    assert_eq!(links.len(), 1);
+    let personal: Uuid = links[0].try_get("", "person_id")?;
+    assert_eq!(links[0].try_get::<Uuid>("", "tenant_id")?, tenant);
+    assert!(links[0].try_get::<Option<String>>("", "role")?.is_none());
+    Ok([id, tenant, personal])
+}
+
+#[tokio::test]
+async fn sync_people_adds_org_person_at_next_start_when_stopped_between_writes() {
+    let fixture = Fixture::new().await;
+    with_auth(&fixture, async |mut auth| {
+        let tenant = auth.org_tenant.get().unwrap().to_owned();
+        let records = Records::default();
+        let mut parts = Parts::default();
+        parts.insert(auth.identity.clone());
+        parts.insert(auth.database.connection().clone());
+        let caller = caller_resolver(&parts, WEB_API_SURFACE)?;
+        let accounts = account_rows(&auth, "account").await?.len();
+        auth.library = rollback_library(&fixture, &auth.database, records.clone()).await?;
+        let error = sync_people(&auth, &Snapshot, &tenant).await.unwrap_err();
+        assert_eq!(error.root_cause().to_string(), COMMIT_REFUSED);
+        assert!(format!("{error:#}").contains("could not provision account for username bob"));
+        assert_no_bob(&auth).await?;
+        assert_eq!(account_rows(&auth, "account").await?.len(), accounts);
+        assert!(records.lock().unwrap().is_empty());
+        auth.library = observed_library(
+            &fixture,
+            &auth.database,
+            records.clone(),
+            Commit::FailScope(WriteScope::Tenant(tenant.clone())),
+            caller,
+        )
+        .await?;
+        let error = sync_people(&auth, &Snapshot, &tenant).await.unwrap_err();
+        assert_eq!(error.root_cause().to_string(), COMMIT_REFUSED);
+        let before = interrupted_bob(&auth, &records, accounts).await?;
+        auth.library = recording_library(&fixture, &auth.database, records.clone()).await?;
+        sync_people(&auth, &Snapshot, &tenant).await?;
+        let committed = records.lock().unwrap().clone();
+        assert_eq!(committed.len(), 4);
+        let bob = assert_account_rows(&auth, "bob").await?;
+        let carol = assert_account_rows(&auth, "carol").await?;
+        assert_provisions(&committed, &tenant, [bob, carol]);
+        assert_eq!(account_rows(&auth, "account").await?.len(), accounts + 2);
+        assert!(
+            account_rows(&auth, "account")
+                .await?
+                .iter()
+                .any(|row| row.try_get::<Uuid>("", "id").unwrap() == before)
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
+    fixture.close().await;
+}
+
+async fn interrupted_bob(auth: &AuthState, records: &Records, accounts: usize) -> Result<Uuid> {
+    assert_eq!(account_rows(auth, "account").await?.len(), accounts + 1);
+    let [id, namespace, personal] = personal_account_ids(auth, "bob").await?;
     let committed = records.lock().unwrap().clone();
-    assert_eq!(committed.iter().flatten().count(), 1);
-    assert_eq!(
-        committed
-            .iter()
-            .filter(|records| records.is_empty())
-            .count(),
-        3
-    );
-    assert_eq!(
-        committed.iter().flatten().next().unwrap().operation,
-        WriteOperation::AddPerson
-    );
+    assert_eq!(committed.len(), 1);
+    assert_batch(&committed[0], &personal_records([id, namespace, personal]));
+    let transaction = auth.database.connection().begin().await?;
+    let org_people = people_in_tenant(&transaction, auth.org_tenant.get().unwrap()).await?;
+    assert_eq!(org_people.len(), 1);
+    assert_eq!(org_people[0].username, "alice");
+    transaction.commit().await?;
+    Ok(id)
+}
+
+async fn assert_no_bob(auth: &AuthState) -> Result<()> {
+    for (table, column) in [
+        ("account", "name"),
+        ("space_tenant", "slug"),
+        ("space_tenant_slug", "slug"),
+        ("space_person", "username"),
+    ] {
+        assert!(
+            account_rows(auth, table)
+                .await?
+                .iter()
+                .all(|row| row.try_get::<String>("", column).unwrap() != "bob")
+        );
+    }
+    assert_eq!(account_rows(auth, "account_person").await?.len(), 1);
+    Ok(())
 }
 
 async fn assert_sync_active(

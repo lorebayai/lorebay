@@ -7,7 +7,7 @@ allowed_words = ["no-deprecated"]
 checks = [
   { id = "C1", fixed_by = 356, state = "pending", run = "cargo test --locked isolation_sweep_org_and_user_namespace" },
   { id = "C2", fixed_by = 349, state = "pending", run = '''absent -E 'SPACE-|space_number|next_space_number' -- . ':(exclude)*.md' ''' },
-  { id = "C3", fixed_by = 348, state = "pending", run = "cargo test --locked username_held_by_org_slug_refused" },
+  { id = "C3", fixed_by = 348, state = "enforced", run = "cargo test --locked username_held_by_org_slug_refused" },
   { id = "C4", fixed_by = 348, state = "pending", run = "cargo test --locked schema_has_account_table" },
   { id = "C5", fixed_by = 349, state = "pending", run = '''absent -P '\b(TK|KN|FL|RQ)-[0-9]' ''' },
   { id = "C6", fixed_by = 349, state = "pending", run = "test -f contracts/openapi.json && cargo test --locked openapi_document_matches_contract" },

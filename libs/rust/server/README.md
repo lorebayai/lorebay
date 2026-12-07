@@ -16,9 +16,9 @@ health, readiness and problem fallback routes. With `org.bootstrap` on, the org
 directory creates or renames the org at start, with or without a users file.
 Org changes commit through Core's `finish_write` with their full records;
 an unchanged org forwards an empty collection in the original transaction.
-It then syncs the users file's people. `consent_pages` supplies the host's
-embedded pages; `LocalDirectory` holds the URL-based file store. `workers`
-registers host loops that receive the opened parts and a stop signal.
+It creates users-file accounts and personal namespaces, then syncs org people.
+`consent_pages` gives embedded host pages; `LocalDirectory` stores files by URL.
+`workers` adds host loops given opened parts and a stop signal.
 `mcp_server_name` sets the MCP server name, which defaults to `Lorebay`.
 
 `run()` parses process arguments (`serve` by default); hosts flatten
