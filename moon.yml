@@ -1,0 +1,21 @@
+language: "javascript"
+layer: "automation"
+
+# moon detects the root as Rust and TypeScript; their shared tasks run per project, not here.
+workspace:
+  inheritedTasks:
+    include: []
+
+tasks:
+  lint:
+    toolchains: ["javascript", "node", "typescript"]
+    script: |
+      set -e
+      prettier --check .
+      eslint --max-warnings 0 .
+      lychee --offline '**/*.md'
+    deps: ["libs/ts/ui:tokens", "apps/app:typegen"]
+    options:
+      cache: false
+      # The task declares no inputs, so only `always` runs it on every pull request.
+      runInCI: "always"

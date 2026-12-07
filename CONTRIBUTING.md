@@ -60,6 +60,10 @@ the pinned Postgres 18.7 image. Entity generation, and therefore `moon ci`,
 requires Linux with `flock` and `sha256sum`; `flock` serializes generators
 sharing one URL.
 
+Install [lychee](https://github.com/lycheeverse/lychee) at the release
+[ci/install-lychee.sh](ci/install-lychee.sh) pins; `root:lint` runs it to
+check the links in Markdown files.
+
 Run every check from the repo root:
 
 ```bash
