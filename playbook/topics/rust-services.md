@@ -88,10 +88,13 @@ clients:
   name its README uses (`telemetry`, `http`, `auth`), the `database` section
   of [seaorm.md](seaorm.md#dependencies) when the service stores data, and
   the service's own keys.
-- `listen_address` is the address `main` binds, and defaults to
-  `0.0.0.0:8080`. A service that serves BFF-only routes beside public ones
-  also binds `internal_listen_address`, which defaults to `0.0.0.0:8081`
-  ([rust-http.md](rust-http.md#policies-and-exposure)).
+- A service that isn't a Host's server binds `listen_address`, which
+  defaults to `0.0.0.0:8080`. One that serves BFF-only routes beside public
+  ones also binds `internal_listen_address`, which defaults to
+  `0.0.0.0:8081` ([rust-http.md](rust-http.md#policies-and-exposure)).
+- A Host's server takes its listener keys, with each key's default or lack
+  of one, from
+  [lorebay-server](../../libs/rust/server/README.md#configuration).
 - A service may start in roles. Its `roles` key lists the roles a process
   runs, each with its own listeners and workers, and defaults to every
   role.
