@@ -44,6 +44,10 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
             .rows_affected)
     }
 
+    pub async fn read_by_id(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
+        Entity::find_by_id(id).one(self.connection).await
+    }
+
     pub async fn by_random_id(&self, random_id: &str) -> Result<Option<Model>, DbErr> {
         Entity::find()
             .filter(Column::RandomId.eq(decode_random_id(random_id)))

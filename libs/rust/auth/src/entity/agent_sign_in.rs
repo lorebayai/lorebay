@@ -23,6 +23,14 @@ pub struct Model {
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
     #[sea_orm(
+        belongs_to = "super::account::Entity",
+        from = "Column::AccountId",
+        to = "super::account::Column::Id",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    Account,
+    #[sea_orm(
         belongs_to = "super::oauth_client::Entity",
         from = "Column::OauthClientId",
         to = "super::oauth_client::Column::Id",
@@ -32,6 +40,12 @@ pub enum Relation {
     OauthClient,
     #[sea_orm(has_many = "super::refresh_token_history::Entity")]
     RefreshTokenHistory,
+}
+
+impl Related<super::account::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::Account.def()
+    }
 }
 
 impl Related<super::oauth_client::Entity> for Entity {

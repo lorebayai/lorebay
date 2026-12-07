@@ -1,8 +1,7 @@
 use aws_lc_rs::digest::{SHA256, digest};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use lorebay_core::Person as Account;
-use lorebay_core::{TenantError, lock_tenant_for_write, person_by_id, person_matches_identity};
+use lorebay_core::{Person, TenantError};
 use lorebay_database::Database;
 use lorebay_types::{Secret, now_millis, sha256_hex};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, Set, SqlErr};
@@ -10,6 +9,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::access::{account_matches_identity, linked_person, lock_account_link};
 use super::authorization::{CLI_CLIENT_ID, validate_agent_name};
 use super::device_sign_in::{DeviceError, exchange_device_code};
 use super::person_sign_in::{
@@ -109,28 +109,8 @@ async fn exchange_code(
     let repository = OauthCodeRepository::builder()
         .connection(&transaction)
         .build();
-    let hash = sha256_hex(input.code.expose());
-    let discovered = checked_code(
-        &transaction,
-        &input,
-        repository.read_by_hash(&hash).await?,
-        now_millis().map_err(anyhow::Error::from)?,
-    )
-    .await?;
-    if discovered.exchanged_at.is_none()
-        && !person_matches_identity(&transaction, &discovered.account_id.to_string(), None).await?
-    {
-        return Err(TokenError::InvalidGrant);
-    }
-    let tenant = state.org_tenant.get().ok_or(TokenError::InvalidGrant)?;
-    if let Err(error) = lock_tenant_for_write(&transaction, tenant).await {
-        return Err(match error {
-            TenantError::NotFound if discovered.exchanged_at.is_some() => TokenError::InvalidGrant,
-            error => error.into(),
-        });
-    }
+    let code = lock_code(state, &transaction, &input).await?;
     let now = now_millis().map_err(anyhow::Error::from)?;
-    let code = checked_code(&transaction, &input, repository.by_hash(&hash).await?, now).await?;
     if code.exchanged_at.is_some() {
         end_code_sign_in(&transaction, &code).await?;
         database.commit_write(transaction).await?;
@@ -146,9 +126,10 @@ async fn exchange_code(
             .await?;
     }
     let (id, tokens) = if is_cli {
-        person_sign_in::create_sign_in(state, &transaction, account).await?
+        person_sign_in::create_sign_in(state, &transaction, code.account_id, &account.username)
+            .await?
     } else {
-        create_agent(state, &transaction, code.clone(), account, now).await?
+        create_agent(state, &transaction, code.clone(), &account.username, now).await?
     };
     let mut model: oauth_code::ActiveModel = code.into();
     model.exchanged_at = Set(Some(stored_time(now)?));
@@ -163,6 +144,48 @@ async fn exchange_code(
     Ok(tokens)
 }
 
+async fn lock_code(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    input: &CodeExchange,
+) -> Result<Code, TokenError> {
+    let repository = OauthCodeRepository::builder()
+        .connection(transaction)
+        .build();
+    let hash = sha256_hex(input.code.expose());
+    let discovered = checked_code(
+        transaction,
+        input,
+        repository.read_by_hash(&hash).await?,
+        now_millis().map_err(anyhow::Error::from)?,
+    )
+    .await?;
+    if discovered.exchanged_at.is_none()
+        && !account_matches_identity(transaction, discovered.account_id, None).await?
+    {
+        return Err(TokenError::InvalidGrant);
+    }
+    let tenant = state.org_tenant.get().ok_or(TokenError::InvalidGrant)?;
+    if let Err(error) = lock_account_link(transaction, discovered.account_id, tenant).await {
+        return Err(match error {
+            TenantError::NotFound if discovered.exchanged_at.is_some() => TokenError::InvalidGrant,
+            error => error.into(),
+        });
+    }
+    let now = now_millis().map_err(anyhow::Error::from)?;
+    let code = checked_code(
+        transaction,
+        input,
+        repository
+            .by_hash(&hash)
+            .await?
+            .filter(|code| code.account_id == discovered.account_id),
+        now,
+    )
+    .await?;
+    Ok(code)
+}
+
 fn validate_code_agent_name(code: &Code) -> Result<(), TokenError> {
     if code.oauth_client_id.is_none() {
         return Ok(());
@@ -175,7 +198,7 @@ async fn create_agent(
     state: &AuthState,
     transaction: &DatabaseTransaction,
     code: Code,
-    account: Account,
+    username: &str,
     now: i64,
 ) -> Result<(Uuid, Tokens), TokenError> {
     let random_id = random_uuid().map_err(anyhow::Error::from)?;
@@ -183,7 +206,7 @@ async fn create_agent(
     let tokens = issue_tokens(
         state,
         TokenSubject::builder()
-            .username(account.username.as_str())
+            .username(username)
             .random_id(encode_random_id(random_id).as_str())
             .kind(TokenKind::AgentSignIn)
             .build(),
@@ -193,7 +216,7 @@ async fn create_agent(
     let id = primary_key();
     let model = ActiveModel {
         id: Set(id),
-        account_id: Set(require_stored_id(&account.id)?),
+        account_id: Set(code.account_id),
         oauth_client_id: Set(code.oauth_client_id.ok_or(TokenError::InvalidGrant)?),
         name: Set(code.agent_name.ok_or(TokenError::InvalidGrant)?),
         random_id: Set(random_id),
@@ -221,6 +244,7 @@ async fn refresh_agent(
     transaction: &DatabaseTransaction,
     input: TokenRefresh,
     hash: &Secret<String>,
+    account: Uuid,
 ) -> Result<Tokens, TokenError> {
     let repository = AgentSignInRepository::builder()
         .connection(transaction)
@@ -233,7 +257,11 @@ async fn refresh_agent(
     let sign_in = repository
         .by_refresh_hash(hash.expose())
         .await?
-        .filter(|row| row.oauth_client_id == client.id && wire_time(row.refresh_expires_at) > now)
+        .filter(|row| {
+            row.account_id == account
+                && row.oauth_client_id == client.id
+                && wire_time(row.refresh_expires_at) > now
+        })
         .ok_or(TokenError::InvalidGrant)?;
     let account = active_account(state, transaction, &sign_in.account_id.to_string()).await?;
     let refresh_token = new_refresh_token()?;
@@ -272,7 +300,9 @@ async fn refresh_tokens(
 ) -> Result<Tokens, TokenError> {
     let transaction = begin_write(database).await?;
     let hash = Secret::from(sha256_hex(input.refresh_token.expose()));
-    person_sign_in::prepare_refresh(state, &transaction, &hash, &input.client_id).await?;
+    let account = person_sign_in::prepare_refresh(state, &transaction, &hash, &input.client_id)
+        .await?
+        .ok_or(TokenError::InvalidGrant)?;
     person_sign_in::lock_refresh(&transaction, &hash).await?;
     let now = now_millis().map_err(anyhow::Error::from)?;
     let history = RefreshTokenHistoryRepository::builder()
@@ -299,9 +329,9 @@ async fn refresh_tokens(
         return Err(TokenError::InvalidGrant);
     }
     let tokens = if input.client_id == CLI_CLIENT_ID {
-        person_sign_in::rotate_refresh(state, &transaction, &hash).await?
+        person_sign_in::rotate_refresh(state, &transaction, &hash, account).await?
     } else {
-        refresh_agent(state, &transaction, input, &hash).await?
+        refresh_agent(state, &transaction, input, &hash, account).await?
     };
     database.commit_write(transaction).await?;
     Ok(tokens)
@@ -311,12 +341,11 @@ async fn active_account(
     state: &AuthState,
     connection: &DatabaseTransaction,
     id: &str,
-) -> Result<Account, TokenError> {
+) -> Result<Person, TokenError> {
     // TODO(#351): read the tenant from the agent sign-in.
     let tenant_id = state.org_tenant.get().ok_or(TokenError::InvalidGrant)?;
-    person_by_id(connection, tenant_id, id)
+    linked_person(connection, require_stored_id(id)?, tenant_id)
         .await?
-        .filter(|account| account.removed_at.is_none())
         .ok_or(TokenError::InvalidGrant)
 }
 

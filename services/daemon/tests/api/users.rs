@@ -347,6 +347,7 @@ async fn schema_has_account_table() {
         }
     }
     assert_account_constraints(&database, &catalog).await;
+    assert_credential_constraints(&catalog);
     for table in ["account_password", "session", "device"] {
         assert!(
             schema_columns(&database, table, &mut catalog)
@@ -356,6 +357,27 @@ async fn schema_has_account_table() {
     }
     database.close().await.unwrap();
     server.stop().await;
+}
+
+fn assert_credential_constraints(catalog: &SchemaCatalog) {
+    for table in [
+        "person_sign_in",
+        "agent_sign_in",
+        "oauth_code",
+        "device_sign_in_request",
+    ] {
+        let clauses = &catalog[&format!("{table}:f")];
+        assert!(
+            clauses.contains(&"FOREIGNKEY(account_id)REFERENCESaccount(id)".to_owned()),
+            "{table}: {clauses:?}"
+        );
+        assert!(
+            clauses
+                .iter()
+                .all(|clause| !clause.contains("space_person")),
+            "{table}: {clauses:?}"
+        );
+    }
 }
 
 async fn assert_account_constraints(database: &DatabaseConnection, catalog: &SchemaCatalog) {
@@ -464,7 +486,7 @@ async fn schema_columns(
 
 async fn account_constraints(database: &DatabaseConnection) -> SchemaCatalog {
     let postgres = database.get_database_backend() == DbBackend::Postgres;
-    let tables = "account account_identity account_person space_person";
+    let tables = "account account_identity account_person space_person person_sign_in agent_sign_in oauth_code device_sign_in_request";
     let mut query = Query::select();
     if postgres {
         query

@@ -1,7 +1,7 @@
 use std::net::IpAddr;
 use uuid::Uuid;
 
-use lorebay_core::{TenantError, lock_tenant_for_write};
+use lorebay_core::TenantError;
 use lorebay_database::Database;
 use lorebay_types::{Secret, now_millis, sha256_hex};
 use sea_orm::{ConnectionTrait, DatabaseConnection, Set};
@@ -10,7 +10,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use url::{Host, Url};
 
-use super::access::PersonCaller;
+use super::access::{PersonCaller, active_linked_person, lock_account_link};
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::{primary_key, random_id};
 use crate::domain::stored::{require_stored_id, stored_time};
@@ -52,6 +52,8 @@ pub(crate) enum AuthorizationError {
     InvalidParameter(&'static str),
     #[error(transparent)]
     Tenant(#[from] TenantError),
+    #[error("Unauthorized")]
+    Unauthorized,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -90,7 +92,12 @@ pub(crate) async fn decide_authorization(
 ) -> Result<Secret<String>, AuthorizationError> {
     let caller = caller.person()?;
     let transaction = database.begin_write().await?;
-    lock_tenant_for_write(&transaction, &caller.tenant_id).await?;
+    let link = lock_account_link(
+        &transaction,
+        require_stored_id(&caller.account_id)?,
+        &caller.tenant_id,
+    )
+    .await?;
     if input.client_id != CLI_CLIENT_ID {
         OAuthClientRepository::new(&transaction)
             .lock_client_id(&input.client_id)
@@ -102,6 +109,9 @@ pub(crate) async fn decide_authorization(
             agent_name,
             conflict,
         } => {
+            active_linked_person(&transaction, &caller.tenant_id, link)
+                .await?
+                .ok_or(AuthorizationError::Unauthorized)?;
             let oauth_client_id = details.oauth_client_id;
             let agent_name = chosen_agent_name(details, agent_name)?;
             let code = issue_code(

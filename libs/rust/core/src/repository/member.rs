@@ -187,8 +187,17 @@ fn roster_query(tenant: &str, space_id: &str) -> SelectStatement {
             Expr::col((Entity, Column::AccountId)).equals((SpacePerson::Table, SpacePerson::Id)),
         )
         .inner_join(
+            AccountPerson::Table,
+            Expr::col((AccountPerson::Table, AccountPerson::PersonId))
+                .equals((SpacePerson::Table, SpacePerson::Id))
+                .and(
+                    Expr::col((AccountPerson::Table, AccountPerson::TenantId))
+                        .equals((SpacePerson::Table, SpacePerson::TenantId)),
+                ),
+        )
+        .inner_join(
             AgentSignIn::Table,
-            Expr::col((Entity, Column::AccountId))
+            Expr::col((AccountPerson::Table, AccountPerson::AccountId))
                 .equals((AgentSignIn::Table, AgentSignIn::AccountId)),
         )
         .and_where(Expr::col((Entity, Column::SpaceId)).eq(stored_id(space_id)))
@@ -212,4 +221,12 @@ enum AgentSignIn {
     AccountId,
     Name,
     Table,
+}
+
+#[derive(DeriveIden)]
+enum AccountPerson {
+    AccountId,
+    PersonId,
+    Table,
+    TenantId,
 }
