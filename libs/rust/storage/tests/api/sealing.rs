@@ -1,13 +1,16 @@
+use std::fs;
 use std::sync::Arc;
 
 use bytes::Bytes;
 use lorebay_storage::{
-    FRAME_LEN, Location, ObjectKind, Root, Scope, ScopeChain, ScopeKey, ScopeKeys, ScopeKind,
-    StorageError, open, open_range, seal, sealed_len,
+    FRAME_LEN, Location, ObjectKind, PART_LEN, Root, Scope, ScopeChain, ScopeKey, ScopeKeys,
+    ScopeKind, StorageError, open, open_range, seal, sealed_len, write,
 };
 use uuid::Uuid;
 
-use super::helpers::{KeyDatabase, TestClock, bytes_of, chain, chunks, read_all, version_scopes};
+use super::helpers::{
+    KeyDatabase, Stores, TestClock, bytes_of, chain, chunks, read_all, version_scopes,
+};
 
 #[tokio::test]
 async fn sealed_bytes_do_not_open_without_the_key() {
@@ -59,6 +62,65 @@ async fn sealed_bytes_do_not_open_without_the_key() {
     assert_boundaries(&key, &relocated).await;
     assert_account_photo(&keys, &root).await;
     assert_checked_locations_and_chains(&scopes);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn stored_bytes_unreadable_without_key() {
+    let fixture = KeyDatabase::new().await;
+    let stores = Stores::new("lorebay").await;
+    let keys = ScopeKeys::new(
+        fixture.runtime.clone(),
+        fixture.provider(),
+        Arc::new(TestClock::new()),
+    );
+    let scopes = version_scopes();
+    let key = keys.for_write(&chain(&scopes)).await.unwrap();
+    let mut sibling = scopes.clone();
+    sibling[3].id = Uuid::now_v7();
+    let wrong = keys.for_write(&chain(&sibling)).await.unwrap();
+    for (kind, store) in stores.both() {
+        for size in [FRAME_LEN * 2 + 1, PART_LEN + FRAME_LEN] {
+            let location = Location::new(
+                &Root::new("lorebay").unwrap(),
+                &scopes[0],
+                ObjectKind::Versions,
+                Uuid::now_v7(),
+            )
+            .unwrap();
+            let plain = bytes_of(size);
+            let written = write(
+                store.clone(),
+                location.as_str(),
+                seal(&key, &location, chunks(plain.clone(), 8192)),
+            )
+            .await
+            .unwrap();
+            let sealed = if kind == "local" {
+                fs::read(stores.directory.path().join(location.as_str())).unwrap()
+            } else {
+                read_all(store.read(location.as_str(), None, written).await.unwrap())
+                    .await
+                    .unwrap()
+            };
+            assert_eq!(sealed.len() as u64, written);
+            assert_eq!(written, sealed_len(size as u64));
+            assert!(!sealed.windows(256).any(|window| window == &plain[..256]));
+            assert_refused(&wrong, &location, &sealed).await;
+            assert_eq!(
+                read_all(open(&key, &location, written, chunks(sealed, 4096)))
+                    .await
+                    .unwrap(),
+                plain
+            );
+        }
+    }
+    assert_eq!(
+        fs::read_dir(stores.directory.path().join("lorebay/.writes"))
+            .unwrap()
+            .count(),
+        0
+    );
     fixture.close().await;
 }
 
