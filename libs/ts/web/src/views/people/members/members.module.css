@@ -56,6 +56,13 @@
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 
+.withEnd {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
 .row[aria-current] {
   background: var(--color-primary-subtle);
 }

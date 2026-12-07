@@ -1,4 +1,5 @@
 import { FrameWebBase } from "../shell/app-frame";
+import type { NotificationGroup } from "../slots";
 import { sampleCounts, sampleNavigation } from "./frame";
 import { routePath } from "../routes";
 import { isReleased } from "../capabilities";
@@ -74,6 +75,7 @@ import {
   useState,
   type ComponentProps,
   type MouseEvent,
+  type ReactNode,
 } from "react";
 import { sharedFrame } from "./frame";
 import {
@@ -134,6 +136,8 @@ export type Scenario = {
   refuseFirstApproval?: boolean;
   alsoQuestion?: boolean;
   initialRequest?: string;
+  inboxBanner?: ReactNode;
+  notificationGroups?: NotificationGroup | null;
   readerId?: string;
   onMarkThrough?: (subject: InboxSubject) => void;
   onDecisionAttempt?: (
@@ -338,6 +342,8 @@ export function InboxStory({
   refuseFirstApproval,
   alsoQuestion,
   initialRequest,
+  inboxBanner,
+  notificationGroups,
   onMarkThrough,
   onDecisionAttempt,
   linkedFrame,
@@ -918,7 +924,15 @@ export function InboxStory({
       id: "kind",
       label: "Kind",
       options: (tab === "all" ? updateKinds : Object.keys(requestVerbs)).map(
-        (value) => ({ value, label: value }),
+        (value) => ({
+          value,
+          label:
+            tab === "all" &&
+            value.toLowerCase().replaceAll(" ", "_") ===
+              notificationGroups?.choice
+              ? notificationGroups.label
+              : value,
+        }),
       ),
     },
     {
@@ -1050,6 +1064,7 @@ export function InboxStory({
   return (
     <div onClick={observeLink}>
       <InboxView
+        inboxBanner={inboxBanner}
         phone={phone}
         allTab={allTab}
         frame={mountedStoryFrame(
@@ -1498,6 +1513,7 @@ type OwnAgentStoryProps = {
   phone?: boolean;
   refuseFirstApproval?: boolean;
   landed?: OwnAgentLanded;
+  inboxPaneDetails?: ReactNode;
 };
 
 export function OwnAgentInboxStory({
@@ -1513,8 +1529,9 @@ export function OwnAgentInboxStory({
 export function OwnAgentInbox({
   phone: phoneStory = false,
   landed,
+  inboxPaneDetails,
   owner,
-}: Pick<OwnAgentStoryProps, "phone" | "landed"> & {
+}: Pick<OwnAgentStoryProps, "phone" | "landed" | "inboxPaneDetails"> & {
   owner: OwnAgentDecisionStory;
 }) {
   const webBase = useContext(FrameWebBase);
@@ -1624,6 +1641,11 @@ export function OwnAgentInbox({
   const inbox = (
     <InboxView
       phone={phone}
+      inboxPaneDetails={
+        inboxPaneDetails === undefined
+          ? undefined
+          : { [request.id]: inboxPaneDetails }
+      }
       frame={mountedFrame}
       singleKeyShortcuts={shortcuts}
       onSingleKeyShortcutsChange={setShortcuts}

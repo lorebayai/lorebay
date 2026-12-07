@@ -71,6 +71,7 @@ export type AgentViewProps = {
   };
   receipt?: string;
   phoneFooter?: HTMLElement | null;
+  agentViewLines?: ReactNode;
 };
 
 function MenuButton({
@@ -126,6 +127,7 @@ export function AgentView({
   readOnlyNote,
   receipt,
   phoneFooter,
+  agentViewLines,
 }: AgentViewProps) {
   const webBase = useContext(FrameWebBase);
   const navigation = { ...navigationInput, released };
@@ -247,6 +249,7 @@ export function AgentView({
       phone={phone}
       inPane={!!roster}
       navigation={navigation}
+      agentViewLines={agentViewLines}
     />
   );
   const dock = phone && action && (

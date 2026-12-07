@@ -1,5 +1,6 @@
 import { PersonalFirstSpaceStory } from "../../../sample/personal-first-space-story";
 import { Button } from "@lorebay/ui/button";
+import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import { world } from "@lorebay/ui/story-data";
 import { useState, useSyncExternalStore, type ComponentProps } from "react";
 import {
@@ -87,7 +88,16 @@ function story(mode: string, phone = false): Story {
   };
 }
 
-export const MyAgents: Story = { ...story("default"), name: "My agents" };
+export const MyAgents: Story = {
+  ...story("default"),
+  name: "My agents",
+  args: {
+    mode: "default",
+    myAgentsBand: <SlotPlaceholder name="myAgentsBand" layout="block" />,
+    refusals: { briar: "This server allows 5 agents for each person." },
+    agentRefusalEnd: { briar: <SlotPlaceholder name="agentRefusalEnd" /> },
+  },
+};
 export const ListAndWaitingOnPhone: Story = {
   ...story("default", true),
   name: "Agent list and waiting on a phone",
@@ -147,6 +157,12 @@ export const AgentDetailsPhone: Story = {
 export const MyAgentsWithNoAgentsYet: Story = {
   ...story("no-agents"),
   name: "No agents yet",
+  args: {
+    mode: "no-agents",
+    myAgentsSetupLine: (
+      <SlotPlaceholder name="myAgentsSetupLine" layout="block" />
+    ),
+  },
 };
 export const MyAgentsWithNoAgentsYetPhone: Story = {
   ...story("no-agents", true),

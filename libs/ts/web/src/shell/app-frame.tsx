@@ -16,7 +16,9 @@ import {
   type CommandPaletteItem,
   type CommandPaletteProps,
 } from "@lorebay/ui/command-palette";
+import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
+import { Menu, MenuContent, MenuTrigger } from "@lorebay/ui/menu";
 import { Sidebar } from "@lorebay/ui/sidebar";
 import { SidebarItem } from "@lorebay/ui/sidebar-item";
 import { SpaceMenu, SpaceMenuFoot } from "@lorebay/ui/space-menu";
@@ -29,8 +31,10 @@ import {
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import {
   ArrowLeft,
+  Blocks,
   BookOpen,
   Bot,
+  ChevronDown,
   Coins,
   Flag,
   Folder,
@@ -62,6 +66,7 @@ import {
 import type { Surface } from "../api/discovery";
 import { isReleased } from "../capabilities";
 import { routePath, routes, type RouteId } from "../routes";
+import { filled, type NavEntry } from "../slots";
 import { AccountMenuItems } from "./account-menu-items";
 import css from "./app-frame.module.css";
 import { ArrangeSpaces } from "./arrange-spaces";
@@ -116,6 +121,10 @@ export type FramePersonalLinks = {
 export interface AppFrameProps {
   released: ReadonlySet<Surface>;
   restrictedTo?: readonly RouteId[] | null;
+  /** The host's entries after Core's areas on the rail and among the phone tabs. */
+  navItems?: readonly NavEntry[];
+  /** The end of the namespace menu, where a host puts its switcher. */
+  namespaceMenuEnd?: ReactNode;
   rail?: readonly Area[];
   namespace: { name: string; initial: string; href: string; logo?: string };
   counts: {
@@ -333,6 +342,8 @@ function AccountMenuSurface({ children }: { children: ReactNode }) {
 export function AppFrame({
   released,
   restrictedTo,
+  navItems,
+  namespaceMenuEnd,
   rail,
   namespace,
   counts,
@@ -677,6 +688,15 @@ export function AppFrame({
           : undefined,
     };
   }
+  const hostItems: AppShellItem[] = (navItems ?? []).map(
+    ({ id, label, href }) => ({
+      id: `host:${id}`,
+      label,
+      icon: Blocks,
+      href,
+      current: false,
+    }),
+  );
   const phoneTabs: AppShellItem[] = [
     ...navigation
       .filter(
@@ -685,6 +705,7 @@ export function AppFrame({
           (restrictedTo != null || !showMe || id !== "agents"),
       )
       .map((item) => (item.id === "spaces" ? phoneSpaceTab(item) : item)),
+    ...hostItems,
     ...(showMe ? [meTab] : []),
   ];
 
@@ -801,11 +822,8 @@ export function AppFrame({
   }
 
   function namespaceIdentity(compact: boolean) {
-    return (
-      <div
-        className={css.namespaceIdentity}
-        data-compact={compact || undefined}
-      >
+    const identity = (
+      <>
         <Tile
           {...(namespace.logo
             ? {
@@ -819,7 +837,35 @@ export function AppFrame({
           variant="label"
         />
         <span className={css.namespaceName}>{namespace.name}</span>
-      </div>
+      </>
+    );
+    if (!filled(namespaceMenuEnd)) {
+      return (
+        <div
+          className={css.namespaceIdentity}
+          data-compact={compact || undefined}
+        >
+          {identity}
+        </div>
+      );
+    }
+    return (
+      <Menu presentation={compact ? "sheet" : undefined}>
+        <MenuTrigger
+          aria-label={`${namespace.name} menu`}
+          className={[css.namespaceIdentity, css.namespaceTrigger].join(" ")}
+          data-compact={compact || undefined}
+        >
+          {identity}
+          {compact && <Icon icon={ChevronDown} size="sm" />}
+        </MenuTrigger>
+        <MenuContent
+          aria-label={namespace.name}
+          side={compact ? "bottom" : "right"}
+        >
+          {namespaceMenuEnd}
+        </MenuContent>
+      </Menu>
     );
   }
 
@@ -1026,7 +1072,7 @@ export function AppFrame({
     >
       <AppShell
         className={taskRecordReader ? css.taskShell : undefined}
-        areas={navigation}
+        areas={[...navigation, ...hostItems]}
         scrollPhoneWorkspace={taskRecordReader || scrollPhoneWorkspace}
         scrollDesktopNavigation={scrollDesktopNavigation}
         hideDesktopHeader={hideDesktopHeader}

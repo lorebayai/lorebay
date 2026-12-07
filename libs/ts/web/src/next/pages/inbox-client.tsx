@@ -12,6 +12,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ReactNode,
 } from "react";
 
 import type { GoalConfirmation } from "../../api/goal-confirmation";
@@ -28,6 +29,7 @@ import {
   type ActionResult,
 } from "../../shell/action-result";
 import { ActionDialog } from "../../shell/dialog-parts";
+import type { NotificationGroup } from "../../slots";
 import { useAppNavigate } from "../../shell/navigation";
 import { routeIsVisible } from "../../shell/route-navigation";
 import type {
@@ -303,6 +305,8 @@ export function InboxClient({
   webBase,
   addressed,
   actions,
+  inboxBanner,
+  notificationGroups,
 }: {
   scope: InboxScope;
   data: InboxData;
@@ -313,6 +317,8 @@ export function InboxClient({
   permissions: ReadonlySet<string>;
   webBase: string;
   addressed?: string;
+  inboxBanner?: ReactNode;
+  notificationGroups: NotificationGroup | null;
   actions: {
     focusInbox: typeof focusInbox;
     olderInbox: typeof olderInbox;
@@ -1666,7 +1672,9 @@ export function InboxClient({
           query.tab,
           spaceOptions,
           agentChoices,
+          notificationGroups,
         )}
+        inboxBanner={inboxBanner}
         order={query.order}
         selected={selectedView}
         status={

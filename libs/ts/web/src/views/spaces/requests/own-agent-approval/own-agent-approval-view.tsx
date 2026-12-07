@@ -32,6 +32,7 @@ export type OwnAgentApprovalViewProps = {
   approveBlocked?: string;
   back?: ReactNode;
   afterActions?: ReactNode;
+  details?: ReactNode;
   onApprove?: () => void;
   onDecline?: (reason?: string) => void;
 };
@@ -52,9 +53,10 @@ function Block({
   approval,
   presentation,
   contextLabel = "Personal namespace",
+  details,
 }: Pick<
   OwnAgentApprovalViewProps,
-  "approval" | "presentation" | "contextLabel"
+  "approval" | "presentation" | "contextLabel" | "details"
 >) {
   const { asker } = approval;
   return (
@@ -82,6 +84,7 @@ function Block({
           ))}
         </dl>
       )}
+      {presentation === "inbox" && details}
     </div>
   );
 }
@@ -193,6 +196,7 @@ export function OwnAgentApprovalView({
   approveBlocked,
   back,
   afterActions,
+  details,
   onApprove,
   onDecline,
 }: OwnAgentApprovalViewProps) {
@@ -304,6 +308,7 @@ export function OwnAgentApprovalView({
         approval={approval}
         presentation={presentation}
         contextLabel={contextLabel}
+        details={details}
       />
       {!closed && approveBlocked && (
         <Notice tone="danger" role="alert">

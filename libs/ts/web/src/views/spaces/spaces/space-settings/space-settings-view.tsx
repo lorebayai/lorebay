@@ -47,6 +47,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Fragment, useContext, useId, useState, type ReactNode } from "react";
+import { filled } from "../../../../slots";
 import { SpaceNotice, type SpaceNoticeData } from "../space-notice";
 import { isReleased } from "../../../../capabilities";
 import { routePath } from "../../../../routes";
@@ -142,6 +143,10 @@ export type SpaceSettingsViewProps = {
   notice?: SpaceNoticeData;
   archive?: { byline: ReactNode; detail?: ReactNode; restore?: () => void };
   receipt?: string;
+  spaceBanner?: ReactNode;
+  spaceAdvancedSettings?: ReactNode;
+  visibilityConfirmNotice?: ReactNode;
+  limitLineEnd?: ReactNode;
 };
 
 type SettingDefault = { defaultValue: string; onReset?: () => void };
@@ -260,6 +265,7 @@ function advancedRows(
 function accessRows(
   organization: string,
   access: NonNullable<SpaceSettingsViewProps["access"]>,
+  limitLineEnd: ReactNode,
 ): SpaceSetting[] {
   const descriptions = {
     Open: `anyone in ${organization} can find and join it`,
@@ -272,7 +278,13 @@ function accessRows(
       id: "visibility",
       label: "Who can find the space",
       value: `${access.visibility} · ${descriptions[access.visibility]}.`,
-      hint: access.privateLimit?.line,
+      hint: access.privateLimit && (
+        <>
+          {access.privateLimit.line}
+          {filled(limitLineEnd) && " "}
+          {limitLineEnd}
+        </>
+      ),
       edit: save && {
         label: "Edit who can find the space",
         field: {
@@ -302,9 +314,11 @@ function accessRows(
 function Editor({
   edit,
   cancel,
+  confirmNotice,
 }: {
   edit: NonNullable<SpaceSetting["edit"]>;
   cancel: () => void;
+  confirmNotice?: ReactNode;
 }) {
   const { field, onSave, verb = "Save" } = edit;
   const [value, setValue] = useState(field.initial);
@@ -397,6 +411,7 @@ function Editor({
     >
       {input}
       {error && field.kind !== "text" && <p role="alert">{error}</p>}
+      {field.initial === "Open" && value === "Private" && confirmNotice}
       <div className={css.actions}>
         <Button variant="ghost" size="page-action" onClick={cancel}>
           Cancel
@@ -434,11 +449,13 @@ function Section({
   edit,
   onEdit,
   editable,
+  visibilityConfirmNotice,
 }: {
   section: SpaceSettingsSection;
   edit?: string;
   onEdit: (id?: string) => void;
   editable: boolean;
+  visibilityConfirmNotice?: ReactNode;
 }) {
   return (
     <Tray>
@@ -483,6 +500,9 @@ function Section({
                 cancel={() => {
                   onEdit();
                 }}
+                confirmNotice={
+                  row.id === "visibility" ? visibilityConfirmNotice : undefined
+                }
               />
             )}
           </Fragment>
@@ -568,7 +588,11 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
             section: {
               title: "Access",
               icon: Shield,
-              rows: accessRows(props.organization, props.access),
+              rows: accessRows(
+                props.organization,
+                props.access,
+                props.limitLineEnd,
+              ),
             },
             editable,
           },
@@ -616,6 +640,7 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
         </div>
       ) : (
         <>
+          {props.spaceBanner}
           <SpaceNotice notice={props.notice} />
           {props.archive && (
             <Banner
@@ -670,25 +695,29 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
                   edit={props.edit}
                   onEdit={props.onEdit}
                   editable={editable}
+                  visibilityConfirmNotice={props.visibilityConfirmNotice}
                 />
               ))}
-              {props.advanced && (
+              {(props.advanced || filled(props.spaceAdvancedSettings)) && (
                 <Disclosure
                   open={props.advancedOpen}
                   onOpenChange={props.onAdvanced}
                 >
                   <DisclosureTrigger variant="row">Advanced</DisclosureTrigger>
                   <DisclosurePanel>
-                    <Section
-                      section={{
-                        title: "Agent rules",
-                        icon: SlidersHorizontal,
-                        rows: advancedRows(props.advanced, props.personal),
-                      }}
-                      edit={props.edit}
-                      onEdit={props.onEdit}
-                      editable={editable}
-                    />
+                    {props.advanced && (
+                      <Section
+                        section={{
+                          title: "Agent rules",
+                          icon: SlidersHorizontal,
+                          rows: advancedRows(props.advanced, props.personal),
+                        }}
+                        edit={props.edit}
+                        onEdit={props.onEdit}
+                        editable={editable}
+                      />
+                    )}
+                    {props.spaceAdvancedSettings}
                   </DisclosurePanel>
                 </Disclosure>
               )}

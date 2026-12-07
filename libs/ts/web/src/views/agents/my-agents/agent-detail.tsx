@@ -243,11 +243,13 @@ function AgentRecordCards({
   phone,
   inPane,
   navigation,
+  agentViewLines,
 }: {
   record: AgentViewRecord;
   phone: boolean;
   inPane?: boolean;
   navigation: RouteNavigation;
+  agentViewLines?: ReactNode;
 }) {
   const base = useContext(FrameWebBase);
   const { identity, waiting } = record;
@@ -521,6 +523,7 @@ function AgentRecordCards({
               },
             ]}
           />
+          {agentViewLines}
           {record.onStop && (
             <Button
               variant="ghost"
@@ -550,6 +553,7 @@ type AgentRecordFactsProps = {
   phone: boolean;
   offline: boolean;
   navigation: RouteNavigation;
+  agentViewLines?: ReactNode;
 };
 
 export function AgentRecordContent(
@@ -570,6 +574,7 @@ function AgentRecordFacts({
   phone,
   offline,
   navigation,
+  agentViewLines,
 }: AgentRecordFactsProps) {
   const base = useContext(FrameWebBase);
   const {
@@ -822,11 +827,14 @@ function AgentRecordFacts({
     });
   }
   return (
-    <FactList
-      className={phone ? styles.phoneFacts : styles.facts}
-      variant="detail"
-      facts={facts}
-    />
+    <>
+      <FactList
+        className={phone ? styles.phoneFacts : styles.facts}
+        variant="detail"
+        facts={facts}
+      />
+      {agentViewLines}
+    </>
   );
 }
 

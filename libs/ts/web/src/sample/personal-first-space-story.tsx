@@ -2,7 +2,7 @@
 
 import { Notice } from "@lorebay/ui/notice";
 import { world } from "@lorebay/ui/story-data";
-import { useContext, useState } from "react";
+import { useContext, useState, type ReactNode } from "react";
 import { routePath, type RouteId } from "../routes";
 import { FrameWebBase } from "../shell/app-frame";
 import { OverlayPresence } from "../shell/overlay-presence";
@@ -95,11 +95,15 @@ export function PersonalNamespaceStory({
   session,
   navigate,
   location = "spaces",
+  homeEmpty,
+  spacesTabEmpty,
 }: {
   phone?: boolean;
   session: StorySession;
   navigate: (href: string) => void;
   location?: "spaces" | "home";
+  homeEmpty?: ReactNode;
+  spacesTabEmpty?: ReactNode;
 }) {
   const [opening, setOpening] = useState<PersonalCreateSubject>();
   const [refused, setRefused] = useState(false);
@@ -146,6 +150,8 @@ export function PersonalNamespaceStory({
         navigation={{ ...navigation, onNavigate: mountedFrame.onNavigate }}
         frame={mountedFrame}
         phone={phone}
+        homeEmpty={homeEmpty}
+        spacesTabEmpty={spacesTabEmpty}
         onCreateSpace={() => {
           setRefused(false);
           setOpening({

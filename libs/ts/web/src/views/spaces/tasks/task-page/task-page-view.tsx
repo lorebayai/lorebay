@@ -628,6 +628,7 @@ function TaskPage({
   const content = (
     <>
       <Header view={view} />
+      {props.spaceBanner}
       {view.stale && !view.decisionAsk && view.latestVersion !== undefined && (
         <Button variant="primary" size={view.buttonSize} onClick={view.latest}>
           Review version {view.latestVersion}

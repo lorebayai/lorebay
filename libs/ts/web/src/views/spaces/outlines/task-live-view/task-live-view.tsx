@@ -1239,6 +1239,7 @@ function ScopedTaskLive(
           ) : undefined
         }
       />
+      {!loading && props.spaceBanner}
       {!loading && copy.manual}
     </>
   );

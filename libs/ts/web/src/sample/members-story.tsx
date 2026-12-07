@@ -58,7 +58,7 @@ import { SpaceLedger, type DirectorySpace } from "@lorebay/ui/space-card";
 import { AppFrame, FrameWebBase } from "../shell/app-frame";
 import { mountedStoryFrame, SampleAppFrame } from "./frame-search";
 import { member, person, world } from "@lorebay/ui/story-data";
-import { useContext, useRef, useState } from "react";
+import { useContext, useRef, useState, type ReactNode } from "react";
 import { DirectoryStory } from "./directory-story";
 import { adjustTaskWaiting, sharedFrame, spaceReaderFrame } from "./frame";
 import {
@@ -177,6 +177,8 @@ function MembersScenario({
   onCopyPrompt,
   restoredAddress,
   roomTasks,
+  addPeopleOutside,
+  personalSpaceLineEnd,
 }: {
   state: string;
 
@@ -192,6 +194,8 @@ function MembersScenario({
   onCopyPrompt?: MembersViewProps["onCopyPrompt"];
   restoredAddress?: MembersAddress;
   roomTasks?: readonly Task[];
+  addPeopleOutside?: MembersViewProps["addPeopleOutside"];
+  personalSpaceLineEnd?: ReactNode;
 }) {
   const personal = state.startsWith("personal");
   const personalSession = useSpaceStorySession();
@@ -1575,6 +1579,8 @@ function MembersScenario({
             }
             leaveId={readerId}
             receipt={receipt}
+            addPeopleOutside={addPeopleOutside}
+            personalSpaceLineEnd={personalSpaceLineEnd}
             answer={answer}
             joinPrompt={
               personal
@@ -1749,12 +1755,18 @@ export function OrgMembersStory({
   actorId,
   addressedUsername,
   receipt,
+  membersHeader,
+  memberRowEnd,
+  membersFooter,
 }: {
   state: string;
   phone?: boolean;
   actorId?: string;
   addressedUsername?: string;
   receipt?: string;
+  membersHeader?: ReactNode;
+  memberRowEnd?: Readonly<Record<string, ReactNode>>;
+  membersFooter?: ReactNode;
 }) {
   const { scope, navigate } = useSettingsStoryNavigation();
   const session = useSpaceStorySession();
@@ -2031,6 +2043,9 @@ export function OrgMembersStory({
           onNavigate={mountedFrame.onNavigate}
           offline={stale}
           onRetry={retry}
+          membersHeader={membersHeader}
+          memberRowEnd={memberRowEnd}
+          membersFooter={membersFooter}
         >
           {current && (
             <PersonRecordView

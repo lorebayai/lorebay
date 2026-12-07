@@ -3,6 +3,7 @@ import { FrameWebBase } from "../../../shell/app-frame";
 import { expect, fn, waitFor, within } from "storybook/test";
 import { useCallback, useRef, useState, type ComponentProps } from "react";
 import { flushSync } from "react-dom";
+import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import { world } from "@lorebay/ui/story-data";
 import { sampleNavigation, sharedFrame } from "../../../sample/frame";
 import { contributors, sampleHomeData } from "../../../sample/home";
@@ -59,6 +60,12 @@ export const EmptyPhone: Story = {
 export const FirstVisit: Story = {
   ...story("first", false, "Home, a first visit"),
   name: "Home, a first visit",
+  args: {
+    state: "first",
+    hostWidget: {
+      "host-widget": <SlotPlaceholder name="hostWidget" layout="block" />,
+    },
+  },
 };
 export const FirstVisitPhone: Story = {
   ...story("first", true),
@@ -124,7 +131,14 @@ export const TemplatesPhone: Story = {
   ...story("templates", true),
   name: "Templates on a phone",
 };
-export const Gallery: Story = { ...story("gallery"), name: "Gallery" };
+export const Gallery: Story = {
+  ...story("gallery"),
+  name: "Gallery",
+  args: {
+    state: "gallery",
+    homeUpkeep: <SlotPlaceholder name="homeUpkeep" layout="block" />,
+  },
+};
 export const GalleryPhone: Story = {
   ...story("gallery", true),
   name: "Gallery on a phone",

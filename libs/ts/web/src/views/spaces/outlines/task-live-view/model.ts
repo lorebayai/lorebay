@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { SceneNavigation } from "../../../../shell/route-navigation";
 import type { DecisionDetails } from "../../requests/request";
 import {
@@ -255,6 +256,7 @@ export interface TaskLiveViewProps extends SceneNavigation {
   duplicateTaskKeys?: ReadonlySet<string>;
   scene: TaskLiveScene;
   pin?: RecordPinControls;
+  spaceBanner?: ReactNode;
   address: TaskLiveAddress;
   phone: boolean;
   shortcuts: boolean;

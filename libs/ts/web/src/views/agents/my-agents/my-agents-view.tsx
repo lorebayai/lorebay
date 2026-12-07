@@ -41,6 +41,7 @@ import {
   type ReactNode,
 } from "react";
 import { isReleased } from "../../../capabilities";
+import { filled } from "../../../slots";
 import {
   allowedRouteHref,
   basedRouteHref,
@@ -162,6 +163,10 @@ export interface MyAgentsViewProps {
   receipt?: string;
   onBack: () => void;
   onRefresh?: () => void;
+  myAgentsBand?: ReactNode;
+  myAgentsSetupLine?: ReactNode;
+  agentRefusalEnd?: Readonly<Record<string, ReactNode>>;
+  setupCardLine?: ReactNode;
 }
 
 function RosterRow({
@@ -223,6 +228,8 @@ function AgentSetup({
   hasSpaces,
   onJoin,
   onNavigate,
+  setupLine,
+  setupCardLine,
 }: {
   namespace: string;
   phone: boolean;
@@ -232,13 +239,22 @@ function AgentSetup({
   hasSpaces: boolean;
   onJoin: () => void;
   onNavigate: RouteNavigation["onNavigate"];
+  setupLine?: ReactNode;
+  setupCardLine?: ReactNode;
 }) {
   const sampleHeading = useRef<HTMLHeadingElement>(null);
-  if (!join && hasSpaces)
+  const lined = filled(setupLine);
+  if (!lined && !join && hasSpaces)
     return <p>Your agents can only read in {namespace}.</p>;
   return (
     <section className={styles.setup} aria-label="Set up your agent">
-      {join && hasSpaces && empty?.connectHref && empty.goalHref && !offline ? (
+      {lined ? (
+        setupLine
+      ) : join &&
+        hasSpaces &&
+        empty?.connectHref &&
+        empty.goalHref &&
+        !offline ? (
         <SetupCard
           step={join.connected ? "join" : "connect"}
           data={{
@@ -251,6 +267,7 @@ function AgentSetup({
           goalHref={empty.goalHref}
           focusAfterExit={sampleHeading}
           onConnect={join.onConnect}
+          setupCardLine={setupCardLine}
         />
       ) : join && hasSpaces ? (
         <JoinCard
@@ -475,6 +492,10 @@ export function MyAgentsView({
   receipt,
   onBack,
   onRefresh,
+  myAgentsBand,
+  myAgentsSetupLine,
+  agentRefusalEnd,
+  setupCardLine,
 }: MyAgentsViewProps) {
   const webBase = useContext(FrameWebBase);
   const rosterHeading = useId();
@@ -782,6 +803,12 @@ export function MyAgentsView({
               />
             </div>
           )}
+          {record.refusal && (
+            <div className={styles.failedRecovery}>
+              <p>{record.refusal}</p>
+              {agentRefusalEnd?.[record.id]}
+            </div>
+          )}
           {((!phone && current) || (undo && (!phone || !current))) &&
             request && (
               <div className={styles.answers}>
@@ -1020,8 +1047,12 @@ export function MyAgentsView({
           )}
         </div>
       </header>
-      {(agentSpend || connectedTools || returnedWidget) && (
+      {(filled(myAgentsBand) ||
+        agentSpend ||
+        connectedTools ||
+        returnedWidget) && (
         <div className={styles.widgetBand}>
+          {myAgentsBand}
           {agentSpend && (
             <AgentSpend {...agentSpend} size={phone ? "phone" : "M"} />
           )}
@@ -1134,6 +1165,8 @@ export function MyAgentsView({
             hasSpaces={spaces.length > 0}
             onJoin={openJoin}
             onNavigate={frame.onNavigate}
+            setupLine={myAgentsSetupLine}
+            setupCardLine={setupCardLine}
           />
         ) : (
           <>

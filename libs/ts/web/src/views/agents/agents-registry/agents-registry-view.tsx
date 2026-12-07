@@ -28,7 +28,7 @@ import {
   SelectTrigger,
 } from "@lorebay/ui/select";
 import { StatusLabel } from "@lorebay/ui/status-label";
-import { useContext, useRef, useState } from "react";
+import { useContext, useRef, useState, type ReactNode } from "react";
 import { FrameWebBase } from "../../../shell/app-frame";
 import { ComputerHandoff } from "../../../shell/computer-handoff";
 import {
@@ -105,6 +105,8 @@ export type AgentsRegistryViewProps = {
   navigation: RouteNavigation;
   backHref?: string;
   onBack?: () => void;
+  agentRegistryTop?: ReactNode;
+  agentRegistryRowEnd?: Readonly<Record<string, ReactNode>>;
 } & (
   | ({ result: RegistryResult & { page?: undefined } } & Partial<RegistryQuery>)
   | ({ result: RegistryResult & { page: RegistryPage } } & RegistryQuery)
@@ -355,6 +357,7 @@ function RegistryRow({
   asOf,
   selected,
   onSelect,
+  agentRegistryRowEnd,
 }: {
   agent: RegistryAgentRecord;
   detail?: RegistryStatusDetail;
@@ -362,6 +365,7 @@ function RegistryRow({
   asOf: number;
   selected: boolean;
   onSelect?: (checked: boolean) => void;
+  agentRegistryRowEnd?: Readonly<Record<string, ReactNode>>;
 }) {
   const { disconnected } = agent;
   const seen = registryLastSeen(agent, asOf);
@@ -392,6 +396,7 @@ function RegistryRow({
           </Checkbox>
         ) : undefined
       }
+      end={agentRegistryRowEnd?.[agent.id]}
     >
       <div className={styles.row}>
         <span className={styles.mark} aria-hidden="true">
@@ -535,6 +540,8 @@ function RegistryScope({
   navigation,
   backHref: suppliedBackHref,
   onBack,
+  agentRegistryTop,
+  agentRegistryRowEnd,
 }: AgentsRegistryViewProps) {
   const base = useContext(FrameWebBase);
   const [defaultFilters, setFilters] = useState<RegistryFilters>({});
@@ -716,6 +723,7 @@ function RegistryScope({
       ref={region}
       tabIndex={-1}
     >
+      {agentRegistryTop}
       {noAgents ? (
         <p className={styles.empty}>
           No agents have joined {namespace.name} yet.
@@ -768,6 +776,7 @@ function RegistryScope({
                 viewerId={viewerId}
                 asOf={asOf}
                 selected={selection.includes(agent.id)}
+                agentRegistryRowEnd={agentRegistryRowEnd}
                 onSelect={
                   disconnect
                     ? (checked) => {

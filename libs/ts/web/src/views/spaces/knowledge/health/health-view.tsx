@@ -27,7 +27,7 @@ import {
 import { StackedBar } from "@lorebay/ui/stacked-bar";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { ArrowLeft, FileText } from "lucide-react";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { NoListMatches } from "../../../../shell/state-view";
 import { AgeLine } from "@lorebay/ui/age-line";
 import {
@@ -97,6 +97,7 @@ export interface HealthViewProps extends SceneNavigation {
   drift?: HealthDrift;
   onEntry: (entryId: string) => void;
   onBack: () => void;
+  spaceBanner?: ReactNode;
   flag?: string;
   folder?: string;
   onFlagChange?: (flag: string) => void;
@@ -220,6 +221,7 @@ function HealthContents({
   onEntry,
   onMark,
   onBack,
+  spaceBanner,
 }: HealthViewProps & {
   selected: readonly string[];
   onSelected: (ids: readonly string[]) => void;
@@ -365,6 +367,7 @@ function HealthContents({
         </h1>
         <AgeLine hours={waits} phone={phone} />
       </header>
+      {spaceBanner}
       {(hasFlags || driftTotals.length > 0) && (
         <dl className={css.totals}>
           {[...totals, ...driftTotals].map(({ id, label, count }) => (

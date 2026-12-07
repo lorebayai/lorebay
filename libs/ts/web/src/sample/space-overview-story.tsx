@@ -61,7 +61,7 @@ import { Tile } from "@lorebay/ui/tile";
 
 import type { PageWidget } from "@lorebay/ui/widget-grid";
 import { Coins, Tag, Wrench } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   activeCrewAgents,
   addSpaceWidgetToHome,
@@ -347,6 +347,7 @@ function OverviewStory({
   widgetSize,
   spaceContext,
   linkedSession,
+  setupCardLine,
 }: {
   state?: string;
   phone?: boolean;
@@ -354,6 +355,7 @@ function OverviewStory({
   widgetSize?: PageWidget["size"];
   spaceContext?: SpaceStoryContext;
   linkedSession?: ReturnType<typeof useSpaceStorySession>;
+  setupCardLine?: ReactNode;
 }) {
   const fresh = freshStates.includes(state) || state === "empty-widgets";
   const mixed = [
@@ -1518,6 +1520,7 @@ function OverviewStory({
   };
   const view: SpaceOverviewViewProps = {
     ...scope,
+    setupCardLine,
 
     phone,
     phoneFooter,

@@ -3,6 +3,20 @@ import { isRouteId, routes, type HintKind } from "./routes";
 import { isReservedRoot } from "./routes/reserved";
 import type { WebAuth } from "./server/auth";
 import type { WebSession } from "./server/session-cookie";
+import type { Slots } from "./slots";
+
+export type {
+  AddPeopleForm,
+  InboxKindChoice,
+  NavEntry,
+  NotificationGroup,
+  SlotAgent,
+  SlotLimit,
+  SlotPerson,
+  SlotRequest,
+  Slots,
+  SlotWidget,
+} from "./slots";
 
 /** Each surface's base, as an origin with an optional path prefix. */
 export interface Bases {
@@ -11,24 +25,6 @@ export interface Bases {
   readonly mcp: string;
   /** Unset, previews sit under the web base. */
   readonly previews?: string;
-}
-
-/** A host's content for one slot, drawn from plain props. */
-export type SlotFill = (props: Readonly<Record<string, unknown>>) => unknown;
-
-/** A host's link in the shared navigation. */
-export interface NavItem {
-  readonly label: string;
-  readonly href: string;
-}
-
-/** A host's fills, by the place on a shared page each sits. */
-export interface Slots {
-  readonly spaceBanner?: SlotFill;
-  readonly membersHeader?: SlotFill;
-  readonly memberRowEnd?: SlotFill;
-  readonly navItems?: readonly NavItem[];
-  readonly orgSwitcher?: SlotFill;
 }
 
 /** The brand the document presents to visitors. */

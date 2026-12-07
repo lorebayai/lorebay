@@ -17,7 +17,7 @@ import { calendarDay } from "@lorebay/ui/timeline-chart";
 import { WidgetFrame } from "@lorebay/ui/widget-frame";
 import { Rows } from "@lorebay/ui/widget-content";
 import { Archive, ChevronRight, Link2 } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import css from "../../spaces/space-content.module.css";
 import filesCss from "./files-page-view.module.css";
 
@@ -202,6 +202,8 @@ export type FileWidgetData = {
     trend?: readonly number[];
     trim?: { enabled: boolean; open: () => void };
   };
+  storageFooter?: ReactNode;
+  limitLineEnd?: ReactNode;
 };
 export function FileWidgetBody({
   kind,
@@ -268,17 +270,20 @@ export function FileWidgetBody({
           {limit === undefined ? (
             <p>{label}</p>
           ) : (
-            <MeterGauge
-              name={`${data.namespace} storage`}
-              value={data.value}
-              max={limit}
-              formatValue={gb}
-              label={label}
-              context={stop}
-              valueText={`${reading}. ${stop}.`}
-              end={stop}
-              tickLabels={false}
-            />
+            <>
+              <MeterGauge
+                name={`${data.namespace} storage`}
+                value={data.value}
+                max={limit}
+                formatValue={gb}
+                label={label}
+                context={stop}
+                valueText={`${reading}. ${stop}.`}
+                end={stop}
+                tickLabels={false}
+              />
+              {content.limitLineEnd}
+            </>
           )}
           {data.parts && (
             <ul className={css.fileRows}>
@@ -321,6 +326,7 @@ export function FileWidgetBody({
               Trim older versions
             </Button>
           )}
+          {content.storageFooter}
         </div>
       );
     }

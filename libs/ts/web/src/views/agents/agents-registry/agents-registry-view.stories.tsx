@@ -7,8 +7,9 @@ import {
   registryNamespace as namespace,
   registryViewer as jordan,
 } from "../../../sample/agent-registry";
+import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { expect, waitFor, within } from "storybook/test";
 import { routePath } from "../../../routes";
 import { sharedFrame } from "../../../sample/frame";
@@ -26,10 +27,14 @@ function RegistryStory({
   phone = false,
   empty = false,
   refuse = false,
+  agentRegistryTop,
+  agentRegistryRowEnd,
 }: {
   phone?: boolean;
   empty?: boolean;
   refuse?: boolean;
+  agentRegistryTop?: ReactNode;
+  agentRegistryRowEnd?: Readonly<Record<string, ReactNode>>;
 }) {
   const session = useSpaceStorySession();
   const [query, setQuery] = useState("");
@@ -93,6 +98,8 @@ function RegistryStory({
           onBack={() => {
             showSettings(true);
           }}
+          agentRegistryTop={agentRegistryTop}
+          agentRegistryRowEnd={agentRegistryRowEnd}
         />
       )}
     </SettingsFrame>
@@ -109,6 +116,14 @@ type Story = StoryObj<typeof meta>;
 
 export const Registry: Story = {
   name: "Agents registry",
+  args: {
+    agentRegistryTop: (
+      <SlotPlaceholder name="agentRegistryTop" layout="block" />
+    ),
+    agentRegistryRowEnd: {
+      quill: <SlotPlaceholder name="agentRegistryRowEnd" />,
+    },
+  },
   play: async ({ canvas, userEvent }) => {
     await userEvent.type(
       canvas.getByRole("searchbox", { name: "Search agents" }),

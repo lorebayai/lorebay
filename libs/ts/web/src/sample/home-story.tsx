@@ -8,6 +8,7 @@ import { useSampleMe } from "./me-navigation";
 
 import type { WidgetKind } from "../views/home/home-page/catalog";
 import { widget, widgetKind } from "../views/home/home-page/catalog";
+import type { LayoutItem } from "../views/home/home-page/edit";
 import {
   HomePageView,
   type HomePageViewProps,
@@ -31,7 +32,7 @@ import { Button } from "@lorebay/ui/button";
 import { Link } from "@lorebay/ui/link";
 import { world } from "@lorebay/ui/story-data";
 import { ChevronRight } from "lucide-react";
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 import { sampleNavigation, sharedFrame } from "./frame";
 import {
   contributors,
@@ -93,6 +94,8 @@ interface HomeStoryProps {
   phone?: boolean;
   linked?: LinkedHome;
   webBase?: string;
+  homeUpkeep?: ReactNode;
+  hostWidget?: Readonly<Record<string, ReactNode>>;
 }
 type Held = { label: string; until: number; optionId?: string };
 type Decisions = {
@@ -103,6 +106,11 @@ type Decisions = {
 };
 
 const emptyDecisions: Decisions = { held: {}, resolved: [] };
+const hostExample: LayoutItem = {
+  id: "host-widget",
+  kind: "host-example",
+  size: "S",
+};
 const attentionStates: {
   state: State;
   kind: WidgetKind;
@@ -259,6 +267,8 @@ export function HomeStory({
   phone,
   linked,
   webBase: suppliedBase,
+  homeUpkeep,
+  hostWidget,
 }: HomeStoryProps) {
   const inheritedBase = useContext(FrameWebBase);
   const webBase = suppliedBase ?? inheritedBase;
@@ -270,6 +280,8 @@ export function HomeStory({
         phone={phone}
         linked={linked}
         webBase={webBase}
+        homeUpkeep={homeUpkeep}
+        hostWidget={hostWidget}
       />
     </FrameWebBase.Provider>
   );
@@ -280,6 +292,8 @@ function HomeScenario({
   phone: phoneStory = false,
   linked,
   webBase = "",
+  homeUpkeep,
+  hostWidget,
 }: HomeStoryProps) {
   const routeScope = useContext(SampleRouteScope);
   const [narrow, setNarrow] = useState(
@@ -298,9 +312,12 @@ function HomeScenario({
   const phone = phoneStory || narrow;
   const [data] = useState(() => sampleHomeData(state));
   const layoutKey = `home-layout:${state}`;
-  const [ownLayout, setOwnLayout] = useState(() =>
-    linked ? data.layout : readLayout(layoutKey, data.layout),
-  );
+  const [ownLayout, setOwnLayout] = useState(() => {
+    const saved = linked ? data.layout : readLayout(layoutKey, data.layout);
+    return hostWidget
+      ? { ...saved, items: [...saved.items, hostExample] }
+      : saved;
+  });
   const layout = linked
     ? (linked.layout ?? startLayout(linked.viewer ? "follow" : "balanced"))
     : ownLayout;
@@ -866,6 +883,8 @@ function HomeScenario({
       changes={linked ? linked.changes : data.changes}
       changesByGoal={linked ? undefined : data.changesByGoal}
       widgets={linked ? linked.widgets : data.widgets}
+      homeUpkeep={homeUpkeep}
+      hostWidget={hostWidget}
     />,
   );
   return (

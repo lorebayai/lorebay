@@ -24,7 +24,13 @@ import { useAuthSubmission } from "../auth/use-auth-submission";
 
 type Props = Pick<
   SignUpViewProps,
-  "entry" | "signUp" | "setupLink" | "providers" | "methods" | "signInHref"
+  | "entry"
+  | "signUp"
+  | "setupLink"
+  | "providers"
+  | "methods"
+  | "signInHref"
+  | "signUpNotice"
 > & {
   action: (
     previous: SignUpResult | null,

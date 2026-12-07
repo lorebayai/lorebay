@@ -75,6 +75,7 @@ type Props = Omit<WidgetContentProps, "waiting"> & {
   ) => string | undefined;
   agentsHref?: string;
   namespaceHref?: string;
+  setupCardLine?: ReactNode;
 };
 type BodyProps = Omit<Props, "kind">;
 type AcceptedResult = Activity & {
@@ -609,6 +610,7 @@ function GetStarted({
   onHide,
   agentsHref,
   namespaceHref,
+  setupCardLine,
 }: BodyProps) {
   return (
     <HomeGetStarted
@@ -621,6 +623,7 @@ function GetStarted({
         onOpen("Set a goal", "Choose a space for your goal", namespaceHref);
       }}
       onHide={onHide}
+      setupCardLine={setupCardLine}
     />
   );
 }

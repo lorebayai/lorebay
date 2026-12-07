@@ -19,7 +19,7 @@ import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import type { StateChipTone } from "@lorebay/ui/state-chip";
 import { Dot } from "@lorebay/ui/space-list";
 import { ArrowLeft } from "lucide-react";
-import { useContext, useState, type Ref } from "react";
+import { useContext, useState, type ReactNode, type Ref } from "react";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
   allowedRouteHref,
@@ -45,6 +45,7 @@ export type GoalHistoryViewProps = SceneNavigation & {
   onCopyChapter: (href: string) => void;
   receipt?: string;
   notice?: SpaceNoticeData;
+  spaceBanner?: ReactNode;
   onBack?: () => void;
 } & (
     | { state: "loading" | "unknown" | "no-access" }
@@ -230,6 +231,7 @@ export function GoalHistoryView(props: GoalHistoryViewProps) {
           />
         }
       />
+      {props.spaceBanner}
       {props.notice && (
         <div className={css.notice}>
           <SpaceNotice notice={props.notice} />

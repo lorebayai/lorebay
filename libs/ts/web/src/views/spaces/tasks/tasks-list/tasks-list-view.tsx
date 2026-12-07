@@ -86,6 +86,7 @@ interface TasksListCommonProps extends SceneNavigation {
     | "no-access";
   blockedReason?: string;
   readOnlyNotice?: ReactNode;
+  spaceBanner?: ReactNode;
   reader: string;
   tasks: readonly Task[];
   sample?: readonly Task[];
@@ -409,6 +410,7 @@ function ScopedTasksList(props: TasksListViewProps) {
     state = "ready",
     blockedReason,
     readOnlyNotice,
+    spaceBanner,
     reader,
     tasks,
     sample = [],
@@ -1044,6 +1046,7 @@ function ScopedTasksList(props: TasksListViewProps) {
           }
         />
       )}
+      {!sidePanel && state !== "error" && spaceBanner}
       {state === "offline" && <OfflineNotice onRetry={onRetry} />}
       {blockedReason && state !== "offline" && !readOnlyNotice && (
         <p className={css.readOnlyLine} role="status">

@@ -48,7 +48,14 @@ import {
   ExternalLink,
   FileText,
 } from "lucide-react";
-import { Fragment, useContext, useLayoutEffect, useRef, useState } from "react";
+import {
+  Fragment,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { keepTogether } from "../../space-words";
 import type { FileActor } from "../file-view/file-record";
 import fileStyles from "./link-card-file-context.module.css";
@@ -83,6 +90,7 @@ export interface LinkCardViewProps extends SceneNavigation {
   phone: boolean;
   pin?: RecordPinControls;
   hideTitle?: boolean;
+  spaceBanner?: ReactNode;
   fileContext?: {
     metadata: string;
     preview?: FileThumbnailPreview;
@@ -154,6 +162,7 @@ function LinkCard({
   phone,
   pin: offeredPin,
   hideTitle,
+  spaceBanner,
   fileContext,
   offline,
   mayReport,
@@ -298,6 +307,7 @@ function LinkCard({
       data-phone={phone || undefined}
     >
       {!hideTitle && <Header title={record.title} />}
+      {!hideTitle && spaceBanner}
       {offline && <OfflineNotice onRetry={onRetry} />}
       {fileContext && <p>{fileContext.metadata}</p>}
       <div className={css.toolbar}>

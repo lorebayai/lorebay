@@ -647,6 +647,7 @@ function LiveSurface({
   actors,
   phone,
   pin,
+  spaceBanner,
   shortcuts,
   onBack,
   onRetry,
@@ -1114,6 +1115,7 @@ function LiveSurface({
           }
         />
       )}
+      {!loading && spaceBanner}
       {!loading && copy.manual}
       {!loading && !scene.goalHref && manualStandalone === scene.liveHref && (
         <ManualCopy

@@ -22,6 +22,7 @@ import {
 } from "../../../shell/route-navigation";
 import { isReleased } from "../../../capabilities";
 import { type RouteId } from "../../../routes";
+import { filled } from "../../../slots";
 import type { PersonalLandingState } from "../personal-namespace/personal-namespace-model";
 import { AddressStateView } from "../../../shell/not-found/address-state-view";
 import { PinUndoScope } from "../../../shell/pin-undo";
@@ -203,6 +204,10 @@ export interface HomePageViewProps {
   changes: readonly HomeChange[];
   changesByGoal?: readonly HomeGoalChange[];
   widgets: HomeSecondaryData;
+  homeUpkeep?: ReactNode;
+  hostWidget?: Readonly<Record<string, ReactNode>>;
+  setupCardLine?: ReactNode;
+  homeEmpty?: ReactNode;
 }
 const fullListPageSize = 8;
 const memberWidgetKinds: readonly WidgetKind[] = [
@@ -547,6 +552,10 @@ function HomePageContent({
   changes: projectedChanges,
   changesByGoal = [],
   widgets: projectedWidgets,
+  homeUpkeep,
+  hostWidget,
+  setupCardLine,
+  homeEmpty,
 }: HomePageViewProps) {
   const viewer = attention === "changes";
   const noSpace = mode === "no-space";
@@ -1248,10 +1257,13 @@ function HomePageContent({
         </WidgetFrame>
       );
     const { kind } = item;
-    if (!widgetKind(kind))
+    if (!widgetKind(kind)) {
+      const fill = hostWidget?.[item.id];
+      if (filled(fill)) return fill;
       return preview ? null : (
         <p className={css.widgetMessage}>This widget can’t be shown.</p>
       );
+    }
     if (!widgetAllowed(kind, item)) {
       if (preview) return null;
       return (
@@ -1448,6 +1460,7 @@ function HomePageContent({
         routeToSpace={spaceRoute}
         agentsHref={agentsHref}
         namespaceHref={namespaceHref}
+        setupCardLine={setupCardLine}
         onHide={
           ready && onLayoutChange
             ? () => {
@@ -1835,6 +1848,7 @@ function HomePageContent({
             routeToSpace={spaceRoute}
             agentsHref={agentsHref}
             namespaceHref={namespaceHref}
+            setupCardLine={setupCardLine}
           />
         );
     }
@@ -1902,6 +1916,7 @@ function HomePageContent({
             phone={phone}
             navigation={navigation}
             webBase={base}
+            homeEmpty={homeEmpty}
           />
         ) : failed ? (
           <PageListState
@@ -2206,6 +2221,7 @@ function HomePageContent({
                   itemCount={editing.layout.items.length}
                   onAdd={editing.onAdd}
                   spaces={spaces}
+                  homeUpkeep={homeUpkeep}
                   preview={(kind, spaceId) => {
                     if (!widgetKind(kind)) return null;
                     const scopedId =

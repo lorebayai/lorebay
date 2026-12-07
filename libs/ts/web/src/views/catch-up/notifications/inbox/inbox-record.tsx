@@ -449,6 +449,7 @@ export function InboxRecord({
         receipt={receipt}
         notice={notice}
         chatHint={view.chatHints?.[id]}
+        details={view.inboxPaneDetails?.[id]}
         back={
           foldId && (
             <Button

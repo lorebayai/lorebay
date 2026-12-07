@@ -9,7 +9,18 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const Profile: Story = { args: { initial: "default" } };
+export const Profile: Story = {
+  args: {
+    initial: "default",
+    settingsNavItems: [
+      {
+        id: "settingsNavItems",
+        label: "‹settingsNavItems›",
+        href: "#settingsNavItems",
+      },
+    ],
+  },
+};
 
 export const MeOnAPhone: Story = {
   name: "Me on a phone",
