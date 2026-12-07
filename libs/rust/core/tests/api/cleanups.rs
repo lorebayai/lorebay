@@ -373,7 +373,7 @@ async fn remove_abandoned_agent_files_resumes_mixed_tenant_page_after_group_comm
     clippy::unwrap_used,
     reason = "scenario setup creates a second real tenant and expired upload"
 )]
-async fn second_person(fixture: &Fixture) -> Caller {
+async fn second_person(fixture: &Fixture, slug: &str) -> Caller {
     use lorebay_core::{
         Caller, NewTenant, PersonDetails, TenantDetails, add_person, create_tenant,
     };
@@ -389,11 +389,8 @@ async fn second_person(fixture: &Fixture) -> Caller {
                     .id(&tenant)
                     .creator_person_id(None)
                     .details(
-                        TenantDetails::new(
-                            "Other".into(),
-                            "other-tenant".to_owned().try_into().unwrap(),
-                        )
-                        .unwrap(),
+                        TenantDetails::new("Other".into(), slug.to_owned().try_into().unwrap())
+                            .unwrap(),
                     )
                     .build(),
             )
@@ -427,10 +424,10 @@ async fn second_person(fixture: &Fixture) -> Caller {
     clippy::unwrap_used,
     reason = "scenario creates an expired upload in another tenant"
 )]
-async fn second_tenant_file(fixture: &Fixture) {
+async fn second_tenant_file(fixture: &Fixture, slug: &str) -> Caller {
     use super::helpers::{new_space, title};
     use lorebay_core::{Caller, create_task};
-    let caller = second_person(fixture).await;
+    let caller = second_person(fixture, slug).await;
     fixture
         .state
         .run_write(async |write| new_space(write, &caller).await)
@@ -448,6 +445,7 @@ async fn second_tenant_file(fixture: &Fixture) {
     let file = register(&fixture.state, &caller, &task).await;
     fixture.storage.upload(&file, b"abandoned");
     age_files(fixture).await;
+    caller
 }
 
 #[expect(
@@ -506,27 +504,48 @@ async fn refusal_case(fixture: &Fixture, kind: Kind) {
 
 #[expect(
     clippy::unwrap_used,
+    clippy::too_many_lines,
     reason = "scenario compares both actual tenant groups and every durable cleanup boundary"
 )]
 async fn mixed_page(fixture: &Fixture) {
     Kind::Abandoned.prepare(fixture, 1).await;
-    second_tenant_file(fixture).await;
-    let expected = known_file_refs(fixture).await;
+    for slug in ["other-tenant", "third-tenant"] {
+        second_tenant_file(fixture, slug).await;
+    }
+    use super::helpers::TENANT_ID;
+    use lorebay_core::delete_tenant;
+    let mut expected = known_file_refs(fixture).await;
+    expected.retain(|(tenant, _)| tenant != TENANT_ID);
     let records = Records::default();
     let pause = Pause::default();
+    let selected = Pause::default();
     let state = fixture.state_with(
         Gates {
-            before_commit_number: Some((3, pause.gate())),
+            before_begin: Some(selected.gate()),
+            before_commit_number: Some((4, pause.gate())),
             records: Some(records.clone()),
             ..Gates::default()
         },
         false,
     );
     let call = Kind::Abandoned.spawn(state);
+    selected.reached().await;
+    selected.release();
+    selected.reached().await;
+    fixture
+        .state
+        .run_write(async |write| delete_tenant(write, None, TENANT_ID, TenantKind::Org).await)
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        selected.release();
+        selected.reached().await;
+    }
+    selected.release();
     pause.reached().await;
     call.abort();
     assert!(call.await.unwrap_err().is_cancelled());
-    assert_eq!(rows(&fixture.database, "space_agent_file").await, 1);
+    assert_eq!(rows(&fixture.database, "space_agent_file").await, 2);
     assert_eq!(rows(&fixture.database, "space_cleanup_file").await, 1);
     let state = fixture.recording_state(&records);
     let (first, mut queued) = capture_cleanup(fixture, Kind::Abandoned.name(), || {
@@ -535,13 +554,13 @@ async fn mixed_page(fixture: &Fixture) {
     .await;
     assert!(first.work_left);
     let (second, last) = capture_cleanup(fixture, Kind::Abandoned.name(), || {
-        Kind::Abandoned.spawn(state)
+        Kind::Abandoned.spawn(state.clone())
     })
     .await;
     assert!(!second.work_left);
     assert_eq!(queued.0, last.0);
     queued.1.extend(last.1);
-    assert_eq!(rows(&fixture.database, "space_agent_file").await, 0);
+    assert_eq!(rows(&fixture.database, "space_agent_file").await, 1);
     assert_eq!(rows(&fixture.database, "space_cleanup_file").await, 0);
     assert_eq!(fixture.storage.deletes(), 2);
     assert_system_records(
@@ -556,6 +575,77 @@ async fn mixed_page(fixture: &Fixture) {
             .windows(2)
             .all(|pair| pair[0].scope == pair[1].scope)
     }));
+    records.lock().unwrap().clear();
+    let skipped = Kind::Abandoned.run(&state).await.unwrap();
+    assert_eq!(skipped.removed, 0);
+    assert!(!skipped.work_left);
+    assert_eq!(rows(&fixture.database, "space_agent_file").await, 1);
+    let operation = WriteOperation::RemoveAbandonedAgentFiles;
+    assert_system_records(&records, &queued, (2, 2, 0), operation, &[]);
+    retained_prefix(fixture).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario verifies retained-page progress at the real deadline"
+)]
+async fn retained_prefix(fixture: &Fixture) {
+    use lorebay_core::{WriteScope, delete_tenant};
+    let retained = rows(&fixture.database, "space_agent_file").await;
+    let deleted = fixture.storage.deletes();
+    for index in 0..100 {
+        let caller = second_tenant_file(fixture, &format!("retained-{index}")).await;
+        let tenant = &caller.tenant_id;
+        fixture
+            .state
+            .run_write(async |write| delete_tenant(write, None, tenant, TenantKind::Org).await)
+            .await
+            .unwrap();
+    }
+    let live = second_tenant_file(fixture, "live-after-retained").await;
+    let files = known_file_refs(fixture).await;
+    let expected = files.iter().find(|row| row.0 == live.tenant_id).unwrap();
+    let live_id = expected.1.record.as_ref().unwrap().id;
+    assert!(files.len() > 100);
+    assert!(
+        files
+            .iter()
+            .filter(|(tenant, _)| tenant != &live.tenant_id)
+            .all(|(_, refs)| refs.record.as_ref().unwrap().id < live_id)
+    );
+    let records = Records::default();
+    let state = fixture.state_with(
+        Gates {
+            empty_commit_delay: Some(Duration::from_millis(210)),
+            records: Some(records.clone()),
+            ..Gates::default()
+        },
+        false,
+    );
+    let first = Kind::Abandoned.run(&state).await.unwrap();
+    let second = Kind::Abandoned.run(&state).await.unwrap();
+    assert_eq!(
+        (first.removed, second.removed),
+        (1, 0),
+        "retained prefix must not strand both calls on the same page"
+    );
+    assert!(!first.work_left && !second.work_left);
+    assert_eq!(
+        rows(&fixture.database, "space_agent_file").await,
+        retained + 100
+    );
+    assert_eq!(rows(&fixture.database, "space_cleanup_file").await, 0);
+    assert_eq!(fixture.storage.deletes(), deleted + 1);
+    let committed = records.lock().unwrap();
+    let owners: Vec<_> = committed
+        .iter()
+        .flatten()
+        .filter_map(|record| match &record.scope {
+            WriteScope::Tenant(tenant) => Some((tenant.clone(), record.refs[0].clone())),
+            WriteScope::SystemCleanup => None,
+        })
+        .collect();
+    assert_eq!(owners, vec![expected.clone()]);
 }
 
 async fn concurrent_pages(fixture: &Fixture, other: &Fixture) {

@@ -347,12 +347,15 @@ async fn abandoned_group(
 ) -> Result<(), AgentFileCleanupError> {
     run_write(state, async |write| {
         let transaction = write.transaction();
-        TenantRepository::builder()
+        // A deleted tenant keeps its rows; skip it so later groups and progress continue.
+        let Some(_) = TenantRepository::builder()
             .connection(transaction)
             .build()
             .lock_by_id(&tenant.to_string())
             .await?
-            .ok_or_else(|| anyhow::anyhow!("File tenant is missing"))?;
+        else {
+            return Ok(());
+        };
         let deleted = AgentFileRepository::builder()
             .connection(transaction)
             .build()

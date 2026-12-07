@@ -14,18 +14,18 @@ use lorebay_auth::{
 };
 use lorebay_core::{
     Caller, FileStorage, NewSpace, PersonDetails, SpaceRole, TenantError, TenantKind, UploadSpec,
-    WriteOperation, WriteScope, add_person, create_space_as_owner, people_in_tenant, read_role,
-    resolve_space,
+    WriteOperation, WriteScope, add_person, create_space_as_owner, delete_tenant, people_in_tenant,
+    read_role, resolve_space,
 };
 use lorebay_database::{Database, DatabaseOptions, is_database_timeout};
 use lorebay_server::{LocalDirectory, Server, ServerCommand};
 use lorebay_types::Parts;
 use lorebay_web_api::LocalFilesError;
-use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, Func, LockBehavior, LockType, Query};
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DbBackend, DbErr, DeriveIden, SqliteTransactionMode,
-    TransactionOptions, TransactionTrait,
+    ConnectionTrait, DatabaseConnection, DbBackend, SqliteTransactionMode, TransactionOptions,
+    TransactionTrait,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1493,6 +1493,108 @@ async fn mounted_callers_and_signed_files_keep_active_outcomes() {
     fixture.close().await;
 }
 
+#[tokio::test]
+#[expect(clippy::too_many_lines, reason = "one mounted deletion scenario")]
+async fn mounted_callers_and_signed_files_refuse_after_org_deletion() {
+    let fixture = Fixture::new().await;
+    with_mounted(&fixture, async |mounted| {
+        let auth = mounted.auth;
+        let observer = credential_observer(&fixture).await?;
+        let person = log_in(&auth).await?;
+        let registered = credential_body(credential_request(&auth, (Method::POST, "/oauth/register", json!({"client_name":"Worker", "redirect_uris":[CREDENTIAL_REDIRECT], "token_endpoint_auth_method":"none"}), None)).await?, StatusCode::CREATED).await?;
+        let code = credential_code(&auth, &observer, registered["client_id"].as_str().unwrap(), &person).await?;
+        let tokens = credential_step(&auth, &observer, (Method::POST, "/oauth/token", code, None), StatusCode::OK).await?;
+        let agent = credential_bearer(&tokens);
+        let address = mounted.public;
+        let json_header = "Content-Type: application/json\r\n";
+        let space = mounted_body(&mounted_request(address, ("POST", "/api/v1/spaces", Some(&person), json_header, &json!({"name":"Team","summary":"Shared work"}).to_string())).await, 201);
+        let space_path = format!("/api/v1/spaces/{}", space["data"]["key"].as_str().unwrap());
+        let task = mounted_body(&mounted_request(address, ("POST", &format!("{space_path}/tasks"), Some(agent), json_header, &json!({"title":"File work"}).to_string())).await, 201);
+        let files = format!("{space_path}/tasks/{}/files", task["data"]["task_id"].as_str().unwrap());
+        let registered = mounted_body(&mounted_request(address, ("POST", &files, Some(agent), json_header, &json!({"file_name":"report.txt","summary":"The report"}).to_string())).await, 201);
+        let file = &registered["data"];
+        let upload = Url::parse(file["upload_url"].as_str().unwrap())?;
+        let headers = file["headers"].as_object().unwrap().iter().map(|(key, value)| format!("{key}: {}\r\n", value.as_str().unwrap())).collect::<String>();
+        let file_content = "File content";
+        let uploaded = mounted_request(address, ("PUT", &upload[Position::BeforePath..], None, &headers, file_content)).await;
+        assert!(uploaded.starts_with("HTTP/1.1 201 "), "{uploaded}");
+        let key = file["key"].as_str().unwrap();
+        mounted_body(&mounted_request(address, ("POST", &format!("{files}/{key}/complete"), Some(agent), json_header, "null")).await, 200);
+        let download = mounted_body(&mounted_request(address, ("GET", &format!("{space_path}/files/{key}/url"), Some(&person), "", "")).await, 200);
+        let download = Url::parse(download["data"]["url"].as_str().unwrap())?;
+        let content = mounted_request(address, ("GET", &download[Position::BeforePath..], None, "", "")).await;
+        assert!(content.starts_with("HTTP/1.1 200 "), "{content}");
+        assert_eq!(content.split_once("\r\n\r\n").unwrap().1, file_content);
+        let tools = mounted_body(&mounted_request(address, ("POST", "/mcp", Some(agent), MCP_HEADERS, MCP_TOOLS)).await, 200);
+        assert!(!tools["result"]["tools"].as_array().unwrap().is_empty());
+        let pending = mounted_body(&mounted_request(address, ("POST", &files, Some(agent), json_header, &json!({"file_name":"pending.txt","summary":"Pending report"}).to_string())).await, 201);
+        let pending = &pending["data"];
+        let pending_url = Url::parse(pending["upload_url"].as_str().unwrap())?;
+        let pending_headers = pending["headers"].as_object().unwrap().iter().map(|(key, value)| format!("{key}: {}\r\n", value.as_str().unwrap())).collect::<String>();
+        let login = credential_body(credential_request(&auth, (Method::POST, "/sign-in", json!({"username":"alice","password":PASSWORD}), None)).await?, StatusCode::OK).await?;
+        let retained = sign_in_rows(&auth).await?;
+        let org = auth.org_tenant.get().context("missing org")?;
+        use sea_orm::FromQueryResult;
+        let credentials = async || observer.query_all(Query::select().column(Asterisk).from(Alias::new("agent_sign_in")).order_by(Alias::new("id"), sea_orm::Order::Asc)).await?.iter().map(|row| Value::from_query_result(row, "")).collect::<Result<Vec<_>, _>>();
+        let agents_before = credentials().await?;
+        assert_eq!(agents_before.len(), 1);
+        assert_eq!(agents_before[0]["name"], "Worker");
+        // SQLite refresh must not occupy the revoke extractor's only pool connection.
+        let revoker = AuthState { database: Database::connect(&DatabaseOptions::from_url(fixture.config.database_url.clone().context("missing database URL")?)?).await?, ..auth.clone() };
+        let revoke_database = revoker.database.clone();
+        let tx = observer.begin_with_options(TransactionOptions { sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate), ..Default::default() }).await?;
+        auth.library.run_write_in_transaction(&tx, async |write| delete_tenant(write, None, org, TenantKind::Org).await).await?;
+        let revoke_boundary = WriteBoundary::default();
+        let revoke_bearer = person.clone();
+        let mut revoking = tokio::spawn(async move { credential_request(&revoker, (Method::DELETE, "/agents/Worker", json!({}), Some(&revoke_bearer))).await }.with_subscriber(revoke_boundary.dispatch()));
+        let boundary = WriteBoundary::default();
+        let actor = auth.clone();
+        let refresh = json!({"refresh_token":login["refresh_token"]});
+        let refreshing = tokio::spawn(async move { credential_request(&actor, (Method::POST, "/sign-in/refresh", refresh, None)).await }.with_subscriber(boundary.dispatch()));
+        if observer.get_database_backend() == DbBackend::Postgres {
+            let waiting = tokio::select! { waiting = wait_for_database_lock_waiters(auth.database.connection(), 2) => waiting?, response = &mut revoking => panic!("revoke finished before deletion committed: {response:?}") };
+            assert!(waiting.iter().all(|query| query.contains("space_tenant") && query.contains("FOR KEY SHARE")), "{waiting:?}");
+        } else {
+            boundary.wait(1).await?;
+            revoke_boundary.wait(1).await?;
+        }
+        assert!(!refreshing.is_finished());
+        assert!(!revoking.is_finished());
+        tx.commit().await?;
+        let response = refreshing.await??;
+        assert_eq!(response.headers()["content-type"], "application/problem+json");
+        assert_eq!(credential_body(response, StatusCode::NOT_FOUND).await?["code"], "not_found.generic");
+        assert_eq!(sign_in_rows(&auth).await?, retained);
+        let response = revoking.await??;
+        assert_eq!(response.headers()["content-type"], "application/problem+json");
+        assert_eq!(credential_body(response, StatusCode::NOT_FOUND).await?["code"], "not_found.generic");
+        assert_eq!(credentials().await?, agents_before);
+        revoke_database.connection().clone().close().await?;
+        let task_path = format!("{space_path}/tasks");
+        for call in [
+            ("GET", "/api/v1/spaces", Some(person.as_str()), "", ""),
+            ("POST", task_path.as_str(), Some(agent), json_header, r#"{"title":"Refused"}"#),
+            ("POST", "/mcp", Some(agent), MCP_HEADERS, MCP_TOOLS),
+            ("GET", &download[Position::BeforePath..], None, "", ""),
+            ("PUT", &pending_url[Position::BeforePath..], None, pending_headers.as_str(), "Refused bytes"),
+        ] {
+            let response = mounted_request(address, call).await;
+            assert!(response.to_ascii_lowercase().contains("content-type: application/problem+json"), "{response}");
+            assert_eq!(mounted_body(&response, 404)["code"], "not_found.generic");
+            assert!(!response.contains(file_content));
+        }
+        assert_eq!(fs::read_dir(fixture.config.data_directory.join("agent_files"))?.count(), 1);
+        assert_eq!(fs::read_dir(fixture.config.data_directory.join("uploads"))?.count(), 0);
+        for (method, path) in [(Method::GET, "/agents"), (Method::DELETE, "/agents/Worker")] {
+            let response = credential_request(&auth, (method, path, json!({}), Some(&person))).await?;
+            assert_eq!(response.headers()["content-type"], "application/problem+json");
+            assert_eq!(credential_body(response, StatusCode::NOT_FOUND).await?["code"], "not_found.generic");
+        }
+        Ok(())
+    }).await.unwrap();
+    fixture.close().await;
+}
+
 async fn mounted_upload(address: SocketAddr, file: &Value, body: &str) -> Result<String> {
     let upload = Url::parse(file["upload_url"].as_str().context("missing upload URL")?)?;
     let headers = file["headers"]
@@ -1523,31 +1625,19 @@ fn assert_mounted_tenant_refusal(response: &str) {
     );
 }
 
-#[derive(DeriveIden)]
-enum SpaceTenant {
-    DeletedAt,
-    Id,
-    Table,
-}
-
 async fn mark_tenant_deleted(auth: &AuthState) -> Result<()> {
-    let tenant = Uuid::parse_str(auth.org_tenant.get().context("missing org")?)?;
-    let deleted_at = DateTimeUtc::from(auth.clock.now()).fixed_offset();
-    // Tenant deletion has no public operation yet; only the lifecycle marker is set here.
-    auth.database
-        .write(async |transaction| {
-            let changed = transaction
-                .execute(
-                    Query::update()
-                        .table(SpaceTenant::Table)
-                        .value(SpaceTenant::DeletedAt, deleted_at)
-                        .and_where(Expr::col(SpaceTenant::Id).eq(tenant)),
-                )
-                .await?;
-            assert_eq!(changed.rows_affected(), 1);
-            Ok::<_, DbErr>(())
-        })
+    use lorebay_core::tenants_by_id;
+    let tenant = auth.org_tenant.get().context("missing org")?;
+    auth.library
+        .run_write(async |write| delete_tenant(write, None, tenant, TenantKind::Org).await)
         .await?;
+    let transaction = auth.database.connection().begin().await?;
+    assert!(
+        tenants_by_id(&transaction, &[tenant.to_owned()])
+            .await?
+            .is_empty()
+    );
+    transaction.commit().await?;
     Ok(())
 }
 

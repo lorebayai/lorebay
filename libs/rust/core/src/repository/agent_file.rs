@@ -8,8 +8,8 @@ use uuid::Uuid;
 
 use crate::domain::key::ItemRef;
 use crate::domain::stored::{stored_id, stored_time};
-use crate::entity::space;
 use crate::entity::space_agent_file::{ActiveModel, Column, Entity, Model, Relation};
+use crate::entity::{space, space_tenant};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -29,6 +29,8 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
             .column(Column::Id)
             .column(space::Column::TenantId)
             .join(JoinType::InnerJoin, Relation::Space.def())
+            .join(JoinType::InnerJoin, space::Relation::SpaceTenant.def())
+            .filter(space_tenant::Column::DeletedAt.is_null())
             .filter(Column::CompletedAt.is_null())
             .filter(Column::RefusedAt.is_null())
             .filter(Column::CreatedAt.lt(stored_time(before)?))
