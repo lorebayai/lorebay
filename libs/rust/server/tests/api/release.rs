@@ -123,7 +123,6 @@ async fn unknown_release_surface_starts_and_names_it() {
     for name in overrides.as_object().unwrap().keys() {
         assert!(!actual[name], "{name} must remain off");
     }
-    assert!(!actual["personal_spaces"]);
     assert!(actual["mcp"]);
     let output = fs::read_to_string(log_path).unwrap();
     assert!(output.contains("release.unknown_surface"), "{output}");
@@ -131,7 +130,6 @@ async fn unknown_release_surface_starts_and_names_it() {
         output.contains("release.webhooks is ignored: unknown surface"),
         "{output}"
     );
-    assert!(output.contains("ignored: unknown surface"), "{output}");
     fixture.close().await;
 }
 

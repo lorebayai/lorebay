@@ -35,7 +35,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::runtime::Builder;
 use tokio::sync::oneshot;
-use tokio::task::{JoinHandle, spawn_blocking, yield_now};
+use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::{sleep, timeout};
 use tower::ServiceExt;
 use tracing::instrument::WithSubscriber;
@@ -205,7 +205,10 @@ async fn with_mounted(
     );
     let result = async {
         let auth = receive_auth.await?;
-        let public = timeout(Duration::from_secs(10), listening).await??;
+        let public = timeout(Duration::from_secs(10), listening)
+            .await??
+            .0
+            .context("Public listener missing")?;
         run(Mounted { auth, public }).await
     }
     .await;
@@ -292,7 +295,7 @@ async fn overlapping_syncs_keep_one_person_id_per_username() {
             )
         });
         if observer.get_database_backend() == DbBackend::Postgres {
-            wait_for_database_lock_waiters(&observer, 2).await?;
+            wait_for_database_lock_waiters(&observer, 2, |_| true).await?;
         } else {
             boundary.wait(2).await?;
         }
@@ -416,8 +419,10 @@ async fn sync_member_under_locks(
     assert!(!running.is_finished());
     held_account.rollback().await?;
     if let Some(link_holder) = link_holder {
-        let waiting = wait_for_lock_on(observer, "\"account_person\"").await?;
-        assert!(waiting[0].contains("FOR UPDATE"), "{waiting:?}");
+        wait_for_database_lock_waiters(observer, 1, |waiting| {
+            waiting[0].contains("\"account_person\"") && waiting[0].contains("FOR UPDATE")
+        })
+        .await?;
         assert_tenant_held(observer, tenant, LockType::NoKeyUpdate).await?;
         link_holder.rollback().await?;
     }
@@ -425,29 +430,14 @@ async fn sync_member_under_locks(
     Ok(())
 }
 
-async fn wait_for_lock_on(observer: &DatabaseConnection, table: &str) -> Result<Vec<String>> {
-    timeout(Duration::from_secs(5), async {
-        loop {
-            let waiting = wait_for_database_lock_waiters(observer, 1).await?;
-            if waiting[0].contains(table) {
-                return Ok::<_, anyhow::Error>(waiting);
-            }
-            yield_now().await;
-        }
-    })
-    .await?
-}
-
 async fn assert_account_before_tenant(observer: &DatabaseConnection, tenant: Uuid) -> Result<()> {
-    let waiting = wait_for_database_lock_waiters(observer, 1)
-        .await
-        .context("account lock waiter missing")?;
-    assert!(
+    wait_for_database_lock_waiters(observer, 1, |waiting| {
         waiting[0].contains("\"account\"")
             && !waiting[0].contains("account_person")
-            && waiting[0].contains("FOR KEY SHARE"),
-        "{waiting:?}"
-    );
+            && waiting[0].contains("FOR KEY SHARE")
+    })
+    .await
+    .context("account lock waiter missing")?;
     hold_row(observer, "space_tenant", ("id", tenant), LockType::Update)
         .await?
         .rollback()
@@ -1459,7 +1449,13 @@ async fn sync_people_keeps_active_identity_after_direct_person_writer_commits() 
         if observer.get_database_backend() == DbBackend::Sqlite {
             set_sqlite_busy_timeout(actor.database.connection(), 0).await?;
         }
-        let (transaction, outcome) = begin_direct_alice(&auth, &tenant, &original.id).await?;
+        let transaction = auth.database.begin_write().await?;
+        let outcome = auth
+            .library
+            .run_write_in_transaction(&transaction, async |write| {
+                add_org_alice(write, &tenant, &original.id, "alice").await
+            })
+            .await?;
         let syncing = sync_against_writer(actor, users, &observer, &tenant).await?;
         auth.library
             .finish_write(
@@ -1511,24 +1507,6 @@ async fn assert_sync_keeps_person(auth: &AuthState, person: &lorebay_core::Perso
     assert!(active.removed_at.is_none());
     assert_eq!(active.created_at, person.created_at);
     Ok(())
-}
-
-async fn begin_direct_alice(
-    auth: &AuthState,
-    tenant: &str,
-    id: &str,
-) -> Result<(
-    sea_orm::DatabaseTransaction,
-    lorebay_core::WriteOutcome<lorebay_core::Person>,
-)> {
-    let transaction = auth.database.begin_write().await?;
-    let outcome = auth
-        .library
-        .run_write_in_transaction(&transaction, async |write| {
-            add_org_alice(write, tenant, id, "alice").await
-        })
-        .await?;
-    Ok((transaction, outcome))
 }
 
 async fn sync_against_writer(
@@ -1702,11 +1680,15 @@ async fn credential_link_waiter(
 ) -> Result<()> {
     let tables = credential_tables(observer).await?;
     accounts.rollback().await?;
-    let waiting = wait_for_lock_on(auth.database.connection(), "space_tenant").await?;
-    assert!(waiting[0].contains("FOR KEY SHARE"), "{waiting:?}");
+    wait_for_database_lock_waiters(auth.database.connection(), 1, |waiting| {
+        waiting[0].contains("space_tenant") && waiting[0].contains("FOR KEY SHARE")
+    })
+    .await?;
     tables.commit().await?;
-    let waiting = wait_for_lock_on(auth.database.connection(), "\"account_person\"").await?;
-    assert!(waiting[0].contains("FOR SHARE"), "{waiting:?}");
+    wait_for_database_lock_waiters(auth.database.connection(), 1, |waiting| {
+        waiting[0].contains("\"account_person\"") && waiting[0].contains("FOR SHARE")
+    })
+    .await?;
     assert_tenant_held(
         observer,
         Uuid::parse_str(auth.org_tenant.get().unwrap())?,
@@ -2180,31 +2162,27 @@ async fn credentials_recheck_device_binding_without_holding_request_lock() {
         let approval = tokio::spawn(async move {
             credential_request(&approving, (Method::POST, "/device-sign-in-decision", json!({"user_code":user_code,"decision":"approve"}), Some(&bearer))).await
         });
-        let waiting = wait_for_database_lock_waiters(auth.database.connection(), 1).await?;
-        assert!(waiting[0].contains("device_sign_in_request"));
+        wait_for_database_lock_waiters(auth.database.connection(), 1, |waiting| waiting[0].contains("device_sign_in_request")).await?;
         let tenant = tokio::spawn(async move {
             let transaction = tenant_connection.begin().await?;
             transaction.query_all(Query::select().column(Asterisk).from(Alias::new("space_tenant")).lock(LockType::Update)).await?;
             Ok::<_, anyhow::Error>((transaction, tenant_connection))
         });
-        wait_for_database_lock_waiters(auth.database.connection(), 2).await?;
+        wait_for_database_lock_waiters(auth.database.connection(), 2, |_| true).await?;
         let polling = auth.clone();
         let input = json!({"grant_type":"urn:ietf:params:oauth:grant-type:device_code", "client_id":"lorebay-cli", "device_code":codes["device_code"]});
         let poll = tokio::spawn(async move {
             credential_request(&polling, (Method::POST, "/oauth/token", input, None)).await
         });
-        let waiting = wait_for_database_lock_waiters(auth.database.connection(), 3).await?;
-        assert_eq!(waiting.iter().filter(|query| query.contains("device_sign_in_request")).count(), 2);
+        wait_for_database_lock_waiters(auth.database.connection(), 3, |waiting| waiting.iter().filter(|query| query.contains("device_sign_in_request")).count() == 2).await?;
         request_holder.commit().await?;
         credential_body(approval.await??, StatusCode::OK).await?;
         let (tenant_holder, tenant_connection) = tenant.await??;
-        let waiting = wait_for_database_lock_waiters(auth.database.connection(), 1).await?;
-        assert!(waiting[0].contains("space_tenant") && waiting[0].contains("FOR KEY SHARE"));
+        wait_for_database_lock_waiters(auth.database.connection(), 1, |waiting| waiting[0].contains("space_tenant") && waiting[0].contains("FOR KEY SHARE")).await?;
         tenant_holder.query_all(Query::select().column(Asterisk).from(Alias::new("device_sign_in_request")).lock_with_behavior(LockType::Update, LockBehavior::Nowait)).await?;
         let link_holder = hold_row(&observer, "account_person", ("person_id", Uuid::parse_str(&people_in_tenant(auth.database.connection(), auth.org_tenant.get().unwrap()).await?.remove(0).id)?), LockType::Update).await?;
         tenant_holder.commit().await?;
-        let waiting = wait_for_lock_on(auth.database.connection(), "\"account_person\"").await?;
-        assert!(waiting[0].contains("FOR SHARE"), "{waiting:?}");
+        wait_for_database_lock_waiters(auth.database.connection(), 1, |waiting| waiting[0].contains("\"account_person\"") && waiting[0].contains("FOR SHARE")).await?;
         link_holder.commit().await?;
         let tokens = credential_body(poll.await??, StatusCode::OK).await?;
         assert!(tokens["access_token"].is_string());
@@ -2416,8 +2394,7 @@ async fn mounted_callers_and_signed_files_refuse_after_org_deletion() {
         let refresh = json!({"refresh_token":login["refresh_token"]});
         let refreshing = tokio::spawn(async move { credential_request(&actor, (Method::POST, "/sign-in/refresh", refresh, None)).await }.with_subscriber(boundary.dispatch()));
         if observer.get_database_backend() == DbBackend::Postgres {
-            let waiting = tokio::select! { waiting = wait_for_database_lock_waiters(auth.database.connection(), 2) => waiting?, response = &mut revoking => panic!("revoke finished before deletion committed: {response:?}") };
-            assert!(waiting.iter().all(|query| query.contains("space_tenant") && query.contains("FOR KEY SHARE")), "{waiting:?}");
+            tokio::select! { waiting = wait_for_database_lock_waiters(auth.database.connection(), 2, |waiting| waiting.iter().all(|query| query.contains("space_tenant") && query.contains("FOR KEY SHARE"))) => waiting?, response = &mut revoking => panic!("revoke finished before deletion committed: {response:?}") };
         } else {
             boundary.wait(1).await?;
             revoke_boundary.wait(1).await?;

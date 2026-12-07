@@ -27,8 +27,9 @@ use tokio::time::timeout;
 use tower::ServiceExt;
 
 use crate::REQUEST_TIMEOUT;
+
 use crate::helpers::Fixture;
-use crate::listeners::{configure, request};
+use crate::listeners::{self, configure, request};
 
 const CHUNKS: usize = 2048;
 const CHUNK_SIZE: usize = 65536;
@@ -94,11 +95,14 @@ async fn web_fallback_preserves_native_routes_and_listener_isolation() {
     assert!(calls.try_recv().is_err());
     configure(&mut fixture.config);
     fixture.config.web_process_url = Some(origin);
-    let config = fixture.config.clone();
+    let mut config = fixture.config.clone();
     let builder = Server::builder(config.clone())
         .command(ServerCommand::Serve)
         .consent_pages(Arc::new(SuppliedPages));
-    let server = tokio::spawn(builder.run());
+    let (server, (public, internal, render)) = listeners::serve(builder).await;
+    config.listen_address = public.unwrap();
+    config.internal_listen_address = Some(internal);
+    config.render_listen_address = render;
     check_native(&config).await;
     assert!(
         calls.try_recv().is_err(),

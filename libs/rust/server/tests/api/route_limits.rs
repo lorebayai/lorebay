@@ -6,7 +6,7 @@ use axum::Router;
 use axum::body::Bytes;
 use axum::routing::{get, post};
 use lorebay_http::{DEFAULT_BODY_LIMIT, RouteLimits};
-use lorebay_server::{HostRoute, Listener, Server, ServerCommand};
+use lorebay_server::{HostRoute, Listener, Server};
 use lorebay_types::Surface;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -14,8 +14,9 @@ use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 
 use crate::REQUEST_TIMEOUT;
+
 use crate::helpers::Fixture;
-use crate::listeners::{configure, request};
+use crate::listeners::{configure, request, serve};
 
 #[tokio::test]
 async fn host_groups_keep_independent_size_and_media_limits() {
@@ -150,15 +151,11 @@ async fn start(
     routes: Vec<HostRoute>,
 ) -> (JoinHandle<Result<()>>, SocketAddr) {
     configure(&mut fixture.config);
-    let serving = tokio::spawn(
-        Server::builder(fixture.config.clone())
-            .command(ServerCommand::Serve)
-            .routes(routes)
-            .run(),
-    );
+    let builder = Server::builder(fixture.config.clone()).routes(routes);
+    let (serving, (public, internal, _)) = serve(builder).await;
     let address = match listener {
-        Listener::Public => fixture.config.listen_address,
-        Listener::Internal => fixture.config.internal_listen_address.unwrap(),
+        Listener::Public => public.unwrap(),
+        Listener::Internal => internal,
     };
     let response = request(address, "GET", "/readyz", "").await;
     assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");

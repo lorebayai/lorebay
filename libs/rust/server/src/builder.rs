@@ -328,6 +328,7 @@ impl ServerBuilder {
             take(&mut self.routes),
             ready.clone(),
             &self.config.http,
+            &self.config.roles,
         );
         Ok((routers, ready, database))
     }

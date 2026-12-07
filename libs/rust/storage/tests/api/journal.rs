@@ -1,14 +1,15 @@
 use std::slice;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
+use lorebay_database::Database;
 use lorebay_storage::{
     BlobStore, Erasure, ErasureCause, ErasureParts, ErasureRecord, ErasureRegistry,
     JOURNAL_ENTRY_MAX_BYTES, JournalEntry, PurgeClass, S3BlobStore, S3Config, Scope, ScopeKeys,
-    ScopeKind, StorageError, covering_tombstones, journal_entry, purge_functions, reapply_journal,
+    ScopeKind, StorageError, covering_tombstones, purge_functions, reapply_journal,
 };
 use lorebay_testkit::object_store::{LockMode, TestObjectStore, object_store};
 use sea_orm::prelude::DateTimeWithTimeZone;
@@ -33,9 +34,8 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 #[tokio::test]
 async fn erasure_is_journaled_before_it_answers() {
     let fixture = Fixture::new(ScopeKind::Version, None).await;
-    let service = object_store().await.unwrap();
+    let service = journal_service().await;
     let store = ObservedStore::new(compliance_store(&service).await, None);
-    assert!(store.capabilities().erasure_journal);
     assert_oversized_erasure_rolls_back(&fixture, &*store).await;
     let a = erasure(scope());
     let parts = parts();
@@ -97,7 +97,7 @@ async fn erasure_is_journaled_before_it_answers() {
 #[tokio::test]
 async fn journal_reapply_restores_a_lost_erasure() {
     let fixture = Fixture::new(ScopeKind::Version, None).await;
-    let service = object_store().await.unwrap();
+    let service = journal_service().await;
     let bucket = service
         .locked_bucket(LockMode::Compliance, 42)
         .await
@@ -156,7 +156,7 @@ async fn journal_reapply_restores_a_lost_erasure() {
 #[tokio::test]
 async fn journal_mark_older_than_41_days_is_refused() {
     let fixture = Fixture::new(ScopeKind::Version, None).await;
-    let service = object_store().await.unwrap();
+    let service = journal_service().await;
     let store = compliance_store(&service).await;
     let erased = scope();
     let record = fixture.erase(erased, PurgeClass::Hour).await;
@@ -195,7 +195,7 @@ async fn journal_mark_older_than_41_days_is_refused() {
 #[tokio::test]
 async fn journal_bucket_without_compliance_lock_offers_no_journal() {
     let fixture = Fixture::new(ScopeKind::Version, None).await;
-    let service = object_store().await.unwrap();
+    let service = journal_service().await;
     assert_refused_configurations(&service).await;
     let accepted = service
         .locked_bucket(LockMode::Compliance, 365)
@@ -405,7 +405,12 @@ async fn compliance_store(service: &TestObjectStore) -> Arc<dyn BlobStore> {
         .locked_bucket(LockMode::Compliance, 42)
         .await
         .unwrap();
-    journal_store(service, Some(&bucket), Some(service.bucket())).await
+    let store = journal_store(service, Some(&bucket), Some(service.bucket())).await;
+    assert!(
+        store.capabilities().erasure_journal,
+        "compliance bucket has no erasure journal"
+    );
+    store
 }
 
 async fn entry_row(db: &DatabaseConnection, id: Uuid) -> QueryResult {
@@ -800,4 +805,34 @@ async fn assert_refused_configurations(service: &TestObjectStore) {
         panic!("{error:?}")
     };
     assert_eq!(key, "storage.s3.bucket");
+}
+
+#[expect(
+    clippy::print_stderr,
+    reason = "captured journal timing is printed with a failed scenario"
+)]
+async fn journal_entry(
+    database: &Database,
+    store: &dyn BlobStore,
+    record: &ErasureRecord,
+) -> Result<(), StorageError> {
+    let started = Instant::now();
+    let result = lorebay_storage::journal_entry(database, store, record).await;
+    eprintln!(
+        "journal write {}: elapsed {:?}; result {result:?}",
+        record.entry_id,
+        started.elapsed()
+    );
+    result
+}
+
+#[expect(
+    clippy::print_stderr,
+    reason = "captured service readiness is printed with a failed scenario"
+)]
+async fn journal_service() -> TestObjectStore {
+    let started = Instant::now();
+    let service = object_store().await.unwrap();
+    eprintln!("S3 test service acquired after {:?}", started.elapsed());
+    service
 }

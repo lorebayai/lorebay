@@ -135,7 +135,7 @@ async fn concurrent_starts_insert_one_settings_row_after_migration() -> Result<(
     if database.connection().get_database_backend() == DbBackend::Sqlite {
         boundary.wait(4).await?;
     } else {
-        wait_for_database_lock_waiters(database.connection(), 2).await?;
+        wait_for_database_lock_waiters(database.connection(), 2, |_| true).await?;
     }
     assert!(starting.iter().all(|(_, task)| !task.is_finished()));
     gate.rollback().await?;

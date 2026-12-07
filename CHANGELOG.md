@@ -31,7 +31,8 @@ that depends on a crate under `libs/rust/` can observe.
   except `personal_spaces`. Unknown names are ignored with a diagnostic
   naming the key and reason.
 - `lorebayd` accepts `roles` (`serve` and `work`, both by default), with
-  Internal and Render listeners beside Public. Internal also answers health.
+  Internal and Render listeners beside Public. A work-only process serves
+  health probes alone on Internal.
 - `lorebayd` serves read-only Knowledge-change request cards to chat apps
   that support MCP Apps. Pending cards label the proposed entry action.
 - The CLI exits 7 with `server.feature_unsupported` for a command group it
@@ -267,7 +268,8 @@ that depends on a crate under `libs/rust/` can observe.
   deleted tenants. Signed URLs for registered content refuse new requests
   after commit. Restarting bootstrap with a deleted org's held slug fails.
   Abandoned-upload scans exclude deleted tenants before pagination, keep
-  their rows, and recheck liveness under the cleanup group's lock.
+  their rows, and recheck liveness under the cleanup group's tenant
+  key-share lock.
 - **Breaking:** Web API and MCP caller boundaries and signed downloads map
   typed tenant refusals to HTTP 404 `not_found.generic` instead of 500,
   retaining unauthorized challenges and timeouts. Signed uploads check the
@@ -321,8 +323,13 @@ that depends on a crate under `libs/rust/` can observe.
   space and per-object `Refs`, retaining containment and versions.
   `DatabaseTransactions::commit_write` receives every ordered record.
   `LibraryState::finish_write` commits a handed transaction through that
-  adapter, then performs its pending file deletions. Hosts pass an empty
-  collection when no Core operation changed data.
+  adapter, then performs its pending file deletions; `delete_committed_files`
+  is removed. Hosts pass an empty collection when no Core operation changed
+  data.
+- **Breaking:** Waiting request submissions preserve the source task's
+  result version in their records, including after approval resumes that task.
+- **Breaking:** A work-only process serves health probes alone on Internal;
+  application and host routes answer `not_found.generic`.
 - **Breaking:** Unchanged tenant, person and task reports commit no
   record. Real result versions and state transitions still record.
   File-row deletion records each file with its tenant, space and task in
@@ -349,7 +356,7 @@ that depends on a crate under `libs/rust/` can observe.
   its refusal body.
 - `lorebay-mcp::challenge` exposes its authentication challenge;
   `transport_routes` and `metadata_routes` allow separate MCP and OAuth
-  release gates. `routes` still mounts both groups.
+  release gates.
 - **Breaking:** `lorebay-server` removes `.release_gates()`, `ReleaseGates`,
   `ReleaseGatesCapabilities`, `AllReleased` and `default_release_gates`.
   `lorebay-types::Released` in `Parts` and route state replaces them;
@@ -420,9 +427,9 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** `lorebay_mcp::state` returns a `Result`, reporting a missing
   `LibraryState` or a public URL without a host or port. `McpState` holds
   Core's state and the built MCP transport and no longer implements `Default`.
-- **Breaking:** `lorebay_mcp::routes()` serves `/mcp` and
-  `/.well-known/oauth-protected-resource/mcp`. The `router` and
-  `router_with_display_name` functions are removed.
+- **Breaking:** `lorebay_mcp::transport_routes()` serves `/mcp` and
+  `metadata_routes()` serves `/.well-known/oauth-protected-resource/mcp`.
+  The `routes`, `router` and `router_with_display_name` functions are removed.
 - **Breaking:** `MCP_PATH` moves from `lorebay-auth` to `lorebay-mcp`.
 - **Breaking:** `ServerConfig` gains `org` for the bootstrap org.
 - **Breaking:** `ServerBuilder::build()` adds `/healthz`, `/readyz` and 404
@@ -922,9 +929,10 @@ that depends on a crate under `libs/rust/` can observe.
   so one entry call may create a tenant and its optional first space. Tenant
   rows precede all other library row kinds in the lock order. The product
   calls the entry once per transaction, owns commit/rollback and calls
-  `delete_committed_files` after commit. SQLite callers begin immediate and
-  make no nested call that opens its own transaction. `run_write` retains
-  its signature and exactly-one-operation behavior, with no extra statement.
+  `finish_write` to commit and perform pending byte deletions. SQLite callers
+  begin immediate and make no nested call that opens its own transaction.
+  `run_write` retains its signature and exactly-one-operation behavior, with
+  no extra statement.
 - **Breaking:** The cleanup batch-size constant is private to the crate.
 - **Breaking:** Both cleanup rounds take `&LibraryState` and return
   `CleanupResult { removed, work_left }`. Each call processes at most 100

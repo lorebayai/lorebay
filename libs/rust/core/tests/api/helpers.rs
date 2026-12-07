@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
+use chrono::DateTime;
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use http::HeaderMap;
@@ -143,7 +144,14 @@ impl Fixture {
 
     pub async fn wait_for_tenant_lock(&self, pid: i32, mode: &str) {
         self.wait_for_lock(pid).await;
-        let tables = ["space", "space_task", "space_person", "member"];
+        let tables = [
+            "space",
+            "space_task",
+            "space_person",
+            "member",
+            "space_agent_file",
+            "space_cleanup_file",
+        ];
         let child_tables = Query::select()
             .column(Alias::new("oid"))
             .from(Alias::new("pg_class"))
@@ -1192,4 +1200,19 @@ pub async fn sqlite_no_wait(connection: &DatabaseConnection) -> Result<()> {
         .execute_unprepared("PRAGMA busy_timeout = 0")
         .await?;
     Ok(())
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario seeds expired uploads that the API cannot create"
+)]
+pub async fn age_files(fixture: &Fixture) {
+    fixture
+        .database
+        .execute(Query::update().table(Alias::new("space_agent_file")).value(
+            Alias::new("created_at"),
+            Expr::value(DateTime::UNIX_EPOCH.fixed_offset()),
+        ))
+        .await
+        .unwrap();
 }

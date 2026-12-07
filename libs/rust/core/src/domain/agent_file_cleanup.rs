@@ -121,7 +121,7 @@ async fn cleanup_batch(
     let (mut progress, mut pending) = load(state, kind).await?;
     if pending.is_empty() {
         (progress, pending) = match kind {
-            CleanupKind::Abandoned => abandoned_batch(state, kind, progress).await?,
+            CleanupKind::Abandoned => abandoned_batch(state, progress).await?,
             CleanupKind::Orphaned => orphaned_batch(state, progress).await?,
         };
     }
@@ -185,7 +185,6 @@ async fn load(
 
 async fn abandoned_batch(
     state: &LibraryState,
-    kind: CleanupKind,
     mut progress: space_cleanup::Model,
 ) -> Result<(space_cleanup::Model, Vec<space_cleanup_file::Model>), AgentFileCleanupError> {
     let expected = progress.clone();
@@ -220,7 +219,14 @@ async fn abandoned_batch(
         abandoned_group(state, tenant, ids, progress.id).await?;
     }
     run_write(state, async |write| {
-        save_batch(write, kind, expected, progress, Vec::new()).await
+        save_batch(
+            write,
+            CleanupKind::Abandoned,
+            expected,
+            progress,
+            Vec::new(),
+        )
+        .await
     })
     .await
 }
@@ -345,13 +351,14 @@ async fn abandoned_group(
     ids: Vec<Uuid>,
     progress_id: Uuid,
 ) -> Result<(), AgentFileCleanupError> {
+    let tenant = tenant.to_string();
     run_write(state, async |write| {
         let transaction = write.transaction();
         // A deleted tenant keeps its rows; skip it so later groups and progress continue.
         let Some(_) = TenantRepository::builder()
             .connection(transaction)
             .build()
-            .lock_by_id(&tenant.to_string())
+            .lock_for_write(&tenant)
             .await?
         else {
             return Ok(());
@@ -375,7 +382,7 @@ async fn abandoned_group(
         for file in deleted {
             write.record(
                 WriteOperation::RemoveAbandonedAgentFiles,
-                &tenant.to_string(),
+                &tenant,
                 vec![agent_file_refs(&file)],
             );
         }

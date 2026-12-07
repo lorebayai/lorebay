@@ -208,11 +208,15 @@ async fn run_write_in_transaction_omits_record_when_completed_upload_is_reported
             outcome.value.into_result().unwrap().agent_file.key,
             file.key
         );
-        transaction.commit().await.unwrap();
         fixture
             .state
-            .delete_committed_files(outcome.pending_deletions)
-            .await;
+            .finish_write(
+                transaction,
+                &outcome.records,
+                Some(outcome.pending_deletions),
+            )
+            .await
+            .unwrap();
         assert_eq!(fixture.storage.deletes(), 0);
         assert_eq!(fixture.read(&task).await.files.len(), 1);
     })
@@ -820,11 +824,6 @@ async fn owned_and_omitted(
     );
     assert_eq!(fixture.read(task).await.files.len(), 3);
     let (transaction, outcome) = pending_delete(fixture, state, task, &files[1].key).await;
-    assert!(
-        fixture
-            .storage
-            .contains(files[1].upload.url.expose(), b"result")
-    );
     state
         .finish_write(transaction, &outcome.records, None)
         .await

@@ -236,6 +236,14 @@ fn reserved_list_pinned() {
 
 #[tokio::test]
 async fn tenant_name_takes_100_characters() {
+    assert!(matches!(
+        TenantDetails::new("界".repeat(101), "acme".to_owned().try_into().unwrap()),
+        Err(TenantInputError::NameTooLong)
+    ));
+    assert!(matches!(
+        TenantDetails::new(" \t\n".to_owned(), "acme".to_owned().try_into().unwrap()),
+        Err(TenantInputError::EmptyName)
+    ));
     let scenario = async |fixture: &Fixture| {
         let name = "界".repeat(100);
         let created = create(fixture, FIRST_TENANT_ID, &name, "acme")
@@ -246,14 +254,6 @@ async fn tenant_name_takes_100_characters() {
         let read = tenants_by_id(&transaction, &[created.id]).await.unwrap();
         assert_eq!(read[FIRST_TENANT_ID].name, name);
         transaction.commit().await.unwrap();
-        assert!(matches!(
-            TenantDetails::new("界".repeat(101), "acme".to_owned().try_into().unwrap()),
-            Err(TenantInputError::NameTooLong)
-        ));
-        assert!(matches!(
-            TenantDetails::new(" \t\n".to_owned(), "acme".to_owned().try_into().unwrap()),
-            Err(TenantInputError::EmptyName)
-        ));
     };
     with_postgres(scenario).await;
     with_sqlite(async |fixture, _| scenario(fixture).await).await;
@@ -1242,6 +1242,7 @@ fn assert_single_person_commit(records: &Records) -> anyhow::Result<()> {
 
 #[derive(Clone, Copy)]
 enum CoreWriter {
+    Cleanup,
     Counter,
     Member,
     Person,
@@ -1283,8 +1284,18 @@ async fn tenant_lock_races(fixture: &Fixture, other: &Fixture) -> anyhow::Result
         (CoreWriter::Person, "FOR NO KEY UPDATE"),
         (CoreWriter::Task, "FOR KEY SHARE"),
     ];
-    for (writer, mode) in writers {
+    for (writer, mode) in [(CoreWriter::Cleanup, "FOR KEY SHARE")]
+        .into_iter()
+        .chain(writers)
+    {
+        if matches!(writer, CoreWriter::Cleanup) {
+            super::helpers::register(&fixture.state, &fixture.agent, &task).await;
+            super::helpers::age_files(fixture).await;
+        }
         for (reverse, mode) in [(false, mode), (true, "FOR UPDATE")] {
+            if reverse && matches!(writer, CoreWriter::Cleanup) {
+                continue;
+            }
             active_lock_race(fixture, other, &task, &bob, (writer, reverse, mode)).await?;
         }
     }
@@ -1504,7 +1515,7 @@ async fn active_lock_race(
     let competing = run(state.clone(), !reverse);
     let competing = if postgres {
         fixture
-            .wait_for_tenant_lock(next_pid(&mut pid).await, mode)
+            .wait_for_tenant_lock(waiting_pid(&mut pid, writer).await, mode)
             .await;
         assert!(!competing.is_finished());
         Some(competing)
@@ -1543,6 +1554,9 @@ async fn active_child_write(
 ) -> anyhow::Result<()> {
     use lorebay_core::{SpaceRole, TaskChanges, TaskTarget, change_space_member_role, change_task};
     match writer {
+        CoreWriter::Cleanup => {
+            lorebay_core::remove_abandoned_agent_files(state).await?;
+        }
         CoreWriter::Counter => {
             let slug = Uuid::now_v7().simple().to_string();
             state
@@ -1622,4 +1636,11 @@ async fn mixed_membership_removal(fixture: &Fixture, local: &str) -> anyhow::Res
     assert_eq!(read_role(&transaction, local, &local_space.id).await?, None);
     transaction.commit().await?;
     Ok(())
+}
+
+async fn waiting_pid(pid: &mut mpsc::UnboundedReceiver<i32>, writer: CoreWriter) -> i32 {
+    if matches!(writer, CoreWriter::Cleanup) {
+        next_pid(pid).await;
+    }
+    next_pid(pid).await
 }

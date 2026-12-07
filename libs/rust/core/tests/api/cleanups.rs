@@ -1,4 +1,3 @@
-use chrono::DateTime;
 use futures_util::poll;
 use lorebay_core::{
     AgentFileCleanupError, Caller, CleanupResult, LibraryState, TenantKind, WriteOperation,
@@ -14,8 +13,8 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use super::helpers::{
-    Fixture, Gates, Pause, Records, assert_system_records, capture_cleanup, cleanup_rows,
-    known_file_refs, next_pid, register, with_postgres, with_sqlite,
+    Fixture, Gates, Pause, Records, age_files, assert_system_records, capture_cleanup,
+    cleanup_rows, known_file_refs, next_pid, register, with_postgres, with_sqlite,
 };
 
 type CleanupCall = JoinHandle<Result<CleanupResult, AgentFileCleanupError>>;
@@ -791,19 +790,4 @@ async fn finish_pages(
         WriteOperation::RemoveOrphanedFiles,
         &[],
     );
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario seeds expired uploads that the API cannot create"
-)]
-async fn age_files(fixture: &Fixture) {
-    fixture
-        .database
-        .execute(Query::update().table(Alias::new("space_agent_file")).value(
-            Alias::new("created_at"),
-            Expr::value(DateTime::UNIX_EPOCH.fixed_offset()),
-        ))
-        .await
-        .unwrap();
 }

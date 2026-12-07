@@ -12,7 +12,7 @@ use crate::operation::object_refs;
 use crate::repository::{
     KnowledgeRepository, PersonRequestRepository, SpaceRepository, SpaceSlugRepository,
 };
-use crate::{Caller, LibraryState, OperationHandle, Write, WriteOperation};
+use crate::{Caller, LibraryState, OperationHandle, Refs, Write, WriteOperation};
 
 use super::id::primary_key;
 use super::key::{ItemRef, KeyKind, format_key};
@@ -157,13 +157,13 @@ async fn submit_request(
         .take_number(&space_id, space::Column::NextPersonRequestNumber)
         .await?;
     let number = model.number;
-    if wait && let Some((id, _)) = &task {
-        wait_for_request(write, caller, id, &model.id.to_string(), number).await?;
-    }
+    let task_refs = if wait && let Some((id, _)) = &task {
+        Some(wait_for_request(write, caller, id, &model.id.to_string(), number).await?)
+    } else {
+        None
+    };
     let mut refs = vec![object_refs("request", model.id, Some(model.space_id))];
-    if wait && let Some(id) = model.from_task_id {
-        refs.push(object_refs("task", id, Some(model.space_id)));
-    }
+    refs.extend(task_refs);
     PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
@@ -333,7 +333,7 @@ async fn wait_for_request(
     task_id: &str,
     request_id: &str,
     number: i64,
-) -> Result<(), PersonRequestError> {
+) -> Result<Refs, PersonRequestError> {
     let repository = crate::repository::TaskRepository::builder()
         .connection(write.transaction())
         .build();
@@ -351,10 +351,12 @@ async fn wait_for_request(
         format_key(KeyKind::Request, number)
     ));
     task.waiting_request_id = Some(require_stored_id(request_id)?);
+    let mut refs = object_refs("task", task.id, Some(task.space_id));
+    refs.version = (task.result_version > 0).then_some(task.result_version);
     repository
         .update(task.into_active_model().reset_all())
         .await?;
-    Ok(())
+    Ok(refs)
 }
 
 fn named_space<'a>(source: PersonRequestSource<'a>) -> Option<&'a str> {

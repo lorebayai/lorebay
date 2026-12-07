@@ -43,34 +43,24 @@ impl<C: ConnectionTrait> TenantRepository<'_, C> {
     }
 
     pub async fn lock_by_id(&self, id: &str) -> Result<Option<Model>, DbErr> {
-        let Some(id) = stored_id(id) else {
-            return Ok(None);
-        };
-        let mut query = Entity::find_by_id(id).filter(Column::DeletedAt.is_null());
-        if self.connection.get_database_backend() == DbBackend::Postgres {
-            query = query.lock_exclusive();
-        }
-        query.one(self.connection).await
+        self.lock_live(id, LockType::Update).await
     }
 
     pub async fn lock_for_person_change(&self, id: &str) -> Result<Option<Model>, DbErr> {
-        let Some(id) = stored_id(id) else {
-            return Ok(None);
-        };
-        let mut query = Entity::find_by_id(id).filter(Column::DeletedAt.is_null());
-        if self.connection.get_database_backend() == DbBackend::Postgres {
-            query = query.lock(LockType::NoKeyUpdate);
-        }
-        query.one(self.connection).await
+        self.lock_live(id, LockType::NoKeyUpdate).await
     }
 
     pub async fn lock_for_write(&self, id: &str) -> Result<Option<Model>, DbErr> {
+        self.lock_live(id, LockType::KeyShare).await
+    }
+
+    async fn lock_live(&self, id: &str, mode: LockType) -> Result<Option<Model>, DbErr> {
         let Some(id) = stored_id(id) else {
             return Ok(None);
         };
         let mut query = Entity::find_by_id(id).filter(Column::DeletedAt.is_null());
         if self.connection.get_database_backend() == DbBackend::Postgres {
-            query = query.lock(LockType::KeyShare);
+            query = query.lock(mode);
         }
         query.one(self.connection).await
     }

@@ -13,6 +13,7 @@ pub use person_request_input::*;
 pub use person_request_list::*;
 pub use person_request_revise::*;
 pub use person_requests::*;
+pub(crate) use space_access::tenant_space;
 pub use space_access::{
     Namespace, SpaceAccessError, SpaceReference, SpaceRole, SpaceRoleError, read_namespace,
     resolve_space,
