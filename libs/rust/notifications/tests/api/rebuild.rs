@@ -9,7 +9,7 @@ use futures_util::future::BoxFuture;
 use futures_util::{FutureExt, StreamExt};
 use lorebay_core::{
     ChangeConsumer, Event, EventWake, HandlerFailure, Hint, LiveBus, LogConsumerJob, Position,
-    RESYNC_KIND, Scope, applied_position, parked_events, unapplied_parks,
+    RESYNC_KIND, Scope, applied_position, head_position, parked_events, unapplied_parks,
 };
 use lorebay_jobs::{Job, JobContext, JobRunner, ProcessRole, RunMode, RunningJobs};
 use lorebay_live::InProcessLiveBus;
@@ -178,6 +178,13 @@ async fn rebuild_writes_no_intent_when_active_instance_has_no_position() -> Resu
     with_database(async |db| {
         let fixture = Fixture::new(3)?;
         let applied = append_positioned(&db.database, &fixture.events).await?;
+        until(async || {
+            Ok(
+                (head_position(db.database.connection()).await? >= applied[2].position)
+                    .then_some(()),
+            )
+        })
+        .await?;
         let building = fixture.rebuild(db).await?;
         assert!(
             matches!(
