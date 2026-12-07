@@ -1,13 +1,15 @@
 use std::fmt;
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use rmcp::transport::StreamableHttpService;
 use rmcp::transport::streamable_http_server::session::never::NeverSessionManager;
 
 use lorebay_core::LibraryState;
-use lorebay_types::Parts;
+use lorebay_types::{Parts, Released};
 
-use crate::{McpServer, transport};
+use crate::registry::ToolRegistry;
+use crate::{McpServer, McpTool, transport};
 
 /// What the MCP routes' handlers share: Core's state and the built transport.
 #[derive(Clone)]
@@ -22,12 +24,15 @@ impl fmt::Debug for McpState {
     }
 }
 
-/// Fails when LibraryState is missing or its public URL has no host or port.
+/// Fails when LibraryState or Released is missing, the public URL has no host or port, or a host tool's name is a duplicate or has no prefix.
 pub fn state(parts: &Parts) -> Result<McpState> {
     let library = parts
         .get::<LibraryState>()
         .context("missing LibraryState")?;
-    let transport = transport(&library, REQUEST_CARD_DISPLAY_NAME)?;
+    let released = parts.get::<Released>().context("missing Released")?;
+    let host_tools = parts.get::<Vec<McpTool>>().unwrap_or_default();
+    let tools = Arc::new(ToolRegistry::new(host_tools)?);
+    let transport = transport(&library, tools, released, REQUEST_CARD_DISPLAY_NAME)?;
     Ok(McpState { library, transport })
 }
 

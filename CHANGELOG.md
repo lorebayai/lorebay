@@ -110,6 +110,16 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** MCP's tool catalog is built at startup from Core's tools and
+  the host's `.mcp_tools()`. A host tool's name carries its prefix, a
+  lowercase word and `_`, such as `ref_list_reviews`. A duplicate name or a
+  missing prefix refuses the start with an error naming the tool. A tool
+  whose `surface` isn't released is left out of `tools/list`, and calling it
+  answers the tool error `server.feature_unsupported`. A host tool's database
+  timeout answers HTTP 503 `server.timeout` with `Retry-After: 1`, as Core's
+  tools do. `lorebay_mcp::state(&Parts)` requires `Released` in `Parts` and
+  reads any `Vec<McpTool>` stored there. `McpTool.input_schema` is a JSON
+  object (`serde_json::Map`).
 - **Breaking:** Auth credential transactions lock the live tenant before
   child credential locks and writes, including refresh/code replay and
   bound device polling. Direct agent listing checks the live tenant;

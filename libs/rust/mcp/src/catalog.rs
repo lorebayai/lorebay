@@ -1,5 +1,3 @@
-use std::sync::LazyLock;
-
 use rmcp::model::{JsonObject, Tool, ToolAnnotations};
 use serde_json::{Value, json};
 
@@ -57,13 +55,7 @@ impl ToolName {
     }
 }
 
-pub(crate) fn catalog() -> &'static [(ToolName, Tool)] {
-    CATALOG.as_slice()
-}
-
-static CATALOG: LazyLock<Vec<(ToolName, Tool)>> = LazyLock::new(build_catalog);
-
-fn build_catalog() -> Vec<(ToolName, Tool)> {
+pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
     vec![
         tool(
             ToolName::ListSpaces,

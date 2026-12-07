@@ -9,6 +9,7 @@ use lorebay_core::{
 use lorebay_database::is_database_timeout;
 use lorebay_http::SERVER_TIMEOUT;
 use lorebay_problem::{ABOUT_BLANK, ProblemDetails};
+use lorebay_types::Surface;
 use rmcp::model::CallToolResult;
 use serde_json::{Value, json};
 
@@ -26,6 +27,20 @@ impl ToolError {
 
     pub fn internal() -> Self {
         Self::operation("server.internal", "Internal Server Error".to_owned())
+    }
+
+    pub fn feature_unsupported(surface: Surface) -> Self {
+        let problem = lorebay_http::feature_unsupported(surface.0);
+        Self::operation(problem.code.code, problem.detail)
+    }
+
+    pub fn from_host(tool: &str, error: &anyhow::Error) -> Self {
+        if is_database_timeout(error.as_ref()) {
+            tracing::warn!(tool, %error, "MCP host tool failed");
+            return Self::operation(SERVER_TIMEOUT.code, SERVER_TIMEOUT.title.to_owned());
+        }
+        tracing::error!(tool, error = ?error, "MCP host tool failed");
+        Self::internal()
     }
 
     pub fn invalid_body() -> Self {

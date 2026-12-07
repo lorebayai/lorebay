@@ -8,16 +8,17 @@ use axum::extract::{Request, State};
 use axum::http::{StatusCode, header, request::Parts};
 use axum::response::{IntoResponse, Response};
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CustomRequest, CustomResult, ErrorCode,
-    Implementation, ListResourcesResult, ListToolsResult, PaginatedRequestParams, ProtocolVersion,
-    ReadResourceRequestParams, ReadResourceResponse, ServerCapabilities, ServerConfig,
+    CallToolRequestParams, CallToolResponse, CallToolResult, CustomRequest, CustomResult,
+    ErrorCode, Implementation, ListResourcesResult, ListToolsResult, PaginatedRequestParams,
+    ProtocolVersion, ReadResourceRequestParams, ReadResourceResponse, ServerCapabilities,
+    ServerConfig,
 };
 use rmcp::service::RequestContext;
 use rmcp::transport::streamable_http_server::session::never::NeverSessionManager;
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
 use rmcp::{ErrorData, RoleServer, ServerHandler};
 use serde::Serialize;
-use serde_json::to_value;
+use serde_json::{Value, to_value};
 use typed_builder::TypedBuilder;
 use url::Url;
 
@@ -25,10 +26,11 @@ use lorebay_core::{
     Caller, KNOWLEDGE_FIELDS_MAX_JSON_BYTES, KNOWLEDGE_NAME_MAX_CHARACTERS, LibraryState,
 };
 use lorebay_database::is_database_timeout;
+use lorebay_types::Released;
 
 use arguments::Arguments;
-use catalog::catalog;
 use error::{ToolError, timeout_response};
+use registry::{RegisteredTool, ToolHandler, ToolRegistry};
 
 pub use mcp_tool::*;
 pub use routes::*;
@@ -52,6 +54,8 @@ const SUPPORTED_VERSIONS: &[ProtocolVersion] = &[
 struct McpServer {
     state: LibraryState,
     request_card: Arc<str>,
+    tools: Arc<ToolRegistry>,
+    released: Released,
 }
 
 impl ServerHandler for McpServer {
@@ -79,7 +83,7 @@ impl ServerHandler for McpServer {
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
         Ok(ListToolsResult::with_all_items(
-            catalog().iter().map(|(_, tool)| tool.clone()).collect(),
+            self.tools.listed(&self.released),
         ))
     }
 
@@ -104,9 +108,9 @@ impl ServerHandler for McpServer {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        let (name, tool) = catalog()
-            .iter()
-            .find(|(_, tool)| tool.name == request.name)
+        let tool = self
+            .tools
+            .find(&request.name)
             .ok_or_else(|| ErrorData::invalid_params("Unknown tool", None))?;
         let caller = context
             .extensions
@@ -114,18 +118,12 @@ impl ServerHandler for McpServer {
             .and_then(|parts| parts.extensions.get::<Caller>())
             .cloned()
             .ok_or_else(|| ErrorData::internal_error("Request context unavailable", None))?;
-        if request.arguments.is_none()
-            && tool.input_schema["required"]
-                .as_array()
-                .is_some_and(|fields| !fields.is_empty())
+        if let Some(surface) = tool.surface()
+            && !self.released.contains(surface)
         {
-            return Ok(ToolError::invalid_body().into_result().into());
+            return Ok(ToolError::feature_unsupported(surface).into_result().into());
         }
-        let arguments = match Arguments::parse(*name, tool, request.arguments) {
-            Ok(arguments) => arguments,
-            Err(error) => return Ok(error.into_result().into()),
-        };
-        let result = match tools::call(&self.state, &caller, *name, arguments).await {
+        let result = match self.run(tool, caller, request).await {
             Ok(result) => result,
             Err(error) => {
                 if error.is_timeout()
@@ -164,10 +162,16 @@ impl ServerHandler for McpServer {
         *arguments = serde_json::json!({});
         let params: CallToolRequestParams = serde_json::from_value(params)
             .map_err(|_| ErrorData::invalid_params("Expected a tool name", None))?;
-        if !catalog().iter().any(|(_, tool)| tool.name == params.name) {
-            return Err(ErrorData::invalid_params("Unknown tool", None));
-        }
-        let mut result = ToolError::invalid_body().into_result();
+        let tool = self
+            .tools
+            .find(&params.name)
+            .ok_or_else(|| ErrorData::invalid_params("Unknown tool", None))?;
+        let mut result = match tool.surface() {
+            Some(surface) if !self.released.contains(surface) => {
+                ToolError::feature_unsupported(surface).into_result()
+            }
+            _ => ToolError::invalid_body().into_result(),
+        };
         if context
             .protocol_version()
             .is_none_or(|version| version.as_str() < ProtocolVersion::V_2026_07_28.as_str())
@@ -180,8 +184,40 @@ impl ServerHandler for McpServer {
     }
 }
 
+impl McpServer {
+    async fn run(
+        &self,
+        tool: &RegisteredTool,
+        caller: Caller,
+        request: CallToolRequestParams,
+    ) -> Result<CallToolResult, ToolError> {
+        match &tool.handler {
+            ToolHandler::Core(name) => {
+                if request.arguments.is_none()
+                    && tool.definition.input_schema["required"]
+                        .as_array()
+                        .is_some_and(|fields| !fields.is_empty())
+                {
+                    return Err(ToolError::invalid_body());
+                }
+                let arguments = Arguments::parse(*name, &tool.definition, request.arguments)?;
+                tools::call(&self.state, &caller, *name, arguments).await
+            }
+            ToolHandler::Host(host) => {
+                let arguments = Value::Object(request.arguments.unwrap_or_default());
+                (host.handler)(caller, arguments)
+                    .await
+                    .map(CallToolResult::structured)
+                    .map_err(|error| ToolError::from_host(&host.name, &error))
+            }
+        }
+    }
+}
+
 fn transport(
     state: &LibraryState,
+    tools: Arc<ToolRegistry>,
+    released: Released,
     display_name: &str,
 ) -> Result<StreamableHttpService<McpServer, NeverSessionManager>> {
     let url = Url::parse(&state.settings().public_url)?;
@@ -205,6 +241,8 @@ fn transport(
             Ok(McpServer {
                 state: server_state.clone(),
                 request_card: Arc::clone(&request_card),
+                tools: Arc::clone(&tools),
+                released: released.clone(),
             })
         },
         Arc::new(NeverSessionManager::default()),
@@ -272,6 +310,7 @@ mod arguments;
 mod catalog;
 mod error;
 mod mcp_tool;
+mod registry;
 mod request_card;
 mod routes;
 mod state;
