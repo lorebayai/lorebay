@@ -8,36 +8,36 @@ allowBuilds:
 
 catalog:
   "@axe-core/playwright": 4.14.1
-  "@fontsource-variable/fraunces": 5.3.0
-  "@fontsource-variable/instrument-sans": 5.3.0
-  "@fontsource/google-sans": 5.3.2
-  "@fontsource/ibm-plex-mono": 5.3.0
+  "@fontsource-variable/fraunces": 5.3.1
+  "@fontsource-variable/instrument-sans": 5.3.1
+  "@fontsource/google-sans": 5.3.4
+  "@fontsource/ibm-plex-mono": 5.3.2
   "@playwright/test": 1.65.2
-  "@storybook/addon-a11y": 11.0.1
-  "@storybook/addon-docs": 11.0.1
-  "@storybook/react-vite": 11.0.1
+  "@storybook/addon-a11y": 11.0.2
+  "@storybook/addon-docs": 11.0.2
+  "@storybook/react-vite": 11.0.2
   "@types/node": 26.6.11
   "@types/react": 19.3.3
   "@types/react-dom": 19.3.0
-  "@ui-sdk/core": 0.1.0-beta.23
-  "@ui-sdk/react": 0.1.0-beta.23
-  eslint: 10.15.0
+  "@ui-sdk/core": 0.1.0-beta.24
+  "@ui-sdk/react": 0.1.0-beta.24
+  eslint: 10.16.0
   eslint-plugin-react-hooks: 7.1.1
   # 1.87.0 is inside pnpm's minimum release age.
-  lucide-react: 1.86.0
-  next: 16.4.6
-  prettier: 3.10.1
+  lucide-react: 1.88.0
+  next: 16.5.0
+  prettier: 3.10.2
   qrcode-generator: 2.0.4
   react: 19.3.1
   react-dom: 19.3.1
   server-only: 0.0.1
-  storybook: 11.0.1
+  storybook: 11.0.2
   # 18.2.0 is inside pnpm's minimum release age.
-  stylelint: 18.1.0
+  stylelint: 18.2.0
   # typescript-eslint 8.73.0 supports only TypeScript releases below 6.1.
-  typescript: 6.0.3
-  typescript-eslint: 8.73.0
+  typescript: 7.0.2
+  typescript-eslint: 8.74.0
   vite: 8.4.1
-  vitest: 5.1.0
+  vitest: 5.1.2
   yaml: 2.9.1
   zod: 4.6.7
