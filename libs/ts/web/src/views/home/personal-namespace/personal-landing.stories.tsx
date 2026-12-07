@@ -1,8 +1,9 @@
 import { Button } from "@lorebay/ui/button";
+import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { world } from "@lorebay/ui/story-data";
 import { expect, waitFor, within } from "storybook/test";
-import { useContext, useState } from "react";
+import { useContext, useState, type ReactNode } from "react";
 import { routePath, type RouteId } from "../../../routes";
 import { FrameWebBase } from "../../../shell/app-frame";
 import {
@@ -58,10 +59,16 @@ function PersonalLandingStory({
   initial,
   phone = false,
   webBase: suppliedBase,
+  location: suppliedLocation,
+  homeEmpty,
+  spacesTabEmpty,
 }: {
   initial: Scenario;
   phone?: boolean;
   webBase?: string;
+  location?: "home" | "spaces";
+  homeEmpty?: ReactNode;
+  spacesTabEmpty?: ReactNode;
 }) {
   const inheritedBase = useContext(FrameWebBase);
   const webBase = suppliedBase ?? inheritedBase;
@@ -149,6 +156,8 @@ function PersonalLandingStory({
     webBase,
   );
   const navigation = sampleNavigation(frame, mounted.onNavigate);
+  const location =
+    suppliedLocation ?? (href === routePath("home") ? "home" : "spaces");
   return (
     <FrameWebBase.Provider value={webBase}>
       <SampleRouteScope.Provider value={scope}>
@@ -174,7 +183,9 @@ function PersonalLandingStory({
             frame={mounted}
             navigation={navigation}
             phone={phone}
-            location={href === routePath("home") ? "home" : "spaces"}
+            location={location}
+            homeEmpty={homeEmpty}
+            spacesTabEmpty={spacesTabEmpty}
           />
         ) : href === session.personalNamespace.href ||
           (initial === "home-setup" && href === routePath("home")) ? (
@@ -182,7 +193,9 @@ function PersonalLandingStory({
             session={session}
             phone={phone}
             navigate={navigate}
-            location={href === routePath("home") ? "home" : "spaces"}
+            location={location}
+            homeEmpty={homeEmpty}
+            spacesTabEmpty={spacesTabEmpty}
           />
         ) : (
           <PersonalSpaceDestination
@@ -223,10 +236,20 @@ function story(initial: Scenario, name: string, phone = false): Story {
 export const NoSpace: Story = {
   ...story("empty", "A personal namespace with no space"),
   name: "A personal namespace with no space",
+  args: {
+    initial: "empty",
+    location: "home",
+    homeEmpty: <SlotPlaceholder name="homeEmpty" layout="block" />,
+  },
 };
 export const NoSpacePhone: Story = {
   ...story("empty", "A personal namespace with no space", true),
   name: "A personal namespace with no space on a phone",
+  args: {
+    initial: "empty",
+    phone: true,
+    spacesTabEmpty: <SlotPlaceholder name="spacesTabEmpty" layout="block" />,
+  },
 };
 export const HomeSetup: Story = {
   ...story("home-setup", "Set up with your agent"),

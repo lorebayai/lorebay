@@ -1,3 +1,4 @@
+import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import { expect, within } from "storybook/test";
 import { routePath } from "../../../../routes";
 import { trackClipboardRefusal } from "../../../../sample/story-clipboard";
@@ -52,7 +53,10 @@ export const RootFolderTheRulesFilterPhone: Story = {
   name: "Root folder, the Rules filter on a phone",
 };
 export const RulesLimit: Story = {
-  ...story("rules-limit"),
+  args: {
+    ...story("rules-limit").args,
+    limitLineEnd: <SlotPlaceholder name="limitLineEnd" />,
+  },
   name: "Rules near the limit",
 };
 export const RulesLimitPhone: Story = {

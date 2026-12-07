@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { QuestionPick } from "../../tasks/task-page/model";
 import type { SceneNavigation } from "../../../../shell/route-navigation";
 import type {
@@ -59,6 +60,7 @@ export interface GoalLiveViewProps extends SceneNavigation {
   scene: Scene;
   standing?: StandingLive;
   pin?: RecordPinControls;
+  spaceBanner?: ReactNode;
   address: LiveViewAddress;
   onAddressChange: (
     update: (current: LiveViewAddress) => LiveViewAddress,

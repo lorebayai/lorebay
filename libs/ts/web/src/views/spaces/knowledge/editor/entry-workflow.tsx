@@ -453,6 +453,7 @@ export type EntryEditorPageProps = SceneNavigation & {
   folderOf: (id: string) => string;
   entryHref: (id: string) => string | undefined;
   actions?: ReactNode;
+  spaceBanner?: ReactNode;
   onDialog: (dialog: EntryDialog) => void;
 };
 
@@ -474,6 +475,7 @@ export function EntryEditorPage({
   folderOf,
   entryHref,
   actions,
+  spaceBanner,
   onDialog,
   ...scope
 }: EntryEditorPageProps) {
@@ -491,6 +493,7 @@ export function EntryEditorPage({
       data-workflow="editor"
       data-phone={phone || undefined}
     >
+      {spaceBanner}
       <div className={css.editor}>
         <EntryEditor
           draft={draft}

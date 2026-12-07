@@ -9,6 +9,7 @@ import { listSpaces } from "../api/spaces";
 import { isReleased } from "../capabilities";
 import { routePath } from "../routes";
 import type { AppFrameProps } from "../shell/app-frame";
+import { slotContext } from "../slots";
 import {
   readInboxDocumentRestriction,
   requestAddress,
@@ -16,7 +17,11 @@ import {
 } from "./address";
 import { call } from "./caller";
 import { readDiscovery, readReleasedSurfaces } from "./discovery";
-import { frameAvailability, readFrameCounts } from "./frame-counts";
+import {
+  frameAvailability,
+  personalFrameMode,
+  readFrameCounts,
+} from "./frame-counts";
 import { pageNamespace } from "./namespace";
 import { endSessionOnRefusal } from "./session";
 
@@ -29,6 +34,8 @@ export type FrameData = Pick<
   | "singleKeyShortcuts"
   | "released"
   | "restrictedTo"
+  | "navItems"
+  | "namespaceMenuEnd"
 >;
 
 function initials(name: string, limit: number): string {
@@ -83,6 +90,8 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
     restriction === "denied",
   );
   const { released, restrictedTo } = availability;
+  const ctx = slotContext(discovery, namespace, null);
+  const mode = personalFrameMode(discovery, namespace);
   const profileAvailable = isReleased("profile", released);
   const appearanceAvailable =
     profileAvailable ||
@@ -134,6 +143,10 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
     singleKeyShortcuts,
     released,
     restrictedTo,
+    navItems: (host.slots.navItems?.(ctx) ?? []).filter(
+      ({ id }) => mode == null || mode.entries.includes(id),
+    ),
+    namespaceMenuEnd: host.slots.namespaceMenuEnd?.(ctx),
   };
   return { frame, spacesComplete: availability.spaces };
 });

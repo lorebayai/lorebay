@@ -8,6 +8,7 @@ import {
   type NotMe,
 } from "../../api/requests";
 import { routePath, type RouteId } from "../../routes";
+import type { NotificationGroup } from "../../slots";
 import { allowedRouteHref, routeIsVisible } from "../../shell/route-navigation";
 import {
   type Activity,
@@ -523,7 +524,9 @@ export function inboxFilterChoices(
   tab: InboxFilters["tab"],
   spaces: readonly { slug: string; name: string }[],
   agents: ReadonlyMap<string, string>,
+  group: NotificationGroup | null = null,
 ): InboxFilterChoices[] {
+  const groupLabel = group?.label.trim() ? group.label : undefined;
   return [
     {
       id: "space",
@@ -534,7 +537,18 @@ export function inboxFilterChoices(
       id: "kind",
       label: "Kind",
       options: (tab === "all" ? updateChoices : requestChoices).flatMap(
-        ([value, label]) => (value && label ? [{ value, label }] : []),
+        ([value, label]) =>
+          value && label
+            ? [
+                {
+                  value,
+                  label:
+                    tab === "all" && value === group?.choice && groupLabel
+                      ? groupLabel
+                      : label,
+                },
+              ]
+            : [],
       ),
     },
     {

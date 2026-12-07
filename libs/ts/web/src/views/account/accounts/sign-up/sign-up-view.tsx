@@ -70,6 +70,7 @@ export type SignUpViewProps = {
   emailControls?: AccountFormControls;
   providerForm?: string;
   challengeField?: ReactNode;
+  signUpNotice?: ReactNode;
 };
 
 function subscribeTimeZone() {
@@ -121,6 +122,7 @@ export function SignUpView({
   emailControls,
   providerForm,
   challengeField,
+  signUpNotice,
 }: SignUpViewProps) {
   const emailFormId = useId();
   const mainFormId = useId();
@@ -193,6 +195,7 @@ export function SignUpView({
       title="Create your Lorebay account"
       description={lead && <FocusedPageLead>{lead}</FocusedPageLead>}
       notice={closed ? undefined : notice}
+      before={signUpNotice}
       noticeBeforeProviders={needsCheck || refusal?.kind === "allowlist"}
       errors={errors}
       offline={closed || needsCheck ? undefined : offline}

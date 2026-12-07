@@ -31,7 +31,7 @@ import {
   Lock,
   Settings2,
 } from "lucide-react";
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 import {
   activeCrewAgents,
   historicalSpaceSlugs,
@@ -215,9 +215,15 @@ const editorSeeds: Readonly<Record<string, string>> = {
 function SpaceSettingsScenario({
   state = "default",
   phone = false,
+  spaceBanner,
+  spaceAdvancedSettings,
+  visibilityConfirmNotice,
 }: {
   state?: string;
   phone?: boolean;
+  spaceBanner?: ReactNode;
+  spaceAdvancedSettings?: ReactNode;
+  visibilityConfirmNotice?: ReactNode;
 }) {
   const routeScope = intersectSampleRouteScope(useContext(SampleRouteScope));
   const personal = state.startsWith("personal");
@@ -1164,6 +1170,9 @@ function SpaceSettingsScenario({
                   : undefined
               }
               receipt={receipt}
+              spaceBanner={spaceBanner}
+              spaceAdvancedSettings={spaceAdvancedSettings}
+              visibilityConfirmNotice={visibilityConfirmNotice}
             />
             {clipboard.fallback}
           </>

@@ -82,6 +82,7 @@ export function RequestDetail({
   back,
   afterActions,
   recovery,
+  details,
 }: {
   request: Request;
   shortcuts: boolean;
@@ -120,6 +121,7 @@ export function RequestDetail({
   back?: ReactNode;
   afterActions?: ReactNode;
   recovery?: ReactNode;
+  details?: ReactNode;
 }) {
   const currentReceipt = notice ?? receipt;
   const base = useContext(FrameWebBase);
@@ -169,6 +171,7 @@ export function RequestDetail({
       <OwnAgentApprovalView
         approval={request.ownAgentApproval}
         presentation="inbox"
+        details={details}
         phone={phone}
         resolution={
           resolved ??

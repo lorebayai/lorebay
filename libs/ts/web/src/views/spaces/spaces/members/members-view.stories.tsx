@@ -15,6 +15,7 @@ import {
 } from "../../../../sample/story-account";
 import { useSpaceStorySession } from "../../../../sample/story-session";
 import { personalFirstSpaceStory } from "../../../../sample/personal-first-space-story";
+import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { MembersStory } from "../../../../sample/members-story";
 
@@ -65,7 +66,15 @@ export const LastOwnerPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
-export const Add: Story = { name: "Add people", args: { state: "add" } };
+export const Add: Story = {
+  name: "Add people",
+  args: {
+    state: "add",
+    addPeopleOutside: () => (
+      <SlotPlaceholder name="addPeopleOutside" layout="block" />
+    ),
+  },
+};
 
 export const AddPhone: Story = {
   name: "Add people on a phone",
@@ -215,7 +224,10 @@ export const DelegatedAddPhone: Story = {
 
 export const PersonalNamespace: Story = {
   name: "Members in a personal namespace",
-  args: { state: "personal" },
+  args: {
+    state: "personal",
+    personalSpaceLineEnd: <SlotPlaceholder name="personalSpaceLineEnd" />,
+  },
 };
 
 export const PersonalNamespacePhone: Story = {

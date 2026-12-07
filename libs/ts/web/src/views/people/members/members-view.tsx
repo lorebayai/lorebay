@@ -45,6 +45,9 @@ export interface MembersViewProps extends PeopleNavigation {
   children?: ReactNode;
   offline?: boolean;
   onRetry?: () => void;
+  membersHeader?: ReactNode;
+  memberRowEnd?: Readonly<Record<string, ReactNode>>;
+  membersFooter?: ReactNode;
 }
 
 const paginationLabels: PaginationLabels = {
@@ -74,6 +77,9 @@ export function MembersView({
   children,
   offline,
   onRetry,
+  membersHeader,
+  memberRowEnd,
+  membersFooter,
   webBase,
   ...navigation
 }: MembersViewProps) {
@@ -98,6 +104,7 @@ export function MembersView({
   return (
     <div className={styles.content} data-pane={children ? true : undefined}>
       <section className={styles.roster} aria-label="Org members">
+        {membersHeader}
         {offline && <OfflineNotice onRetry={onRetry} />}
         <div className={styles.filters}>
           <SearchField
@@ -154,6 +161,7 @@ export function MembersView({
             selectedUsername={selectedUsername}
             phone={phone}
             navigation={{ ...navigation, webBase: webBase ?? frameBase }}
+            memberRowEnd={memberRowEnd}
           />
         ) : sliceEmpty ? (
           <p className={styles.muted} role="status">
@@ -212,6 +220,7 @@ export function MembersView({
             </Pagination>
           )
         )}
+        {membersFooter}
       </section>
       {children}
     </div>

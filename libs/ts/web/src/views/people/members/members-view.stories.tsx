@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, waitFor, within } from "storybook/test";
 import { routePath } from "../../../routes";
 import { OrgMembersStory } from "../../../sample/members-story";
+import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import { world } from "@lorebay/ui/story-data";
 
 const meta = {
@@ -15,6 +16,11 @@ type Story = StoryObj<typeof meta>;
 const phone = { viewport: { value: "phone", isRotated: false } };
 
 export const Members: Story = {
+  args: {
+    membersHeader: <SlotPlaceholder name="membersHeader" layout="block" />,
+    memberRowEnd: { jordan: <SlotPlaceholder name="memberRowEnd" /> },
+    membersFooter: <SlotPlaceholder name="membersFooter" layout="block" />,
+  },
   play: async ({ canvas, userEvent }) => {
     const row = canvas.getByRole("link", { name: /Miles Carter.*Member/u });
     await expect(row).toHaveAttribute(

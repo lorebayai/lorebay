@@ -53,7 +53,7 @@ function PersonalLoading() {
 }
 
 function PersonalContent(props: PersonalLandingProps) {
-  const { phone, navigation } = props;
+  const { phone, navigation, location = "home" } = props;
   if (props.state === "loading") return <PersonalLoading />;
   if (props.state === "offline")
     return (
@@ -106,6 +106,7 @@ function PersonalContent(props: PersonalLandingProps) {
       ) : (
         <InboxUpdates updates={props.updates ?? []} />
       )}
+      {location === "home" ? props.homeEmpty : props.spacesTabEmpty}
     </section>
   );
 }

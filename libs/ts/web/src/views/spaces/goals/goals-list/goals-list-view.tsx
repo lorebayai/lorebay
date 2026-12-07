@@ -111,6 +111,7 @@ export interface GoalsListViewProps extends SceneNavigation {
     | "no-access";
   blockedReason?: string;
   readOnlyNotice?: ReactNode;
+  spaceBanner?: ReactNode;
   dialog?: GoalListDialog;
   notice?: string;
   create?: Pick<
@@ -382,6 +383,7 @@ function ScopedGoalsList({
   state = "ready",
   blockedReason,
   readOnlyNotice,
+  spaceBanner,
   dialog,
   notice,
   create,
@@ -971,6 +973,7 @@ function ScopedGoalsList({
         title="Goals"
         actions={!phone && goals.length > 0 && showCreate ? start : undefined}
       />
+      {state !== "error" && spaceBanner}
       {offline && <OfflineNotice onRetry={onRetry} />}
       {notice && (
         <Notice tone="success" role="status">

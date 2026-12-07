@@ -87,8 +87,10 @@ export type SpaceOverviewViewProps = {
   widgets: Readonly<Record<string, OverviewWidget | undefined>>;
   setup?: Omit<
     SetupCardProps,
-    "focusAfterExit" | "setupCardLine" | "goalHref" | "connectHref"
+    "focusAfterExit" | "goalHref" | "connectHref"
   > & { goalHref?: string };
+  spaceBanner?: ReactNode;
+  setupCardLine?: ReactNode;
   setupInvite?: { href: string; showInPeopleCount: boolean };
   onDismissSetup?: () => void;
   sample?: {
@@ -172,6 +174,7 @@ function OverviewSetup({
   goalAction,
   invite,
   focusAfterExit,
+  setupCardLine,
 }: {
   setup: NonNullable<SpaceOverviewViewProps["setup"]>;
   goalHref: string;
@@ -179,6 +182,7 @@ function OverviewSetup({
   goalAction?: ReactNode;
   invite?: ReactNode;
   focusAfterExit: RefObject<HTMLElement | null>;
+  setupCardLine?: ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const expanded = useRef(false);
@@ -223,6 +227,7 @@ function OverviewSetup({
         goalHref={goalHref}
         connectHref={connectHref}
         focusAfterExit={focusAfterExit}
+        setupCardLine={setupCardLine}
         onHiddenChange={(hidden) => {
           setHidden(hidden);
           setup.onHiddenChange?.(hidden);
@@ -420,6 +425,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
       connectHref={connectHref ?? ""}
       invite={!setupInvite?.showInPeopleCount && invite}
       focusAfterExit={next}
+      setupCardLine={props.setupCardLine}
     />
   );
   const setupMenu = setup &&
@@ -490,6 +496,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
               </div>
             )}
           </div>
+          {props.spaceBanner}
           {props.headline && <p>{props.headline}</p>}
         </div>
       )}

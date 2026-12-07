@@ -1,3 +1,4 @@
+import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import { world } from "@lorebay/ui/story-data";
 import { useState } from "react";
 import { expect, within } from "storybook/test";
@@ -77,7 +78,10 @@ export const EvidenceForChecks: Story = {
   name: "Evidence for checks",
 };
 export const StorageNearTheLimit: Story = {
-  ...story("near-limit"),
+  args: {
+    ...story("near-limit").args,
+    storageFooter: <SlotPlaceholder name="storageFooter" layout="block" />,
+  },
   name: "Storage near the limit",
 };
 export const TrimOlderVersions: Story = {

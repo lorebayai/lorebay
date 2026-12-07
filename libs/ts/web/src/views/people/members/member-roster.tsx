@@ -7,7 +7,9 @@ import { Icon } from "@lorebay/ui/icon";
 import { roleLabel } from "@lorebay/ui/role-picker";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { ChevronRight } from "lucide-react";
+import type { ReactNode } from "react";
 import type { HostRole } from "../../../host";
+import { filled } from "../../../slots";
 import {
   counted,
   followPeopleLink,
@@ -61,6 +63,7 @@ export function MemberRoster({
   selectedUsername,
   phone,
   navigation,
+  memberRowEnd,
 }: {
   members: readonly MemberRecord[];
   namespace: string;
@@ -69,6 +72,7 @@ export function MemberRoster({
   selectedUsername?: string;
   phone: boolean;
   navigation: PeopleNavigation;
+  memberRowEnd?: Readonly<Record<string, ReactNode>>;
 }) {
   return (
     <Card className={styles.list}>
@@ -121,8 +125,12 @@ export function MemberRoster({
               )}
             </>
           );
+          const end = memberRowEnd?.[member.id];
           return (
-            <li key={member.id}>
+            <li
+              key={member.id}
+              className={filled(end) ? styles.withEnd : undefined}
+            >
               {href ? (
                 <a
                   className={styles.row}
@@ -137,6 +145,7 @@ export function MemberRoster({
               ) : (
                 <span className={styles.row}>{words}</span>
               )}
+              {end}
             </li>
           );
         })}

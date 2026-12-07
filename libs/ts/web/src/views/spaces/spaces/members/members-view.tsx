@@ -46,7 +46,9 @@ import {
   useRef,
   useState,
   type ComponentProps,
+  type ReactNode,
 } from "react";
+import { filled, type AddPeopleForm } from "../../../../slots";
 import { keepTogether } from "../../space-words";
 import {
   RemoveSomeoneView,
@@ -110,6 +112,9 @@ export interface MembersViewProps {
     | "unknown"
     | "no-access";
   unavailableReason?: string;
+  spaceBanner?: ReactNode;
+  personalSpaceLineEnd?: ReactNode;
+  addPeopleOutside?: (form: AddPeopleForm) => ReactNode;
   recordUnavailableReason?: string;
   workspaceDock?: boolean;
   rows: readonly RosterPerson[];
@@ -351,6 +356,9 @@ function Roster({
   visibility,
   state = "ready",
   unavailableReason,
+  spaceBanner,
+  personalSpaceLineEnd,
+  addPeopleOutside,
   recordUnavailableReason,
   workspaceDock,
   rows: suppliedRows,
@@ -725,7 +733,11 @@ function Roster({
     />
   );
   const personalLine = personal && (
-    <p className={css.personalLine}>Just you here.</p>
+    <p className={css.personalLine}>
+      Just you here.
+      {filled(personalSpaceLineEnd) && " "}
+      {personalSpaceLineEnd}
+    </p>
   );
   const rowSet = filtered.slice(page * pageSize, (page + 1) * pageSize);
   const list = (
@@ -1004,6 +1016,7 @@ function Roster({
           </>
         }
       />
+      {spaceBanner}
       {copyState.scope === promptScope && copyState.fallback && (
         <ManualCopy
           value={copyState.fallback}
@@ -1276,6 +1289,8 @@ function Roster({
           current={current}
           phone={phone}
           space={space}
+          spaceId={spaceId}
+          addPeopleOutside={addPeopleOutside}
           org={organization}
           onClose={() => {
             onDialog();

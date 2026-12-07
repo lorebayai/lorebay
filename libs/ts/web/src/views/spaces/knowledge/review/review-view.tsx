@@ -67,6 +67,7 @@ export interface ReviewViewProps extends SceneNavigation {
     subject: { namespace: string; spaceId: string; proposalId: string },
   ) => GoalDecisionResult | Promise<GoalDecisionResult>;
   completedAction?: ReactNode;
+  spaceBanner?: ReactNode;
   paneRef?: Ref<HTMLElement>;
   commentsFor?: (proposal: ReviewProposal) => RecordComments | undefined;
 }
@@ -149,6 +150,7 @@ function KnowledgeReview({
   onBack,
   onSettle,
   completedAction,
+  spaceBanner,
   paneRef,
   commentsFor,
 }: ReviewViewProps & {
@@ -408,6 +410,7 @@ function KnowledgeReview({
         <h1>Review</h1>
         <AgeLine hours={waits} phone={phone} />
       </header>
+      {spaceBanner}
       {outcome?.message && <p role="status">{outcome.message}</p>}
       <div className={css.split} data-single={!current || undefined}>
         <div className={css.queue}>

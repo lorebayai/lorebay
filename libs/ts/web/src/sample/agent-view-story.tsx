@@ -24,7 +24,7 @@ import {
   SelectValue,
 } from "@lorebay/ui/select";
 import { ChevronRight, LifeBuoy, MessagesSquare, Tag } from "lucide-react";
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 import { FrameWebBase } from "../shell/app-frame";
 import { allowedRouteHref, basedRouteHref } from "../shell/route-navigation";
 import {
@@ -156,12 +156,14 @@ function AgentViewScenario({
 
   addressedAgent,
   linked,
+  agentViewLines,
 }: {
   state?: string;
   phone?: boolean;
 
   addressedAgent?: string;
   linked?: LinkedAgents;
+  agentViewLines?: ReactNode;
 }) {
   return (
     <AgentStory
@@ -169,6 +171,7 @@ function AgentViewScenario({
       phone={phone}
       addressedAgent={addressedAgent}
       linked={linked}
+      agentViewLines={agentViewLines}
     />
   );
 }
@@ -178,11 +181,13 @@ function AgentStory({
   phone,
   addressedAgent,
   linked,
+  agentViewLines,
 }: {
   state: string;
   phone: boolean;
   addressedAgent?: string;
   linked?: LinkedAgents;
+  agentViewLines?: ReactNode;
 }) {
   const linkSession = useSpaceStorySession();
   const routedFrame = useRoutedSpaceFrame();
@@ -1224,6 +1229,7 @@ function AgentStory({
           receipt={receipt}
           disconnect={confirmation()}
           modal={modal()}
+          agentViewLines={agentViewLines}
         />
       </SampleAppFrame>
     </SpaceStoryLinks>

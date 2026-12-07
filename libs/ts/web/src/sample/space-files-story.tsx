@@ -71,7 +71,7 @@ import {
   HardDrive,
   Pin,
 } from "lucide-react";
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 import {
   addSpaceWidgetToHome,
   currentSpaceFrame,
@@ -262,6 +262,7 @@ function SpaceFilesStory({
   selection: initialSelection,
   recordAddress,
   spaceContext,
+  storageFooter,
 }: {
   state?: string;
   phone?: boolean;
@@ -269,6 +270,7 @@ function SpaceFilesStory({
   selection?: FileStorySelection;
   recordAddress?: { href: string; onBack: () => void };
   spaceContext?: SpaceStoryContext;
+  storageFooter?: ReactNode;
 }) {
   const clipboard = useSampleCopy(phone);
   const webBase = useContext(FrameWebBase);
@@ -2003,6 +2005,7 @@ function SpaceFilesStory({
       : undefined;
   const view: FilesPageViewProps = {
     ...scope,
+    storageFooter,
     trim,
     onRetry: () => {
       setRecovered(true);

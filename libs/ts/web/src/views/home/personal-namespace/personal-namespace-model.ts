@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { AppFrameProps } from "../../../shell/app-frame";
 import type { RouteNavigation } from "../../../shell/route-navigation";
 
@@ -25,4 +26,6 @@ export type PersonalLandingProps = PersonalLandingState & {
   phone?: boolean;
   location?: "home" | "spaces";
   frame?: Omit<AppFrameProps, "children" | "area">;
+  homeEmpty?: ReactNode;
+  spacesTabEmpty?: ReactNode;
 };

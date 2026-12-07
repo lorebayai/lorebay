@@ -1,6 +1,7 @@
 "use client";
 
 import { useContext } from "react";
+import { filled } from "../../../../slots";
 import { isReleased } from "../../../../capabilities";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
@@ -25,6 +26,7 @@ import {
   Fragment,
   useId,
   useState,
+  type ReactNode,
   type SubmitEvent,
   type RefObject,
 } from "react";
@@ -49,6 +51,7 @@ export interface CreateASpaceViewProps {
   initialName?: string;
   initialAddress?: string;
   privateLimit?: { line: string };
+  limitLineEnd?: ReactNode;
   origin?: RefObject<HTMLElement | null>;
   onClose: () => void;
   onCreate: (draft: SpaceDraft) => void;
@@ -66,6 +69,7 @@ export function CreateASpaceView({
   initialName = "",
   initialAddress,
   privateLimit,
+  limitLineEnd,
   origin,
   onClose,
   onCreate,
@@ -234,7 +238,13 @@ export function CreateASpaceView({
                 </SelectList>
               </SelectContent>
             </Select>
-            {privateLimit && <p role="status">{privateLimit.line}</p>}
+            {privateLimit && (
+              <p role="status">
+                {privateLimit.line}
+                {filled(limitLineEnd) && " "}
+                {limitLineEnd}
+              </p>
+            )}
           </div>
         )}
         {attempted && addressError && (

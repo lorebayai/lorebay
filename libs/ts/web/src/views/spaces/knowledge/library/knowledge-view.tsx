@@ -87,6 +87,8 @@ export interface KnowledgeViewProps extends SceneNavigation {
   entryActions?: readonly { id: string; label: string; disabled?: boolean }[];
   pin?: RecordPinControls;
   readOnlyNotice?: React.ReactNode;
+  spaceBanner?: React.ReactNode;
+  limitLineEnd?: React.ReactNode;
   onBackToSpaces?: () => void;
   entryEditor?: React.ReactNode;
   entryHistory?: React.ReactNode;
@@ -368,6 +370,7 @@ function KnowledgeLibrary(
       attempt={props.ruleLimitAttempt}
       setBy={props.rulesLimitSetBy ?? "Lorebay"}
       phone={phone}
+      end={props.limitLineEnd}
     />
   );
   const names = levels.slice(1).map(({ name }) => name);
@@ -717,6 +720,7 @@ function KnowledgeLibrary(
       ) : (
         header
       )}
+      {!loadError && !busy && props.spaceBanner}
       {edge === "readonly" && !props.readOnlyNotice && (
         <p className={styles.notice} role="status">
           This space is read-only.

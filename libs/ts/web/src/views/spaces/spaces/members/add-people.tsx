@@ -15,7 +15,8 @@ import {
 } from "@lorebay/ui/select";
 import { Face, Modal } from "@lorebay/ui/space-list";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { useId, useState, type SubmitEvent } from "react";
+import { useId, useState, type ReactNode, type SubmitEvent } from "react";
+import type { AddPeopleForm } from "../../../../slots";
 import {
   roleDescriptions,
   type AddPersonCandidate,
@@ -111,6 +112,8 @@ export function AddPeople({
   initialId,
   availableRoles,
   space,
+  spaceId,
+  addPeopleOutside,
   org,
   onClose,
   onAdd,
@@ -122,6 +125,8 @@ export function AddPeople({
   initialId?: string;
   availableRoles: readonly SpaceRole[];
   space: string;
+  spaceId: string;
+  addPeopleOutside?: (form: AddPeopleForm) => ReactNode;
   org: string;
   onClose: () => void;
   onAdd: (person: AddPersonCandidate, role: SpaceRole) => void;
@@ -223,9 +228,16 @@ export function AddPeople({
         )}
         {already && <Notice>{selected.name} is already in this space.</Notice>}
         {outside && (
-          <Notice>
-            {name.trim()} is not in {org}.
-          </Notice>
+          <>
+            <Notice>
+              {name.trim()} is not in {org}.
+            </Notice>
+            {addPeopleOutside?.({
+              text: name.trim(),
+              space: spaceId,
+              spaceRole: role,
+            })}
+          </>
         )}
         {!already && selected && effectiveRole && (
           <FormSelect

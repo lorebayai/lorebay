@@ -1,6 +1,7 @@
 import { world } from "@lorebay/ui/story-data";
 import { requestAddress } from "@lorebay/ui/widget-content";
 import type { Surface } from "../api/discovery";
+import type { NavEntry } from "../slots";
 import { ProfileView } from "../views/account/accounts/profile/profile-view";
 import type {
   DeleteAccount,
@@ -229,11 +230,13 @@ const emailStates: Partial<Record<ProfileScenario, EmailChange>> = {
 export function ProfileStory({
   initial,
   released,
+  settingsNavItems,
   reviewPhoneDeletion,
   reviewPhoneSignIn,
 }: {
   initial: ProfileScenario;
   released?: ReadonlySet<Surface>;
+  settingsNavItems?: readonly NavEntry[];
   reviewPhoneDeletion?: boolean;
   reviewPhoneSignIn?: boolean;
 }) {
@@ -566,7 +569,7 @@ export function ProfileStory({
 
   return (
     <ProfileView
-      frame={mountedFrame}
+      frame={{ ...mountedFrame, settingsNavItems }}
       webBase={sampleBases.web}
       state={scenario === "offline-cached" ? "offline-cached" : "ready"}
       initialIndex={scenario === "me-index" ? "me" : undefined}
