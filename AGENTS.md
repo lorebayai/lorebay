@@ -16,10 +16,11 @@ Repository orientation:
   tooling have no tests; type checks and lint cover them.
 - Issue, pull request and commit text is public: state the full behavior and
   link nothing a reader without access can't open.
-- `prettier --check .` and `eslint --max-warnings 0 .` must also pass from
-  the repo root, which covers the YAML, JSON and scripts outside the
-  projects. The root `.prettierignore` skips only Markdown and generated
-  files.
+- `moon run root:lint` must pass. It runs `prettier --check .`,
+  `eslint --max-warnings 0 .` and `lychee --offline '**/*.md'` from the repo
+  root, which covers the YAML, JSON and scripts outside the projects and
+  the local links in Markdown files. The root `.prettierignore` skips only
+  Markdown and generated files.
 
 ### Rust workspace
 

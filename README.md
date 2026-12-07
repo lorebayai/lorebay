@@ -43,7 +43,7 @@ To change Lorebay, set up the tools as
 Every pull request must pass these jobs:
 
 - `format` `:format`; `typecheck` `:typecheck`; `build` `:build`, plus the action lockfile check; `unit` `:test`.
-- `lint` `:lint :card :check :entities-check :plugin`: linters and repo checks.
+- `lint` `:lint :card :check :entities-check :plugin`: linters, `root:lint` (Prettier, ESLint and Markdown links across the whole repo) and repo checks.
 - `integration` `:integration` and `integration-postgres` `:integration-postgres`: the scenario suites on SQLite and on Postgres 18.
 - `deny`: `moon run services/daemon:deny apps/cli:deny` with `CI` empty; checks dependency advisories, bans, licenses and sources for both executables.
 

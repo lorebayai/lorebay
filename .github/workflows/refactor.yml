@@ -15,21 +15,6 @@ jobs:
   # TODO(#359): delete this workflow with ci/refactor/ once every row is enforced and passing.
   refactor:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:18.7@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc
-        env:
-          POSTGRES_USER: lorebay_test
-          POSTGRES_PASSWORD: lorebay_test
-          POSTGRES_DB: postgres
-        ports:
-          - 127.0.0.1:55432:5432
-        options: >-
-          --tmpfs /var/lib/postgresql
-          --health-cmd "pg_isready -h 127.0.0.1 -U lorebay_test -d postgres"
-          --health-interval 2s
-          --health-timeout 3s
-          --health-retries 15
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
@@ -42,8 +27,6 @@ jobs:
           moon-version: 2.6.5
       - name: Install Rust Toolchain
         run: bash ci/rust-toolchain.sh
-      - name: Configure Test Postgres
-        run: docker exec ${{ job.services.postgres.id }} psql -U lorebay_test -d postgres -v ON_ERROR_STOP=1 -c 'ALTER SYSTEM SET fsync = off' -c 'ALTER SYSTEM SET synchronous_commit = off' -c 'ALTER SYSTEM SET full_page_writes = off' -c 'SELECT pg_reload_conf()'
       - name: Restore Cargo Cache
         uses: Swatinem/rust-cache@v2.9.3
         with:
@@ -55,6 +38,4 @@ jobs:
       - name: Build Web Pages
         run: moon run :build --query language=typescript
       - name: Run Refactor Checks
-        env:
-          DATABASE_URL: postgres://lorebay_test:lorebay_test@127.0.0.1:55432/postgres
         run: bash ci/refactor/run.sh

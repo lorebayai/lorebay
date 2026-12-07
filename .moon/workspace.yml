@@ -9,6 +9,8 @@ projects:
     - "tests/*/moon.yml"
     - "skill/moon.yml"
     - "deploy/moon.yml"
+  sources:
+    root: "."
 
 vcs:
   defaultBranch: main
