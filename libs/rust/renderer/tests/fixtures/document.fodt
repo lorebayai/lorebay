@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+  xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"
+  xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+  xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"
+  office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text">
+  <office:automatic-styles>
+    <style:style style:name="White" style:family="text">
+      <style:text-properties fo:color="#ffffff"/>
+    </style:style>
+    <style:style style:name="Tiny" style:family="text">
+      <style:text-properties fo:font-size="0.5pt"/>
+    </style:style>
+    <style:style style:name="Gone" style:family="text">
+      <style:text-properties text:display="none"/>
+    </style:style>
+    <style:style style:name="Break" style:family="paragraph">
+      <style:paragraph-properties fo:break-before="page"/>
+    </style:style>
+  </office:automatic-styles>
+  <office:body>
+    <office:text>
+      <text:p>Quarterly plan</text:p>
+      <text:p>Visible words <text:span text:style-name="White">white words</text:span> and <text:span text:style-name="Tiny">tiny words</text:span> and <text:span text:style-name="Gone">gone words</text:span>.</text:p>
+      <text:p>Order&#x202E;fed pass&#x200B;word caf&#x200E;e</text:p>
+      <text:p text:style-name="Break">Second page</text:p>
+    </office:text>
+  </office:body>
+</office:document>

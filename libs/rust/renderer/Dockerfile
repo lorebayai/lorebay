@@ -26,8 +26,9 @@ FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af6
 # The digest pins the suite; each build takes its current security fixes, since these converters parse hostile files.
 RUN apt-get -o Acquire::Retries=3 update \
     && apt-get -o Acquire::Retries=3 install --yes --no-install-recommends \
-        ca-certificates chromium-headless-shell ffmpeg fontconfig fonts-dejavu-core fonts-liberation2 \
-        libarchive-tools \
+        ca-certificates chromium-headless-shell ffmpeg fontconfig fonts-crosextra-caladea \
+        fonts-crosextra-carlito fonts-dejavu-core fonts-liberation2 fonts-noto-cjk fonts-noto-color-emoji \
+        libarchive-tools libreoffice-calc-nogui libreoffice-impress-nogui libreoffice-writer-nogui \
     && rm -rf /var/lib/apt/lists/*
 # A font cache built here spares each sandbox a font scan.
 RUN fc-cache --force

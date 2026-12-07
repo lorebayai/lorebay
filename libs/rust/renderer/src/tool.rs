@@ -1,6 +1,7 @@
 use std::ffi::OsStr;
 use std::fs::{File, write};
 use std::io::{Read, Seek, SeekFrom};
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread::sleep;
@@ -21,11 +22,14 @@ pub(crate) struct Tool {
     program: &'static str,
 }
 
-/// How a tool ended: whether it exited with success, and the end of its stderr.
+/// How a tool ended: whether it exited with success, its exit code unless a signal ended it, the signal that did,
+/// and the end of its stderr.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct ToolExit {
     pub(crate) success: bool,
+    pub(crate) code: Option<i32>,
+    pub(crate) signal: Option<i32>,
     pub(crate) stderr: String,
 }
 
@@ -63,7 +67,7 @@ impl Tool {
         Ok(self)
     }
 
-    /// Kills the program past `limit`, which is a failed conversion.
+    /// Kills the program past `limit` and answers `ConvertError::TimedOut`.
     pub(crate) fn run(mut self, limit: Duration) -> Result<ToolExit, ConvertError> {
         let stderr = File::create(&self.stderr_path).map_err(failed)?;
         let mut child = self
@@ -80,7 +84,7 @@ impl Tool {
                 // The kill's own errors are moot: the job fails either way.
                 drop(child.kill());
                 drop(child.wait());
-                return Err(failed(format!(
+                return Err(ConvertError::TimedOut(format!(
                     "{} passed its {}-second limit",
                     self.program,
                     limit.as_secs()
@@ -90,8 +94,31 @@ impl Tool {
         };
         Ok(ToolExit::builder()
             .success(status.success())
+            .code(status.code())
+            .signal(status.signal())
             .stderr(stderr_tail(&self.stderr_path)?)
             .build())
+    }
+}
+
+impl ToolExit {
+    /// How the tool ended: the code it exited with, or the signal that ended it.
+    pub(crate) fn ending(&self) -> String {
+        match (self.code, self.signal) {
+            (Some(code), _) => format!("exited with code {code}"),
+            (None, Some(signal)) => format!("was ended by signal {signal}"),
+            (None, None) => "ended with neither an exit code nor a signal".to_owned(),
+        }
+    }
+
+    /// A failure saying `message`, then the end of the tool's stderr when it wrote any.
+    pub(crate) fn failed(&self, message: &str) -> ConvertError {
+        let stderr = self.stderr.trim();
+        if stderr.is_empty() {
+            failed(message)
+        } else {
+            failed(format!("{message}: {stderr}"))
+        }
     }
 }
 

@@ -1118,6 +1118,45 @@ Version 0.1.0, the first version, not yet tagged.
   gains `Reminder`, which the registry accepts only for a Waiting on you
   type with `EmailRule::ByCategory`. A read for a `requests.waiting` or
   `requests.reminder` email that answers `Ready` without `request` retries.
+- The renderer sidecar offers the `office` kind, by LibreOffice: a document's
+  or deck's `still` and `pages`, `text` for documents, decks and spreadsheets,
+  and `extract`, which answers `application/json` with the text, its hidden
+  runs and where each page, slide or sheet starts, for sources up to
+  100,000,000 bytes. An `extract` takes no hidden runs; a request that sends
+  them answers `validation.failed`. An encrypted OOXML or ODF file answers
+  `password_protected`. A document's or deck's `text` gives numbered lines of
+  spans, marking the hidden runs the request sends, cut at 5,000 lines or
+  1,000,000 bytes; a spreadsheet's gives each sheet's first 200 rows with
+  those runs cut out of the cells, with facts `sheets` and the first sheet's
+  `rows` and `columns`. A `text` whose text no longer hashes to the request's
+  `text_sha256` answers `render.unrenderable` with reason `text_changed`, so
+  the Host extracts again. A file whose text changes at every conversion, such
+  as one with a cell computed from a cell that reads the clock, answers
+  `text_changed` again after a fresh extract, so a Host retries at most once.
+  A `text` or `extract` shows a date or time field that updates itself as
+  `[date]` or `[time]`, and a cell whose formula calls `NOW()` or `TODAY()` as
+  its formula, such as `=NOW()`, so those fields and cells read alike at every
+  conversion. The image ships Noto CJK and color emoji fonts, so page and
+  document stills draw Chinese, Japanese, Korean and emoji text.
+- **Breaking:** `RenderRequest` gains `text_sha256`, the `text_sha256` of the
+  extract a request's hidden runs came from, as 64 lowercase hex digits. A
+  request with hidden runs and no hash, or with a hash in any other form,
+  answers `validation.failed`. Add `text_sha256: None` to struct literals, or
+  build `RenderRequest` with its builder.
+- **Breaking:** `Facts` gains `slide_hashes`, each slide's 64-bit difference
+  hash as 16 lowercase hex digits on the `pages` facts of a deck of up to 500
+  slides; compare hashes by Hamming distance, since renders at different sizes
+  differ by a few bits. Add `slide_hashes: None` to struct literals, or build
+  `Facts` with its builder.
+- `Extract`, `ExtractedRun` and `HiddenKind` describe an extract's answer; a
+  hidden run's kind includes `hidden_style`, text the document itself marks
+  hidden, a hidden slide's included. A hidden slide, which `pages` leaves out,
+  has no place. `Extract.text_sha256` is the SHA-256 of the whole text as 64
+  lowercase hex digits. `Extract.places` is null for a document whose pages
+  LibreOffice can't lay out within 40 seconds of the job's start; decks and
+  spreadsheets always have places. `HiddenRun::overlaps` tells whether a run
+  shares a byte with a range. `RendererClient::render` streams an extract's
+  JSON and resolves its facts empty.
 
 ## 0.1.4
 

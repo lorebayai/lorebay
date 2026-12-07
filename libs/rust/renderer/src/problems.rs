@@ -58,10 +58,12 @@ pub(crate) fn render_problem(error: JobError) -> Response {
         JobError::PasswordProtected => unrenderable(REASON_PASSWORD_PROTECTED),
         JobError::Cut(_) => unrenderable(REASON_FAILED),
         JobError::Sandbox(_) => ProblemResponse::from(server_internal()).into_response(),
+        JobError::TextChanged => unrenderable(REASON_TEXT_CHANGED),
     }
 }
 
 const REASON_PASSWORD_PROTECTED: &str = "password_protected";
+const REASON_TEXT_CHANGED: &str = "text_changed";
 const RETRY_AFTER: Duration = Duration::from_secs(1);
 
 fn shared_problem(

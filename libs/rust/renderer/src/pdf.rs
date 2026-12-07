@@ -1,4 +1,5 @@
 use image::DynamicImage;
+use image::imageops::FilterType;
 use pdfium_render::prelude::{
     PdfDocument, PdfPage, PdfRenderConfig, Pdfium, PdfiumError, PdfiumInternalError,
 };
@@ -29,14 +30,44 @@ pub(crate) fn still(source: &[u8]) -> Result<Converted, ConvertError> {
 pub(crate) fn pages(source: &[u8], bound: u64) -> Result<Converted, ConvertError> {
     let pdfium = pdfium()?;
     let document = open(&pdfium, source)?;
+    let packed = fitted_pages(&document, bound, None)?;
+    let facts = Facts::builder().pages(page_count(&document)?).build();
+    Ok(Converted::builder().pack(packed).facts(facts).build())
+}
+
+/// As `pages`, and the facts give each slide's difference hash, in 16 lowercase hex digits, when the deck has at most
+/// 500 slides.
+pub(crate) fn slide_pages(source: &[u8], bound: u64) -> Result<Converted, ConvertError> {
+    let pdfium = pdfium()?;
+    let document = open(&pdfium, source)?;
+    let count = page_count(&document)?;
+    let hashed = count <= MAX_SLIDE_HASHES;
+    let mut hashes = Vec::new();
+    let packed = fitted_pages(&document, bound, hashed.then_some(&mut hashes))?;
+    let facts = Facts {
+        pages: Some(count),
+        slide_hashes: hashed.then(|| hashes.iter().map(|hash| format!("{hash:016x}")).collect()),
+        ..Facts::default()
+    };
+    Ok(Converted::builder().pack(packed).facts(facts).build())
+}
+
+/// Packs the pages at the first long side whose pack fits the bound; `hashes` gets each page's hash from that pass.
+fn fitted_pages(
+    document: &PdfDocument<'_>,
+    bound: u64,
+    mut hashes: Option<&mut Vec<u64>>,
+) -> Result<Vec<u8>, ConvertError> {
     for long_side in PAGE_LONG_SIDES {
-        let Some(pack) = packed_pages(&document, long_side, bound)? else {
+        if let Some(hashes) = hashes.as_deref_mut() {
+            hashes.clear();
+        }
+        let Some(pack) = packed_pages(document, long_side, bound, hashes.as_deref_mut())? else {
             continue;
         };
         let packed = write_pack(pack)?;
         if u64::try_from(packed.len()).map_err(failed)? <= bound {
-            let facts = Facts::builder().pages(page_count(&document)?).build();
-            return Ok(Converted::builder().pack(packed).facts(facts).build());
+            return Ok(packed);
         }
     }
     Err(failed("the pages pass their bound at 1,000 px"))
@@ -46,6 +77,7 @@ fn packed_pages(
     document: &PdfDocument<'_>,
     long_side: f32,
     bound: u64,
+    mut hashes: Option<&mut Vec<u64>>,
 ) -> Result<Option<Pack>, ConvertError> {
     let mut pack = Pack::default();
     let pages = document.pages();
@@ -54,6 +86,9 @@ fn packed_pages(
         let page = pages.get(index).map_err(failed)?;
         let longest = page.width().value.max(page.height().value);
         let image = draw(&page, long_side / longest)?;
+        if let Some(hashes) = hashes.as_deref_mut() {
+            hashes.push(difference_hash(&image));
+        }
         let view = encode(&image)?;
         let strip = encode(&fit_long_side(&image, STRIP_LONG_SIDE))?;
         let number = index + 1;
@@ -98,5 +133,24 @@ fn page_count(document: &PdfDocument<'_>) -> Result<u32, ConvertError> {
     u32::try_from(document.pages().len()).map_err(failed)
 }
 
+/// Each bit says whether a pixel of the page shrunk to 9 × 8 gray pixels is brighter than its right neighbor, row by
+/// row from the top left.
+fn difference_hash(image: &DynamicImage) -> u64 {
+    let small = image
+        .resize_exact(HASH_SIDE + 1, HASH_SIDE, FilterType::Triangle)
+        .to_luma8();
+    let mut hash = 0_u64;
+    for y in 0..HASH_SIDE {
+        for x in 0..HASH_SIDE {
+            let brighter = small.get_pixel(x, y)[0] > small.get_pixel(x + 1, y)[0];
+            hash = (hash << 1) | u64::from(brighter);
+        }
+    }
+    hash
+}
+
+const HASH_SIDE: u32 = 8;
+// Hyper caps a trailer section at 16 KiB; 500 hashes come to about 12.7 KB in the facts trailer's JSON and base64.
+const MAX_SLIDE_HASHES: u32 = 500;
 const PAGE_LONG_SIDES: [f32; 2] = [1600.0, 1000.0];
 const STRIP_LONG_SIDE: u32 = 160;

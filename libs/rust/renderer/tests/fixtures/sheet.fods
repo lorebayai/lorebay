@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+  xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"
+  xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+  xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+  xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"
+  office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.spreadsheet">
+  <office:automatic-styles>
+    <style:style style:name="ce1" style:family="table-cell">
+      <style:text-properties fo:color="#ffffff"/>
+    </style:style>
+  </office:automatic-styles>
+  <office:body>
+    <office:spreadsheet>
+      <table:table table:name="Budget">
+        <table:table-row>
+          <table:table-cell><text:p>Item</text:p></table:table-cell>
+          <table:table-cell table:style-name="ce1"><text:p>Cost</text:p></table:table-cell>
+        </table:table-row>
+        <table:table-row>
+          <table:table-cell><text:p>Lamp</text:p></table:table-cell>
+          <table:table-cell office:value-type="float" office:value="12"><text:p>12</text:p></table:table-cell>
+        </table:table-row>
+      </table:table>
+      <table:table table:name="Notes">
+        <table:table-row table:number-rows-repeated="3">
+          <table:table-cell><text:p>note</text:p></table:table-cell>
+        </table:table-row>
+      </table:table>
+    </office:spreadsheet>
+  </office:body>
+</office:document>

@@ -20,11 +20,11 @@ use crate::wire::{
 };
 use crate::{
     Facts, PreviewKind, PreviewRenderer, PreviewRendererCapabilities, RenderError, RenderRequest,
-    RenderStream,
+    RenderStream, RenditionKind,
 };
 
 // TODO(#355): build from previews.renderer_url and hand to the preview dispatch.
-/// Calls a renderer sidecar over HTTP.
+/// Calls a renderer sidecar over HTTP. An extract's answer ends with no facts trailer, so its facts resolve empty.
 #[derive(Clone, Debug)]
 pub struct RendererClient {
     http: Client,
@@ -62,8 +62,9 @@ impl RendererClient {
         }
         let (sender, facts) = oneshot::channel();
         let body = http::Response::<Body>::from(response).into_body();
+        let trailer_required = request.rendition_kind != RenditionKind::Extract;
         Ok(RenderStream {
-            bytes: response_bytes(body, sender),
+            bytes: response_bytes(body, sender, trailer_required),
             facts,
         })
     }
@@ -104,6 +105,8 @@ struct ResponseBody {
     body: Body,
     sender: oneshot::Sender<Facts>,
     facts: Option<Facts>,
+    /// Whether the body must end with the facts trailer to be complete.
+    trailer_required: bool,
 }
 
 impl ResponseBody {
@@ -128,17 +131,22 @@ impl ResponseBody {
 fn response_bytes(
     body: Body,
     sender: oneshot::Sender<Facts>,
+    trailer_required: bool,
 ) -> BoxStream<'static, Result<Bytes, RenderError>> {
     let state = ResponseBody {
         body,
         sender,
         facts: None,
+        trailer_required,
     };
     stream::unfold(Some(state), |state| async move {
         let mut state = state?;
         match state.next().await {
             Ok(Some(data)) => Some((Ok(data), Some(state))),
-            Ok(None) => match state.facts {
+            Ok(None) => match state
+                .facts
+                .or_else(|| (!state.trailer_required).then(Facts::default))
+            {
                 Some(facts) => {
                     let _closed = state.sender.send(facts);
                     None

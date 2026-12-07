@@ -24,8 +24,11 @@ image offers. The sidecar fetches the source with the request's render grant. A
 source connection has 5 seconds to open and 10 seconds to produce each read. The
 sidecar starts a fresh container from `sandbox.image` that runs
 `lorebay-renderer convert`. The converter reads the job and source bytes on
-stdin and writes a head line and rendition pack on stdout. The HTTP response
-streams the pack and finishes with its facts in the `Lorebay-Facts` trailer.
+stdin and writes a head line and the rendition on stdout: a rendition pack, or
+an extract's bare JSON. The HTTP response streams the pack and finishes with
+its facts in the `Lorebay-Facts` trailer. An `extract` answers
+`application/json` with the text, its hidden runs and each page's, slide's or
+sheet's start offset, and no trailer.
 
 The sidecar image offers these kinds; each converter runs only in the sandbox.
 
@@ -34,9 +37,15 @@ The sidecar image offers these kinds; each converter runs only in the sandbox.
 | `archive` | archive | `listing`: up to 5,000 entries, all counted, never unpacked; a zip with an encrypted entry, or an archive with encrypted headers, is refused | `bsdtar` |
 | `media` | video, audio | video: `still`, the frame at 1 s or the first frame, as JPEG, or PNG when the frame has transparency, at 240, 480 and 960 px; `sprite`, up to 200 frames that each fit inside 160 × 90, 10 a row; `playable`; audio: `playable`. `playable` is MP4 with H.264 and AAC, or M4A with AAC, and empty when the source plays | FFmpeg |
 | `page` | web page | `still`: 1,280 × 800 once loaded or after 5 s, with no network, as PNG at 240, 480 and 960 px; `scriptless`: parsed with scripting off, with `script`, `link`, `base` and `http-equiv` `meta` elements, comments, `noscript` wrappers, `srcdoc`, `target`, `ping`, animations that set a link's target and escape characters removed, and the text of a style or other raw-text element emptied when it could read as markup, so a style that quotes a tag in a CSS string loses that text; parsed again to check. Event handlers and `javascript:` URLs stay, so the copy is shown only with scripting off, as `text/html; charset=utf-8` | headless Chromium, html5ever |
+| `office` | document, slides, spreadsheet | documents and slides: `still`, `pages` (slides with their hashes), `text`; spreadsheets: `text` (each sheet counted, first 200 rows); all three: `extract`, answered as JSON | LibreOffice, PDFium |
 | `pdf` | PDF | `still`: first page as PNG at 240, 480 and 960 px; `pages`: 1,600 px, or 1,000 px to fit the bound, with 160 px strips | PDFium |
 
-Every converter program but PDFium, a pinned release, comes from Debian trixie packages at each image build; html5ever is built into `lorebay-renderer`.
+An office `text` or `extract` shows a date or time field that updates itself as
+`[date]` or `[time]`, and a cell whose formula calls `NOW()` or `TODAY()` as its
+formula, such as `=NOW()`.
+
+Every converter program but PDFium, a pinned release, comes from Debian trixie
+packages at each image build; html5ever is built into `lorebay-renderer`.
 
 The integration tasks need Docker and build the `lorebay-renderer:test` and
 `lorebay-renderer-probe:test` images.

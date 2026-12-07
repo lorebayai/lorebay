@@ -13,17 +13,22 @@ default = []
 sidecar = [
     "dep:axum",
     "dep:bollard",
+    "dep:cfb",
     "dep:clap",
     "dep:encoding_rs",
     "dep:html5ever",
     "dep:image",
+    "dep:lopdf",
     "dep:lorebay-config",
     "dep:lorebay-http",
     "dep:lorebay-problem",
     "dep:lorebay-telemetry",
     "dep:markup5ever_rcdom",
     "dep:pdfium-render",
+    "dep:quick-xml",
+    "dep:sha2",
     "dep:tokio-util",
+    "dep:unicode-general-category",
     "dep:utoipa",
     "dep:zip",
     "tokio/io-util",
@@ -40,6 +45,7 @@ axum = { workspace = true, optional = true }
 base64.workspace = true
 bollard = { workspace = true, optional = true }
 bytes.workspace = true
+cfb = { workspace = true, optional = true }
 clap = { workspace = true, optional = true }
 encoding_rs = { workspace = true, optional = true }
 futures-util.workspace = true
@@ -48,6 +54,7 @@ http.workspace = true
 http-body.workspace = true
 http-body-util.workspace = true
 image = { workspace = true, optional = true, features = ["jpeg", "png"] }
+lopdf = { workspace = true, optional = true }
 lorebay-config = { workspace = true, optional = true }
 lorebay-http = { workspace = true, optional = true }
 lorebay-problem = { workspace = true, optional = true }
@@ -55,21 +62,26 @@ lorebay-telemetry = { workspace = true, optional = true }
 lorebay-types.workspace = true
 markup5ever_rcdom = { workspace = true, optional = true }
 pdfium-render = { workspace = true, optional = true, features = ["image_latest", "pdfium_latest", "thread_safe"] }
+quick-xml = { workspace = true, optional = true }
 reqwest = { workspace = true, features = ["json", "rustls", "stream"] }
 serde.workspace = true
 serde_json.workspace = true
+sha2 = { workspace = true, optional = true }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 tokio-util = { workspace = true, optional = true, features = ["io", "rt"] }
 tracing.workspace = true
 typed-builder.workspace = true
+unicode-general-category = { workspace = true, optional = true }
 url = { workspace = true, features = ["serde"] }
 utoipa = { workspace = true, optional = true }
 uuid = { workspace = true, features = ["serde", "v7"] }
-zip = { workspace = true, optional = true }
+zip = { workspace = true, optional = true, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
+cfb.workspace = true
 lorebay-renderer = { path = ".", features = ["sidecar"] }
+sha2.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 wiremock.workspace = true
 
