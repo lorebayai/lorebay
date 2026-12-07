@@ -50,6 +50,7 @@ pnpm-debug.log*
 .next/
 out/
 next-env.d.ts
+apps/app/public/email/
 
 # Storybook build output
 storybook-static/
@@ -71,6 +72,7 @@ playwright-report/
 
 .env
 .env.*
+!.env.example
 
 # =============================================================================
 # Editors & IDEs
