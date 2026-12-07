@@ -12,6 +12,7 @@ import type { Request } from "../views/spaces/requests/request";
 
 const namespacePath = routePath("namespace", { namespace: world.org.slug });
 export const agentsHref = `${sampleBases.mcp}/${world.org.slug}`;
+export const skillHref = `${sampleBases.api}/v1/skill`;
 export const createSpaceHref = namespacePath;
 export const newGoalHref = routePath("goals", {
   namespace: world.org.slug,
@@ -86,7 +87,7 @@ export function joinTools(
     kind: "chat" as const,
     name: `Lorebay · ${namespace.name}`,
     address,
-    skillHref: "/help/agents/skill",
+    skillHref,
   };
   const common: JoinTool[] = [
     {
@@ -139,7 +140,7 @@ export function joinTools(
       label: "Other compatible tool",
       kind: "other",
       address,
-      skillHref: "/help/agents/skill",
+      skillHref,
     },
   ];
 }

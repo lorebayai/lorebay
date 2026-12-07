@@ -342,7 +342,7 @@ function story(host: CommentHost, state: CommentScenario): Story {
           }),
         );
         await scope.findByText(
-          "Plan limits, phone support and the wording for the Crew FAQ.",
+          "User limits, phone support and the wording for the Crew FAQ.",
         );
         if (
           scope.queryByRole("heading", {

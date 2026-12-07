@@ -155,7 +155,7 @@ function UnsubscribeScenario({ start }: { start: State }) {
       )}
       <details className={styles.preview}>
         <summary>Unsubscribe story controls</summary>
-        <div>
+        <div className={styles.controls}>
           <label>
             When it&apos;s sent{" "}
             <select

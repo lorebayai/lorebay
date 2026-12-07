@@ -436,7 +436,7 @@ function ScopedGoalsList({
     return (
       <div className={css.page} data-space-phone={phone || undefined}>
         <Header title="Goals" />
-        <div aria-busy="true" aria-label="Loading goals">
+        <div role="status" aria-busy="true" aria-label="Loading goals">
           {[1, 2, 3].map((row) => (
             <Skeleton key={row} shape="block" />
           ))}

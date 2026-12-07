@@ -281,6 +281,7 @@ function TaskReviewEvidence({
     return (
       <>
         <ResultReview
+          label="Delivered result"
           review={full}
           navigation={view.navigation}
           spaceId={view.spaceId}

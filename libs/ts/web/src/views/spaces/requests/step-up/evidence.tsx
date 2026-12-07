@@ -392,13 +392,19 @@ export function Evidence({
             navigation={navigation}
             spaceId={spaceId}
             verifiedStamp={verifiedStamp}
+            headingLevel={2}
           />
         </FrameWebBase.Provider>
       );
     case "goal-change": {
       const current = goalChangeFor(request);
       return current ? (
-        <GoalProposal review={current.review} previewPips redline />
+        <GoalProposal
+          review={current.review}
+          previewPips
+          redline
+          headingLevel={2}
+        />
       ) : null;
     }
     case "rule": {
@@ -411,6 +417,7 @@ export function Evidence({
               spaceId={spaceId}
               phone={false}
               proposal={current.proposal}
+              headingLevel={2}
             />
           </FrameWebBase.Provider>
         );

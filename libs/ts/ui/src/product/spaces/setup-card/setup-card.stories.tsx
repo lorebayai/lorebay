@@ -5,6 +5,7 @@ import { ChevronRight, Target } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { expect, within } from "storybook/test";
 import { Icon } from "../../../icon";
+import { Button } from "../../../primitives/button";
 import { Card } from "../../../primitives/card";
 import { SlotPlaceholder } from "../../../primitives/slot-placeholder";
 import { Tray, TrayHeader } from "../../../primitives/tray";
@@ -231,15 +232,14 @@ function PromptReplacementScene() {
   return (
     <main className={styles.scene}>
       <div className={styles.body}>
-        <button
+        <Button
           ref={replace}
-          type="button"
           onClick={() => {
             setAlternate(!alternate);
           }}
         >
           Replace join prompt
-        </button>
+        </Button>
         <p>Completed copies: {completedCopies}</p>
         <SetupCard
           data={sample}

@@ -597,9 +597,9 @@ async function attemptHomePin(
       name: "Pin to Home",
     }),
   );
-  await expect(
-    await page.findByText(/Home holds up to 100 pins/),
-  ).toBeVisible();
+  await waitFor(async () => {
+    await expect(page.getByText(/Home holds up to 100 pins/)).toBeVisible();
+  });
 }
 
 export const HomePinLimit: Story = {

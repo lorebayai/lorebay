@@ -6,6 +6,7 @@
     ".": "./src/index.ts"
   },
   "devDependencies": {
+    "@axe-core/playwright": "catalog:",
     "@lorebay/web": "workspace:*",
     "@playwright/test": "catalog:",
     "@types/node": "catalog:",
