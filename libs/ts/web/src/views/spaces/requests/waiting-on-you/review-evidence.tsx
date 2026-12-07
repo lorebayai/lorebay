@@ -25,6 +25,9 @@ import { declineKnowledge, ReasonForm } from "./decision-reason";
 import css from "./decision-view.module.css";
 
 type ReviewNavigation = { navigation: RouteNavigation; spaceId: string };
+/** Level of the evidence's own heading; its sub-headings sit one below. */
+export type EvidenceHeadingLevel = 2 | 3;
+const headingTags = { 2: "h2", 3: "h3", 4: "h4" } as const;
 export type KnowledgeReviewActions = {
   approve: (id: string) => (() => void) | undefined;
   decline: (
@@ -93,8 +96,13 @@ export function ResultReview({
   review,
   verifiedStamp,
   renderCheckpoint,
+  headingLevel = 3,
+  label = "Result review",
   ...context
 }: ReviewNavigation & {
+  headingLevel?: EvidenceHeadingLevel;
+  /** The region's accessible name; distinct when two reviews share a page. */
+  label?: string;
   review: Extract<DecisionReview, { kind: "result" }>;
   verifiedStamp?: (
     state: Extract<
@@ -108,9 +116,10 @@ export function ResultReview({
   const { result } = task;
   const checkpointLabel = (checkpoint: string) =>
     renderCheckpoint?.(checkpoint) ?? <small>Checkpoint {checkpoint}</small>;
+  const Title = headingTags[headingLevel];
   return (
-    <section aria-label="Result review" className={css.reviewEvidence}>
-      <h3>Result version {result.version}</h3>
+    <section aria-label={label} className={css.reviewEvidence}>
+      <Title>Result version {result.version}</Title>
       <p>{result.headline}</p>
       <details>
         <summary>Deliverables</summary>
@@ -289,8 +298,11 @@ export function KnowledgeProposal({
   approve,
   decline,
   suspended,
+  headingLevel = 4,
   ...context
 }: ReviewNavigation & {
+  /** Level of the proposal's headings, which have no title heading above them. */
+  headingLevel?: 2 | 4;
   proposal: Extract<DecisionReview, { kind: "knowledge" }>["proposals"][number];
   phone: boolean;
   approve?: () => void;
@@ -300,6 +312,7 @@ export function KnowledgeProposal({
   const [declining, setDeclining] = useState(false);
   const { change, proposed_by: proposer } = proposal;
   const author = proposalAuthor(proposer);
+  const Sub = headingTags[headingLevel];
   return (
     <details open className={css.reviewEvidence}>
       <summary>
@@ -325,7 +338,7 @@ export function KnowledgeProposal({
       <ReviewLink {...context} url={proposal.entry.short_link}>
         {proposal.entry.key} · {proposal.entry.path}
       </ReviewLink>
-      <h4>Difference</h4>
+      <Sub>Difference</Sub>
       {Array.isArray(change.difference) ? (
         <TextLines lines={change.difference} />
       ) : (
@@ -333,10 +346,10 @@ export function KnowledgeProposal({
           <LargeText {...change.difference.too_large} />
           {proposal.previousBody !== undefined && (
             <>
-              <h4>Version in force when proposed</h4>
+              <Sub>Version in force when proposed</Sub>
               <MarkdownView
                 markdown={proposal.previousBody}
-                headingLevel={4}
+                headingLevel={headingLevel}
                 variant="compact"
               />
             </>
@@ -346,15 +359,15 @@ export function KnowledgeProposal({
       {!!proposal.effects.length && <TextLines lines={proposal.effects} />}
       {proposal.similar && (
         <>
-          <h4>Similar entries</h4>
+          <Sub>Similar entries</Sub>
           <TextLines lines={proposal.similar} />
         </>
       )}
-      <h4>Folder after approval</h4>
+      <Sub>Folder after approval</Sub>
       <TextLines lines={change.folder} />
       {change.entry ? (
         <section aria-label="Entry after approval">
-          <h4>{change.entry.name}</h4>
+          <Sub>{change.entry.name}</Sub>
           <p>
             {change.entry.path} · {change.entry.rule ? "Rule" : "Reference"}
           </p>
@@ -362,7 +375,7 @@ export function KnowledgeProposal({
           {typeof change.entry.body === "string" ? (
             <MarkdownView
               markdown={change.entry.body}
-              headingLevel={4}
+              headingLevel={headingLevel}
               variant="compact"
             />
           ) : (
@@ -462,10 +475,12 @@ function TermDifference({
   before,
   after,
   redline,
+  headingLevel,
 }: {
   before: TermValue;
   after: TermValue;
   redline: boolean;
+  headingLevel: EvidenceHeadingLevel;
 }) {
   const words = (
     <>
@@ -491,7 +506,7 @@ function TermDifference({
       surface="embedded"
       context="full"
       header="legend"
-      headingLevel={3}
+      headingLevel={headingLevel}
     />
   );
 }
@@ -501,17 +516,21 @@ export function GoalProposal({
   previewPips = false,
   showPreview = true,
   redline = false,
+  headingLevel = 3,
 }: {
+  headingLevel?: EvidenceHeadingLevel;
   review: Extract<DecisionReview, { kind: "goal" | "goal-terms" }>;
   previewPips?: boolean;
   showPreview?: boolean;
   redline?: boolean;
 }) {
+  const Title = headingTags[headingLevel];
+  const Sub = headingTags[headingLevel === 2 ? 3 : 4];
   if (review.kind === "goal-terms") {
     const { terms, owner } = review;
     return (
       <section aria-label="Proposed goal terms" className={css.reviewEvidence}>
-        <h3>Proposed terms · version {terms.version}</h3>
+        <Title>Proposed terms · version {terms.version}</Title>
         <dl>
           <dt>Owner</dt>
           <dd>{owner.name}</dd>
@@ -591,9 +610,9 @@ export function GoalProposal({
   };
   return (
     <section aria-label="Proposed goal change" className={css.reviewEvidence}>
-      <h3>
+      <Title>
         {change.title} · version {change.version}
-      </h3>
+      </Title>
       <p>
         Proposed by {agent.name} ({agent.vendor.name}) for {person.name} ·{" "}
         <time dateTime={at}>{at}</time>
@@ -613,6 +632,7 @@ export function GoalProposal({
                 before={field.before}
                 after={field.after}
                 redline={redline}
+                headingLevel={headingLevel}
               />
             </dd>
           </div>
@@ -621,7 +641,7 @@ export function GoalProposal({
       {!!change.effects.length && <TextLines lines={change.effects} />}
       {showPreview && (
         <>
-          <h4>After approval</h4>
+          <Sub>After approval</Sub>
           <p>
             {[
               change.preview.health?.replaceAll("_", " "),

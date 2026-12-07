@@ -81,7 +81,8 @@
   font: var(--type-body-lg);
 }
 
-.evidence h2 {
+.evidence h2,
+.evidence h3 {
   margin: 0;
   font: var(--type-headline-sm);
 }
