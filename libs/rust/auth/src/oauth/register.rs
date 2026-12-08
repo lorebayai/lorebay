@@ -5,7 +5,7 @@ use axum::extract::rejection::JsonRejection;
 use axum::extract::{DefaultBodyLimit, FromRef, FromRequest, FromRequestParts, Request, State};
 use axum::http::{StatusCode, request::Parts};
 use axum::response::{IntoResponse, Response};
-use lorebay_http::{ClientIp, address_key};
+use lorebay_http::ClientIp;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use url::{Host, Url};
@@ -52,8 +52,7 @@ where
             state.identity.rate_limits.as_ref(),
             &state
                 .identity
-                .hash_key
-                .limiter_key(REGISTRATION_PREFIX, &address_key(address.0)),
+                .address_limit_key(REGISTRATION_PREFIX, address.0),
             &state.identity.registration_window,
         )
         .await?;

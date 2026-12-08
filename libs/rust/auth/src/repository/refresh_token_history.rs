@@ -1,5 +1,6 @@
 use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter};
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use crate::domain::stored::stored_time;
 use crate::entity::refresh_token_history::{ActiveModel, Column, Entity, Model};
@@ -30,5 +31,13 @@ impl<C: ConnectionTrait> RefreshTokenHistoryRepository<'_, C> {
             .exec(self.connection)
             .await?
             .rows_affected)
+    }
+
+    pub async fn delete_by_session(&self, session_id: Uuid) -> Result<(), DbErr> {
+        Entity::delete_many()
+            .filter(Column::SessionId.eq(session_id))
+            .exec(self.connection)
+            .await?;
+        Ok(())
     }
 }

@@ -1,5 +1,5 @@
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::{ActiveModelTrait, ConnectionTrait, DbErr, EntityTrait, Set};
+use sea_orm::{ActiveModelTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QuerySelect, Set};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -24,9 +24,11 @@ pub(crate) struct DeviceRepository<'a, C> {
 impl<C: ConnectionTrait> DeviceRepository<'_, C> {
     /// Inserts or refreshes a device row and reports whether it was created.
     pub async fn upsert(&self, input: DeviceUpsert<'_>) -> Result<bool, DbErr> {
-        let existing = Entity::find_by_id((input.account_id, input.device_hash.clone()))
-            .one(self.connection)
-            .await?;
+        let mut query = Entity::find_by_id((input.account_id, input.device_hash.clone()));
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock_exclusive();
+        }
+        let existing = query.one(self.connection).await?;
         match existing {
             None => {
                 ActiveModel {

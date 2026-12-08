@@ -2,6 +2,14 @@ use chrono::DateTime;
 use sea_orm::DbErr;
 use sea_orm::prelude::{DateTimeWithTimeZone, Uuid};
 
+pub(crate) const DAY_MILLIS: i64 = 86_400_000;
+pub(crate) const HOUR_MILLIS: i64 = 3_600_000;
+
+/// Truncates Unix milliseconds down to the enclosing UTC hour.
+pub(crate) fn truncate_hour(millis: i64) -> i64 {
+    millis - millis.rem_euclid(HOUR_MILLIS)
+}
+
 /// The UUID a write stores; a type error when the supplied ID is malformed.
 pub(crate) fn require_stored_id(id: &str) -> Result<Uuid, DbErr> {
     stored_id(id).ok_or_else(|| DbErr::Type(format!("Invalid stored ID: {id}")))

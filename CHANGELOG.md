@@ -10,8 +10,12 @@ that depends on a crate under `libs/rust/` can observe.
 
 - Browser sessions and devices (`session` and `device` tables) with
   Internal-only `POST /v1/me/sessions` behind `release.sign_in`, checking
-  `Lorebay-Device`, recording `CreateSession` and enforcing password rate
-  limits with 429 `sign_in.locked` (`retry_at` and `Retry-After`).
+  `Lorebay-Device`, recording `CreateSession`, rotating refresh tokens on
+  `/v1/sign-in/refresh` with replay revocation across refresh endpoints and
+  a 400-day inactivity limit, and enforcing password rate limits with 429
+  `sign_in.locked` (`retry_at` and `Retry-After`).
+- `RetentionJob` deletes browser sessions unused for 430 days or ended for 30
+  days (with their refresh token history) and devices unused for 400 days.
 - `GET /v1/discovery` answers without credentials under the API base, on the
   Internal listener and at each web, API and MCP origin, even when `web_api`
   is off. It publishes the resolved bases, released surfaces and wired
@@ -61,6 +65,9 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- CLI sign-ins record `last_used_at` at hourly resolution in a bounded write
+  on accepted calls and expire after 90 days of inactivity across API calls
+  and refresh.
 - CLI and agent sign-ins, OAuth authorization codes and approved device
   requests bind their tenant; CLI sign-ins also bind their linked org person,
   `last_used_at` and device name `Lorebay CLI`, preserved across refresh.
@@ -264,6 +271,10 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** `caller_resolver(&Parts, Surface)` now requires `Database`
+  and `Arc<dyn Clock>` in `Parts`; `session` adds `refresh_token_hash`,
+  `refresh_token_history` adds `session_id` (recreate disposable databases),
+  and `lorebay_auth::retention_rules` returns session and device rules.
 - **Breaking:** add `WriteOperation::CreateSession`, `session` and `device`
   tables (`OSS_TABLES`) and `lorebay_auth::session_routes()` (Internal-only
   `/v1/me/sessions` in `OSS_ROUTES`); browser session tokens are refused by

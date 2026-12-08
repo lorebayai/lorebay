@@ -102,6 +102,7 @@ pub(super) enum RefreshTokenHistory {
     ExpiresAt,
     Id,
     PersonSignInId,
+    SessionId,
     Table,
     TokenHash,
 }
@@ -156,6 +157,7 @@ pub(super) enum Session {
     OutsideSession,
     QualifyingMethod,
     QualifyingSignedInAt,
+    RefreshTokenHash,
     SecondStepPassedAt,
     SignedInAt,
     Table,

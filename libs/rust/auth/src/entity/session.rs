@@ -23,6 +23,8 @@ pub struct Model {
     pub qualifying_signed_in_at: DateTimeWithTimeZone,
     #[sea_orm(column_type = "Text")]
     pub qualifying_method: String,
+    #[sea_orm(column_type = "Text", nullable, unique)]
+    pub refresh_token_hash: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -35,11 +37,19 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     Account,
+    #[sea_orm(has_many = "super::refresh_token_history::Entity")]
+    RefreshTokenHistory,
 }
 
 impl Related<super::account::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Account.def()
+    }
+}
+
+impl Related<super::refresh_token_history::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::RefreshTokenHistory.def()
     }
 }
 

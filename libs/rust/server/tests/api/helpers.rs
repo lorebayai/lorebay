@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
 use axum::body::{Body, to_bytes};
@@ -22,7 +22,7 @@ use lorebay_database::{Database, DatabaseOptions, begin_read};
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode};
 use lorebay_server::{LocalDirectory, Server, ServerCommand, ServerConfig};
 use lorebay_testkit::database::{PostgresDatabase, SqliteFile, postgres, sqlite};
-use lorebay_types::Secret;
+use lorebay_types::{Clock, Secret};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
 use serde_json::{Value, json};
@@ -47,6 +47,25 @@ mod sqlite_busy;
 pub use sqlite_busy::*;
 
 pub const TEST_HASH_KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+#[derive(Debug)]
+pub struct SteppedClock(Mutex<SystemTime>);
+
+impl SteppedClock {
+    pub fn new(now: SystemTime) -> Self {
+        Self(Mutex::new(now))
+    }
+
+    pub fn set(&self, now: SystemTime) {
+        *self.0.lock().unwrap() = now;
+    }
+}
+
+impl Clock for SteppedClock {
+    fn now(&self) -> SystemTime {
+        *self.0.lock().unwrap()
+    }
+}
 
 pub struct Fixture {
     pub config: ServerConfig,

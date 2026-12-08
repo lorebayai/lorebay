@@ -2,7 +2,7 @@ use lorebay_core::{
     Person, TenantError, TenantKind, lock_tenant_for_write, person_by_id, person_matches_identity,
     require_live_tenant,
 };
-use lorebay_types::now_millis;
+use lorebay_types::{Clock, unix_millis};
 use sea_orm::{DatabaseConnection, DatabaseTransaction, DbErr, TransactionTrait};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -56,10 +56,11 @@ pub(crate) async fn verify_agent(
     database: &DatabaseConnection,
     claims: Claims,
     org_tenant: &OrgTenant,
+    clock: &dyn Clock,
 ) -> Result<AgentCaller, AccessError> {
     // TODO(#351): read the tenant from the verified sign-in.
     let tenant_id = org_tenant.get().ok_or(AccessError::Unauthorized)?;
-    let now = now_millis().map_err(anyhow::Error::from)?;
+    let now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
     if claims.kind != TokenKind::AgentSignIn || claims.exp <= (now / 1000) as u64 {
         return Err(AccessError::Unauthorized);
     }

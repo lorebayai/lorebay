@@ -1,16 +1,18 @@
 use std::fmt::Write;
 
-use chrono::DateTime;
+use chrono::{DateTime, FixedOffset};
 
 use aws_lc_rs::digest::{SHA256, digest};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use lorebay_types::sha256_hex;
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
-use sea_orm::sea_query::{Alias, Expr, Query};
+use sea_orm::sea_query::{Alias, Expr, Query, SimpleExpr};
 use sea_orm::{ConnectionTrait, DeriveIden, ExprTrait};
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use url::Url;
+use uuid::Uuid;
 
 use super::{Server, TEST_PASSWORD, TEST_USERNAME, api, oauth};
 
@@ -226,6 +228,47 @@ impl Server {
             )
             .to_owned();
         database.execute(&statement).await.unwrap();
+        database.close().await.unwrap();
+    }
+
+    pub async fn set_timestamp_by_hash(
+        &self,
+        (table, hash_column, time_column): (&str, &str, &str),
+        raw_value: &str,
+        timestamp: DateTime<FixedOffset>,
+    ) {
+        self.set_timestamp(
+            (table, hash_column, time_column),
+            Expr::value(sha256_hex(raw_value)),
+            timestamp,
+        )
+        .await;
+    }
+
+    pub async fn set_timestamp_by_id(
+        &self,
+        (table, time_column): (&str, &str),
+        id: Uuid,
+        timestamp: DateTime<FixedOffset>,
+    ) {
+        self.set_timestamp((table, "id", time_column), Expr::value(id), timestamp)
+            .await;
+    }
+
+    async fn set_timestamp(
+        &self,
+        (table, key_column, time_column): (&str, &str, &str),
+        key_value: SimpleExpr,
+        timestamp: DateTime<FixedOffset>,
+    ) {
+        let database = self.open_database().await;
+        let statement = Query::update()
+            .table(Alias::new(table))
+            .value(Alias::new(time_column), Expr::value(timestamp))
+            .and_where(Expr::col(Alias::new(key_column)).eq(key_value))
+            .to_owned();
+        let result = database.execute(&statement).await.unwrap();
+        assert_eq!(result.rows_affected(), 1);
         database.close().await.unwrap();
     }
 

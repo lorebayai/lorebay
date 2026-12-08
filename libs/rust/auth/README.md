@@ -9,11 +9,12 @@ A host assembles `AuthState` through `state(&Parts)`, which reports missing
 parts. `routes()` exports API routes without a prefix; `session_routes()`
 exports browser session routes (`POST /me/sessions`) for the Internal
 listener; `oauth_routes()` exports the root OAuth and authorization metadata
-routes. `ConsentPages`
-lets a host supply its authorization and device verification pages. The
-default returns 501 when no page is provided. `caller_resolver(&Parts, Surface)`
-accepts agent sign-ins for `MCP_SURFACE` and person or agent sign-ins for
-`WEB_API_SURFACE`, and rejects unknown surfaces. `sync_people` takes the
+routes. `ConsentPages` lets a host supply its authorization and device
+verification pages. The default returns 501 when no page is provided.
+`caller_resolver(&Parts, Surface)` requires `Database`, `DatabaseConnection`,
+`Arc<Identity>` and `Arc<dyn Clock>` in `Parts`; it accepts agent sign-ins for
+`MCP_SURFACE` and person or agent sign-ins for `WEB_API_SURFACE`, refusing
+browser sessions and unknown surfaces. `sync_people` takes the
 org's tenant ID and synchronizes its users snapshot. Each new name gets an
 account and a personal namespace whose slug is the username, with its person
 and account link, in one write before the org join. Each person change
@@ -38,6 +39,11 @@ tenant, and refresh keeps those bindings. Browser session creation locks the
 account `FOR NO KEY UPDATE`, inserts a `session` row and upserts the `device`
 row under `CreateSession` with `WriteScope::Account`, leaving existing
 sessions live and resetting only the source address rate limit on commit.
+Browser refresh tokens rotate on `/v1/sign-in/refresh`, end the session on
+replay across refresh endpoints, and fail after 400 days unused. CLI sign-ins
+advance hourly `last_used_at` in bounded writes and fail after 90 days unused.
+`retention_rules` deletes sessions unused for 430 days or ended for 30 days
+(with their refresh history) and devices unused for 400 days.
 Auth and OAuth preserve typed tenant
 refusals as `not_found.generic` with HTTP 404 after validating credentials.
 
