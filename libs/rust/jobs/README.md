@@ -13,7 +13,7 @@ configured roles and supervises their leases, restarts and shutdown. A job
 uses `JobContext` to reach the database, bound each step and observe
 shutdown and the server's assembled parts. Dropping `RunningJobs` aborts its
 jobs. `every` ticks immediately and then at a positive interval until
-the job stops, skipping missed ticks.
+the job stops, skipping missed ticks; `every_after` waits one interval first.
 Pass retention rules to `jobs` to register the leased `RetentionJob`, which
 deletes expired rows in batches,
 children first. `load_job_cursor` reads the last committed sweep position,

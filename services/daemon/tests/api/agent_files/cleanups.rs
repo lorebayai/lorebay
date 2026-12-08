@@ -17,14 +17,7 @@ const INTERVAL_SECONDS: u64 = 5;
 
 #[tokio::test]
 async fn abandoned_cleanup_removes_multiple_batches_without_waiting_another_interval() {
-    let mut server = Server::start().await;
-    for message in [
-        "abandoned file cleanup finished",
-        "orphaned file cleanup finished",
-        "local file cleanup finished",
-    ] {
-        server.wait_for_worker_event(message).await;
-    }
+    let server = Server::start().await;
     let (_, agent, task) = prepare(&server).await;
     let mut locations = Vec::new();
     for _ in 0..FILE_COUNT {
@@ -42,16 +35,16 @@ async fn abandoned_cleanup_removes_multiple_batches_without_waiting_another_inte
         .await
         .unwrap();
     database.close().await.unwrap();
-    let files = server.directory.path().join("data/agent_files");
-    for location in &locations {
-        assert!(files.join(location).exists());
-    }
     let directory = server.stop().await;
     let mut server = Server::restart_configured(directory, |config| {
         config["file_cleanup_interval_seconds"] = serde_json::json!(INTERVAL_SECONDS);
         config["telemetry"]["log_filter"] = serde_json::json!("debug".to_owned());
     })
     .await;
+    let files = server.directory.path().join("data/agent_files");
+    for location in &locations {
+        assert!(files.join(location).exists());
+    }
     server
         .wait_for_worker_event("abandoned file cleanup started")
         .await;
@@ -78,14 +71,7 @@ async fn abandoned_cleanup_removes_multiple_batches_without_waiting_another_inte
 
 #[tokio::test]
 async fn orphan_cleanup_removes_multiple_pages_without_waiting_another_interval() {
-    let mut server = Server::start().await;
-    for message in [
-        "abandoned file cleanup finished",
-        "orphaned file cleanup finished",
-        "local file cleanup finished",
-    ] {
-        server.wait_for_worker_event(message).await;
-    }
+    let server = Server::start().await;
     let files = server.directory.path().join("data/agent_files");
     let old = FileTimes::new().set_modified(UNIX_EPOCH);
     for number in 0..FILE_COUNT {
@@ -95,13 +81,13 @@ async fn orphan_cleanup_removes_multiple_pages_without_waiting_another_interval(
             .set_times(old)
             .unwrap();
     }
-    assert_eq!(fs::read_dir(&files).unwrap().count(), FILE_COUNT);
     let directory = server.stop().await;
     let mut server = Server::restart_configured(directory, |config| {
         config["file_cleanup_interval_seconds"] = serde_json::json!(INTERVAL_SECONDS);
         config["telemetry"]["log_filter"] = serde_json::json!("debug".to_owned());
     })
     .await;
+    assert_eq!(fs::read_dir(&files).unwrap().count(), FILE_COUNT);
     server
         .wait_for_worker_event("orphaned file cleanup started")
         .await;

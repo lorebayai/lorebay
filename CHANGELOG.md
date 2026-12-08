@@ -48,9 +48,9 @@ that depends on a crate under `libs/rust/` can observe.
 ### Changed
 
 - Registered jobs run in their configured process roles under the selected
-  `jobs.leases` adapter. Work processes start retention and credential cleanup;
-  the daemon's four cleanups share Postgres advisory leases across processes
-  and run at startup before waiting for their next interval.
+  `jobs.leases` adapter. Work processes start retention and credential cleanup,
+  and the daemon's four cleanups share Postgres advisory leases across
+  processes on their configured intervals.
 - Core timer configuration accepts whole durations in seconds, minutes, hours
   or days: `claim_lease` (30m), `quiet` (4h), `quiet_early` (30m),
   `request_reminder` (4h), `lapse` (24h), `digest` (24h), `sign_in_unused`
@@ -237,7 +237,8 @@ that depends on a crate under `libs/rust/` can observe.
   and `lorebay_jobs::run_job`.
   `RunnerSettings` requires assembled `parts`; dropping `RunningJobs` aborts
   its jobs. `lorebay_auth::jobs` takes the cleanup interval and unused-client
-  timer. Add `Timers`, `ServerConfig::timers` and `JobContext::parts`.
+  timer. Add `Timers`, `ServerConfig::timers`, `JobContext::parts` and
+  `lorebay_jobs::every_after`.
 - **Breaking:** `bases.mcp` with path `/v1/discovery` is refused at startup.
   The path is reserved for discovery on every MCP origin; choose another
   MCP base path.

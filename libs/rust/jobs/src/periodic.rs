@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use anyhow::Result;
-use tokio::time::{self, MissedTickBehavior};
+use tokio::time::{self, Instant, Interval, MissedTickBehavior};
 
 use crate::JobContext;
 
@@ -10,9 +10,31 @@ use crate::JobContext;
 pub async fn every(
     context: &JobContext,
     interval: Duration,
+    tick: impl AsyncFnMut() -> Result<()>,
+) -> Result<()> {
+    run_ticks(context, time::interval(interval), tick).await
+}
+
+/// Ticks after one interval and then at that positive interval, skipping missed ticks, until the job stops.
+/// Each tick wraps its bounded units of work in `context.step`.
+pub async fn every_after(
+    context: &JobContext,
+    interval: Duration,
+    tick: impl AsyncFnMut() -> Result<()>,
+) -> Result<()> {
+    run_ticks(
+        context,
+        time::interval_at(Instant::now() + interval, interval),
+        tick,
+    )
+    .await
+}
+
+async fn run_ticks(
+    context: &JobContext,
+    mut ticks: Interval,
     mut tick: impl AsyncFnMut() -> Result<()>,
 ) -> Result<()> {
-    let mut ticks = time::interval(interval);
     ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
     loop {
         tokio::select! {

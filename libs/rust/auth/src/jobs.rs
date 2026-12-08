@@ -4,7 +4,7 @@ use std::time::Duration;
 use anyhow::Result;
 use futures_util::future::BoxFuture;
 use lorebay_database::Database;
-use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
+use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every_after};
 use typed_builder::TypedBuilder;
 
 pub fn jobs(cleanup_interval: Duration, oauth_client_unused: Duration) -> Vec<Arc<dyn Job>> {
@@ -37,7 +37,7 @@ impl Job for SignInCleanupJob {
     fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
         let tick_context = context.clone();
         let unused_client = self.unused_client;
-        Box::pin(every(context, self.interval, async move || {
+        Box::pin(every_after(context, self.interval, async move || {
             let context = tick_context.clone();
             context
                 .step(remove_round(context.database(), unused_client))

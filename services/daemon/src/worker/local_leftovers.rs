@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use futures_util::future::BoxFuture;
-use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
+use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every_after};
 use lorebay_server::LocalDirectory;
 use typed_builder::TypedBuilder;
 
@@ -34,7 +34,7 @@ impl Job for LocalLeftovers {
                 .context("missing LocalDirectory")?;
             let tick_context = context.clone();
             let lifetime = self.lifetime;
-            every(context, self.interval, async move || {
+            every_after(context, self.interval, async move || {
                 let context = tick_context.clone();
                 let storage = storage.clone();
                 match context.step(storage.remove_local_leftovers(lifetime)).await {

@@ -3,7 +3,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use futures_util::future::BoxFuture;
 use lorebay_core::{self as library, LibraryState};
-use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
+use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every_after};
 use typed_builder::TypedBuilder;
 
 use super::LEASE_CLASS;
@@ -31,7 +31,7 @@ impl Job for AbandonedAgentFiles {
                 .get::<LibraryState>()
                 .context("missing LibraryState")?;
             let tick_context = context.clone();
-            every(context, self.interval, async move || {
+            every_after(context, self.interval, async move || {
                 let context = tick_context.clone();
                 let state = state.clone();
                 remove_round(&context, &state).await;

@@ -203,7 +203,7 @@ async fn with_mounted(
     let builder = Server::builder(config).jobs(vec![host_job(
         "host.auth",
         ProcessRole::Work,
-        3,
+        4,
         move |context| {
             let parts = context.parts();
             let mut caller_parts = Parts::default();
