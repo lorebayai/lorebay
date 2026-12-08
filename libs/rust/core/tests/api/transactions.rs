@@ -402,7 +402,7 @@ async fn run_write_in_transaction_commits_new_space_when_sqlite_writer_waits() {
                 .iter()
                 .map(|record| record.operation)
                 .collect::<Vec<_>>(),
-            [WriteOperation::CreateSpace, WriteOperation::CreateTask]
+            [WriteOperation::CreateSpace, WriteOperation::StartTask]
         );
         let begin_started = Arc::new(Notify::new());
         let state = other.state_with(
@@ -449,19 +449,16 @@ async fn assert_ordered_records(fixture: &Fixture, records: &Records, space: &st
     let committed = records.lock().unwrap();
     assert_eq!(committed.len(), 1);
     assert_eq!(committed[0].len(), 3);
-    for ((record, (kind, id)), caller) in committed[0]
+    for ((record, (kind, id, operation)), caller) in committed[0]
         .iter()
-        .zip([("space", space_id), ("task", tasks[0]), ("task", tasks[1])])
+        .zip([
+            ("space", space_id, WriteOperation::CreateSpace),
+            ("task", tasks[0], WriteOperation::CreateTask),
+            ("task", tasks[1], WriteOperation::StartTask),
+        ])
         .zip([&fixture.person, &fixture.person, &fixture.agent])
     {
-        assert_eq!(
-            record.operation,
-            if kind == "space" {
-                WriteOperation::CreateSpace
-            } else {
-                WriteOperation::CreateTask
-            }
-        );
+        assert_eq!(record.operation, operation);
         let actual = record.caller.as_ref().unwrap();
         assert_eq!(actual.person_id, caller.person_id);
         assert_eq!(actual.agent_name, caller.agent_name);

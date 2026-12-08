@@ -1,5 +1,6 @@
 //! Library operations for tenants, spaces, tasks, and files.
 
+pub use caller_policy::*;
 pub use config::*;
 pub use consumers::*;
 pub use domain::*;
@@ -14,6 +15,7 @@ pub use retention::*;
 pub use storage::*;
 pub use transaction::*;
 
+mod caller_policy;
 mod config;
 mod consumers;
 mod domain;

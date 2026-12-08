@@ -1,11 +1,11 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::Result;
-use lorebay_auth::OrgTenant;
-use lorebay_core::{CallerResolver, LibraryInterfaces, LibrarySettings, LibraryState};
+use anyhow::{Context, Result};
+use lorebay_auth::{MCP_SURFACE, OrgTenant, caller_resolver};
+use lorebay_core::{CallerPolicy, Entitlements, LibraryInterfaces, LibrarySettings, LibraryState};
 use lorebay_database::Database;
-use lorebay_types::Bases;
+use lorebay_types::{Bases, Parts};
 
 use crate::{LocalDirectory, ServerConfig};
 
@@ -31,19 +31,29 @@ pub(crate) fn library_settings(
         .build()
 }
 
-/// Validates file cleanup ages and builds Core state with the supplied adapters.
+/// Validates file cleanup ages and builds Core state with the adapters in `parts`.
 pub(crate) fn library_state(
     settings: LibrarySettings,
     database: &Database,
-    caller: Arc<dyn CallerResolver>,
+    parts: &Parts,
     storage: Arc<LocalDirectory>,
     org_tenant: OrgTenant,
 ) -> Result<LibraryState> {
     LibraryState::new(
         settings,
         LibraryInterfaces::builder()
-            .caller(caller)
+            .caller(caller_resolver(parts, MCP_SURFACE)?)
+            .caller_policy(
+                parts
+                    .get::<Arc<dyn CallerPolicy>>()
+                    .context("missing CallerPolicy")?,
+            )
             .database(Arc::new(database::Transactions(database.clone())))
+            .entitlements(
+                parts
+                    .get::<Arc<dyn Entitlements>>()
+                    .context("missing Entitlements")?,
+            )
             .roles(Arc::new(space_roles::Roles { org_tenant }))
             .storage(storage)
             .build(),

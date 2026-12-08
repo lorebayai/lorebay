@@ -1,7 +1,7 @@
 # lorebay-server
 
 `lorebay-server` builds a server from the OSS crates. A host calls
-`Server::builder(config)`, sets its account store, entitlements and key
+`Server::builder(config)`, sets its account store, caller policy, entitlements and key
 provider, adds its own routes, MCP tools, jobs, change consumers,
 notification types, purge functions, migrations and surfaces, then calls `run()`
 to bind the role listeners until SIGINT or SIGTERM. It drains connections

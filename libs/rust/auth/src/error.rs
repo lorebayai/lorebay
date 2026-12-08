@@ -3,7 +3,7 @@ use std::error::Error as StdError;
 use axum::extract::rejection::JsonRejection;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use lorebay_core::{CallerError as LibraryCallerError, TenantError};
+use lorebay_core::{CallerError as LibraryCallerError, Refusal, RefusalKind, TenantError};
 use lorebay_database::is_database_timeout;
 use lorebay_http::SERVER_TIMEOUT;
 use lorebay_problem::{
@@ -112,6 +112,7 @@ impl From<LibraryCallerError> for AuthError {
         let message = match error {
             LibraryCallerError::AgentRequired => "An agent sign-in is required",
             LibraryCallerError::PersonRequired => "A person's sign-in is required",
+            LibraryCallerError::Refused(refusal) => return refused(refusal),
             _ => return Self::internal(&error, "library operation failed"),
         };
         Self::Library {
@@ -184,5 +185,17 @@ impl From<TenantError> for AuthError {
             message: error.to_string(),
             status: StatusCode::NOT_FOUND,
         }
+    }
+}
+
+fn refused(refusal: Refusal) -> AuthError {
+    let status = match refusal.kind {
+        RefusalKind::Limit => StatusCode::PAYMENT_REQUIRED,
+        RefusalKind::Rule => StatusCode::FORBIDDEN,
+    };
+    AuthError::Library {
+        code: refusal.code,
+        message: refusal.sentence,
+        status,
     }
 }

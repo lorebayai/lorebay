@@ -31,7 +31,7 @@ pub async fn read_task_results(
     options: PageOptions,
 ) -> Result<Page<TaskResultVersion>, TaskError> {
     state
-        .run_read(async |handle| {
+        .run_read(caller, "get_task", Some(space), async |handle| {
             let task = task_in_space(state, handle, caller, space, key).await?;
             result_page(handle, caller, &task, options).await
         })

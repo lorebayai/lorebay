@@ -3,7 +3,9 @@ use std::error::Error;
 use axum::Json;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
-use lorebay_core::{CallerError, PageOptions, PersonError, TenantError, read_namespace};
+use lorebay_core::{
+    CallerError, PageOptions, PersonError, Refusal, RefusalKind, TenantError, read_namespace,
+};
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
     NOT_FOUND_GENERIC, Page, PageQuery, ProblemResponse, invalid_cursor, invalid_limit,
@@ -73,6 +75,7 @@ fn not_found() -> ProblemResponse {
 fn tenant_problem(error: TenantError) -> ProblemResponse {
     match error {
         TenantError::NotFound => not_found(),
+        TenantError::Caller(CallerError::Refused(refusal)) => refused(refusal),
         error => internal(&error),
     }
 }
@@ -84,6 +87,7 @@ fn person_problem(error: PersonError) -> ProblemResponse {
             .detail(CallerError::PersonRequired.to_string())
             .build()
             .into(),
+        PersonError::Caller(CallerError::Refused(refusal)) => refused(refusal),
         PersonError::Tenant(TenantError::NotFound) => not_found(),
         PersonError::InvalidCursor => invalid_cursor(),
         PersonError::InvalidPageSize(_) => invalid_limit(),
@@ -99,4 +103,21 @@ fn internal(error: &(dyn Error + 'static)) -> ProblemResponse {
         tracing::error!(%error, "people list failed");
         server_internal().into()
     }
+}
+
+fn refused(refusal: Refusal) -> ProblemResponse {
+    let (status, title) = match refusal.kind {
+        RefusalKind::Limit => (402, "Limit reached"),
+        RefusalKind::Rule => (403, "Not allowed"),
+    };
+    Problem::builder()
+        .code(ErrorCode {
+            code: refusal.code,
+            status,
+            title,
+            exit_code: 1,
+        })
+        .detail(refusal.sentence)
+        .build()
+        .into()
 }

@@ -286,7 +286,9 @@ pub async fn add_checkpoint(
     target: TaskTarget<'_>,
     content: CheckpointContent,
 ) -> Result<CheckpointAdded, TaskError> {
-    write.begin_operation(Some(caller))?;
+    write
+        .begin_operation(caller, WriteOperation::AddCheckpoint, target.path_space)
+        .await??;
     caller.agent()?;
     let task = check_task(
         write.access(),
@@ -342,7 +344,9 @@ pub async fn change_task(
     target: TaskTarget<'_>,
     changes: TaskChanges,
 ) -> Result<TaskRead, TaskError> {
-    write.begin_operation(Some(caller))?;
+    write
+        .begin_operation(caller, WriteOperation::ChangeTask, target.path_space)
+        .await??;
     changes.validate()?;
     let action = if changes.title.is_none()
         && changes.result.is_none()
@@ -382,7 +386,9 @@ pub async fn delete_task(
     caller: &Caller,
     target: TaskTarget<'_>,
 ) -> Result<(), TaskError> {
-    write.begin_operation(Some(caller))?;
+    write
+        .begin_operation(caller, WriteOperation::DeleteTask, target.path_space)
+        .await??;
     caller.person()?;
     let task = check_task(write.access(), caller, target.check(TaskAction::Delete)).await?;
     let transaction = write.transaction();
@@ -416,7 +422,9 @@ pub async fn delete_checkpoint(
     target: TaskTarget<'_>,
     time: i64,
 ) -> Result<(), TaskError> {
-    write.begin_operation(Some(caller))?;
+    write
+        .begin_operation(caller, WriteOperation::DeleteCheckpoint, target.path_space)
+        .await??;
     caller.person()?;
     let task = check_task(
         write.access(),
@@ -453,7 +461,7 @@ pub async fn list_tasks(
     filters.validate()?;
     options.validate()?;
     state
-        .run_read(async |handle| {
+        .run_read(caller, "list_tasks", Some(space), async |handle| {
             let roles = if filters.claimable {
                 WRITE_ROLES
             } else {
@@ -516,7 +524,7 @@ pub async fn read_task(
     include: Option<TaskInclude>,
 ) -> Result<TaskRead, TaskError> {
     state
-        .run_read(async |handle| {
+        .run_read(caller, "get_task", Some(space), async |handle| {
             let task = task_in_space(state, handle, caller, space, key).await?;
             let checkpoints = match &include {
                 Some(TaskInclude::Outline(options)) => Some(
@@ -546,7 +554,7 @@ pub async fn read_outline(
     options: PageOptions,
 ) -> Result<Page<Checkpoint>, TaskError> {
     state
-        .run_read(async |handle| {
+        .run_read(caller, "get_task_outline", Some(space), async |handle| {
             let task = task_in_space(state, handle, caller, space, key).await?;
             checkpoint_page(handle.transaction(), caller, &task, space, options).await
         })
@@ -577,6 +585,15 @@ enum TaskCreation {
     Started,
 }
 
+impl TaskCreation {
+    const fn operation(self) -> WriteOperation {
+        match self {
+            Self::Planned => WriteOperation::CreateTask,
+            Self::Started => WriteOperation::StartTask,
+        }
+    }
+}
+
 async fn create_new_task(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -584,7 +601,9 @@ async fn create_new_task(
     title: TaskTitle,
     creation: TaskCreation,
 ) -> Result<CreatedTask, TaskError> {
-    write.begin_operation(Some(caller))?;
+    write
+        .begin_operation(caller, creation.operation(), Some(space))
+        .await??;
     let planned = matches!(creation, TaskCreation::Planned);
     let agent = if planned {
         None
@@ -631,7 +650,7 @@ async fn create_new_task(
         })
         .await?;
     write.record(
-        WriteOperation::CreateTask,
+        creation.operation(),
         &caller.tenant_id,
         vec![object_refs("task", task.id, Some(space_id))],
     );

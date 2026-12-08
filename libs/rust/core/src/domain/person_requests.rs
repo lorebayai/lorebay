@@ -116,7 +116,7 @@ pub async fn read_person_request_with_space(
     key: &str,
 ) -> Result<(PersonRequest, PersonRequestSpace), PersonRequestError> {
     state
-        .run_read(async |handle| {
+        .run_read(caller, "get_request", Some(space), async |handle| {
             let access = OperationAccess::Read(state, handle);
             let space = check_space(access, caller, space, READ_ROLES).await?;
             let request = person_request_result(
@@ -137,7 +137,13 @@ async fn submit_request(
     source: PersonRequestSource<'_>,
     content: PersonRequestContent,
 ) -> Result<(SubmittedPersonRequest, String), PersonRequestError> {
-    write.begin_operation(Some(caller))?;
+    write
+        .begin_operation(
+            caller,
+            WriteOperation::SubmitPersonRequest,
+            named_space(source),
+        )
+        .await??;
     let wait = matches!(source, PersonRequestSource::WaitingTask(_));
     let (space_id, task) = submission_space(write, caller, source).await?;
     let mut model = proposed_model(write.transaction(), caller, &space_id, content).await?;
@@ -349,4 +355,13 @@ async fn wait_for_request(
         .update(task.into_active_model().reset_all())
         .await?;
     Ok(())
+}
+
+fn named_space<'a>(source: PersonRequestSource<'a>) -> Option<&'a str> {
+    match source {
+        PersonRequestSource::Space(space) => Some(space),
+        PersonRequestSource::Task(target) | PersonRequestSource::WaitingTask(target) => {
+            target.path_space
+        }
+    }
 }

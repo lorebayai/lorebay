@@ -37,6 +37,10 @@ that depends on a crate under `libs/rust/` can observe.
 - The CLI exits 7 with `server.feature_unsupported` for a command group it
   doesn't build in, before any call, and for a server's 501
   `server.feature_unsupported`.
+- Creating a space in an org follows the server's settings. Where
+  `space_creators` names people, anyone else is refused with
+  `access.role_not_allowed` (403). Past `max_spaces`, a new space is refused
+  with `space.limit_reached` (402), in a sentence naming the limit.
 
 ### Changed
 
@@ -1338,13 +1342,29 @@ Version 0.1.0, the first version, not yet tagged.
 - **Breaking:** `add_space_member` returns `MemberAddition`, and
   `SpaceMemberError::AlreadyExists` is gone. Adding, changing and removing a
   space member run through the write entry and record `AddMember`,
-  `ChangeMember` and `RemoveMember`.
+  `ChangeMember` and `RemoveMember`, each naming the member's person.
 - `read_namespace` resolves a current or retained tenant slug to the caller's
   own namespace.
 - `PageQuery::cursor` returns the sent cursor, and `invalid_limit` and
   `invalid_cursor` build its refusals.
 - **Breaking:** A Host Web API route under `/v1/namespaces` overlaps the OSS
   routes and is refused at startup; `/v1/users` is no longer an OSS route.
+- `CallerPolicy` and its default `AllowAll`, set with
+  `ServerBuilder::caller_policy`, answer every Core read and write that has a
+  caller, before Core locks a row. A refusal reaches the caller as
+  `CallerError::Refused`, with the policy's code and sentence: 403 for a rule,
+  402 for a limit.
+- **Breaking:** `Entitlements::allow` takes the write's transaction and a
+  `WriteAsk`, is asked after the caller policy and only for the operations
+  `EntitlementsCapabilities::operations` lists, and refuses with a `Refusal`.
+  `limits` and `Limit` are removed.
+- **Breaking:** `Entitlements` gains the storage calls `check_store`,
+  `settle_store` and `free_bytes`. Core calls none of them; `Unlimited` and
+  `AllowAll` allow every store and record nothing.
+- `LibraryInterfaces` takes `caller_policy` and `entitlements`, each
+  defaulting to `AllowAll`.
+- **Breaking:** `WriteOperation::StartTask` records a task's start;
+  `CreateTask` records a planned task.
 
 ## 0.1.4
 

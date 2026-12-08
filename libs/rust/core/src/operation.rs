@@ -13,8 +13,9 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::{
-    CallerError, FileStorage, OperationWriteRecord, PendingFileDeletions, RecordRef, Refs,
-    SpaceRole, TenantError, TenantKind, WriteOutcome, lock_tenant_for_write, require_live_tenant,
+    AllowAll, Allowance, CallContext, CallOperation, CallerError, CallerPolicy, Entitlements,
+    FileStorage, OperationWriteRecord, PendingFileDeletions, RecordRef, Refs, SpaceRole,
+    TenantError, TenantKind, WriteAsk, WriteOutcome, lock_tenant_for_write, require_live_tenant,
 };
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -89,7 +90,9 @@ pub struct LibrarySettings {
 pub struct LibraryState {
     settings: Arc<LibrarySettings>,
     caller: Arc<dyn CallerResolver>,
+    caller_policy: Arc<dyn CallerPolicy>,
     database: Arc<dyn DatabaseTransactions>,
+    entitlements: Arc<dyn Entitlements>,
     roles: Arc<dyn SpaceRoles>,
     pub(crate) storage: Arc<dyn FileStorage>,
     pub(crate) abandoned_cleanup: Arc<Mutex<()>>,
@@ -106,7 +109,9 @@ impl LibraryState {
         Ok(Self {
             settings: Arc::new(settings),
             caller: interfaces.caller,
+            caller_policy: interfaces.caller_policy,
             database: interfaces.database,
+            entitlements: interfaces.entitlements,
             roles: interfaces.roles,
             storage: interfaces.storage,
             abandoned_cleanup: Arc::new(Mutex::new(())),
@@ -214,7 +219,29 @@ impl LibraryState {
         }
     }
 
-    pub(crate) async fn run_read<T, E: From<anyhow::Error>>(
+    /// Asks the caller policy inside the read's transaction before the read's first statement.
+    /// `operation` is a read's catalog name, or the write a preparing read belongs to.
+    pub(crate) async fn run_read<T, E: From<anyhow::Error> + From<CallerError>>(
+        &self,
+        caller: &Caller,
+        operation: impl Into<CallOperation>,
+        space: Option<&str>,
+        read: impl AsyncFnOnce(OperationHandle<'_>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let call = CallContext {
+            caller,
+            operation: operation.into(),
+            space,
+        };
+        self.run_server_read(async |handle| {
+            self.allow_call(handle.transaction(), &call).await??;
+            read(handle).await
+        })
+        .await
+    }
+
+    /// A read with no caller, such as a signed address's check or a cleanup batch.
+    pub(crate) async fn run_server_read<T, E: From<anyhow::Error>>(
         &self,
         read: impl AsyncFnOnce(OperationHandle<'_>) -> Result<T, E>,
     ) -> Result<T, E> {
@@ -228,6 +255,30 @@ impl LibraryState {
             }
             Ok(()) => result,
         }
+    }
+
+    async fn allow_call(
+        &self,
+        transaction: &DatabaseTransaction,
+        call: &CallContext<'_>,
+    ) -> InterfaceResult<Result<(), CallerError>> {
+        Ok(allowed(self.caller_policy.allow(transaction, call).await?))
+    }
+
+    async fn allow_write(
+        &self,
+        transaction: &DatabaseTransaction,
+        ask: &WriteAsk<'_>,
+    ) -> InterfaceResult<Result<(), CallerError>> {
+        if !self
+            .entitlements
+            .capabilities()
+            .operations
+            .contains(&ask.operation)
+        {
+            return Ok(Ok(()));
+        }
+        Ok(allowed(self.entitlements.allow(transaction, ask).await?))
     }
 
     pub(crate) fn roles(&self) -> &dyn SpaceRoles {
@@ -247,7 +298,11 @@ impl fmt::Debug for LibraryState {
 #[non_exhaustive]
 pub struct LibraryInterfaces {
     pub caller: Arc<dyn CallerResolver>,
+    #[builder(default = Arc::new(AllowAll))]
+    pub caller_policy: Arc<dyn CallerPolicy>,
     pub database: Arc<dyn DatabaseTransactions>,
+    #[builder(default = Arc::new(AllowAll))]
+    pub entitlements: Arc<dyn Entitlements>,
     pub roles: Arc<dyn SpaceRoles>,
     pub storage: Arc<dyn FileStorage>,
 }
@@ -364,7 +419,36 @@ impl Write<'_> {
         self.transaction
     }
 
-    pub(crate) fn begin_operation(&mut self, caller: Option<&Caller>) -> InterfaceResult<()> {
+    /// Asks the caller policy, then Entitlements for the operations it rules on, before the write's first lock.
+    pub(crate) async fn begin_operation(
+        &mut self,
+        caller: &Caller,
+        operation: WriteOperation,
+        space: Option<&str>,
+    ) -> InterfaceResult<Result<(), CallerError>> {
+        self.begin(Some(caller))?;
+        let call = CallContext {
+            caller,
+            operation: CallOperation::Write(operation),
+            space,
+        };
+        if let Err(refused) = self.state.allow_call(self.transaction, &call).await? {
+            return Ok(Err(refused));
+        }
+        let ask = WriteAsk {
+            operation,
+            caller,
+            space,
+        };
+        self.state.allow_write(self.transaction, &ask).await
+    }
+
+    /// Begins a write no caller makes, such as the users file's or a cleanup's; it asks nothing.
+    pub(crate) fn begin_server_operation(&mut self) -> InterfaceResult<()> {
+        self.begin(None)
+    }
+
+    fn begin(&mut self, caller: Option<&Caller>) -> InterfaceResult<()> {
         let can_begin = !matches!(self.progress, WriteProgress::Pending);
         self.progress = WriteProgress::Pending;
         anyhow::ensure!(can_begin, "A write cannot start another library operation");
@@ -484,6 +568,7 @@ pub enum WriteOperation {
     RemovePerson,
     RevisePersonRequest,
     RollBackKnowledgeEntry,
+    StartTask,
     SubmitPersonRequest,
 }
 
@@ -508,6 +593,13 @@ enum WriteProgress {
     Completed,
     Empty,
     Pending,
+}
+
+fn allowed(allowance: Allowance) -> Result<(), CallerError> {
+    match allowance {
+        Allowance::Allowed => Ok(()),
+        Allowance::Refused(refusal) => Err(CallerError::Refused(refusal)),
+    }
 }
 
 pub(crate) fn object_refs(kind: &str, id: Uuid, space_id: Option<Uuid>) -> Refs {

@@ -30,6 +30,8 @@ pub use tenants::*;
 
 use thiserror::Error;
 
+use crate::Refusal;
+
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum CallerError {
@@ -37,6 +39,9 @@ pub enum CallerError {
     AgentRequired,
     #[error("A person is required")]
     PersonRequired,
+    /// The caller policy's or Entitlements' refusal.
+    #[error("{}", .0.sentence)]
+    Refused(Refusal),
 }
 
 impl CallerError {
@@ -44,6 +49,7 @@ impl CallerError {
         match self {
             Self::AgentRequired => "auth.agent_required",
             Self::PersonRequired => "auth.person_required",
+            Self::Refused(refusal) => refusal.code,
         }
     }
 }
