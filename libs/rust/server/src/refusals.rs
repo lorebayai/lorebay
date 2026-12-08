@@ -9,6 +9,7 @@ use thiserror::Error;
 use url::Url;
 
 use crate::bases::join;
+use crate::discovery::DISCOVERY_PATH;
 use crate::router::OSS_ROUTES;
 use crate::{HostRoute, Listener};
 
@@ -151,6 +152,7 @@ fn public_families(bases: &Bases) -> Vec<(&Url, String)> {
         bases.mcp.path().trim_end_matches('/').to_owned(),
     ));
     for origin in [&bases.web, &bases.api, &bases.mcp] {
+        families.push((origin, DISCOVERY_PATH.to_owned()));
         for (prefix, base) in [
             ("/.well-known/oauth-authorization-server", &bases.api),
             ("/.well-known/oauth-protected-resource", &bases.mcp),

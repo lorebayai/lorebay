@@ -7,6 +7,7 @@ use lorebay_types::{Bases, is_reserved};
 use url::{Host, Url};
 
 use crate::BasesConfig;
+use crate::discovery::DISCOVERY_PATH;
 use crate::refusals::overlapping;
 
 pub(crate) fn resolve(config: &BasesConfig) -> Result<Bases, SectionsError> {
@@ -107,6 +108,12 @@ fn check_native_paths(
                 .any(|health| overlapping(path, health))
         {
             return Err(invalid(key, "overlaps root health/readiness routes"));
+        }
+        if *key == "mcp" && path == DISCOVERY_PATH {
+            return Err(invalid(
+                key,
+                &format!("overlaps origin discovery route {DISCOVERY_PATH}"),
+            ));
         }
         if *key == "web" || base.origin() != web.origin() {
             continue;

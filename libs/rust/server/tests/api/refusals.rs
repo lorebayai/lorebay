@@ -16,6 +16,7 @@ use tower::ServiceExt;
 use crate::helpers::Fixture;
 
 const MOUNTED_PATHS: &[&str] = &[
+    "/v1/discovery",
     "/v1/agents",
     "/v1/users",
     "/v1/device-sign-in-request",
@@ -156,6 +157,7 @@ async fn host_route_outside_reserved_roots_fails_startup_with_its_path() {
 #[tokio::test]
 async fn host_route_colliding_with_an_oss_route_fails_startup_with_its_path() {
     let fixture = Fixture::new().await;
+    assert_discovery_host_collision(&fixture).await;
     let server = Server::builder(fixture.config.clone());
     let router = server.build().await.unwrap();
     for &path in MOUNTED_PATHS {
@@ -417,6 +419,7 @@ async fn base_prefix_outside_reserved_roots_fails_startup_with_its_key() {
 #[tokio::test]
 async fn overlapping_bases_fail_startup_with_both_keys() {
     let fixture = Fixture::new().await;
+    assert_discovery_mcp_collision(&fixture).await;
     for (bases, first, second) in [
         (
             json!({"mcp":"http://127.0.0.1:8080/oauth/authorize"}),
@@ -462,6 +465,7 @@ async fn overlapping_bases_fail_startup_with_both_keys() {
         assert!(!fixture.directory.path().join("refused").exists());
     }
     for bases in [
+        json!({"mcp":"https://mcp.lorebay.test/v1/discovery/child"}),
         json!({}),
         json!({"web":"https://lorebay.test/web"}),
         json!({"web":"http://127.0.0.1", "api":"https://127.0.0.1/v2", "mcp":"https://127.0.0.1/mcp"}),
@@ -474,4 +478,36 @@ async fn overlapping_bases_fail_startup_with_both_keys() {
         drop(Server::builder(config).build().await.unwrap());
     }
     fixture.close().await;
+}
+
+async fn assert_discovery_mcp_collision(fixture: &Fixture) {
+    let mut config = fixture.config.clone();
+    config.bases.mcp = Some("https://mcp.lorebay.test/v1/discovery".into());
+    config.data_directory = fixture.directory.path().join("refused");
+    let error = Server::builder(config).build().await.unwrap_err();
+    assert!(
+        matches!(error.downcast_ref::<SectionsError>(),
+        Some(SectionsError::Invalid { key, reason })
+            if key == "bases.mcp" && reason.contains("/v1/discovery")),
+        "{error}"
+    );
+    assert!(!fixture.directory.path().join("refused").exists());
+}
+
+async fn assert_discovery_host_collision(fixture: &Fixture) {
+    let mut config = fixture.config.clone();
+    config.bases.web = Some("https://lorebay.test/v1/discovery".into());
+    config.data_directory = fixture.directory.path().join("refused");
+    let error = Server::builder(config)
+        .routes(vec![route("/docs")])
+        .build()
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error.downcast_ref::<ServerError>(),
+        Some(ServerError::HostRouteCollidesWithOssRoute { path, oss_route })
+            if path == "/docs" && oss_route == "/v1/discovery"),
+        "{error}"
+    );
+    assert!(!fixture.directory.path().join("refused").exists());
 }

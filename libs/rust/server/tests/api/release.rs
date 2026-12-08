@@ -70,13 +70,23 @@ async fn release_override_turns_a_default_off_surface_on() {
 #[tokio::test]
 async fn host_surface_from_release_is_on_and_can_be_turned_off() {
     let fixture = Fixture::new().await;
-    let host = &[Surface("host_surface"), Surface("personal_spaces")];
+    let host = &[
+        Surface("host_surface"),
+        Surface("another_host_surface"),
+        Surface("personal_spaces"),
+    ];
     let actual = reported(fixture.config.clone(), host).await;
     assert!(actual["host_surface"]);
+    assert!(actual["another_host_surface"]);
     assert!(!actual["personal_spaces"]);
-    let sources = configuration_sources(&fixture, json!({"host_surface": false}));
+    let sources = configuration_sources(
+        &fixture,
+        json!({"host_surface": false, "personal_spaces": true}),
+    );
     let actual = reported(ServerConfig::load(&sources).unwrap(), host).await;
     assert!(!actual["host_surface"]);
+    assert!(actual["another_host_surface"]);
+    assert!(actual["personal_spaces"]);
     assert!(actual["web_api"]);
     fixture.close().await;
 }
@@ -160,7 +170,7 @@ async fn non_boolean_release_override_refuses_loading_with_its_key() {
     fixture.close().await;
 }
 
-const CORE_SURFACES: &str = "mcp oauth web_api uploads api_reference cli_sign_in web
+pub(super) const CORE_SURFACES: &str = "mcp oauth web_api uploads api_reference cli_sign_in web
     sign_in sign_up recovery social_sign_in second_step sign_in_security
     account_deletion profile appearance single_key_shortcuts tokens notifications
     unsubscribe server_settings inbox feed home seen_state mutes me_tab
@@ -173,7 +183,7 @@ const CORE_SURFACES: &str = "mcp oauth web_api uploads api_reference cli_sign_in
     goals_timeline suggestions template_suggestions space_looks space_order
     knowledge_view library_view personal_spaces previews rich_previews web_uploads trim";
 const ABSENT_SURFACES: &str = "webhooks track_record lenses layout_versions quick_cards
-    canvas nudges system_sources recent_files passkey host_surface unknown_surface";
+    canvas nudges system_sources recent_files passkey host_surface another_host_surface unknown_surface";
 
 fn configuration_sources(fixture: &Fixture, release: Value) -> SectionSources {
     configuration_values(fixture, json!({"release": release}))
@@ -209,12 +219,27 @@ async fn reported(config: ServerConfig, host: &'static [Surface]) -> BTreeMap<St
         .await
         .unwrap();
     let response = router
+        .clone()
         .oneshot(Request::get("/docs/released").body(Body::empty()).unwrap())
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    serde_json::from_slice(&body).unwrap()
+    let released: BTreeMap<String, bool> = serde_json::from_slice(&body).unwrap();
+    let response = call(&router, "GET", "/api/v1/discovery", None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let answer = response_json(response).await;
+    let mut expected = Vec::new();
+    for name in CORE_SURFACES
+        .split_whitespace()
+        .chain(host.iter().map(|surface| surface.0))
+    {
+        if released[name] && !expected.contains(&name) {
+            expected.push(name);
+        }
+    }
+    assert_eq!(answer["surfaces"], json!(expected));
+    released
 }
 
 async fn report_released(State(released): State<Released>) -> Json<BTreeMap<&'static str, bool>> {
@@ -342,6 +367,9 @@ async fn health_is_never_gated() {
             json!({"data":"ok", "meta":{}})
         );
     }
+    let response = call(&router, "GET", "/api/v1/discovery", Some("bad")).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response_json(response).await["surfaces"], json!([]));
     fixture.close().await;
 }
 
@@ -375,7 +403,7 @@ async fn assert_unsupported(response: Response, feature: &str) {
         json!({
             "type": "about:blank", "title": "Feature unsupported", "status": 501,
             "code": "server.feature_unsupported", "exit_code": 7,
-            "detail": format!("This server doesn't support {feature}."),
+            "detail": format!("This Lorebay server doesn't support {}.", feature.replace('_', "-")),
         })
     );
 }

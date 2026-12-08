@@ -8,6 +8,10 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- `GET /v1/discovery` answers without credentials under the API base, on the
+  Internal listener and at each web, API and MCP origin, even when `web_api`
+  is off. It publishes the resolved bases, released surfaces and wired
+  adapter capabilities.
 - Optional `web_process_url` forwards unmatched Public web requests with
   streamed bodies; native pages, health and API/MCP routes take precedence.
 - Absent server settings start with persisted unlimited quotas, everyone as
@@ -31,6 +35,9 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- The 501 `server.feature_unsupported` detail reads
+  `This Lorebay server doesn't support <feature>.`, with underscores in the
+  feature name written as hyphens.
 - **Breaking:** server configuration uses `bases.web`, `bases.api`,
   `bases.mcp` and optional `bases.previews` instead of `public_url`.
   Public routing follows those bases across shared or separate origins;
@@ -148,6 +155,13 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** `bases.mcp` with path `/v1/discovery` is refused at startup.
+  The path is reserved for discovery on every MCP origin; choose another
+  MCP base path.
+- **Breaking:** `HostRoute.provides` takes a list of `Capability` values,
+  `ManyOrgs` and `CreateOrg`, for discovery.
+- **Breaking:** `AccountFlow` names `EmailChange`, `Recovery`, `SessionToken`,
+  `SignUp` and `SocialSignIn`; `SignIn` is removed.
 - **Breaking:** `lorebay-types::Bases` replaces `PublicUrl` in `Parts`,
   `ServerConfig.bases` replaces `public_url`, and `AuthState.bases`
   replaces `public_url`. `Identity::new` takes the API issuer. Signed
