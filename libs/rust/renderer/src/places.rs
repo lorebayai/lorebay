@@ -10,11 +10,13 @@ use quick_xml::{Reader, Writer};
 
 use crate::convert::{ConvertError, failed};
 use crate::odf::{HEADING, PARAGRAPH, TRACKED_CHANGES, attribute};
+use crate::odf_style::points;
 
 /// Copies the flat ODT at `fodt` to `marked`, adding a bookmark named `lorebay-place-<n>` at the start of each
 /// paragraph and heading in its text outside tracked changes, `n` counting from 0 in document order: the paragraphs
 /// whose starts the flat ODF reader records, in its order. The copy leaves out the file's own bookmarks with such
-/// names.
+/// names, and the data of each image whose frame gives its width and height as absolute lengths and no relative size,
+/// unless a graphic style wraps text along an image's outline; LibreOffice lays out such a frame alike without it.
 pub(crate) fn mark_paragraphs(fodt: &Path, marked: &Path) -> Result<(), ConvertError> {
     let mut reader = Reader::from_reader(BufReader::new(File::open(fodt).map_err(failed)?));
     let output = BufWriter::new(File::create(marked).map_err(failed)?);
@@ -57,20 +59,46 @@ pub(crate) fn page_places(pdf: &[u8], paragraph_starts: &[u64]) -> Result<Vec<u6
     Ok(places)
 }
 
+const BINARY_DATA: &str = "office:binary-data";
 const BOOKMARK: &str = "text:bookmark";
 const BOOKMARK_ELEMENTS: [&str; 3] = [BOOKMARK, "text:bookmark-end", "text:bookmark-start"];
 const BOOKMARK_NAME: &str = "text:name";
+const CONTOUR_WRAP: &str = "style:wrap-contour";
 const DESTINATION_ARRAY: &[u8] = b"D";
+const FRAME: &str = "draw:frame";
+const GRAPHIC_PROPERTIES: &str = "style:graphic-properties";
+const IMAGE: &str = "draw:image";
 const NAMED_DESTINATIONS: &[u8] = b"Dests";
 const PLACE_PREFIX: &str = "lorebay-place-";
+const PLUS: char = '+';
+// A frame with either takes its size from its paragraph, its page or its image's pixels; its own width and height
+// only record the last layout.
+const RELATIVE_SIZES: [&str; 2] = ["style:rel-height", "style:rel-width"];
+const SIZES: [&str; 2] = ["svg:height", "svg:width"];
 const TEXT_BODY: &str = "office:text";
+const TRUE: &str = "true";
 
-/// Copies flat ODT events, counting the text bodies and tracked changes open around the next event.
+/// A frame or an image open in the copy; a sized one lays out the same without its image's pixels: its frame gives a
+/// fixed size and the file has no contour wrap.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Holder {
+    Frame { sized: bool },
+    Image { sized: bool },
+}
+
+/// Copies flat ODT events, counting the text bodies and tracked changes open around the next event, with the frames and
+/// images open around it, innermost last.
 struct Marker<W: Write> {
     writer: Writer<W>,
     text_bodies: u64,
     tracked_changes: u64,
     next: u64,
+    holders: Vec<Holder>,
+    /// Whether a graphic style read so far wraps text along an image's outline, which LibreOffice traces from the
+    /// image's pixels, so every image keeps its data.
+    contour_wrap: bool,
+    /// How deep the next event lies in image data the copy leaves out; 0 outside it.
+    emptying: u64,
 }
 
 impl<W: Write> Marker<W> {
@@ -80,16 +108,22 @@ impl<W: Write> Marker<W> {
             text_bodies: 0,
             tracked_changes: 0,
             next: 0,
+            holders: Vec::new(),
+            contour_wrap: false,
+            emptying: 0,
         }
     }
 
     /// Writes `event`, and a bookmark at the start of a paragraph it marks; an empty paragraph becomes a start,
     /// the bookmark and an end.
     fn copy(&mut self, event: Event<'_>) -> Result<(), ConvertError> {
+        if self.emptying > 0 {
+            return self.skip(event);
+        }
         match event {
             Event::Start(element) => {
                 let marks = self.marks(&element);
-                self.open(element.name().into_inner());
+                self.open(&element)?;
                 self.write(Event::Start(element))?;
                 if marks {
                     self.bookmark()?;
@@ -103,6 +137,10 @@ impl<W: Write> Marker<W> {
             }
             // LibreOffice renames the later of two bookmarks of one name, so the file's own would take a place's name.
             Event::Empty(element) if is_place_bookmark(&element)? => Ok(()),
+            Event::Empty(element) => {
+                self.note_contour_wrap(&element)?;
+                self.write(Event::Empty(element))
+            }
             Event::End(element) => {
                 self.close(element.name().into_inner());
                 self.write(Event::End(element))
@@ -116,12 +154,28 @@ impl<W: Write> Marker<W> {
         self.text_bodies > 0 && self.tracked_changes == 0 && (name == PARAGRAPH || name == HEADING)
     }
 
-    fn open(&mut self, name: &str) {
-        if name == TEXT_BODY {
-            self.text_bodies = self.text_bodies.saturating_add(1);
-        } else if TRACKED_CHANGES.contains(&name) {
-            self.tracked_changes = self.tracked_changes.saturating_add(1);
+    fn open(&mut self, element: &BytesStart<'_>) -> Result<(), ConvertError> {
+        let name = element.name().into_inner();
+        match name {
+            TEXT_BODY => self.text_bodies = self.text_bodies.saturating_add(1),
+            _ if TRACKED_CHANGES.contains(&name) => {
+                self.tracked_changes = self.tracked_changes.saturating_add(1);
+            }
+            FRAME => {
+                let sized = !self.contour_wrap && is_sized(element)?;
+                self.holders.push(Holder::Frame { sized });
+            }
+            IMAGE => {
+                let sized = self.holders.last() == Some(&Holder::Frame { sized: true });
+                self.holders.push(Holder::Image { sized });
+            }
+            // LibreOffice drops a frame whose image has neither data nor a link, so the copy keeps the element empty.
+            BINARY_DATA if self.holders.last() == Some(&Holder::Image { sized: true }) => {
+                self.emptying = 1;
+            }
+            _ => self.note_contour_wrap(element)?,
         }
+        Ok(())
     }
 
     fn close(&mut self, name: &str) {
@@ -129,7 +183,33 @@ impl<W: Write> Marker<W> {
             self.text_bodies = self.text_bodies.saturating_sub(1);
         } else if TRACKED_CHANGES.contains(&name) {
             self.tracked_changes = self.tracked_changes.saturating_sub(1);
+        } else if name == FRAME || name == IMAGE {
+            self.holders.pop();
         }
+    }
+
+    /// Leaves out an event inside emptied image data, writing only the end of its `office:binary-data`.
+    fn skip(&mut self, event: Event<'_>) -> Result<(), ConvertError> {
+        match event {
+            Event::Start(_) => self.emptying = self.emptying.saturating_add(1),
+            Event::End(element) => {
+                self.emptying = self.emptying.saturating_sub(1);
+                if self.emptying == 0 {
+                    return self.write(Event::End(element));
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn note_contour_wrap(&mut self, element: &BytesStart<'_>) -> Result<(), ConvertError> {
+        if element.name().into_inner() == GRAPHIC_PROPERTIES
+            && attribute(element, CONTOUR_WRAP)?.as_deref() == Some(TRUE)
+        {
+            self.contour_wrap = true;
+        }
+        Ok(())
     }
 
     fn bookmark(&mut self) -> Result<(), ConvertError> {
@@ -223,6 +303,28 @@ fn is_place_bookmark(element: &BytesStart<'_>) -> Result<bool, ConvertError> {
         return Ok(false);
     }
     Ok(attribute(element, BOOKMARK_NAME)?.is_some_and(|name| name.starts_with(PLACE_PREFIX)))
+}
+
+/// Whether a frame keeps its size without its image's data: it gives its width and height as positive lengths in `cm`,
+/// `mm`, `in`, `pt` or `px`, with no plus sign, and no size relative to its paragraph, its page or its image's pixels.
+fn is_sized(frame: &BytesStart<'_>) -> Result<bool, ConvertError> {
+    for name in RELATIVE_SIZES {
+        if attribute(frame, name)?.is_some() {
+            return Ok(false);
+        }
+    }
+    for name in SIZES {
+        let size = attribute(frame, name)?;
+        let positive = size
+            .as_deref()
+            .filter(|size| !size.starts_with(PLUS))
+            .and_then(points)
+            .is_some_and(|points| points > 0.0);
+        if !positive {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// The `n` of a destination named `lorebay-place-<n>`, as `mark_paragraphs` writes it.
