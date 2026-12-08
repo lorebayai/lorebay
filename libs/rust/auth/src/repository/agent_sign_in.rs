@@ -1,14 +1,16 @@
+use sea_orm::sea_query::LockType;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
+    QueryFilter, QueryOrder, QuerySelect,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::{delete_matching_ids, expired_owner_page, no_refresh_history};
 use crate::domain::id::decode_random_id;
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::agent_sign_in::{ActiveModel, Column, Entity, Model};
-use crate::entity::oauth_client;
+use crate::entity::{oauth_client, refresh_token_history};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -105,12 +107,57 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
             .rows_affected)
     }
 
-    pub async fn delete_expired(&self, now: i64) -> Result<u64, DbErr> {
-        Ok(Entity::delete_many()
+    pub async fn expired_page(
+        &self,
+        now: i64,
+        after: Option<Uuid>,
+        limit: u64,
+    ) -> Result<Vec<(Uuid, Uuid)>, DbErr> {
+        expired_owner_page::<Entity, Uuid>(
+            self.connection,
+            (Column::Id, Column::TenantId),
+            expired_condition(now)?,
+            after,
+            limit,
+        )
+        .await
+    }
+
+    pub async fn delete_expired_in_tenant(
+        &self,
+        tenant_id: Uuid,
+        ids: &[Uuid],
+        now: i64,
+    ) -> Result<Vec<Uuid>, DbErr> {
+        let filter = Condition::all()
+            .add(Column::TenantId.eq(tenant_id))
+            .add(expired_condition(now)?);
+        delete_matching_ids::<Entity>(self.connection, Column::Id, ids, filter, |row| row.id).await
+    }
+
+    pub async fn lock_expired_for_no_key_update(
+        &self,
+        ids: &[Uuid],
+        now: i64,
+    ) -> Result<Vec<Uuid>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut ids = ids.to_vec();
+        ids.sort_unstable();
+        ids.dedup();
+        let query = Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::Id.is_in(ids))
             .filter(Column::RefreshExpiresAt.lte(stored_time(now)?))
-            .exec(self.connection)
-            .await?
-            .rows_affected)
+            .order_by_asc(Column::Id);
+        let query = if self.connection.get_database_backend() == DbBackend::Postgres {
+            query.lock(LockType::NoKeyUpdate)
+        } else {
+            query
+        };
+        query.into_tuple::<Uuid>().all(self.connection).await
     }
 
     pub async fn delete_by_accounts(&self, ids: &[String]) -> Result<(), DbErr> {
@@ -120,4 +167,14 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
             .await?;
         Ok(())
     }
+}
+
+fn expired_condition(now: i64) -> Result<Condition, DbErr> {
+    Ok(Condition::all()
+        .add(Column::RefreshExpiresAt.lte(stored_time(now)?))
+        .add(no_refresh_history(
+            refresh_token_history::Column::AgentSignInId,
+            Entity,
+            Column::Id,
+        )))
 }

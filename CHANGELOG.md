@@ -65,6 +65,12 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- Sign-in cleanup (`SignInCleanupJob` and `remove_expired_credentials`) deletes
+  expired authorization codes, CLI and agent sign-ins (including 90-day-idle
+  CLI sign-ins), device sign-in requests, replaced refresh token history and
+  unused OAuth clients in batched writes recorded through Core's
+  `finish_write`, skipping deleted tenants and keeping clients referenced by
+  their codes.
 - CLI sign-ins record `last_used_at` at hourly resolution in a bounded write
   on accepted calls and expire after 90 days of inactivity across API calls
   and refresh.
@@ -271,6 +277,13 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** `remove_expired_credentials` now takes `&Database`,
+  `&LibraryState`, `&dyn Clock` and `Duration` (and `SignInCleanupJob` reads
+  `LibraryState` and `Arc<dyn Clock>` from `JobContext::parts()`),
+  `WriteOperation` adds `DeleteExpiredAuthorizationCodes`,
+  `DeleteExpiredDeviceSignInRequests`, `DeleteExpiredSignIns`,
+  `DeleteReplacedRefreshTokens` and `DeleteUnusedClients`, and `WriteScope`
+  adds `Server`.
 - **Breaking:** `caller_resolver(&Parts, Surface)` now requires `Database`
   and `Arc<dyn Clock>` in `Parts`; `session` adds `refresh_token_hash`,
   `refresh_token_history` adds `session_id` (recreate disposable databases),

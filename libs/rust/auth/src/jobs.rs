@@ -1,10 +1,12 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use futures_util::future::BoxFuture;
+use lorebay_core::LibraryState;
 use lorebay_database::Database;
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every_after};
+use lorebay_types::Clock;
 use typed_builder::TypedBuilder;
 
 pub fn jobs(cleanup_interval: Duration, oauth_client_unused: Duration) -> Vec<Arc<dyn Job>> {
@@ -35,21 +37,48 @@ impl Job for SignInCleanupJob {
         RunMode::Leased(SIGN_IN_CLEANUP_LEASE)
     }
     fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
+        let library = match context
+            .parts()
+            .get::<LibraryState>()
+            .context("missing LibraryState")
+        {
+            Ok(library) => library,
+            Err(error) => return Box::pin(async move { Err(error) }),
+        };
+        let clock = match context
+            .parts()
+            .get::<Arc<dyn Clock>>()
+            .context("missing Clock")
+        {
+            Ok(clock) => clock,
+            Err(error) => return Box::pin(async move { Err(error) }),
+        };
         let tick_context = context.clone();
         let unused_client = self.unused_client;
         Box::pin(every_after(context, self.interval, async move || {
             let context = tick_context.clone();
             context
-                .step(remove_round(context.database(), unused_client))
+                .step(remove_round(
+                    context.database(),
+                    &library,
+                    clock.as_ref(),
+                    unused_client,
+                ))
                 .await;
             Ok(())
         }))
     }
 }
 
-async fn remove_round(database: &Database, unused_client_lifetime: Duration) {
+async fn remove_round(
+    database: &Database,
+    library: &LibraryState,
+    clock: &dyn Clock,
+    unused_client_lifetime: Duration,
+) {
     tracing::debug!("expired credential cleanup started");
-    match crate::remove_expired_credentials(database, unused_client_lifetime).await {
+    match crate::remove_expired_credentials(database, library, clock, unused_client_lifetime).await
+    {
         Ok(removed) => tracing::info!(
             authorization_codes = removed.authorization_codes,
             device_sign_in_requests = removed.device_sign_in_requests,

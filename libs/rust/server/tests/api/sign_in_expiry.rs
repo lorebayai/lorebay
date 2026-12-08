@@ -4,8 +4,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
 use axum::http::{HeaderMap, Method, StatusCode};
-use lorebay_auth::{AuthState, WEB_API_SURFACE, caller_resolver};
-use lorebay_core::CallerResolver;
+use lorebay_auth::{AuthState, WEB_API_SURFACE, caller_resolver, remove_expired_credentials};
+use lorebay_core::{CallerResolver, WriteOperation};
 use lorebay_database::{Database, DatabaseOptions};
 use lorebay_types::{Clock, unix_millis};
 use serde_json::{Value, json};
@@ -24,7 +24,10 @@ use crate::auth_boundary::{
     PASSWORD, PEOPLE, SESSION_DEVICE, caller_parts, credential_body, credential_request,
     credential_request_with_device, log_in, with_auth,
 };
-use crate::helpers::{Fixture, SteppedClock};
+use crate::helpers::{Fixture, Records, SteppedClock, recording_library};
+use crate::sign_in_cleanup::{
+    approve_code, operation_count, request_device, set_time_by_hash, timestamp_from,
+};
 
 const DAY: Duration = Duration::from_secs(86_400);
 const HOUR: Duration = Duration::from_secs(3_600);
@@ -62,7 +65,7 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for BeginWritePause {
     }
 }
 
-async fn sign_in_session(auth: &AuthState) -> Result<Value> {
+pub(super) async fn sign_in_session(auth: &AuthState) -> Result<Value> {
     credential_body(
         credential_request_with_device(
             auth,
@@ -80,7 +83,11 @@ async fn sign_in_session(auth: &AuthState) -> Result<Value> {
     .await
 }
 
-async fn refresh_session(auth: &AuthState, token: &str, expected: StatusCode) -> Result<Value> {
+pub(super) async fn refresh_session(
+    auth: &AuthState,
+    token: &str,
+    expected: StatusCode,
+) -> Result<Value> {
     credential_body(
         credential_request(
             auth,
@@ -127,6 +134,8 @@ async fn sign_in_expiry_boundaries_hold_at_the_exact_instant() {
         let base = next_whole_utc_hour()?;
         let clock = Arc::new(SteppedClock::new(base));
         auth.clock = clock.clone() as Arc<dyn Clock>;
+        let records = Records::default();
+        auth.library = recording_library(&fixture, &auth.database, records.clone()).await?;
         let parts = caller_parts(&fixture, (&auth, &source_parts), auth.org_tenant.clone()).await?;
         let resolver = caller_resolver(&parts, WEB_API_SURFACE)?;
         let options = DatabaseOptions::from_url(
@@ -147,7 +156,8 @@ async fn sign_in_expiry_boundaries_hold_at_the_exact_instant() {
             clock.set(base);
             auth_people(&auth, &past_token, StatusCode::UNAUTHORIZED).await?;
             assert!(!resolve_bearer(resolver.as_ref(), &past_token).await?);
-            run_expiry_schedule(&auth, &stale_auth, resolver.as_ref(), &clock, base).await
+            run_expiry_schedule(&auth, &stale_auth, resolver.as_ref(), &clock, base).await?;
+            assert_cleanup_expiry_legs(&auth, &clock, &records, base).await
         }
         .await;
         stale_db.connection().clone().close().await?;
@@ -207,6 +217,75 @@ async fn run_expiry_schedule(
         (&e_r1, &f_replaced, &f_r1, &g_replaced, &g_r1),
     )
     .await
+}
+
+async fn assert_cleanup_expiry_legs(
+    auth: &AuthState,
+    clock: &SteppedClock,
+    records: &Records,
+    base: SystemTime,
+) -> Result<()> {
+    // Sweep previously expired fixture rows before pinning the cleanup boundary.
+    clock.set(base + 401 * DAY);
+    remove_expired_credentials(&auth.database, &auth.library, auth.clock.as_ref(), 7 * DAY).await?;
+
+    let cleanup_at = base + 402 * DAY;
+    seed_cleanup_expiry_rows(auth, cleanup_at).await?;
+
+    clock.set(cleanup_at - MILLIS);
+    records.lock().unwrap().clear();
+    remove_expired_credentials(&auth.database, &auth.library, auth.clock.as_ref(), 7 * DAY).await?;
+    assert_eq!(
+        operation_count(records, WriteOperation::DeleteExpiredAuthorizationCodes),
+        0
+    );
+    assert_eq!(
+        operation_count(records, WriteOperation::DeleteExpiredDeviceSignInRequests),
+        0
+    );
+    assert_eq!(
+        operation_count(records, WriteOperation::DeleteReplacedRefreshTokens),
+        0
+    );
+
+    clock.set(cleanup_at);
+    records.lock().unwrap().clear();
+    remove_expired_credentials(&auth.database, &auth.library, auth.clock.as_ref(), 7 * DAY).await?;
+    assert_eq!(
+        operation_count(records, WriteOperation::DeleteExpiredAuthorizationCodes),
+        1
+    );
+    assert_eq!(
+        operation_count(records, WriteOperation::DeleteExpiredDeviceSignInRequests),
+        1
+    );
+    assert_eq!(
+        operation_count(records, WriteOperation::DeleteReplacedRefreshTokens),
+        1
+    );
+    Ok(())
+}
+
+async fn seed_cleanup_expiry_rows(auth: &AuthState, cleanup_at: SystemTime) -> Result<()> {
+    let expiry = timestamp_from(cleanup_at)?;
+    let bearer = log_in(auth).await?;
+    let code = approve_code(auth, "lorebay-cli", &bearer, None).await?;
+    let device = request_device(auth).await?;
+    let session = sign_in_session(auth).await?;
+    let replaced = session["refresh_token"].as_str().unwrap().to_owned();
+    refresh_session(auth, &replaced, StatusCode::OK).await?;
+    for (table, hash_col, raw) in [
+        ("oauth_code", "code_hash", code.as_str()),
+        (
+            "device_sign_in_request",
+            "device_code_hash",
+            device["device_code"].as_str().unwrap(),
+        ),
+        ("refresh_token_history", "token_hash", replaced.as_str()),
+    ] {
+        set_time_by_hash(auth, (table, hash_col, "expires_at"), raw, expiry).await?;
+    }
+    Ok(())
 }
 
 async fn overlap_hour_write(

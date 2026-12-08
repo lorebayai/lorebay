@@ -1,3 +1,12 @@
+use sea_orm::sea_query::{Expr, ExprTrait, Iden, IntoCondition, Query, SimpleExpr};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DbErr, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder,
+    QuerySelect, TryGetable,
+};
+use uuid::Uuid;
+
+use crate::entity::refresh_token_history as history_entity;
+
 pub(crate) mod account;
 pub(crate) mod account_person;
 pub(crate) mod agent_sign_in;
@@ -9,5 +18,75 @@ pub(crate) mod refresh_token_history;
 pub(crate) mod session;
 
 pub(crate) use oauth_client::*;
+
+pub(super) fn no_refresh_history(
+    fk_col: history_entity::Column,
+    parent_entity: impl Iden + 'static,
+    parent_id: impl Iden + 'static,
+) -> SimpleExpr {
+    Expr::exists(
+        Query::select()
+            .expr(Expr::val(1))
+            .from(history_entity::Entity)
+            .and_where(
+                Expr::col((history_entity::Entity, fk_col)).equals((parent_entity, parent_id)),
+            )
+            .take(),
+    )
+    .not()
+}
+
+pub(super) async fn expired_owner_page<E, O>(
+    connection: &impl ConnectionTrait,
+    (id_col, owner_col): (E::Column, E::Column),
+    filter: impl IntoCondition,
+    after: Option<Uuid>,
+    limit: u64,
+) -> Result<Vec<(Uuid, O)>, DbErr>
+where
+    E: EntityTrait,
+    O: TryGetable + Send,
+{
+    let mut query = E::find()
+        .select_only()
+        .column(id_col)
+        .column(owner_col)
+        .filter(filter);
+    if let Some(after) = after {
+        query = query.filter(id_col.gt(after));
+    }
+    query
+        .order_by_asc(id_col)
+        .limit(limit)
+        .into_tuple::<(Uuid, O)>()
+        .all(connection)
+        .await
+}
+
+pub(super) async fn delete_matching_ids<E>(
+    connection: &impl ConnectionTrait,
+    id_col: E::Column,
+    ids: &[Uuid],
+    filter: impl IntoCondition,
+    id_of: impl Fn(&E::Model) -> Uuid,
+) -> Result<Vec<Uuid>, DbErr>
+where
+    E: EntityTrait,
+    E::Model: IntoActiveModel<E::ActiveModel>,
+{
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut deleted: Vec<Uuid> = E::delete_many()
+        .filter(id_col.is_in(ids.iter().copied()))
+        .filter(filter)
+        .exec_with_returning(connection)
+        .await?
+        .iter()
+        .map(id_of)
+        .collect();
+    deleted.sort_unstable();
+    Ok(deleted)
+}
 
 mod oauth_client;

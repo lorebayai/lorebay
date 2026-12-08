@@ -219,9 +219,18 @@ const fn wire(operation: WriteOperation) -> (&'static str, Option<EventKind>) {
         WriteOperation::CreateTenant => ("CreateTenant", Some(TENANT_CREATED)),
         WriteOperation::DeleteAgentFile => ("DeleteAgentFile", Some(FILE_VERSION_DELETED)),
         WriteOperation::DeleteCheckpoint => ("DeleteCheckpoint", None),
+        WriteOperation::DeleteExpiredAuthorizationCodes => {
+            ("DeleteExpiredAuthorizationCodes", None)
+        }
+        WriteOperation::DeleteExpiredDeviceSignInRequests => {
+            ("DeleteExpiredDeviceSignInRequests", None)
+        }
+        WriteOperation::DeleteExpiredSignIns => ("DeleteExpiredSignIns", None),
         WriteOperation::DeleteKnowledgeEntry => ("DeleteKnowledgeEntry", Some(KNOWLEDGE_REMOVED)),
+        WriteOperation::DeleteReplacedRefreshTokens => ("DeleteReplacedRefreshTokens", None),
         WriteOperation::DeleteTask => ("DeleteTask", None),
         WriteOperation::DeleteTenant => ("DeleteTenant", Some(TENANT_DELETED)),
+        WriteOperation::DeleteUnusedClients => ("DeleteUnusedClients", None),
         WriteOperation::RefuseAgentFile => ("RefuseAgentFile", Some(FILE_STORE_ENDED)),
         WriteOperation::RegisterAgentFile => ("RegisterAgentFile", None),
         WriteOperation::RejectPersonRequest => ("RejectPersonRequest", Some(REQUEST_RESOLVED)),
@@ -267,7 +276,7 @@ fn write_event(
 ) -> Result<Option<Event>> {
     let (tenant_id, account_id) = match &record.scope {
         WriteScope::Account(id) => (None, Some(require_stored_id(id)?)),
-        WriteScope::SystemCleanup => return Ok(None),
+        WriteScope::Server | WriteScope::SystemCleanup => return Ok(None),
         WriteScope::Tenant(id) => (Some(require_stored_id(id)?), None),
     };
     let actor = record.caller.as_ref().map(actor).transpose()?;

@@ -44,7 +44,7 @@ use crate::repository::session::SessionRepository;
 use crate::state::rate_window;
 use crate::{AuthState, Config, OrgTenant};
 
-const CLI_INACTIVITY_MILLIS: i64 = 90 * DAY_MILLIS;
+pub(super) const CLI_INACTIVITY_MILLIS: i64 = 90 * DAY_MILLIS;
 const REFRESH_REUSED_REASON: &str = "refresh_reused";
 
 #[derive(Debug, Error)]

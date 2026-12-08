@@ -1,3 +1,4 @@
+use chrono::DateTime;
 use reqwest::{Method, StatusCode};
 use sea_orm::ConnectionTrait;
 use serde_json::{Value, json};
@@ -20,10 +21,10 @@ async fn authorize_client_keeps_first_code_when_cleanup_contends() {
     })
     .await;
     let gate = Gate::authorization(&server).await;
-    let person = server.tokens().await;
+    let cleanup = Gate::credential_cleanup(&server).await;
+    let person = expire_one_refresh_history(&server, &server.tokens().await).await;
     create_space(&server, &person, "Team", "Shared work").await;
     let client = server.register_client("Concurrent consent").await;
-    let cleanup = Gate::credential_cleanup(&server).await;
     expire_client(&server, &client).await;
     wait(&server, 1).await;
     let approval = send(
@@ -81,6 +82,21 @@ async fn request_device_code_recovers_when_first_allocation_collides() {
     assert!(codes["user_code"].is_string());
     database.close().await.unwrap();
     server.stop().await;
+}
+
+async fn expire_one_refresh_history(server: &Server, person: &Value) -> Value {
+    let refreshed = server
+        .refresh(person["refresh_token"].as_str().unwrap())
+        .await;
+    assert_eq!(refreshed.status(), StatusCode::OK);
+    server
+        .set_timestamp_by_hash(
+            ("refresh_token_history", "token_hash", "expires_at"),
+            person["refresh_token"].as_str().unwrap(),
+            DateTime::UNIX_EPOCH.fixed_offset(),
+        )
+        .await;
+    refreshed.json::<Value>().await.unwrap()["data"].clone()
 }
 
 async fn device_request(server: &Server) -> reqwest::Response {
