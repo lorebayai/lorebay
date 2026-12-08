@@ -17,7 +17,8 @@ use url::Url;
 
 use crate::helpers::{
     Server, TEST_PASSWORD, TEST_TIMEOUT, assert_problem, authorize_for, create_space, file_key,
-    held_upload, login, raw_upload, read_headers, request, space_path, task_key, upload, upload_ok,
+    held_upload, login, millis, raw_upload, read_headers, request, space_path, task_key, upload,
+    upload_ok,
 };
 use crate::tasks::helpers::{SPACE, append, create, read, setup, space_member};
 
@@ -112,14 +113,17 @@ async fn complete_agent_file_lists_agent_file_on_task_with_size() {
         completed["completed_at"].as_i64().unwrap() >= completed["created_at"].as_i64().unwrap()
     );
     let after = read(&server, &person, &task_key(1)).await;
-    assert!(after["last_activity_at"].as_i64() >= before["last_activity_at"].as_i64());
-    assert_eq!(after["last_activity_at"], completed["completed_at"]);
+    assert!(after["last_activity_at"].as_str() >= before["last_activity_at"].as_str());
+    assert_eq!(
+        millis(&after["last_activity_at"]),
+        completed["completed_at"]
+    );
     assert_eq!(after["files"][0]["file_name"], "report.txt");
     assert_eq!(after["files"][0]["summary"], "The report");
     append(&server, &agent, &task, "Later activity").await;
     append(&server, &agent, &task, "Still later").await;
     let after = read(&server, &person, &task_key(1)).await;
-    assert!(after["last_activity_at"].as_i64() > completed["completed_at"].as_i64());
+    assert!(millis(&after["last_activity_at"]).as_i64() > completed["completed_at"].as_i64());
     assert_eq!(
         complete(&server, &agent, &task, &file_key(1))
             .await
@@ -446,7 +450,10 @@ async fn register_agent_file_fails_with_reopen_hint_when_task_is_done() {
     assert_eq!(after["state"], "done");
     assert_eq!(after["ended_at"], ended["ended_at"]);
     assert_eq!(after["files"][0]["key"], file_key(1));
-    assert_eq!(after["files"][0]["completed_at"], completed["completed_at"]);
+    assert_eq!(
+        millis(&after["files"][0]["completed_at"]),
+        completed["completed_at"]
+    );
     let reopened = set_status(&server, &agent, &task, "working").await;
     assert_eq!(reopened["files"], after["files"]);
     assert_eq!(read(&server, &person, &task_key(1)).await, reopened);

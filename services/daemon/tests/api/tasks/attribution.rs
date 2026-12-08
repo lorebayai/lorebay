@@ -2,7 +2,9 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::agent_files::helpers::{complete, register};
-use crate::helpers::{Server, authorize_for, call, request, task_key, upload_ok};
+use crate::helpers::{
+    Server, authorize_for, call, millis, request, task_key, upload_ok, with_millis,
+};
 
 use super::helpers::{SPACE, append, create, read, scratchpad, setup, tasks_path};
 
@@ -24,7 +26,10 @@ async fn get_task_preserves_each_writer_after_takeover_and_person_cancel() {
         json!({"task_id":task["task_id"]}),
     )
     .await;
-    assert_eq!(held["state_changed_at"], original["state_changed_at"]);
+    assert_eq!(
+        held["state_changed_at"],
+        millis(&original["state_changed_at"])
+    );
     assert_actor(&held, Some("Research agent"));
     let second = append(&server, &peer, &task, "Second step").await;
     complete_ok(&server, &peer, &task, &registered).await;
@@ -47,13 +52,13 @@ async fn get_task_preserves_each_writer_after_takeover_and_person_cancel() {
         json!({"space":SPACE,"task_id":task["task_id"],"include_outline":true}),
     )
     .await;
-    assert_eq!(fetched["outline"]["data"], checkpoints);
+    assert_eq!(fetched["outline"]["data"], with_millis(checkpoints.clone()));
     assert_eq!(fetched["files"][0]["agent_name"], "Research agent");
     assert_eq!(fetched["files"][1]["agent_name"], "Continuing agent");
     let canceled = cancel_task(&server, &person, &task).await;
     assert_actor(&canceled, None);
     assert_eq!(canceled["state_changed_at"], canceled["ended_at"]);
-    assert!(canceled["state_changed_at"].as_i64() >= changed["state_changed_at"].as_i64());
+    assert!(millis(&canceled["state_changed_at"]).as_i64() >= changed["state_changed_at"].as_i64());
     let fetched = call(
         &server,
         &peer,
@@ -61,7 +66,7 @@ async fn get_task_preserves_each_writer_after_takeover_and_person_cancel() {
         json!({"space":SPACE,"task_id":task["task_id"]}),
     )
     .await;
-    assert_eq!(fetched, canceled);
+    assert_eq!(fetched, with_millis(canceled.clone()));
     assert_eq!(read(&server, &person, &task_key(1)).await, canceled);
     server.stop().await;
 }
@@ -69,7 +74,12 @@ async fn get_task_preserves_each_writer_after_takeover_and_person_cancel() {
 fn assert_actor(task: &Value, agent: Option<&str>) {
     assert_eq!(task["state_changed_by"], "alice");
     assert_eq!(task["state_changed_agent_name"], json!(agent));
-    assert!(task["state_changed_at"].as_i64().unwrap() > 0);
+    assert!(
+        with_millis(task.clone())["state_changed_at"]
+            .as_i64()
+            .unwrap()
+            > 0
+    );
 }
 
 async fn complete_ok(server: &Server, agent: &Value, task: &Value, registered: &Value) {
@@ -101,11 +111,15 @@ async fn cancel_task(server: &Server, person: &Value, task: &Value) -> Value {
     let response = request(
         server,
         person,
-        Method::PATCH,
-        &format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap()),
-        json!({"state":"canceled","state_reason":"Review stopped"}),
+        Method::POST,
+        &format!(
+            "{}/{}/cancel",
+            tasks_path(),
+            task["task_id"].as_str().unwrap()
+        ),
+        json!({"reason":"Review stopped"}),
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
-    response.json::<Value>().await.unwrap()["data"].clone()
+    response.json::<Value>().await.unwrap()
 }

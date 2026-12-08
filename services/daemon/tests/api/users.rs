@@ -213,16 +213,17 @@ async fn sync_people_keeps_old_work_when_user_is_removed_and_readded() {
     let canceled = request(
         &server,
         &bob,
-        Method::PATCH,
-        &format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap()),
-        json!({"state":"canceled","state_reason":"Finished elsewhere"}),
+        Method::POST,
+        &format!(
+            "{}/{}/cancel",
+            tasks_path(),
+            task["task_id"].as_str().unwrap()
+        ),
+        json!({"reason":"Finished elsewhere"}),
     )
     .await;
     assert_eq!(canceled.status(), StatusCode::OK);
-    assert_eq!(
-        canceled.json::<Value>().await.unwrap()["data"]["person"],
-        "bob"
-    );
+    assert_eq!(canceled.json::<Value>().await.unwrap()["person"], "bob");
     assert_eq!(walk(&server, &owner, &people, "1", 99).await.len(), 2);
     server.stop().await;
 }
@@ -321,7 +322,7 @@ async fn assert_historical_task(server: &Server, owner: &Value, task: &Value) {
     assert_eq!(fetched["person"], "bob");
     assert_eq!(fetched["results"]["data"][0]["person"], "bob");
     let filtered = list_page(server, owner, &tasks_path(), &[("person", "bob")]).await;
-    assert_eq!(filtered["data"][0]["task_id"], task["task_id"]);
+    assert_eq!(filtered["items"][0]["task_id"], task["task_id"]);
 }
 
 type SchemaCatalog = BTreeMap<String, Vec<String>>;

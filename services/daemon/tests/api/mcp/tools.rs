@@ -2,8 +2,9 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    NEWEST_VERSION, authorize_for, call, call_error, call_version, create_space, initialize,
-    list_page, login, namespace_path, request, task_key,
+    NEWEST_VERSION, assert_problem, authorize_for, call, call_error, call_version, create_space,
+    initialize, list_page, login, millis, namespace_path, request, task_key, with_message,
+    with_millis,
 };
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 
@@ -19,27 +20,35 @@ mod update;
 #[tokio::test]
 async fn call_create_task_fails_with_error_result_when_argument_is_unknown() {
     let (server, person, agent) = tasks::setup().await;
-    for body in [
-        json!({"title":"Valid", "unknown":"do not echo this"}),
-        json!({"title":""}),
-        json!({"title":"   "}),
-        json!({"title":"x".repeat(201)}),
-        json!({"title":false}),
-        json!({}),
+    let malformed = (StatusCode::BAD_REQUEST, "validation.malformed");
+    let failed = (StatusCode::UNPROCESSABLE_ENTITY, "validation.failed");
+    for (body, (status, code)) in [
+        (
+            json!({"title":"Valid", "unknown":"do not echo this"}),
+            malformed,
+        ),
+        (json!({"title":""}), failed),
+        (json!({"title":"   "}), failed),
+        (json!({"title":"x".repeat(201)}), failed),
+        (json!({"title":false}), malformed),
+        (json!({}), malformed),
     ] {
         let mut arguments = body.clone();
         arguments["space"] = json!(SPACE);
         let error = call_error(&server, &agent, "create_task", arguments).await;
+        assert_eq!(error["code"], "request.invalid_body");
+        assert_eq!(error["message"], "Bad Request");
         let response = request(&server, &agent, Method::POST, &tasks_path(), body).await;
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        let problem = response.json::<Value>().await.unwrap();
-        assert_eq!(error["code"], problem["code"]);
-        assert_eq!(error["message"], problem["title"]);
-        assert_eq!(error["errors"], problem["errors"]);
+        let problem = assert_problem(response, status, code).await;
+        if status == StatusCode::UNPROCESSABLE_ENTITY {
+            assert_eq!(with_message(&problem["errors"]), error["errors"]);
+        } else {
+            assert!(!error["errors"].as_array().unwrap().is_empty());
+        }
         assert!(!error.to_string().contains("do not echo this"));
     }
     assert_eq!(
-        list_page(&server, &person, &tasks_path(), &[]).await["data"],
+        list_page(&server, &person, &tasks_path(), &[]).await["items"],
         json!([])
     );
     server.stop().await;
@@ -120,7 +129,7 @@ async fn call_create_task_returns_task_id_and_key() {
             json!({"space":SPACE, "task_id":created["task_id"]})
         )
         .await,
-        task
+        with_millis(task)
     );
     server.stop().await;
 }
@@ -160,11 +169,11 @@ async fn call_add_checkpoint_returns_task_title() {
         assert!(result["time"].as_i64().unwrap() > 0);
         let key = created["key"].as_str().unwrap();
         assert_eq!(
-            tasks::scratchpad(&server, &person, key).await,
+            with_millis(tasks::scratchpad(&server, &person, key).await),
             json!([{"time":result["time"], "agent_name":"Other agent in same party", "content":"Work recorded"}])
         );
         assert_eq!(
-            tasks::read(&server, &person, key).await["last_activity_at"],
+            millis(&tasks::read(&server, &person, key).await["last_activity_at"]),
             result["time"]
         );
     }
@@ -183,6 +192,7 @@ async fn call_add_checkpoint_fails_when_content_is_invalid() {
             json!({"task_id":task["task_id"], "content":content}),
         )
         .await;
+        assert_eq!(error["code"], "request.invalid_body");
         let response = tasks::checkpoint_request(
             &server,
             &agent,
@@ -191,9 +201,13 @@ async fn call_add_checkpoint_fails_when_content_is_invalid() {
             &content,
         )
         .await;
-        let problem = response.json::<Value>().await.unwrap();
-        assert_eq!(error["code"], problem["code"]);
-        assert_eq!(error["errors"], problem["errors"]);
+        let problem = assert_problem(
+            response,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        assert_eq!(with_message(&problem["errors"]), error["errors"]);
     }
     assert_eq!(
         tasks::scratchpad(&server, &person, &task_key(1)).await,
@@ -300,13 +314,14 @@ async fn call_list_tasks_returns_tasks_with_reusable_ids() {
     loop {
         let page = call(&server, &agent, "list_tasks", arguments.clone()).await;
         rows.extend(page["data"].as_array().unwrap().iter().cloned());
-        let mut query = vec![("page_size", "1")];
+        let mut query = vec![("limit", "1")];
         if let Some(cursor) = arguments["cursor"].as_str() {
             query.push(("cursor", cursor));
         }
+        let web = with_millis(list_page(&server, &agent, &tasks_path(), &query).await);
         assert_eq!(
-            page,
-            list_page(&server, &agent, &tasks_path(), &query).await
+            (&page["data"], &page["meta"]["next_cursor"]),
+            (&web["items"], &web["next_cursor"])
         );
         if let Some(cursor) = page["meta"]["next_cursor"].as_str() {
             arguments["cursor"] = json!(cursor);
@@ -344,15 +359,16 @@ async fn call_get_task_returns_outline_page_when_requested() {
     let mut expected = Vec::new();
     for content in ["First", "Second", "Third", "Fourth", "Fifth"] {
         let added = tasks::append(&server, &agent, &task, content).await;
-        expected
-            .push(json!({"time":added["time"], "agent_name":"Research agent", "content":content}));
+        expected.push(
+            json!({"time":millis(&added["time"]), "agent_name":"Research agent", "content":content}),
+        );
     }
     let mut arguments =
         json!({"space":SPACE, "task_id":task["task_id"], "include_outline":true, "page_size":2});
     let mut rows = Vec::new();
     loop {
         let page = call(&server, &agent, "get_task", arguments.clone()).await;
-        let mut query = vec![("include_outline", "true"), ("page_size", "2")];
+        let mut query = vec![("include_outline", "true"), ("limit", "2")];
         if let Some(cursor) = arguments["cursor"].as_str() {
             query.push(("cursor", cursor));
         }
@@ -362,9 +378,10 @@ async fn call_get_task_returns_outline_page_when_requested() {
             &format!("{}/{}", tasks_path(), task_key(1)),
             &query,
         )
-        .await["data"]
-            .clone();
-        assert_eq!(page, web);
+        .await;
+        let mut mcp = page.clone();
+        mcp["outline"] = json!({"items":page["outline"]["data"], "next_cursor":page["outline"]["meta"]["next_cursor"]});
+        assert_eq!(mcp, with_millis(web));
         rows.extend(page["outline"]["data"].as_array().unwrap().iter().cloned());
         if let Some(cursor) = page["outline"]["meta"]["next_cursor"].as_str() {
             arguments["cursor"] = json!(cursor);

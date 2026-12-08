@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 axum = { workspace = true, features = ["query"] }
+chrono.workspace = true
 futures-util.workspace = true
 lorebay-core.workspace = true
 lorebay-database.workspace = true

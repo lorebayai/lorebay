@@ -42,6 +42,8 @@ that depends on a crate under `libs/rust/` can observe.
   `space_creators` names people, anyone else is refused with
   `access.role_not_allowed` (403). Past `max_spaces`, a new space is refused
   with `space.limit_reached` (402), in a sentence naming the limit.
+- `POST /v1/namespaces/<namespace>/spaces/<space>/tasks/<task>/claim` claims
+  a task for the calling agent.
 
 ### Changed
 
@@ -79,8 +81,8 @@ that depends on a crate under `libs/rust/` can observe.
 - Web API task, Knowledge, request and file paths take an item's key or its
   ID, on reads and writes; a key needs the space in the path.
 - The task outline replaces the scratchpad on the Web API:
-  `GET /spaces/{space}/tasks/{task}/outline`, the `include_outline` query and
-  the `outline` field.
+  `GET /v1/namespaces/<namespace>/spaces/<space>/tasks/<task>/outline`, the
+  `include_outline` query and the `outline` field.
 - Knowledge refuses an entry name, or a list prefix, whose first level is
   shaped like an entry key, such as `k-3`, and file registration refuses a
   file name whose first level is shaped like a file key, such as `f-3`.
@@ -118,7 +120,8 @@ that depends on a crate under `libs/rust/` can observe.
 - SQLite earlier-release refusal messages identify `database_url` without
   exposing its value or a data-directory path.
 - Task, scratchpad and person-request list cursors with times after
-  9999-12-31 now return 400 `request.invalid_query` instead of 200 pages.
+  9999-12-31 are now refused instead of answering 200 pages: the Web API
+  answers 422 `validation.failed`, and MCP `request.invalid_query`.
   Person-request cursors with negative times make the same change.
 - `lorebayd` startup and shutdown log messages are now `listening`, `ready`
   and `stopped`, under the `lorebay_server` target.
@@ -185,6 +188,21 @@ that depends on a crate under `libs/rust/` can observe.
   `lorebayd` proxies pages to through `web_process_url`; the web process
   calls `lorebayd`'s Internal listener on the Compose network, which no
   port publishes. Compose requires `ACTIONS_KEY`.
+- **Breaking:** Tasks, their outlines and requests answer under
+  `/v1/namespaces/<namespace>/spaces/<space>`, in the list and problem shapes
+  of the other namespace routes. `PATCH …/tasks/<task>` changes `title` and
+  `result`; `POST …/tasks/<task>/finish` takes `state` `done` or `failed`
+  (with `reason`), and `POST …/tasks/<task>/cancel` takes `reason`.
+- **Breaking:** Knowledge change requests are made with
+  `POST …/knowledge/propose`, which takes an optional `task_id`, and decided
+  with `POST …/knowledge/proposals/<proposal>/approve` or `…/decline`;
+  `POST …/requests/<request>/revisions` revises a request.
+- **Breaking:** Deleting a task or a checkpoint, `…/tasks/<task>/results` and
+  setting `working`, `waiting` or `planned` through the Web API are gone; a
+  task's result versions read through
+  `GET …/tasks/<task>?include_results=true`.
+- **Breaking:** Times in Web API task and request answers are RFC 3339 UTC
+  strings with milliseconds.
 
 ### Fixed
 

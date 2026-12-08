@@ -2,7 +2,8 @@ use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    Server, create_space, knowledge_key, list_page, request, request_key, space_path,
+    Server, create_space, knowledge_key, list_page, namespace_space_path, request, request_key,
+    space_path,
 };
 
 pub const BODY_LIMIT: usize = 6 * 1024 * 1024 + 12 * (200 + 500 + 200) + 6 + 1024;
@@ -12,7 +13,15 @@ pub fn knowledge_path() -> String {
 }
 
 pub fn requests_path() -> String {
-    format!("{}/requests", space_path("team"))
+    format!("{}/requests", namespace_space_path("team"))
+}
+
+pub fn submit_path() -> String {
+    format!("{}/knowledge/propose", namespace_space_path("team"))
+}
+
+pub fn proposal_path(key: &str) -> String {
+    format!("{}/knowledge/proposals/{key}", namespace_space_path("team"))
 }
 
 pub async fn setup() -> (Server, Value) {
@@ -29,6 +38,13 @@ pub async fn data(response: Response, status: StatusCode) -> Value {
     body["data"].clone()
 }
 
+pub async fn body(response: Response, status: StatusCode) -> Value {
+    let observed = response.status();
+    let body = response.json::<Value>().await.unwrap();
+    assert_eq!(observed, status, "{body}");
+    body
+}
+
 pub fn creation(name: &str) -> Value {
     json!({"action":"create", "name":name, "summary":"Summary", "content":"Content"})
 }
@@ -37,25 +53,25 @@ pub fn by_key(key: &str) -> String {
     format!("{}/{key}", requests_path())
 }
 
-pub async fn submit(server: &Server, caller: &Value, body: Value) -> Value {
-    data(
-        request(server, caller, Method::POST, &requests_path(), body).await,
+pub async fn submit(server: &Server, caller: &Value, request_body: Value) -> Value {
+    body(
+        request(server, caller, Method::POST, &submit_path(), request_body).await,
         StatusCode::CREATED,
     )
     .await
 }
 
 pub async fn read(server: &Server, caller: &Value, key: &str) -> Value {
-    list_page(server, caller, &by_key(key), &[]).await["data"].clone()
+    list_page(server, caller, &by_key(key), &[]).await
 }
 
 pub async fn approve(server: &Server, caller: &Value, key: &str) -> Value {
-    data(
+    body(
         request(
             server,
             caller,
             Method::POST,
-            &format!("{}/approve", by_key(key)),
+            &format!("{}/approve", proposal_path(key)),
             json!({"revision":1}),
         )
         .await,
@@ -65,12 +81,12 @@ pub async fn approve(server: &Server, caller: &Value, key: &str) -> Value {
 }
 
 pub async fn reject(server: &Server, caller: &Value, key: &str) -> Value {
-    data(
+    body(
         request(
             server,
             caller,
             Method::POST,
-            &format!("{}/reject", by_key(key)),
+            &format!("{}/decline", proposal_path(key)),
             json!({"reason":"Superseded","revision":1}),
         )
         .await,
@@ -100,22 +116,19 @@ pub async fn entry(server: &Server, caller: &Value, key: &str) -> Value {
         .clone()
 }
 
-pub fn task_path(task: &Value) -> String {
-    format!(
-        "{}/tasks/{}/requests",
-        space_path("team"),
-        task["task_id"].as_str().unwrap()
-    )
+pub fn with_task(mut body: Value, task: &Value) -> Value {
+    body["task_id"] = task["task_id"].clone();
+    body
 }
 
 pub async fn submit_from_task(server: &Server, agent: &Value, task: &Value) -> Value {
-    data(
+    body(
         request(
             server,
             agent,
             Method::POST,
-            &task_path(task),
-            creation("Agent guide"),
+            &submit_path(),
+            with_task(creation("Agent guide"), task),
         )
         .await,
         StatusCode::CREATED,
@@ -149,13 +162,16 @@ pub async fn submit_deleted_targets(server: &Server, owner: &Value, agent: &Valu
         StatusCode::OK,
     )
     .await;
-    let result = data(
+    let result = body(
         request(
             server,
             agent,
             Method::POST,
-            &task_path(task),
-            json!({"action":"change","target_name":"deleted GUIDE","summary":"Restore summary"}),
+            &submit_path(),
+            with_task(
+                json!({"action":"change","target_name":"deleted GUIDE","summary":"Restore summary"}),
+                task,
+            ),
         )
         .await,
         StatusCode::CREATED,
@@ -250,21 +266,28 @@ pub fn assert_version(
     assert_eq!(version["request_key"], json!(person_request));
 }
 
-pub async fn revise(server: &Server, caller: &Value, key: &str, body: Value) -> Value {
-    data(
-        request(server, caller, Method::PATCH, &by_key(key), body).await,
-        StatusCode::OK,
+pub async fn revise(server: &Server, caller: &Value, key: &str, changes: Value) -> Value {
+    body(
+        request(
+            server,
+            caller,
+            Method::POST,
+            &format!("{}/revisions", by_key(key)),
+            changes,
+        )
+        .await,
+        StatusCode::CREATED,
     )
     .await
 }
 
 pub async fn approve_revision(server: &Server, caller: &Value, key: &str, revision: i64) -> Value {
-    data(
+    body(
         request(
             server,
             caller,
             Method::POST,
-            &format!("{}/approve", by_key(key)),
+            &format!("{}/approve", proposal_path(key)),
             json!({"revision":revision}),
         )
         .await,

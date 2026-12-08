@@ -2,8 +2,8 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    Server, authorize_for, call, call_error, create_space, list_page, list_response, login,
-    task_key,
+    Server, assert_problem, authorize_for, call, call_error, create_space, list_page,
+    list_response, login, task_key, with_message, with_millis,
 };
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 
@@ -156,30 +156,40 @@ async fn call_list_tasks_fails_when_filters_are_invalid() {
     let (server, person, agent) = tasks::setup().await;
     tasks::create(&server, &agent, SPACE, "Unchanged").await;
     let original = tasks::read(&server, &person, &task_key(1)).await;
-    for filters in [
-        json!({"keyword":""}),
-        json!({"keyword":"   "}),
-        json!({"keyword":"x".repeat(201)}),
-        json!({"state":"closed"}),
-        json!({"own_open":true,"person":"alice"}),
-        json!({"own_open":true,"state":"working"}),
-        json!({"own_open":"yes"}),
-        json!({"unknown":"private-sentinel"}),
+    let malformed = Some((StatusCode::BAD_REQUEST, "validation.malformed"));
+    let failed = Some((StatusCode::UNPROCESSABLE_ENTITY, "validation.failed"));
+    for (filters, refusal) in [
+        (json!({"keyword":""}), failed),
+        (json!({"keyword":"   "}), failed),
+        (json!({"keyword":"x".repeat(201)}), failed),
+        (json!({"state":"closed"}), failed),
+        (json!({"own_open":true,"person":"alice"}), failed),
+        (json!({"own_open":true,"state":"working"}), failed),
+        (json!({"own_open":"yes"}), malformed),
+        (json!({"unknown":"private-sentinel"}), None),
     ] {
         let mut arguments = filters.clone();
         arguments["space"] = json!(SPACE);
         let error = call_error(&server, &agent, "list_tasks", arguments).await;
-        let query = query(&filters);
-        let pairs = query
-            .iter()
-            .map(|(key, value)| (key.as_str(), value.as_str()))
-            .collect::<Vec<_>>();
-        let response = list_response(&tasks_path(), &server, &agent, &pairs).await;
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        let problem = response.json::<Value>().await.unwrap();
-        assert_eq!(error["code"], problem["code"]);
-        assert_eq!(error["message"], problem["title"]);
-        assert_eq!(error["errors"], problem["errors"]);
+        assert_eq!(error["code"], "request.invalid_query");
+        assert_eq!(error["message"], "Bad Request");
+        let problem = match refusal {
+            Some((status, code)) => {
+                let query = query(&filters);
+                let pairs = query
+                    .iter()
+                    .map(|(key, value)| (key.as_str(), value.as_str()))
+                    .collect::<Vec<_>>();
+                let response = list_response(&tasks_path(), &server, &agent, &pairs).await;
+                assert_problem(response, status, code).await
+            }
+            None => Value::Null,
+        };
+        if refusal == failed {
+            assert_eq!(with_message(&problem["errors"]), error["errors"]);
+        } else {
+            assert!(!error["errors"].as_array().unwrap().is_empty());
+        }
         assert!(!error.to_string().contains("private-sentinel"));
     }
     assert_eq!(tasks::read(&server, &person, &task_key(1)).await, original);
@@ -242,7 +252,11 @@ async fn assert_api_page(server: &Server, agent: &Value, arguments: &Value, page
         .iter()
         .map(|(key, value)| (key.as_str(), value.as_str()))
         .collect::<Vec<_>>();
-    assert_eq!(*page, list_page(server, agent, &tasks_path(), &pairs).await);
+    let web = with_millis(list_page(server, agent, &tasks_path(), &pairs).await);
+    assert_eq!(
+        (&page["data"], &page["meta"]["next_cursor"]),
+        (&web["items"], &web["next_cursor"])
+    );
 }
 
 fn query(arguments: &Value) -> Vec<(String, String)> {
@@ -253,7 +267,11 @@ fn query(arguments: &Value) -> Vec<(String, String)> {
         .filter(|(key, _)| key.as_str() != "space")
         .map(|(key, value)| {
             (
-                key.clone(),
+                if key == "page_size" {
+                    "limit".to_owned()
+                } else {
+                    key.clone()
+                },
                 value
                     .as_str()
                     .map(str::to_owned)
@@ -280,7 +298,7 @@ async fn recover_own_task(server: &Server, person: &Value, agent: &Value, task: 
     .await;
     assert_eq!(checkpoint["task_title"], "Own second");
     assert_eq!(
-        tasks::scratchpad(server, person, &task_key(2)).await,
+        with_millis(tasks::scratchpad(server, person, &task_key(2)).await),
         json!([{"time":checkpoint["time"], "agent_name":"Research agent", "content":"Recovered own task"}])
     );
 }

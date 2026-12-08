@@ -2342,8 +2342,9 @@ async fn mounted_callers_and_signed_files_keep_active_outcomes() {
         let json_header = "Content-Type: application/json\r\n";
         let space = mounted_body(&mounted_request(address, ("POST", "/api/v1/namespaces/team/spaces", Some(&person), json_header, &json!({"name":"Team","summary":"Shared work"}).to_string())).await, 201);
         let space_path = format!("/api/v1/spaces/{}", space["slug"].as_str().unwrap());
-        let task = mounted_body(&mounted_request(address, ("POST", &format!("{space_path}/tasks"), Some(agent), json_header, &json!({"title":"File work"}).to_string())).await, 201);
-        let files = format!("{space_path}/tasks/{}/files", task["data"]["task_id"].as_str().unwrap());
+        let task_path = format!("/api/v1/namespaces/team/spaces/{}/tasks", space["slug"].as_str().unwrap());
+        let task = mounted_body(&mounted_request(address, ("POST", &task_path, Some(agent), json_header, &json!({"title":"File work"}).to_string())).await, 201);
+        let files = format!("{space_path}/tasks/{}/files", task["task_id"].as_str().unwrap());
         let registered = mounted_body(&mounted_request(address, ("POST", &files, Some(agent), json_header, &json!({"file_name":"report.txt","summary":"The report"}).to_string())).await, 201);
         let file = &registered["data"];
         let file_content = "File content";
@@ -2381,8 +2382,9 @@ async fn mounted_callers_and_signed_files_refuse_after_org_deletion() {
         let json_header = "Content-Type: application/json\r\n";
         let space = mounted_body(&mounted_request(address, ("POST", "/api/v1/namespaces/team/spaces", Some(&person), json_header, &json!({"name":"Team","summary":"Shared work"}).to_string())).await, 201);
         let space_path = format!("/api/v1/spaces/{}", space["slug"].as_str().unwrap());
-        let task = mounted_body(&mounted_request(address, ("POST", &format!("{space_path}/tasks"), Some(agent), json_header, &json!({"title":"File work"}).to_string())).await, 201);
-        let files = format!("{space_path}/tasks/{}/files", task["data"]["task_id"].as_str().unwrap());
+        let task_path = format!("/api/v1/namespaces/team/spaces/{}/tasks", space["slug"].as_str().unwrap());
+        let task = mounted_body(&mounted_request(address, ("POST", &task_path, Some(agent), json_header, &json!({"title":"File work"}).to_string())).await, 201);
+        let files = format!("{space_path}/tasks/{}/files", task["task_id"].as_str().unwrap());
         let registered = mounted_body(&mounted_request(address, ("POST", &files, Some(agent), json_header, &json!({"file_name":"report.txt","summary":"The report"}).to_string())).await, 201);
         let file = &registered["data"];
         let upload = Url::parse(file["upload_url"].as_str().unwrap())?;
@@ -2441,7 +2443,6 @@ async fn mounted_callers_and_signed_files_refuse_after_org_deletion() {
         assert_eq!(credential_body(response, StatusCode::NOT_FOUND).await?["code"], "not_found.generic");
         assert_eq!(credentials().await?, agents_before);
         revoke_database.connection().clone().close().await?;
-        let task_path = format!("{space_path}/tasks");
         for call in [
             ("GET", "/api/v1/namespaces/team/spaces", Some(person.as_str()), "", ""),
             ("POST", task_path.as_str(), Some(agent), json_header, r#"{"title":"Refused"}"#),
