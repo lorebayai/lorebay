@@ -65,8 +65,8 @@ pub(crate) enum Command {
     },
     /// Sign in through a browser on this or another computer.
     Login {
-        #[arg(help = "Lorebay server URL, such as https://lorebay.example.com")]
-        server_url: String,
+        #[arg(help = "Server host or one of its addresses, such as lorebay.example.com")]
+        server: String,
         #[arg(long, help = "Print the sign-in URL instead of opening a browser")]
         no_browser: bool,
         #[arg(
@@ -99,6 +99,8 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: TaskCommand,
     },
+    #[command(external_subcommand)]
+    Unsupported(Vec<String>),
     /// Find people to add to a space.
     User {
         #[command(subcommand)]

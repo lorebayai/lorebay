@@ -22,13 +22,13 @@ use crate::constants::{
 
 use crate::credentials::Store;
 use crate::error::{Failure, Result};
-use crate::http::{CLIENT_ID, Http, Metadata, server_url, sign_in_from_tokens};
+use crate::http::{CLIENT_ID, Http, Metadata, sign_in_from_tokens};
 use crate::output;
 
 pub(crate) async fn login(store: &Store, address: &str, no_browser: bool) -> Result<()> {
-    let server = server_url(address)?;
     let http = Http::new()?;
-    let metadata = http.metadata(&server).await?;
+    let bases = http.discover(address).await?;
+    let metadata = http.metadata(&bases).await?;
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let attempt = Attempt::builder()
         .state(random()?)
@@ -58,7 +58,7 @@ pub(crate) async fn login(store: &Store, address: &str, no_browser: bool) -> Res
             ],
         )
         .await?;
-    let sign_in = sign_in_from_tokens(server.to_string(), attempt.metadata.token_endpoint, tokens);
+    let sign_in = sign_in_from_tokens(bases, attempt.metadata.token_endpoint, tokens);
     let _lock = store.lock().await?;
     store.save(&sign_in)
 }

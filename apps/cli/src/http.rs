@@ -12,11 +12,11 @@ use typed_builder::TypedBuilder;
 use url::{Host, Url};
 
 use crate::constants::{
-    CLI_CONNECTION, CLI_USAGE, CLIENT_ID_FIELD, CODE, CODE_VERIFIER, DEVICE_CODE, ERROR,
-    GRANT_TYPE, LOGIN_HINT, MESSAGE, REFRESH_TOKEN, SIGN_IN_PATH, STATUS,
+    CLI_CONNECTION, CLI_USAGE, CLIENT_ID_FIELD, CODE, CODE_VERIFIER, DEVICE_CODE, DISCOVERY_PATH,
+    ERROR, GRANT_TYPE, LOGIN_HINT, MESSAGE, REFRESH_TOKEN, SIGN_IN_PATH, STATUS,
 };
 
-use crate::credentials::{CliSignIn, Store, now};
+use crate::credentials::{Bases, CliSignIn, Store, now};
 use crate::error::{Failure, Result};
 
 pub(crate) const CLIENT_ID: &str = "lorebay-cli";
@@ -68,9 +68,44 @@ impl Http {
             .build())
     }
 
-    pub async fn metadata(&self, server: &Url) -> Result<Metadata> {
-        // TODO(#352): discover the configured API base.
-        let url = endpoint(server, "/.well-known/oauth-authorization-server/api")?;
+    pub async fn discover(&self, address: &str) -> Result<Bases> {
+        let url = server_url(address)?
+            .join(DISCOVERY_PATH)
+            .map_err(|_| invalid_url())?;
+        let response = self
+            .client
+            .get(url)
+            .send()
+            .await
+            .map_err(Failure::connection)?;
+        let discovery: Discovery =
+            serde_json::from_value(decode(response, &[]).await?).map_err(|_| invalid_response())?;
+        let bases = discovery.bases;
+        for base in [&bases.web, &bases.api, &bases.mcp]
+            .into_iter()
+            .chain(bases.previews.iter())
+        {
+            let url = Url::parse(base).map_err(|_| invalid_response())?;
+            if !allowed(&url) {
+                return Err(Failure::local(
+                    CLI_CONNECTION,
+                    "The server's discovery answer lists an address that isn't HTTPS (or HTTP on this machine) with no user, query or fragment.",
+                ));
+            }
+        }
+        Ok(bases)
+    }
+
+    pub async fn metadata(&self, bases: &Bases) -> Result<Metadata> {
+        let api = Url::parse(&bases.api).map_err(|_| invalid_response())?;
+        if !allowed(&api) {
+            return Err(outside_bases());
+        }
+        let mut url = api.clone();
+        url.set_path(&format!(
+            "/.well-known/oauth-authorization-server{}",
+            api.path().trim_end_matches('/')
+        ));
         let response = self
             .client
             .get(url)
@@ -87,7 +122,7 @@ impl Http {
         .into_iter()
         .chain(metadata.device_authorization_endpoint.iter())
         {
-            same_server(server, address)?;
+            on_bases(bases, address)?;
         }
         Ok(metadata)
     }
@@ -150,8 +185,7 @@ impl Http {
     }
 
     pub async fn refresh(&self, store: &Store, sign_in: CliSignIn) -> Result<CliSignIn> {
-        let server = server_url(&sign_in.server_url)?;
-        same_server(&server, &sign_in.token_endpoint)?;
+        on_bases(&sign_in.bases, &sign_in.token_endpoint)?;
         let result = self
             .tokens(
                 &sign_in.token_endpoint,
@@ -170,7 +204,7 @@ impl Http {
             }
             Err(error) => return Err(error),
         };
-        let sign_in = sign_in_from_tokens(sign_in.server_url, sign_in.token_endpoint, tokens);
+        let sign_in = sign_in_from_tokens(sign_in.bases, sign_in.token_endpoint, tokens);
         store.save(&sign_in)?;
         Ok(sign_in)
     }
@@ -182,8 +216,7 @@ impl Http {
         path: &str,
         body: Option<&Value>,
     ) -> Result<Response> {
-        let server = server_url(&sign_in.server_url)?;
-        let url = endpoint(&server, path)?;
+        let url = api_url(&sign_in.bases, path)?;
         let mut request = self
             .client
             .request(method, url)
@@ -216,49 +249,30 @@ pub(crate) async fn logout(store: &Store) -> Result<()> {
     }
 }
 
-pub(crate) fn server_url(text: &str) -> Result<Url> {
-    let url = Url::parse(text).map_err(|_| invalid_url())?;
-    let loopback = match url.host() {
-        Some(Host::Domain("localhost")) => true,
-        Some(Host::Ipv4(address)) => address.is_loopback(),
-        Some(Host::Ipv6(address)) => address.is_loopback(),
-        _ => false,
-    };
-    if url.host().is_none()
-        || !(url.scheme() == "https" || url.scheme() == "http" && loopback)
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-        || url.path() != "/"
-    {
-        return Err(invalid_url());
-    }
-    Ok(url)
-}
-
-pub(crate) fn same_server(server: &Url, address: &str) -> Result<()> {
+pub(crate) fn on_bases(bases: &Bases, address: &str) -> Result<()> {
     let url = Url::parse(address).map_err(|_| invalid_response())?;
-    if url.origin() != server.origin()
+    let on_base = [&bases.web, &bases.api, &bases.mcp]
+        .into_iter()
+        .filter_map(|base| Url::parse(base).ok())
+        .filter(allowed)
+        .any(|base| base.origin() == url.origin());
+    if !on_base
         || !url.username().is_empty()
         || url.password().is_some()
         || url.fragment().is_some()
     {
-        return Err(Failure::local(
-            CLI_CONNECTION,
-            "The server returned an endpoint on another server.",
-        ));
+        return Err(outside_bases());
     }
     Ok(())
 }
 
 pub(crate) fn sign_in_from_tokens(
-    server_url: String,
+    bases: Bases,
     token_endpoint: String,
     tokens: Tokens,
 ) -> CliSignIn {
     CliSignIn::builder()
-        .server_url(server_url)
+        .bases(bases)
         .token_endpoint(token_endpoint)
         .access_token(tokens.access_token)
         .refresh_token(tokens.refresh_token)
@@ -309,6 +323,12 @@ pub(crate) fn decode_body(status: StatusCode, body: Value, secrets: &[&str]) -> 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(35);
 
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct Discovery {
+    bases: Bases,
+}
+
 async fn end_sign_in(store: &Store, mut sign_in: CliSignIn) -> Result<()> {
     let http = Http::new()?;
     let mut refreshed = false;
@@ -349,9 +369,49 @@ fn redact(value: &mut Value, secrets: &[&str]) {
     }
 }
 
-fn endpoint(server: &Url, path: &str) -> Result<Url> {
-    let url = server.join(path).map_err(|_| invalid_url())?;
-    same_server(server, url.as_str())?;
+fn outside_bases() -> Failure {
+    Failure::local(
+        CLI_CONNECTION,
+        "The server returned an endpoint outside its bases.",
+    )
+}
+
+fn allowed(url: &Url) -> bool {
+    let loopback = match url.host() {
+        Some(Host::Domain("localhost")) => true,
+        Some(Host::Ipv4(address)) => address.is_loopback(),
+        Some(Host::Ipv6(address)) => address.is_loopback(),
+        _ => false,
+    };
+    url.host().is_some()
+        && (url.scheme() == "https" || url.scheme() == "http" && loopback)
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none()
+}
+
+fn api_url(bases: &Bases, path: &str) -> Result<Url> {
+    let api = Url::parse(&bases.api).map_err(|_| invalid_response())?;
+    let url = Url::parse(&format!("{}{path}", bases.api.trim_end_matches('/')))
+        .map_err(|_| invalid_response())?;
+    if !allowed(&api) || url.origin() != api.origin() {
+        return Err(outside_bases());
+    }
+    Ok(url)
+}
+
+fn server_url(text: &str) -> Result<Url> {
+    let text = if text.contains("://") {
+        text.to_owned()
+    } else {
+        format!("https://{text}")
+    };
+    let mut url = Url::parse(&text).map_err(|_| invalid_url())?;
+    if !allowed(&url) {
+        return Err(invalid_url());
+    }
+    url.set_path("/");
     Ok(url)
 }
 
@@ -362,6 +422,6 @@ fn invalid_response() -> Failure {
 fn invalid_url() -> Failure {
     Failure::local(
         CLI_USAGE,
-        "Use an HTTPS server origin, or HTTP on localhost, 127.0.0.0/8 or ::1; omit credentials, paths, queries and fragments.",
+        "Name the server by its host, such as lorebay.example.com, or one of its addresses: HTTPS, or HTTP on localhost, 127.0.0.0/8 or ::1, with no credentials, query or fragment.",
     )
 }

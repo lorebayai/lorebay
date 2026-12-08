@@ -112,7 +112,7 @@ pub(crate) fn display_value(value: &Value) -> String {
     }
 }
 
-const API_ROOT: &str = "http://localhost/api/v1/";
+const API_ROOT: &str = "http://localhost/v1/";
 
 fn next_page(command: &str, page: &Page, cursor: &str, mode: OutputMode) -> String {
     let size = page
