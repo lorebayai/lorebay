@@ -12,6 +12,12 @@ pub async fn reject_device_login(server: &Server, error: &str) -> Output {
     let url = format!("http://{}", listener.local_addr().unwrap());
     let replies = [
         (
+            "GET /v1/discovery ".to_owned(),
+            "200 OK",
+            json!({"bases": {"web": url.clone(), "api": format!("{url}/api"),
+                "mcp": format!("{url}/mcp"), "previews": null}}),
+        ),
+        (
             "GET /.well-known/oauth-authorization-server/api ".to_owned(),
             "200 OK",
             json!({

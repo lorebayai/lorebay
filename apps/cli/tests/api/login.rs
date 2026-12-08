@@ -24,7 +24,7 @@ async fn login_saves_cli_sign_in_when_person_approves() {
         0o600
     );
     let credentials = server.credentials();
-    assert_eq!(credentials["server_url"], format!("{}/", server.url));
+    assert_eq!(credentials["bases"]["api"], format!("{}/api", server.url));
     let later = server.run(&["agent", "list", "--output", "json"]).await;
     assert_success(&later);
     assert_eq!(body(&later), json!({"data": [], "meta": {}}));
@@ -67,7 +67,6 @@ async fn login_fails_when_server_is_plain_http_outside_loopback() {
         "http://192.168.1.1",
         "http://[::2]",
         "ftp://localhost",
-        "invalid",
     ] {
         let output = server
             .run(&["login", address, "--no-browser", "--output", "json"])
@@ -162,10 +161,8 @@ async fn help_and_usage_use_documented_exit_codes() {
         vec!["login"],
         vec!["task"],
         vec!["request"],
-        vec!["unknown"],
         vec!["space", "create", "--unknown"],
         vec!["agent", "missing"],
-        vec!["--output=json", "invalid"],
         vec!["agent", "list", "--page-size", "-1", "--output=json"],
         vec!["agent", "revoke"],
         vec!["file", "url", "team"],

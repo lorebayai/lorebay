@@ -34,6 +34,9 @@ that depends on a crate under `libs/rust/` can observe.
   Internal and Render listeners beside Public. Internal also answers health.
 - `lorebayd` serves read-only Knowledge-change request cards to chat apps
   that support MCP Apps. Pending cards label the proposed entry action.
+- The CLI exits 7 with `server.feature_unsupported` for a command group it
+  doesn't build in, before any call, and for a server's 501
+  `server.feature_unsupported`.
 
 ### Changed
 
@@ -53,9 +56,8 @@ that depends on a crate under `libs/rust/` can observe.
   path. While serving these embedded pages, `lorebayd` refuses an API
   origin different from web. Authorization-server and
   protected-resource metadata mirror on every web, API and MCP origin.
-  Protected-resource metadata follows the `mcp` release gate. The CLI
-  queries the default `/.well-known/oauth-authorization-server/api` metadata
-  path. Access tokens carrying the former issuer are rejected.
+  Protected-resource metadata follows the `mcp` release gate. Access
+  tokens carrying the former issuer are rejected.
 - With the local blob store at its default path, `lorebayd` startup creates
   `blobs/` in its data directory.
 - Item keys use one letter: tasks `T-1`, Knowledge entries `K-1`, requests
@@ -142,6 +144,11 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** MCP `get_task` names its task by `task_id` instead of
   `key`, and takes `include_outline` instead of `include_scratchpad`.
   Task answers carry `outline` instead of `scratchpad`.
+- **Breaking:** `lorebay login` takes a server's host or any of its bases,
+  reads `GET /v1/discovery` at that origin and keeps every base it lists
+  with the sign-in. Commands call the API base, OAuth metadata comes from
+  it, and credentials go only to the listed bases' origins. A sign-in saved
+  by an earlier build must sign in again.
 
 ### Fixed
 
