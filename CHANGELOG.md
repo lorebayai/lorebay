@@ -190,6 +190,13 @@ that depends on a crate under `libs/rust/` can observe.
   replace the scratchpad names; `TaskTarget.task_id` also takes the task's key
   when `path_space` names its space; `KnowledgeInputError::KeyShapedName` and
   `AgentFileTextError::KeyShapedName` are new.
+- **Breaking:** Users-file synchronization joins, restores and removes org
+  people through their account and `account_person` link. A first join
+  links a new person as `member`; rejoining keeps the linked person's ID,
+  name and first-added time without restoring space roles. Removal keeps
+  the account, personal namespace and link. Several removed people sharing
+  a username no longer refuse startup. Core's `removed_people_by_username`
+  is removed.
 - **Breaking:** `WriteOperation` gains `CreateAccount`; `WriteScope` gains
   `Account`. Auth's create migration adds `account`, `account_identity` and
   `account_person`; recreate existing databases. Each new users-file name
@@ -243,10 +250,9 @@ that depends on a crate under `libs/rust/` can observe.
   Removed people retain their names and first-added times; changes skip
   removed identities. Username filters prefer the active holder or a sole
   historical identity, with no match for ambiguous history.
-- **Breaking:** User synchronization considers active people for removal,
-  restores a sole removed candidate with its original identity and name,
-  and refuses ambiguous restoration at startup. Existing databases must
-  be recreated because the tenancy create migration changed.
+- **Breaking:** User synchronization considers active people for removal.
+  Existing databases must be recreated because the tenancy create
+  migration changed.
 - **Breaking:** The create migration adds `server_setting`; start with fresh
   databases. Its UUIDv7 singleton stores NULL for unlimited quotas, storage
   in bytes, and JSON selectors defaulting to `everyone` and `server_admins`.

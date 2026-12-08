@@ -61,20 +61,6 @@ impl<C: ConnectionTrait> PersonRepository<'_, C> {
             .await
     }
 
-    pub async fn removed_by_username(
-        &self,
-        tenant: &str,
-        username: &str,
-    ) -> Result<Vec<Model>, DbErr> {
-        Entity::find()
-            .filter(Column::TenantId.eq(stored_id(tenant)))
-            .filter(Column::Username.eq(username))
-            .filter(Column::RemovedAt.is_not_null())
-            .limit(2)
-            .all(self.connection)
-            .await
-    }
-
     pub async fn by_username(&self, tenant: &str, username: &str) -> Result<Option<Model>, DbErr> {
         let mut people = Entity::find()
             .filter(Column::TenantId.eq(stored_id(tenant)))
