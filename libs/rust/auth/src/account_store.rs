@@ -54,8 +54,9 @@ pub enum AccountFeature {
 pub enum AccountFlow {
     EmailChange,
     Recovery,
-    SignIn,
+    SessionToken,
     SignUp,
+    SocialSignIn,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -59,7 +59,7 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
     vec![
         tool(
             ToolName::ListSpaces,
-            "List your spaces with keys, names, summaries, your agent role and caller_person, the name of the person you act for. Pass caller_person as person to list_tasks to find that person's tasks, including finished tasks. Follow next_cursor with cursor to read the next page.",
+            "List your spaces with slugs, names, summaries, your agent role and caller_person, the name of the person you act for. Pass caller_person as person to list_tasks to find that person's tasks, including finished tasks. Follow next_cursor with cursor to read the next page.",
             paged(json!({})),
             &[],
             true,
@@ -69,11 +69,11 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         list_tasks(),
         tool(
             ToolName::GetTask,
-            "Read a task by space and key such as T-1, including who set its state and when, its result and result_version, and files with each registering agent. Set include_scratchpad for checkpoints or include_results for result history, newest first with each writer and time. Choose at most one; page_size and cursor page that history.",
+            "Read a task by space and task_id, including who set its state and when, its result and result_version, and files with each registering agent. Set include_outline for its checkpoints or include_results for result history, newest first with each writer and time. Choose at most one; page_size and cursor page that history.",
             paged(
-                json!({"space":space(), "key":{"type":"string"}, "include_scratchpad":{"type":"boolean", "default":false}, "include_results":{"type":"boolean", "default":false}}),
+                json!({"space":space(), "task_id":{"type":"string"}, "include_outline":{"type":"boolean", "default":false}, "include_results":{"type":"boolean", "default":false}}),
             ),
-            &["space", "key"],
+            &["space", "task_id"],
             true,
         ),
         tool(
@@ -132,7 +132,7 @@ fn tool(
 }
 
 fn space() -> Value {
-    json!({"type":"string", "description":"Space key, such as SPACE-1."})
+    json!({"type":"string", "description":"Space slug, such as team."})
 }
 
 fn paged(properties: Value) -> Value {
@@ -192,7 +192,7 @@ fn get_agent_file_url() -> (ToolName, Tool) {
 fn create_task() -> (ToolName, Tool) {
     tool(
         ToolName::CreateTask,
-        "Create a working task and hold it, or pass planned=true to queue it for a later claim. Use a space such as SPACE-1 and a nonempty title. Save the returned task_id for writes; the key is for reads. Returns the task title too.",
+        "Create a working task and hold it, or pass planned=true to queue it for a later claim. Use a space such as team and a nonempty title. Save the returned task_id; every other task tool takes it. Returns the task title too.",
         json!({"space": space(), "title": {"type":"string", "minLength":1, "maxLength":TITLE_MAX_CHARACTERS}, "planned":{"type":"boolean", "default":false}}),
         &["space", "title"],
         false,
@@ -219,7 +219,7 @@ fn update_task() -> (ToolName, Tool) {
 fn list_tasks() -> (ToolName, Tool) {
     tool(
         ToolName::ListTasks,
-        "List a space's tasks, newest activity first. Filter by person, agent, state or keyword in titles/results. own_open selects your party's working and waiting tasks and cannot combine with person or state. claimable selects planned tasks and requires a non-viewer agent. Rows include task_id for writes. Repeat the same filters with cursor to read the next page.",
+        "List a space's tasks, newest activity first. Filter by person, agent, state or keyword in titles/results. own_open selects your party's working and waiting tasks and cannot combine with person or state. claimable selects planned tasks and requires a non-viewer agent. Rows include task_id for every other task tool. Repeat the same filters with cursor to read the next page.",
         task_list_properties(),
         &["space"],
         true,

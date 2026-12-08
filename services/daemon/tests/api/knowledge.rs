@@ -2,8 +2,8 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    api, assert_problem, authorize_for, create_space, knowledge_key, list, list_page,
-    list_response, login, request, space_path, two_people, walk,
+    assert_problem, authorize_for, create_space, knowledge_key, list, list_page, list_response,
+    login, namespace_path, request, space_path, two_people, walk,
 };
 use crate::tasks::helpers::space_member;
 
@@ -104,7 +104,7 @@ async fn list_knowledge_versions_succeeds_when_caller_is_viewer() {
             caller,
             &format!(
                 "{}/knowledge/by-key/{}",
-                space_path("SPACE-2"),
+                space_path("private"),
                 knowledge_key(1)
             ),
             StatusCode::NOT_FOUND,
@@ -116,7 +116,7 @@ async fn list_knowledge_versions_succeeds_when_caller_is_viewer() {
                 &server,
                 caller,
                 Method::GET,
-                &format!("{}/knowledge/deleted", space_path("SPACE-2")),
+                &format!("{}/knowledge/deleted", space_path("private")),
                 Value::Null,
             )
             .await,
@@ -301,7 +301,7 @@ async fn list_deleted_knowledge_returns_deleted_entries_only() {
     create_space(&server, &owner, "Second", "Other").await;
     for other in [
         resource(&by_key(&knowledge_key(1)), "versions"),
-        format!("{}/knowledge/deleted", space_path("SPACE-2")),
+        format!("{}/knowledge/deleted", space_path("second")),
     ] {
         assert_problem(
             list_response(&other, &server, &owner, &[("cursor", cursor)]).await,
@@ -843,12 +843,19 @@ async fn create_knowledge_entry_fails_when_content_exceeds_size_limit() {
     }
     let body = padded_body(
         json!({"name":"Space","summary":"Summary"}).to_string(),
-        2 * CONTENT_LIMIT + 1,
+        CONTENT_LIMIT + 1,
     );
     assert_problem(
-        raw(&server, &owner, Method::POST, &api("/spaces"), body).await,
+        raw(
+            &server,
+            &owner,
+            Method::POST,
+            &namespace_path("/spaces"),
+            body,
+        )
+        .await,
         StatusCode::PAYLOAD_TOO_LARGE,
-        "request.body_too_large",
+        "validation.payload_too_large",
     )
     .await;
     assert_eq!(

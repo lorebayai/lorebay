@@ -16,17 +16,17 @@ it, in task titles, checkpoints, results or Knowledge.
 
 ### 1. Choose the space
 
-The project records its space key, such as `SPACE-1`, in its committed agent
-instructions file that the harness loaded, so the whole team shares the key:
+The project records its space slug, such as `team`, in its committed agent
+instructions file that the harness loaded, so the whole team shares the slug:
 in both `AGENTS.md` and `CLAUDE.md` when the project has them as separate
 files, and in the file the harness loads when the project has neither.
 
-- **A key is recorded:** use that space only when `list_spaces` returns it;
+- **A slug is recorded:** use that space only when `list_spaces` returns it;
   otherwise record nothing in that project, also when the person is in exactly
-  one space. Change a recorded key only when the person says to.
-- **No key, one space:** use it.
-- **No key, several spaces:** the person names the space once per project,
-  and you record its key in those files. Until then, list the person's spaces,
+  one space. Change a recorded slug only when the person says to.
+- **No slug, one space:** use it.
+- **No slug, several spaces:** the person names the space once per project,
+  and you record its slug in those files. Until then, list the person's spaces,
   suggest one by name and summary, and use it only after the person confirms.
   If nobody can confirm, don't guess: make no further call to the MCP server
   in this session, and say why in the output.
@@ -58,7 +58,7 @@ Every session has a task, even one that only answers questions, except when:
 When a task was already created in any of those cases:
 
 - if the person may delete it, tell them to run
-  `lorebay task delete <space> <task-id>`, giving its space key and its task ID,
+  `lorebay task delete <space> <task-id>`, giving its space slug and its task ID,
   not its key such as `T-12`;
 - if they may no longer delete it, leave the task as it is (a viewer's agent
   cannot change or end it), give no delete command, and tell the person once:

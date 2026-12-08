@@ -1,13 +1,17 @@
 use std::net::IpAddr;
 
 use anyhow::anyhow;
-use lorebay_core::{TenantError, lock_tenant_for_write, person_by_id, person_matches_identity};
+use lorebay_core::TenantError;
 use lorebay_database::Database;
+use lorebay_http::address_key;
 use lorebay_types::{Secret, now_millis, sha256_hex};
 use sea_orm::{DatabaseConnection, DatabaseTransaction, DbErr, Set, SqlErr, TransactionTrait};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
+use super::access::{
+    account_matches_identity, active_linked_person, linked_person, lock_account_link,
+};
 use super::authorization::CLI_CLIENT_ID;
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::person_sign_in::{LoginError, Tokens, create_sign_in, new_refresh_token};
@@ -85,8 +89,10 @@ pub(crate) async fn request_device_code(
 ) -> Result<DeviceCodes, DeviceError> {
     check_rate_limit(
         state.identity.rate_limits.as_ref(),
-        DEVICE_SIGN_IN_PREFIX,
-        address,
+        &state
+            .identity
+            .hash_key
+            .limiter_key(DEVICE_SIGN_IN_PREFIX, &address_key(address)),
         &state.identity.device_window,
     )
     .await?;
@@ -141,8 +147,10 @@ pub(crate) async fn read_device_request(
     caller.person()?;
     check_rate_limit(
         state.identity.rate_limits.as_ref(),
-        DEVICE_VERIFICATION_PREFIX,
-        input.address,
+        &state
+            .identity
+            .hash_key
+            .limiter_key(DEVICE_VERIFICATION_PREFIX, &address_key(input.address)),
         &state.identity.device_verification_window,
     )
     .await?;
@@ -173,13 +181,20 @@ pub(crate) async fn decide_device_request(
     let caller = caller.person()?;
     check_rate_limit(
         state.identity.rate_limits.as_ref(),
-        DEVICE_VERIFICATION_PREFIX,
-        input.address,
+        &state
+            .identity
+            .hash_key
+            .limiter_key(DEVICE_VERIFICATION_PREFIX, &address_key(input.address)),
         &state.identity.device_verification_window,
     )
     .await?;
     let transaction = begin_write(database).await?;
-    lock_tenant_for_write(&transaction, &caller.tenant_id).await?;
+    let link = lock_account_link(
+        &transaction,
+        require_stored_id(&caller.account_id)?,
+        &caller.tenant_id,
+    )
+    .await?;
     let repository = DeviceSignInRequestRepository::builder()
         .connection(&transaction)
         .build();
@@ -194,6 +209,9 @@ pub(crate) async fn decide_device_request(
     let mut model: ActiveModel = row.into();
     let status = match decision {
         DeviceDecision::Approve => {
+            active_linked_person(&transaction, &caller.tenant_id, link)
+                .await?
+                .ok_or(LoginError::Unauthorized)?;
             model.account_id = Set(Some(require_stored_id(&caller.account_id)?));
             DeviceStatus::Approved
         }
@@ -283,11 +301,10 @@ async fn complete_device_request(
     let account_id = row.account_id.as_ref().ok_or(DeviceError::InvalidGrant)?;
     // TODO(#351): read the tenant from the CLI sign-in request.
     let tenant_id = state.org_tenant.get().ok_or(DeviceError::InvalidGrant)?;
-    let account = person_by_id(transaction, tenant_id, &account_id.to_string())
+    let account = linked_person(transaction, *account_id, tenant_id)
         .await?
-        .filter(|account| account.removed_at.is_none())
         .ok_or(DeviceError::InvalidGrant)?;
-    let (_, tokens) = create_sign_in(state, transaction, account).await?;
+    let (_, tokens) = create_sign_in(state, transaction, *account_id, &account.username).await?;
     Ok(tokens)
 }
 
@@ -335,7 +352,8 @@ async fn lock_device_request(
         .read_by_device_hash(hash)
         .await?
         .ok_or(DeviceError::InvalidGrant)?;
-    if discovered.account_id.is_none() {
+    let mut account = discovered.account_id;
+    if account.is_none() {
         // Rolling back the savepoint releases a stale discovery's request lock.
         let attempt = transaction.begin().await?;
         let row = DeviceSignInRequestRepository::builder()
@@ -348,6 +366,7 @@ async fn lock_device_request(
             attempt.commit().await?;
             return Ok(row);
         }
+        account = row.account_id;
         attempt.rollback().await?;
     }
     let Some(tenant) = state.org_tenant.get() else {
@@ -358,7 +377,8 @@ async fn lock_device_request(
         let _ = device_poll(&row, now_millis().map_err(anyhow::Error::from)?)?;
         return Err(DeviceError::InvalidGrant);
     };
-    if let Err(error) = lock_tenant_for_write(transaction, tenant).await {
+    let account = account.ok_or(DeviceError::InvalidGrant)?;
+    if let Err(error) = lock_account_link(transaction, account, tenant).await {
         if matches!(error, TenantError::NotFound) {
             let row = repository
                 .read_by_device_hash(hash)
@@ -366,7 +386,7 @@ async fn lock_device_request(
                 .ok_or(DeviceError::InvalidGrant)?;
             if device_poll(&row, now_millis().map_err(anyhow::Error::from)?)?.is_none()
                 && let Some(account) = row.account_id
-                && !person_matches_identity(transaction, &account.to_string(), None).await?
+                && !account_matches_identity(transaction, account, None).await?
             {
                 return Err(DeviceError::InvalidGrant);
             }
@@ -376,6 +396,7 @@ async fn lock_device_request(
     repository
         .by_device_hash(hash)
         .await?
+        .filter(|row| row.account_id == Some(account))
         .ok_or(DeviceError::InvalidGrant)
 }
 

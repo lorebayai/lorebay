@@ -5,7 +5,7 @@ use crate::helpers::{
     Server, assert_problem, authorize_for, create_space, file_key, login, request, space_path,
     task_key, upload, upload_ok,
 };
-use crate::tasks::helpers::{SPACE, create, read, setup, space_member, tasks_path};
+use crate::tasks::helpers::{SPACE, create, read, setup, space_member};
 
 use super::helpers::{complete, register, set_status};
 
@@ -46,7 +46,7 @@ async fn delete_agent_file_fails_when_caller_is_agent() {
     let task = create(&server, &agent, SPACE, "Agent cannot delete").await;
     let agent_file = uploaded(&server, &agent, &task).await;
     let before = read(&server, &person, &task_key(1)).await;
-    for space in [SPACE, "SPACE-999"] {
+    for space in [SPACE, "missing"] {
         assert_problem(
             remove(&server, &agent, space, &task, &file_key(1)).await,
             StatusCode::FORBIDDEN,
@@ -85,7 +85,7 @@ async fn delete_agent_file_fails_when_agent_file_belongs_to_another_person() {
     upload_ok(&server, &own_agent_file, "Owner removed file").await;
     space_member(&server, &owner, Method::DELETE, "").await;
     create_space(&server, &bob, "Other", "Bob space").await;
-    for (space, code) in [("SPACE-2", "task.not_found"), (SPACE, "space.not_found")] {
+    for (space, code) in [("other", "task.not_found"), (SPACE, "space.not_found")] {
         assert_problem(
             remove(&server, &bob, space, &task, &file_key(1)).await,
             StatusCode::NOT_FOUND,
@@ -171,60 +171,6 @@ async fn delete_agent_file_fails_when_agent_file_is_in_another_task() {
             .len(),
         2
     );
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn delete_task_removes_content_of_its_agent_files() {
-    let (server, person, agent) = setup().await;
-    let task = create(&server, &agent, SPACE, "Task with files").await;
-    let completed = uploaded(&server, &agent, &task).await;
-    let pending = register(&server, &agent, &task).await;
-    upload_ok(&server, &pending, "Unreported upload").await;
-    register(&server, &agent, &task).await;
-    let other = create(&server, &agent, SPACE, "Other task").await;
-    let retained = uploaded(&server, &agent, &other).await;
-    for agent_file in [&completed, &pending] {
-        assert_exists(&server, agent_file).await;
-    }
-    assert_deleted(
-        request(
-            &server,
-            &person,
-            Method::DELETE,
-            &format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap()),
-            Value::Null,
-        )
-        .await,
-    )
-    .await;
-    for agent_file in [&completed, &pending] {
-        upload_ok(&server, agent_file, "Deleted task file location").await;
-        assert_problem(
-            complete(&server, &agent, &task, agent_file["key"].as_str().unwrap()).await,
-            StatusCode::NOT_FOUND,
-            "task.not_found",
-        )
-        .await;
-    }
-    assert_problem(
-        request(
-            &server,
-            &person,
-            Method::GET,
-            &format!("{}/{}", tasks_path(), task_key(1)),
-            Value::Null,
-        )
-        .await,
-        StatusCode::NOT_FOUND,
-        "task.not_found",
-    )
-    .await;
-    assert_eq!(
-        read(&server, &person, &task_key(2)).await["files"][0]["key"],
-        file_key(4)
-    );
-    assert_exists(&server, &retained).await;
     server.stop().await;
 }
 

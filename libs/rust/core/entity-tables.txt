@@ -8,6 +8,7 @@ space_knowledge
 space_knowledge_version
 space_person
 space_person_request
+space_slug
 space_task
 space_task_result
 space_tenant

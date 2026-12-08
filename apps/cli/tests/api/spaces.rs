@@ -50,12 +50,12 @@ async fn member_add_lets_second_person_list_space() {
         if mode == "json" {
             assert_eq!(
                 body(&list),
-                json!({"data": [{"key": space, "name": "Team", "summary": "Team work", "role": "viewer", "caller_person": SECOND_USERNAME}], "meta": {}})
+                json!({"data": [{"slug": space, "name": "Team", "summary": "Team work", "role": "viewer", "caller_person": SECOND_USERNAME}], "meta": {}})
             );
         } else {
             assert_eq!(
                 String::from_utf8(list.stdout).unwrap(),
-                format!("Key\tName\tSummary\tRole\n{space}\tTeam\tTeam work\tviewer\n")
+                format!("Slug\tName\tSummary\tRole\n{space}\tTeam\tTeam work\tviewer\n")
             );
         }
     }
@@ -79,7 +79,7 @@ async fn space_rename_updates_name_and_summary() {
         ])
         .await;
     assert_success(&changed);
-    let expected = json!({"data": {"key": space, "name": "Renamed", "summary": "New summary", "role": "owner", "caller_person": server.username}, "meta": {}});
+    let expected = json!({"data": {"slug": space, "name": "Renamed", "summary": "New summary", "role": "owner", "caller_person": server.username}, "meta": {}});
     assert_eq!(body(&changed), expected);
     let shown = server
         .run(&["space", "show", &space, "--output", "json"])
@@ -90,7 +90,7 @@ async fn space_rename_updates_name_and_summary() {
     assert_success(&human);
     assert_eq!(
         String::from_utf8(human.stdout).unwrap(),
-        format!("Key: {space}\nName: Renamed\nSummary: New summary\nRole: owner\n")
+        format!("Slug: {space}\nName: Renamed\nSummary: New summary\nRole: owner\n")
     );
     for arguments in [vec!["--name", "Final"], vec!["--summary", "Final summary"]] {
         let mut command = vec!["space", "change", &space];
@@ -233,7 +233,7 @@ async fn lists_return_one_page_and_preserve_roster_order() {
     pages(
         &server,
         &["space", "list"],
-        "key",
+        "slug",
         &[&first, &second, &third],
     )
     .await;
@@ -283,7 +283,7 @@ async fn space_output_preserves_multiline_text_and_escapes_terminal_controls() {
     assert_eq!(list.lines().count(), 2);
     assert!(list.contains("Line one\\nLine two\\tTab\\u{1b}[0m\\r"));
     let shown = server
-        .run(&["space", "show", "SPACE-1", "--output", "json"])
+        .run(&["space", "show", "team-31m", "--output", "json"])
         .await;
     assert_success(&shown);
     assert_eq!(body(&shown)["data"]["name"], name);

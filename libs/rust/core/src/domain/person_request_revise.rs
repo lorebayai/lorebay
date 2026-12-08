@@ -42,7 +42,10 @@ pub async fn revise_person_request_with_space(
     key: &str,
     changes: Option<KnowledgeChanges>,
 ) -> Result<(RevisedPersonRequest, PersonRequestSpace), PersonRequestError> {
-    write.begin_operation(Some(caller))?;
+    let operation = WriteOperation::RevisePersonRequest;
+    write
+        .begin_operation(caller, operation, Some(space))
+        .await??;
     let space = check_space(write.access(), caller, space, WRITE_ROLES).await?;
     let item = ItemRef::parse(KeyKind::Request, key);
     let requests = PersonRequestRepository::builder()
@@ -87,17 +90,13 @@ pub async fn revise_person_request_with_space(
         ItemRef::Key(number),
     )
     .await?;
-    write.record(
-        WriteOperation::RevisePersonRequest,
-        &caller.tenant_id,
-        vec![refs],
-    );
+    write.record(operation, &caller.tenant_id, vec![refs]);
     Ok((
         RevisedPersonRequest {
             person_request: result,
             was_outdated,
         },
-        space.space.into(),
+        space.into(),
     ))
 }
 

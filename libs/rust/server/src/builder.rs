@@ -10,13 +10,15 @@ use axum::Router;
 use axum::extract::FromRef;
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
-    AccountStore, AuthState, ConsentPages, FileUserStore, Identity, MCP_SURFACE, OrgTenant,
-    UserStore, caller_resolver, default_account_store, default_bot_check, default_consent_pages,
-    default_sign_in_methods, default_sign_up_policy, default_token_verifier, sync_people,
+    AccountStore, AuthState, ConsentPages, FileUserStore, Identity, OrgTenant, UserStore,
+    default_account_store, default_bot_check, default_consent_pages, default_sign_in_methods,
+    default_sign_up_policy, default_token_verifier, sync_people,
 };
-use lorebay_core::{ChangeConsumer, Entitlements, LibraryState, default_entitlements};
+use lorebay_core::{
+    AllowAll, CallerPolicy, ChangeConsumer, Entitlements, LibraryState, default_entitlements,
+};
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, MigrateError, migrate};
-use lorebay_http::default_rate_limit_store;
+use lorebay_http::{DatabaseRateLimitStore, RateLimitStore, default_rate_limit_store};
 use lorebay_jobs::{Job, JobLeases, default_job_leases};
 use lorebay_live::default_live_bus;
 use lorebay_mcp::McpTool;
@@ -27,7 +29,7 @@ use lorebay_storage::{
     default_key_provider, purge_functions,
 };
 use lorebay_types::{Bases, Clock, Parts, Surface, SystemClock};
-use sea_orm::DatabaseConnection;
+use sea_orm::{DatabaseConnection, DbBackend};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
@@ -42,11 +44,11 @@ use crate::listeners::Listeners;
 use crate::refusals::{check_public_routes, check_routes, check_server_jobs};
 use crate::release_gates::released;
 use crate::router::Routers;
-use crate::server_setting;
 use crate::{
     AppState, HostRoute, LocalDirectory, MigrationRefusal, OrgDirectory, OssMigrator,
     ServerCommand, ServerConfig, ServerError, default_org_directory,
 };
+use crate::{discovery, server_setting};
 
 // TODO(#347): replace host worker loops with registered jobs.
 /// Starts one host loop from the opened parts; it returns once `stopped` turns true.
@@ -78,9 +80,11 @@ impl Server {
         if config.storage.key_file.is_none() {
             config.storage.key_file = Some(config.data_directory.join("keys"));
         }
+        if config.storage.path.is_none() {
+            config.storage.path = Some(config.data_directory.join("blobs"));
+        }
         let mut parts = Parts::default();
         parts.insert(default_account_store(&config.identity));
-        parts.insert(default_blob_store(&config.storage));
         parts.insert(default_bot_check(&config.identity));
         parts.insert(default_entitlements(&config.core));
         parts.insert(default_job_leases(&config.jobs));
@@ -94,6 +98,7 @@ impl Server {
         parts.insert(default_sign_up_policy(&config.identity));
         parts.insert(default_token_verifier(&config.identity));
         parts.insert::<Arc<dyn Clock>>(Arc::new(SystemClock));
+        parts.insert::<Arc<dyn CallerPolicy>>(Arc::new(AllowAll));
         insert_sections(&mut parts, &config);
         ServerBuilder {
             config,
@@ -127,6 +132,12 @@ impl ServerBuilder {
         let (routers, ready, _) = self.assemble().await?;
         ready.store(true, Ordering::Release);
         Ok(routers.public)
+    }
+
+    /// Replaces `AllowAll`, which allows every call.
+    pub fn caller_policy(mut self, caller_policy: Arc<dyn CallerPolicy>) -> Self {
+        self.parts.insert(caller_policy);
+        self
     }
 
     /// Bypasses process argument parsing in `run` with the host's parsed command.
@@ -302,11 +313,14 @@ impl ServerBuilder {
             .insert([oss_consumers(&self.config), take(&mut self.consumers)].concat());
         self.parts.insert(jobs);
         self.parts.insert(take(&mut self.mcp_tools));
-        self.parts.insert(released(&self.config, self.surfaces));
+        let (released, surfaces) = released(&self.config, self.surfaces);
+        self.parts.insert(released);
         if self.config.bases.web.is_none() {
             tracing::info!("bases.web is not set; using the default http://127.0.0.1:8080");
         }
         self.parts.insert(bases);
+        self.parts
+            .insert(discovery::build(&self.parts, &self.routes, &surfaces)?);
         let (state, database) = self.open_parts().await?;
         let ready = Arc::new(AtomicBool::new(false));
         let routers = Routers::new(
@@ -314,6 +328,7 @@ impl ServerBuilder {
             take(&mut self.routes),
             ready.clone(),
             &self.config.http,
+            &self.config.roles,
         );
         Ok((routers, ready, database))
     }
@@ -326,10 +341,23 @@ impl ServerBuilder {
             )
         })?;
         let options = self.migrate().await?;
+        let blobs = default_blob_store(&self.config.storage)
+            .await
+            .context("could not open the blob store selected by storage.blob_store")?;
+        self.parts.insert(blobs);
         let database = Database::connect(&options).await?;
         self.parts.insert(database.clone());
         self.parts.insert(database.connection().clone());
         let result = async {
+            if database.connection().get_database_backend() == DbBackend::Postgres {
+                let clock = self
+                    .parts
+                    .get::<Arc<dyn Clock>>()
+                    .context("missing Clock")?;
+                self.parts.insert::<Arc<dyn RateLimitStore>>(Arc::new(
+                    DatabaseRateLimitStore::new(database.clone(), clock),
+                ));
+            }
             server_setting::initialize(&database, &self.parts).await?;
             let org_tenant = OrgTenant::default();
             self.parts.insert(org_tenant.clone());
@@ -437,13 +465,7 @@ impl ServerBuilder {
                     )
                 })?,
         );
-        let library = library_state(
-            settings,
-            database,
-            caller_resolver(&self.parts, MCP_SURFACE)?,
-            storage.clone(),
-            org_tenant,
-        )?;
+        let library = library_state(settings, database, &self.parts, storage.clone(), org_tenant)?;
         self.parts.insert(storage);
         self.parts.insert(library);
         Ok(())

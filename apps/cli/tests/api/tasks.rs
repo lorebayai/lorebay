@@ -279,7 +279,7 @@ async fn task_reads_preserve_server_errors_and_encoded_path_segments() {
                 "task.not_found",
             ),
             (
-                vec!["task", "list", "SPACE-1/../SPACE-1?query#fragment%"],
+                vec!["task", "list", "team/../team?query#fragment%"],
                 "space.not_found",
             ),
             (

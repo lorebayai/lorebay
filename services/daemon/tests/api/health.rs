@@ -17,8 +17,8 @@ use tokio::time::timeout;
 use url::Url;
 
 use crate::helpers::{
-    Directory, STARTUP_TIMEOUT, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, api,
-    create_space, list, sqlite_database, write_users,
+    Directory, STARTUP_TIMEOUT, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, create_space,
+    list, namespace_path, sqlite_database, write_users,
 };
 
 #[tokio::test]
@@ -30,6 +30,7 @@ async fn readiness_command_reports_ready_and_unreachable_servers() {
         &config,
         json!({"database_url":format!("sqlite:{}", server.directory.path().join("probe.sqlite3").display()), "org":{"name":"Team", "slug":"team"}, "listen_address": "127.0.0.1:0",
             "bases":{"web":"https://lorebay.test","api":"https://api.lorebay.test/v2"},
+            "identity": {"hash_key": Server::TEST_HASH_KEY},
             "telemetry":{"otlp_endpoint":"file:///tmp/lorebay-collector"}}).to_string(),
     )
     .unwrap();
@@ -94,7 +95,7 @@ async fn restart_preserves_spaces_and_sign_ins() {
     let directory = server.stop().await;
     let restarted = Server::restart_serving(directory).await;
     assert_eq!(
-        list(&restarted, &person, &api("/spaces")).await,
+        list(&restarted, &person, &namespace_path("/spaces")).await,
         json!([space])
     );
     assert_eq!(
@@ -198,8 +199,9 @@ async fn shut_down_completes_in_flight_request() {
             assert_eq!(
                 serde_json::from_str::<Value>(body).unwrap(),
                 json!({
-                    "type": "about:blank", "title": "Not Found", "status": 404,
-                    "code": "http.not_found", "errors": []
+                    "type": "about:blank", "title": "Not found", "status": 404,
+                    "code": "not_found.generic",
+                    "detail": "The path doesn't exist or you don't have access.", "exit_code": 4
                 })
             );
         };
@@ -661,6 +663,7 @@ async fn executable_config(directory: &Path, data: &Path, database_url: Option<S
             "data_directory": data,
             "database_url": database_url.unwrap_or_else(|| format!("sqlite:{}", data.join("lorebay.sqlite3").display())),
             "org": {"name":"Team", "slug":"team"},
+            "identity": {"hash_key": Server::TEST_HASH_KEY},
         })
         .to_string(),
     )
@@ -944,6 +947,17 @@ async fn startup_refuses_missing_required_key_naming_it() {
     let output = refused_config(&config, &settings).await;
     assert!(String::from_utf8_lossy(&output.stderr).contains("database_url"));
     assert!(!data.exists());
+    settings["database_url"] = json!(format!("sqlite:{}", data.join("lorebay.sqlite3").display()));
+    for key in [None, Some("not-a-valid-secret-key")] {
+        settings["identity"] = key.map_or_else(|| json!({}), |key| json!({"hash_key": key}));
+        let output = refused_config(&config, &settings).await;
+        let diagnostic = String::from_utf8_lossy(&output.stderr);
+        assert!(diagnostic.contains("identity.hash_key"));
+        if let Some(key) = key {
+            assert!(!diagnostic.contains(key));
+        }
+        assert!(!data.exists());
+    }
 }
 
 #[tokio::test]

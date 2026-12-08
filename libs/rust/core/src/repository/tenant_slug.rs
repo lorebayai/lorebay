@@ -20,17 +20,16 @@ impl<C: ConnectionTrait> TenantSlugRepository<'_, C> {
     }
 
     pub async fn claim(&self, slug: &str, tenant: &str) -> Result<u64, DbErr> {
+        let tenant = require_stored_id(tenant)?;
         Entity::insert(ActiveModel {
             slug: Set(slug.to_owned()),
-            tenant_id: Set(require_stored_id(tenant)?),
+            tenant_id: Set(tenant),
             retained_at: Set(None),
         })
         .on_conflict(
             OnConflict::column(Column::Slug)
-                .update_columns([Column::TenantId, Column::RetainedAt])
-                .action_and_where(
-                    Expr::col((Entity, Column::TenantId)).eq(require_stored_id(tenant)?),
-                )
+                .update_column(Column::RetainedAt)
+                .action_and_where(Expr::col((Entity, Column::TenantId)).eq(tenant))
                 .to_owned(),
         )
         .exec_without_returning(self.connection)

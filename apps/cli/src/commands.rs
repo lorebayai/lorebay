@@ -3,7 +3,8 @@ use serde_json::Value;
 use url::{Position, Url};
 
 use crate::constants::{
-    CLI_CONNECTION, CLI_USAGE, CLIENT_ID_FIELD, DATA, HUMAN_OUTPUT, JSON_OUTPUT, META,
+    CLI_CONNECTION, CLI_USAGE, CLIENT_ID_FIELD, DATA, FEATURE_UNSUPPORTED, HUMAN_OUTPUT,
+    JSON_OUTPUT, META,
 };
 
 use crate::args::{AgentCommand, Command, OutputMode, Page};
@@ -36,14 +37,14 @@ pub(crate) async fn run(command: Command, mode: OutputMode) -> Result<Outcome> {
         Command::AgentFile { command } => agent_files::run(command, &store).await,
         Command::Knowledge { command } => knowledge::run(command, &store, mode).await,
         Command::Login {
-            server_url,
+            server,
             no_browser,
             device,
         } => {
             if device {
-                device::login(&store, &server_url).await?;
+                device::login(&store, &server).await?;
             } else {
-                login::login(&store, &server_url, no_browser).await?;
+                login::login(&store, &server, no_browser).await?;
             }
             Ok(Outcome::completion("Signed in."))
         }
@@ -52,6 +53,7 @@ pub(crate) async fn run(command: Command, mode: OutputMode) -> Result<Outcome> {
         Command::Checkpoint { command } => checkpoints::run(command, &store).await,
         Command::Space { command } => spaces::run(command, &store, mode).await,
         Command::Task { command } => tasks::run(command, &store, mode).await,
+        Command::Unsupported(arguments) => Err(unsupported(&arguments)),
         Command::User { command } => users::run(command, &store, mode).await,
         Command::Logout => {
             http::logout(&store).await?;
@@ -75,10 +77,18 @@ pub(crate) async fn run(command: Command, mode: OutputMode) -> Result<Outcome> {
     }
 }
 
+pub(crate) fn unsupported(arguments: &[String]) -> Failure {
+    let group = arguments.first().map_or("", String::as_str);
+    Failure::local(
+        FEATURE_UNSUPPORTED,
+        format!("This Lorebay server doesn't support {group}."),
+    )
+}
+
 const AGENTS: &str = "agents";
 
 async fn list(store: &Store, page: Page, mode: OutputMode) -> Result<Outcome> {
-    let mut url = Url::parse("http://localhost/api/v1/agents")
+    let mut url = Url::parse("http://localhost/v1/agents")
         .map_err(|_| Failure::local(CLI_USAGE, "Could not construct the agents path."))?;
     if let Some(size) = page.page_size {
         url.query_pairs_mut()

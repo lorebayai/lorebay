@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 use crate::helpers::{
     ACCEPT_TYPES, NEWEST_VERSION, Server, VERSION_HEADER, authorize_for, call, call_error,
-    knowledge_key, list_page, login, mcp_path, request_body, request_key, task_key,
+    knowledge_key, list_page, login, mcp_path, request_body, request_key, task_key, with_millis,
 };
 use crate::knowledge::helpers::{CONTENT_LIMIT, padded_body};
 use crate::person_requests::helpers::{self as person_requests, requests_path};
@@ -39,7 +39,7 @@ async fn call_create_person_request_returns_task_title_and_pending_person_reques
         read["task_title"] = json!("Improve guide");
         read["space_key"] = json!(SPACE);
         read["space_name"] = json!("Team");
-        assert_eq!(result, read);
+        assert_eq!(result, with_millis(read));
     }
     assert_eq!(
         person_requests::entry(&server, &person, &knowledge_key(1)).await["name"],
@@ -51,7 +51,7 @@ async fn call_create_person_request_returns_task_title_and_pending_person_reques
     );
     assert_invalid_person_requests(&server, &agent, &task).await;
     assert_eq!(
-        list_page(&server, &person, &requests_path(), &[]).await["data"]
+        list_page(&server, &person, &requests_path(), &[]).await["items"]
             .as_array()
             .unwrap()
             .len(),
@@ -74,7 +74,7 @@ async fn call_create_person_request_fails_when_task_belongs_to_another_party() {
         "space.permission_required"
     );
     assert_eq!(
-        list_page(&server, &person, &requests_path(), &[]).await["data"],
+        list_page(&server, &person, &requests_path(), &[]).await["items"],
         json!([])
     );
     server.stop().await;
@@ -128,7 +128,7 @@ async fn call_create_person_request_accepts_content_at_size_limit() {
     assert_eq!(error["code"], "request.invalid_body");
     assert_eq!(error["errors"][0]["field"], "content");
     assert_eq!(
-        list_page(&server, &person, &requests_path(), &[]).await["data"]
+        list_page(&server, &person, &requests_path(), &[]).await["items"]
             .as_array()
             .unwrap()
             .len(),
@@ -153,13 +153,14 @@ async fn call_list_person_requests_matches_keyword() {
     let mut rows = Vec::new();
     loop {
         let page = call(&server, &agent, "list_requests", arguments.clone()).await;
-        let mut query = vec![("keyword", "NEEDLE"), ("page_size", "1")];
+        let mut query = vec![("keyword", "NEEDLE"), ("limit", "1")];
         if let Some(cursor) = arguments["cursor"].as_str() {
             query.push(("cursor", cursor));
         }
+        let web = with_millis(list_page(&server, &person, &requests_path(), &query).await);
         assert_eq!(
-            page,
-            list_page(&server, &person, &requests_path(), &query).await
+            (&page["data"], &page["meta"]["next_cursor"]),
+            (&web["items"], &web["next_cursor"])
         );
         assert!(page["data"][0].get("new_content").is_none());
         rows.push(page["data"][0]["key"].clone());
@@ -201,15 +202,18 @@ async fn call_list_person_requests_returns_only_matching_status() {
             json!({"space":SPACE, "status":status, "keyword":"guide"}),
         )
         .await;
-        assert_eq!(
-            result,
+        let web = with_millis(
             list_page(
                 &server,
                 &person,
                 &requests_path(),
-                &[("status", status), ("keyword", "guide")]
+                &[("status", status), ("keyword", "guide")],
             )
-            .await
+            .await,
+        );
+        assert_eq!(
+            (&result["data"], &result["meta"]["next_cursor"]),
+            (&web["items"], &web["next_cursor"])
         );
         assert_eq!(result["data"].as_array().unwrap().len(), 1);
         assert_eq!(result["data"][0]["key"], key);
@@ -252,7 +256,7 @@ async fn call_get_person_request_returns_rejection_reason() {
     let mut read = person_requests::read(&server, &person, &request_key(1)).await;
     read["space_key"] = json!(SPACE);
     read["space_name"] = json!("Team");
-    assert_eq!(rejected, read);
+    assert_eq!(rejected, with_millis(read));
     assert_eq!(rejected["new_content"], "Proposed content");
     assert_eq!(rejected["status"], "rejected");
     assert_eq!(rejected["reject_reason"], "Superseded");

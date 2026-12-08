@@ -108,7 +108,7 @@ pub async fn add_person(
     id: &str,
     input: PersonDetails,
 ) -> Result<Person, PersonError> {
-    write.begin_operation(None)?;
+    write.begin_server_operation()?;
     write.check_tenant(tenant)?;
     let target = lock_tenant_for_person_change(write.transaction(), tenant).await?;
     let repository = PersonRepository::builder()
@@ -131,7 +131,9 @@ pub async fn add_person(
             write.finish_without_record();
             return Ok(existing.into());
         }
-        return restore_person(write, existing).await;
+        let model = restore_person(&repository, existing).await?;
+        record_person(write, WriteOperation::AddPerson, &model);
+        return Ok(model.into());
     }
     if repository
         .active_by_username(tenant, &input.username)
@@ -166,21 +168,14 @@ pub async fn add_person(
     Ok(model.into())
 }
 
-async fn restore_person(
-    write: &mut Write<'_>,
+async fn restore_person<C: ConnectionTrait>(
+    repository: &PersonRepository<'_, C>,
     person: space_person::Model,
-) -> Result<Person, PersonError> {
+) -> Result<space_person::Model, PersonError> {
     let mut model = person.into_active_model();
     model.removed_at = Set(None);
     model.left = Set(false);
-    let model = PersonRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .update(model)
-        .await
-        .map_err(person_update_error)?;
-    record_person(write, WriteOperation::AddPerson, &model);
-    Ok(model.into())
+    repository.update(model).await.map_err(person_update_error)
 }
 
 /// Products authorize this feed operation and commit their own effects in the handed transaction.
@@ -190,7 +185,7 @@ pub async fn change_person(
     id: &str,
     input: PersonDetails,
 ) -> Result<Person, PersonError> {
-    write.begin_operation(None)?;
+    write.begin_server_operation()?;
     write.check_tenant(tenant)?;
     lock_tenant_for_person_change(write.transaction(), tenant).await?;
     let repository = PersonRepository::builder()
@@ -232,7 +227,7 @@ pub async fn remove_person(
     tenant: &str,
     id: &str,
 ) -> Result<Person, PersonError> {
-    write.begin_operation(None)?;
+    write.begin_server_operation()?;
     write.check_tenant(tenant)?;
     lock_tenant_for_person_change(write.transaction(), tenant).await?;
     let repository = PersonRepository::builder()
@@ -328,23 +323,6 @@ pub async fn active_person_by_username<'a>(
         .map(Into::into))
 }
 
-/// Returns at most two removed candidates, sufficient to refuse ambiguous restoration.
-pub async fn removed_people_by_username<'a>(
-    connection: impl Into<DatabaseExecutor<'a>>,
-    tenant: &str,
-    username: &str,
-) -> Result<Vec<Person>, TenantError> {
-    let connection = &person_read_connection(connection.into(), tenant).await?;
-    Ok(PersonRepository::builder()
-        .connection(connection)
-        .build()
-        .removed_by_username(tenant, username)
-        .await?
-        .into_iter()
-        .map(Into::into)
-        .collect())
-}
-
 async fn person_read_connection<'a>(
     connection: DatabaseExecutor<'a>,
     tenant: &str,
@@ -371,7 +349,6 @@ pub async fn list_people(
     caller: &Caller,
     options: PageOptions,
 ) -> Result<Page<Person>, PersonError> {
-    caller.person()?;
     options.validate()?;
     let version = format!("users-v1:{}", caller.tenant_id);
     let after = options
@@ -382,7 +359,8 @@ pub async fn list_people(
         })
         .transpose()?;
     state
-        .run_read(async |handle| {
+        .run_read(caller, "list_people", None, async |handle| {
+            caller.person()?;
             require_live_tenant(handle.transaction(), &caller.tenant_id).await?;
             let mut rows = PersonRepository::builder()
                 .connection(handle.transaction())

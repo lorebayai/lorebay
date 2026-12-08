@@ -93,7 +93,7 @@ async fn space_create_repeats_json_body_when_sign_in_refreshes_after_unauthorize
         ])
         .await;
     assert_success(&output);
-    let expected = json!({"data": {"key": "SPACE-1", "name": "Retry team", "summary": "Real body", "role": "owner", "caller_person": proxy.server.username}, "meta": {}});
+    let expected = json!({"data": {"slug": "retry-team", "name": "Retry team", "summary": "Real body", "role": "owner", "caller_person": proxy.server.username}, "meta": {}});
     assert_eq!(body(&output), expected);
     let requests = proxy.requests.lock().await;
     assert_eq!(requests.len(), 2);
@@ -111,7 +111,7 @@ async fn space_create_repeats_json_body_when_sign_in_refreshes_after_unauthorize
     assert!(proxy.server.credentials()["refresh_token"] != previous_refresh);
     let shown = proxy
         .server
-        .run(&["space", "show", "SPACE-1", "--output", "json"])
+        .run(&["space", "show", "retry-team", "--output", "json"])
         .await;
     assert_success(&shown);
     assert_eq!(body(&shown), expected);
@@ -237,15 +237,9 @@ async fn login_refuses_metadata_endpoint_on_another_server() {
 
 #[tokio::test]
 async fn login_device_waits_at_slower_pace_when_server_requests_slow_down() {
-    let proxy = Proxy::configured(json!({"identity": {"device_poll_interval_seconds": 1,
-        "device_request_lifetime_seconds": 25}}))
-    .await;
-    proxy.fault.store(DEVICE_SLOW_DOWN, Ordering::SeqCst);
-    let login = proxy.device_login().await;
-    proxy.wait_for_polls(2).await;
-    proxy.server.decide_device(&login, "approve").await;
-    assert_success(&login.finish().await);
-    let requests = proxy.requests.lock().await;
+    let identity =
+        json!({"device_poll_interval_seconds": 1, "device_request_lifetime_seconds": 25});
+    let requests = approved_device_polls(identity, DEVICE_SLOW_DOWN, 2).await;
     assert!(requests.len() >= 2);
     assert_eq!(requests[0]["status"], 400);
     assert_eq!(requests[0]["error"], "slow_down");
@@ -258,55 +252,35 @@ async fn login_device_waits_at_slower_pace_when_server_requests_slow_down() {
     assert!(last["error"].is_null());
     assert_minimum_spacing(&requests[..1], 1000);
     assert_minimum_spacing(&requests[1..], 6000);
-    assert_success(&proxy.server.run(&["agent", "list"]).await);
 }
 
 #[tokio::test]
 async fn login_device_retries_when_connection_is_interrupted() {
-    let proxy = Proxy::configured(json!({"identity": {"device_poll_interval_seconds": 2}})).await;
-    proxy.fault.store(DEVICE_DISCONNECT, Ordering::SeqCst);
-    let login = proxy.device_login().await;
-    proxy.wait_for_polls(3).await;
-    proxy.server.decide_device(&login, "approve").await;
-    assert_success(&login.finish().await);
-    let requests = proxy.requests.lock().await;
+    let identity = json!({"device_poll_interval_seconds": 2});
+    let requests = approved_device_polls(identity, DEVICE_DISCONNECT, 3).await;
     assert!(requests[0]["status"].is_null());
     assert_poll_order(&requests[1..], &[]);
     assert_minimum_spacing(&requests[..1], 2000);
     assert_minimum_spacing(&requests[1..2], 4000);
     assert_minimum_spacing(&requests[2..], 2000);
-    assert_success(&proxy.server.run(&["agent", "list"]).await);
 }
 
 #[tokio::test]
 async fn login_device_retries_when_server_returns_errors() {
-    let proxy = Proxy::configured(json!({"identity": {"device_poll_interval_seconds": 1,
-        "device_request_lifetime_seconds": 20}}))
-    .await;
-    proxy.fault.store(DEVICE_UNAVAILABLE, Ordering::SeqCst);
-    let login = proxy.device_login().await;
-    proxy.wait_for_polls(3).await;
-    proxy.server.decide_device(&login, "approve").await;
-    assert_success(&login.finish().await);
-    let requests = proxy.requests.lock().await;
+    let identity =
+        json!({"device_poll_interval_seconds": 1, "device_request_lifetime_seconds": 20});
+    let requests = approved_device_polls(identity, DEVICE_UNAVAILABLE, 3).await;
     assert_poll_order(&requests, &[503, 500]);
     assert_minimum_spacing(&requests[1..2], 2000);
     assert_minimum_spacing(&requests[2..3], 4000);
     assert_minimum_spacing(&requests[3..], 1000);
-    assert_success(&proxy.server.run(&["agent", "list"]).await);
 }
 
 #[tokio::test]
 async fn login_device_restores_slower_pace_when_server_recovers() {
-    let proxy = Proxy::configured(json!({"identity": {"device_poll_interval_seconds": 1,
-        "device_request_lifetime_seconds": 45}}))
-    .await;
-    proxy.fault.store(DEVICE_SLOW_DOWN_OUTAGE, Ordering::SeqCst);
-    let login = proxy.device_login().await;
-    proxy.wait_for_polls(3).await;
-    proxy.server.decide_device(&login, "approve").await;
-    assert_success(&login.finish().await);
-    let requests = proxy.requests.lock().await;
+    let identity =
+        json!({"device_poll_interval_seconds": 1, "device_request_lifetime_seconds": 45});
+    let requests = approved_device_polls(identity, DEVICE_SLOW_DOWN_OUTAGE, 3).await;
     assert_eq!(requests.len(), 4);
     assert_eq!(
         requests
@@ -318,37 +292,24 @@ async fn login_device_restores_slower_pace_when_server_recovers() {
     assert!(requests[1]["elapsed_ms"].as_u64().unwrap() >= 6000);
     assert!(requests[2]["elapsed_ms"].as_u64().unwrap() >= 12000);
     assert!((6000..9000).contains(&requests[3]["elapsed_ms"].as_u64().unwrap()));
-    assert_success(&proxy.server.run(&["agent", "list"]).await);
 }
 
 #[tokio::test]
 async fn login_device_retries_at_server_pace_when_rate_limited() {
-    let proxy = Proxy::configured(json!({"identity": {"device_poll_interval_seconds": 1}})).await;
-    proxy.fault.store(DEVICE_RATE_LIMIT, Ordering::SeqCst);
-    let login = proxy.device_login().await;
-    proxy.wait_for_polls(3).await;
-    proxy.server.decide_device(&login, "approve").await;
-    assert_success(&login.finish().await);
-    let requests = proxy.requests.lock().await;
+    let identity = json!({"device_poll_interval_seconds": 1});
+    let requests = approved_device_polls(identity, DEVICE_RATE_LIMIT, 3).await;
     assert_poll_order(&requests, &[429, 429]);
     assert_minimum_spacing(&requests[1..2], 2000);
     assert_minimum_spacing(&requests[2..], 1000);
-    assert_success(&proxy.server.run(&["agent", "list"]).await);
 }
 
 #[tokio::test]
 async fn login_device_waits_until_date_when_rate_limited() {
-    let proxy = Proxy::configured(json!({"identity": {"device_poll_interval_seconds": 1}})).await;
-    proxy.fault.store(DEVICE_RATE_LIMIT_DATE, Ordering::SeqCst);
-    let login = proxy.device_login().await;
-    proxy.wait_for_polls(3).await;
-    proxy.server.decide_device(&login, "approve").await;
-    assert_success(&login.finish().await);
-    let requests = proxy.requests.lock().await;
+    let identity = json!({"device_poll_interval_seconds": 1});
+    let requests = approved_device_polls(identity, DEVICE_RATE_LIMIT_DATE, 3).await;
     assert_poll_order(&requests, &[429, 429]);
     assert_minimum_spacing(&requests[1..2], 2000);
     assert_minimum_spacing(&requests[2..], 1000);
-    assert_success(&proxy.server.run(&["agent", "list"]).await);
 }
 
 #[tokio::test]
@@ -576,6 +537,17 @@ impl Proxy {
         self.server.decide(&login.link, "approve").await;
         assert_success(&login.finish().await);
     }
+}
+
+async fn approved_device_polls(identity: Value, fault: u8, polls: usize) -> Vec<Value> {
+    let proxy = Proxy::configured(json!({ "identity": identity })).await;
+    proxy.fault.store(fault, Ordering::SeqCst);
+    let login = proxy.device_login().await;
+    proxy.wait_for_polls(polls).await;
+    proxy.server.decide_device(&login, "approve").await;
+    assert_success(&login.finish().await);
+    assert_success(&proxy.server.run(&["agent", "list"]).await);
+    proxy.requests.lock().await.clone()
 }
 
 fn assert_poll_order(requests: &[Value], prefix: &[u16]) {

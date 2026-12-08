@@ -20,14 +20,16 @@ use lorebay_core::{
     resolve_space,
 };
 use lorebay_database::{Database, DatabaseOptions, is_database_timeout};
+use lorebay_http::{ClientIp, RateLimitStore};
 use lorebay_server::{LocalDirectory, Server, ServerCommand};
 use lorebay_types::Parts;
 use lorebay_web_api::LocalFilesError;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, Func, LockBehavior, LockType, Query};
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DbBackend, FromQueryResult, SqliteTransactionMode,
-    TransactionOptions, TransactionTrait,
+    AccessMode, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, DbErr,
+    FromQueryResult, IsolationLevel, RuntimeErr, SqliteTransactionMode, TransactionOptions,
+    TransactionTrait,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -54,11 +56,12 @@ use crate::helpers::{
 
 const COMMIT_REFUSED: &str = "commit refused by host adapter";
 const PASSWORD: &str = "test-password";
+const PEOPLE: &str = "/namespaces/team/people";
 
 #[tokio::test]
 async fn sync_people_refuses_empty_snapshot_without_removing_people_or_credentials() {
     let fixture = Fixture::new().await;
-    with_auth(&fixture, async |auth| {
+    with_auth(&fixture, async |auth, _| {
         let token = log_in(&auth).await?;
         let tenant_id = auth.org_tenant.get().context("missing org")?;
         let transaction = auth.database.connection().begin().await?;
@@ -75,7 +78,7 @@ async fn sync_people_refuses_empty_snapshot_without_removing_people_or_credentia
         let space = create_space_as_owner(
             &auth.library,
             &caller,
-            NewSpace::new("Team".into(), "Shared work".into())?,
+            NewSpace::new("Team".into(), "Shared work".into(), None)?,
         )
         .await?;
         let error = sync_people(&auth, &EmptyUsers, tenant_id)
@@ -87,16 +90,16 @@ async fn sync_people_refuses_empty_snapshot_without_removing_people_or_credentia
         assert_eq!(people.len(), 1);
         assert_eq!(people[0].id, person_id);
         assert_eq!(people[0].removed_at, None);
-        let reference = resolve_space(&transaction, &caller, &space.key).await?;
+        let reference = resolve_space(&transaction, &caller, &space.slug).await?;
         assert_eq!(
             read_role(&transaction, &person_id, &reference.id).await?,
             Some(SpaceRole::Owner)
         );
         transaction.commit().await?;
-        let response = request(&auth, Method::GET, "/users", Some(&token)).await?;
+        let response = request(&auth, Method::GET, PEOPLE, Some(&token)).await?;
         assert_eq!(response.status(), StatusCode::OK);
         let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
-        assert_eq!(body["data"][0]["username"], "alice");
+        assert_eq!(body["items"][0]["username"], "alice");
         auth.database.connection().clone().close().await?;
         let error = sync_people(&auth, &EmptyUsers, tenant_id)
             .await
@@ -112,13 +115,17 @@ async fn sync_people_refuses_empty_snapshot_without_removing_people_or_credentia
 #[tokio::test]
 async fn person_bearer_is_unauthorized_without_org_even_when_database_is_closed() {
     let fixture = Fixture::new().await;
-    with_auth(&fixture, async |mut auth| {
+    with_auth(&fixture, async |mut auth, source_parts| {
         let token = log_in(&auth).await?;
         let mut parts = Parts::default();
         let users: Arc<dyn UserStore> =
             Arc::new(FileUserStore::load(&fixture.directory.path().join("users.json")).await?);
         parts.insert(users);
-        parts.insert(auth.rate_limits.clone());
+        parts.insert(
+            source_parts
+                .get::<Arc<dyn RateLimitStore>>()
+                .context("missing RateLimitStore")?,
+        );
         let org_tenant = OrgTenant::default();
         auth.identity = Arc::new(Identity::new(
             &auth.config,
@@ -132,7 +139,7 @@ async fn person_bearer_is_unauthorized_without_org_even_when_database_is_closed(
         parts.insert(auth.database.connection().clone());
         let resolver = caller_resolver(&parts, WEB_API_SURFACE)?;
         auth.database.connection().clone().close().await?;
-        let response = request(&auth, Method::GET, "/users", Some(&token)).await?;
+        let response = request(&auth, Method::GET, PEOPLE, Some(&token)).await?;
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
         assert_eq!(response.headers()["www-authenticate"], "Bearer");
         let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
@@ -162,14 +169,18 @@ impl UserStore for EmptyUsers {
 
 async fn with_auth(
     fixture: &Fixture,
-    run: impl AsyncFnOnce(AuthState) -> Result<()>,
+    run: impl AsyncFnOnce(AuthState, Parts) -> Result<()>,
 ) -> Result<()> {
-    with_mounted(fixture, async |mounted| run(mounted.auth).await).await
+    with_mounted(fixture, async |mounted| {
+        run(mounted.auth, mounted.parts).await
+    })
+    .await
 }
 
 struct Mounted {
     auth: AuthState,
     public: SocketAddr,
+    parts: Parts,
 }
 
 async fn with_mounted(
@@ -189,8 +200,14 @@ async fn with_mounted(
     config.render_listen_address = Some("127.0.0.1:0".parse()?);
     let (send_auth, receive_auth) = oneshot::channel();
     let builder = Server::builder(config).workers(vec![Box::new(move |parts, _| {
+        let mut caller_parts = Parts::default();
+        caller_parts.insert(
+            parts
+                .get::<Arc<dyn RateLimitStore>>()
+                .context("missing RateLimitStore")?,
+        );
         send_auth
-            .send(lorebay_auth::state(parts)?)
+            .send((lorebay_auth::state(parts)?, caller_parts))
             .map_err(|_| anyhow::anyhow!("auth receiver closed"))?;
         Ok(Box::pin(async {}))
     })]);
@@ -202,9 +219,17 @@ async fn with_mounted(
             .with_subscriber(dispatch),
     );
     let result = async {
-        let auth = receive_auth.await?;
-        let public = timeout(Duration::from_secs(10), listening).await??;
-        run(Mounted { auth, public }).await
+        let (auth, parts) = receive_auth.await?;
+        let public = timeout(Duration::from_secs(10), listening)
+            .await??
+            .0
+            .context("Public listener missing")?;
+        run(Mounted {
+            auth,
+            public,
+            parts,
+        })
+        .await
     }
     .await;
     serving.abort();
@@ -236,6 +261,7 @@ async fn request(
         .method(method)
         .uri(path)
         .extension(SocketAddr::from(([127, 0, 0, 1], 12345)))
+        .extension(ClientIp([127, 0, 0, 1].into()))
         .header("content-type", "application/json");
     if let Some(token) = token {
         request = request.header("authorization", format!("Bearer {token}"));
@@ -252,7 +278,7 @@ async fn request(
 #[tokio::test]
 async fn overlapping_syncs_keep_one_person_id_per_username() {
     let fixture = Fixture::new().await;
-    with_auth(&fixture, async |auth| {
+    with_auth(&fixture, async |auth, _| {
         let options = DatabaseOptions::from_url(
             fixture
                 .config
@@ -269,16 +295,15 @@ async fn overlapping_syncs_keep_one_person_id_per_username() {
         ];
         let databases = actors.each_ref().map(|actor| actor.database.clone());
         let boundary = WriteBoundary::default();
+        let alice = assert_account_rows(&auth, "alice").await?[3];
         let transaction = begin_org_write(&auth.database).await?;
-        let bob_id = Uuid::now_v7().to_string();
         auth.library
             .run_write_in_transaction(&transaction, async |write| {
-                add_person(
+                lorebay_core::change_person(
                     write,
                     &tenant_id,
-                    TenantKind::Org,
-                    &bob_id,
-                    PersonDetails::new("bob".into(), "bob".into())?,
+                    &alice.to_string(),
+                    PersonDetails::new("alice".into(), "Held Alice".into())?,
                 )
                 .await
             })
@@ -291,7 +316,7 @@ async fn overlapping_syncs_keep_one_person_id_per_username() {
             )
         });
         if observer.get_database_backend() == DbBackend::Postgres {
-            wait_for_database_lock_waiters(&observer, 2).await?;
+            wait_for_database_lock_waiters(&observer, 2, |_| true).await?;
         } else {
             boundary.wait(2).await?;
         }
@@ -300,7 +325,7 @@ async fn overlapping_syncs_keep_one_person_id_per_username() {
         for task in syncing {
             task.await??;
         }
-        let ids = assert_synced_people(&auth, &bob_id).await?;
+        let ids = assert_synced_people(&auth, &alice.to_string()).await?;
         assert_overlap_records(&records, &tenant_id, ids);
         for database in databases {
             database.connection().clone().close().await?;
@@ -311,6 +336,189 @@ async fn overlapping_syncs_keep_one_person_id_per_username() {
     .await
     .unwrap();
     fixture.close().await;
+}
+
+#[tokio::test]
+async fn account_writes_lock_account_then_tenant_then_link() {
+    let fixture = Fixture::new().await;
+    with_auth(&fixture, async |mut auth, _| {
+        let tenant = auth.org_tenant.get().context("missing org")?.to_owned();
+        sync_people(&auth, &Snapshot, &tenant).await?;
+        let [account, namespace, personal] = personal_account_ids(&auth, "alice").await?;
+        let original =
+            lorebay_core::active_person_by_username(auth.database.connection(), &tenant, "alice")
+                .await?
+                .unwrap();
+        let records = Records::default();
+        auth.library = recording_library(&fixture, &auth.database, records.clone()).await?;
+        let connections = [
+            credential_observer(&fixture).await?,
+            credential_observer(&fixture).await?,
+            credential_observer(&fixture).await?,
+        ];
+        for operation in [WriteOperation::RemovePerson, WriteOperation::AddPerson] {
+            let removing = operation == WriteOperation::RemovePerson;
+            sync_member_under_locks(
+                &auth,
+                &connections,
+                account,
+                Uuid::parse_str(&original.id)?,
+                operation,
+            )
+            .await?;
+            let person =
+                lorebay_core::person_by_id(auth.database.connection(), &tenant, &original.id)
+                    .await?
+                    .unwrap();
+            assert_eq!(person.removed_at.is_some(), removing);
+            assert_eq!(person.created_at, original.created_at);
+            assert_eq!(person.name, original.name);
+            assert_eq!(
+                assert_account_rows(&auth, "alice").await?,
+                [account, namespace, personal, Uuid::parse_str(&original.id)?]
+            );
+            let committed = records.lock().unwrap().clone();
+            assert_eq!(committed.len(), if removing { 1 } else { 2 });
+            assert_batch(
+                committed.last().unwrap(),
+                &[person_record(
+                    operation,
+                    &tenant,
+                    Uuid::parse_str(&original.id)?,
+                )],
+            );
+        }
+        for connection in connections {
+            connection.close().await?;
+        }
+        Ok(())
+    })
+    .await
+    .unwrap();
+    fixture.close().await;
+}
+
+async fn sync_member_under_locks(
+    auth: &AuthState,
+    [accounts, links, observer]: &[DatabaseConnection; 3],
+    account: Uuid,
+    person: Uuid,
+    operation: WriteOperation,
+) -> Result<()> {
+    let tenant = Uuid::parse_str(auth.org_tenant.get().unwrap())?;
+    let postgres = observer.get_database_backend() == DbBackend::Postgres;
+    let held_account = hold_row(accounts, "account", ("id", account), LockType::Update).await?;
+    let link_holder = if postgres && operation == WriteOperation::RemovePerson {
+        Some(
+            hold_row(
+                links,
+                "account_person",
+                ("person_id", person),
+                LockType::KeyShare,
+            )
+            .await?,
+        )
+    } else {
+        None
+    };
+    let actor = auth.clone();
+    let boundary = WriteBoundary::default();
+    let users: &'static dyn UserStore = if operation == WriteOperation::RemovePerson {
+        &WithoutAlice
+    } else {
+        &Snapshot
+    };
+    let running = tokio::spawn(
+        async move { sync_people(&actor, users, &tenant.to_string()).await }
+            .with_subscriber(boundary.dispatch()),
+    );
+    if postgres {
+        assert_account_before_tenant(observer, tenant).await?;
+    } else {
+        boundary.wait(1).await?;
+    }
+    assert!(!running.is_finished());
+    held_account.rollback().await?;
+    if let Some(link_holder) = link_holder {
+        wait_for_database_lock_waiters(observer, 1, |waiting| {
+            waiting[0].contains("\"account_person\"") && waiting[0].contains("FOR UPDATE")
+        })
+        .await?;
+        assert_tenant_held(observer, tenant, LockType::NoKeyUpdate).await?;
+        link_holder.rollback().await?;
+    }
+    running.await??;
+    Ok(())
+}
+
+async fn assert_account_before_tenant(observer: &DatabaseConnection, tenant: Uuid) -> Result<()> {
+    wait_for_database_lock_waiters(observer, 1, |waiting| {
+        waiting[0].contains("\"account\"")
+            && !waiting[0].contains("account_person")
+            && waiting[0].contains("FOR KEY SHARE")
+    })
+    .await
+    .context("account lock waiter missing")?;
+    hold_row(observer, "space_tenant", ("id", tenant), LockType::Update)
+        .await?
+        .rollback()
+        .await?;
+    Ok(())
+}
+
+async fn assert_tenant_held(
+    observer: &DatabaseConnection,
+    tenant: Uuid,
+    mode: LockType,
+) -> Result<()> {
+    let transaction = observer.begin().await?;
+    let result = transaction
+        .query_all(
+            Query::select()
+                .column(Asterisk)
+                .from(Alias::new("space_tenant"))
+                .and_where(Expr::col(Alias::new("id")).eq(tenant))
+                .lock_with_behavior(mode, LockBehavior::Nowait),
+        )
+        .await;
+    transaction.rollback().await?;
+    let error = result.expect_err("tenant lock unexpectedly available");
+    if matches!(&error, DbErr::Query(RuntimeErr::SqlxError(driver)) if driver.as_database_error().and_then(|error| error.code()).as_deref() == Some("55P03"))
+    {
+        return Ok(());
+    }
+    Err(error.into())
+}
+
+async fn hold_row(
+    observer: &DatabaseConnection,
+    table: &str,
+    (column, id): (&str, Uuid),
+    lock: LockType,
+) -> Result<sea_orm::DatabaseTransaction> {
+    let transaction = observer
+        .begin_with_options(TransactionOptions {
+            isolation_level: Some(IsolationLevel::ReadCommitted),
+            access_mode: Some(AccessMode::ReadWrite),
+            sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
+        })
+        .await?;
+    if observer.get_database_backend() == DbBackend::Postgres {
+        let result = transaction
+            .query_all(
+                Query::select()
+                    .column(Asterisk)
+                    .from(Alias::new(table))
+                    .and_where(Expr::col(Alias::new(column)).eq(id))
+                    .lock_with_behavior(lock, LockBehavior::Nowait),
+            )
+            .await;
+        if let Err(error) = result {
+            transaction.rollback().await?;
+            return Err(error.into());
+        }
+    }
+    Ok(transaction)
 }
 
 #[derive(Debug)]
@@ -326,7 +534,7 @@ impl UserStore for Snapshot {
     }
 }
 
-async fn assert_synced_people(auth: &AuthState, bob_id: &str) -> Result<[[Uuid; 4]; 2]> {
+async fn assert_synced_people(auth: &AuthState, alice_id: &str) -> Result<[[Uuid; 4]; 2]> {
     let tenant_id = auth.org_tenant.get().unwrap();
     let bob = assert_account_rows(auth, "bob").await?;
     let carol = assert_account_rows(auth, "carol").await?;
@@ -340,8 +548,9 @@ async fn assert_synced_people(auth: &AuthState, bob_id: &str) -> Result<[[Uuid; 
             .collect();
         assert_eq!(matching.len(), 1);
         assert_eq!(matching[0].removed_at, None);
-        if username == "bob" {
-            assert_eq!(matching[0].id, bob_id);
+        if username == "alice" {
+            assert_eq!(matching[0].id, alice_id);
+            assert_eq!(matching[0].name, "Held Alice");
         }
     }
     transaction.commit().await?;
@@ -367,7 +576,7 @@ async fn org_lock_timeout_keeps_acquire_error_when_rollback_fails() {
         fixture.close().await;
         return;
     }
-    with_auth(&fixture, async |auth| {
+    with_auth(&fixture, async |auth, _| {
         let holder = begin_org_write(&auth.database).await?;
         // The fixture gate is unbounded; the tested waiter keeps its normal one-second deadline.
         holder
@@ -412,12 +621,13 @@ impl UserStore for WithoutAlice {
 async fn sync_people_forwards_add_remove_and_restore_records_with_original_effects() {
     use crate::helpers::{Records, recording_library, rollback_library};
     let fixture = Fixture::new().await;
-    with_auth(&fixture, async |mut auth| {
+    with_auth(&fixture, async |mut auth, source_parts| {
         let token = log_in(&auth).await?;
         let tenant = auth.org_tenant.get().context("missing org")?.to_owned();
         let transaction = auth.database.connection().begin().await?;
         let alice = people_in_tenant(&transaction, &tenant).await?.remove(0);
         transaction.commit().await?;
+        assert_resolved_people(&fixture, (&auth, &source_parts), &token, &alice.id, None).await?;
         let caller = Caller {
             person_id: alice.id.clone(),
             tenant_id: tenant.clone(),
@@ -427,32 +637,25 @@ async fn sync_people_forwards_add_remove_and_restore_records_with_original_effec
         let space = create_space_as_owner(
             &auth.library,
             &caller,
-            NewSpace::new("Team".into(), "Work".into())?,
+            NewSpace::new("Team".into(), "Work".into(), None)?,
         )
         .await?;
         let records = Records::default();
         auth.library = recording_library(&fixture, &auth.database, records.clone()).await?;
-        let users = FileUserStore::load(&fixture.directory.path().join("users.json")).await?;
-        let one_user_reads = SyncReads::steady(&auth, &users, &tenant).await?;
-        assert!(records.lock().unwrap().is_empty());
-        sync_people(&auth, &Snapshot, &tenant).await?;
-        assert_eq!(records.lock().unwrap().len(), 4);
-        let three_user_reads = SyncReads::steady(&auth, &Snapshot, &tenant).await?;
-        assert_eq!(
-            one_user_reads, three_user_reads,
-            "reads must stay bounded within one batch"
-        );
-        assert_eq!(records.lock().unwrap().len(), 4);
+        assert_steady_snapshot_sync(&auth, &fixture, &tenant, &records).await?;
+        assert_sync_keeps_account_member(&auth, &caller, &space.slug, &records).await?;
+        assert_eq!(records.lock().unwrap().len(), 6);
         let library = auth.library.clone();
         auth.library = rollback_library(&fixture, &auth.database, records.clone()).await?;
         let error = sync_people(&auth, &WithoutAlice, &tenant)
             .await
             .unwrap_err();
         assert!(format!("{error:#}").contains("commit refused by host adapter"));
-        assert_eq!(records.lock().unwrap().len(), 4);
-        assert_sync_active(&auth, &caller, &space.key, &token).await?;
+        assert!(format!("{error:#}").contains("could not remove username alice from the org"));
+        assert_eq!(records.lock().unwrap().len(), 6);
+        assert_sync_active(&auth, &caller, &space.slug, &token).await?;
         auth.library = library;
-        remove_and_restore(&auth, &caller, &space.key, &token, alice.created_at).await?;
+        remove_and_restore(&auth, &caller, &space.slug, &token, alice.created_at).await?;
         let bob = assert_account_rows(&auth, "bob").await?;
         let carol = assert_account_rows(&auth, "carol").await?;
         assert_sync_records(&records, &tenant, &alice.id, [bob, carol]);
@@ -464,11 +667,44 @@ async fn sync_people_forwards_add_remove_and_restore_records_with_original_effec
     fixture.close().await;
 }
 
+async fn assert_resolved_people(
+    fixture: &Fixture,
+    (auth, source_parts): (&AuthState, &Parts),
+    token: &str,
+    alice: &str,
+    agent_name: Option<&str>,
+) -> Result<()> {
+    let [account, namespace, personal] = personal_account_ids(auth, "alice").await?;
+    let mut headers = HeaderMap::new();
+    headers.insert("authorization", format!("Bearer {token}").parse()?);
+    let personal_tenant = OrgTenant::default();
+    personal_tenant.set(namespace.to_string())?;
+    for (target, person, kind) in [
+        (auth.org_tenant.clone(), alice.to_owned(), TenantKind::Org),
+        (personal_tenant, personal.to_string(), TenantKind::Personal),
+    ] {
+        let parts = caller_parts(fixture, (auth, source_parts), target.clone()).await?;
+        let resolved = caller_resolver(&parts, WEB_API_SURFACE)?
+            .resolve(&headers)
+            .await?
+            .context("missing caller")?;
+        assert_eq!(resolved.person_id, person);
+        assert_ne!(resolved.person_id, account.to_string());
+        assert_eq!(resolved.tenant_id, target.get().unwrap());
+        assert_eq!(resolved.agent_name.as_deref(), agent_name);
+        assert_eq!(resolved.tenant_kind, kind);
+    }
+    assert_ne!(personal.to_string(), alice);
+    Ok(())
+}
+
 fn assert_sync_records(records: &Records, tenant: &str, alice: &str, people: [[Uuid; 4]; 2]) {
     let committed = records.lock().unwrap().clone();
-    assert_eq!(committed.len(), 7);
+    assert_eq!(committed.len(), 9);
     assert_provisions(&committed[..4], tenant, people);
     for (batch, operation) in committed[4..].iter().zip([
+        WriteOperation::ChangePerson,
+        WriteOperation::ChangePerson,
         WriteOperation::ChangePerson,
         WriteOperation::RemovePerson,
         WriteOperation::AddPerson,
@@ -566,13 +802,14 @@ fn assert_batch(actual: &[OperationWriteRecord], expected: &[OperationWriteRecor
 
 fn assert_overlap_records(records: &Records, tenant: &str, [bob, carol]: [[Uuid; 4]; 2]) {
     let committed = records.lock().unwrap().clone();
-    assert_eq!(committed.iter().flatten().count(), 7);
-    assert!((4..=5).contains(&committed.iter().filter(|batch| batch.is_empty()).count()));
+    assert_eq!(committed.iter().flatten().count(), 8);
+    assert_eq!(committed.iter().filter(|batch| batch.is_empty()).count(), 4);
     let mut remaining: Vec<_> = committed.iter().filter(|batch| !batch.is_empty()).collect();
-    assert_eq!(remaining.len(), 3);
+    assert_eq!(remaining.len(), 4);
     for expected in [
         personal_records([bob[0], bob[1], bob[2]]).to_vec(),
         personal_records([carol[0], carol[1], carol[2]]).to_vec(),
+        vec![person_record(WriteOperation::AddPerson, tenant, bob[3])],
         vec![person_record(WriteOperation::AddPerson, tenant, carol[3])],
     ] {
         let index = remaining
@@ -693,26 +930,42 @@ async fn assert_account_rows(auth: &AuthState, username: &str) -> Result<[Uuid; 
         personal
     );
     assert!(account_rows(auth, "account_identity").await?.is_empty());
+    let links = account_rows(auth, "account_person").await?;
     let transaction = auth.database.connection().begin().await?;
     let people = people_in_tenant(&transaction, &tenant.to_string()).await?;
     assert_eq!(people.len(), 1);
     assert_eq!(people[0].id, personal.to_string());
     assert_eq!(people[0].username, username);
-    let org = people_in_tenant(&transaction, auth.org_tenant.get().unwrap()).await?;
-    let org_person = org
+    let links: Vec<_> = links
         .iter()
-        .find(|person| person.username == username)
+        .filter(|row| row.try_get::<Uuid>("", "account_id").unwrap() == id)
+        .collect();
+    assert_eq!(links.len(), 2);
+    let org_tenant = auth.org_tenant.get().unwrap();
+    let link = links
+        .iter()
+        .find(|row| row.try_get::<Uuid>("", "tenant_id").unwrap().to_string() == org_tenant)
         .unwrap();
-    assert_ne!(id.to_string(), personal.to_string());
-    assert_ne!(id.to_string(), org_person.id);
-    assert_ne!(personal.to_string(), org_person.id);
+    let org: Uuid = link.try_get("", "person_id")?;
+    let org_person = lorebay_core::person_by_id(&transaction, org_tenant, &org.to_string())
+        .await?
+        .unwrap();
+    assert_eq!(org_person.username, username);
+    assert_eq!(
+        link.try_get::<Option<String>>("", "role")?.as_deref(),
+        Some("member")
+    );
+    assert_ne!(id, personal);
+    assert_ne!(id, org);
+    assert_ne!(personal, org);
     assert_ne!(tenant, id);
     assert_ne!(tenant, personal);
-    for key in [id, tenant, personal] {
+    assert_ne!(tenant, org);
+    for key in [id, tenant, personal, org] {
         assert_eq!(key.get_version_num(), 7);
     }
     transaction.commit().await?;
-    Ok([id, tenant, personal, Uuid::parse_str(&org_person.id)?])
+    Ok([id, tenant, personal, org])
 }
 
 fn assert_account_defaults(account: &sea_orm::QueryResult) -> Result<()> {
@@ -751,7 +1004,10 @@ async fn personal_account_ids(auth: &AuthState, username: &str) -> Result<[Uuid;
     let links = account_rows(auth, "account_person").await?;
     let links: Vec<_> = links
         .iter()
-        .filter(|row| row.try_get::<Uuid>("", "account_id").unwrap() == id)
+        .filter(|row| {
+            row.try_get::<Uuid>("", "account_id").unwrap() == id
+                && row.try_get::<Uuid>("", "tenant_id").unwrap() == tenant
+        })
         .collect();
     assert_eq!(links.len(), 1);
     let personal: Uuid = links[0].try_get("", "person_id")?;
@@ -763,7 +1019,7 @@ async fn personal_account_ids(auth: &AuthState, username: &str) -> Result<[Uuid;
 #[tokio::test]
 async fn sync_people_adds_org_person_at_next_start_when_stopped_between_writes() {
     let fixture = Fixture::new().await;
-    with_auth(&fixture, async |mut auth| {
+    with_auth(&fixture, async |mut auth, _| {
         let tenant = auth.org_tenant.get().unwrap().to_owned();
         let records = Records::default();
         let mut parts = Parts::default();
@@ -788,6 +1044,7 @@ async fn sync_people_adds_org_person_at_next_start_when_stopped_between_writes()
         .await?;
         let error = sync_people(&auth, &Snapshot, &tenant).await.unwrap_err();
         assert_eq!(error.root_cause().to_string(), COMMIT_REFUSED);
+        assert!(format!("{error:#}").contains("could not add username bob to the org"));
         let before = interrupted_bob(&auth, &records, accounts).await?;
         auth.library = recording_library(&fixture, &auth.database, records.clone()).await?;
         sync_people(&auth, &Snapshot, &tenant).await?;
@@ -813,6 +1070,15 @@ async fn sync_people_adds_org_person_at_next_start_when_stopped_between_writes()
 async fn interrupted_bob(auth: &AuthState, records: &Records, accounts: usize) -> Result<Uuid> {
     assert_eq!(account_rows(auth, "account").await?.len(), accounts + 1);
     let [id, namespace, personal] = personal_account_ids(auth, "bob").await?;
+    let links = account_rows(auth, "account_person").await?;
+    assert_eq!(links.len(), 3);
+    assert_eq!(
+        links
+            .iter()
+            .filter(|row| row.try_get::<Uuid>("", "account_id").unwrap() == id)
+            .count(),
+        1
+    );
     let committed = records.lock().unwrap().clone();
     assert_eq!(committed.len(), 1);
     assert_batch(&committed[0], &personal_records([id, namespace, personal]));
@@ -838,7 +1104,7 @@ async fn assert_no_bob(auth: &AuthState) -> Result<()> {
                 .all(|row| row.try_get::<String>("", column).unwrap() != "bob")
         );
     }
-    assert_eq!(account_rows(auth, "account_person").await?.len(), 1);
+    assert_eq!(account_rows(auth, "account_person").await?.len(), 2);
     Ok(())
 }
 
@@ -857,6 +1123,83 @@ async fn assert_sync_active(
     Ok(())
 }
 
+async fn assert_steady_snapshot_sync(
+    auth: &AuthState,
+    fixture: &Fixture,
+    tenant: &str,
+    records: &Records,
+) -> Result<()> {
+    let users = FileUserStore::load(&fixture.directory.path().join("users.json")).await?;
+    let one_user_reads = SyncReads::steady(auth, &users, tenant).await?;
+    assert!(records.lock().unwrap().is_empty());
+    sync_people(auth, &Snapshot, tenant).await?;
+    assert_eq!(records.lock().unwrap().len(), 4);
+    let three_user_reads = SyncReads::steady(auth, &Snapshot, tenant).await?;
+    assert_eq!(
+        one_user_reads, three_user_reads,
+        "reads must stay bounded within one batch"
+    );
+    assert_eq!(three_user_reads, 6);
+    assert_eq!(records.lock().unwrap().len(), 4);
+    Ok(())
+}
+
+async fn assert_sync_keeps_account_member(
+    auth: &AuthState,
+    caller: &Caller,
+    space: &str,
+    records: &Records,
+) -> Result<()> {
+    let original = lorebay_core::person_by_id(
+        auth.database.connection(),
+        &caller.tenant_id,
+        &caller.person_id,
+    )
+    .await?
+    .unwrap();
+    auth.library
+        .run_write(async |write| {
+            lorebay_core::change_person(
+                write,
+                &caller.tenant_id,
+                &caller.person_id,
+                PersonDetails::new("org-alice".into(), original.name.clone())?,
+            )
+            .await
+        })
+        .await?;
+    let before = records.lock().unwrap().len();
+    sync_people(auth, &Snapshot, &caller.tenant_id).await?;
+    let transaction = auth.database.connection().begin().await?;
+    let person = lorebay_core::person_by_id(&transaction, &caller.tenant_id, &caller.person_id)
+        .await?
+        .unwrap();
+    assert_eq!(person.id, original.id);
+    assert_eq!(person.username, "org-alice");
+    assert_eq!(person.name, original.name);
+    assert_eq!(person.created_at, original.created_at);
+    assert!(person.removed_at.is_none());
+    let reference = resolve_space(&transaction, caller, space).await?;
+    assert_eq!(
+        read_role(&transaction, &caller.person_id, &reference.id).await?,
+        Some(SpaceRole::Owner)
+    );
+    transaction.commit().await?;
+    assert_eq!(records.lock().unwrap().len(), before);
+    auth.library
+        .run_write(async |write| {
+            lorebay_core::change_person(
+                write,
+                &caller.tenant_id,
+                &caller.person_id,
+                PersonDetails::new(original.username, original.name)?,
+            )
+            .await
+        })
+        .await?;
+    Ok(())
+}
+
 async fn remove_and_restore(
     auth: &AuthState,
     caller: &Caller,
@@ -864,6 +1207,8 @@ async fn remove_and_restore(
     token: &str,
     created_at: i64,
 ) -> Result<()> {
+    let linked = assert_account_rows(auth, "alice").await?;
+    assert_eq!(linked[3].to_string(), caller.person_id);
     auth.library
         .run_write(async |write| {
             lorebay_core::change_person(
@@ -877,7 +1222,9 @@ async fn remove_and_restore(
         .await?;
     sync_people(auth, &WithoutAlice, &caller.tenant_id).await?;
     assert_sync_access(auth, caller, space, token, None).await?;
+    assert_eq!(assert_account_rows(auth, "alice").await?, linked);
     sync_people(auth, &Snapshot, &caller.tenant_id).await?;
+    assert_eq!(assert_account_rows(auth, "alice").await?, linked);
     let transaction = auth.database.connection().begin().await?;
     let reference = resolve_space(&transaction, caller, space).await?;
     let restored = people_in_tenant(&transaction, &caller.tenant_id)
@@ -912,7 +1259,7 @@ async fn assert_sync_access(
     );
     transaction.commit().await?;
     assert_eq!(
-        request(auth, Method::GET, "/users", Some(token))
+        request(auth, Method::GET, PEOPLE, Some(token))
             .await?
             .status(),
         role.map_or(StatusCode::UNAUTHORIZED, |_| StatusCode::OK)
@@ -921,23 +1268,21 @@ async fn assert_sync_access(
 }
 
 #[tokio::test]
-async fn sync_people_removes_active_duplicate_and_refuses_ambiguous_startup() {
+async fn sync_people_removes_by_link_and_restores_the_linked_person_among_username_matches() {
     let fixture = Fixture::new().await;
-    with_auth(&fixture, async |mut auth| {
+    with_auth(&fixture, async |mut auth, _| {
         let tenant = auth.org_tenant.get().context("missing org")?.to_owned();
-        let _original_token = log_in(&auth).await?;
-        let (original, removed) = remove_original_alice(&auth, &tenant).await?;
-        let retained = sign_in_rows(&auth).await?;
-        assert_eq!(retained.len(), 1);
-        assert_eq!(retained[0]["account_id"], original.id);
-        let id = "019b0200-0000-7000-8000-000000000001".to_owned();
-        auth.library
-            .run_write(async |write| add_org_alice(write, &tenant, &id, "Replacement Alice").await)
-            .await?;
         let token = log_in(&auth).await?;
-        assert_duplicate_fixture(&auth, &original, &id, &retained).await?;
+        let original = people_in_tenant(auth.database.connection(), &tenant)
+            .await?
+            .remove(0);
+        let rows = sign_in_rows(&auth).await?;
+        assert_eq!(rows.len(), 1);
+        let account = personal_account_ids(&auth, "alice").await?[0].to_string();
+        assert_eq!(rows[0]["account_id"], account);
+        assert_ne!(account, original.id);
         let caller = Caller {
-            person_id: id.clone(),
+            person_id: original.id.clone(),
             tenant_id: tenant.clone(),
             agent_name: None,
             tenant_kind: TenantKind::Org,
@@ -945,27 +1290,37 @@ async fn sync_people_removes_active_duplicate_and_refuses_ambiguous_startup() {
         let space = create_space_as_owner(
             &auth.library,
             &caller,
-            NewSpace::new("Team".into(), "Work".into())?,
+            NewSpace::new("Team".into(), "Work".into(), None)?,
         )
         .await?;
+        sync_people(&auth, &Snapshot, &tenant).await?;
+        assert_sync_retains_survivor(&auth, &fixture).await?;
         let records = Records::default();
+        let library = auth.library.clone();
         auth.library = recording_library(&fixture, &auth.database, records.clone()).await?;
         sync_people(&auth, &WithoutAlice, &tenant).await?;
-        assert_sync_access(&auth, &caller, &space.key, &token, None).await?;
+        assert_sync_access(&auth, &caller, &space.slug, &token, None).await?;
+        assert_credentials(&auth, &[]).await?;
+        let removed = lorebay_core::person_by_id(auth.database.connection(), &tenant, &original.id)
+            .await?
+            .unwrap();
+        assert!(removed.removed_at.is_some());
         assert_sync_history(&auth, &original, &removed).await?;
-        assert_credentials(&auth, &retained).await?;
-        assert_ambiguous_startup(&fixture, &auth, &tenant, &retained).await?;
-        assert_sync_access(&auth, &caller, &space.key, &token, None).await?;
-        assert_eq!(
-            records
-                .lock()
-                .unwrap()
-                .iter()
-                .flatten()
-                .filter(|r| r.operation == WriteOperation::RemovePerson)
-                .count(),
-            1
-        );
+        let committed = records.lock().unwrap().clone();
+        assert_eq!(committed.len(), 1);
+        let person = Uuid::parse_str(&original.id)?;
+        let removal = person_record(WriteOperation::RemovePerson, &tenant, person);
+        assert_batch(&committed[0], &[removal]);
+        auth.library = library;
+        let unlinked = assert_unlinked_alice_survives_sync(&auth, &original, &removed).await?;
+        let mut config = fixture.config.clone();
+        config.users_file = Some(fixture.directory.path().join("users.json"));
+        start_then_stop(config).await?;
+        assert_sync_keeps_person(&auth, &original).await?;
+        assert_sync_history(&auth, &unlinked, &unlinked).await?;
+        assert_sync_access(&auth, &caller, &space.slug, &token, None).await?;
+        assert_credentials(&auth, &[]).await?;
+        assert_eq!(assert_account_rows(&auth, "alice").await?[3], person);
         Ok(())
     })
     .await
@@ -973,31 +1328,47 @@ async fn sync_people_removes_active_duplicate_and_refuses_ambiguous_startup() {
     fixture.close().await;
 }
 
-async fn assert_ambiguous_startup(
-    fixture: &Fixture,
-    auth: &AuthState,
-    tenant: &str,
-    retained: &[Value],
-) -> Result<()> {
-    let facts = |people: Vec<lorebay_core::Person>| {
-        people
-            .into_iter()
-            .map(|p| (p.id, p.username, p.name, p.created_at, p.removed_at, p.left))
-            .collect::<Vec<_>>()
-    };
-    let before = facts(people_in_tenant(auth.database.connection(), tenant).await?);
-    let mut config = fixture.config.clone();
-    config.users_file = Some(fixture.directory.path().join("users.json"));
-    let error = start_then_stop(config).await.unwrap_err();
-    let diagnostic = format!("{error:#}");
-    assert!(diagnostic.contains("alice"), "{diagnostic}");
-    assert!(diagnostic.contains("ambiguous restoration"), "{diagnostic}");
-    assert_eq!(
-        facts(people_in_tenant(auth.database.connection(), tenant).await?),
-        before
-    );
-    assert_credentials(auth, retained).await?;
+async fn assert_sync_retains_survivor(auth: &AuthState, fixture: &Fixture) -> Result<()> {
+    let tenant = auth.org_tenant.get().unwrap();
+    let retained = sign_in_rows(auth).await?;
+    assert_eq!(retained.len(), 1);
+    let users = FileUserStore::load(&fixture.directory.path().join("users.json")).await?;
+    sync_people(auth, &users, tenant).await?;
+    assert_credentials(auth, &retained).await?;
+    let people = people_in_tenant(auth.database.connection(), tenant).await?;
+    let removed = people
+        .iter()
+        .filter(|person| person.removed_at.is_some())
+        .count();
+    assert_eq!(removed, 2);
+    sync_people(auth, &Snapshot, tenant).await?;
+    assert_credentials(auth, &retained).await?;
     Ok(())
+}
+
+async fn assert_unlinked_alice_survives_sync(
+    auth: &AuthState,
+    original: &lorebay_core::Person,
+    removed: &lorebay_core::Person,
+) -> Result<lorebay_core::Person> {
+    let tenant = &original.tenant_id;
+    let id = "019b0200-0000-7000-8000-000000000001";
+    let namesake = auth
+        .library
+        .run_write(async |write| add_org_alice(write, tenant, id, "Replacement Alice").await)
+        .await?;
+    assert!(id < original.id.as_str());
+    sync_people(auth, &WithoutAlice, tenant).await?;
+    let active = lorebay_core::person_by_id(auth.database.connection(), tenant, id)
+        .await?
+        .unwrap();
+    assert!(active.removed_at.is_none());
+    assert_sync_keeps_person(auth, &namesake).await?;
+    assert_sync_history(auth, original, removed).await?;
+    auth.library
+        .run_write(async |write| lorebay_core::remove_person(write, tenant, id).await)
+        .await
+        .map_err(Into::into)
 }
 
 async fn assert_sync_history(
@@ -1015,6 +1386,8 @@ async fn assert_sync_history(
     assert_eq!(history.removed_at, removed.removed_at);
     assert_eq!(history.created_at, original.created_at);
     assert_eq!(history.name, original.name);
+    assert_eq!(history.username, original.username);
+    assert_eq!(history.left, removed.left);
     Ok(())
 }
 
@@ -1076,33 +1449,12 @@ async fn assert_credentials(auth: &AuthState, retained: &[Value]) -> Result<()> 
     Ok(())
 }
 
-async fn assert_duplicate_fixture(
-    auth: &AuthState,
-    original: &lorebay_core::Person,
-    id: &str,
-    retained: &[Value],
-) -> Result<()> {
-    let people = people_in_tenant(auth.database.connection(), &original.tenant_id).await?;
-    assert_eq!(
-        people.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
-        [id, original.id.as_str()]
-    );
-    assert!(people[0].removed_at.is_none());
-    assert!(people[1].removed_at.is_some());
-    let sign_ins = sign_in_rows(auth).await?;
-    assert_eq!(sign_ins.len(), 2);
-    assert!(sign_ins.iter().any(|row| row["account_id"] == id));
-    assert!(sign_ins.contains(&retained[0]));
-
-    Ok(())
-}
-
 #[tokio::test]
 async fn sync_people_keeps_active_identity_after_direct_person_writer_commits() {
     let fixture = Fixture::new().await;
-    with_auth(&fixture, async |auth| {
+    with_auth(&fixture, async |auth, _| {
         let tenant = auth.org_tenant.get().context("missing org")?.to_owned();
-        let (original, removed) = remove_original_alice(&auth, &tenant).await?;
+        let (original, _) = remove_original_alice(&auth, &tenant).await?;
         let options = DatabaseOptions::from_url(
             fixture
                 .config
@@ -1118,8 +1470,13 @@ async fn sync_people_keeps_active_identity_after_direct_person_writer_commits() 
         if observer.get_database_backend() == DbBackend::Sqlite {
             set_sqlite_busy_timeout(actor.database.connection(), 0).await?;
         }
-        let id = Uuid::now_v7().to_string();
-        let (transaction, outcome) = begin_direct_alice(&auth, &tenant, &id).await?;
+        let transaction = auth.database.begin_write().await?;
+        let outcome = auth
+            .library
+            .run_write_in_transaction(&transaction, async |write| {
+                add_org_alice(write, &tenant, &original.id, "alice").await
+            })
+            .await?;
         let syncing = sync_against_writer(actor, users, &observer, &tenant).await?;
         auth.library
             .finish_write(
@@ -1129,8 +1486,7 @@ async fn sync_people_keeps_active_identity_after_direct_person_writer_commits() 
             )
             .await?;
         syncing.await??;
-        assert_sync_history(&auth, &original, &removed).await?;
-        assert_sync_keeps_person(&auth, &outcome.value).await?;
+        assert_sync_keeps_person(&auth, &original).await?;
         let committed = records.lock().unwrap().clone();
         assert_eq!(committed.len(), 1);
         assert!(committed[0].is_empty());
@@ -1168,27 +1524,10 @@ async fn assert_sync_keeps_person(auth: &AuthState, person: &lorebay_core::Perso
     .await?
     .context("missing active identity")?;
     assert_eq!(active.id, person.id);
-    assert_eq!(active.name, "Direct Alice");
+    assert_eq!(active.name, person.name);
+    assert!(active.removed_at.is_none());
     assert_eq!(active.created_at, person.created_at);
     Ok(())
-}
-
-async fn begin_direct_alice(
-    auth: &AuthState,
-    tenant: &str,
-    id: &str,
-) -> Result<(
-    sea_orm::DatabaseTransaction,
-    lorebay_core::WriteOutcome<lorebay_core::Person>,
-)> {
-    let transaction = auth.database.begin_write().await?;
-    let outcome = auth
-        .library
-        .run_write_in_transaction(&transaction, async |write| {
-            add_org_alice(write, tenant, id, "Direct Alice").await
-        })
-        .await?;
-    Ok((transaction, outcome))
 }
 
 async fn sync_against_writer(
@@ -1243,6 +1582,7 @@ async fn credential_request(auth: &AuthState, call: CredentialCall<'_>) -> Resul
         .method(method)
         .uri(path)
         .extension(SocketAddr::from(([127, 0, 0, 1], 12345)))
+        .extension(ClientIp([127, 0, 0, 1].into()))
         .header("content-type", content_type);
     if let Some(token) = token {
         request = request.header("authorization", format!("Bearer {token}"));
@@ -1281,24 +1621,141 @@ async fn credential_timeout(response: Response, oauth: bool) -> Result<Value> {
     Ok(body)
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "SeaQuery has no LOCK TABLE builder"
-)]
 async fn credential_step(
     auth: &AuthState,
     observer: &DatabaseConnection,
     call: CredentialCall<'_>,
     expected: StatusCode,
 ) -> Result<Value> {
+    credential_step_removing(auth, observer, call, expected, None).await
+}
+
+async fn credential_step_removing(
+    auth: &AuthState,
+    observer: &DatabaseConnection,
+    call: CredentialCall<'_>,
+    expected: StatusCode,
+    removed: Option<&str>,
+) -> Result<Value> {
+    let postgres = observer.get_database_backend() == DbBackend::Postgres;
+    let (accounts, links, sqlite) = if postgres {
+        (
+            Some(credential_holder(auth, "account").await?),
+            Some(credential_holder(auth, "account_person").await?),
+            None,
+        )
+    } else {
+        (None, None, Some(credential_tables(observer).await?))
+    };
+    if let Some(person) = removed {
+        set_person_removed(
+            links.as_ref().or(sqlite.as_ref()).unwrap(),
+            person,
+            Some("2026-01-01T00:00:00+00:00".parse()?),
+        )
+        .await?;
+    }
+    // Untraced first calls must not cache the begin span as disabled.
+    let _untraced = Dispatch::new(NoSubscriber::default());
+    let boundary = WriteBoundary::default();
+    let actor = auth.clone();
+    let (method, path, body, token) = call;
+    let token = token.map(str::to_owned);
+    let running = tokio::spawn(
+        async move { credential_request(&actor, (method, path, body, token.as_deref())).await }
+            .with_subscriber(boundary.dispatch()),
+    );
+    if postgres {
+        assert_account_before_tenant(
+            auth.database.connection(),
+            Uuid::parse_str(auth.org_tenant.get().unwrap())?,
+        )
+        .await?;
+    } else {
+        boundary.wait(1).await?;
+    }
+    assert!(!running.is_finished());
+    if expected == StatusCode::SERVICE_UNAVAILABLE {
+        let response = running.await??;
+        for holder in [accounts, links, sqlite].into_iter().flatten() {
+            holder.rollback().await?;
+        }
+        return credential_timeout(response, path == "/oauth/token").await;
+    }
+    if let Some(accounts) = accounts {
+        credential_link_waiter(auth, observer, accounts).await?;
+    }
+    for holder in [links, sqlite].into_iter().flatten() {
+        holder.commit().await?;
+    }
+    credential_body(running.await??, expected).await
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "SeaQuery has no LOCK TABLE builder"
+)]
+async fn credential_link_waiter(
+    auth: &AuthState,
+    observer: &DatabaseConnection,
+    accounts: DatabaseTransaction,
+) -> Result<()> {
+    let tables = credential_tables(observer).await?;
+    accounts.rollback().await?;
+    wait_for_database_lock_waiters(auth.database.connection(), 1, |waiting| {
+        waiting[0].contains("space_tenant") && waiting[0].contains("FOR KEY SHARE")
+    })
+    .await?;
+    tables.commit().await?;
+    wait_for_database_lock_waiters(auth.database.connection(), 1, |waiting| {
+        waiting[0].contains("\"account_person\"") && waiting[0].contains("FOR SHARE")
+    })
+    .await?;
+    assert_tenant_held(
+        observer,
+        Uuid::parse_str(auth.org_tenant.get().unwrap())?,
+        LockType::Update,
+    )
+    .await?;
+    let probe = observer.begin().await?;
+    let available = probe.execute_unprepared("LOCK TABLE oauth_client, person_sign_in, agent_sign_in, oauth_code, device_sign_in_request, refresh_token_history IN EXCLUSIVE MODE NOWAIT").await;
+    probe.rollback().await?;
+    available.context("credential relation locked before account-person link")?;
+    Ok(())
+}
+
+async fn credential_holder(auth: &AuthState, table: &str) -> Result<DatabaseTransaction> {
+    let holder = auth
+        .database
+        .connection()
+        .begin_with_config(
+            Some(IsolationLevel::ReadCommitted),
+            Some(AccessMode::ReadWrite),
+        )
+        .await?;
+    holder
+        .query_all(
+            Query::select()
+                .column(Asterisk)
+                .from(Alias::new(table))
+                .lock(LockType::Update),
+        )
+        .await?;
+    Ok(holder)
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "SeaQuery has no LOCK TABLE builder"
+)]
+async fn credential_tables(observer: &DatabaseConnection) -> Result<DatabaseTransaction> {
     let holder = observer
         .begin_with_options(TransactionOptions {
             sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
             ..Default::default()
         })
         .await?;
-    let postgres = observer.get_database_backend() == DbBackend::Postgres;
-    if postgres {
+    if observer.get_database_backend() == DbBackend::Postgres {
         holder
             .execute_unprepared("LOCK TABLE person_sign_in, oauth_code IN SHARE MODE")
             .await?;
@@ -1320,33 +1777,23 @@ async fn credential_step(
                 .await?;
         }
     }
-    // Untraced first calls must not cache the begin span as disabled.
-    let _untraced = Dispatch::new(NoSubscriber::default());
-    let boundary = WriteBoundary::default();
-    let actor = auth.clone();
-    let (method, path, body, token) = call;
-    let token = token.map(str::to_owned);
-    let running = tokio::spawn(
-        async move { credential_request(&actor, (method, path, body, token.as_deref())).await }
-            .with_subscriber(boundary.dispatch()),
-    );
-    if postgres {
-        let waiting = wait_for_database_lock_waiters(auth.database.connection(), 1).await?;
-        assert!(
-            waiting[0].contains("space_tenant") && waiting[0].contains("FOR KEY SHARE"),
-            "{waiting:?}"
-        );
-    } else {
-        boundary.wait(1).await?;
-    }
-    assert!(!running.is_finished());
-    if expected == StatusCode::SERVICE_UNAVAILABLE {
-        let response = running.await??;
-        holder.rollback().await?;
-        return credential_timeout(response, path == "/oauth/token").await;
-    }
-    holder.commit().await?;
-    credential_body(running.await??, expected).await
+    Ok(holder)
+}
+
+async fn set_person_removed<C: ConnectionTrait>(
+    connection: &C,
+    person: &str,
+    removed: Option<DateTimeWithTimeZone>,
+) -> Result<()> {
+    connection
+        .execute(
+            Query::update()
+                .table(Alias::new("space_person"))
+                .value(Alias::new("removed_at"), removed)
+                .and_where(Expr::col(Alias::new("id")).eq(Uuid::parse_str(person)?)),
+        )
+        .await?;
+    Ok(())
 }
 
 async fn credential_observer(fixture: &Fixture) -> Result<DatabaseConnection> {
@@ -1392,7 +1839,7 @@ async fn credentials_replay_revokes_rotation_committed_between_discovery_reads()
         fixture.close().await;
         return;
     }
-    with_auth(&fixture, async |auth| {
+    with_auth(&fixture, async |auth, _| {
         let tokens = credential_body(credential_request(&auth, (Method::POST, "/sign-in", json!({"username":"alice","password":PASSWORD}), None)).await?, StatusCode::OK).await?;
         let refresh = tokens["refresh_token"].clone();
         let (entered, observed) = oneshot::channel();
@@ -1414,7 +1861,7 @@ async fn credentials_replay_revokes_rotation_committed_between_discovery_reads()
         let refused = spawn_blocking(move || losing.join().map_err(|_| anyhow::anyhow!("refresh thread panicked"))?).await??;
         let renewed = winner?;
         credential_body(refused, StatusCode::UNAUTHORIZED).await?;
-        credential_body(request(&auth, Method::GET, "/users", Some(credential_bearer(&renewed))).await?, StatusCode::UNAUTHORIZED).await?;
+        credential_body(request(&auth, Method::GET, PEOPLE, Some(credential_bearer(&renewed))).await?, StatusCode::UNAUTHORIZED).await?;
         credential_body(credential_request(&auth, (Method::POST, "/sign-in/refresh", json!({"refresh_token":renewed["refresh_token"]}), None)).await?, StatusCode::UNAUTHORIZED).await?;
         Ok(())
     }).await.unwrap();
@@ -1424,7 +1871,7 @@ async fn credentials_replay_revokes_rotation_committed_between_discovery_reads()
 #[tokio::test]
 async fn credentials_keep_person_rotation_replay_and_logout_under_tenant_lock() {
     let fixture = Fixture::new().await;
-    with_auth(&fixture, async |auth| {
+    with_auth(&fixture, async |auth, source_parts| {
         let observer = credential_observer(&fixture).await?;
         let login = json!({"username":"alice", "password":PASSWORD});
         let original = credential_step(
@@ -1434,7 +1881,7 @@ async fn credentials_keep_person_rotation_replay_and_logout_under_tenant_lock() 
             StatusCode::OK,
         )
         .await?;
-        credential_refusal(&fixture, &auth, &original, "lorebay-cli").await?;
+        credential_refusal(&fixture, (&auth, &source_parts), &original, "lorebay-cli").await?;
         let refresh = json!({"refresh_token":original["refresh_token"]});
         let timed = credential_step(
             &auth,
@@ -1464,7 +1911,7 @@ async fn credentials_keep_person_rotation_replay_and_logout_under_tenant_lock() 
             request(
                 &auth,
                 Method::GET,
-                "/users",
+                PEOPLE,
                 Some(credential_bearer(&renewed)),
             )
             .await?,
@@ -1547,10 +1994,11 @@ async fn credential_code(
 #[tokio::test]
 async fn credentials_keep_oauth_code_rotation_replay_and_revoke_under_tenant_lock() {
     let fixture = Fixture::new().await;
-    with_auth(&fixture, async |auth| {
+    with_auth(&fixture, async |auth, source_parts| {
         let observer = credential_observer(&fixture).await?;
         let bearer = log_in(&auth).await?;
         let registered = credential_body(credential_request(&auth, (Method::POST, "/oauth/register", json!({"client_name":"Worker", "redirect_uris":[CREDENTIAL_REDIRECT], "token_endpoint_auth_method":"none"}), None)).await?, StatusCode::CREATED).await?;
+        assert_authorization_removal(&auth, &observer, &bearer).await?;
         for client in ["lorebay-cli", registered["client_id"].as_str().context("missing client")?] {
             let code = credential_code(&auth, &observer, client, &bearer).await?;
             let mut invalid = code.clone();
@@ -1558,13 +2006,13 @@ async fn credentials_keep_oauth_code_rotation_replay_and_revoke_under_tenant_loc
             let refused = credential_body(credential_request(&auth, (Method::POST, "/oauth/token", invalid, None)).await?, StatusCode::BAD_REQUEST).await?;
             assert_eq!(refused["error"], "invalid_grant");
             let tokens = credential_step(&auth, &observer, (Method::POST, "/oauth/token", code.clone(), None), StatusCode::OK).await?;
-            let missing = credential_refusal(&fixture, &auth, &tokens, client).await?;
+            let missing = credential_refusal(&fixture, (&auth, &source_parts), &tokens, client).await?;
             let person = people_in_tenant(auth.database.connection(), auth.org_tenant.get().unwrap()).await?.remove(0);
             auth.library.run_write(async |write| lorebay_core::change_person(write, &person.tenant_id, &person.id, PersonDetails::new("renamed".into(), person.name.clone())?).await).await?;
-            credential_body(credential_request(&missing, (Method::GET, "/users", json!({}), Some(credential_bearer(&tokens)))).await?, StatusCode::UNAUTHORIZED).await?;
+            credential_body(credential_request(&missing, (Method::GET, PEOPLE, json!({}), Some(credential_bearer(&tokens)))).await?, StatusCode::UNAUTHORIZED).await?;
             auth.library.run_write(async |write| lorebay_core::change_person(write, &person.tenant_id, &person.id, PersonDetails::new(person.username.clone(), person.name.clone())?).await).await?;
             auth.library.run_write(async |write| lorebay_core::remove_person(write, &person.tenant_id, &person.id).await).await?;
-            credential_body(credential_request(&missing, (Method::GET, "/users", json!({}), Some(credential_bearer(&tokens)))).await?, StatusCode::UNAUTHORIZED).await?;
+            credential_body(credential_request(&missing, (Method::GET, PEOPLE, json!({}), Some(credential_bearer(&tokens)))).await?, StatusCode::UNAUTHORIZED).await?;
             auth.library.run_write(async |write| add_person(write, &person.tenant_id, TenantKind::Org, &person.id, PersonDetails::new(person.username.clone(), person.name.clone())?).await).await?;
 
             let mut invalid = code.clone();
@@ -1572,7 +2020,7 @@ async fn credentials_keep_oauth_code_rotation_replay_and_revoke_under_tenant_loc
             credential_body(credential_request(&missing, (Method::POST, "/oauth/token", invalid, None)).await?, StatusCode::BAD_REQUEST).await?;
             let replay = credential_step(&auth, &observer, (Method::POST, "/oauth/token", code, None), StatusCode::BAD_REQUEST).await?;
             assert_eq!(replay["error"], "invalid_grant");
-            credential_body(credential_request(&auth, (Method::GET, "/users", json!({}), Some(credential_bearer(&tokens)))).await?, StatusCode::UNAUTHORIZED).await?;
+            credential_body(credential_request(&auth, (Method::GET, PEOPLE, json!({}), Some(credential_bearer(&tokens)))).await?, StatusCode::UNAUTHORIZED).await?;
             let code = credential_code(&auth, &observer, client, &bearer).await?;
             if client != "lorebay-cli" {
                 let hash = lorebay_types::sha256_hex(code["code"].as_str().unwrap());
@@ -1582,6 +2030,7 @@ async fn credentials_keep_oauth_code_rotation_replay_and_revoke_under_tenant_loc
                 assert_eq!(refused["error"], "invalid_grant");
                 observer.execute(&stored_name("Worker")).await?;
             }
+            credential_grant_refusal(&missing, code.clone(), StatusCode::NOT_FOUND, "not_found.generic").await?;
             let tokens = credential_step(&auth, &observer, (Method::POST, "/oauth/token", code, None), StatusCode::OK).await?;
             let refresh = json!({"grant_type":"refresh_token", "client_id":client, "refresh_token":tokens["refresh_token"]});
             if client == "lorebay-cli" {
@@ -1590,9 +2039,10 @@ async fn credentials_keep_oauth_code_rotation_replay_and_revoke_under_tenant_loc
             }
             let rotated = credential_step(&auth, &observer, (Method::POST, "/oauth/token", refresh.clone(), None), StatusCode::OK).await?;
             assert_ne!(tokens["refresh_token"], rotated["refresh_token"]);
+            credential_grant_refusal(&missing, refresh.clone(), StatusCode::BAD_REQUEST, "invalid_grant").await?;
             let replay = credential_step(&auth, &observer, (Method::POST, "/oauth/token", refresh, None), StatusCode::BAD_REQUEST).await?;
             assert_eq!(replay["error"], "invalid_grant");
-            credential_body(credential_request(&auth, (Method::GET, "/users", json!({}), Some(credential_bearer(&rotated)))).await?, StatusCode::UNAUTHORIZED).await?;
+            credential_body(credential_request(&auth, (Method::GET, PEOPLE, json!({}), Some(credential_bearer(&rotated)))).await?, StatusCode::UNAUTHORIZED).await?;
         }
         let client = registered["client_id"].as_str().unwrap();
         let code = credential_code(&auth, &observer, client, &bearer).await?;
@@ -1606,10 +2056,55 @@ async fn credentials_keep_oauth_code_rotation_replay_and_revoke_under_tenant_loc
     fixture.close().await;
 }
 
+async fn credential_grant_refusal(
+    auth: &AuthState,
+    input: Value,
+    status: StatusCode,
+    error: &str,
+) -> Result<()> {
+    let body = credential_body(
+        credential_request(auth, (Method::POST, "/oauth/token", input, None)).await?,
+        status,
+    )
+    .await?;
+    assert_eq!(body["error"], error);
+    Ok(())
+}
+
+async fn assert_authorization_removal(
+    auth: &AuthState,
+    observer: &DatabaseConnection,
+    bearer: &str,
+) -> Result<()> {
+    let person = people_in_tenant(auth.database.connection(), auth.org_tenant.get().unwrap())
+        .await?
+        .remove(0);
+    let before = account_rows(auth, "oauth_code").await?.len();
+    let mut approval = credential_authorization("lorebay-cli");
+    approval["decision"] = json!("approve");
+    let refusal = credential_step_removing(
+        auth,
+        observer,
+        (
+            Method::POST,
+            "/authorization-decision",
+            approval,
+            Some(bearer),
+        ),
+        StatusCode::UNAUTHORIZED,
+        Some(&person.id),
+    )
+    .await?;
+    assert_eq!(refusal["code"], "auth.unauthorized");
+    assert_eq!(account_rows(auth, "oauth_code").await?.len(), before);
+    set_person_removed(observer, &person.id, None).await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn credentials_keep_bound_device_slowdown_and_exchange_under_tenant_lock() {
     let fixture = Fixture::new().await;
-    with_auth(&fixture, async |auth| {
+    with_auth(&fixture, async |auth, _| {
         let observer = credential_observer(&fixture).await?;
         let bearer = log_in(&auth).await?;
         let global_holder = if fixture.postgres.is_some() {
@@ -1622,6 +2117,13 @@ async fn credentials_keep_bound_device_slowdown_and_exchange_under_tenant_lock()
         let pending = credential_body(credential_request(&auth, (Method::POST, "/oauth/token", input.clone(), None)).await?, StatusCode::BAD_REQUEST).await?;
         assert_eq!(pending["error"], "authorization_pending");
         if let Some(transaction) = global_holder { transaction.commit().await?; }
+        let person = people_in_tenant(auth.database.connection(), auth.org_tenant.get().unwrap()).await?.remove(0);
+        let refusal = credential_step_removing(&auth, &observer, (Method::POST, "/device-sign-in-decision", json!({"user_code":codes["user_code"],"decision":"approve"}), Some(&bearer)), StatusCode::UNAUTHORIZED, Some(&person.id)).await?;
+        assert_eq!(refusal["code"], "auth.unauthorized");
+        let pending = account_rows(&auth, "device_sign_in_request").await?.remove(0);
+        assert_eq!(pending.try_get::<Option<Uuid>>("", "account_id")?, None);
+        assert_eq!(pending.try_get::<String>("", "status")?, "pending");
+        set_person_removed(&observer, &person.id, None).await?;
         credential_step(&auth, &observer, (Method::POST, "/device-sign-in-decision", json!({"user_code":codes["user_code"],"decision":"approve"}), Some(&bearer)), StatusCode::OK).await?;
         let slow = credential_step(&auth, &observer, (Method::POST, "/oauth/token", input.clone(), None), StatusCode::BAD_REQUEST).await?;
         assert_eq!(slow["error"], "slow_down");
@@ -1670,7 +2172,7 @@ async fn credentials_recheck_device_binding_without_holding_request_lock() {
         fixture.close().await;
         return;
     }
-    with_auth(&fixture, async |auth| {
+    with_auth(&fixture, async |auth, _| {
         let observer = credential_observer(&fixture).await?;
         let tenant_connection = credential_observer(&fixture).await?;
         let bearer = log_in(&auth).await?;
@@ -1682,28 +2184,28 @@ async fn credentials_recheck_device_binding_without_holding_request_lock() {
         let approval = tokio::spawn(async move {
             credential_request(&approving, (Method::POST, "/device-sign-in-decision", json!({"user_code":user_code,"decision":"approve"}), Some(&bearer))).await
         });
-        let waiting = wait_for_database_lock_waiters(auth.database.connection(), 1).await?;
-        assert!(waiting[0].contains("device_sign_in_request"));
+        wait_for_database_lock_waiters(auth.database.connection(), 1, |waiting| waiting[0].contains("device_sign_in_request")).await?;
         let tenant = tokio::spawn(async move {
             let transaction = tenant_connection.begin().await?;
             transaction.query_all(Query::select().column(Asterisk).from(Alias::new("space_tenant")).lock(LockType::Update)).await?;
             Ok::<_, anyhow::Error>((transaction, tenant_connection))
         });
-        wait_for_database_lock_waiters(auth.database.connection(), 2).await?;
+        wait_for_database_lock_waiters(auth.database.connection(), 2, |_| true).await?;
         let polling = auth.clone();
         let input = json!({"grant_type":"urn:ietf:params:oauth:grant-type:device_code", "client_id":"lorebay-cli", "device_code":codes["device_code"]});
         let poll = tokio::spawn(async move {
             credential_request(&polling, (Method::POST, "/oauth/token", input, None)).await
         });
-        let waiting = wait_for_database_lock_waiters(auth.database.connection(), 3).await?;
-        assert_eq!(waiting.iter().filter(|query| query.contains("device_sign_in_request")).count(), 2);
+        wait_for_database_lock_waiters(auth.database.connection(), 3, |waiting| waiting.iter().filter(|query| query.contains("device_sign_in_request")).count() == 2).await?;
         request_holder.commit().await?;
         credential_body(approval.await??, StatusCode::OK).await?;
         let (tenant_holder, tenant_connection) = tenant.await??;
-        let waiting = wait_for_database_lock_waiters(auth.database.connection(), 1).await?;
-        assert!(waiting[0].contains("space_tenant") && waiting[0].contains("FOR KEY SHARE"));
+        wait_for_database_lock_waiters(auth.database.connection(), 1, |waiting| waiting[0].contains("space_tenant") && waiting[0].contains("FOR KEY SHARE")).await?;
         tenant_holder.query_all(Query::select().column(Asterisk).from(Alias::new("device_sign_in_request")).lock_with_behavior(LockType::Update, LockBehavior::Nowait)).await?;
+        let link_holder = hold_row(&observer, "account_person", ("person_id", Uuid::parse_str(&people_in_tenant(auth.database.connection(), auth.org_tenant.get().unwrap()).await?.remove(0).id)?), LockType::Update).await?;
         tenant_holder.commit().await?;
+        wait_for_database_lock_waiters(auth.database.connection(), 1, |waiting| waiting[0].contains("\"account_person\"") && waiting[0].contains("FOR SHARE")).await?;
+        link_holder.commit().await?;
         let tokens = credential_body(poll.await??, StatusCode::OK).await?;
         assert!(tokens["access_token"].is_string());
         observer.close().await?;
@@ -1713,9 +2215,34 @@ async fn credentials_recheck_device_binding_without_holding_request_lock() {
     fixture.close().await;
 }
 
+async fn caller_parts(
+    fixture: &Fixture,
+    (auth, source_parts): (&AuthState, &Parts),
+    tenant: OrgTenant,
+) -> Result<Parts> {
+    let mut parts = Parts::default();
+    let users: Arc<dyn UserStore> =
+        Arc::new(FileUserStore::load(&fixture.directory.path().join("users.json")).await?);
+    parts.insert(users);
+    parts.insert(
+        source_parts
+            .get::<Arc<dyn RateLimitStore>>()
+            .context("missing RateLimitStore")?,
+    );
+    parts.insert(Arc::new(Identity::new(
+        &auth.config,
+        auth.bases.api.as_str(),
+        fixture.directory.path(),
+        &parts,
+        tenant,
+    )?));
+    parts.insert(auth.database.connection().clone());
+    Ok(parts)
+}
+
 async fn credential_refusal(
     fixture: &Fixture,
-    auth: &AuthState,
+    (auth, source_parts): (&AuthState, &Parts),
     tokens: &Value,
     client: &str,
 ) -> Result<AuthState> {
@@ -1723,19 +2250,7 @@ async fn credential_refusal(
     target.org_tenant = OrgTenant::default();
     target.org_tenant.set(Uuid::now_v7().to_string())?;
     let bearer = credential_bearer(tokens);
-    let mut parts = Parts::default();
-    let users: Arc<dyn UserStore> =
-        Arc::new(FileUserStore::load(&fixture.directory.path().join("users.json")).await?);
-    parts.insert(users);
-    parts.insert(auth.rate_limits.clone());
-    parts.insert(Arc::new(Identity::new(
-        &auth.config,
-        auth.bases.api.as_str(),
-        fixture.directory.path(),
-        &parts,
-        target.org_tenant.clone(),
-    )?));
-    parts.insert(auth.database.connection().clone());
+    let parts = caller_parts(fixture, (auth, source_parts), target.org_tenant.clone()).await?;
     let mut headers = HeaderMap::new();
     headers.insert("authorization", format!("Bearer {bearer}").parse()?);
     let resolver = caller_resolver(&parts, WEB_API_SURFACE)?;
@@ -1744,7 +2259,7 @@ async fn credential_refusal(
         error.downcast_ref::<TenantError>(),
         Some(TenantError::NotFound)
     ));
-    let response = request(&target, Method::GET, "/users", Some(bearer)).await?;
+    let response = request(&target, Method::GET, PEOPLE, Some(bearer)).await?;
     let body = credential_body(response, StatusCode::NOT_FOUND).await?;
     assert_eq!(body["code"], "not_found.generic");
     let input = json!({"client_id":client, "grant_type":"refresh_token", "refresh_token":tokens["refresh_token"]});
@@ -1752,7 +2267,7 @@ async fn credential_refusal(
     assert_eq!(response.headers()["cache-control"], "no-store");
     let body = credential_body(response, StatusCode::NOT_FOUND).await?;
     assert_eq!(body["error"], "not_found.generic");
-    let response = request(&target, Method::GET, "/users", Some("forged")).await?;
+    let response = request(&target, Method::GET, PEOPLE, Some("forged")).await?;
     assert_eq!(response.headers()["www-authenticate"], "Bearer");
     let body = credential_body(response, StatusCode::UNAUTHORIZED).await?;
     assert_eq!(body["code"], "auth.unauthorized");
@@ -1821,12 +2336,15 @@ async fn mounted_callers_and_signed_files_keep_active_outcomes() {
         let code = credential_code(auth, &observer, registered["client_id"].as_str().unwrap(), &person).await?;
         let tokens = credential_step(auth, &observer, (Method::POST, "/oauth/token", code, None), StatusCode::OK).await?;
         let agent = credential_bearer(&tokens);
+        let owner = people_in_tenant(auth.database.connection(), auth.org_tenant.get().unwrap()).await?.remove(0);
+        assert_resolved_people(&fixture, (auth, &mounted.parts), agent, &owner.id, Some("Worker")).await?;
         let address = mounted.public;
         let json_header = "Content-Type: application/json\r\n";
-        let space = mounted_body(&mounted_request(address, ("POST", "/api/v1/spaces", Some(&person), json_header, &json!({"name":"Team","summary":"Shared work"}).to_string())).await, 201);
-        let space_path = format!("/api/v1/spaces/{}", space["data"]["key"].as_str().unwrap());
-        let task = mounted_body(&mounted_request(address, ("POST", &format!("{space_path}/tasks"), Some(agent), json_header, &json!({"title":"File work"}).to_string())).await, 201);
-        let files = format!("{space_path}/tasks/{}/files", task["data"]["task_id"].as_str().unwrap());
+        let space = mounted_body(&mounted_request(address, ("POST", "/api/v1/namespaces/team/spaces", Some(&person), json_header, &json!({"name":"Team","summary":"Shared work"}).to_string())).await, 201);
+        let space_path = format!("/api/v1/spaces/{}", space["slug"].as_str().unwrap());
+        let task_path = format!("/api/v1/namespaces/team/spaces/{}/tasks", space["slug"].as_str().unwrap());
+        let task = mounted_body(&mounted_request(address, ("POST", &task_path, Some(agent), json_header, &json!({"title":"File work"}).to_string())).await, 201);
+        let files = format!("{space_path}/tasks/{}/files", task["task_id"].as_str().unwrap());
         let registered = mounted_body(&mounted_request(address, ("POST", &files, Some(agent), json_header, &json!({"file_name":"report.txt","summary":"The report"}).to_string())).await, 201);
         let file = &registered["data"];
         let file_content = "File content";
@@ -1862,10 +2380,11 @@ async fn mounted_callers_and_signed_files_refuse_after_org_deletion() {
         let agent = credential_bearer(&tokens);
         let address = mounted.public;
         let json_header = "Content-Type: application/json\r\n";
-        let space = mounted_body(&mounted_request(address, ("POST", "/api/v1/spaces", Some(&person), json_header, &json!({"name":"Team","summary":"Shared work"}).to_string())).await, 201);
-        let space_path = format!("/api/v1/spaces/{}", space["data"]["key"].as_str().unwrap());
-        let task = mounted_body(&mounted_request(address, ("POST", &format!("{space_path}/tasks"), Some(agent), json_header, &json!({"title":"File work"}).to_string())).await, 201);
-        let files = format!("{space_path}/tasks/{}/files", task["data"]["task_id"].as_str().unwrap());
+        let space = mounted_body(&mounted_request(address, ("POST", "/api/v1/namespaces/team/spaces", Some(&person), json_header, &json!({"name":"Team","summary":"Shared work"}).to_string())).await, 201);
+        let space_path = format!("/api/v1/spaces/{}", space["slug"].as_str().unwrap());
+        let task_path = format!("/api/v1/namespaces/team/spaces/{}/tasks", space["slug"].as_str().unwrap());
+        let task = mounted_body(&mounted_request(address, ("POST", &task_path, Some(agent), json_header, &json!({"title":"File work"}).to_string())).await, 201);
+        let files = format!("{space_path}/tasks/{}/files", task["task_id"].as_str().unwrap());
         let registered = mounted_body(&mounted_request(address, ("POST", &files, Some(agent), json_header, &json!({"file_name":"report.txt","summary":"The report"}).to_string())).await, 201);
         let file = &registered["data"];
         let upload = Url::parse(file["upload_url"].as_str().unwrap())?;
@@ -1907,8 +2426,7 @@ async fn mounted_callers_and_signed_files_refuse_after_org_deletion() {
         let refresh = json!({"refresh_token":login["refresh_token"]});
         let refreshing = tokio::spawn(async move { credential_request(&actor, (Method::POST, "/sign-in/refresh", refresh, None)).await }.with_subscriber(boundary.dispatch()));
         if observer.get_database_backend() == DbBackend::Postgres {
-            let waiting = tokio::select! { waiting = wait_for_database_lock_waiters(auth.database.connection(), 2) => waiting?, response = &mut revoking => panic!("revoke finished before deletion committed: {response:?}") };
-            assert!(waiting.iter().all(|query| query.contains("space_tenant") && query.contains("FOR KEY SHARE")), "{waiting:?}");
+            tokio::select! { waiting = wait_for_database_lock_waiters(auth.database.connection(), 2, |waiting| waiting.iter().all(|query| query.contains("space_tenant") && query.contains("FOR KEY SHARE"))) => waiting?, response = &mut revoking => panic!("revoke finished before deletion committed: {response:?}") };
         } else {
             boundary.wait(1).await?;
             revoke_boundary.wait(1).await?;
@@ -1925,9 +2443,8 @@ async fn mounted_callers_and_signed_files_refuse_after_org_deletion() {
         assert_eq!(credential_body(response, StatusCode::NOT_FOUND).await?["code"], "not_found.generic");
         assert_eq!(credentials().await?, agents_before);
         revoke_database.connection().clone().close().await?;
-        let task_path = format!("{space_path}/tasks");
         for call in [
-            ("GET", "/api/v1/spaces", Some(person.as_str()), "", ""),
+            ("GET", "/api/v1/namespaces/team/spaces", Some(person.as_str()), "", ""),
             ("POST", task_path.as_str(), Some(agent), json_header, r#"{"title":"Refused"}"#),
             ("POST", "/mcp", Some(agent), MCP_HEADERS, MCP_TOOLS),
             ("GET", &download[Position::BeforePath..], None, "", ""),
@@ -2063,7 +2580,13 @@ async fn mounted_callers_refuse_deleted_tenant(mounted: &Mounted, person: &str, 
     for bearer in [person, agent] {
         let response = mounted_request(
             mounted.public,
-            ("GET", "/api/v1/spaces", Some(bearer), "", ""),
+            (
+                "GET",
+                "/api/v1/namespaces/team/spaces",
+                Some(bearer),
+                "",
+                "",
+            ),
         )
         .await;
         assert_mounted_tenant_refusal(&response);

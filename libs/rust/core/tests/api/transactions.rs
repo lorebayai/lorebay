@@ -31,7 +31,7 @@ async fn run_write_in_transaction_leaves_no_writes_when_product_rolls_back() {
         let outcome = fixture
             .state
             .run_write_in_transaction(&transaction, async |write| {
-                new_space(write, &fixture.person).await.unwrap();
+                new_space(write, &fixture.person, SPACE).await.unwrap();
                 create_task(write, &fixture.agent, SPACE, title("New space work")).await
             })
             .await
@@ -73,7 +73,7 @@ async fn run_write_in_transaction_leaves_no_writes_when_second_operation_fails()
             .state
             .run_write_in_transaction(&transaction, async |write| {
                 create_task(write, &fixture.agent, SPACE, title("First")).await?;
-                create_task(write, &fixture.agent, "SPACE-2", title("Missing space")).await
+                create_task(write, &fixture.agent, "second-team", title("Missing space")).await
             })
             .await;
         assert_eq!(outcome.unwrap_err().code(), "space.not_found");
@@ -102,7 +102,7 @@ async fn run_write_in_transaction_rejects_caught_registration_error() {
         let outcome = fixture
             .state
             .run_write_in_transaction(&transaction, async |write| {
-                new_space(write, &fixture.person).await?;
+                new_space(write, &fixture.person, "second-team").await?;
                 let error =
                     register_agent_file(write, &fixture.person, target(&task), agent_file_input())
                         .await
@@ -119,7 +119,7 @@ async fn run_write_in_transaction_rejects_caught_registration_error() {
         );
         transaction.rollback().await.unwrap();
         assert_eq!(
-            read_space(&fixture.state, &fixture.person, "SPACE-2")
+            read_space(&fixture.state, &fixture.person, "second-team")
                 .await
                 .unwrap_err()
                 .code(),
@@ -146,7 +146,7 @@ async fn ordered_records(fixture: &Fixture) {
     let transaction = fixture.database.begin().await.unwrap();
     let outcome = state
         .run_write_in_transaction(&transaction, async |write| {
-            let (_, space) = new_space(write, &fixture.person).await?;
+            let (_, space) = new_space(write, &fixture.person, SPACE).await?;
             let planned = plan_task(write, &fixture.person, SPACE, title("Planned")).await?;
             let started = create_task(write, &fixture.agent, SPACE, title("Started")).await?;
             Ok::<_, anyhow::Error>((space, planned, started))
@@ -208,11 +208,15 @@ async fn run_write_in_transaction_omits_record_when_completed_upload_is_reported
             outcome.value.into_result().unwrap().agent_file.key,
             file.key
         );
-        transaction.commit().await.unwrap();
         fixture
             .state
-            .delete_committed_files(outcome.pending_deletions)
-            .await;
+            .finish_write(
+                transaction,
+                &outcome.records,
+                Some(outcome.pending_deletions),
+            )
+            .await
+            .unwrap();
         assert_eq!(fixture.storage.deletes(), 0);
         assert_eq!(fixture.read(&task).await.files.len(), 1);
     })
@@ -335,7 +339,9 @@ async fn run_write_in_transaction_refuses_existing_space_after_create() {
         let result = fixture
             .state
             .run_write_in_transaction(&transaction, async |write| {
-                new_space(write, &fixture.person).await.unwrap();
+                new_space(write, &fixture.person, "second-team")
+                    .await
+                    .unwrap();
                 create_task(write, &fixture.agent, SPACE, title("Existing space")).await
             })
             .await;
@@ -348,7 +354,7 @@ async fn run_write_in_transaction_refuses_existing_space_after_create() {
         );
         transaction.rollback().await.unwrap();
         assert_eq!(
-            read_space(&fixture.state, &fixture.person, "SPACE-2")
+            read_space(&fixture.state, &fixture.person, "second-team")
                 .await
                 .unwrap_err()
                 .code(),
@@ -387,9 +393,9 @@ async fn run_write_in_transaction_commits_new_space_when_sqlite_writer_waits() {
         let outcome = fixture
             .state
             .run_write_in_transaction(&transaction, async |write| {
-                new_space(write, &fixture.person).await?;
+                new_space(write, &fixture.person, "second-team").await?;
                 let task =
-                    create_task(write, &fixture.agent, "SPACE-2", title("New space work")).await?;
+                    create_task(write, &fixture.agent, "second-team", title("New work")).await?;
                 Ok::<_, anyhow::Error>(task)
             })
             .await
@@ -400,7 +406,7 @@ async fn run_write_in_transaction_commits_new_space_when_sqlite_writer_waits() {
                 .iter()
                 .map(|record| record.operation)
                 .collect::<Vec<_>>(),
-            [WriteOperation::CreateSpace, WriteOperation::CreateTask]
+            [WriteOperation::CreateSpace, WriteOperation::StartTask]
         );
         let begin_started = Arc::new(Notify::new());
         let state = other.state_with(
@@ -426,8 +432,8 @@ async fn run_write_in_transaction_commits_new_space_when_sqlite_writer_waits() {
         transaction.commit().await.unwrap();
         timeout(TIMEOUT, begin_finished).await.unwrap().unwrap();
         let concurrent = timeout(TIMEOUT, concurrent).await.unwrap().unwrap();
-        let created = fixture.read_in_space("SPACE-2", &outcome.value).await;
-        assert_eq!(created.task.title, "New space work");
+        let created = fixture.read_in_space("second-team", &outcome.value).await;
+        assert_eq!(created.task.title, "New work");
         assert_eq!(
             fixture.read(&concurrent).await.task.title,
             "Existing space work"
@@ -447,19 +453,16 @@ async fn assert_ordered_records(fixture: &Fixture, records: &Records, space: &st
     let committed = records.lock().unwrap();
     assert_eq!(committed.len(), 1);
     assert_eq!(committed[0].len(), 3);
-    for ((record, (kind, id)), caller) in committed[0]
+    for ((record, (kind, id, operation)), caller) in committed[0]
         .iter()
-        .zip([("space", space_id), ("task", tasks[0]), ("task", tasks[1])])
+        .zip([
+            ("space", space_id, WriteOperation::CreateSpace),
+            ("task", tasks[0], WriteOperation::CreateTask),
+            ("task", tasks[1], WriteOperation::StartTask),
+        ])
         .zip([&fixture.person, &fixture.person, &fixture.agent])
     {
-        assert_eq!(
-            record.operation,
-            if kind == "space" {
-                WriteOperation::CreateSpace
-            } else {
-                WriteOperation::CreateTask
-            }
-        );
+        assert_eq!(record.operation, operation);
         let actual = record.caller.as_ref().unwrap();
         assert_eq!(actual.person_id, caller.person_id);
         assert_eq!(actual.agent_name, caller.agent_name);
@@ -821,11 +824,6 @@ async fn owned_and_omitted(
     );
     assert_eq!(fixture.read(task).await.files.len(), 3);
     let (transaction, outcome) = pending_delete(fixture, state, task, &files[1].key).await;
-    assert!(
-        fixture
-            .storage
-            .contains(files[1].upload.url.expose(), b"result")
-    );
     state
         .finish_write(transaction, &outcome.records, None)
         .await

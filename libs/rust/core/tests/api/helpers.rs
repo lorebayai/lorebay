@@ -3,14 +3,13 @@ use lorebay_core::{
     WriteOperation, WriteScope, read_task, remove_orphaned_files,
 };
 use std::collections::HashMap;
-use std::error::Error as StdError;
-use std::iter::successors;
 use std::panic::{AssertUnwindSafe, resume_unwind};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
+use chrono::DateTime;
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use http::HeaderMap;
@@ -30,13 +29,17 @@ use lorebay_types::Secret;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, JoinType, Query};
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DatabaseTransaction,
-    IsolationLevel, Order, RuntimeErr, SqliteTransactionMode, TransactionOptions, TransactionTrait,
+    IsolationLevel, Order, SqliteTransactionMode, TransactionOptions, TransactionTrait,
 };
 use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
 use tokio::sync::{Notify, Semaphore, mpsc};
 use tokio::task::{JoinHandle, yield_now};
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
+
+mod sqlite_busy;
+
+pub use sqlite_busy::*;
 
 pub const PERSON_ID: &str = "019b0200-0000-7000-8000-000000000011";
 pub const TENANT_ID: &str = "019b0200-0000-7000-8000-000000000012";
@@ -45,7 +48,7 @@ pub const SECOND_TENANT_ID: &str = "019b0200-0000-7000-8000-000000000014";
 pub const OTHER_TENANT_ID: &str = "019b0200-0000-7000-8000-000000000015";
 
 pub const TIMEOUT: Duration = Duration::from_secs(20);
-pub const SPACE: &str = "SPACE-1";
+pub const SPACE: &str = "team";
 pub const POSTGRES_CONNECTIONS: usize = 6;
 
 pub struct Fixture {
@@ -65,7 +68,7 @@ impl Fixture {
                     write,
                     &self.person,
                     SpaceRole::Owner,
-                    NewSpace::new("Team".to_owned(), "Shared work".to_owned()).unwrap(),
+                    NewSpace::new("Team".to_owned(), "Shared work".to_owned(), None).unwrap(),
                 )
                 .await
             })
@@ -141,7 +144,14 @@ impl Fixture {
 
     pub async fn wait_for_tenant_lock(&self, pid: i32, mode: &str) {
         self.wait_for_lock(pid).await;
-        let tables = ["space", "space_task", "space_person", "member"];
+        let tables = [
+            "space",
+            "space_task",
+            "space_person",
+            "member",
+            "space_agent_file",
+            "space_cleanup_file",
+        ];
         let child_tables = Query::select()
             .column(Alias::new("oid"))
             .from(Alias::new("pg_class"))
@@ -326,12 +336,18 @@ pub async fn with_sqlite(run: impl AsyncFnOnce(&Fixture, &Fixture)) {
 pub async fn new_space(
     write: &mut Write<'_>,
     caller: &Caller,
+    slug: &str,
 ) -> Result<(Space, SpaceReference), SpaceError> {
     create_space(
         write,
         caller,
         SpaceRole::Owner,
-        NewSpace::new("Team".to_owned(), "Shared work".to_owned()).unwrap(),
+        NewSpace::new(
+            "Team".to_owned(),
+            "Shared work".to_owned(),
+            Some(slug.to_owned()),
+        )
+        .unwrap(),
     )
     .await
 }
@@ -1186,18 +1202,17 @@ pub async fn sqlite_no_wait(connection: &DatabaseConnection) -> Result<()> {
     Ok(())
 }
 
-pub fn assert_sqlite_busy(error: &(dyn StdError + 'static)) {
-    let error = successors(Some(error), |error| (*error).source())
-        .find_map(|error| error.downcast_ref::<RuntimeErr>())
-        .expect("expected a database contention error");
-    let RuntimeErr::SqlxError(driver) = error else {
-        panic!("expected a SQLite driver error: {error}");
-    };
-    assert_eq!(
-        driver
-            .as_database_error()
-            .and_then(|error| error.code())
-            .as_deref(),
-        Some("5")
-    );
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario seeds expired uploads that the API cannot create"
+)]
+pub async fn age_files(fixture: &Fixture) {
+    fixture
+        .database
+        .execute(Query::update().table(Alias::new("space_agent_file")).value(
+            Alias::new("created_at"),
+            Expr::value(DateTime::UNIX_EPOCH.fixed_offset()),
+        ))
+        .await
+        .unwrap();
 }

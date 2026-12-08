@@ -16,19 +16,19 @@ use crate::constants::{
 use crate::credentials::Store;
 use crate::error::{Failure, Result};
 use crate::http::{
-    CLIENT_ID, Http, Metadata, Tokens, decode, decode_body, same_server, server_url,
-    sign_in_from_tokens, tokens_from_value,
+    CLIENT_ID, Http, Metadata, Tokens, decode, decode_body, on_bases, sign_in_from_tokens,
+    tokens_from_value,
 };
 use crate::output;
 
 pub(crate) async fn login(store: &Store, address: &str) -> Result<()> {
-    let server = server_url(address)?;
     let http = Http::new()?;
-    let metadata = http.metadata(&server).await?;
+    let bases = http.discover(address).await?;
+    let metadata = http.metadata(&bases).await?;
     let started = Instant::now();
     let request = start(&http, &metadata).await?;
-    same_server(&server, &request.verification_uri)?;
-    same_server(&server, request.verification_uri_complete.expose())?;
+    on_bases(&bases, &request.verification_uri)?;
+    on_bases(&bases, request.verification_uri_complete.expose())?;
     let deadline = started
         .checked_add(Duration::from_secs(request.expires_in))
         .ok_or_else(invalid_request)?;
@@ -47,7 +47,7 @@ pub(crate) async fn login(store: &Store, address: &str) -> Result<()> {
             result.map_err(|_| expired())??,
         _ = ctrl_c() => return Err(Failure::local(CLI_CANCELLED, "Sign-in cancelled.")),
     };
-    let sign_in = sign_in_from_tokens(server.to_string(), metadata.token_endpoint, tokens);
+    let sign_in = sign_in_from_tokens(bases, metadata.token_endpoint, tokens);
     let _lock = store.lock().await?;
     store.save(&sign_in)
 }

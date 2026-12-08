@@ -5,8 +5,8 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
     AgentFileError, CallerError as LibraryCallerError, KnowledgeError, KnowledgeInputError,
-    PageSizeError, PersonRequestError, SpaceAccessError, SpaceError, SpaceInputError,
-    TaskAccessError, TaskChangeError, TaskError, TenantError,
+    PageSizeError, PersonRequestError, Refusal, RefusalKind, SpaceAccessError, SpaceError,
+    SpaceInputError, TaskAccessError, TaskChangeError, TaskError, TenantError,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::SERVER_TIMEOUT;
@@ -153,6 +153,7 @@ impl From<LibraryCallerError> for WebApiError {
         let message = match error {
             LibraryCallerError::AgentRequired => "An agent sign-in is required",
             LibraryCallerError::PersonRequired => "A person's sign-in is required",
+            LibraryCallerError::Refused(refusal) => return refused(refusal),
             _ => return Self::library(StatusCode::INTERNAL_SERVER_ERROR, error.code(), error),
         };
         Self::Library {
@@ -192,6 +193,7 @@ impl From<SpaceError> for WebApiError {
             SpaceError::InvalidPageSize(_) => {
                 return invalid_query(PageSizeError::FIELD).with_library_code(code);
             }
+            SpaceError::SlugTaken { .. } => StatusCode::CONFLICT,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
         Self::library(status, code, error)
@@ -354,5 +356,18 @@ pub(crate) fn invalid_json(error: JsonRejection) -> WebApiError {
     match body_rejection(error) {
         BodyRejection::InvalidBody(errors) => WebApiError::InvalidBody(errors),
         BodyRejection::PayloadTooLarge => WebApiError::PayloadTooLarge,
+    }
+}
+
+fn refused(refusal: Refusal) -> WebApiError {
+    let status = match refusal.kind {
+        RefusalKind::Limit => StatusCode::PAYMENT_REQUIRED,
+        RefusalKind::Rule => StatusCode::FORBIDDEN,
+    };
+    WebApiError::Library {
+        status,
+        code: refusal.code,
+        message: refusal.sentence,
+        errors: Vec::new(),
     }
 }

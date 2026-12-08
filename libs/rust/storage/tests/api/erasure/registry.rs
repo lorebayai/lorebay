@@ -3,8 +3,8 @@ use std::time::Duration;
 
 use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_storage::{
-    Erasure, ErasureCause, ErasureParts, ErasureRegistry, KeyRange, PurgeClass, PurgeFunction,
-    PurgeJob, PurgeRequest, PurgeStep, RefusingBlobs, Scope, ScopeKind, StorageError, erase,
+    BlobStore, Erasure, ErasureCause, ErasureParts, ErasureRegistry, KeyRange, PurgeClass,
+    PurgeFunction, PurgeJob, PurgeRequest, PurgeStep, Scope, ScopeKind, StorageError, erase,
 };
 use lorebay_testkit::object_store::object_store;
 use sea_orm::ConnectionTrait;
@@ -14,7 +14,7 @@ use serde_json::Value;
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
-use crate::helpers::{TIMEOUT, store};
+use crate::helpers::{TIMEOUT, local_store, store};
 
 use super::provider_meter;
 use super::support::{Fixture, Gate, count, drain, pending, scope, until, write_tx};
@@ -152,7 +152,10 @@ async fn purge_round_continues_after_failing_and_stalled_rows() {
         .unwrap();
     tx.commit().await.unwrap();
     sleep(Duration::from_secs(3)).await;
-    let runner = fixture.start(vec![Arc::new(job(&fixture, registry))]).await;
+    let (_directory, blobs) = local_store("lorebay").await;
+    let runner = fixture
+        .start(vec![Arc::new(job(&fixture, registry, blobs))])
+        .await;
     timeout(TIMEOUT, gate.entered.notified()).await.unwrap();
     assert_round(&calls, &bad, stalled, healthy);
     assert_eq!(pending(&fixture.db.database).await, 22);
@@ -251,13 +254,8 @@ fn erasure(scope: Scope) -> Erasure {
         class: PurgeClass::Hour,
     }
 }
-fn job(fixture: &Fixture, registry: ErasureRegistry) -> PurgeJob {
-    PurgeJob::new(
-        Arc::new(RefusingBlobs),
-        registry,
-        fixture.clock.clone(),
-        provider_meter(),
-    )
+fn job(fixture: &Fixture, registry: ErasureRegistry, blobs: Arc<dyn BlobStore>) -> PurgeJob {
+    PurgeJob::new(blobs, registry, fixture.clock.clone(), provider_meter())
 }
 async fn progress(fixture: &Fixture, tombstone: Uuid) -> Value {
     fixture

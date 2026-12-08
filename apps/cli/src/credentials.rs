@@ -17,8 +17,17 @@ use crate::error::{Failure, Result};
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct Bases {
+    pub web: String,
+    pub api: String,
+    pub mcp: String,
+    pub previews: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct CliSignIn {
-    pub server_url: String,
+    pub bases: Bases,
     pub token_endpoint: String,
     pub access_token: Secret<String>,
     pub refresh_token: Secret<String>,

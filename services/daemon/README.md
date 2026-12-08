@@ -61,6 +61,7 @@ changes no process environment. Relative paths use the working directory.
 | `org.slug` | `team` | 1..63 lowercase ASCII letters, digits or hyphens, starting and ending with a letter or digit; words on the [shared reserved list](../../libs/rust/types/src/reserved.rs) and all one- or two-character words are refused |
 | `org.bootstrap` | `true` | Off refuses a users file |
 | `audit` | `false` | Parsed; no effect on `lorebayd` |
+| `identity.hash_key` | Required | 64 lowercase hex characters; generate once, share across processes, refused if missing |
 | `identity.access_token_lifetime_seconds` | `900` | 1..315360000 seconds |
 | `identity.refresh_token_lifetime_seconds` | `2592000` | 1..315360000 seconds |
 | `identity.login_rate_limit`, `identity.login_rate_window_seconds` | `10`, `60` | Positive attempts and window seconds |
@@ -90,11 +91,11 @@ changes no process environment. Relative paths use the working directory.
 `LOREBAY__ROLES=serve,work` sets roles in dotenv or the environment.
 Each process on a shared host needs distinct listener addresses.
 A changed org name or slug renames the same org at the next start. Set
-`bases` to the addresses clients reach. Use HTTPS outside loopback.
-First segments must be reserved; overlaps are refused except root web.
-Rate limits group IPv4 peers and IPv6 /64s; untrusted proxies share a budget.
-Logs exclude configuration dumps and credentials. Startup creates the data
-directory, `uploads/` and `agent_files/` with mode `0700`. New SQLite files
-use `0600`; existing modes stay unchanged. `signing.key` and
-`file-url-signing.key` use `0600`. Losing them ends every sign-in and file URL;
-anyone reading them can forge those. Back up the data directory while stopped.
+`bases` to the addresses clients reach. Use HTTPS beyond loopback. Use reserved
+first segments; only root web may overlap. Rate limits group IPv4 peers and IPv6
+/64s; untrusted proxies share one budget. Logs omit configuration and
+credentials. Startup creates the data directory, `uploads/` and `agent_files/`
+as `0700`. Local storage adds `blobs/` as `0700` only at its default path. New
+SQLite files use `0600`; existing modes do not change. `signing.key` signs
+tokens; loss ends sign-ins. `file-url-signing.key` signs file URLs; loss ends
+them. Keys are `0600`; readers can forge. Stop and back up the data directory.

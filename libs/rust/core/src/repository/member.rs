@@ -1,3 +1,4 @@
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Cond, Expr, ExprTrait, Order, Query, SelectStatement, UnionType};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, DeriveIden, EntityTrait,
@@ -113,13 +114,22 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
     pub async fn memberships(
         &self,
         account_id: &str,
-        after: i64,
+        after: Option<(DateTimeWithTimeZone, Uuid)>,
         limit: u64,
     ) -> Result<Vec<Model>, DbErr> {
-        Entity::find()
-            .filter(Column::AccountId.eq(stored_id(account_id)))
-            .filter(Column::SpaceNumber.gt(after))
-            .order_by_asc(Column::SpaceNumber)
+        let mut query = Entity::find().filter(Column::AccountId.eq(stored_id(account_id)));
+        if let Some((at, id)) = after {
+            query = query.filter(
+                Cond::any().add(Column::CreatedAt.gt(at)).add(
+                    Cond::all()
+                        .add(Column::CreatedAt.eq(at))
+                        .add(Column::SpaceId.gt(id)),
+                ),
+            );
+        }
+        query
+            .order_by_asc(Column::CreatedAt)
+            .order_by_asc(Column::SpaceId)
             .limit(limit)
             .all(self.connection)
             .await
@@ -177,8 +187,17 @@ fn roster_query(tenant: &str, space_id: &str) -> SelectStatement {
             Expr::col((Entity, Column::AccountId)).equals((SpacePerson::Table, SpacePerson::Id)),
         )
         .inner_join(
+            AccountPerson::Table,
+            Expr::col((AccountPerson::Table, AccountPerson::PersonId))
+                .equals((SpacePerson::Table, SpacePerson::Id))
+                .and(
+                    Expr::col((AccountPerson::Table, AccountPerson::TenantId))
+                        .equals((SpacePerson::Table, SpacePerson::TenantId)),
+                ),
+        )
+        .inner_join(
             AgentSignIn::Table,
-            Expr::col((Entity, Column::AccountId))
+            Expr::col((AccountPerson::Table, AccountPerson::AccountId))
                 .equals((AgentSignIn::Table, AgentSignIn::AccountId)),
         )
         .and_where(Expr::col((Entity, Column::SpaceId)).eq(stored_id(space_id)))
@@ -202,4 +221,12 @@ enum AgentSignIn {
     AccountId,
     Name,
     Table,
+}
+
+#[derive(DeriveIden)]
+enum AccountPerson {
+    AccountId,
+    PersonId,
+    Table,
+    TenantId,
 }

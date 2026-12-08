@@ -9,10 +9,8 @@ pub struct Model {
     pub id: Uuid,
     #[sea_orm(unique_key = "member_space_account")]
     pub space_id: Uuid,
-    #[sea_orm(unique_key = "member_account_space_number")]
+    #[sea_orm(unique_key = "member_space_account")]
     pub account_id: Uuid,
-    #[sea_orm(unique_key = "member_account_space_number")]
-    pub space_number: i64,
     #[sea_orm(column_type = "Text")]
     pub role: String,
     pub created_at: DateTimeWithTimeZone,

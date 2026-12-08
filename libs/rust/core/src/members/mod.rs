@@ -1,5 +1,6 @@
 use sea_orm::DatabaseTransaction;
 
+use crate::domain::stored::{require_stored_id, stored_time};
 use crate::repository::{MemberRepository, PersonRepository};
 use crate::{
     Membership, MembershipPage, OperationHandle, SpaceRole, TenantError, lock_tenant_for_write,
@@ -7,8 +8,8 @@ use crate::{
 
 pub use create_space::create_space_as_owner;
 pub use rules::{
-    SpaceMember, SpaceMemberError, add_space_member, change_space_member_role, list_space_members,
-    read_role, remove_space_member,
+    MemberAddition, SpaceMember, SpaceMemberError, add_space_member, change_space_member_role,
+    list_space_members, read_role, remove_space_member,
 };
 
 /// Reads one person's memberships in a live tenant.
@@ -17,22 +18,33 @@ pub async fn read_memberships(
     request: MembershipPage<'_>,
 ) -> anyhow::Result<Vec<Membership>> {
     handle.check_live_tenant(request.tenant_id).await?;
-    if crate::person_by_id(handle.transaction(), request.tenant_id, request.person_id)
-        .await?
+    if PersonRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_id(request.tenant_id, request.person_id)
+        .await
+        .map_err(TenantError::from)?
         .is_none()
     {
         return Ok(Vec::new());
     }
+    let after = match request.after {
+        Some(position) => Some((
+            stored_time(position.joined_at)?,
+            require_stored_id(position.space_id)?,
+        )),
+        None => None,
+    };
     let rows = MemberRepository::builder()
         .connection(handle.transaction())
         .build()
-        .memberships(request.person_id, request.after_number, request.limit)
+        .memberships(request.person_id, after, request.limit)
         .await?;
     rows.into_iter()
         .map(|row| {
             Ok(Membership {
                 space_id: row.space_id.to_string(),
-                space_number: row.space_number,
+                joined_at: row.created_at.timestamp_millis(),
                 role: SpaceRole::try_from(row.role.as_str())?,
             })
         })

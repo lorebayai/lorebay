@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use crate::agent_files::helpers::{complete, registration};
 use crate::helpers::{
     NEWEST_VERSION, Server, authorize_for, call, call_error, call_version, create_space, file_key,
-    initialize, list_response, login, space_path, task_key,
+    initialize, list_response, login, space_path, task_key, with_millis,
 };
 use crate::tasks::helpers::{self as tasks, SPACE};
 
@@ -452,7 +452,10 @@ async fn call_get_agent_file_url_returns_url_that_serves_file() {
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.bytes().await.unwrap(), "Download bytes\0");
     }
-    assert_eq!(read_task(&server, &reader, &task).await, before);
+    assert_eq!(
+        read_task(&server, &reader, &task).await,
+        with_millis(before.clone())
+    );
     assert_eq!(tasks::read(&server, &person, &task_key(1)).await, before);
     server.stop().await;
 }
@@ -467,7 +470,7 @@ async fn call_get_agent_file_url_fails_when_agent_file_is_not_readable() {
         (SPACE, file_key(1)),
         (SPACE, file_key(999)),
         (SPACE, task_key(1)),
-        ("SPACE-2", file_key(1)),
+        ("other", file_key(1)),
     ] {
         let error = call_error(
             &server,
@@ -550,7 +553,7 @@ async fn read_task(server: &Server, agent: &Value, task: &Value) -> Value {
         server,
         agent,
         "get_task",
-        json!({"space":SPACE, "key":task["key"]}),
+        json!({"space":SPACE, "task_id":task["task_id"]}),
     )
     .await
 }
@@ -565,7 +568,7 @@ async fn assert_completed(
     let read = read_task(server, agent, task).await;
     assert_eq!(
         read,
-        tasks::read(server, person, task["key"].as_str().unwrap()).await
+        with_millis(tasks::read(server, person, task["key"].as_str().unwrap()).await)
     );
     let mut agent_file = completed.clone();
     agent_file.as_object_mut().unwrap().remove("task_title");

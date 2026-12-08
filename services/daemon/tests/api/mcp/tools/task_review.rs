@@ -1,9 +1,8 @@
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::helpers::{
-    Server, authorize_for, call, call_error, login, request, space_path, task_key,
-};
+use crate::helpers::{Server, authorize_for, call, call_error, login, request, task_key};
+use crate::person_requests::helpers::proposal_path;
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 
 #[tokio::test]
@@ -69,9 +68,8 @@ async fn update_task_repeats_state_without_clearing_request_wait() {
     let proposed = call(&server, &agent, "create_request", json!({"task_id":task["task_id"],"wait":true,"action":"create","name":"approved-guide","summary":"Guide","content":"Guide body"})).await;
     repeat_state(&server, &agent, &task, "waiting").await;
     let path = format!(
-        "{}/requests/{}/approve",
-        space_path(SPACE),
-        proposed["key"].as_str().unwrap()
+        "{}/approve",
+        proposal_path(proposed["key"].as_str().unwrap())
     );
     let approved = request(&server, &person, Method::POST, &path, json!({"revision":1})).await;
     assert_eq!(approved.status(), StatusCode::OK);
@@ -302,11 +300,15 @@ async fn repeat_state(server: &Server, agent: &Value, task: &Value, state: &str)
 }
 
 async fn complete_deployment_step(server: &Server, agent: &Value, task: &Value) {
-    let path = format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap());
+    let path = format!(
+        "{}/{}/finish",
+        tasks_path(),
+        task["task_id"].as_str().unwrap()
+    );
     let changed = request(
         server,
         agent,
-        Method::PATCH,
+        Method::POST,
         &path,
         json!({"state":"done","result":"Deployment checked"}),
     )

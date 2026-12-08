@@ -1,4 +1,4 @@
-use sea_orm::sea_query::{Expr, ExprTrait, LockType, OnConflict, Query};
+use sea_orm::sea_query::{LockType, OnConflict};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect,
@@ -43,34 +43,24 @@ impl<C: ConnectionTrait> TenantRepository<'_, C> {
     }
 
     pub async fn lock_by_id(&self, id: &str) -> Result<Option<Model>, DbErr> {
-        let Some(id) = stored_id(id) else {
-            return Ok(None);
-        };
-        let mut query = Entity::find_by_id(id).filter(Column::DeletedAt.is_null());
-        if self.connection.get_database_backend() == DbBackend::Postgres {
-            query = query.lock_exclusive();
-        }
-        query.one(self.connection).await
+        self.lock_live(id, LockType::Update).await
     }
 
     pub async fn lock_for_person_change(&self, id: &str) -> Result<Option<Model>, DbErr> {
-        let Some(id) = stored_id(id) else {
-            return Ok(None);
-        };
-        let mut query = Entity::find_by_id(id).filter(Column::DeletedAt.is_null());
-        if self.connection.get_database_backend() == DbBackend::Postgres {
-            query = query.lock(LockType::NoKeyUpdate);
-        }
-        query.one(self.connection).await
+        self.lock_live(id, LockType::NoKeyUpdate).await
     }
 
     pub async fn lock_for_write(&self, id: &str) -> Result<Option<Model>, DbErr> {
+        self.lock_live(id, LockType::KeyShare).await
+    }
+
+    async fn lock_live(&self, id: &str, mode: LockType) -> Result<Option<Model>, DbErr> {
         let Some(id) = stored_id(id) else {
             return Ok(None);
         };
         let mut query = Entity::find_by_id(id).filter(Column::DeletedAt.is_null());
         if self.connection.get_database_backend() == DbBackend::Postgres {
-            query = query.lock(LockType::KeyShare);
+            query = query.lock(mode);
         }
         query.one(self.connection).await
     }
@@ -84,24 +74,5 @@ impl<C: ConnectionTrait> TenantRepository<'_, C> {
 
     pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.update(self.connection).await
-    }
-
-    pub async fn take_space_number(&self, id: &str) -> Result<i64, DbErr> {
-        let counter = Column::NextSpaceNumber;
-        let row = self
-            .connection
-            .query_one(
-                Query::update()
-                    .table(Entity)
-                    .value(counter, Expr::col(counter).add(1))
-                    .and_where(Column::Id.eq(stored_id(id)))
-                    .and_where(counter.lt(i64::MAX))
-                    .returning_col(counter),
-            )
-            .await?
-            .ok_or_else(|| DbErr::Type("Tenant space counter exhausted or missing".into()))?;
-        let next: i64 = row.try_get_by_index(0)?;
-        next.checked_sub(1)
-            .ok_or_else(|| DbErr::Type("Invalid tenant space counter".into()))
     }
 }

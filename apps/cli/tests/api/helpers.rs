@@ -13,6 +13,8 @@ use tokio::process::{Child, ChildStderr, Command};
 use tokio::time::{Instant, sleep, timeout};
 use url::Url;
 
+const TEST_HASH_KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
 mod addresses;
 mod agent_files;
 mod device;
@@ -106,7 +108,7 @@ impl Server {
                 "users_file": users, "data_directory": directory.path().join("data"),
                 "database_url": format!("sqlite:{}", directory.path().join("data/lorebay.sqlite3").display()),
                 "org": {"name":"Team", "slug":"team"},
-                "identity": {"login_rate_limit": 1000, "registration_rate_limit": 1000}});
+                "identity": {"hash_key": TEST_HASH_KEY, "login_rate_limit": 1000, "registration_rate_limit": 1000}});
             merge_settings(&mut config, &settings);
             let path = directory.path().join("server.json");
             fs::write(&path, config.to_string()).unwrap();

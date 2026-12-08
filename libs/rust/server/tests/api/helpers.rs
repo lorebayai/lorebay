@@ -1,8 +1,6 @@
 use std::env;
-use std::error::Error as StdError;
 use std::fmt::Debug;
 use std::fs;
-use std::iter::successors;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
@@ -14,7 +12,7 @@ use anyhow::{Context, Result};
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Request};
 use futures_util::future::BoxFuture;
-use lorebay_auth::hash_password;
+use lorebay_auth::{Config as IdentityConfig, hash_password};
 use lorebay_core::{
     Caller, CallerResolver, DatabaseTransactions, LibraryInterfaces, LibrarySettings, LibraryState,
     Membership, MembershipPage, NewTenant, OperationHandle, OperationWriteRecord, SpaceRole,
@@ -25,7 +23,7 @@ use lorebay_server::{LocalDirectory, Server, ServerCommand, ServerConfig};
 use lorebay_testkit::database::{PostgresDatabase, SqliteFile, postgres, sqlite};
 use lorebay_types::Secret;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
-use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, RuntimeErr};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::runtime::Builder;
@@ -39,7 +37,15 @@ use tracing::span::{Attributes, Id};
 use tracing::{Dispatch, Event, Subscriber};
 use tracing_subscriber::Layer;
 use tracing_subscriber::layer::{Context as LayerContext, SubscriberExt};
-use typed_builder::TypedBuilder;
+
+pub type ListenerAddresses = (Option<SocketAddr>, SocketAddr, Option<SocketAddr>);
+
+#[path = "../../../core/tests/api/helpers/sqlite_busy.rs"]
+mod sqlite_busy;
+
+pub use sqlite_busy::*;
+
+pub const TEST_HASH_KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 pub struct Fixture {
     pub config: ServerConfig,
@@ -70,6 +76,11 @@ impl Fixture {
                 (None, Some(file), url)
             };
         let config = ServerConfig::builder()
+            .identity(
+                IdentityConfig::builder()
+                    .hash_key(Some(Secret::from(TEST_HASH_KEY.to_owned())))
+                    .build(),
+            )
             .database_url(Some(Secret::from(url)))
             .data_directory(directory.path())
             .build();
@@ -355,7 +366,9 @@ pub async fn observed_library(
 pub async fn wait_for_database_lock_waiters(
     database: &DatabaseConnection,
     count: usize,
-) -> Result<Vec<String>> {
+    matches: impl Fn(&[String]) -> bool,
+) -> Result<()> {
+    let mut last = Vec::new();
     timeout(Duration::from_secs(5), async {
         loop {
             let waiting = database
@@ -370,16 +383,20 @@ pub async fn wait_for_database_lock_waiters(
                         .and_where(Expr::col(Alias::new("wait_event_type")).eq("Lock")),
                 )
                 .await?;
-            if waiting.len() == count {
-                return waiting
-                    .into_iter()
-                    .map(|row| row.try_get_by_index(0).map_err(Into::into))
-                    .collect::<Result<Vec<String>>>();
+            last = waiting
+                .into_iter()
+                .map(|row| row.try_get_by_index(0).map_err(Into::into))
+                .collect::<Result<Vec<String>>>()?;
+            if last.len() == count && matches(&last) {
+                return Ok(());
             }
             yield_now().await;
         }
     })
-    .await?
+    .await
+    .with_context(|| {
+        format!("timed out waiting for {count} database lock waiters; last sample: {last:?}")
+    })?
 }
 
 pub fn settings_starter(
@@ -392,9 +409,9 @@ pub fn settings_starter(
         let result = (|| {
             let passed = Arc::new(AtomicBool::new(false));
             let gate = SettingsGate {
-                begins: Arc::new(AtomicUsize::new(0)),
+                begins: AtomicUsize::new(0),
                 events: events.clone(),
-                released: Arc::new(Mutex::new(released)),
+                released: Mutex::new(released),
                 passed: passed.clone(),
             };
             // Count SQLite attempts only after the gate receives release.
@@ -435,12 +452,10 @@ impl Visit for TransactionMode {
 }
 
 pub async fn wait_for_person_tenant_lock(database: &DatabaseConnection) -> Result<()> {
-    let waiters = wait_for_database_lock_waiters(database, 1).await?;
-    let query = &waiters[0];
-    anyhow::ensure!(
-        query.contains("space_tenant") && query.contains("FOR NO KEY UPDATE"),
-        "wrong waiting statement: {query}"
-    );
+    wait_for_database_lock_waiters(database, 1, |waiting| {
+        waiting[0].contains("space_tenant") && waiting[0].contains("FOR NO KEY UPDATE")
+    })
+    .await?;
     Ok(())
 }
 
@@ -458,23 +473,7 @@ pub async fn set_sqlite_busy_timeout(
     Ok(())
 }
 
-pub fn assert_sqlite_busy(error: &(dyn StdError + 'static)) {
-    let error = successors(Some(error), |error| (*error).source())
-        .find_map(|error| error.downcast_ref::<RuntimeErr>())
-        .expect("expected a database contention error");
-    let RuntimeErr::SqlxError(driver) = error else {
-        panic!("expected a SQLite driver error: {error}");
-    };
-    assert_eq!(
-        driver
-            .as_database_error()
-            .and_then(|error| error.code())
-            .as_deref(),
-        Some("5")
-    );
-}
-
-pub fn public_listener() -> (Dispatch, oneshot::Receiver<SocketAddr>) {
+pub fn public_listener() -> (Dispatch, oneshot::Receiver<ListenerAddresses>) {
     let (send, receive) = oneshot::channel();
     let listener = Listening(Mutex::new(Some(send)));
     (
@@ -483,12 +482,10 @@ pub fn public_listener() -> (Dispatch, oneshot::Receiver<SocketAddr>) {
     )
 }
 
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
 struct SettingsGate {
-    begins: Arc<AtomicUsize>,
+    begins: AtomicUsize,
     events: Sender<Result<()>>,
-    released: Arc<Mutex<Receiver<()>>>,
+    released: Mutex<Receiver<()>>,
     passed: Arc<AtomicBool>,
 }
 
@@ -514,7 +511,7 @@ impl<S: Subscriber> Layer<S> for SettingsGate {
     }
 }
 
-struct Listening(Mutex<Option<oneshot::Sender<SocketAddr>>>);
+struct Listening(Mutex<Option<oneshot::Sender<ListenerAddresses>>>);
 
 impl<S: Subscriber> Layer<S> for Listening {
     fn on_event(&self, event: &Event<'_>, _context: LayerContext<'_, S>) {
@@ -523,23 +520,29 @@ impl<S: Subscriber> Layer<S> for Listening {
         }
         let mut address = ListenerAddress::default();
         event.record(&mut address);
-        if let Some(address) = address.0
+        if let Some(internal) = address.1
             && let Some(send) = self.0.lock().unwrap().take()
         {
-            let _ = send.send(address);
+            let _ = send.send((address.0, internal, address.2));
         }
     }
 }
 
 #[derive(Default)]
-struct ListenerAddress(Option<SocketAddr>);
+struct ListenerAddress(Option<SocketAddr>, Option<SocketAddr>, Option<SocketAddr>);
 
 impl Visit for ListenerAddress {
-    fn record_debug(&mut self, _field: &Field, _value: &dyn Debug) {}
+    fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
+        if field.name() == "internal_listen_address" {
+            self.1 = format!("{value:?}").parse().ok();
+        }
+    }
 
     fn record_str(&mut self, field: &Field, value: &str) {
         if field.name() == "listen_address" {
             self.0 = value.parse().ok();
+        } else if field.name() == "render_listen_address" {
+            self.2 = value.parse().ok();
         }
     }
 }

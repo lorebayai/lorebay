@@ -17,13 +17,14 @@ use tokio::time::timeout;
 use crate::tasks::helpers::{SPACE, create, read, space_member, tasks_path};
 
 use super::helpers::{
-    Server, TEST_PASSWORD, TEST_TIMEOUT, api, assert_problem, authorize_for, call, create_space,
-    list, list_page, list_response, login, request, space_path, task_key, walk, write_users,
+    Server, TEST_PASSWORD, TEST_TIMEOUT, assert_problem, authorize_for, call, create_space, list,
+    list_page, list_response, login, namespace_path, namespace_space_path, request, task_key, walk,
+    write_users,
 };
 
 #[tokio::test]
 async fn list_users_returns_every_username() {
-    let mut names: Vec<_> = (0..23).map(|index| format!("user-{index:02}")).collect();
+    let mut names: Vec<_> = (0..25).map(|index| format!("user-{index:02}")).collect();
     names.push("alice".into());
     let users: Vec<_> = names
         .iter()
@@ -37,28 +38,34 @@ async fn list_users_returns_every_username() {
         .map(|username| json!({"username":username}))
         .collect();
     assert_eq!(
-        walk(&server, &owner, &api("/users"), "7", 99).await,
+        walk(&server, &owner, &namespace_path("/people"), "7", 99).await,
         expected
     );
     assert_eq!(
-        list(&server, &owner, &api("/users"))
+        list(&server, &owner, &namespace_path("/people"))
             .await
             .as_array()
             .unwrap()
             .len(),
-        20
+        25
     );
-    let response = list_response(&api("/users"), &server, &owner, &[("page_size", "100")]).await;
+    let response = list_response(
+        &namespace_path("/people"),
+        &server,
+        &owner,
+        &[("limit", "100")],
+    )
+    .await;
     assert_eq!(
         response.json::<Value>().await.unwrap(),
-        json!({"data":expected,"meta":{}})
+        json!({"items":expected,"next_cursor":null})
     );
     assert_user_cursors(&server, &owner).await;
     let directory = server.stop().await;
     let server = Server::restart_with_users(directory, &[("alice", TEST_PASSWORD)]).await;
     let owner = server.tokens().await;
     assert_eq!(
-        walk(&server, &owner, &api("/users"), "1", 99).await,
+        walk(&server, &owner, &namespace_path("/people"), "1", 99).await,
         vec![json!({"username":"alice"})]
     );
     server.stop().await;
@@ -80,7 +87,7 @@ async fn list_users_fails_when_caller_is_agent() {
     create_space(&server, &owner, "Team", "Shared work").await;
     let agent = server.authorize_agent("Owner agent").await;
     assert_eq!(
-        list(&server, &owner, &api("/users"))
+        list(&server, &owner, &namespace_path("/people"))
             .await
             .as_array()
             .unwrap()
@@ -88,29 +95,29 @@ async fn list_users_fails_when_caller_is_agent() {
         4
     );
     assert_problem(
-        list_response(&api("/users"), &server, &agent.tokens, &[]).await,
+        list_response(&namespace_path("/people"), &server, &agent.tokens, &[]).await,
         StatusCode::FORBIDDEN,
-        "auth.person_required",
+        "caller.person_only",
     )
     .await;
-    for key in ["SPACE-1", "SPACE-999"] {
-        for method in [Method::POST, Method::PATCH, Method::DELETE] {
-            let response = server
-                .json(
-                    method,
-                    &format!("{}/members/bob", space_path(key)),
-                    json!({"role":"viewer"}),
-                    Some(agent.tokens["access_token"].as_str().unwrap()),
-                )
-                .await;
-            assert_problem(response, StatusCode::FORBIDDEN, "auth.person_required").await;
+    let addition = json!({"person":"bob","role":"viewer"});
+    let role = json!({"role":"viewer"});
+    for key in ["team", "missing"] {
+        let members = format!("{}/members", namespace_space_path(key));
+        for (method, path, body) in [
+            (Method::POST, members.clone(), addition.clone()),
+            (Method::PATCH, format!("{members}/bob"), role.clone()),
+            (Method::DELETE, format!("{members}/bob"), role.clone()),
+        ] {
+            let response = request(&server, &agent.tokens, method, &path, body).await;
+            assert_problem(response, StatusCode::FORBIDDEN, "caller.person_only").await;
         }
     }
     assert_eq!(
         list(
             &server,
             &owner,
-            &format!("{}/members", space_path("SPACE-1"))
+            &format!("{}/members", namespace_space_path("team"))
         )
         .await
         .as_array()
@@ -122,30 +129,37 @@ async fn list_users_fails_when_caller_is_agent() {
 }
 
 async fn assert_user_cursors(server: &Server, owner: &Value) {
-    let response = list_response(&api("/users"), server, owner, &[("page_size", "1")]).await;
+    let response =
+        list_response(&namespace_path("/people"), server, owner, &[("limit", "1")]).await;
     let page = response.json::<Value>().await.unwrap();
-    let cursor = page["meta"]["next_cursor"].as_str().unwrap();
+    let cursor = page["next_cursor"].as_str().unwrap();
     let other = login(server, "user-00").await;
     assert_problem(
-        list_response(&api("/users"), server, &other, &[("cursor", cursor)]).await,
-        StatusCode::BAD_REQUEST,
-        "request.invalid_query",
+        list_response(
+            &namespace_path("/people"),
+            server,
+            &other,
+            &[("cursor", cursor)],
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
     )
     .await;
     for query in [
-        [("page_size", "0")],
-        [("page_size", "101")],
+        [("limit", "0")],
+        [("limit", "101")],
         [("cursor", "invalid")],
     ] {
         assert_problem(
-            list_response(&api("/users"), server, owner, &query).await,
-            StatusCode::BAD_REQUEST,
-            "request.invalid_query",
+            list_response(&namespace_path("/people"), server, owner, &query).await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
         )
         .await;
     }
     assert_problem(
-        server.get(&api("/users")).await,
+        server.get(&namespace_path("/people")).await,
         StatusCode::UNAUTHORIZED,
         "auth.unauthorized",
     )
@@ -154,6 +168,7 @@ async fn assert_user_cursors(server: &Server, owner: &Value) {
 
 #[tokio::test]
 async fn sync_people_keeps_old_work_when_user_is_removed_and_readded() {
+    let people = namespace_path("/people");
     let server = Server::start().await;
     let owner = server.tokens().await;
     create_space(&server, &owner, "Team", "Shared work").await;
@@ -162,7 +177,7 @@ async fn sync_people_keeps_old_work_when_user_is_removed_and_readded() {
     let server = Server::restart_with_users(directory, &users).await;
     let owner = server.tokens().await;
     assert_eq!(
-        walk(&server, &owner, &api("/users"), "1", 99).await,
+        walk(&server, &owner, &people, "1", 99).await,
         vec![json!({"username":"alice"}), json!({"username":"bob"})]
     );
     space_member(&server, &owner, Method::POST, "contributor").await;
@@ -190,25 +205,26 @@ async fn sync_people_keeps_old_work_when_user_is_removed_and_readded() {
     let server = Server::restart_with_users(directory, &users).await;
     let owner = server.tokens().await;
     let bob = login(&server, "bob").await;
-    assert_eq!(list(&server, &bob, &api("/spaces")).await, json!([]));
+    assert_eq!(
+        list(&server, &bob, &namespace_path("/spaces")).await,
+        json!([])
+    );
     space_member(&server, &owner, Method::POST, "contributor").await;
     let canceled = request(
         &server,
         &bob,
-        Method::PATCH,
-        &format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap()),
-        json!({"state":"canceled","state_reason":"Finished elsewhere"}),
+        Method::POST,
+        &format!(
+            "{}/{}/cancel",
+            tasks_path(),
+            task["task_id"].as_str().unwrap()
+        ),
+        json!({"reason":"Finished elsewhere"}),
     )
     .await;
     assert_eq!(canceled.status(), StatusCode::OK);
-    assert_eq!(
-        canceled.json::<Value>().await.unwrap()["data"]["person"],
-        "bob"
-    );
-    assert_eq!(
-        walk(&server, &owner, &api("/users"), "1", 99).await.len(),
-        2
-    );
+    assert_eq!(canceled.json::<Value>().await.unwrap()["person"], "bob");
+    assert_eq!(walk(&server, &owner, &people, "1", 99).await.len(), 2);
     server.stop().await;
 }
 
@@ -242,7 +258,7 @@ async fn startup_without_org_keys_creates_the_default_org() {
     assert_org(&server, "Acme", "acme").await;
     let owner = server.tokens().await;
     assert_eq!(
-        list(&server, &owner, &api("/spaces")).await[0]["name"],
+        list(&server, &owner, &namespace_path("/spaces")).await[0]["name"],
         "Team"
     );
     server.stop().await;
@@ -261,7 +277,7 @@ async fn startup_keeps_spaces_when_org_slug_changes() {
         .await;
         let owner = server.tokens().await;
         assert_eq!(
-            list(&server, &owner, &api("/spaces")).await[0]["name"],
+            list(&server, &owner, &namespace_path("/spaces")).await[0]["name"],
             "Team"
         );
         directory = server.stop().await;
@@ -277,8 +293,8 @@ async fn startup_keeps_spaces_when_org_slug_changes() {
     let owner = server.tokens().await;
     create_space(&server, &owner, "Next", "Next space").await;
     assert_eq!(
-        list(&server, &owner, &api("/spaces")).await[1]["key"],
-        "SPACE-2"
+        list(&server, &owner, &namespace_path("/spaces")).await[1]["slug"],
+        "next"
     );
     server.stop().await;
 }
@@ -300,13 +316,13 @@ async fn assert_historical_task(server: &Server, owner: &Value, task: &Value) {
         server,
         &viewer.tokens,
         "get_task",
-        json!({"space":SPACE,"key":task_key(1),"include_results":true}),
+        json!({"space":SPACE,"task_id":task["task_id"],"include_results":true}),
     )
     .await;
     assert_eq!(fetched["person"], "bob");
     assert_eq!(fetched["results"]["data"][0]["person"], "bob");
     let filtered = list_page(server, owner, &tasks_path(), &[("person", "bob")]).await;
-    assert_eq!(filtered["data"][0]["task_id"], task["task_id"]);
+    assert_eq!(filtered["items"][0]["task_id"], task["task_id"]);
 }
 
 type SchemaCatalog = BTreeMap<String, Vec<String>>;
@@ -351,6 +367,7 @@ async fn schema_has_account_table() {
         }
     }
     assert_account_constraints(&database, &catalog).await;
+    assert_credential_constraints(&catalog);
     for table in ["account_password", "session", "device"] {
         assert!(
             schema_columns(&database, table, &mut catalog)
@@ -360,6 +377,27 @@ async fn schema_has_account_table() {
     }
     database.close().await.unwrap();
     server.stop().await;
+}
+
+fn assert_credential_constraints(catalog: &SchemaCatalog) {
+    for table in [
+        "person_sign_in",
+        "agent_sign_in",
+        "oauth_code",
+        "device_sign_in_request",
+    ] {
+        let clauses = &catalog[&format!("{table}:f")];
+        assert!(
+            clauses.contains(&"FOREIGNKEY(account_id)REFERENCESaccount(id)".to_owned()),
+            "{table}: {clauses:?}"
+        );
+        assert!(
+            clauses
+                .iter()
+                .all(|clause| !clause.contains("space_person")),
+            "{table}: {clauses:?}"
+        );
+    }
 }
 
 async fn assert_account_constraints(database: &DatabaseConnection, catalog: &SchemaCatalog) {
@@ -468,7 +506,7 @@ async fn schema_columns(
 
 async fn account_constraints(database: &DatabaseConnection) -> SchemaCatalog {
     let postgres = database.get_database_backend() == DbBackend::Postgres;
-    let tables = "account account_identity account_person space_person";
+    let tables = "account account_identity account_person space_person person_sign_in agent_sign_in oauth_code device_sign_in_request";
     let mut query = Query::select();
     if postgres {
         query
@@ -612,7 +650,7 @@ async fn username_held_by_org_slug_refused() {
                 .await;
         let owner = server.tokens().await;
         assert_eq!(
-            list(&server, &owner, &api("/users")).await,
+            list(&server, &owner, &namespace_path("/people")).await,
             json!([{"username":"alice"}])
         );
         directory = server.stop().await;
@@ -672,7 +710,7 @@ async fn assert_refused_username(database: &DatabaseConnection, username: &str, 
         )
         .await
         .unwrap();
-    assert_eq!(links.len(), 1);
+    assert_eq!(links.len(), 2);
     assert_org_claims(database, slug).await;
 }
 

@@ -17,7 +17,8 @@ use url::Url;
 
 use crate::helpers::{
     Server, TEST_PASSWORD, TEST_TIMEOUT, assert_problem, authorize_for, create_space, file_key,
-    held_upload, login, raw_upload, read_headers, request, space_path, task_key, upload, upload_ok,
+    held_upload, login, millis, raw_upload, read_headers, request, space_path, task_key, upload,
+    upload_ok,
 };
 use crate::tasks::helpers::{SPACE, append, create, read, setup, space_member};
 
@@ -54,11 +55,11 @@ async fn register_agent_file_returns_key_upload_url_and_headers() {
     assert_eq!(keys, [file_key(2), file_key(3)]);
     assert!(second["upload_url"] != third["upload_url"]);
     create_space(&server, &person, "Other", "Other work").await;
-    let other = create(&server, &agent, "SPACE-2", "Other task").await;
+    let other = create(&server, &agent, "other", "Other task").await;
     let response = registration(
         &server,
         &agent,
-        "SPACE-2",
+        "other",
         other["task_id"].as_str().unwrap(),
         json!({"file_name":"report.txt", "summary":"Other"}),
     )
@@ -112,14 +113,17 @@ async fn complete_agent_file_lists_agent_file_on_task_with_size() {
         completed["completed_at"].as_i64().unwrap() >= completed["created_at"].as_i64().unwrap()
     );
     let after = read(&server, &person, &task_key(1)).await;
-    assert!(after["last_activity_at"].as_i64() >= before["last_activity_at"].as_i64());
-    assert_eq!(after["last_activity_at"], completed["completed_at"]);
+    assert!(after["last_activity_at"].as_str() >= before["last_activity_at"].as_str());
+    assert_eq!(
+        millis(&after["last_activity_at"]),
+        completed["completed_at"]
+    );
     assert_eq!(after["files"][0]["file_name"], "report.txt");
     assert_eq!(after["files"][0]["summary"], "The report");
     append(&server, &agent, &task, "Later activity").await;
     append(&server, &agent, &task, "Still later").await;
     let after = read(&server, &person, &task_key(1)).await;
-    assert!(after["last_activity_at"].as_i64() > completed["completed_at"].as_i64());
+    assert!(millis(&after["last_activity_at"]).as_i64() > completed["completed_at"].as_i64());
     assert_eq!(
         complete(&server, &agent, &task, &file_key(1))
             .await
@@ -446,7 +450,10 @@ async fn register_agent_file_fails_with_reopen_hint_when_task_is_done() {
     assert_eq!(after["state"], "done");
     assert_eq!(after["ended_at"], ended["ended_at"]);
     assert_eq!(after["files"][0]["key"], file_key(1));
-    assert_eq!(after["files"][0]["completed_at"], completed["completed_at"]);
+    assert_eq!(
+        millis(&after["files"][0]["completed_at"]),
+        completed["completed_at"]
+    );
     let reopened = set_status(&server, &agent, &task, "working").await;
     assert_eq!(reopened["files"], after["files"]);
     assert_eq!(read(&server, &person, &task_key(1)).await, reopened);
@@ -460,7 +467,7 @@ async fn register_agent_file_fails_when_caller_is_person() {
     let task = create(&server, &agent, SPACE, "Agent only").await;
     let bob = login(&server, "bob").await;
     for tokens in [&person, &bob] {
-        for space in [SPACE, "SPACE-999"] {
+        for space in [SPACE, "missing"] {
             assert_problem(
                 registration(
                     &server,
@@ -577,7 +584,7 @@ async fn register_agent_file_fails_when_task_belongs_to_another_party() {
     assert_refusals(
         &server,
         &bob_agent,
-        "SPACE-2",
+        "other",
         &task,
         (StatusCode::NOT_FOUND, "task.not_found"),
     )
@@ -585,7 +592,7 @@ async fn register_agent_file_fails_when_task_belongs_to_another_party() {
     assert_refusals(
         &server,
         &bob_agent,
-        "SPACE-2",
+        "other",
         &own,
         (StatusCode::NOT_FOUND, "task.not_found"),
     )
@@ -785,7 +792,7 @@ async fn complete_agent_file_fails_when_file_exceeds_size_limit() {
             &server,
             &person,
             Method::GET,
-            &format!("{}/files/{}/url", space_path("SPACE-1"), file_key(1)),
+            &format!("{}/files/{}/url", space_path("team"), file_key(1)),
             Value::Null,
         )
         .await,

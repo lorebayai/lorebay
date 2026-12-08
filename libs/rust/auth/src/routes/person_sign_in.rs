@@ -1,10 +1,8 @@
-use std::net::SocketAddr;
-
 use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
-use lorebay_http::Envelope;
+use lorebay_http::{ClientIp, Envelope};
 use lorebay_problem::FieldError;
 use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
@@ -60,7 +58,7 @@ impl LoginRequest {
 
 pub(crate) async fn log_in(
     State(state): State<AuthState>,
-    Extension(peer): Extension<SocketAddr>,
+    Extension(ClientIp(address)): Extension<ClientIp>,
     request: Result<Json<LoginRequest>, JsonRejection>,
 ) -> Result<Response, AuthError> {
     let Json(request) = request.map_err(invalid_json)?;
@@ -68,7 +66,7 @@ pub(crate) async fn log_in(
     let tokens = person_sign_in::log_in(
         &state,
         &state.database,
-        peer.ip(),
+        address,
         request.username,
         request.password,
     )

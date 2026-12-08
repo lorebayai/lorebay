@@ -2,8 +2,8 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use super::helpers::{
-    Server, api, assert_problem, authorize_for, create_space, list, list_response, login, request,
-    space_path, walk,
+    Server, api, assert_problem, authorize_for, create_space, list, list_response, login,
+    namespace_path, namespace_space_path, request, walk,
 };
 use helpers::*;
 
@@ -11,17 +11,7 @@ pub(super) mod helpers;
 
 #[tokio::test]
 async fn add_space_member_fails_when_caller_is_agent() {
-    let (server, owner) = setup().await;
-    let agent = authorize_for(&server, &owner, "Owner agent").await;
-    let before = list(&server, &owner, &members_path()).await;
-    assert_problem(
-        mutation(&server, &agent, Method::POST, "bob", "contributor").await,
-        StatusCode::FORBIDDEN,
-        "auth.person_required",
-    )
-    .await;
-    assert_eq!(list(&server, &owner, &members_path()).await, before);
-    server.stop().await;
+    assert_agent_refused(Method::POST, None, "contributor").await;
 }
 
 #[tokio::test]
@@ -35,12 +25,12 @@ async fn add_space_member_lets_person_and_their_agent_enter_space() {
                 &server,
                 tokens,
                 Method::GET,
-                &space_path("SPACE-1"),
+                &namespace_space_path("team"),
                 Value::Null,
             )
             .await,
             StatusCode::NOT_FOUND,
-            "space.not_found",
+            "not_found.generic",
         )
         .await;
     }
@@ -70,7 +60,7 @@ async fn add_space_member_fails_when_caller_is_contributor() {
             assert_problem(
                 mutation(&server, &bob, method, "carol", "contributor").await,
                 StatusCode::FORBIDDEN,
-                "space.permission_required",
+                "access.role_not_allowed",
             )
             .await;
         }
@@ -83,11 +73,18 @@ async fn add_space_member_fails_when_caller_is_contributor() {
 #[tokio::test]
 async fn add_space_member_fails_when_role_is_admin() {
     let (server, owner) = setup().await;
-    for role in ["admin", "owner", "invalid", ""] {
+    let refused = (StatusCode::FORBIDDEN, "access.role_not_allowed");
+    let failed = (StatusCode::UNPROCESSABLE_ENTITY, "validation.failed");
+    for (role, (status, code)) in [
+        ("admin", refused),
+        ("owner", refused),
+        ("invalid", failed),
+        ("", failed),
+    ] {
         assert_problem(
             mutation(&server, &owner, Method::POST, "bob", role).await,
-            StatusCode::BAD_REQUEST,
-            "request.invalid_body",
+            status,
+            code,
         )
         .await;
     }
@@ -103,41 +100,51 @@ async fn add_space_member_fails_when_username_is_not_in_users_file() {
     let (server, owner) = setup().await;
     assert_problem(
         mutation(&server, &owner, Method::POST, "unknown", "contributor").await,
-        StatusCode::NOT_FOUND,
-        "user.not_found",
+        StatusCode::CONFLICT,
+        "member.not_in_tenant",
     )
     .await;
     add(&server, &owner, "bob", "viewer").await;
-    assert_problem(
-        mutation(&server, &owner, Method::POST, "bob", "contributor").await,
-        StatusCode::CONFLICT,
-        "space_member.already_exists",
-    )
-    .await;
+    let response = mutation(&server, &owner, Method::POST, "bob", "contributor").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.json::<Value>().await.unwrap(),
+        json!({"type":"human", "username":"bob", "role":"viewer"})
+    );
     assert_target_role(&server, &owner, "bob", "viewer").await;
     for username in ["carol", "unknown"] {
         for method in [Method::PATCH, Method::DELETE] {
             assert_problem(
                 mutation(&server, &owner, method, username, "contributor").await,
                 StatusCode::NOT_FOUND,
-                "space_member.not_found",
+                "not_found.generic",
             )
             .await;
         }
     }
     let carol = login(&server, "carol").await;
     assert_hidden_space(&server, &carol).await;
-    for key in ["SPACE-1", "SPACE-999"] {
-        for method in [Method::POST, Method::PATCH, Method::DELETE] {
-            let response = request(
-                &server,
-                &carol,
-                method,
-                &format!("{}/members/bob", space_path(key)),
+    for key in ["team", "missing"] {
+        let members = format!("{}/members", namespace_space_path(key));
+        for (method, path, body) in [
+            (
+                Method::POST,
+                members.clone(),
+                json!({"person":"bob","role":"viewer"}),
+            ),
+            (
+                Method::PATCH,
+                format!("{members}/bob"),
                 json!({"role":"viewer"}),
-            )
-            .await;
-            assert_problem(response, StatusCode::NOT_FOUND, "space.not_found").await;
+            ),
+            (
+                Method::DELETE,
+                format!("{members}/bob"),
+                json!({"role":"viewer"}),
+            ),
+        ] {
+            let response = request(&server, &carol, method, &path, body).await;
+            assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
         }
     }
     assert_target_role(&server, &owner, "bob", "viewer").await;
@@ -146,18 +153,7 @@ async fn add_space_member_fails_when_username_is_not_in_users_file() {
 
 #[tokio::test]
 async fn change_space_member_role_fails_when_caller_is_agent() {
-    let (server, owner) = setup().await;
-    let agent = authorize_for(&server, &owner, "Owner agent").await;
-    add(&server, &owner, "bob", "viewer").await;
-    let before = list(&server, &owner, &members_path()).await;
-    assert_problem(
-        mutation(&server, &agent, Method::PATCH, "bob", "contributor").await,
-        StatusCode::FORBIDDEN,
-        "auth.person_required",
-    )
-    .await;
-    assert_eq!(list(&server, &owner, &members_path()).await, before);
-    server.stop().await;
+    assert_agent_refused(Method::PATCH, Some("viewer"), "contributor").await;
 }
 
 #[tokio::test]
@@ -173,24 +169,27 @@ async fn change_space_member_role_makes_admin_when_caller_is_owner() {
         &server,
         &bob,
         Method::PATCH,
-        &space_path("SPACE-1"),
+        &namespace_space_path("team"),
         json!({"name":"Renamed", "summary":"Admin summary"}),
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
-    let space = response.json::<Value>().await.unwrap()["data"].clone();
+    let space = response.json::<Value>().await.unwrap();
     assert_eq!(
         space,
-        json!({"key":"SPACE-1", "name":"Renamed", "summary":"Admin summary", "role":"admin", "caller_person":"bob"})
+        json!({"slug":"team", "name":"Renamed", "summary":"Admin summary", "role":"admin", "caller_person":"bob"})
     );
     assert_role(&server, &bob, "admin").await;
-    assert_eq!(list(&server, &bob, &api("/spaces")).await, json!([space]));
+    assert_eq!(
+        list(&server, &bob, &namespace_path("/spaces")).await,
+        json!([space])
+    );
     add(&server, &bob, "carol", "viewer").await;
     change(&server, &bob, "carol", "contributor").await;
     change(&server, &bob, "carol", "viewer").await;
     assert_target_role(&server, &owner, "carol", "viewer").await;
     let response = mutation(&server, &bob, Method::DELETE, "carol", "").await;
-    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
     assert!(
         !list(&server, &owner, &members_path())
             .await
@@ -206,12 +205,12 @@ async fn change_space_member_role_makes_admin_when_caller_is_owner() {
             &server,
             &bob,
             Method::PATCH,
-            &space_path("SPACE-1"),
+            &namespace_space_path("team"),
             json!({"name":"Denied"}),
         )
         .await,
         StatusCode::FORBIDDEN,
-        "space.permission_required",
+        "access.role_not_allowed",
     )
     .await;
     server.stop().await;
@@ -237,7 +236,7 @@ async fn change_space_member_role_fails_when_admin_changes_another_admin() {
         assert_problem(
             mutation(&server, &bob, Method::PATCH, username, role).await,
             StatusCode::FORBIDDEN,
-            "space.permission_required",
+            "access.role_not_allowed",
         )
         .await;
     }
@@ -245,7 +244,7 @@ async fn change_space_member_role_fails_when_admin_changes_another_admin() {
         assert_problem(
             mutation(&server, &owner, Method::PATCH, username, role).await,
             StatusCode::FORBIDDEN,
-            "space.permission_required",
+            "access.role_not_allowed",
         )
         .await;
     }
@@ -270,25 +269,25 @@ async fn change_space_fails_when_caller_is_contributor() {
                 &server,
                 &bob,
                 Method::PATCH,
-                &space_path("SPACE-1"),
+                &namespace_space_path("team"),
                 json!({"name":"Denied", "summary":"Denied"}),
             )
             .await,
             StatusCode::FORBIDDEN,
-            "space.permission_required",
+            "access.role_not_allowed",
         )
         .await;
         let response = request(
             &server,
             &owner,
             Method::GET,
-            &space_path("SPACE-1"),
+            &namespace_space_path("team"),
             Value::Null,
         )
         .await;
         assert_eq!(
-            response.json::<Value>().await.unwrap()["data"],
-            json!({"key":"SPACE-1", "name":"Team", "summary":"Shared work", "role":"owner", "caller_person":"alice"})
+            response.json::<Value>().await.unwrap(),
+            json!({"slug":"team", "name":"Team", "summary":"Shared work", "role":"owner", "caller_person":"alice"})
         );
     }
     server.stop().await;
@@ -312,14 +311,14 @@ async fn remove_space_member_blocks_person_and_their_agent() {
         3
     );
     let response = mutation(&server, &owner, Method::DELETE, "bob", "").await;
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(
-        response.json::<Value>().await.unwrap(),
-        json!({"data":null,"meta":{}})
-    );
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(response.text().await.unwrap(), "");
     for tokens in [&bob, &agent] {
         assert_hidden_space(&server, tokens).await;
-        assert_eq!(list(&server, tokens, &api("/spaces")).await, json!([]));
+        assert_eq!(
+            list(&server, tokens, &namespace_path("/spaces")).await,
+            json!([])
+        );
     }
     assert_eq!(
         list(&server, &owner, &members_path()).await,
@@ -334,18 +333,7 @@ async fn remove_space_member_blocks_person_and_their_agent() {
 
 #[tokio::test]
 async fn remove_space_member_fails_when_caller_is_agent() {
-    let (server, owner) = setup().await;
-    let agent = authorize_for(&server, &owner, "Owner agent").await;
-    add(&server, &owner, "bob", "contributor").await;
-    let before = list(&server, &owner, &members_path()).await;
-    assert_problem(
-        mutation(&server, &agent, Method::DELETE, "bob", "").await,
-        StatusCode::FORBIDDEN,
-        "auth.person_required",
-    )
-    .await;
-    assert_eq!(list(&server, &owner, &members_path()).await, before);
-    server.stop().await;
+    assert_agent_refused(Method::DELETE, Some("contributor"), "").await;
 }
 
 #[tokio::test]
@@ -354,7 +342,7 @@ async fn remove_space_member_fails_when_target_is_owner() {
     assert_problem(
         mutation(&server, &owner, Method::DELETE, "alice", "").await,
         StatusCode::FORBIDDEN,
-        "space.permission_required",
+        "access.role_not_allowed",
     )
     .await;
     assert_role(&server, &owner, "owner").await;
@@ -374,7 +362,7 @@ async fn remove_space_member_fails_when_admin_removes_admin() {
         assert_problem(
             mutation(&server, &bob, Method::DELETE, username, "").await,
             StatusCode::FORBIDDEN,
-            "space.permission_required",
+            "access.role_not_allowed",
         )
         .await;
     }
@@ -382,7 +370,7 @@ async fn remove_space_member_fails_when_admin_removes_admin() {
     assert_target_role(&server, &owner, "carol", "admin").await;
     assert_target_role(&server, &owner, "alice", "owner").await;
     let response = mutation(&server, &owner, Method::DELETE, "carol", "").await;
-    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
     assert_hidden_space(&server, &login(&server, "carol").await).await;
     server.stop().await;
 }
@@ -452,21 +440,21 @@ async fn list_space_members_omits_person_when_account_was_removed_from_users_fil
     let bob = login(&server, "bob").await;
     let agent = authorize_for(&server, &bob, "Bob agent").await;
     add(&server, &owner, "bob", "contributor").await;
-    create_space(&server, &owner, "Team", "Shared work").await;
+    create_space(&server, &owner, "Second team", "Shared work").await;
     let response = request(
         &server,
         &owner,
         Method::POST,
-        &format!("{}/members/bob", space_path("SPACE-2")),
-        json!({"role":"viewer"}),
+        &format!("{}/members", namespace_space_path("second-team")),
+        json!({"person":"bob","role":"viewer"}),
     )
     .await;
     assert_eq!(response.status(), StatusCode::CREATED);
     let directory = server.stop().await;
     let server = Server::restart_with_users(directory, &USERS[..1]).await;
     let owner = server.tokens().await;
-    for key in ["SPACE-1", "SPACE-2"] {
-        let path = format!("{}/members", space_path(key));
+    for key in ["team", "second-team"] {
+        let path = format!("{}/members", namespace_space_path(key));
         assert_eq!(
             list(&server, &owner, &path).await,
             json!([{"type":"human","username":"alice","role":"owner"}])
@@ -482,14 +470,17 @@ async fn list_space_members_omits_person_when_account_was_removed_from_users_fil
     }
     assert_problem(
         mutation(&server, &owner, Method::POST, "bob", "viewer").await,
-        StatusCode::NOT_FOUND,
-        "user.not_found",
+        StatusCode::CONFLICT,
+        "member.not_in_tenant",
     )
     .await;
     let directory = server.stop().await;
     let server = Server::restart_with_users(directory, USERS).await;
     let bob = login(&server, "bob").await;
-    assert_eq!(list(&server, &bob, &api("/spaces")).await, json!([]));
+    assert_eq!(
+        list(&server, &bob, &namespace_path("/spaces")).await,
+        json!([])
+    );
     assert_eq!(list(&server, &bob, &api("/agents")).await, json!([]));
     let owner = server.tokens().await;
     assert_target_role(&server, &owner, "alice", "owner").await;
@@ -497,15 +488,32 @@ async fn list_space_members_omits_person_when_account_was_removed_from_users_fil
     server.stop().await;
 }
 
+async fn assert_agent_refused(method: Method, bob_role: Option<&str>, role: &str) {
+    let (server, owner) = setup().await;
+    let agent = authorize_for(&server, &owner, "Owner agent").await;
+    if let Some(bob_role) = bob_role {
+        add(&server, &owner, "bob", bob_role).await;
+    }
+    let before = list(&server, &owner, &members_path()).await;
+    assert_problem(
+        mutation(&server, &agent, method, "bob", role).await,
+        StatusCode::FORBIDDEN,
+        "caller.person_only",
+    )
+    .await;
+    assert_eq!(list(&server, &owner, &members_path()).await, before);
+    server.stop().await;
+}
+
 async fn assert_hidden_space(server: &Server, tokens: &Value) {
     let mut expected = None;
-    for key in ["SPACE-1", "SPACE-999"] {
+    for key in ["team", "missing"] {
         for suffix in ["", "/members"] {
-            let path = format!("{}{suffix}", space_path(key));
+            let path = format!("{}{suffix}", namespace_space_path(key));
             let problem = assert_problem(
                 request(server, tokens, Method::GET, &path, Value::Null).await,
                 StatusCode::NOT_FOUND,
-                "space.not_found",
+                "not_found.generic",
             )
             .await;
             if let Some(expected) = &expected {
@@ -518,18 +526,19 @@ async fn assert_hidden_space(server: &Server, tokens: &Value) {
 }
 
 async fn assert_roster_cursors(server: &Server, owner: &Value, agent: &Value) {
-    let response = list_response(&members_path(), server, agent, &[("page_size", "1")]).await;
+    let response = list_response(&members_path(), server, agent, &[("limit", "1")]).await;
     let page = response.json::<Value>().await.unwrap();
-    let cursor = page["meta"]["next_cursor"].as_str().unwrap();
+    let cursor = page["next_cursor"].as_str().unwrap();
     let bob = login(server, "bob").await;
     assert_problem(
         list_response(&members_path(), server, &bob, &[("cursor", cursor)]).await,
-        StatusCode::BAD_REQUEST,
-        "request.invalid_query",
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
     )
     .await;
-    create_space(server, owner, "Team", "Shared work").await;
-    let second_roster = list(server, owner, &format!("{}/members", space_path("SPACE-2"))).await;
+    create_space(server, owner, "Second team", "Shared work").await;
+    let second = format!("{}/members", namespace_space_path("second-team"));
+    let second_roster = list(server, owner, &second).await;
     assert_eq!(second_roster.as_array().unwrap().len(), 3);
     assert!(
         second_roster
@@ -539,32 +548,32 @@ async fn assert_roster_cursors(server: &Server, owner: &Value, agent: &Value) {
             .all(|row| row["username"] == "alice")
     );
     assert_problem(
+        list_response(&second, server, owner, &[("cursor", cursor)]).await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_problem(
         list_response(
-            &format!("{}/members", space_path("SPACE-2")),
+            &namespace_path("/people"),
             server,
             owner,
             &[("cursor", cursor)],
         )
         .await,
-        StatusCode::BAD_REQUEST,
-        "request.invalid_query",
-    )
-    .await;
-    assert_problem(
-        list_response(&api("/users"), server, owner, &[("cursor", cursor)]).await,
-        StatusCode::BAD_REQUEST,
-        "request.invalid_query",
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
     )
     .await;
     for query in [
-        [("page_size", "0")],
-        [("page_size", "101")],
+        [("limit", "0")],
+        [("limit", "101")],
         [("cursor", "invalid")],
     ] {
         assert_problem(
             list_response(&members_path(), server, agent, &query).await,
-            StatusCode::BAD_REQUEST,
-            "request.invalid_query",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
         )
         .await;
     }

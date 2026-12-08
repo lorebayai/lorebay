@@ -8,6 +8,10 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- `GET /v1/discovery` answers without credentials under the API base, on the
+  Internal listener and at each web, API and MCP origin, even when `web_api`
+  is off. It publishes the resolved bases, released surfaces and wired
+  adapter capabilities.
 - Optional `web_process_url` forwards unmatched Public web requests with
   streamed bodies; native pages, health and API/MCP routes take precedence.
 - Absent server settings start with persisted unlimited quotas, everyone as
@@ -15,9 +19,11 @@ that depends on a crate under `libs/rust/` can observe.
   settings.
 - `lorebayd serve` starts the server; omission still selects `serve`.
 - Unreleased surfaces answer 501 `server.feature_unsupported` with response
-  field `exit_code: 7` before method, media-type and body checks. A sent
-  credential is verified first where the route group has a verifier;
-  groups without one answer 501 directly, as do calls without credentials.
+  field `exit_code: 7` before method and media-type checks. Signed callbacks
+  read the body within their limits and check the signature before 501.
+  Other routes answer 501 before body checks, after verifying a sent
+  credential where the route group has a verifier; groups without one
+  answer 501 directly, as do calls without credentials.
 - The `release.<surface>` configuration accepts `true` or `false`, quoted
   or not, from JSON, dotenv or the environment. After these sources merge,
   any other value refuses loading with the full key. It overrides Core's
@@ -25,12 +31,25 @@ that depends on a crate under `libs/rust/` can observe.
   except `personal_spaces`. Unknown names are ignored with a diagnostic
   naming the key and reason.
 - `lorebayd` accepts `roles` (`serve` and `work`, both by default), with
-  Internal and Render listeners beside Public. Internal also answers health.
+  Internal and Render listeners beside Public. A work-only process serves
+  health probes alone on Internal.
 - `lorebayd` serves read-only Knowledge-change request cards to chat apps
   that support MCP Apps. Pending cards label the proposed entry action.
+- The CLI exits 7 with `server.feature_unsupported` for a command group it
+  doesn't build in, before any call, and for a server's 501
+  `server.feature_unsupported`.
+- Creating a space in an org follows the server's settings. Where
+  `space_creators` names people, anyone else is refused with
+  `access.role_not_allowed` (403). Past `max_spaces`, a new space is refused
+  with `space.limit_reached` (402), in a sentence naming the limit.
+- `POST /v1/namespaces/<namespace>/spaces/<space>/tasks/<task>/claim` claims
+  a task for the calling agent.
 
 ### Changed
 
+- The 501 `server.feature_unsupported` detail reads
+  `This Lorebay server doesn't support <feature>.`, with underscores in the
+  feature name written as hyphens.
 - **Breaking:** server configuration uses `bases.web`, `bases.api`,
   `bases.mcp` and optional `bases.previews` instead of `public_url`.
   Public routing follows those bases across shared or separate origins;
@@ -44,16 +63,26 @@ that depends on a crate under `libs/rust/` can observe.
   path. While serving these embedded pages, `lorebayd` refuses an API
   origin different from web. Authorization-server and
   protected-resource metadata mirror on every web, API and MCP origin.
-  Protected-resource metadata follows the `mcp` release gate. The CLI
-  queries the default `/.well-known/oauth-authorization-server/api` metadata
-  path. Access tokens carrying the former issuer are rejected.
+  Protected-resource metadata follows the `mcp` release gate. Access
+  tokens carrying the former issuer are rejected.
+- With the local blob store at its default path, `lorebayd` startup creates
+  `blobs/` in its data directory.
+- **Breaking:** `identity.hash_key` is required: 64 lowercase hexadecimal
+  characters, shared across processes. Missing or invalid keys refuse startup.
+  The native installer generates it in a `root:lorebay` 0640 config; Docker
+  requires `HASH_KEY`. Keep the key with backups.
+- Identity limits use keyed HMAC-SHA-256 keys and the listener's client
+  address; shipped nginx forwards that address through trusted proxies.
+  SQLite keeps counters in memory; Postgres shares them across restarts
+  and processes. A limiter database timeout answers 503 `server.timeout`
+  with `Retry-After: 1`.
 - Item keys use one letter: tasks `T-1`, Knowledge entries `K-1`, requests
   `R-1` and files `F-1`.
 - Web API task, Knowledge, request and file paths take an item's key or its
   ID, on reads and writes; a key needs the space in the path.
 - The task outline replaces the scratchpad on the Web API:
-  `GET /spaces/{space}/tasks/{task}/outline`, the `include_outline` query and
-  the `outline` field.
+  `GET /v1/namespaces/<namespace>/spaces/<space>/tasks/<task>/outline`, the
+  `include_outline` query and the `outline` field.
 - Knowledge refuses an entry name, or a list prefix, whose first level is
   shaped like an entry key, such as `k-3`, and file registration refuses a
   file name whose first level is shaped like a file key, such as `f-3`.
@@ -91,7 +120,8 @@ that depends on a crate under `libs/rust/` can observe.
 - SQLite earlier-release refusal messages identify `database_url` without
   exposing its value or a data-directory path.
 - Task, scratchpad and person-request list cursors with times after
-  9999-12-31 now return 400 `request.invalid_query` instead of 200 pages.
+  9999-12-31 are now refused instead of answering 200 pages: the Web API
+  answers 422 `validation.failed`, and MCP `request.invalid_query`.
   Person-request cursors with negative times make the same change.
 - `lorebayd` startup and shutdown log messages are now `listening`, `ready`
   and `stopped`, under the `lorebay_server` target.
@@ -120,6 +150,59 @@ that depends on a crate under `libs/rust/` can observe.
   workflow instead of on pull requests; releases still smoke both images.
 - The native installer supports x86_64 Debian 12 and Ubuntu 26.04, and
   refuses earlier Ubuntu releases.
+- Existing databases must be recreated: spaces are addressed by slug and
+  carry no number. A space's slug is unique in its namespace; `settings` is
+  refused; a create without one derives it from the name and needs one when
+  the name has no ASCII letters or digits. A renamed space's old slug
+  resolves to it until another space claims it. Creating or renaming onto
+  another space's current slug answers 409 `space.slug_taken` with a free
+  suggestion. Space answers carry `slug` in place of `key`, and
+  `lorebay space` shows it.
+- **Breaking:** MCP `get_task` names its task by `task_id` instead of
+  `key`, and takes `include_outline` instead of `include_scratchpad`.
+  Task answers carry `outline` instead of `scratchpad`.
+- **Breaking:** `lorebay login` takes a server's host or any of its bases,
+  reads `GET /v1/discovery` at that origin and keeps every base it lists
+  with the sign-in. Commands call the API base, OAuth metadata comes from
+  it, and credentials go only to the listed bases' origins. A sign-in saved
+  by an earlier build must sign in again.
+- **Breaking:** The Web API serves namespaces, spaces, space members and
+  people under `/v1/namespaces/<namespace>`: `GET /v1/namespaces/<namespace>`
+  (`id`, `slug`, `name`, `kind`), `GET` and `POST …/spaces`, `GET` and
+  `PATCH …/spaces/<space>`, `GET` and `POST …/spaces/<space>/members`
+  (`person`, `role`), `PATCH` and `DELETE …/members/<member>`, and
+  `GET …/people`. Nothing answers on `/v1/spaces`,
+  `/v1/spaces/<space>`, its `members` routes or `/v1/users`.
+- **Breaking:** These routes answer lists as `items` and `next_cursor`, taking
+  `limit` (1 to 100, 25 by default) and `cursor`; records without an envelope;
+  and refusals as problem documents with `<category>.<reason>` codes and
+  `exit_code`.
+- **Breaking:** Adding a person already in a space answers 200 with their
+  member record and changes nothing; removing a member answers 204.
+- **Breaking:** A path with no route answers 404 `not_found.generic`, and a
+  method its path doesn't take answers 405 `validation.method_not_allowed`,
+  each with `detail` and `exit_code`.
+- **Breaking:** the `lorebayd` image runs on Node.js 26.13.1 (slim) and
+  carries the web process, `@lorebay/app`'s standalone output. Docker
+  Compose runs it from the same image as a second service, `web`, which
+  `lorebayd` proxies pages to through `web_process_url`; the web process
+  calls `lorebayd`'s Internal listener on the Compose network, which no
+  port publishes. Compose requires `ACTIONS_KEY`.
+- **Breaking:** Tasks, their outlines and requests answer under
+  `/v1/namespaces/<namespace>/spaces/<space>`, in the list and problem shapes
+  of the other namespace routes. `PATCH …/tasks/<task>` changes `title` and
+  `result`; `POST …/tasks/<task>/finish` takes `state` `done` or `failed`
+  (with `reason`), and `POST …/tasks/<task>/cancel` takes `reason`.
+- **Breaking:** Knowledge change requests are made with
+  `POST …/knowledge/propose`, which takes an optional `task_id`, and decided
+  with `POST …/knowledge/proposals/<proposal>/approve` or `…/decline`;
+  `POST …/requests/<request>/revisions` revises a request.
+- **Breaking:** Deleting a task or a checkpoint, `…/tasks/<task>/results` and
+  setting `working`, `waiting` or `planned` through the Web API are gone; a
+  task's result versions read through
+  `GET …/tasks/<task>?include_results=true`.
+- **Breaking:** Times in Web API task and request answers are RFC 3339 UTC
+  strings with milliseconds.
 
 ### Fixed
 
@@ -134,19 +217,48 @@ that depends on a crate under `libs/rust/` can observe.
   `lorebay agent revoke <name>`) returns 404 `agent.not_found` with a `name`
   field error naming the agent and pointing to `lorebay agent list`, instead
   of `http.not_found`. Another person's agent keeps the same answer as an
-  unknown name, and unknown paths keep `http.not_found`.
+  unknown name.
+- A space change naming only values the space already holds records no write.
 
 ### Library
 
+- **Breaking:** `bases.mcp` with path `/v1/discovery` is refused at startup.
+  The path is reserved for discovery on every MCP origin; choose another
+  MCP base path.
+- **Breaking:** `HostRoute.provides` takes a list of `Capability` values,
+  `ManyOrgs` and `CreateOrg`, for discovery. `HostRoute.signature` declares
+  a callback's signature check: a missing or bad signature answers the
+  check's 401; a verified one answers 501 where its surface is unreleased.
+  The body is read within the route's limits before the signature check.
+- **Breaking:** `AccountFlow` names `EmailChange`, `Recovery`, `SessionToken`,
+  `SignUp` and `SocialSignIn`; `SignIn` is removed.
 - **Breaking:** `lorebay-types::Bases` replaces `PublicUrl` in `Parts`,
   `ServerConfig.bases` replaces `public_url`, and `AuthState.bases`
   replaces `public_url`. `Identity::new` takes the API issuer. Signed
   file URLs stay beneath the web base.
+- **Breaking:** Auth `Config` adds required `hash_key` and `validate()`;
+  `Identity::new` validates it. `AuthState.rate_limits` is removed; Identity
+  holds the limiter and its prebuilt registration window. Auth routes require
+  the listener's `ClientIp` extension.
+- **Breaking:** The `account_id` foreign keys of `person_sign_in`,
+  `agent_sign_in`, `oauth_code` and `device_sign_in_request` reference
+  `account`; recreate existing databases. `PersonCaller.account_id` and
+  `AgentCaller.account_id` identify the account. Both callers carry the
+  linked `person_id` and derived `tenant_kind`;
+  `VerifiedCaller::library_caller` preserves them. Account-bound request
+  processing locks the account, tenant and account-person link before
+  credential rows. Approvals refuse a person removed while waiting for
+  those locks.
 - **Breaking:** Host Web API routes declare logical `/v1/...` paths.
   Public mounts them beneath `bases.api` (`/api/v1` by default); Internal
   serves `/v1` directly and no longer serves `/api/v1`.
   Host route paths allow only whole-segment `{name}` parameters and no
   literal braces, including the escaped `{{` and `}}` forms.
+- **Breaking:** `default_blob_store` is async, returns `Result`, and selects
+  local disk (default) or `S3BlobStore` from `storage.blob_store`;
+  `RefusingBlobs` is removed. `BlobStoreKind`, `storage.blob_store` and
+  `storage.path` configure the store; the server stores blobs in `blobs/`
+  in its data directory unless `storage.path` says otherwise.
 - **Breaking:** MCP's tool catalog is built at startup from Core's tools and
   the host's `.mcp_tools()`. A host tool's name carries its prefix, a
   lowercase word and `_`, such as `ref_list_reviews`. A duplicate name or a
@@ -161,6 +273,13 @@ that depends on a crate under `libs/rust/` can observe.
   replace the scratchpad names; `TaskTarget.task_id` also takes the task's key
   when `path_space` names its space; `KnowledgeInputError::KeyShapedName` and
   `AgentFileTextError::KeyShapedName` are new.
+- **Breaking:** Users-file synchronization joins, restores and removes org
+  people through their account and `account_person` link. A first join
+  links a new person as `member`; rejoining keeps the linked person's ID,
+  name and first-added time without restoring space roles. Removal keeps
+  the account, personal namespace and link. Several removed people sharing
+  a username no longer refuse startup. Core's `removed_people_by_username`
+  is removed.
 - **Breaking:** `WriteOperation` gains `CreateAccount`; `WriteScope` gains
   `Account`. Auth's create migration adds `account`, `account_identity` and
   `account_person`; recreate existing databases. Each new users-file name
@@ -180,7 +299,8 @@ that depends on a crate under `libs/rust/` can observe.
   deleted tenants. Signed URLs for registered content refuse new requests
   after commit. Restarting bootstrap with a deleted org's held slug fails.
   Abandoned-upload scans exclude deleted tenants before pagination, keep
-  their rows, and recheck liveness under the cleanup group's lock.
+  their rows, and recheck liveness under the cleanup group's tenant
+  key-share lock.
 - **Breaking:** Web API and MCP caller boundaries and signed downloads map
   typed tenant refusals to HTTP 404 `not_found.generic` instead of 500,
   retaining unauthorized challenges and timeouts. Signed uploads check the
@@ -214,10 +334,9 @@ that depends on a crate under `libs/rust/` can observe.
   Removed people retain their names and first-added times; changes skip
   removed identities. Username filters prefer the active holder or a sole
   historical identity, with no match for ambiguous history.
-- **Breaking:** User synchronization considers active people for removal,
-  restores a sole removed candidate with its original identity and name,
-  and refuses ambiguous restoration at startup. Existing databases must
-  be recreated because the tenancy create migration changed.
+- **Breaking:** User synchronization considers active people for removal.
+  Existing databases must be recreated because the tenancy create
+  migration changed.
 - **Breaking:** The create migration adds `server_setting`; start with fresh
   databases. Its UUIDv7 singleton stores NULL for unlimited quotas, storage
   in bytes, and JSON selectors defaulting to `everyone` and `server_admins`.
@@ -235,8 +354,13 @@ that depends on a crate under `libs/rust/` can observe.
   space and per-object `Refs`, retaining containment and versions.
   `DatabaseTransactions::commit_write` receives every ordered record.
   `LibraryState::finish_write` commits a handed transaction through that
-  adapter, then performs its pending file deletions. Hosts pass an empty
-  collection when no Core operation changed data.
+  adapter, then performs its pending file deletions; `delete_committed_files`
+  is removed. Hosts pass an empty collection when no Core operation changed
+  data.
+- **Breaking:** Waiting request submissions preserve the source task's
+  result version in their records, including after approval resumes that task.
+- **Breaking:** A work-only process serves health probes alone on Internal;
+  application and host routes answer `not_found.generic`.
 - **Breaking:** Unchanged tenant, person and task reports commit no
   record. Real result versions and state transitions still record.
   File-row deletion records each file with its tenant, space and task in
@@ -263,7 +387,7 @@ that depends on a crate under `libs/rust/` can observe.
   its refusal body.
 - `lorebay-mcp::challenge` exposes its authentication challenge;
   `transport_routes` and `metadata_routes` allow separate MCP and OAuth
-  release gates. `routes` still mounts both groups.
+  release gates.
 - **Breaking:** `lorebay-server` removes `.release_gates()`, `ReleaseGates`,
   `ReleaseGatesCapabilities`, `AllReleased` and `default_release_gates`.
   `lorebay-types::Released` in `Parts` and route state replaces them;
@@ -334,9 +458,9 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** `lorebay_mcp::state` returns a `Result`, reporting a missing
   `LibraryState` or a public URL without a host or port. `McpState` holds
   Core's state and the built MCP transport and no longer implements `Default`.
-- **Breaking:** `lorebay_mcp::routes()` serves `/mcp` and
-  `/.well-known/oauth-protected-resource/mcp`. The `router` and
-  `router_with_display_name` functions are removed.
+- **Breaking:** `lorebay_mcp::transport_routes()` serves `/mcp` and
+  `metadata_routes()` serves `/.well-known/oauth-protected-resource/mcp`.
+  The `routes`, `router` and `router_with_display_name` functions are removed.
 - **Breaking:** `MCP_PATH` moves from `lorebay-auth` to `lorebay-mcp`.
 - **Breaking:** `ServerConfig` gains `org` for the bootstrap org.
 - **Breaking:** `ServerBuilder::build()` adds `/healthz`, `/readyz` and 404
@@ -836,9 +960,10 @@ that depends on a crate under `libs/rust/` can observe.
   so one entry call may create a tenant and its optional first space. Tenant
   rows precede all other library row kinds in the lock order. The product
   calls the entry once per transaction, owns commit/rollback and calls
-  `delete_committed_files` after commit. SQLite callers begin immediate and
-  make no nested call that opens its own transaction. `run_write` retains
-  its signature and exactly-one-operation behavior, with no extra statement.
+  `finish_write` to commit and perform pending byte deletions. SQLite callers
+  begin immediate and make no nested call that opens its own transaction.
+  `run_write` retains its signature and exactly-one-operation behavior, with
+  no extra statement.
 - **Breaking:** The cleanup batch-size constant is private to the crate.
 - **Breaking:** Both cleanup rounds take `&LibraryState` and return
   `CleanupResult { removed, work_left }`. Each call processes at most 100
@@ -1246,6 +1371,39 @@ Version 0.1.0, the first version, not yet tagged.
   `HiddenRun::overlaps` tells whether a run shares a byte with a range.
   `RendererClient::render` streams an extract's JSON and resolves its facts
   empty.
+- **Breaking:** `Space.slug` replaces `key`; `NewSpace::new` and
+  `SpaceChanges::new` take an optional slug; `SpaceError::SlugTaken` and
+  `SpaceInputError::{InvalidSlug, SlugRequired}` are new; `SpaceReference`
+  has no number; `PersonRequestSpace.slug` replaces `key`.
+  `Membership.joined_at` replaces `space_number`, and `MembershipPage.after`,
+  a `MembershipPosition`, replaces `after_number`; a `SpaceRoles` host pages
+  by join time, then space ID. `OSS_TABLES` lists `space_slug`.
+- **Breaking:** `add_space_member` returns `MemberAddition`, and
+  `SpaceMemberError::AlreadyExists` is gone. Adding, changing and removing a
+  space member run through the write entry and record `AddMember`,
+  `ChangeMember` and `RemoveMember`, each naming the member's person.
+- `read_namespace` resolves a current or retained tenant slug to the caller's
+  own namespace.
+- `PageQuery::cursor` returns the sent cursor, and `invalid_limit` and
+  `invalid_cursor` build its refusals.
+- **Breaking:** A Host Web API route under `/v1/namespaces` overlaps the OSS
+  routes and is refused at startup; `/v1/users` is no longer an OSS route.
+- `CallerPolicy` and its default `AllowAll`, set with
+  `ServerBuilder::caller_policy`, answer every Core read and write that has a
+  caller, before Core locks a row. A refusal reaches the caller as
+  `CallerError::Refused`, with the policy's code and sentence: 403 for a rule,
+  402 for a limit.
+- **Breaking:** `Entitlements::allow` takes the write's transaction and a
+  `WriteAsk`, is asked after the caller policy and only for the operations
+  `EntitlementsCapabilities::operations` lists, and refuses with a `Refusal`.
+  `limits` and `Limit` are removed.
+- **Breaking:** `Entitlements` gains the storage calls `check_store`,
+  `settle_store` and `free_bytes`. Core calls none of them; `Unlimited` and
+  `AllowAll` allow every store and record nothing.
+- `LibraryInterfaces` takes `caller_policy` and `entitlements`, each
+  defaulting to `AllowAll`.
+- **Breaking:** `WriteOperation::StartTask` records a task's start;
+  `CreateTask` records a planned task.
 
 ## 0.1.4
 

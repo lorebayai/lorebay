@@ -1,12 +1,11 @@
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::num::NonZeroU32;
-use std::time::Duration;
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 use axum::Json;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{DefaultBodyLimit, FromRef, FromRequest, FromRequestParts, Request, State};
 use axum::http::{StatusCode, request::Parts};
 use axum::response::{IntoResponse, Response};
+use lorebay_http::{ClientIp, address_key};
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use url::{Host, Url};
@@ -18,7 +17,7 @@ use crate::oauth::{
     AUTHORIZATION_CODE_GRANT, CODE_RESPONSE_TYPE, PUBLIC_CLIENT_AUTH_METHOD, REFRESH_TOKEN_GRANT,
     RegistrationLimits,
 };
-use crate::rate_limit::{FixedRateLimit, REGISTRATION_PREFIX, check_rate_limit};
+use crate::rate_limit::{REGISTRATION_PREFIX, check_rate_limit};
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -45,19 +44,17 @@ where
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         let state = AuthState::from_ref(state);
-        let peer = parts
+        let address = parts
             .extensions
-            .get::<SocketAddr>()
+            .get::<ClientIp>()
             .ok_or(OAuthError::Internal)?;
         check_rate_limit(
-            state.rate_limits.as_ref(),
-            REGISTRATION_PREFIX,
-            peer.ip(),
-            &FixedRateLimit::new(
-                Duration::from_secs(state.config.registration_rate_window_seconds),
-                NonZeroU32::new(state.config.registration_rate_limit)
-                    .ok_or(OAuthError::Internal)?,
-            ),
+            state.identity.rate_limits.as_ref(),
+            &state
+                .identity
+                .hash_key
+                .limiter_key(REGISTRATION_PREFIX, &address_key(address.0)),
+            &state.identity.registration_window,
         )
         .await?;
         Ok(Self)

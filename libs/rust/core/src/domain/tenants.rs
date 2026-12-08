@@ -97,7 +97,7 @@ pub async fn create_tenant(
     caller: Option<&Caller>,
     input: NewTenant,
 ) -> Result<Tenant, TenantError> {
-    write.begin_operation(caller)?;
+    begin_tenant_write(write, caller, WriteOperation::CreateTenant).await?;
     write.require_first_operation()?;
     if let Some(caller) = caller {
         caller.person()?;
@@ -116,7 +116,6 @@ pub async fn create_tenant(
             .map(require_stored_id)
             .transpose()?,
         created_at: stored_time(now)?,
-        next_space_number: 1,
         deleted_at: None,
     };
     TenantSlugRepository::builder()
@@ -144,7 +143,7 @@ pub async fn change_tenant(
     tenant_id: &str,
     input: TenantDetails,
 ) -> Result<Tenant, TenantError> {
-    write.begin_operation(caller)?;
+    begin_tenant_write(write, caller, WriteOperation::ChangeTenant).await?;
     if let Some(caller) = caller {
         caller.person()?;
     }
@@ -197,7 +196,7 @@ pub async fn delete_tenant(
     tenant_id: &str,
     kind: TenantKind,
 ) -> Result<(), TenantError> {
-    write.begin_operation(caller)?;
+    begin_tenant_write(write, caller, WriteOperation::DeleteTenant).await?;
     if let Some(caller) = caller {
         caller.person()?;
     }
@@ -407,7 +406,7 @@ pub async fn require_live_tenant<C: ConnectionTrait>(
     Ok(())
 }
 
-/// Hold through commit, before any child lock; tenant counters require a stronger lock.
+/// Hold through commit, before any child lock; creating a space takes `lock_by_id` instead.
 pub async fn lock_tenant_for_write(
     transaction: &DatabaseTransaction,
     id: &str,
@@ -419,4 +418,15 @@ pub async fn lock_tenant_for_write(
         .await?
         .ok_or(TenantError::NotFound)?;
     Ok(())
+}
+
+async fn begin_tenant_write(
+    write: &mut Write<'_>,
+    caller: Option<&Caller>,
+    operation: WriteOperation,
+) -> Result<(), TenantError> {
+    match caller {
+        Some(caller) => Ok(write.begin_operation(caller, operation, None).await??),
+        None => Ok(write.begin_server_operation()?),
+    }
 }

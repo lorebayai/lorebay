@@ -1,5 +1,8 @@
-use sea_orm::sea_query::{Expr, ExprTrait, Query};
-use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter};
+use sea_orm::sea_query::{Expr, ExprTrait, LockType, Query};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
+    QuerySelect,
+};
 use typed_builder::TypedBuilder;
 
 use crate::domain::stored::stored_id;
@@ -19,19 +22,22 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
         Entity::find_by_id(id).one(self.connection).await
     }
 
-    pub async fn by_number(&self, tenant: &str, number: i64) -> Result<Option<Model>, DbErr> {
-        Entity::find()
-            .filter(Column::TenantId.eq(stored_id(tenant)))
-            .filter(Column::Number.eq(number))
-            .one(self.connection)
-            .await
-    }
-
     pub async fn by_ids(&self, ids: Vec<String>) -> Result<Vec<Model>, DbErr> {
         Entity::find()
             .filter(Column::Id.is_in(ids.into_iter().filter_map(|id| stored_id(&id))))
             .all(self.connection)
             .await
+    }
+
+    pub async fn lock_by_id(&self, id: &str) -> Result<Option<Model>, DbErr> {
+        let Some(id) = stored_id(id) else {
+            return Ok(None);
+        };
+        let mut query = Entity::find_by_id(id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::NoKeyUpdate);
+        }
+        query.one(self.connection).await
     }
 
     pub async fn take_number(&self, id: &str, counter: Column) -> Result<i64, DbErr> {

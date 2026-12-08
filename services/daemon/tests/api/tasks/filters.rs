@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 use crate::helpers::{
     Server, api, assert_problem, authorize_for, call as call_tool, create_space, list_page,
-    list_response, login, request, task_key,
+    list_response, login, millis, request, task_key,
 };
 
 use super::helpers::{SPACE, append, create, read, setup, space_member, tasks_path};
@@ -27,7 +27,7 @@ async fn list_tasks_returns_only_matching_tasks_when_filtered_by_person_agent_an
     }
     end_task(&server, &person, 5).await;
     create_space(&server, &person, "Other space", "Excluded").await;
-    create(&server, &shared, "SPACE-2", "Outside list").await;
+    create(&server, &shared, "other-space", "Outside list").await;
     for tokens in [&person, &agent] {
         for (query, expected) in [
             (vec![("person", "alice")], vec![5, 2, 1]),
@@ -52,11 +52,11 @@ async fn list_tasks_returns_only_matching_tasks_when_filtered_by_person_agent_an
         &server,
         &person,
         &tasks_path(),
-        &[("agent", "Shared"), ("page_size", "1")],
+        &[("agent", "Shared"), ("limit", "1")],
     )
     .await;
     assert_eq!(keys(&page), [task_key(5)]);
-    let cursor = page["meta"]["next_cursor"].as_str().unwrap();
+    let cursor = page["next_cursor"].as_str().unwrap();
     assert_keys(
         &server,
         &person,
@@ -82,8 +82,8 @@ async fn list_tasks_returns_persons_tasks_when_person_was_removed_from_space() {
     let person = server.tokens().await;
     assert_keys(&server, &person, &[("person", "bob")], &[1]).await;
     let page = list_page(&server, &person, &tasks_path(), &[("person", "bob")]).await;
-    assert_eq!(page["data"][0]["person"], "bob");
-    assert_eq!(page["data"][0]["agent_name"], "Bob agent");
+    assert_eq!(page["items"][0]["person"], "bob");
+    assert_eq!(page["items"][0]["agent_name"], "Bob agent");
     server.stop().await;
 }
 
@@ -252,9 +252,9 @@ async fn list_tasks_fails_when_cursor_came_from_other_filters() {
         ("keyword", "Matching"),
     ];
     let mut query = filters.to_vec();
-    query.push(("page_size", "1"));
+    query.push(("limit", "1"));
     let page = list_page(&server, &person, &tasks_path(), &query).await;
-    let cursor = page["meta"]["next_cursor"].as_str().unwrap();
+    let cursor = page["next_cursor"].as_str().unwrap();
     for (field, value) in [
         ("person", "bob"),
         ("agent", "Other"),
@@ -282,57 +282,15 @@ async fn list_tasks_fails_when_cursor_came_from_other_filters() {
     server.stop().await;
 }
 
-#[tokio::test]
-async fn list_tasks_omits_deleted_tasks_when_reusing_filtered_cursor() {
-    let (server, person, agent) = setup().await;
-    let mut tasks = Vec::new();
-    for _ in 0..3 {
-        tasks.push(create(&server, &agent, SPACE, "Matching task").await);
-    }
-    let filters = [
-        ("person", "alice"),
-        ("agent", "Research agent"),
-        ("state", "working"),
-        ("keyword", "Matching"),
-    ];
-    let mut query = filters.to_vec();
-    query.push(("page_size", "1"));
-    let page = list_page(&server, &person, &tasks_path(), &query).await;
-    assert_eq!(keys(&page), [task_key(3)]);
-    let cursor = page["meta"]["next_cursor"].as_str().unwrap();
-    for task in [&tasks[2], &tasks[1]] {
-        remove(&server, &person, task).await;
-    }
-    assert_keys(&server, &person, &filters, &[1]).await;
-    query.pop();
-    query.push(("cursor", cursor));
-    assert_keys(&server, &person, &query, &[1]).await;
-    assert_keys(
-        &server,
-        &agent,
-        &[
-            ("own_open", "true"),
-            ("agent", "Research agent"),
-            ("keyword", "Matching"),
-        ],
-        &[1],
-    )
-    .await;
-    remove(&server, &person, &tasks[0]).await;
-    assert_keys(&server, &person, &query, &[]).await;
-    assert_keys(&server, &agent, &[("own_open", "true")], &[]).await;
-    server.stop().await;
-}
-
 async fn assert_own_open_cursors(server: &Server, person: &Value) {
     let page = list_page(
         server,
         person,
         &tasks_path(),
-        &[("own_open", "true"), ("page_size", "1")],
+        &[("own_open", "true"), ("limit", "1")],
     )
     .await;
-    let cursor = page["meta"]["next_cursor"].as_str().unwrap();
+    let cursor = page["next_cursor"].as_str().unwrap();
     assert_query_error(server, person, &[("cursor", cursor)], "cursor").await;
     assert_keys(
         server,
@@ -341,8 +299,8 @@ async fn assert_own_open_cursors(server: &Server, person: &Value) {
         &[2, 1],
     )
     .await;
-    let page = list_page(server, person, &tasks_path(), &[("page_size", "1")]).await;
-    let cursor = page["meta"]["next_cursor"].as_str().unwrap();
+    let page = list_page(server, person, &tasks_path(), &[("limit", "1")]).await;
+    let cursor = page["next_cursor"].as_str().unwrap();
     assert_query_error(
         server,
         person,
@@ -377,14 +335,14 @@ async fn assert_keys(server: &Server, tokens: &Value, query: &[(&str, &str)], ex
     let page = list_page(server, tokens, &tasks_path(), query).await;
     let expected: Vec<String> = expected.iter().map(task_key).collect();
     assert_eq!(keys(&page), expected, "query: {query:?}");
-    assert_eq!(page["meta"], json!({}));
+    assert!(page["next_cursor"].is_null());
 }
 
 async fn assert_query_error(server: &Server, tokens: &Value, query: &[(&str, &str)], field: &str) {
     let error = assert_problem(
         list_response(&tasks_path(), server, tokens, query).await,
-        StatusCode::BAD_REQUEST,
-        "request.invalid_query",
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
     )
     .await;
     assert_eq!(error["errors"][0]["field"], field);
@@ -400,9 +358,7 @@ async fn change(server: &Server, tokens: &Value, task: &Value, changes: Value) -
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
-    let body = response.json::<Value>().await.unwrap();
-    assert_eq!(body["meta"], json!({}));
-    let changed = body["data"].clone();
+    let changed = response.json::<Value>().await.unwrap();
     assert_eq!(
         read(server, tokens, task["key"].as_str().unwrap()).await,
         changed
@@ -412,35 +368,27 @@ async fn change(server: &Server, tokens: &Value, task: &Value, changes: Value) -
 
 async fn end_task(server: &Server, tokens: &Value, number: i64) {
     let task = read(server, tokens, &task_key(number)).await;
-    let ended = change(
-        server,
-        tokens,
-        &task,
-        json!({"state":"canceled", "state_reason":"Fixture complete"}),
-    )
-    .await;
-    assert_eq!(ended["state"], "canceled");
-    assert!(ended["ended_at"].is_i64());
-}
-
-async fn remove(server: &Server, tokens: &Value, task: &Value) {
     let response = request(
         server,
         tokens,
-        Method::DELETE,
-        &format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap()),
-        Value::Null,
+        Method::POST,
+        &format!(
+            "{}/{}/cancel",
+            tasks_path(),
+            task["task_id"].as_str().unwrap()
+        ),
+        json!({"reason":"Fixture complete"}),
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(
-        response.json::<Value>().await.unwrap(),
-        json!({"data":null,"meta":{}})
-    );
+    let ended = response.json::<Value>().await.unwrap();
+    assert_eq!(read(server, tokens, &task_key(number)).await, ended);
+    assert_eq!(ended["state"], "canceled");
+    assert!(millis(&ended["ended_at"]).as_i64().unwrap() > 0);
 }
 
 fn keys(page: &Value) -> Vec<&str> {
-    page["data"]
+    page["items"]
         .as_array()
         .unwrap()
         .iter()

@@ -59,7 +59,9 @@ pub async fn create_knowledge_entry(
     space: &str,
     input: NewKnowledgeEntry,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
-    write.begin_operation(Some(caller))?;
+    write
+        .begin_operation(caller, WriteOperation::CreateKnowledgeEntry, Some(space))
+        .await??;
     let space_id = direct_space(write, caller, space).await?;
     ensure_name_available(write.transaction(), &space_id, &input.name, None).await?;
     let entry = insert_entry(write.transaction(), &space_id, &input.name).await?;
@@ -89,7 +91,9 @@ pub async fn change_knowledge_entry(
     target: VersionedKnowledgeTarget,
     changes: KnowledgeChanges,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
-    write.begin_operation(Some(caller))?;
+    write
+        .begin_operation(caller, WriteOperation::ChangeKnowledgeEntry, Some(space))
+        .await??;
     let space_id = direct_space(write, caller, space).await?;
     let entry = locked_entry(write.transaction(), &space_id, &target.target).await?;
     check_version(&entry, target.version)?;
@@ -121,7 +125,9 @@ pub async fn delete_knowledge_entry(
     space: &str,
     target: VersionedKnowledgeTarget,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
-    write.begin_operation(Some(caller))?;
+    write
+        .begin_operation(caller, WriteOperation::DeleteKnowledgeEntry, Some(space))
+        .await??;
     let space_id = direct_space(write, caller, space).await?;
     let entry = locked_entry(write.transaction(), &space_id, &target.target).await?;
     check_version(&entry, target.version)?;
@@ -154,7 +160,7 @@ pub async fn read_knowledge_entry(
     target: KnowledgeTarget,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
     state
-        .run_read(async |handle| {
+        .run_read(caller, "get_knowledge", Some(space), async |handle| {
             let access = OperationAccess::Read(state, handle);
             let space = check_space(access, caller, space, READ_ROLES).await?;
             let entry = KnowledgeRepository::builder()
@@ -179,7 +185,9 @@ pub async fn roll_back_knowledge_entry(
     target: VersionedKnowledgeTarget,
     version: i64,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
-    write.begin_operation(Some(caller))?;
+    write
+        .begin_operation(caller, WriteOperation::RollBackKnowledgeEntry, Some(space))
+        .await??;
     let space_id = direct_space(write, caller, space).await?;
     let entry = KnowledgeRepository::builder()
         .connection(write.transaction())

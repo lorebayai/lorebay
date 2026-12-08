@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::fs;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -29,7 +30,7 @@ use tracing::instrument::WithSubscriber;
 use uuid::Uuid;
 
 use crate::helpers::{
-    LogCapture, TIMEOUT, TestClock, chain, chunks, read_all, store, version_scopes,
+    LogCapture, Stores, TIMEOUT, TestClock, chain, chunks, read_all, store, version_scopes,
 };
 use support::{
     Fixture, Gate, ObservedStore, Owned, bytes, count, drain, pending, postgres, scope, until,
@@ -88,65 +89,93 @@ async fn erased_scope_bytes_are_unreadable_then_purged() {
 }
 
 #[tokio::test]
-async fn orphan_scan_lists_only_the_root() {
-    let fixture = Fixture::new(ScopeKind::Version, None).await;
-    let service = object_store().await.unwrap();
-    let store = store(&service).await;
-    let owner = Scope {
-        kind: ScopeKind::Tenant,
-        id: Uuid::now_v7(),
-    };
-    let root = Root::new("scan-root").unwrap();
-    let orphan = Location::new(&root, &owner, ObjectKind::Versions, Uuid::now_v7()).unwrap();
-    let tracked = Location::new(&root, &owner, ObjectKind::Versions, Uuid::now_v7()).unwrap();
-    let host = Location::ext("ext/host/kept").unwrap();
-    let neighboring = "scan-root-other/kept";
-    for location in [
-        orphan.as_str(),
-        tracked.as_str(),
-        host.as_str(),
-        neighboring,
-    ] {
-        store
-            .create(location, Bytes::from_static(b"object"))
-            .await
-            .unwrap();
-    }
-    bytes(
-        &fixture.db.database,
-        &tracked,
-        PurgeClass::Day,
-        fixture.clock.now(),
-    )
-    .await;
-    let observed = ObservedStore::new(store.clone(), None);
-    let scan = OrphanScan::new(
-        observed.clone(),
-        fixture.registry.clone(),
-        root,
-        fixture.clock.clone(),
-    );
-    let runner = fixture.start(vec![Arc::new(scan.clone())]).await;
-    timeout(TIMEOUT, observed.swept.notified()).await.unwrap();
-    runner.stop().await;
-    assert!(store.read(orphan.as_str(), None, 32).await.is_ok());
-    fixture.clock.advance(Duration::from_secs(2 * 86_400));
-    let runner = fixture.start(vec![Arc::new(scan.clone())]).await;
-    timeout(TIMEOUT, observed.swept.notified()).await.unwrap();
-    runner.stop().await;
-    assert!(matches!(
-        store.read(orphan.as_str(), None, 32).await,
-        Err(StorageError::NotFound)
-    ));
-    for location in [tracked.as_str(), host.as_str(), neighboring] {
-        assert_eq!(
-            read_all(store.read(location, None, 32).await.unwrap())
+async fn orphan_scan_lists_only_storage_root() {
+    let stores = Stores::new("scan-root").await;
+    for (kind, store) in stores.both() {
+        let fixture = Fixture::new(ScopeKind::Version, None).await;
+        if kind == "local" {
+            prepare_local_staging(&stores).await;
+        }
+        let owner = Scope {
+            kind: ScopeKind::Tenant,
+            id: Uuid::now_v7(),
+        };
+        let root = Root::new("scan-root").unwrap();
+        let orphan = Location::new(&root, &owner, ObjectKind::Versions, Uuid::now_v7()).unwrap();
+        let tracked = Location::new(&root, &owner, ObjectKind::Versions, Uuid::now_v7()).unwrap();
+        let host = Location::ext("ext/host/kept").unwrap();
+        let neighboring = "scan-root-other/kept";
+        for location in [
+            orphan.as_str(),
+            tracked.as_str(),
+            host.as_str(),
+            neighboring,
+        ] {
+            store
+                .create(location, Bytes::from_static(b"object"))
                 .await
-                .unwrap(),
-            b"object"
+                .unwrap();
+        }
+        bytes(
+            &fixture.db.database,
+            &tracked,
+            PurgeClass::Day,
+            fixture.clock.now(),
+        )
+        .await;
+        let observed = ObservedStore::new(store.clone(), None);
+        let scan = OrphanScan::new(
+            observed.clone(),
+            fixture.registry.clone(),
+            root,
+            fixture.clock.clone(),
         );
+        let runner = fixture.start(vec![Arc::new(scan.clone())]).await;
+        timeout(TIMEOUT, observed.swept.notified()).await.unwrap();
+        runner.stop().await;
+        assert!(store.read(orphan.as_str(), None, 32).await.is_ok());
+        assert_staging_count(&stores, kind, 2);
+        fixture.clock.advance(Duration::from_secs(2 * 86_400));
+        let runner = fixture.start(vec![Arc::new(scan.clone())]).await;
+        timeout(TIMEOUT, observed.swept.notified()).await.unwrap();
+        runner.stop().await;
+        assert_scan_result(
+            store.as_ref(),
+            &orphan,
+            &[tracked.as_str(), host.as_str(), neighboring],
+        )
+        .await;
+        assert_staging_count(&stores, kind, 0);
+        fixture.db.close().await;
     }
-    fixture.db.close().await;
+}
+
+async fn prepare_local_staging(stores: &Stores) {
+    let store = &stores.local;
+    for location in ["scan-root/.writes", "scan-root/.writes/x"] {
+        assert!(matches!(
+            store.create(location, Bytes::new()).await,
+            Err(StorageError::InvalidLocation(_))
+        ));
+    }
+    assert!(matches!(
+        store.create_multipart("scan-root/.writes/y").await,
+        Err(StorageError::InvalidLocation(_))
+    ));
+    assert!(matches!(
+        store.list("../", None).await,
+        Err(StorageError::InvalidLocation(_))
+    ));
+    store.delete("scan-root/.writes/missing").await.unwrap();
+    store
+        .create_multipart("scan-root/interrupted")
+        .await
+        .unwrap();
+    fs::write(
+        stores.directory.path().join("scan-root/.writes/crashed"),
+        b"partial",
+    )
+    .unwrap();
 }
 
 #[tokio::test]
@@ -1015,4 +1044,30 @@ async fn assert_delete_timeout_yields(fixture: &Fixture, inner: Arc<dyn BlobStor
         &fixture.db.database,
     )
     .await;
+}
+
+async fn assert_scan_result(store: &dyn BlobStore, orphan: &Location, kept: &[&str]) {
+    assert!(matches!(
+        store.read(orphan.as_str(), None, 32).await,
+        Err(StorageError::NotFound)
+    ));
+    for location in kept {
+        assert_eq!(
+            read_all(store.read(location, None, 32).await.unwrap())
+                .await
+                .unwrap(),
+            b"object"
+        );
+    }
+}
+
+fn assert_staging_count(stores: &Stores, kind: &str, expected: usize) {
+    if kind == "local" {
+        assert_eq!(
+            fs::read_dir(stores.directory.path().join("scan-root/.writes"))
+                .unwrap()
+                .count(),
+            expected
+        );
+    }
 }

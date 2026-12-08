@@ -1,10 +1,8 @@
-use std::net::SocketAddr;
-
 use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
-use lorebay_http::Envelope;
+use lorebay_http::{ClientIp, Envelope};
 use lorebay_problem::FieldError;
 use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
@@ -54,7 +52,7 @@ impl From<DeviceError> for AuthError {
 pub(crate) async fn read(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
-    Extension(peer): Extension<SocketAddr>,
+    Extension(ClientIp(address)): Extension<ClientIp>,
     body: Result<Json<ReadRequest>, JsonRejection>,
 ) -> Result<Response, AuthError> {
     let Json(input) = body.map_err(invalid_json)?;
@@ -64,7 +62,7 @@ pub(crate) async fn read(
         &caller,
         DeviceVerification::builder()
             .user_code(input.user_code)
-            .address(peer.ip())
+            .address(address)
             .build(),
     )
     .await?;
@@ -75,7 +73,7 @@ pub(crate) async fn read(
 pub(crate) async fn decide(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
-    Extension(peer): Extension<SocketAddr>,
+    Extension(ClientIp(address)): Extension<ClientIp>,
     body: Result<Json<DecisionRequest>, JsonRejection>,
 ) -> Result<Response, AuthError> {
     let Json(input) = body.map_err(invalid_json)?;
@@ -89,7 +87,7 @@ pub(crate) async fn decide(
         &caller,
         DeviceVerification::builder()
             .user_code(input.user_code)
-            .address(peer.ip())
+            .address(address)
             .build(),
         decision,
     )

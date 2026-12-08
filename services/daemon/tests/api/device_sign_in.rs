@@ -8,7 +8,8 @@ use tokio::time::sleep;
 use url::Url;
 
 use crate::helpers::{
-    Server, TEST_PASSWORD, api, create_space, oauth, request, space_path, wait_for_postgres_locks,
+    Server, TEST_PASSWORD, api, create_space, namespace_path, namespace_space_path, oauth, request,
+    wait_for_postgres_locks,
 };
 
 const CLI_CLIENT: &str = "lorebay-cli";
@@ -87,11 +88,13 @@ async fn request_device_code_fails_when_client_is_not_cli() {
 
 #[tokio::test]
 async fn request_device_code_fails_when_rate_limit_is_exceeded() {
-    let server = Server::configured(|config| {
-        config["identity"]["device_rate_limit"] = json!(1);
-        config["identity"]["device_rate_window_seconds"] = json!(1);
-    })
-    .await;
+    let configure = |seconds| {
+        move |config: &mut Value| {
+            config["identity"]["device_rate_limit"] = json!(1);
+            config["identity"]["device_rate_window_seconds"] = json!(seconds);
+        }
+    };
+    let server = Server::configured(configure(1)).await;
     assert_eq!(
         device_request(&server, CLI_CLIENT).await.status(),
         StatusCode::OK
@@ -103,11 +106,41 @@ async fn request_device_code_fails_when_rate_limit_is_exceeded() {
         response.json::<Value>().await.unwrap()["error"],
         "slow_down"
     );
+    let response = server
+        .internal(Method::POST, "/oauth/device", "192.0.2.1")
+        .form(&[("client_id", CLI_CLIENT)])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(response.json::<Value>().await.unwrap()["device_code"].is_string());
     sleep(Duration::from_millis(1100)).await;
     assert_eq!(
         device_request(&server, CLI_CLIENT).await.status(),
         StatusCode::OK
     );
+    // Retaining the first lease avoids restarting Postgres between phases.
+    let _expired = server.stop().await;
+    let server = Server::configured(configure(60)).await;
+    assert_eq!(
+        device_request(&server, CLI_CLIENT).await.status(),
+        StatusCode::OK
+    );
+    let directory = server.stop().await;
+    let persistent = directory.database_url().is_some();
+    let server = Server::restart_configured(directory, configure(60)).await;
+    let response = device_request(&server, CLI_CLIENT).await;
+    if persistent {
+        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert!(response.headers().contains_key("retry-after"));
+        assert_eq!(
+            response.json::<Value>().await.unwrap()["error"],
+            "slow_down"
+        );
+    } else {
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(response.json::<Value>().await.unwrap()["device_code"].is_string());
+    }
     server.stop().await;
 }
 
@@ -231,6 +264,29 @@ async fn read_device_request_fails_when_user_code_is_unknown() {
         decide(&server, &codes, &person, "approve").await.status(),
         StatusCode::TOO_MANY_REQUESTS
     );
+    for (path, body) in [
+        (
+            "/v1/device-sign-in-request",
+            json!({"user_code": "AAAA-AAAA"}),
+        ),
+        (
+            "/v1/device-sign-in-decision",
+            json!({"user_code": "AAAA-AAAA", "decision": "approve"}),
+        ),
+    ] {
+        let response = server
+            .internal(Method::POST, path, "192.0.2.1")
+            .bearer_auth(person["access_token"].as_str().unwrap())
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            response.json::<Value>().await.unwrap()["errors"][0]["field"],
+            "user_code"
+        );
+    }
     sleep(Duration::from_millis(1100)).await;
     assert_eq!(
         read(&server, codes["user_code"].as_str().unwrap(), &person)
@@ -360,12 +416,25 @@ async fn assert_cli_sign_in(server: &Server, accepted: Response, person: &Value)
     server.assert_token_issuer(&tokens).await;
     assert_eq!(tokens["token_type"], "Bearer");
     create_space(server, &tokens, "Device space", "CLI sign-in").await;
-    let listed = request(server, &tokens, Method::GET, &api("/spaces"), Value::Null).await;
+    let listed = request(
+        server,
+        &tokens,
+        Method::GET,
+        &namespace_path("/spaces"),
+        Value::Null,
+    )
+    .await;
     assert_eq!(listed.status(), StatusCode::OK);
     assert_eq!(
-        request(server, person, Method::GET, &api("/spaces"), Value::Null)
-            .await
-            .status(),
+        request(
+            server,
+            person,
+            Method::GET,
+            &namespace_path("/spaces"),
+            Value::Null
+        )
+        .await
+        .status(),
         StatusCode::UNAUTHORIZED
     );
     let replacement = server.tokens().await;
@@ -373,15 +442,12 @@ async fn assert_cli_sign_in(server: &Server, accepted: Response, person: &Value)
         server,
         &replacement,
         Method::GET,
-        &space_path("SPACE-1"),
+        &namespace_space_path("device-space"),
         Value::Null,
     )
     .await;
     assert_eq!(same_space.status(), StatusCode::OK);
-    assert_eq!(
-        same_space.json::<Value>().await.unwrap()["data"]["role"],
-        "owner"
-    );
+    assert_eq!(same_space.json::<Value>().await.unwrap()["role"], "owner");
     assert_sign_in_refresh(server, &tokens).await;
 }
 
@@ -462,6 +528,19 @@ async fn exchange_codes_fails_when_person_was_removed_from_users_file() {
     assert_decision(decide(&server, &device, &person, "approve").await).await;
     let directory = server.stop().await;
     let server = Server::restart_with_users(directory, &[("survivor", TEST_PASSWORD)]).await;
+    for (client, code) in [
+        (&agent_client[..], &agent_code[..]),
+        (CLI_CLIENT, &cli_code[..]),
+    ] {
+        assert_error(server.exchange_code(client, code).await, "invalid_grant").await;
+    }
+    assert_error(
+        exchange(&server, CLI_CLIENT, &device).await,
+        "invalid_grant",
+    )
+    .await;
+    let directory = server.stop().await;
+    let server = Server::restart(directory).await;
     for (client, code) in [
         (&agent_client[..], &agent_code[..]),
         (CLI_CLIENT, &cli_code[..]),

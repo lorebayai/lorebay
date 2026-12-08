@@ -13,8 +13,10 @@ pub use person_request_input::*;
 pub use person_request_list::*;
 pub use person_request_revise::*;
 pub use person_requests::*;
+pub(crate) use space_access::tenant_space;
 pub use space_access::{
-    SpaceAccessError, SpaceReference, SpaceRole, SpaceRoleError, resolve_space,
+    Namespace, SpaceAccessError, SpaceReference, SpaceRole, SpaceRoleError, read_namespace,
+    resolve_space,
 };
 pub use spaces::*;
 pub use task_access::TaskAccessError;
@@ -29,6 +31,8 @@ pub use tenants::*;
 
 use thiserror::Error;
 
+use crate::Refusal;
+
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum CallerError {
@@ -36,6 +40,9 @@ pub enum CallerError {
     AgentRequired,
     #[error("A person is required")]
     PersonRequired,
+    /// The caller policy's or Entitlements' refusal.
+    #[error("{}", .0.sentence)]
+    Refused(Refusal),
 }
 
 impl CallerError {
@@ -43,6 +50,7 @@ impl CallerError {
         match self {
             Self::AgentRequired => "auth.agent_required",
             Self::PersonRequired => "auth.person_required",
+            Self::Refused(refusal) => refusal.code,
         }
     }
 }
@@ -65,6 +73,7 @@ mod person_request_list;
 mod person_request_revise;
 mod person_requests;
 mod space_access;
+mod space_slug;
 mod spaces;
 pub(crate) mod stored;
 mod task_access;

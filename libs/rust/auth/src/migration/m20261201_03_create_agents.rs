@@ -77,7 +77,7 @@ fn agent_sign_in() -> TableCreateStatement {
         .foreign_key(
             ForeignKey::create()
                 .from(AgentSignIn::Table, AgentSignIn::AccountId)
-                .to(SpacePerson::Table, SpacePerson::Id),
+                .to(Account::Table, Account::Id),
         )
         .foreign_key(
             ForeignKey::create()
@@ -124,7 +124,7 @@ fn oauth_code() -> TableCreateStatement {
         .foreign_key(
             ForeignKey::create()
                 .from(OauthCode::Table, OauthCode::AccountId)
-                .to(SpacePerson::Table, SpacePerson::Id),
+                .to(Account::Table, Account::Id),
         )
         .foreign_key(
             ForeignKey::create()

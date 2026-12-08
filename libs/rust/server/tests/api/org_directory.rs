@@ -9,7 +9,7 @@ use lorebay_database::{Database, DatabaseOptions};
 use lorebay_server::default_org_directory;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
-use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, TransactionTrait};
+use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 use tokio::time::{Duration, timeout};
 use tracing::instrument::WithSubscriber;
 use uuid::Uuid;
@@ -309,7 +309,7 @@ async fn assert_overlapping_starts(slugs: [&str; 2]) {
     }
     let control = connect(&fixture).await.unwrap();
     let observer = connect(&fixture).await.unwrap();
-    let gate = if control.get_database_backend() == DbBackend::Postgres {
+    let gate = {
         let transaction = control.begin().await.unwrap();
         for slug in slugs {
             let hash = Func::cust(Alias::new("hashtextextended"))
@@ -323,9 +323,7 @@ async fn assert_overlapping_starts(slugs: [&str; 2]) {
                 .await
                 .unwrap();
         }
-        Some(transaction)
-    } else {
-        None
+        transaction
     };
     let starting = slugs.map(|slug| {
         let mut config = fixture.config.clone();
@@ -333,13 +331,13 @@ async fn assert_overlapping_starts(slugs: [&str; 2]) {
         config.data_directory = fixture.directory.path().join(Uuid::now_v7().to_string());
         tokio::spawn(start_then_stop(config))
     });
-    if let Some(gate) = gate {
-        wait_for_database_lock_waiters(&observer, 2).await.unwrap();
-        for task in &starting {
-            assert!(!task.is_finished());
-        }
-        gate.rollback().await.unwrap();
+    wait_for_database_lock_waiters(&observer, 2, |_| true)
+        .await
+        .unwrap();
+    for task in &starting {
+        assert!(!task.is_finished());
     }
+    gate.rollback().await.unwrap();
     for task in starting {
         timeout(Duration::from_secs(10), task)
             .await

@@ -1,7 +1,7 @@
 # lorebay-server
 
 `lorebay-server` builds a server from the OSS crates. A host calls
-`Server::builder(config)`, sets its account store, entitlements and key
+`Server::builder(config)`, sets its account store, caller policy, entitlements and key
 provider, adds its own routes, MCP tools, jobs, change consumers,
 notification types, purge functions, migrations and surfaces, then calls `run()`
 to bind the role listeners until SIGINT or SIGTERM. It drains connections
@@ -12,8 +12,8 @@ identity and constructs the library, auth and Web API states, returning the
 Public router without binding listeners. Both entry points insert absent
 `server_setting` defaults: unlimited quotas, everyone as creators and admins
 as ownerless takers; existing values and timestamps survive restarts. It adds
-health, readiness and problem fallback routes. With `org.bootstrap` on, the org
-directory creates or renames the org at start, with or without a users file.
+health, readiness, discovery and problem fallback routes. With `org.bootstrap`
+on, it creates or renames the org at start, with or without a users file.
 Org changes commit through Core's `finish_write` with their full records;
 an unchanged org forwards an empty collection in the original transaction.
 It creates users-file accounts and personal namespaces, then syncs org people.
@@ -63,7 +63,7 @@ moon run libs/rust/server:entities-check
 | `users_file` | None | Optional YAML or JSON users file |
 | `org.name`, `org.slug` | `Team`, `team` | Name and slug of the bootstrap org |
 | `org.bootstrap` | `true` | Creates or renames the org at start; off refuses a users file |
-| `identity` | 900s access tokens, 2592000s refresh tokens | Token lifetimes, sign-in and registration limits |
+| `identity` | 900s access tokens, 2592000s refresh tokens | Required `hash_key` (64 lowercase hex characters, shared across processes); token lifetimes, sign-in and registration limits |
 | `upload_url_lifetime_seconds` | `900` | Upload and download URL lifetime |
 | `upload_size_limit_bytes` | `5000000000` | Maximum upload size |
 | `upload_concurrency_limit`, `upload_idle_timeout_seconds` | `4`, `30` | Concurrent uploads and upload read timeout |
@@ -89,12 +89,12 @@ Core defaults remain fixed; config overrides apply to both tables.
 Routes and workers read `lorebay_types::Released` from state or `Parts`.
 
 `HostRoute.listener` selects `Public` or `Internal`; optional `surface` gates
-its routes. The builder defaults `surface` to `None` and `limits` to
-`RouteLimits::builder().build()`: JSON, 1 MiB bodies, 30s body idle, 120s
-whole body and 30s handler timeout. Each group's custom limits apply
-independently, including `body_whole: None`. Closed surfaces answer 501
-`server.feature_unsupported` with `exit_code: 7` before method, media-type
-or body checks, after verifying any sent bearer where a verifier exists.
-`internal_only` confines OSS routes to Internal; wrap it in `apply_problems`.
-A surfaced host group must not contain `internal_only`; an Internal-only
-group selects `Listener::Internal`. Health stays ungated.
+its routes; optional `signature` checks callbacks. Limits default to JSON,
+1 MiB bodies, 30s body idle, 120s whole body and 30s handler timeout.
+Each group's limits apply independently, including `body_whole: None`.
+Closed surfaces answer 501 `server.feature_unsupported` (`exit_code: 7`)
+before method/media checks. Signed routes first read within body limits,
+then check the signature, returning its 401 as is. Unsigned 501 precedes
+body checks, after bearer verification where a verifier exists.
+`internal_only` requires `apply_problems`; surfaced groups cannot use it.
+Internal-only groups select `Listener::Internal`. Health stays ungated.

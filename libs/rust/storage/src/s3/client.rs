@@ -11,9 +11,8 @@ use aws_sdk_s3::primitives::ByteStream;
 use bytes::Bytes;
 use http::StatusCode;
 
-use crate::{BlobObject, BlobPage, S3Config, StorageError};
+use crate::{BlobObject, BlobPage, LIST_PAGE_LIMIT, S3Config, StorageError};
 
-const LIST_PAGE_LIMIT: i32 = 1_000;
 const ACCESS_KEY_ID_KEY: &str = "storage.s3.access_key_id";
 const CREDENTIALS_SOURCE: &str = "storage.s3";
 const SECRET_ACCESS_KEY_KEY: &str = "storage.s3.secret_access_key";

@@ -27,8 +27,8 @@ use tokio::time::timeout;
 use tower::ServiceExt;
 
 use crate::REQUEST_TIMEOUT;
-use crate::helpers::Fixture;
-use crate::listeners::{configure, request};
+use crate::helpers::{Fixture, TEST_HASH_KEY};
+use crate::listeners::{self, configure, request};
 
 const CHUNKS: usize = 2048;
 const CHUNK_SIZE: usize = 65536;
@@ -89,16 +89,19 @@ async fn web_fallback_preserves_native_routes_and_listener_isolation() {
         serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
     assert_eq!(
         problem,
-        json!({"type":"about:blank", "title":"Not Found", "status":404, "code":"http.not_found", "errors":[]})
+        json!({"type":"about:blank", "title":"Not found", "status":404, "code":"not_found.generic", "detail":"The path doesn't exist or you don't have access.", "exit_code":4})
     );
     assert!(calls.try_recv().is_err());
     configure(&mut fixture.config);
     fixture.config.web_process_url = Some(origin);
-    let config = fixture.config.clone();
+    let mut config = fixture.config.clone();
     let builder = Server::builder(config.clone())
         .command(ServerCommand::Serve)
         .consent_pages(Arc::new(SuppliedPages));
-    let server = tokio::spawn(builder.run());
+    let (server, (public, internal, render)) = listeners::serve(builder).await;
+    config.listen_address = public.unwrap();
+    config.internal_listen_address = Some(internal);
+    config.render_listen_address = render;
     check_native(&config).await;
     assert!(
         calls.try_recv().is_err(),
@@ -164,7 +167,7 @@ async fn web_fallback_refuses_invalid_origins_and_bounds_upstream_failure() {
         &file,
         json!({
             "database_url": fixture.config.database_url.as_ref().unwrap().expose(),
-            "data_directory": data, "web_process_url": origin,
+            "data_directory": data, "web_process_url": origin, "identity": {"hash_key": TEST_HASH_KEY},
         })
         .to_string(),
     )
@@ -215,7 +218,7 @@ async fn check_absolute_form(fixture: &Fixture) {
     assert_eq!(response.status(), 404);
     let problem: serde_json::Value =
         serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
-    assert_eq!(problem["code"], "http.not_found");
+    assert_eq!(problem["code"], "not_found.generic");
     let (public, serving) = serve(router).await;
     let address = public.strip_prefix("http://").unwrap().parse().unwrap();
     for target in [
@@ -233,7 +236,10 @@ async fn check_absolute_form(fixture: &Fixture) {
             response.starts_with("HTTP/1.1 404 Not Found"),
             "{target}: {response}"
         );
-        assert!(response.contains("http.not_found"), "{target}: {response}");
+        assert!(
+            response.contains("not_found.generic"),
+            "{target}: {response}"
+        );
     }
     serving.abort();
     upstream.abort();

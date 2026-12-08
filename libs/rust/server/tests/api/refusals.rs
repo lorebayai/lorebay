@@ -16,14 +16,15 @@ use tower::ServiceExt;
 use crate::helpers::Fixture;
 
 const MOUNTED_PATHS: &[&str] = &[
+    "/v1/discovery",
     "/v1/agents",
-    "/v1/users",
+    "/v1/namespaces/team",
     "/v1/device-sign-in-request",
     "/v1/device-sign-in-decision",
     "/v1/authorization-request",
     "/v1/authorization-decision",
     "/v1/sign-in",
-    "/v1/spaces",
+    "/v1/spaces/team/knowledge",
     "/oauth/authorize",
     "/oauth/token",
     "/oauth/device",
@@ -78,8 +79,8 @@ async fn invalid_host_route_path_fails_startup_with_its_path() {
     config.bases.api = Some("http://127.0.0.1:8080/v2".into());
     config.data_directory = fixture.directory.path().join("refused");
     for path in [
-        "/v2/v1/users",
-        "/v2/v1/users/child",
+        "/v2/v1/namespaces",
+        "/v2/v1/namespaces/child",
         "/v2",
         "/previews/host",
     ] {
@@ -156,6 +157,7 @@ async fn host_route_outside_reserved_roots_fails_startup_with_its_path() {
 #[tokio::test]
 async fn host_route_colliding_with_an_oss_route_fails_startup_with_its_path() {
     let fixture = Fixture::new().await;
+    assert_discovery_host_collision(&fixture).await;
     let server = Server::builder(fixture.config.clone());
     let router = server.build().await.unwrap();
     for &path in MOUNTED_PATHS {
@@ -178,7 +180,7 @@ async fn host_route_colliding_with_an_oss_route_fails_startup_with_its_path() {
             serde_json::from_slice::<Value>(&body)
                 .ok()
                 .map(|value| value["code"].clone()),
-            Some(Value::from("http.not_found")),
+            Some(Value::from("not_found.generic")),
             "{path}"
         );
         assert_collision(&fixture, route(path), None).await;
@@ -358,6 +360,7 @@ async fn base_that_is_not_https_fails_startup_with_its_key() {
         ] {
             let mut config: ServerConfig =
                 serde_json::from_value(json!({"bases":{key:value}})).unwrap();
+            config.identity.hash_key = fixture.config.identity.hash_key.clone();
             config.database_url = fixture.config.database_url.clone();
             config.data_directory = fixture.directory.path().join("refused");
             let error = Server::builder(config).build().await.unwrap_err();
@@ -380,6 +383,7 @@ async fn base_that_is_not_https_fails_startup_with_its_key() {
     for value in ["http://localhost", "http://127.0.0.2:9", "http://[::1]:9"] {
         let mut config: ServerConfig =
             serde_json::from_value(json!({"bases":{"web":value}})).unwrap();
+        config.identity.hash_key = fixture.config.identity.hash_key.clone();
         config.database_url = fixture.config.database_url.clone();
         config.data_directory = fixture.directory.path().to_owned();
         drop(Server::builder(config).build().await.unwrap());
@@ -397,6 +401,7 @@ async fn base_prefix_outside_reserved_roots_fails_startup_with_its_key() {
         ] {
             let mut config: ServerConfig =
                 serde_json::from_value(json!({"bases":{key:value}})).unwrap();
+            config.identity.hash_key = fixture.config.identity.hash_key.clone();
             config.database_url = fixture.config.database_url.clone();
             config.data_directory = fixture.directory.path().join("refused");
             let error = Server::builder(config).build().await.unwrap_err();
@@ -408,6 +413,7 @@ async fn base_prefix_outside_reserved_roots_fails_startup_with_its_key() {
     }
     let mut config: ServerConfig =
         serde_json::from_value(json!({"bases":{"api":"https://lorebay.test/v2"}})).unwrap();
+    config.identity.hash_key = fixture.config.identity.hash_key.clone();
     config.database_url = fixture.config.database_url.clone();
     config.data_directory = fixture.directory.path().to_owned();
     drop(Server::builder(config).build().await.unwrap());
@@ -417,6 +423,7 @@ async fn base_prefix_outside_reserved_roots_fails_startup_with_its_key() {
 #[tokio::test]
 async fn overlapping_bases_fail_startup_with_both_keys() {
     let fixture = Fixture::new().await;
+    assert_discovery_mcp_collision(&fixture).await;
     for (bases, first, second) in [
         (
             json!({"mcp":"http://127.0.0.1:8080/oauth/authorize"}),
@@ -451,8 +458,8 @@ async fn overlapping_bases_fail_startup_with_both_keys() {
             "previews",
         ),
     ] {
-        let mut config: ServerConfig = serde_json::from_value(json!({"bases":bases})).unwrap();
-        config.database_url = fixture.config.database_url.clone();
+        let mut config = fixture.config.clone();
+        config.bases = serde_json::from_value(bases).unwrap();
         config.data_directory = fixture.directory.path().join("refused");
         let error = Server::builder(config).build().await.unwrap_err();
         let error = error.downcast_ref::<SectionsError>().unwrap().to_string();
@@ -462,16 +469,49 @@ async fn overlapping_bases_fail_startup_with_both_keys() {
         assert!(!fixture.directory.path().join("refused").exists());
     }
     for bases in [
+        json!({"mcp":"https://mcp.lorebay.test/v1/discovery/child"}),
         json!({}),
         json!({"web":"https://lorebay.test/web"}),
         json!({"web":"http://127.0.0.1", "api":"https://127.0.0.1/v2", "mcp":"https://127.0.0.1/mcp"}),
         json!({"api":"http://127.0.0.1:9/api", "mcp":"http://127.0.0.1:10/api"}),
         json!({"api":"https://lorebay.test/account", "mcp":"https://lorebay.test/account-deleted"}),
     ] {
-        let mut config: ServerConfig = serde_json::from_value(json!({"bases":bases})).unwrap();
-        config.database_url = fixture.config.database_url.clone();
+        let mut config = fixture.config.clone();
+        config.bases = serde_json::from_value(bases).unwrap();
         config.data_directory = fixture.directory.path().to_owned();
         drop(Server::builder(config).build().await.unwrap());
     }
     fixture.close().await;
+}
+
+async fn assert_discovery_mcp_collision(fixture: &Fixture) {
+    let mut config = fixture.config.clone();
+    config.bases.mcp = Some("https://mcp.lorebay.test/v1/discovery".into());
+    config.data_directory = fixture.directory.path().join("refused");
+    let error = Server::builder(config).build().await.unwrap_err();
+    assert!(
+        matches!(error.downcast_ref::<SectionsError>(),
+        Some(SectionsError::Invalid { key, reason })
+            if key == "bases.mcp" && reason.contains("/v1/discovery")),
+        "{error}"
+    );
+    assert!(!fixture.directory.path().join("refused").exists());
+}
+
+async fn assert_discovery_host_collision(fixture: &Fixture) {
+    let mut config = fixture.config.clone();
+    config.bases.web = Some("https://lorebay.test/v1/discovery".into());
+    config.data_directory = fixture.directory.path().join("refused");
+    let error = Server::builder(config)
+        .routes(vec![route("/docs")])
+        .build()
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error.downcast_ref::<ServerError>(),
+        Some(ServerError::HostRouteCollidesWithOssRoute { path, oss_route })
+            if path == "/docs" && oss_route == "/v1/discovery"),
+        "{error}"
+    );
+    assert!(!fixture.directory.path().join("refused").exists());
 }

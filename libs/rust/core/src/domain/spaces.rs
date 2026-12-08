@@ -3,25 +3,32 @@ use std::collections::HashMap;
 use std::slice::from_ref;
 
 use lorebay_types::{decode_cursor, encode_cursor};
-use sea_orm::{DbErr, IntoActiveModel, Set, TryIntoModel};
+use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set, TryIntoModel};
 use serde::Serialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
-use crate::domain::stored::{require_stored_id, stored_id, stored_time};
+use crate::domain::stored::{require_stored_id, stored_id, stored_time, valid_wire_time};
 use crate::entity::space;
 use crate::operation::OperationAccess;
 use crate::operation::object_refs;
-use crate::repository::{SpaceRepository, TenantRepository};
-use crate::{Caller, LibraryState, MembershipPage, OperationHandle, Write, WriteOperation};
+use crate::repository::{SpaceRepository, SpaceSlugRepository, TenantRepository};
+use crate::{
+    Caller, LibraryState, Membership, MembershipPage, MembershipPosition, OperationHandle, Write,
+    WriteOperation,
+};
 
 use super::CallerError;
 use super::id::primary_key;
-use super::key::{KeyKind, format_key};
 use super::pagination::{Page, PageOptions, PageSizeError};
 use super::space_access::{
     AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceReference, SpaceRole, check_space,
 };
+use super::space_slug::{
+    SETTINGS_SLUG, checked_slug, claim_space_slug, rename_space_slug, slug_from_name,
+};
+use super::tenant_input::TENANT_SLUG_MAX_BYTES;
 use super::tenants::TenantError;
 use super::time::now_millis;
 
@@ -45,6 +52,8 @@ pub enum SpaceError {
     InvalidCursor,
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),
+    #[error("{slug} is taken in this namespace. Try {suggestion}.")]
+    SlugTaken { slug: String, suggestion: String },
     #[error(transparent)]
     Tenant(#[from] TenantError),
 }
@@ -57,6 +66,7 @@ impl SpaceError {
             Self::Database(_) | Self::Internal(_) => "server.internal",
             Self::Input(_) => "request.invalid_body",
             Self::InvalidCursor | Self::InvalidPageSize(_) => "request.invalid_query",
+            Self::SlugTaken { .. } => "space.slug_taken",
             Self::Tenant(error) => error.code(),
         }
     }
@@ -67,8 +77,14 @@ impl SpaceError {
 pub enum SpaceInputError {
     #[error("Must not be empty.")]
     Empty(&'static str),
-    #[error("Provide a name or summary.")]
+    #[error(
+        "Use 1 to {TENANT_SLUG_MAX_BYTES} lowercase ASCII letters, digits or hyphens, starting and ending with a letter or digit, other than {SETTINGS_SLUG}."
+    )]
+    InvalidSlug,
+    #[error("Provide a name, summary or slug.")]
     NoChanges,
+    #[error("Give a slug: the name has no letters or digits to make one.")]
+    SlugRequired,
     #[error("Must be at most {1} UTF-8 bytes.")]
     TooLong(&'static str, usize),
 }
@@ -77,13 +93,15 @@ impl SpaceInputError {
     pub const fn field(&self) -> &'static str {
         match self {
             Self::Empty(field) | Self::TooLong(field, _) => field,
+            Self::InvalidSlug | Self::SlugRequired => "slug",
             Self::NoChanges => "body",
         }
     }
 
     pub const fn field_code(&self) -> &'static str {
         match self {
-            Self::Empty(_) | Self::NoChanges => "required",
+            Self::Empty(_) | Self::NoChanges | Self::SlugRequired => "required",
+            Self::InvalidSlug => "invalid",
             Self::TooLong(_, _) => "too_long",
         }
     }
@@ -93,20 +111,30 @@ impl SpaceInputError {
 pub struct NewSpace {
     name: String,
     summary: String,
+    slug: String,
 }
 
 impl NewSpace {
-    pub fn new(name: String, summary: String) -> Result<Self, SpaceInputError> {
+    pub fn new(
+        name: String,
+        summary: String,
+        slug: Option<String>,
+    ) -> Result<Self, SpaceInputError> {
         validate_field("name", &name, SPACE_NAME_MAX_BYTES)?;
         validate_field("summary", &summary, SPACE_SUMMARY_MAX_BYTES)?;
-        Ok(Self { name, summary })
+        let slug = slug.map_or_else(|| slug_from_name(&name), checked_slug)?;
+        Ok(Self {
+            name,
+            summary,
+            slug,
+        })
     }
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct Space {
-    pub key: String,
+    pub slug: String,
     pub name: String,
     pub summary: String,
     pub role: SpaceRole,
@@ -116,7 +144,7 @@ pub struct Space {
 impl From<(AuthorizedSpace, String)> for Space {
     fn from((authorized, caller_person): (AuthorizedSpace, String)) -> Self {
         Self {
-            key: format_key(KeyKind::Space, authorized.space.number),
+            slug: authorized.slug,
             name: authorized.space.name,
             summary: authorized.space.summary,
             role: authorized.role,
@@ -129,11 +157,16 @@ impl From<(AuthorizedSpace, String)> for Space {
 pub struct SpaceChanges {
     name: Option<String>,
     summary: Option<String>,
+    slug: Option<String>,
 }
 
 impl SpaceChanges {
-    pub fn new(name: Option<String>, summary: Option<String>) -> Result<Self, SpaceInputError> {
-        if name.is_none() && summary.is_none() {
+    pub fn new(
+        name: Option<String>,
+        summary: Option<String>,
+        slug: Option<String>,
+    ) -> Result<Self, SpaceInputError> {
+        if name.is_none() && summary.is_none() && slug.is_none() {
             return Err(SpaceInputError::NoChanges);
         }
         if let Some(name) = &name {
@@ -142,7 +175,12 @@ impl SpaceChanges {
         if let Some(summary) = &summary {
             validate_field("summary", summary, SPACE_SUMMARY_MAX_BYTES)?;
         }
-        Ok(Self { name, summary })
+        let slug = slug.map(checked_slug).transpose()?;
+        Ok(Self {
+            name,
+            summary,
+            slug,
+        })
     }
 }
 
@@ -152,40 +190,40 @@ pub async fn create_space(
     creator_role: SpaceRole,
     input: NewSpace,
 ) -> Result<(Space, SpaceReference), SpaceError> {
-    write.begin_operation(Some(caller))?;
+    write
+        .begin_operation(caller, WriteOperation::CreateSpace, None)
+        .await??;
+    create_begun_space(write, caller, creator_role, input).await
+}
+
+/// Creates the space in a write whose `CreateSpace` operation has begun.
+pub(crate) async fn create_begun_space(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    creator_role: SpaceRole,
+    input: NewSpace,
+) -> Result<(Space, SpaceReference), SpaceError> {
     write.check_tenant(&caller.tenant_id)?;
-    let tenants = TenantRepository::builder()
+    TenantRepository::builder()
         .connection(write.transaction())
-        .build();
-    tenants
+        .build()
         .lock_by_id(&caller.tenant_id)
         .await?
         .ok_or(TenantError::NotFound)?;
     let caller_person = name_for(write.handle(), caller).await?;
     let now = now_millis()?;
-    let number = tenants.take_space_number(&caller.tenant_id).await?;
-    let repository = SpaceRepository::builder()
-        .connection(write.transaction())
-        .build();
-    let space = repository
-        .insert(space::ActiveModel {
-            id: Set(primary_key()),
-            number: Set(number),
-            tenant_id: Set(require_stored_id(&caller.tenant_id)?),
-            name: Set(input.name),
-            summary: Set(input.summary),
-            next_task_number: Set(1),
-            next_knowledge_number: Set(1),
-            next_agent_file_number: Set(1),
-            next_person_request_number: Set(1),
-            created_at: Set(stored_time(now)?),
-            updated_at: Set(stored_time(now)?),
-        })
-        .await?;
+    let space = insert_space(write, caller, &input, now).await?;
     let reference = SpaceReference {
         id: space.id.to_string(),
-        number,
     };
+    claim_space_slug(
+        write.transaction(),
+        &caller.tenant_id,
+        &reference.id,
+        &input.slug,
+        now,
+    )
+    .await?;
     write.record(
         WriteOperation::CreateSpace,
         &space.tenant_id.to_string(),
@@ -195,6 +233,7 @@ pub async fn create_space(
         (
             AuthorizedSpace {
                 space,
+                slug: input.slug,
                 role: creator_role,
             },
             caller_person,
@@ -210,15 +249,20 @@ pub async fn list_spaces(
     options: PageOptions,
 ) -> Result<Page<Space>, SpaceError> {
     options.validate()?;
-    let after_number = space_position(caller, &options)?;
+    let position = space_position(caller, &options)?;
     state
-        .run_read(async |handle| {
+        .run_read(caller, "list_spaces", None, async |handle| {
             handle.check_live_tenant(&caller.tenant_id).await?;
             let caller_person = name_for(handle, caller).await?;
             let request = MembershipPage {
                 person_id: caller.person_id(),
                 tenant_id: &caller.tenant_id,
-                after_number,
+                after: position
+                    .as_ref()
+                    .map(|(joined_at, space_id)| MembershipPosition {
+                        joined_at: *joined_at,
+                        space_id,
+                    }),
                 limit: options.page_size + 1,
             };
             let mut memberships = state.roles().memberships(handle, request).await?;
@@ -228,39 +272,10 @@ pub async fn list_spaces(
                 encode_cursor(
                     CURSOR_VERSION,
                     caller.person_id(),
-                    &membership.space_number.to_string(),
+                    &format!("{}:{}", membership.joined_at, membership.space_id),
                 )
             });
-            let ids = memberships
-                .iter()
-                .map(|record| record.space_id.clone())
-                .collect();
-            let mut spaces: HashMap<String, space::Model> = SpaceRepository::builder()
-                .connection(handle.transaction())
-                .build()
-                .by_ids(ids)
-                .await?
-                .into_iter()
-                .map(|space| (space.id.to_string(), space))
-                .collect();
-            let items = memberships
-                .into_iter()
-                .filter_map(|membership| {
-                    let space = spaces
-                        .remove(&membership.space_id)
-                        .filter(|space| Some(space.tenant_id) == stored_id(&caller.tenant_id))?;
-                    Some(
-                        (
-                            AuthorizedSpace {
-                                space,
-                                role: membership.role.for_caller(caller),
-                            },
-                            caller_person.clone(),
-                        )
-                            .into(),
-                    )
-                })
-                .collect();
+            let items = membership_spaces(handle, caller, &caller_person, memberships).await?;
             Ok(Page { items, next_cursor })
         })
         .await
@@ -269,12 +284,12 @@ pub async fn list_spaces(
 pub async fn read_space(
     state: &LibraryState,
     caller: &Caller,
-    key: &str,
+    slug: &str,
 ) -> Result<Space, SpaceError> {
     state
-        .run_read(async |handle| {
+        .run_read(caller, "get_space", Some(slug), async |handle| {
             let access = OperationAccess::Read(state, handle);
-            let authorized = check_space(access, caller, key, READ_ROLES).await?;
+            let authorized = check_space(access, caller, slug, READ_ROLES).await?;
             let caller_person = name_for(handle, caller).await?;
             Ok((authorized, caller_person).into())
         })
@@ -284,30 +299,47 @@ pub async fn read_space(
 pub async fn change_space(
     write: &mut Write<'_>,
     caller: &Caller,
-    key: &str,
+    slug: &str,
     changes: SpaceChanges,
 ) -> Result<Space, SpaceError> {
-    write.begin_operation(Some(caller))?;
+    write
+        .begin_operation(caller, WriteOperation::ChangeSpace, Some(slug))
+        .await??;
     caller.person()?;
-    let authorized = check_space(write.access(), caller, key, CHANGE_ROLES).await?;
+    let authorized = check_space(write.access(), caller, slug, CHANGE_ROLES).await?;
     let caller_person = name_for(write.handle(), caller).await?;
-    let mut model = authorized.space.clone().into_active_model();
+    // The row lock makes concurrent changes of one space read and rename its slug one at a time.
+    let locked = lock_space(write.transaction(), authorized).await?;
+    let new_slug = changes.slug.filter(|slug| *slug != locked.slug);
+    let mut model = locked.space.clone().into_active_model();
     if let Some(name) = changes.name {
         model.name = Set(name);
     }
     if let Some(summary) = changes.summary {
         model.summary = Set(summary);
     }
-    model.updated_at = Set(stored_time(now_millis()?)?);
-    if model.clone().try_into_model()? == authorized.space {
+    if new_slug.is_none() && model.clone().try_into_model()? == locked.space {
         write.finish_without_record();
-        return Ok((authorized, caller_person).into());
+        return Ok((locked, caller_person).into());
     }
+    let now = now_millis()?;
+    model.updated_at = Set(stored_time(now)?);
     let space = SpaceRepository::builder()
         .connection(write.transaction())
         .build()
         .update(model)
         .await?;
+    if let Some(new_slug) = &new_slug {
+        let space_id = space.id.to_string();
+        rename_space_slug(
+            write.transaction(),
+            &caller.tenant_id,
+            &space_id,
+            new_slug,
+            now,
+        )
+        .await?;
+    }
     write.record(
         WriteOperation::ChangeSpace,
         &space.tenant_id.to_string(),
@@ -316,14 +348,40 @@ pub async fn change_space(
     Ok((
         AuthorizedSpace {
             space,
-            role: authorized.role,
+            slug: new_slug.unwrap_or(locked.slug),
+            role: locked.role,
         },
         caller_person,
     )
         .into())
 }
 
-const CURSOR_VERSION: &str = "spaces-v1";
+async fn lock_space(
+    transaction: &DatabaseTransaction,
+    authorized: AuthorizedSpace,
+) -> Result<AuthorizedSpace, SpaceError> {
+    let space_id = authorized.space.id.to_string();
+    let space = SpaceRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_by_id(&space_id)
+        .await?
+        .ok_or(SpaceAccessError::NotFound)?;
+    let slug = SpaceSlugRepository::builder()
+        .connection(transaction)
+        .build()
+        .current(&space_id)
+        .await?
+        .ok_or(SpaceAccessError::NotFound)?
+        .slug;
+    Ok(AuthorizedSpace {
+        space,
+        slug,
+        role: authorized.role,
+    })
+}
+
+const CURSOR_VERSION: &str = "spaces-v2";
 const CHANGE_ROLES: &[SpaceRole] = &[SpaceRole::Owner, SpaceRole::Admin];
 
 async fn name_for(handle: OperationHandle<'_>, caller: &Caller) -> Result<String, SpaceError> {
@@ -338,18 +396,100 @@ async fn name_for(handle: OperationHandle<'_>, caller: &Caller) -> Result<String
     .ok_or_else(|| DbErr::Type("Missing caller person name".into()).into())
 }
 
-fn space_position(caller: &Caller, options: &PageOptions) -> Result<i64, SpaceError> {
+async fn insert_space(
+    write: &Write<'_>,
+    caller: &Caller,
+    input: &NewSpace,
+    now: i64,
+) -> Result<space::Model, SpaceError> {
+    Ok(SpaceRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .insert(space::ActiveModel {
+            id: Set(primary_key()),
+            tenant_id: Set(require_stored_id(&caller.tenant_id)?),
+            name: Set(input.name.clone()),
+            summary: Set(input.summary.clone()),
+            next_task_number: Set(1),
+            next_knowledge_number: Set(1),
+            next_agent_file_number: Set(1),
+            next_person_request_number: Set(1),
+            created_at: Set(stored_time(now)?),
+            updated_at: Set(stored_time(now)?),
+        })
+        .await?)
+}
+
+async fn membership_spaces(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    caller_person: &str,
+    memberships: Vec<Membership>,
+) -> Result<Vec<Space>, SpaceError> {
+    let ids = memberships
+        .iter()
+        .map(|record| record.space_id.clone())
+        .collect();
+    let mut spaces: HashMap<String, space::Model> = SpaceRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_ids(ids)
+        .await?
+        .into_iter()
+        .map(|space| (space.id.to_string(), space))
+        .collect();
+    let space_ids: Vec<Uuid> = spaces.values().map(|space| space.id).collect();
+    let mut slugs: HashMap<Uuid, String> = SpaceSlugRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .current_of(&space_ids)
+        .await?
+        .into_iter()
+        .map(|row| (row.space_id, row.slug))
+        .collect();
+    Ok(memberships
+        .into_iter()
+        .filter_map(|membership| {
+            let space = spaces
+                .remove(&membership.space_id)
+                .filter(|space| Some(space.tenant_id) == stored_id(&caller.tenant_id))?;
+            let slug = slugs.remove(&space.id)?;
+            Some(
+                (
+                    AuthorizedSpace {
+                        space,
+                        slug,
+                        role: membership.role.for_caller(caller),
+                    },
+                    caller_person.to_owned(),
+                )
+                    .into(),
+            )
+        })
+        .collect())
+}
+
+fn space_position(
+    caller: &Caller,
+    options: &PageOptions,
+) -> Result<Option<(i64, String)>, SpaceError> {
     options
         .cursor
         .as_ref()
         .map(|cursor| {
             decode_cursor(CURSOR_VERSION, caller.person_id(), cursor)
-                .and_then(|number| number.parse::<i64>().ok())
-                .filter(|number| *number > 0)
+                .and_then(|value| {
+                    let (joined_at, space_id) = value.split_once(':')?;
+                    let joined_at = joined_at
+                        .parse::<i64>()
+                        .ok()
+                        .filter(|joined_at| valid_wire_time(*joined_at))?;
+                    stored_id(space_id)?;
+                    Some((joined_at, space_id.to_owned()))
+                })
                 .ok_or(SpaceError::InvalidCursor)
         })
         .transpose()
-        .map(|number| number.unwrap_or(0))
 }
 
 fn validate_field(

@@ -11,6 +11,7 @@ use lorebay_http::{
     Config, ListenerKind, NOT_FOUND_GENERIC, ProblemResponse, ProblemSettings, apply_limits,
     apply_listener, apply_problems,
 };
+use lorebay_jobs::ProcessRole;
 use lorebay_problem::{ExitCodes, Problem};
 use lorebay_types::Surface;
 use lorebay_web_api::{WebApiState, file_routes};
@@ -18,10 +19,12 @@ use tower::{ServiceExt, service_fn};
 use url::Url;
 
 use crate::bases::{base_authority, request_authority};
-use crate::previews;
+use crate::discovery::DISCOVERY_PATH;
 use crate::release_gate::gate;
+use crate::signature::{apply_signature, apply_signed_limits};
 use crate::web_proxy::{WebProxy, public_web};
 use crate::{AppState, HostRoute, Listener, fallback, health};
+use crate::{discovery, previews};
 
 pub(crate) struct Routers {
     pub public: Router,
@@ -35,6 +38,7 @@ impl Routers {
         host_routes: Vec<HostRoute>,
         ready: Arc<AtomicBool>,
         http: &Config,
+        roles: &[ProcessRole],
     ) -> Self {
         let public = public_routes(&state, host_routes.clone(), http);
         let (api, web) = branches(&state, host_routes, Listener::Internal);
@@ -54,7 +58,16 @@ impl Routers {
             public: finish(problems(public, &state), ready.clone()),
             internal: finish(
                 problems(
-                    listener(application(internal), ListenerKind::Internal, http, None),
+                    listener(
+                        application(if roles.contains(&ProcessRole::Serve) {
+                            internal
+                        } else {
+                            Router::new()
+                        }),
+                        ListenerKind::Internal,
+                        http,
+                        None,
+                    ),
                     &state,
                 ),
                 ready,
@@ -77,8 +90,9 @@ impl Routers {
 
 /// Logical OSS route families; edits to OSS or health routes must update this list.
 pub(crate) const OSS_ROUTES: &[&str] = &[
+    DISCOVERY_PATH,
     "/v1/agents",
-    "/v1/users",
+    "/v1/namespaces",
     "/v1/device-sign-in-request",
     "/v1/device-sign-in-decision",
     "/v1/authorization-request",
@@ -191,19 +205,26 @@ fn origin_routes(state: &AppState, host_routes: Vec<HostRoute>) -> Vec<(Url, Rou
     origins
         .into_values()
         .map(|(base, routes)| {
-            let metadata_origin = [&bases.web, &bases.api, &bases.mcp]
-                .iter()
-                .any(|surface| surface.origin() == base.origin());
-            (
-                base,
-                if metadata_origin {
-                    routes.merge(metadata(state))
-                } else {
-                    routes
-                },
-            )
+            let routes = origin_mirrors(&base, routes, state);
+            (base, routes)
         })
         .collect()
+}
+
+fn origin_mirrors(base: &Url, routes: Router<AppState>, state: &AppState) -> Router<AppState> {
+    let bases = &state.bases;
+    if ![&bases.web, &bases.api, &bases.mcp]
+        .iter()
+        .any(|surface| surface.origin() == base.origin())
+    {
+        return routes;
+    }
+    let routes = routes.merge(metadata(state));
+    if base.origin() == bases.api.origin() && bases.api.path() == "/" {
+        routes
+    } else {
+        routes.nest("/v1", discovery::routes())
+    }
 }
 
 fn metadata(state: &AppState) -> Router<AppState> {
@@ -240,6 +261,7 @@ fn branches(
             WEB_API_SURFACE,
             Some(WEB_API_SURFACE),
         )
+        .merge(discovery::routes())
         .merge(lorebay_live::routes())
         .merge(lorebay_notifications::routes()),
     );
@@ -248,9 +270,18 @@ fn branches(
         .into_iter()
         .filter(|route| route.listener == listener)
     {
-        let routes = apply_limits(route.router, route.limits);
+        let verifier = route.signature.is_none().then_some(WEB_API_SURFACE);
+        let routes = if route.signature.is_some() {
+            apply_signed_limits(route.router, route.limits.clone())
+        } else {
+            apply_limits(route.router, route.limits.clone())
+        };
         let routes = match route.surface {
-            Some(surface) => gate(routes, state, surface, Some(WEB_API_SURFACE)),
+            Some(surface) => gate(routes, state, surface, verifier),
+            None => routes,
+        };
+        let routes = match route.signature {
+            Some(signature) => apply_signature(routes, signature, route.limits),
             None => routes,
         };
         if route.path.starts_with("/v1/") {

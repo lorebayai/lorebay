@@ -9,13 +9,15 @@ use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::{space, space_person_request as person_request};
 use crate::operation::OperationAccess;
 use crate::operation::object_refs;
-use crate::repository::{KnowledgeRepository, PersonRequestRepository, SpaceRepository};
-use crate::{Caller, LibraryState, OperationHandle, Write, WriteOperation};
+use crate::repository::{
+    KnowledgeRepository, PersonRequestRepository, SpaceRepository, SpaceSlugRepository,
+};
+use crate::{Caller, LibraryState, OperationHandle, Refs, Write, WriteOperation};
 
 use super::id::primary_key;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::person_request_list::{PersonRequestListItem, named_items};
-use super::space_access::{READ_ROLES, WRITE_ROLES, check_space};
+use super::space_access::{AuthorizedSpace, READ_ROLES, WRITE_ROLES, check_space};
 use super::task_access::{TaskAction, check_task};
 use super::time::now_millis;
 use super::{KnowledgeError, PersonRequestContent, PersonRequestError, PersonRequestSource};
@@ -46,15 +48,15 @@ pub struct SubmittedPersonRequest {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct PersonRequestSpace {
-    pub key: String,
+    pub slug: String,
     pub name: String,
 }
 
-impl From<space::Model> for PersonRequestSpace {
-    fn from(space: space::Model) -> Self {
+impl From<AuthorizedSpace> for PersonRequestSpace {
+    fn from(authorized: AuthorizedSpace) -> Self {
         Self {
-            key: format_key(KeyKind::Space, space.number),
-            name: space.name,
+            slug: authorized.slug,
+            name: authorized.space.name,
         }
     }
 }
@@ -82,7 +84,19 @@ pub async fn submit_person_request_with_space(
         .by_id(&space_id)
         .await?
         .ok_or_else(|| anyhow::anyhow!("Request space is missing"))?;
-    Ok((request, space.into()))
+    let slug = SpaceSlugRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .current(&space_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("Request space has no slug"))?;
+    Ok((
+        request,
+        PersonRequestSpace {
+            slug: slug.slug,
+            name: space.name,
+        },
+    ))
 }
 
 pub async fn read_person_request(
@@ -102,7 +116,7 @@ pub async fn read_person_request_with_space(
     key: &str,
 ) -> Result<(PersonRequest, PersonRequestSpace), PersonRequestError> {
     state
-        .run_read(async |handle| {
+        .run_read(caller, "get_request", Some(space), async |handle| {
             let access = OperationAccess::Read(state, handle);
             let space = check_space(access, caller, space, READ_ROLES).await?;
             let request = person_request_result(
@@ -112,7 +126,7 @@ pub async fn read_person_request_with_space(
                 ItemRef::parse(KeyKind::Request, key),
             )
             .await?;
-            Ok((request, space.space.into()))
+            Ok((request, space.into()))
         })
         .await
 }
@@ -123,7 +137,13 @@ async fn submit_request(
     source: PersonRequestSource<'_>,
     content: PersonRequestContent,
 ) -> Result<(SubmittedPersonRequest, String), PersonRequestError> {
-    write.begin_operation(Some(caller))?;
+    write
+        .begin_operation(
+            caller,
+            WriteOperation::SubmitPersonRequest,
+            named_space(source),
+        )
+        .await??;
     let wait = matches!(source, PersonRequestSource::WaitingTask(_));
     let (space_id, task) = submission_space(write, caller, source).await?;
     let mut model = proposed_model(write.transaction(), caller, &space_id, content).await?;
@@ -137,13 +157,13 @@ async fn submit_request(
         .take_number(&space_id, space::Column::NextPersonRequestNumber)
         .await?;
     let number = model.number;
-    if wait && let Some((id, _)) = &task {
-        wait_for_request(write, caller, id, &model.id.to_string(), number).await?;
-    }
+    let task_refs = if wait && let Some((id, _)) = &task {
+        Some(wait_for_request(write, caller, id, &model.id.to_string(), number).await?)
+    } else {
+        None
+    };
     let mut refs = vec![object_refs("request", model.id, Some(model.space_id))];
-    if wait && let Some(id) = model.from_task_id {
-        refs.push(object_refs("task", id, Some(model.space_id)));
-    }
+    refs.extend(task_refs);
     PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
@@ -313,7 +333,7 @@ async fn wait_for_request(
     task_id: &str,
     request_id: &str,
     number: i64,
-) -> Result<(), PersonRequestError> {
+) -> Result<Refs, PersonRequestError> {
     let repository = crate::repository::TaskRepository::builder()
         .connection(write.transaction())
         .build();
@@ -331,8 +351,19 @@ async fn wait_for_request(
         format_key(KeyKind::Request, number)
     ));
     task.waiting_request_id = Some(require_stored_id(request_id)?);
+    let mut refs = object_refs("task", task.id, Some(task.space_id));
+    refs.version = (task.result_version > 0).then_some(task.result_version);
     repository
         .update(task.into_active_model().reset_all())
         .await?;
-    Ok(())
+    Ok(refs)
+}
+
+fn named_space<'a>(source: PersonRequestSource<'a>) -> Option<&'a str> {
+    match source {
+        PersonRequestSource::Space(space) => Some(space),
+        PersonRequestSource::Task(target) | PersonRequestSource::WaitingTask(target) => {
+            target.path_space
+        }
+    }
 }

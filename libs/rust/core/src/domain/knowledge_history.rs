@@ -48,38 +48,42 @@ pub async fn list_knowledge_versions(
 ) -> Result<Page<KnowledgeVersion>, KnowledgeError> {
     options.validate()?;
     state
-        .run_read(async |handle| {
-            let entry = history_entry(state, handle, caller, space, &target).await?;
-            let version = format!(
-                "knowledge-versions-v1:{}",
-                sha256_hex(&entry.id.to_string())
-            );
-            let before = cursor_number(&options, caller, &version)?;
-            let mut rows = KnowledgeVersionRepository::builder()
-                .connection(handle.transaction())
-                .build()
-                .list(&entry.id.to_string(), before, options.page_size + 1)
+        .run_read(
+            caller,
+            "get_knowledge_history",
+            Some(space),
+            async |handle| {
+                let entry = history_entry(state, handle, caller, space, &target).await?;
+                let version = format!(
+                    "knowledge-versions-v1:{}",
+                    sha256_hex(&entry.id.to_string())
+                );
+                let before = cursor_number(&options, caller, &version)?;
+                let mut rows = KnowledgeVersionRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .list(&entry.id.to_string(), before, options.page_size + 1)
+                    .await?;
+                let has_more = rows.len() > options.page_size as usize;
+                rows.truncate(options.page_size as usize);
+                let next_cursor = rows.last().filter(|_| has_more).map(|row| {
+                    encode_cursor(&version, caller.person_id(), &row.version.to_string())
+                });
+                let names = person_names(
+                    &caller.tenant_id,
+                    handle,
+                    rows.iter().map(|row| row.applied_by.to_string()).collect(),
+                )
                 .await?;
-            let has_more = rows.len() > options.page_size as usize;
-            rows.truncate(options.page_size as usize);
-            let next_cursor = rows
-                .last()
-                .filter(|_| has_more)
-                .map(|row| encode_cursor(&version, caller.person_id(), &row.version.to_string()));
-            let names = person_names(
-                &caller.tenant_id,
-                handle,
-                rows.iter().map(|row| row.applied_by.to_string()).collect(),
-            )
-            .await?;
-            Ok(Page {
-                items: rows
-                    .into_iter()
-                    .map(|row| named_version(row, &names))
-                    .collect::<Result<_, _>>()?,
-                next_cursor,
-            })
-        })
+                Ok(Page {
+                    items: rows
+                        .into_iter()
+                        .map(|row| named_version(row, &names))
+                        .collect::<Result<_, _>>()?,
+                    next_cursor,
+                })
+            },
+        )
         .await
 }
 
@@ -91,16 +95,21 @@ pub async fn read_knowledge_version(
     version: i64,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
     state
-        .run_read(async |handle| {
-            let entry = history_entry(state, handle, caller, space, &target).await?;
-            let version = KnowledgeVersionRepository::builder()
-                .connection(handle.transaction())
-                .build()
-                .find_by_number(&entry.id.to_string(), version)
-                .await?
-                .ok_or(KnowledgeError::VersionNotFound)?;
-            named_entry(&caller.tenant_id, handle, entry, version).await
-        })
+        .run_read(
+            caller,
+            "get_knowledge_history",
+            Some(space),
+            async |handle| {
+                let entry = history_entry(state, handle, caller, space, &target).await?;
+                let version = KnowledgeVersionRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .find_by_number(&entry.id.to_string(), version)
+                    .await?
+                    .ok_or(KnowledgeError::VersionNotFound)?;
+                named_entry(&caller.tenant_id, handle, entry, version).await
+            },
+        )
         .await
 }
 
@@ -112,7 +121,7 @@ pub async fn list_deleted_knowledge(
 ) -> Result<Page<DeletedKnowledgeEntry>, KnowledgeError> {
     options.validate()?;
     state
-        .run_read(async |handle| {
+        .run_read(caller, "list_knowledge", Some(space), async |handle| {
             let space = history_space(state, handle, caller, space).await?;
             let version = format!("knowledge-deleted-v1:{}", sha256_hex(&space));
             let after = cursor_number(&options, caller, &version)?;
