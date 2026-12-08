@@ -708,13 +708,41 @@ fn schema_clauses(definition: &str, keyword: &str) -> Vec<String> {
 }
 
 #[tokio::test]
+async fn start_refuses_reserved_or_malformed_users_file_name() {
+    let server = Server::start().await;
+    let directory = server.stop().await;
+    let alice_users: Value =
+        serde_json::from_slice(&fs::read(directory.path().join("users.json")).unwrap()).unwrap();
+    let hash = alice_users[0]["password_hash"].as_str().unwrap();
+    let users_path = directory.path().join("users.yaml");
+    let config_path = directory.path().join("server.json");
+    let mut config: Value = serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
+    config["users_file"] = json!(users_path);
+    fs::write(&config_path, config.to_string()).unwrap();
+
+    let malformed = "Use 1 to 63 lowercase ASCII letters, digits or hyphens, starting and ending with a letter or digit.";
+    for (username, sentence) in [
+        ("Bad_Name", malformed),
+        ("inbox", "This tenant slug is reserved."),
+        ("alice", "This name repeats an earlier entry."),
+        ("team", "This name is the org's slug."),
+    ] {
+        let yaml = format!(
+            "- username: alice\n  password_hash: {hash}\n# comment before offender\n- username: {username}\n  password_hash: {hash}\n"
+        );
+        fs::write(&users_path, yaml).unwrap();
+        refused_users_file(&config_path, Some((&users_path, 4)), username, sentence).await;
+    }
+}
+
+#[tokio::test]
 async fn username_held_by_org_slug_refused() {
     let server = Server::start().await;
     let mut directory = server.stop().await;
     let malformed = "Use 1 to 63 lowercase ASCII letters, digits or hyphens, starting and ending with a letter or digit.";
     let taken = "Tenant slug is already in use; try team-2";
     for (username, slug, message, mixed) in [
-        ("team", "team", taken, false),
+        ("team", "team", "This name is the org's slug.", false),
         ("team", "acme", taken, false),
         ("inbox", "acme", "This tenant slug is reserved.", true),
         ("Bad_Name", "acme", malformed, false),
@@ -733,12 +761,15 @@ async fn username_held_by_org_slug_refused() {
         if mixed {
             users.insert(0, ("bob", TEST_PASSWORD));
         }
-        write_users(&directory.path().join("users.json"), &users).await;
+        let users_path = directory.path().join("users.json");
+        write_users(&users_path, &users).await;
         let config_path = directory.path().join("server.json");
         let mut config: Value = serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
         config["org"]["slug"] = json!(slug);
         fs::write(&config_path, config.to_string()).unwrap();
-        refused_users_file(&config_path, username, message).await;
+        let location =
+            (!(username == "team" && slug == "acme")).then_some((users_path.as_path(), 1));
+        refused_users_file(&config_path, location, username, message).await;
         assert_refused_username(&database, username, slug).await;
         if let Some(before) = before {
             assert_eq!(
@@ -761,7 +792,12 @@ async fn username_held_by_org_slug_refused() {
     }
 }
 
-async fn refused_users_file(config_path: &Path, username: &str, message: &str) {
+async fn refused_users_file(
+    config_path: &Path,
+    location: Option<(&Path, usize)>,
+    username: &str,
+    message: &str,
+) {
     let output = timeout(
         TEST_TIMEOUT,
         Command::new(env!("CARGO_BIN_EXE_lorebayd"))
@@ -776,17 +812,30 @@ async fn refused_users_file(config_path: &Path, username: &str, message: &str) {
     .expect("invalid username must refuse startup")
     .unwrap();
     assert!(!output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        !stdout.contains("\"ready\""),
+        "unexpected ready log: {stdout}"
+    );
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains(&format!(
-            "could not provision account for username {username}"
-        )),
-        "{stderr}"
-    );
-    assert!(
-        stderr.lines().any(|line| line.trim() == message),
-        "{stderr}"
-    );
+    if let Some((path, line)) = location {
+        assert!(stderr.contains(&path.display().to_string()), "{stderr}");
+        assert!(
+            stderr.contains(&format!("line {line} (username {username:?}): {message}")),
+            "{stderr}"
+        );
+    } else {
+        assert!(
+            stderr.contains(&format!(
+                "could not provision account for username {username}"
+            )),
+            "{stderr}"
+        );
+        assert!(
+            stderr.lines().any(|line| line.trim() == message),
+            "{stderr}"
+        );
+    }
 }
 
 async fn assert_refused_username(database: &DatabaseConnection, username: &str, slug: &str) {

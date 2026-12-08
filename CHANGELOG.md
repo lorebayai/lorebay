@@ -65,6 +65,12 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- `users_file` entries (one entry per sequence item) are checked against the
+  tenant slug rules, repeats and the effective org slug, naming the file path,
+  line number, username and reason on failure.
+- `GET /v1/discovery` reports `null` for not-offered `flow_modes` while keeping
+  their keys, and lists password and device code `sign_in_methods` only when
+  `users_file` is configured.
 - Sign-in cleanup (`SignInCleanupJob` and `remove_expired_credentials`) deletes
   expired authorization codes, CLI and agent sign-ins (including 90-day-idle
   CLI sign-ins), device sign-in requests, replaced refresh token history and
@@ -277,6 +283,16 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** `AccountStore` takes `Option<&Secret<String>>` credentials on
+  account and sign-in operations, returns `Option<FlowMode>` from `flow_mode`,
+  adds `second_step`, `SecondStep`, `AccountFeature::SetupLinks`,
+  `AccountStoreError` and `SETUP_LINK_NOT_OFFERED`
+  (`409 setup_link.not_offered`), renames `RefusingAccounts` to `NoAccounts`
+  (returning `Ok(None)` from `check_password` and `None` from `flow_mode`), and
+  adds the org slug parameter to `FileUserStore::load`.
+- **Breaking:** `lorebay_auth::default_sign_in_methods` returns the password
+  and device code methods, and `lorebay_server` publishes them in discovery
+  only when `users_file` is configured.
 - **Breaking:** `remove_expired_credentials` now takes `&Database`,
   `&LibraryState`, `&dyn Clock` and `Duration` (and `SignInCleanupJob` reads
   `LibraryState` and `Arc<dyn Clock>` from `JobContext::parts()`),

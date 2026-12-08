@@ -119,8 +119,13 @@ async fn person_bearer_is_unauthorized_without_org_even_when_database_is_closed(
     with_auth(&fixture, async |mut auth, source_parts| {
         let token = log_in(&auth).await?;
         let mut parts = Parts::default();
-        let users: Arc<dyn UserStore> =
-            Arc::new(FileUserStore::load(&fixture.directory.path().join("users.json")).await?);
+        let users: Arc<dyn UserStore> = Arc::new(
+            FileUserStore::load(
+                &fixture.directory.path().join("users.json"),
+                fixture.config.org.slug_or_default(),
+            )
+            .await?,
+        );
         parts.insert(users);
         parts.insert(
             source_parts
@@ -1140,7 +1145,11 @@ async fn assert_steady_snapshot_sync(
     tenant: &str,
     records: &Records,
 ) -> Result<()> {
-    let users = FileUserStore::load(&fixture.directory.path().join("users.json")).await?;
+    let users = FileUserStore::load(
+        &fixture.directory.path().join("users.json"),
+        fixture.config.org.slug_or_default(),
+    )
+    .await?;
     let one_user_reads = SyncReads::steady(auth, &users, tenant).await?;
     assert!(records.lock().unwrap().is_empty());
     sync_people(auth, &Snapshot, tenant).await?;
@@ -1343,7 +1352,11 @@ async fn assert_sync_retains_survivor(auth: &AuthState, fixture: &Fixture) -> Re
     let tenant = auth.org_tenant.get().unwrap();
     let retained = sign_in_rows(auth).await?;
     assert_eq!(retained.len(), 1);
-    let users = FileUserStore::load(&fixture.directory.path().join("users.json")).await?;
+    let users = FileUserStore::load(
+        &fixture.directory.path().join("users.json"),
+        fixture.config.org.slug_or_default(),
+    )
+    .await?;
     sync_people(auth, &users, tenant).await?;
     assert_credentials(auth, &retained).await?;
     let people = people_in_tenant(auth.database.connection(), tenant).await?;
@@ -1477,7 +1490,11 @@ async fn sync_people_keeps_active_identity_after_direct_person_writer_commits() 
         let records = Records::default();
         let actor = sync_actor(&fixture, &auth, &options, &records).await?;
         let database = actor.database.clone();
-        let users = FileUserStore::load(&fixture.directory.path().join("users.json")).await?;
+        let users = FileUserStore::load(
+            &fixture.directory.path().join("users.json"),
+            fixture.config.org.slug_or_default(),
+        )
+        .await?;
         if observer.get_database_backend() == DbBackend::Sqlite {
             set_sqlite_busy_timeout(actor.database.connection(), 0).await?;
         }
@@ -2492,8 +2509,13 @@ pub(super) async fn caller_parts(
     tenant: OrgTenant,
 ) -> Result<Parts> {
     let mut parts = Parts::default();
-    let users: Arc<dyn UserStore> =
-        Arc::new(FileUserStore::load(&fixture.directory.path().join("users.json")).await?);
+    let users: Arc<dyn UserStore> = Arc::new(
+        FileUserStore::load(
+            &fixture.directory.path().join("users.json"),
+            fixture.config.org.slug_or_default(),
+        )
+        .await?,
+    );
     parts.insert(users);
     parts.insert(
         source_parts

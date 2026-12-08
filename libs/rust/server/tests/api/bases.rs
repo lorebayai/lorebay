@@ -469,7 +469,7 @@ fn default_discovery(bases: Value) -> Value {
             .filter(|name| *name != "personal_spaces").collect::<Vec<_>>(),
         "capabilities":{
             "sign_up":null, "account":[],
-            "flow_modes":{"sign_up":"run","recovery":"run","email_change":"run","social_sign_in":"run","session_token":"run"},
+            "flow_modes":{"sign_up":null,"recovery":null,"email_change":null,"social_sign_in":null,"session_token":null},
             "sign_in_methods":{"password":false,"oidc":[],"email_link":false,"device_code":false},
             "bot_check":null, "notifier_channels":[], "many_orgs":false,
             "create_org":false, "org_join_prompt":false, "limits_shown":false,

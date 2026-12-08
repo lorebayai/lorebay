@@ -3,40 +3,74 @@ use std::sync::Arc;
 use anyhow::Result;
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
+use lorebay_problem::{ErrorCode, Problem};
 use lorebay_types::{Secret, Unsupported};
+use thiserror::Error;
 use typed_builder::TypedBuilder;
 
 use crate::Config;
+
+pub const SETUP_LINK_NOT_OFFERED: ErrorCode = ErrorCode {
+    code: "setup_link.not_offered",
+    status: 409,
+    title: "Setup links not offered",
+    exit_code: 1,
+};
 
 /// Holds each account's credential and its lifecycle.
 pub trait AccountStore: Send + Sync {
     fn capabilities(&self) -> AccountStoreCapabilities;
 
-    fn change_email<'a>(&'a self, account_id: &'a str, email: &'a str)
-    -> BoxFuture<'a, Result<()>>;
+    fn change_email<'a>(
+        &'a self,
+        credential: Option<&'a Secret<String>>,
+        account_id: &'a str,
+        email: &'a str,
+    ) -> BoxFuture<'a, Result<()>>;
 
     /// Returns the account ID when the password matches the username's account.
     fn check_password<'a>(
         &'a self,
+        credential: Option<&'a Secret<String>>,
         username: &'a str,
         password: &'a Secret<String>,
     ) -> BoxFuture<'a, Result<Option<String>>>;
 
     /// Returns the new account's ID.
-    fn create(&self, account: NewAccount) -> BoxFuture<'_, Result<String>>;
+    fn create<'a>(
+        &'a self,
+        credential: Option<&'a Secret<String>>,
+        account: NewAccount,
+    ) -> BoxFuture<'a, Result<String>>;
 
-    fn delete<'a>(&'a self, account_id: &'a str) -> BoxFuture<'a, Result<()>>;
+    fn delete<'a>(
+        &'a self,
+        credential: Option<&'a Secret<String>>,
+        account_id: &'a str,
+    ) -> BoxFuture<'a, Result<()>>;
 
-    /// Says whether the server runs the flow or hands it to the identity platform.
-    fn flow_mode(&self, flow: AccountFlow) -> FlowMode;
+    /// Says whether the server runs the flow, hands it to the identity platform, or does not offer it.
+    fn flow_mode(&self, flow: AccountFlow) -> Option<FlowMode>;
+
+    fn second_step<'a>(
+        &'a self,
+        credential: Option<&'a Secret<String>>,
+        account_id: &'a str,
+        session_id: &'a str,
+    ) -> BoxFuture<'a, Result<SecondStep>>;
 
     fn set_password<'a>(
         &'a self,
+        credential: Option<&'a Secret<String>>,
         account_id: &'a str,
         password: Secret<String>,
     ) -> BoxFuture<'a, Result<()>>;
 
-    fn start_recovery<'a>(&'a self, email: &'a str) -> BoxFuture<'a, Result<()>>;
+    fn start_recovery<'a>(
+        &'a self,
+        credential: Option<&'a Secret<String>>,
+        email: &'a str,
+    ) -> BoxFuture<'a, Result<()>>;
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -46,6 +80,7 @@ pub enum AccountFeature {
     Password,
     Recovery,
     SecondStep,
+    SetupLinks,
     SignUp,
     UsernameChange,
 }
@@ -59,10 +94,23 @@ pub enum AccountFlow {
     SocialSignIn,
 }
 
+#[derive(Clone, Debug, Error)]
+pub enum AccountStoreError {
+    #[error("{org}'s people come from its Users file, so Lorebay gives no setup links here.")]
+    SetupLinksNotOffered { org: String },
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FlowMode {
     Hosted,
     Run,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SecondStep {
+    Off,
+    Passed,
+    Required,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -79,10 +127,10 @@ pub struct NewAccount {
     pub password: Option<Secret<String>>,
 }
 
-// TODO(#348): replace with the database account store.
-pub struct RefusingAccounts;
+// TODO(#434): replace with the database account store.
+pub struct NoAccounts;
 
-impl AccountStore for RefusingAccounts {
+impl AccountStore for NoAccounts {
     fn capabilities(&self) -> AccountStoreCapabilities {
         AccountStoreCapabilities {
             features: Vec::new(),
@@ -91,6 +139,7 @@ impl AccountStore for RefusingAccounts {
 
     fn change_email<'a>(
         &'a self,
+        _credential: Option<&'a Secret<String>>,
         _account_id: &'a str,
         _email: &'a str,
     ) -> BoxFuture<'a, Result<()>> {
@@ -99,39 +148,73 @@ impl AccountStore for RefusingAccounts {
 
     fn check_password<'a>(
         &'a self,
+        _credential: Option<&'a Secret<String>>,
         _username: &'a str,
         _password: &'a Secret<String>,
     ) -> BoxFuture<'a, Result<Option<String>>> {
+        ready(Ok(None)).boxed()
+    }
+
+    fn create<'a>(
+        &'a self,
+        _credential: Option<&'a Secret<String>>,
+        _account: NewAccount,
+    ) -> BoxFuture<'a, Result<String>> {
         refuse()
     }
 
-    fn create(&self, _account: NewAccount) -> BoxFuture<'_, Result<String>> {
+    fn delete<'a>(
+        &'a self,
+        _credential: Option<&'a Secret<String>>,
+        _account_id: &'a str,
+    ) -> BoxFuture<'a, Result<()>> {
         refuse()
     }
 
-    fn delete<'a>(&'a self, _account_id: &'a str) -> BoxFuture<'a, Result<()>> {
-        refuse()
+    fn flow_mode(&self, _flow: AccountFlow) -> Option<FlowMode> {
+        None
     }
 
-    fn flow_mode(&self, _flow: AccountFlow) -> FlowMode {
-        FlowMode::Run
+    fn second_step<'a>(
+        &'a self,
+        _credential: Option<&'a Secret<String>>,
+        _account_id: &'a str,
+        _session_id: &'a str,
+    ) -> BoxFuture<'a, Result<SecondStep>> {
+        ready(Ok(SecondStep::Off)).boxed()
     }
 
     fn set_password<'a>(
         &'a self,
+        _credential: Option<&'a Secret<String>>,
         _account_id: &'a str,
         _password: Secret<String>,
     ) -> BoxFuture<'a, Result<()>> {
         refuse()
     }
 
-    fn start_recovery<'a>(&'a self, _email: &'a str) -> BoxFuture<'a, Result<()>> {
+    fn start_recovery<'a>(
+        &'a self,
+        _credential: Option<&'a Secret<String>>,
+        _email: &'a str,
+    ) -> BoxFuture<'a, Result<()>> {
         refuse()
     }
 }
 
+impl From<AccountStoreError> for Problem {
+    fn from(error: AccountStoreError) -> Self {
+        match error {
+            AccountStoreError::SetupLinksNotOffered { .. } => Self::builder()
+                .code(SETUP_LINK_NOT_OFFERED)
+                .detail(error.to_string())
+                .build(),
+        }
+    }
+}
+
 pub fn default_account_store(_config: &Config) -> Arc<dyn AccountStore> {
-    Arc::new(RefusingAccounts)
+    Arc::new(NoAccounts)
 }
 
 fn refuse<'a, T: Send + 'a>() -> BoxFuture<'a, Result<T>> {

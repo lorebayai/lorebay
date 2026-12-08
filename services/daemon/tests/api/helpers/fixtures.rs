@@ -50,7 +50,15 @@ async fn password_hash(password: &str) -> String {
         "hash-password failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let hash = stdout.strip_suffix('\n').unwrap_or(&stdout);
+    assert!(
+        !hash.contains('\n'),
+        "expected one hash line, got {stdout:?}"
+    );
+    assert!(hash.starts_with("$argon2id$"), "{hash}");
+    assert!(!hash.contains(password), "{hash}");
+    hash.to_owned()
 }
 
 const HASH_WORKER_THREADS: &str = "2";

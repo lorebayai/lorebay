@@ -32,8 +32,8 @@ export function listedCapabilities({
   const listed = [
     ...surfaces.map((surface) => `surface.${surface}`),
     ...capabilities.account.map((item) => `account.${item}`),
-    ...Object.entries(capabilities.flow_modes).map(
-      ([flow, mode]) => `flow_modes.${flow}.${mode}`,
+    ...Object.entries(capabilities.flow_modes).flatMap(([flow, mode]) =>
+      mode === null ? [] : [`flow_modes.${flow}.${mode}`],
     ),
     ...methods
       .filter((method) => capabilities.sign_in_methods[method] === true)
