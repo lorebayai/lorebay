@@ -167,6 +167,7 @@ jobs:
 
   integration:
     runs-on: ubuntu-latest
+    cache-mode: read
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
@@ -187,11 +188,16 @@ jobs:
             ~/.cache/lorebay/entity-tools-postgres
             ~/.cache/lorebay/entity-tools-postgres-build
           save-if: "false"
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v4.4.1
+      - name: Expose Cache Runtime
+        uses: crazy-max/ghaction-github-runtime@v4.1.0
       - name: Run Integration Tests
         run: moon ci :integration --downstream none
 
   integration-postgres:
     runs-on: ubuntu-latest
+    cache-mode: read
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
@@ -212,5 +218,9 @@ jobs:
             ~/.cache/lorebay/entity-tools-postgres
             ~/.cache/lorebay/entity-tools-postgres-build
           save-if: "false"
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v4.4.1
+      - name: Expose Cache Runtime
+        uses: crazy-max/ghaction-github-runtime@v4.1.0
       - name: Run Postgres Tests
         run: moon ci :integration-postgres --downstream none
