@@ -20,6 +20,7 @@ use url::Url;
 use crate::bases::{base_authority, request_authority};
 use crate::discovery::DISCOVERY_PATH;
 use crate::release_gate::gate;
+use crate::signature::{apply_signature, apply_signed_limits};
 use crate::web_proxy::{WebProxy, public_web};
 use crate::{AppState, HostRoute, Listener, fallback, health};
 use crate::{discovery, previews};
@@ -258,9 +259,18 @@ fn branches(
         .into_iter()
         .filter(|route| route.listener == listener)
     {
-        let routes = apply_limits(route.router, route.limits);
+        let verifier = route.signature.is_none().then_some(WEB_API_SURFACE);
+        let routes = if route.signature.is_some() {
+            apply_signed_limits(route.router, route.limits.clone())
+        } else {
+            apply_limits(route.router, route.limits.clone())
+        };
         let routes = match route.surface {
-            Some(surface) => gate(routes, state, surface, Some(WEB_API_SURFACE)),
+            Some(surface) => gate(routes, state, surface, verifier),
+            None => routes,
+        };
+        let routes = match route.signature {
+            Some(signature) => apply_signature(routes, signature, route.limits),
             None => routes,
         };
         if route.path.starts_with("/v1/") {
