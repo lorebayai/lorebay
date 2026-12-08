@@ -11,7 +11,7 @@ use futures_util::future::{BoxFuture, join_all, pending};
 use lorebay_storage::{
     Config, Erasure, ErasureCause, ErasureParts, ErasureRegistry, GeneratedKey, KeyMaterial,
     KeyProvider, KeyProviderCapabilities, KeyProviderError, LocalKeyFile, Location, PurgeClass,
-    PurgeJob, RefusingBlobs, RootCache, Scope, ScopeKey, ScopeKeys, ScopeKind, StorageError,
+    PurgeJob, RootCache, Scope, ScopeKey, ScopeKeys, ScopeKind, StorageError,
     TOKEN_SIGNING_CONTEXT, WrappedKey, default_key_provider, erase, lock_scope_for_publish, open,
     purge_functions, seal,
 };
@@ -27,7 +27,8 @@ use uuid::Uuid;
 
 use super::erasure::support::{database_now, drain, write_tx};
 use super::helpers::{
-    KeyDatabase, LogWriter, TIMEOUT, TestClock, chain, chunks, read_all, version_scopes,
+    KeyDatabase, LogWriter, TIMEOUT, TestClock, chain, chunks, local_store, read_all,
+    version_scopes,
 };
 
 #[tokio::test]
@@ -349,8 +350,9 @@ async fn key_is_not_made_under_an_erased_scope() {
     assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
     assert_tombstone_refuses_old_key(&fixture, &keys, &scopes, wrapped).await;
     let registry = ErasureRegistry::new(purge_functions(), Vec::new()).unwrap();
+    let (_directory, blobs) = local_store("lorebay").await;
     let job = PurgeJob::new(
-        Arc::new(RefusingBlobs),
+        blobs,
         registry,
         clock.clone(),
         SdkMeterProvider::default().meter("storage-tests"),
@@ -379,8 +381,9 @@ async fn purge_functions_remove_scope_keys_and_keep_siblings() {
     let clock = Arc::new(TestClock::at(database_now(&fixture.database).await));
     let keys = ScopeKeys::new(fixture.runtime.clone(), fixture.provider(), clock.clone());
     let registry = ErasureRegistry::new(purge_functions(), Vec::new()).unwrap();
+    let (_directory, blobs) = local_store("lorebay").await;
     let job = PurgeJob::new(
-        Arc::new(RefusingBlobs),
+        blobs,
         registry,
         clock.clone(),
         SdkMeterProvider::default().meter("storage-tests"),

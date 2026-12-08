@@ -437,7 +437,7 @@ fn database_error(error: sea_orm::DbErr) -> StorageError {
     StorageError::Other(error.into())
 }
 
-fn valid_path(path: &str) -> bool {
+pub(crate) fn valid_path(path: &str) -> bool {
     path.split('/')
         .all(|segment| !matches!(segment, "" | "." | "..") && !segment.contains(['\\', '\0']))
 }
