@@ -2,6 +2,8 @@
 
 `lorebay-storage` holds the blob store and key provider ports, `BlobStore`
 and `KeyProvider`, with their defaults, its jobs and its create migration.
+The local disk store is the default, writes once by hard link and stages
+under `<root>/.writes/`.
 `LocalKeyFile` wraps keys in a private master-key file. `ScopeKeys` stores
 key chains with zeroed-on-drop material and a five-minute root cache.
 `seal`, `open` and `open_range` stream location-bound AES-256-GCM frames.
@@ -35,6 +37,8 @@ scenarios also need the test server described in [testkit](../testkit/README.md)
 
 | Key | Default | Meaning |
 | --- | --- | --- |
+| `storage.blob_store` | `local` | `local` or `s3`; S3 without a bucket starts with an error logged and refuses store calls |
+| `storage.path` | unset | Local blob directory; the server uses `blobs` in its data directory |
 | `storage.key_file` | unset | Master-key JSON file; created 0600 on first use; unset, the provider refuses calls |
 | `storage.root` | `lorebay` | Object-key root passed to `Root::new`; `ext` is reserved for the Host |
 | `storage.s3.bucket` | unset | The bucket `S3BlobStore` writes; unset, every call fails with `NotConfigured` |

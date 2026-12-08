@@ -8,6 +8,10 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- `GET /v1/discovery` answers without credentials under the API base, on the
+  Internal listener and at each web, API and MCP origin, even when `web_api`
+  is off. It publishes the resolved bases, released surfaces and wired
+  adapter capabilities.
 - Optional `web_process_url` forwards unmatched Public web requests with
   streamed bodies; native pages, health and API/MCP routes take precedence.
 - Absent server settings start with persisted unlimited quotas, everyone as
@@ -31,6 +35,9 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- The 501 `server.feature_unsupported` detail reads
+  `This Lorebay server doesn't support <feature>.`, with underscores in the
+  feature name written as hyphens.
 - **Breaking:** server configuration uses `bases.web`, `bases.api`,
   `bases.mcp` and optional `bases.previews` instead of `public_url`.
   Public routing follows those bases across shared or separate origins;
@@ -47,6 +54,8 @@ that depends on a crate under `libs/rust/` can observe.
   Protected-resource metadata follows the `mcp` release gate. The CLI
   queries the default `/.well-known/oauth-authorization-server/api` metadata
   path. Access tokens carrying the former issuer are rejected.
+- With the local blob store at its default path, `lorebayd` startup creates
+  `blobs/` in its data directory.
 - Item keys use one letter: tasks `T-1`, Knowledge entries `K-1`, requests
   `R-1` and files `F-1`.
 - Web API task, Knowledge, request and file paths take an item's key or its
@@ -146,6 +155,13 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** `bases.mcp` with path `/v1/discovery` is refused at startup.
+  The path is reserved for discovery on every MCP origin; choose another
+  MCP base path.
+- **Breaking:** `HostRoute.provides` takes a list of `Capability` values,
+  `ManyOrgs` and `CreateOrg`, for discovery.
+- **Breaking:** `AccountFlow` names `EmailChange`, `Recovery`, `SessionToken`,
+  `SignUp` and `SocialSignIn`; `SignIn` is removed.
 - **Breaking:** `lorebay-types::Bases` replaces `PublicUrl` in `Parts`,
   `ServerConfig.bases` replaces `public_url`, and `AuthState.bases`
   replaces `public_url`. `Identity::new` takes the API issuer. Signed
@@ -155,6 +171,11 @@ that depends on a crate under `libs/rust/` can observe.
   serves `/v1` directly and no longer serves `/api/v1`.
   Host route paths allow only whole-segment `{name}` parameters and no
   literal braces, including the escaped `{{` and `}}` forms.
+- **Breaking:** `default_blob_store` is async, returns `Result`, and selects
+  local disk (default) or `S3BlobStore` from `storage.blob_store`;
+  `RefusingBlobs` is removed. `BlobStoreKind`, `storage.blob_store` and
+  `storage.path` configure the store; the server stores blobs in `blobs/`
+  in its data directory unless `storage.path` says otherwise.
 - **Breaking:** MCP's tool catalog is built at startup from Core's tools and
   the host's `.mcp_tools()`. A host tool's name carries its prefix, a
   lowercase word and `_`, such as `ref_list_reviews`. A duplicate name or a

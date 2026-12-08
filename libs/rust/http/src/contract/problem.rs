@@ -187,7 +187,10 @@ pub fn server_internal() -> Problem {
 pub fn feature_unsupported(feature: &str) -> Problem {
     Problem::builder()
         .code(SERVER_FEATURE_UNSUPPORTED)
-        .detail(format!("This server doesn't support {feature}."))
+        .detail(format!(
+            "This Lorebay server doesn't support {}.",
+            feature.replace('_', "-")
+        ))
         .build()
 }
 
