@@ -158,7 +158,7 @@ async fn change_space_member_role_fails_when_caller_is_agent() {
 
 #[tokio::test]
 async fn change_space_member_role_makes_admin_when_caller_is_owner() {
-    let (server, owner) = setup().await;
+    let (server, owner, created) = setup_with_space().await;
     let bob = login(&server, "bob").await;
     let agent = authorize_for(&server, &bob, "Bob agent").await;
     add(&server, &owner, "bob", "viewer").await;
@@ -177,7 +177,7 @@ async fn change_space_member_role_makes_admin_when_caller_is_owner() {
     let space = response.json::<Value>().await.unwrap();
     assert_eq!(
         space,
-        json!({"slug":"team", "name":"Renamed", "summary":"Admin summary", "role":"admin", "caller_person":"bob"})
+        json!({"id":created["id"], "slug":"team", "name":"Renamed", "summary":"Admin summary", "role":"admin", "caller_person":"bob"})
     );
     assert_role(&server, &bob, "admin").await;
     assert_eq!(
@@ -259,7 +259,7 @@ async fn change_space_member_role_fails_when_admin_changes_another_admin() {
 
 #[tokio::test]
 async fn change_space_fails_when_caller_is_contributor() {
-    let (server, owner) = setup().await;
+    let (server, owner, created) = setup_with_space().await;
     let bob = login(&server, "bob").await;
     add(&server, &owner, "bob", "contributor").await;
     for role in ["contributor", "viewer"] {
@@ -285,9 +285,10 @@ async fn change_space_fails_when_caller_is_contributor() {
             Value::Null,
         )
         .await;
+        let body = response.json::<Value>().await.unwrap();
         assert_eq!(
-            response.json::<Value>().await.unwrap(),
-            json!({"slug":"team", "name":"Team", "summary":"Shared work", "role":"owner", "caller_person":"alice"})
+            body,
+            json!({"id":created["id"], "slug":"team", "name":"Team", "summary":"Shared work", "role":"owner", "caller_person":"alice"})
         );
     }
     server.stop().await;

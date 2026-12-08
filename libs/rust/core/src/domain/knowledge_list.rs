@@ -41,6 +41,8 @@ impl KnowledgeFilters {
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct KnowledgeListItem {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
@@ -110,12 +112,14 @@ fn listed_item(row: KnowledgeListRow, level: usize, search: bool) -> KnowledgeLi
     let levels: Vec<_> = row.name.split('/').collect();
     if !search && levels.len() > level + 1 {
         KnowledgeListItem {
+            id: None,
             name: format!("{}/", levels[..=level].join("/")),
             key: None,
             summary: None,
         }
     } else {
         KnowledgeListItem {
+            id: Some(row.id.to_string()),
             name: row.name,
             key: Some(format_key(KeyKind::Knowledge, row.number)),
             summary: Some(row.summary),

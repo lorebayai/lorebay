@@ -119,7 +119,7 @@ pub struct Unlimited;
 pub struct WriteAsk<'a> {
     pub operation: WriteOperation,
     pub caller: &'a Caller,
-    /// The space slug the write names, if it names one: the operation's subject.
+    /// The space the write names, by slug or ID, if it names one: the operation's subject.
     pub space: Option<&'a str>,
 }
 

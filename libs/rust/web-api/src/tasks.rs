@@ -167,6 +167,7 @@ pub(crate) struct TaskResultVersionResponse {
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct AgentFileResponse {
+    id: String,
     key: String,
     agent_name: String,
     file_name: String,
@@ -412,6 +413,7 @@ impl TryFrom<AgentFile> for AgentFileResponse {
 
     fn try_from(file: AgentFile) -> Result<Self, Self::Error> {
         Ok(Self::builder()
+            .id(file.id)
             .key(file.key)
             .agent_name(file.agent_name)
             .file_name(file.file_name)

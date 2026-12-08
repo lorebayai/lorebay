@@ -29,7 +29,8 @@ pub struct AllowAll;
 pub struct CallContext<'a> {
     pub caller: &'a Caller,
     pub operation: CallOperation,
-    /// The space slug the call names, if it names one.
+    // TODO(#531): carry the call's target, so a Host finds the space of a call that names only an item.
+    /// The space the call names, by slug or ID, if it names one.
     pub space: Option<&'a str>,
 }
 

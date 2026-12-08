@@ -13,7 +13,7 @@ use crate::tasks::helpers::{self as tasks, SPACE};
 #[tokio::test]
 async fn call_list_knowledge_returns_top_level_when_prefix_is_missing() {
     let (server, person, agent) = tasks::setup().await;
-    knowledge::create(&server, &person, "Guide", "Overview", "Start here").await;
+    let guide = knowledge::create(&server, &person, "Guide", "Overview", "Start here").await;
     knowledge::create(&server, &person, "Team/Build", "Build", "Commands").await;
     knowledge::create(&server, &person, "Team/Deploy", "Deploy", "Steps").await;
     let mut arguments = json!({"space":SPACE, "page_size":1});
@@ -24,7 +24,7 @@ async fn call_list_knowledge_returns_top_level_when_prefix_is_missing() {
     );
     assert_eq!(
         first["data"],
-        json!([{"name":"Guide", "key":knowledge_key(1), "summary":"Overview"}])
+        json!([{"id":guide["id"], "name":"Guide", "key":knowledge_key(1), "summary":"Overview"}])
     );
     arguments["cursor"] = first["meta"]["next_cursor"].clone();
     let second = call(&server, &agent, "list_knowledge", arguments).await;

@@ -93,6 +93,7 @@ pub(crate) struct ReviseRequest {
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct PersonRequestListItemResponse {
+    id: String,
     key: String,
     action: PersonRequestAction,
     status: PersonRequestStatus,
@@ -205,6 +206,7 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
 
     fn try_from(item: PersonRequestListItem) -> Result<Self, Self::Error> {
         Ok(Self::builder()
+            .id(item.id)
             .key(item.key)
             .action(item.action)
             .status(item.status)

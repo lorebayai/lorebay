@@ -5,14 +5,15 @@ use sea_orm::sea_query::{
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, DeriveIden,
-    EntityTrait, FromQueryResult, QueryFilter, QueryOrder, QuerySelect,
+    EntityTrait, FromQueryResult, QueryFilter, QueryOrder, QuerySelect, RelationTrait,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::KnowledgeTarget;
 use crate::domain::stored::stored_id;
-use crate::entity::space_knowledge::{ActiveModel, Column, Entity, Model};
+use crate::entity::space;
+use crate::entity::space_knowledge::{ActiveModel, Column, Entity, Model, Relation};
 use crate::entity::space_knowledge_version::{Column as VersionColumn, Entity as VersionEntity};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -24,6 +25,7 @@ pub(crate) struct KnowledgeRepository<'a, C> {
 #[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct KnowledgeListRow {
+    pub id: Uuid,
     pub number: i64,
     pub name: String,
     pub summary: String,
@@ -184,6 +186,21 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
             .map(|row| KnowledgeListRow::from_query_result(row, ""))
             .collect()
     }
+
+    /// The space of an entry in the given tenant; `None` for a malformed ID or an entry in another tenant.
+    pub async fn space_of(&self, tenant: &str, id: &str) -> Result<Option<Uuid>, DbErr> {
+        let (Some(tenant), Some(id)) = (stored_id(tenant), stored_id(id)) else {
+            return Ok(None);
+        };
+        Entity::find_by_id(id)
+            .select_only()
+            .column(Column::SpaceId)
+            .join(JoinType::InnerJoin, Relation::Space.def())
+            .filter(space::Column::TenantId.eq(tenant))
+            .into_tuple::<Uuid>()
+            .one(self.connection)
+            .await
+    }
 }
 
 pub(crate) fn keyword_condition(
@@ -229,7 +246,7 @@ enum KnowledgePage {
 
 fn latest_rows(space: &str) -> SelectStatement {
     Query::select()
-        .columns([Column::Number, Column::Name].map(|column| (Entity, column)))
+        .columns([Column::Id, Column::Number, Column::Name].map(|column| (Entity, column)))
         .column((VersionEntity, VersionColumn::Summary))
         .from(Entity)
         .join(

@@ -1,15 +1,16 @@
 use sea_orm::sea_query::{Expr, ExprTrait, IntoColumnRef, JoinType, Order, Query, SelectStatement};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, DeriveIden,
-    EntityTrait, FromQueryResult, Iterable, QueryFilter, QueryResult, QuerySelect,
+    EntityTrait, FromQueryResult, Iterable, QueryFilter, QueryResult, QuerySelect, RelationTrait,
 };
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use crate::domain::key::ItemRef;
 use crate::domain::stored::{stored_id, stored_time};
-use crate::entity::space_person_request::{ActiveModel, Column, Entity, Model};
-use crate::entity::{space_knowledge as entry, space_task as task};
+use crate::entity::space_person_request::{ActiveModel, Column, Entity, Model, Relation};
+use crate::entity::{space, space_knowledge as entry, space_task as task};
 
 use super::knowledge::keyword_condition;
 
@@ -131,6 +132,21 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .iter()
             .map(row)
             .collect()
+    }
+
+    /// The space of a request in the given tenant; `None` for a malformed ID or a request in another tenant.
+    pub async fn space_of(&self, tenant: &str, id: &str) -> Result<Option<Uuid>, DbErr> {
+        let (Some(tenant), Some(id)) = (stored_id(tenant), stored_id(id)) else {
+            return Ok(None);
+        };
+        Entity::find_by_id(id)
+            .select_only()
+            .column(Column::SpaceId)
+            .join(JoinType::InnerJoin, Relation::Space.def())
+            .filter(space::Column::TenantId.eq(tenant))
+            .into_tuple::<Uuid>()
+            .one(self.connection)
+            .await
     }
 }
 

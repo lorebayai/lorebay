@@ -54,6 +54,7 @@ pub enum AgentFileCompletion {
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct AgentFile {
+    pub id: String,
     pub key: String,
     pub agent_name: String,
     pub file_name: String,
@@ -74,6 +75,7 @@ pub struct AgentFileCompleted {
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct AgentFileRegistered {
+    pub id: String,
     pub key: String,
     #[serde(flatten)]
     pub upload: UploadRequest,
@@ -83,6 +85,7 @@ pub struct AgentFileRegistered {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(builder_method(vis = "pub(crate)"), field_defaults(setter(into)))]
 pub struct AgentFileRegistration {
+    id: String,
     key: String,
     location: String,
     task_title: String,
@@ -111,6 +114,7 @@ impl AgentFileRegistration {
             })
             .await?;
         Ok(AgentFileRegistered {
+            id: self.id,
             key: self.key,
             upload,
             task_title: self.task_title,
@@ -133,6 +137,7 @@ impl TryFrom<agent_file::Model> for AgentFile {
 
     fn try_from(model: agent_file::Model) -> Result<Self, Self::Error> {
         Ok(Self::builder()
+            .id(model.id.to_string())
             .key(format_key(KeyKind::File, model.number))
             .agent_name(model.agent_name)
             .file_name(model.file_name)
@@ -220,27 +225,44 @@ pub async fn get_agent_file_download_url(
 ) -> Result<DownloadRequest, AgentFileError> {
     let agent_file = state
         .run_read(caller, "get_file_url", Some(space), async |handle| {
-            let access = OperationAccess::Read(state, handle);
-            let space = check_space(access, caller, space, READ_ROLES).await?;
-            AgentFileRepository::builder()
-                .connection(handle.transaction())
-                .build()
-                .completed_in_space(
-                    &space.space.id.to_string(),
-                    ItemRef::parse(KeyKind::File, key),
-                )
-                .await?
-                .ok_or(AgentFileError::NotFound)
+            let item = ItemRef::parse(KeyKind::File, key);
+            completed_file(state, handle, caller, space, item).await
         })
         .await?;
-    Ok(state
-        .storage
-        .download_url(DownloadSpec {
-            location: &agent_file.storage_key,
-            lifetime: state.settings().download_url_lifetime,
-            presentation: presentation(state, agent_file.file_name),
+    signed_download(state, agent_file).await
+}
+
+// TODO(#350): replace with a content stream when URL-based storage goes.
+/// Signs a download of a completed file by its ID alone, as `get_agent_file_download_url` would; one in no space the caller can read is `NotFound`.
+pub async fn get_agent_file_download_url_by_id(
+    state: &LibraryState,
+    caller: &Caller,
+    file_id: &str,
+) -> Result<DownloadRequest, AgentFileError> {
+    let agent_file = state
+        .run_read(caller, "get_file_url", None, async |handle| {
+            handle
+                .check_live_tenant(&caller.tenant_id)
+                .await
+                .map_err(SpaceAccessError::from)?;
+            let space = AgentFileRepository::builder()
+                .connection(handle.transaction())
+                .build()
+                .space_of(&caller.tenant_id, file_id)
+                .await?
+                .ok_or(AgentFileError::NotFound)?;
+            completed_file(
+                state,
+                handle,
+                caller,
+                &space.to_string(),
+                ItemRef::Id(file_id),
+            )
+            .await
+            .map_err(unknown_file)
         })
-        .await?)
+        .await?;
+    signed_download(state, agent_file).await
 }
 
 pub async fn register_agent_file(
@@ -253,10 +275,11 @@ pub async fn register_agent_file(
         .begin_operation(caller, WriteOperation::RegisterAgentFile, target.path_space)
         .await??;
     caller.agent()?;
-    let (number, location, task_title) = insert_registration(write, caller, target, input).await?;
+    let (file, task_title) = insert_registration(write, caller, target, input).await?;
     Ok(AgentFileRegistration::builder()
-        .key(format_key(KeyKind::File, number))
-        .location(location)
+        .id(file.id.to_string())
+        .key(format_key(KeyKind::File, file.number))
+        .location(file.storage_key)
         .task_title(task_title)
         .build())
 }
@@ -389,7 +412,7 @@ async fn insert_registration(
     caller: &Caller,
     target: TaskTarget<'_>,
     input: NewAgentFile,
-) -> Result<(i64, String, String), AgentFileError> {
+) -> Result<(agent_file::Model, String), AgentFileError> {
     let task = check_task(
         write.access(),
         caller,
@@ -412,7 +435,6 @@ async fn insert_registration(
         .build()
         .take_number(&space_id.to_string(), space::Column::NextAgentFileNumber)
         .await?;
-    let location = primary_key().to_string();
     let file = AgentFileRepository::builder()
         .connection(transaction)
         .build()
@@ -424,7 +446,7 @@ async fn insert_registration(
             number: Set(number),
             file_name: Set(input.file_name.into()),
             summary: Set(input.summary.into()),
-            storage_key: Set(location.clone()),
+            storage_key: Set(primary_key().to_string()),
             size: Set(None),
             created_at: Set(stored_time(now_millis()?)?),
             completed_at: Set(None),
@@ -436,7 +458,7 @@ async fn insert_registration(
         &caller.tenant_id,
         vec![agent_file_refs(&file)],
     );
-    Ok((number, location.to_string(), title))
+    Ok((file, title))
 }
 
 async fn refuse_completion(
@@ -519,4 +541,45 @@ async fn require_live_owner(
         .await?
         .ok_or(AgentFileError::NotFound)?;
     Ok(require_live_tenant(handle.transaction(), &space.tenant_id.to_string()).await?)
+}
+
+async fn completed_file(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    space: &str,
+    item: ItemRef<'_>,
+) -> Result<agent_file::Model, AgentFileError> {
+    let access = OperationAccess::Read(state, handle);
+    let space = check_space(access, caller, space, READ_ROLES).await?;
+    AgentFileRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .completed_in_space(&space.space.id.to_string(), item)
+        .await?
+        .ok_or(AgentFileError::NotFound)
+}
+
+async fn signed_download(
+    state: &LibraryState,
+    agent_file: agent_file::Model,
+) -> Result<DownloadRequest, AgentFileError> {
+    Ok(state
+        .storage
+        .download_url(DownloadSpec {
+            location: &agent_file.storage_key,
+            lifetime: state.settings().download_url_lifetime,
+            presentation: presentation(state, agent_file.file_name),
+        })
+        .await?)
+}
+
+// A call by file ID names no space, so a space the caller can't see answers as an unknown file.
+fn unknown_file(error: AgentFileError) -> AgentFileError {
+    match error {
+        AgentFileError::Access(TaskAccessError::Space(SpaceAccessError::NotFound)) => {
+            AgentFileError::NotFound
+        }
+        error => error,
+    }
 }

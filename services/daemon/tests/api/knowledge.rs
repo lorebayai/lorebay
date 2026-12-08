@@ -1170,6 +1170,7 @@ async fn read_knowledge_entry_fails_when_caller_is_not_in_space() {
 #[tokio::test]
 async fn list_knowledge_returns_entries_and_next_level_prefixes() {
     let (server, owner) = setup().await;
+    let mut ids = Vec::new();
     for name in [
         "a.md",
         "deploy/one.md",
@@ -1177,18 +1178,18 @@ async fn list_knowledge_returns_entries_and_next_level_prefixes() {
         "deploy-old/other.md",
         "z.md",
     ] {
-        seed(&server, &owner, name).await;
+        ids.push(seed(&server, &owner, name).await["id"].clone());
     }
     let root = list(&server, &owner, &knowledge_path()).await;
     assert_eq!(
         root,
-        json!([{"name":"a.md","key":knowledge_key(1),"summary":"Summary"},{"name":"deploy-old/"},{"name":"deploy/"},{"name":"z.md","key":knowledge_key(5),"summary":"Summary"}])
+        json!([{"id":ids[0],"name":"a.md","key":knowledge_key(1),"summary":"Summary"},{"name":"deploy-old/"},{"name":"deploy/"},{"id":ids[4],"name":"z.md","key":knowledge_key(5),"summary":"Summary"}])
     );
     let prefix = root[2]["name"].as_str().unwrap();
     let level = list_page(&server, &owner, &knowledge_path(), &[("prefix", prefix)]).await;
     assert_eq!(
         level["data"],
-        json!([{"name":"deploy/deep/"},{"name":"deploy/one.md","key":knowledge_key(2),"summary":"Summary"}])
+        json!([{"name":"deploy/deep/"},{"id":ids[1],"name":"deploy/one.md","key":knowledge_key(2),"summary":"Summary"}])
     );
     assert_eq!(
         list_page(&server, &owner, &knowledge_path(), &[("prefix", "DEPLOY")]).await,

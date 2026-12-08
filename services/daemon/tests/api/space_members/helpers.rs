@@ -18,10 +18,15 @@ pub fn members_path() -> String {
 }
 
 pub async fn setup() -> (Server, Value) {
+    let (server, owner, _) = setup_with_space().await;
+    (server, owner)
+}
+
+pub async fn setup_with_space() -> (Server, Value, Value) {
     let server = Server::restart_with_users(TempDir::new().unwrap(), USERS).await;
     let owner = server.tokens().await;
-    create_space(&server, &owner, "Team", "Shared work").await;
-    (server, owner)
+    let space = create_space(&server, &owner, "Team", "Shared work").await;
+    (server, owner, space)
 }
 
 pub async fn mutation(

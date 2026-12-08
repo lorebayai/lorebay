@@ -14,7 +14,7 @@ use crate::{Caller, LibraryState, OperationHandle, Write, WriteOperation};
 
 use super::id::primary_key;
 use super::key::{KeyKind, format_key};
-use super::space_access::{READ_ROLES, SpaceRole, check_space};
+use super::space_access::{READ_ROLES, SpaceAccessError, SpaceRole, check_space};
 use super::time::now_millis;
 use super::{
     KnowledgeChanges, KnowledgeError, KnowledgeInputError, KnowledgeTarget, NewKnowledgeEntry,
@@ -31,6 +31,7 @@ pub enum KnowledgeVersionKind {
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct KnowledgeEntry {
+    pub id: String,
     pub key: String,
     pub name: String,
     pub version: i64,
@@ -161,19 +162,36 @@ pub async fn read_knowledge_entry(
 ) -> Result<KnowledgeEntry, KnowledgeError> {
     state
         .run_read(caller, "get_knowledge", Some(space), async |handle| {
-            let access = OperationAccess::Read(state, handle);
-            let space = check_space(access, caller, space, READ_ROLES).await?;
-            let entry = KnowledgeRepository::builder()
+            entry_in_space(state, handle, caller, space, &target).await
+        })
+        .await
+}
+
+/// Reads an entry by its ID alone, as `read_knowledge_entry` would; one in no space the caller can read is `NotFound`.
+pub async fn read_knowledge_entry_by_id(
+    state: &LibraryState,
+    caller: &Caller,
+    entry_id: &str,
+) -> Result<KnowledgeEntry, KnowledgeError> {
+    state
+        .run_read(caller, "get_knowledge", None, async |handle| {
+            handle
+                .check_live_tenant(&caller.tenant_id)
+                .await
+                .map_err(SpaceAccessError::from)?;
+            let space = KnowledgeRepository::builder()
                 .connection(handle.transaction())
                 .build()
-                .target(&space.space.id.to_string(), &target, false)
+                .space_of(&caller.tenant_id, entry_id)
                 .await?
                 .ok_or(KnowledgeError::NotFound)?;
-            if entry.deleted_at.is_some() && caller.agent_name.is_some() {
-                return Err(KnowledgeError::NotFound);
-            }
-            let version = latest(handle.transaction(), &entry).await?;
-            named_entry(&caller.tenant_id, handle, entry, version).await
+            let target = KnowledgeTarget {
+                name: None,
+                key: Some(entry_id.to_owned()),
+            };
+            entry_in_space(state, handle, caller, &space.to_string(), &target)
+                .await
+                .map_err(unknown_entry)
         })
         .await
 }
@@ -235,6 +253,7 @@ pub(super) async fn named_entry(
         .ok_or_else(|| anyhow::anyhow!("Person name is missing"))?;
     let kind = KnowledgeVersionKind::try_from(version.kind.as_str())?;
     Ok(KnowledgeEntry {
+        id: entry.id.to_string(),
         key: format_key(KeyKind::Knowledge, entry.number),
         name: entry.name,
         version: version.version,
@@ -442,4 +461,34 @@ async fn latest(
         .build()
         .by_number(&entry.id.to_string(), entry.latest_version)
         .await?)
+}
+
+async fn entry_in_space(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    space: &str,
+    target: &KnowledgeTarget,
+) -> Result<KnowledgeEntry, KnowledgeError> {
+    let access = OperationAccess::Read(state, handle);
+    let space = check_space(access, caller, space, READ_ROLES).await?;
+    let entry = KnowledgeRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .target(&space.space.id.to_string(), target, false)
+        .await?
+        .ok_or(KnowledgeError::NotFound)?;
+    if entry.deleted_at.is_some() && caller.agent_name.is_some() {
+        return Err(KnowledgeError::NotFound);
+    }
+    let version = latest(handle.transaction(), &entry).await?;
+    named_entry(&caller.tenant_id, handle, entry, version).await
+}
+
+// A call by entry ID names no space, so a space the caller can't see answers as an unknown entry.
+fn unknown_entry(error: KnowledgeError) -> KnowledgeError {
+    match error {
+        KnowledgeError::Access(SpaceAccessError::NotFound) => KnowledgeError::NotFound,
+        error => error,
+    }
 }

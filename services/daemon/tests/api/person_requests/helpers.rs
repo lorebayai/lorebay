@@ -149,7 +149,7 @@ pub async fn raw(server: &Server, caller: &Value, path: &str, body: String) -> R
 }
 
 pub async fn submit_deleted_targets(server: &Server, owner: &Value, agent: &Value, task: &Value) {
-    seed(server, owner, "Deleted guide").await;
+    let seeded = seed(server, owner, "Deleted guide").await;
     data(
         request(
             server,
@@ -180,7 +180,7 @@ pub async fn submit_deleted_targets(server: &Server, owner: &Value, agent: &Valu
     assert_eq!(result["base_version"], 2);
     assert_eq!(
         result["target"],
-        json!({"key":knowledge_key(1),"name":"Deleted guide"})
+        json!({"id":seeded["id"],"key":knowledge_key(1),"name":"Deleted guide"})
     );
     assert_eq!(result["task_title"], "Improve guide");
     assert_eq!(

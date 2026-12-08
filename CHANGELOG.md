@@ -224,6 +224,9 @@ that depends on a crate under `libs/rust/` can observe.
   `GET …/tasks/<task>?include_results=true`.
 - **Breaking:** Times in Web API task and request answers are RFC 3339 UTC
   strings with milliseconds.
+- A space's ID names it wherever its slug does, on the Web API and MCP.
+  Space, Knowledge entry and list row, request, request target and file
+  answers carry `id`, the object's ID; a Knowledge folder row carries none.
 
 ### Fixed
 
@@ -1435,6 +1438,19 @@ Version 0.1.0, the first version, not yet tagged.
   defaulting to `AllowAll`.
 - **Breaking:** `WriteOperation::StartTask` records a task's start;
   `CreateTask` records a planned task.
+- `lorebay-core` adds `read_task_by_id`, `read_person_request_by_id`,
+  `revise_person_request_by_id`, `read_knowledge_entry_by_id` and
+  `get_agent_file_download_url_by_id`. Each finds an item by its ID alone in
+  the caller's tenant and refuses what its space-scoped call refuses; an item
+  in no space the caller can reach is the item's not found. Every Core call
+  that takes a space slug takes the space's ID too.
+- **Breaking:** `CallContext.space` and `WriteAsk.space` hold the space as
+  the call names it, its slug or its ID, so a caller policy or Entitlements
+  rule keyed on slugs also sees IDs; both are `None` on a call by item ID.
+- **Breaking:** `Space`, `KnowledgeEntry`, `PersonRequestListItem`,
+  `PersonRequestEntry`, `PersonRequestSpace`, `AgentFile` and
+  `AgentFileRegistered` gain `id`, and `KnowledgeListItem` gains an optional
+  `id`, none on a folder row.
 
 ## 0.1.4
 

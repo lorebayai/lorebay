@@ -24,6 +24,7 @@ use super::{
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct PersonRequestEntry {
+    pub id: String,
     pub key: String,
     pub name: String,
 }
@@ -31,6 +32,7 @@ pub struct PersonRequestEntry {
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct PersonRequestListItem {
+    pub id: String,
     pub key: String,
     pub action: PersonRequestAction,
     pub status: PersonRequestStatus,
@@ -156,6 +158,7 @@ pub(super) fn named_item(
         _ => return Err(anyhow::anyhow!("Invalid request action").into()),
     };
     Ok(PersonRequestListItem {
+        id: model.id.to_string(),
         key: format_key(KeyKind::Request, model.number),
         action,
         status: PersonRequestStatus::try_from(model.status.as_str())?,
@@ -189,11 +192,12 @@ pub(super) fn named_item(
         } else {
             Some(row.latest_version != model.base_version || row.target_name != model.base_name)
         },
-        target: row
-            .target_name
-            .clone()
+        target: model
+            .knowledge_id
+            .zip(row.target_name.clone())
             .zip(row.target_number)
-            .map(|(name, number)| PersonRequestEntry {
+            .map(|((id, name), number)| PersonRequestEntry {
+                id: id.to_string(),
                 name,
                 key: format_key(KeyKind::Knowledge, number),
             }),

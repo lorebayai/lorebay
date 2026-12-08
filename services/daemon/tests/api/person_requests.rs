@@ -321,13 +321,13 @@ async fn list_person_requests_returns_only_matching_status() {
 #[tokio::test]
 async fn list_person_requests_shows_target_and_proposed_summary() {
     let (server, owner) = setup().await;
-    seed(&server, &owner, "Guide").await;
+    let guide = seed(&server, &owner, "Guide").await;
     submit(&server,&owner,json!({"action":"change","target_name":"guide","name":"Renamed","summary":"Proposed summary"})).await;
     let page = list_page(&server, &owner, &requests_path(), &[]).await;
     let row = &page["items"][0];
     assert_eq!(
         row["target"],
-        json!({"key":knowledge_key(1),"name":"Guide"})
+        json!({"id":guide["id"],"key":knowledge_key(1),"name":"Guide"})
     );
     assert_eq!(row["new_name"], "Renamed");
     assert_eq!(row["new_summary"], "Proposed summary");
@@ -547,9 +547,10 @@ async fn approve_person_request_creates_entry_that_agents_can_read() {
     assert_eq!(approved["status"], "approved");
     assert_eq!(approved["decided_by"], "alice");
     assert!(millis(&approved["decided_at"]).as_i64().unwrap() > 0);
+    let guide = entry(&server, &owner, &knowledge_key(1)).await;
     assert_eq!(
         approved["target"],
-        json!({"key":knowledge_key(1),"name":"Guide"})
+        json!({"id":guide["id"],"key":knowledge_key(1),"name":"Guide"})
     );
     assert_eq!(
         entry(&server, &agent, &knowledge_key(1)).await["content"],

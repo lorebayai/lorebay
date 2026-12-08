@@ -12,7 +12,7 @@ async fn create_space_makes_creator_owner() {
     let person = server.tokens().await;
     for (name, slug) in [("Research", "research"), ("Field notes", "field-notes")] {
         let space = create_space(&server, &person, name, "Shared research").await;
-        let expected = json!({"slug": slug, "name": name,
+        let expected = json!({"id": space["id"], "slug": slug, "name": name,
             "summary": "Shared research", "role": "owner", "caller_person": "alice"});
         assert_eq!(space, expected);
         assert_eq!(
@@ -280,8 +280,8 @@ async fn read_space_fails_when_caller_is_not_in_space() {
 async fn change_space_updates_name_and_summary_when_caller_is_owner() {
     let server = Server::start().await;
     let person = server.tokens().await;
-    create_space(&server, &person, "Research", "Shared research").await;
-    let mut expected = json!({"slug": "research", "name": "Research",
+    let space = create_space(&server, &person, "Research", "Shared research").await;
+    let mut expected = json!({"id": space["id"], "slug": "research", "name": "Research",
         "summary": "Shared research", "role": "owner", "caller_person": "alice"});
     for changes in [
         json!({"name": "New name"}),
