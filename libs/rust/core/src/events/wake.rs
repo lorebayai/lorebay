@@ -4,6 +4,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::{Duration, Instant};
 
+use futures_util::future::BoxFuture;
+use lorebay_jobs::{Job, JobContext, ProcessRole, RunMode};
 use tokio::sync::Notify;
 use tokio::time::sleep;
 
@@ -13,11 +15,16 @@ pub const POLL_INTERVAL: Duration = Duration::from_millis(500);
 pub const WAKE_INTERVAL: Duration = Duration::from_millis(100);
 pub const WAKE_WINDOW: Duration = Duration::from_secs(1);
 
-// TODO(#354): run one per process beside the log consumers.
 /// Shares a process's recent append marks and wakes among its log consumers.
 #[derive(Clone, Default)]
 pub struct EventWake {
     inner: Arc<Inner>,
+}
+
+/// Runs the wake once in its process: it wakes the local log consumers and sends the bus wakes.
+pub struct EventWakeJob {
+    role: ProcessRole,
+    wake: EventWake,
 }
 
 impl EventWake {
@@ -80,6 +87,35 @@ impl EventWake {
 impl Debug for EventWake {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("EventWake").finish_non_exhaustive()
+    }
+}
+
+impl EventWakeJob {
+    /// `role` is one the process runs, so the runner starts the wake in every process, once.
+    pub const fn new(wake: EventWake, role: ProcessRole) -> Self {
+        Self { role, wake }
+    }
+}
+
+impl Job for EventWakeJob {
+    fn key(&self) -> &str {
+        "events.wake"
+    }
+
+    fn role(&self) -> ProcessRole {
+        self.role
+    }
+
+    // Each process runs its own wake, so it takes no lease.
+    fn mode(&self) -> RunMode {
+        RunMode::ClaimsRows
+    }
+
+    fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, anyhow::Result<()>> {
+        Box::pin(async move {
+            self.wake.run(context.stopped()).await;
+            Ok(())
+        })
     }
 }
 

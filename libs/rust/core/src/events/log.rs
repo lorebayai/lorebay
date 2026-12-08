@@ -14,7 +14,6 @@ use uuid::Uuid;
 use super::entity::event::{Column, Entity, Model};
 use super::{ChangeConsumer, Event, EventError, EventScopes, EventWake, Position};
 
-// TODO(#354): append events from the write entry.
 /// Appends events in the write's transaction and runs every in-write consumer on them.
 #[derive(Clone)]
 pub struct EventLog {

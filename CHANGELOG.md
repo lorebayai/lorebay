@@ -44,6 +44,11 @@ that depends on a crate under `libs/rust/` can observe.
   with `space.limit_reached` (402), in a sentence naming the limit.
 - `POST /v1/namespaces/<namespace>/spaces/<space>/tasks/<task>/claim` claims
   a task for the calling agent.
+- Every Core write appends its operation's event to the event log in its own
+  transaction. Adding or removing a person or a space member, changing a
+  member to Owner or Viewer, and deleting an org keep the org's and the
+  actor's names, and for a member the space's name, beside their moments.
+- `audit` turns on the audit log for every org.
 
 ### Changed
 
@@ -253,6 +258,16 @@ that depends on a crate under `libs/rust/` can observe.
   its jobs. `lorebay_auth::jobs` takes the cleanup interval and unused-client
   timer. Add `Timers`, `ServerConfig::timers`, `JobContext::parts` and
   `lorebay_jobs::every_after`.
+- `ServerBuilder::on_change` consumers run: in-write ones inside each write,
+  failing it on error; log ones as jobs, each from its own position,
+  registered at start.
+- `EventKind`, Core's kind constants, `event_kinds`, `log_jobs` and
+  `EventWakeJob` are new; a `file.version_deleted` event carries
+  `owner_authorized`.
+- **Breaking:** `Entitlements::audit_enabled` is required;
+  `default_entitlements` takes an `AuditLog`; `Unlimited::new` takes it too;
+  `lorebay_audit::consumers` takes the server's `Entitlements`;
+  `LibraryInterfaces` takes `events`.
 - **Breaking:** `bases.mcp` with path `/v1/discovery` is refused at startup.
   The path is reserved for discovery on every MCP origin; choose another
   MCP base path.

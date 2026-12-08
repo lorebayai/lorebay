@@ -8,7 +8,7 @@ use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_database::{DatabaseError, WriteError, is_database_timeout};
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode};
-use lorebay_types::{Clock, Parts};
+use lorebay_types::{Clock, Parts, SystemClock};
 #[cfg(feature = "postgres")]
 use sea_orm::SqlxPostgresError;
 #[cfg(feature = "sqlite")]
@@ -30,7 +30,6 @@ use super::{
     event_scopes, head_position, read_events,
 };
 
-// TODO(#354): register a LogConsumerJob for each consumer with a log handler.
 /// Takes a log consumer under its lease, recovers publication and parked events, then advances the log.
 /// An idle run returns once another holder takes the consumer's position or it is retired or removed.
 pub struct LogConsumerJob {
@@ -125,6 +124,26 @@ impl Job for LogConsumerJob {
             Ok(())
         })
     }
+}
+
+/// One job per consumer with a log handler, each woken by the shared wake.
+pub fn log_jobs(
+    consumers: &[Arc<dyn ChangeConsumer>],
+    wake: &EventWake,
+) -> Result<Vec<Arc<dyn Job>>, EventError> {
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let mut jobs: Vec<Arc<dyn Job>> = Vec::new();
+    for consumer in consumers
+        .iter()
+        .filter(|consumer| consumer.after_commit().is_some())
+    {
+        jobs.push(Arc::new(LogConsumerJob::new(
+            consumer.clone(),
+            wake.clone(),
+            clock.clone(),
+        )?));
+    }
+    Ok(jobs)
 }
 
 pub(super) struct ConsumerRun<'a> {

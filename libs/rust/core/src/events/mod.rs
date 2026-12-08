@@ -8,6 +8,7 @@ pub use parked::*;
 pub use positions::*;
 pub use retention::*;
 pub use wake::*;
+pub use wire::*;
 
 mod consumer;
 #[expect(
@@ -24,3 +25,4 @@ mod parked;
 mod positions;
 mod retention;
 mod wake;
+mod wire;

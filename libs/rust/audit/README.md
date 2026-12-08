@@ -22,9 +22,11 @@ enables its database backend (`sqlite` or `postgres`) on `lorebay-core` and
 `lorebay-database`. Apply the Core event, Storage, Jobs, and Audit migrations
 before registering the consumer.
 
-Construct `AuditConsumer::new` with the Host's historical `AuditGate` and the
-map of event kinds and schema versions to record, every deletion kind
-included. Before accepting writes, register it with Core's
+`consumers(entitlements)` returns the consumer for Core's `event_kinds`, gated
+by `Entitlements::audit_enabled`; `lorebay-server` registers it. A Host that
+uses the crate directly constructs `AuditConsumer::new` with the Host's
+historical `AuditGate` and the map of event kinds and schema versions to
+record, every deletion kind included. Before accepting writes, register it with Core's
 `register_positions` and pass it to `EventLog::new`, so a deletion's own
 write records its entry, and run it with `LogConsumerJob`.
 A first registration starts at the current log head. Include the rules returned

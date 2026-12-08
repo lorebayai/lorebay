@@ -29,7 +29,6 @@ pub enum FactsReader {
 /// The names a moment may show, kept beside its event until retention releases them.
 /// A moment's facts are its only text; the event itself holds none.
 /// Call before `EventLog::append` in the same write, so an in-write consumer's hold finds the row.
-// TODO(#354): call from the write entry with each moment's names.
 pub async fn keep_moment_facts(
     transaction: &DatabaseTransaction,
     event: &Event,

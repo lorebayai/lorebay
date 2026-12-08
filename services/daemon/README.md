@@ -60,7 +60,7 @@ changes no process environment. Relative paths use the working directory.
 | `org.name` | `Team` | 1..100 characters, with at least one non-whitespace character |
 | `org.slug` | `team` | 1..63 lowercase ASCII letters, digits or hyphens, starting and ending with a letter or digit; words on the [shared reserved list](../../libs/rust/types/src/reserved.rs) and all one- or two-character words are refused |
 | `org.bootstrap` | `true` | Off refuses a users file |
-| `audit` | `false` | Parsed; no effect on `lorebayd` |
+| `audit` | `false` | On keeps an audit log for every org; a Personal namespace keeps none |
 | `identity.hash_key` | Required | 64 lowercase hex characters; generate once, share across processes, refused if missing |
 | `identity.access_token_lifetime_seconds` | `900` | 1..315360000 seconds |
 | `identity.refresh_token_lifetime_seconds` | `2592000` | 1..315360000 seconds |

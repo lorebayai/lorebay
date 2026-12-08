@@ -13,11 +13,11 @@ pub use person_request_input::*;
 pub use person_request_list::*;
 pub use person_request_revise::*;
 pub use person_requests::*;
-pub(crate) use space_access::tenant_space;
 pub use space_access::{
     Namespace, SpaceAccessError, SpaceReference, SpaceRole, SpaceRoleError, read_namespace,
     resolve_space,
 };
+pub(crate) use space_access::{role_in_space, tenant_space};
 pub use spaces::*;
 pub use task_access::TaskAccessError;
 pub use task_filter::*;

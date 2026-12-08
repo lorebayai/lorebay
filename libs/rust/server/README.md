@@ -69,7 +69,7 @@ moon run libs/rust/server:entities-check
 | `upload_concurrency_limit`, `upload_idle_timeout_seconds` | `4`, `30` | Concurrent uploads and upload read timeout |
 | `abandoned_file_lifetime_seconds`, `orphaned_file_lifetime_seconds` | `86400` | Abandoned and orphaned file cleanup ages |
 | `release.<surface>` | On, except `personal_spaces` | Overrides for Core and host surfaces; unknown names are ignored and logged |
-| `audit` | `false` | Parsed; no effect on `lorebayd` |
+| `audit` | `false` | On keeps an audit log for every org; a Personal namespace keeps none |
 | `storage` | Local key file under the data directory | Key file, object root and S3 settings |
 | `http`, `jobs`, `telemetry` | Each crate's defaults | HTTP proxies, leases and telemetry |
 | `notifier`, `notifications`, `previews`, `live` | Empty | Owning crate's configuration |
