@@ -3,10 +3,13 @@ use serde_json::{Value, json};
 
 use crate::helpers::{
     NEWEST_VERSION, Server, assert_problem, authorize_for, call_error, create_space, invoke,
-    knowledge_key, list_page, request, task_key,
+    knowledge_key, list_page, request, task_key, with_message,
 };
-use crate::person_requests::helpers::{requests_path, task_path};
+use crate::person_requests::helpers::{requests_path, submit_path};
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
+
+const MALFORMED: (StatusCode, &str) = (StatusCode::BAD_REQUEST, "validation.malformed");
+const FAILED: (StatusCode, &str) = (StatusCode::UNPROCESSABLE_ENTITY, "validation.failed");
 
 #[tokio::test]
 async fn create_task_names_invalid_body_fields() {
@@ -42,12 +45,9 @@ async fn create_task_names_invalid_body_fields() {
         arguments["space"] = json!(SPACE);
         let error = call_error(&server, &agent, "create_task", arguments).await;
         assert_error(&error, field, code, message);
+        assert_eq!(error["message"], "Bad Request");
         let response = request(&server, &agent, Method::POST, &tasks_path(), body).await;
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        let problem = response.json::<Value>().await.unwrap();
-        assert_eq!(problem["code"], error["code"]);
-        assert_eq!(problem["title"], error["message"]);
-        assert_eq!(problem["errors"], error["errors"]);
+        assert_problem(response, StatusCode::BAD_REQUEST, "validation.malformed").await;
     }
     let error = call_error(
         &server,
@@ -66,7 +66,7 @@ async fn create_task_names_invalid_body_fields() {
         ])
     );
     assert_eq!(
-        list_page(&server, &person, &tasks_path(), &[]).await["data"],
+        list_page(&server, &person, &tasks_path(), &[]).await["items"],
         json!([])
     );
     server.stop().await;
@@ -78,7 +78,6 @@ async fn create_request_names_invalid_action_fields() {
     let task = tasks::create(&server, &agent, SPACE, "Original").await;
     let original = tasks::read(&server, &person, &task_key(1)).await;
     for (body, field, code, message) in [
-        (json!({}), "action", "required", "`action` is required."),
         (
             json!({"action":"create", "summary":"Summary", "content":"Content"}),
             "name",
@@ -115,6 +114,12 @@ async fn create_request_names_invalid_action_fields() {
             "invalid",
             "`name` is not accepted.",
         ),
+    ] {
+        let error = request_errors(&server, &person, &agent, &task, (body, FAILED)).await;
+        assert_error(&error, field, code, message);
+    }
+    for (body, field, code, message) in [
+        (json!({}), "action", "required", "`action` is required."),
         (
             json!({"action":"delete", "target_key":knowledge_key(1), "a`b":"private-sentinel"}),
             "a`b",
@@ -122,15 +127,11 @@ async fn create_request_names_invalid_action_fields() {
             "`a`b` is not accepted.",
         ),
     ] {
-        let error = request_errors(&server, &person, &agent, &task, body).await;
+        let error = request_errors(&server, &person, &agent, &task, (body, MALFORMED)).await;
         assert_error(&error, field, code, message);
     }
     assert_refused_request_fields(&server, &agent, &task).await;
-    assert_eq!(tasks::read(&server, &person, &task_key(1)).await, original);
-    assert_eq!(
-        list_page(&server, &person, &requests_path(), &[]).await["data"],
-        json!([])
-    );
+    assert_nothing_requested(&server, &person, &original).await;
     server.stop().await;
 }
 
@@ -161,7 +162,7 @@ async fn create_request_names_wrongly_typed_body_fields() {
             "summary",
         ),
     ] {
-        let error = request_errors(&server, &person, &agent, &task, body).await;
+        let error = request_errors(&server, &person, &agent, &task, (body, MALFORMED)).await;
         assert_error(
             &error,
             field,
@@ -169,11 +170,7 @@ async fn create_request_names_wrongly_typed_body_fields() {
             &format!("`{field}` must be a string."),
         );
     }
-    assert_eq!(tasks::read(&server, &person, &task_key(1)).await, original);
-    assert_eq!(
-        list_page(&server, &person, &requests_path(), &[]).await["data"],
-        json!([])
-    );
+    assert_nothing_requested(&server, &person, &original).await;
     server.stop().await;
 }
 
@@ -183,13 +180,31 @@ async fn update_task_names_invalid_body_fields() {
     let task = tasks::create(&server, &agent, SPACE, "Original").await;
     let original = tasks::read(&server, &person, &task_key(1)).await;
     let path = format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap());
-    for changes in [
-        json!({"title":"Must not apply", "result_version":0}),
-        json!({"title":"Must not apply", "result_version":-1}),
-        json!({"title":"Must not apply", "result_version":false}),
-        json!({"title":"Must not apply", "result_version":"private-sentinel"}),
-        json!({"title":"Must not apply", "result_version":1.5}),
-        json!({"title":"Must not apply", "result_version":u64::MAX}),
+    for (changes, (status, code)) in [
+        (
+            json!({"title":"Must not apply", "result_version":0}),
+            FAILED,
+        ),
+        (
+            json!({"title":"Must not apply", "result_version":-1}),
+            FAILED,
+        ),
+        (
+            json!({"title":"Must not apply", "result_version":false}),
+            MALFORMED,
+        ),
+        (
+            json!({"title":"Must not apply", "result_version":"private-sentinel"}),
+            MALFORMED,
+        ),
+        (
+            json!({"title":"Must not apply", "result_version":1.5}),
+            MALFORMED,
+        ),
+        (
+            json!({"title":"Must not apply", "result_version":u64::MAX}),
+            MALFORMED,
+        ),
     ] {
         let mut arguments = changes.clone();
         arguments["task_id"] = task["task_id"].clone();
@@ -201,10 +216,10 @@ async fn update_task_names_invalid_body_fields() {
             "`result_version` must be a positive integer or null.",
         );
         let response = request(&server, &agent, Method::PATCH, &path, changes).await;
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        let problem = response.json::<Value>().await.unwrap();
-        assert_eq!(problem["code"], error["code"]);
-        assert_eq!(problem["errors"], error["errors"]);
+        let problem = assert_problem(response, status, code).await;
+        if status == StatusCode::UNPROCESSABLE_ENTITY {
+            assert_eq!(with_message(&problem["errors"]), error["errors"]);
+        }
     }
     let error = call_error(
         &server,
@@ -228,14 +243,9 @@ async fn create_task_reports_body_when_json_is_not_object() {
         Value::Null,
     ] {
         let response = request(&server, &agent, Method::POST, &tasks_path(), body.clone()).await;
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        let problem = response.json::<Value>().await.unwrap();
-        assert_error(
-            &problem,
-            "body",
-            "invalid",
-            "Expected a JSON object with the required fields.",
-        );
+        let problem =
+            assert_problem(response, StatusCode::BAD_REQUEST, "validation.malformed").await;
+        assert!(!problem.to_string().contains("private-sentinel"));
         let result = invoke(&server, &agent, "create_task", body, NEWEST_VERSION).await;
         assert_eq!(result["isError"], true);
         assert_error(
@@ -254,15 +264,10 @@ async fn create_task_reports_body_when_json_is_not_object() {
         .send()
         .await
         .unwrap();
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    assert_error(
-        &response.json::<Value>().await.unwrap(),
-        "body",
-        "invalid",
-        "Expected a JSON object with the required fields.",
-    );
+    let problem = assert_problem(response, StatusCode::BAD_REQUEST, "validation.malformed").await;
+    assert!(!problem.to_string().contains("private-sentinel"));
     assert_eq!(
-        list_page(&server, &person, &tasks_path(), &[]).await["data"],
+        list_page(&server, &person, &tasks_path(), &[]).await["items"],
         json!([])
     );
     server.stop().await;
@@ -273,20 +278,28 @@ async fn request_errors(
     person: &Value,
     agent: &Value,
     task: &Value,
-    body: Value,
+    (body, (status, code)): (Value, (StatusCode, &str)),
 ) -> Value {
     let mut arguments = body.clone();
     arguments["task_id"] = task["task_id"].clone();
-    let error = call_error(server, agent, "create_request", arguments).await;
-    for (caller, path) in [(agent, task_path(task)), (person, requests_path())] {
-        let response = request(server, caller, Method::POST, &path, body.clone()).await;
-        let problem =
-            assert_problem(response, StatusCode::BAD_REQUEST, "request.invalid_body").await;
-        assert_eq!(problem["code"], error["code"]);
-        assert_eq!(problem["title"], error["message"]);
-        assert_eq!(problem["errors"], error["errors"]);
+    let error = call_error(server, agent, "create_request", arguments.clone()).await;
+    assert_eq!(error["message"], "Bad Request");
+    for (caller, body) in [(agent, arguments), (person, body)] {
+        let response = request(server, caller, Method::POST, &submit_path(), body).await;
+        let problem = assert_problem(response, status, code).await;
+        if status == StatusCode::UNPROCESSABLE_ENTITY {
+            assert_eq!(with_message(&problem["errors"]), error["errors"]);
+        }
     }
     error
+}
+
+async fn assert_nothing_requested(server: &Server, person: &Value, original: &Value) {
+    assert_eq!(tasks::read(server, person, &task_key(1)).await, *original);
+    assert_eq!(
+        list_page(server, person, &requests_path(), &[]).await["items"],
+        json!([])
+    );
 }
 
 async fn assert_refused_request_fields(server: &Server, agent: &Value, task: &Value) {

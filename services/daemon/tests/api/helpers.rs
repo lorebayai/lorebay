@@ -2,8 +2,9 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use chrono::DateTime;
 use reqwest::StatusCode;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 pub use addresses::*;
 pub use database::{Directory, sqlite_database, wait_for_postgres_locks};
@@ -34,10 +35,50 @@ pub async fn assert_invalid_cursor_times(
         let forged = URL_SAFE_NO_PAD.encode(format!("{binding}\n{}", value(time)));
         assert_problem(
             list_response(path, server, tokens, &[("cursor", &forged)]).await,
-            StatusCode::BAD_REQUEST,
-            "request.invalid_query",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
         )
         .await;
+    }
+}
+
+pub fn millis(time: &Value) -> Value {
+    json!(
+        DateTime::parse_from_rfc3339(time.as_str().unwrap())
+            .unwrap()
+            .timestamp_millis()
+    )
+}
+
+pub fn with_message(errors: &Value) -> Value {
+    errors
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|error| {
+            let mut error = error.as_object().unwrap().clone();
+            let detail = error.remove("detail").unwrap();
+            error.insert("message".to_owned(), detail);
+            Value::Object(error)
+        })
+        .collect()
+}
+
+pub fn with_millis(value: Value) -> Value {
+    match value {
+        Value::Object(fields) => Value::Object(
+            fields
+                .into_iter()
+                .map(|(key, field)| match field {
+                    Value::String(_) if key == "time" || key.ends_with("_at") => {
+                        (key, millis(&field))
+                    }
+                    field => (key, with_millis(field)),
+                })
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.into_iter().map(with_millis).collect()),
+        value => value,
     }
 }
 

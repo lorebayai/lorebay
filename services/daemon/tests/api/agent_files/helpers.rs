@@ -4,8 +4,8 @@ use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::{Value, json};
 
-use crate::helpers::{Server, authorize_for, create_space, file_key, request, space_path};
-use crate::tasks::helpers::{SPACE, create};
+use crate::helpers::{Server, authorize_for, call, create_space, file_key, request, space_path};
+use crate::tasks::helpers::{SPACE, create, read, tasks_path};
 
 pub async fn prepare(server: &Server) -> (Value, Value, Value) {
     let person = server.tokens().await;
@@ -17,16 +17,27 @@ pub async fn prepare(server: &Server) -> (Value, Value, Value) {
 
 pub async fn set_status(server: &Server, tokens: &Value, task: &Value, status: &str) -> Value {
     let task_id = task["task_id"].as_str().unwrap();
-    let response = request(
-        server,
-        tokens,
-        Method::PATCH,
-        &format!("{}/tasks/{task_id}", space_path(SPACE)),
-        json!({"state":status}),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let task = response.json::<Value>().await.unwrap()["data"].clone();
+    let task = if status == "working" {
+        call(
+            server,
+            tokens,
+            "update_task",
+            json!({"task_id":task_id,"state":status}),
+        )
+        .await;
+        read(server, tokens, task["key"].as_str().unwrap()).await
+    } else {
+        let response = request(
+            server,
+            tokens,
+            Method::POST,
+            &format!("{}/{task_id}/finish", tasks_path()),
+            json!({"state":status}),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        response.json::<Value>().await.unwrap()
+    };
     assert_eq!(task["state"], status);
     task
 }

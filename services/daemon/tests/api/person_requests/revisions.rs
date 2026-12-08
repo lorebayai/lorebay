@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 use crate::helpers::{
     Server, assert_problem, authorize_for, call, call_error, knowledge_key, list_page, login,
-    request, request_key,
+    millis, request, request_key, with_millis,
 };
 use crate::tasks::helpers::{create as create_task, space_member};
 
@@ -33,7 +33,7 @@ async fn revise_request_keeps_key_and_records_person_and_each_agent() {
     assert_eq!(second["outdated"], false);
     assert_eq!(second["revised_by"], "alice");
     assert_eq!(second["reviser_agent_name"], Value::Null);
-    assert!(second["revised_at"].as_i64().unwrap() > 0);
+    assert!(millis(&second["revised_at"]).as_i64().unwrap() > 0);
     let third = call(
         &server,
         &peer,
@@ -141,12 +141,12 @@ async fn approve_create_refuses_taken_name_and_revise_delete_refreshes_snapshot(
             &server,
             &person,
             Method::POST,
-            &format!("{}/approve", by_key(&first)),
+            &format!("{}/approve", proposal_path(&first)),
             json!({"revision":1}),
         )
         .await,
         StatusCode::CONFLICT,
-        "person_request.outdated",
+        "knowledge.proposal_out_of_date",
     )
     .await;
     assert_eq!(entry(&server, &person, &key).await, original);
@@ -169,12 +169,12 @@ async fn approve_create_refuses_taken_name_and_revise_delete_refreshes_snapshot(
             &server,
             &person,
             Method::POST,
-            &format!("{}/approve", by_key(&second)),
+            &format!("{}/approve", proposal_path(&second)),
             json!({"revision":1}),
         )
         .await,
         StatusCode::CONFLICT,
-        "person_request.outdated",
+        "knowledge.proposal_out_of_date",
     )
     .await;
     let refreshed = revise(&server, &person, &second, json!({})).await;
@@ -323,13 +323,13 @@ async fn direct_knowledge_writes_refuse_old_version_and_apply_nothing() {
 }
 
 async fn refuse_other_decisions(server: &Server, person: &Value, third: &Value) {
-    for action in ["approve", "reject"] {
+    for action in ["approve", "decline"] {
         assert_problem(
             request(
                 server,
                 person,
                 Method::POST,
-                &format!("{}/{action}", by_key(&request_key(1))),
+                &format!("{}/{action}", proposal_path(&request_key(1))),
                 if action == "approve" {
                     json!({"revision":2})
                 } else {
@@ -338,7 +338,7 @@ async fn refuse_other_decisions(server: &Server, person: &Value, third: &Value) 
             )
             .await,
             StatusCode::CONFLICT,
-            "person_request.revision_changed",
+            "knowledge.proposal_changed",
         )
         .await;
     }
@@ -354,13 +354,13 @@ async fn refuse_other_decisions(server: &Server, person: &Value, third: &Value) 
         request(
             server,
             &bob,
-            Method::PATCH,
-            &by_key(&request_key(1)),
+            Method::POST,
+            &format!("{}/revisions", by_key(&request_key(1))),
             json!({"content":"Forbidden"}),
         )
         .await,
         StatusCode::FORBIDDEN,
-        "space.permission_required",
+        "access.role_not_allowed",
     )
     .await;
     assert_eq!(
@@ -396,7 +396,7 @@ async fn refuse_missing_versions(server: &Server, person: &Value, path: &str) {
 }
 
 fn assert_mcp_revision_record(web_record: &Value, mcp_record: &Value, was_outdated: bool) {
-    let mut expected = web_record.clone();
+    let mut expected = with_millis(web_record.clone());
     expected["space_key"] = json!("team");
     expected["space_name"] = json!("Team");
     expected["was_outdated"] = json!(was_outdated);
@@ -424,12 +424,12 @@ async fn refuse_outdated(server: &Server, person: &Value, key: &str) {
             server,
             person,
             Method::POST,
-            &format!("{}/approve", by_key(key)),
+            &format!("{}/approve", proposal_path(key)),
             json!({"revision":1}),
         )
         .await,
         StatusCode::CONFLICT,
-        "person_request.outdated",
+        "knowledge.proposal_out_of_date",
     )
     .await;
 }

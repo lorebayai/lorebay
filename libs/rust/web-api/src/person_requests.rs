@@ -1,24 +1,26 @@
-use axum::extract::DefaultBodyLimit;
-use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
 use axum::http::StatusCode;
-use axum::routing::{get, patch, post};
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use lorebay_core::{
-    KnowledgeChanges, KnowledgeTarget, NewKnowledgeEntry, PageOptions, PersonRequest,
-    PersonRequestContent, PersonRequestFilters, PersonRequestListItem, PersonRequestRejection,
-    PersonRequestSource, PersonRequestStatus, RevisedPersonRequest, SubmittedPersonRequest,
-    TaskTarget, approve_person_request, list_person_requests, read_person_request,
-    reject_person_request, revise_person_request, submit_person_request,
+    KnowledgeChanges, KnowledgeTarget, NewKnowledgeEntry, PersonRequest, PersonRequestAction,
+    PersonRequestContent, PersonRequestEntry, PersonRequestFilters, PersonRequestListItem,
+    PersonRequestRejection, PersonRequestSource, PersonRequestStatus, RevisedPersonRequest,
+    SubmittedPersonRequest, TaskTarget, approve_person_request, list_person_requests,
+    read_person_request, reject_person_request, revise_person_request, submit_person_request,
 };
-use lorebay_http::{Envelope, Meta};
-use lorebay_problem::FieldError;
+use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_types::Secret;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer, Serialize};
 use typed_builder::TypedBuilder;
 
+use crate::WebApiState;
+use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
 use crate::knowledge::{KNOWLEDGE_BODY_MAX_BYTES, present_string};
-use crate::{ApiCaller, WebApiError, WebApiState, invalid_json, invalid_query};
+use crate::pagination::{api_page, page_options};
+use crate::problems::ApiProblem;
+use crate::spaces::SpacePath;
+use crate::times::{api_time, optional_time};
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -35,31 +37,30 @@ pub(crate) struct SubmitRequest {
     summary: Option<String>,
     #[serde(default, deserialize_with = "present_string")]
     content: Option<String>,
+    #[serde(default, deserialize_with = "present_secret")]
+    task_id: Option<Secret<String>>,
 }
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct PersonRequestPath {
+pub(crate) struct RequestPath {
     space: String,
-    key: String,
+    request: String,
 }
 
+/// `proposal` is the request's key or ID; each request holds one proposal.
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct TaskPath {
+pub(crate) struct ProposalPath {
     space: String,
-    #[serde(rename = "task")]
-    task_id: Secret<String>,
+    proposal: String,
 }
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-#[serde(deny_unknown_fields)]
 pub(crate) struct ListQuery {
     status: Option<String>,
     keyword: Option<String>,
-    page_size: Option<String>,
-    cursor: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -89,35 +90,59 @@ pub(crate) struct ReviseRequest {
     content: Option<String>,
 }
 
-pub(crate) async fn revise<S: WebApiState>(
-    State(state): State<S>,
-    ApiCaller(caller): ApiCaller,
-    path: Result<Path<PersonRequestPath>, PathRejection>,
-    request: Result<Json<ReviseRequest>, JsonRejection>,
-) -> Result<Envelope<RevisedPersonRequest>, WebApiError> {
-    let Path(path) = path.map_err(|_| invalid_query("path"))?;
-    let Json(request) = request.map_err(invalid_json)?;
-    let changes =
-        if request.name.is_none() && request.summary.is_none() && request.content.is_none() {
-            None
-        } else {
-            Some(KnowledgeChanges::new(
-                request.name,
-                request.summary,
-                request.content,
-            )?)
-        };
-    let result = state
-        .library()
-        .run_write(async |write| {
-            revise_person_request(write, &caller, &path.space, &path.key, changes).await
-        })
-        .await?;
-    Ok(Envelope::builder().data(result).build())
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct PersonRequestListItemResponse {
+    key: String,
+    action: PersonRequestAction,
+    status: PersonRequestStatus,
+    requested_by: String,
+    requester_agent_name: Option<String>,
+    reviser_agent_name: Option<String>,
+    revised_by: Option<String>,
+    revised_at: Option<ApiTime>,
+    revision: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    outdated: Option<bool>,
+    target: Option<PersonRequestEntry>,
+    new_name: Option<String>,
+    new_summary: Option<String>,
+    created_at: ApiTime,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct PersonRequestResponse {
+    #[serde(flatten)]
+    details: PersonRequestListItemResponse,
+    new_content: Option<String>,
+    from_task_key: Option<String>,
+    base_version: Option<i64>,
+    decided_by: Option<String>,
+    decided_at: Option<ApiTime>,
+    reject_reason: Option<String>,
+    base_name: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct SubmittedResponse {
+    #[serde(flatten)]
+    request: PersonRequestResponse,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    task_title: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct RevisedResponse {
+    #[serde(flatten)]
+    request: PersonRequestResponse,
+    was_outdated: bool,
 }
 
 impl TryFrom<SubmitRequest> for PersonRequestContent {
-    type Error = WebApiError;
+    type Error = ApiProblem;
 
     fn try_from(value: SubmitRequest) -> Result<Self, Self::Error> {
         Ok(match value.action.as_str() {
@@ -145,7 +170,7 @@ impl TryFrom<SubmitRequest> for PersonRequestContent {
                 Self::Delete(KnowledgeTarget::new(value.target_name, value.target_key)?)
             }
             _ => {
-                return Err(invalid_field(
+                return Err(ApiProblem::invalid(
                     "action",
                     "invalid",
                     "`action` must be one of `change`, `create`, `delete`.",
@@ -155,161 +180,246 @@ impl TryFrom<SubmitRequest> for PersonRequestContent {
     }
 }
 
-pub(crate) async fn submit_person<S: WebApiState>(
-    State(state): State<S>,
-    ApiCaller(caller): ApiCaller,
-    path: Result<Path<String>, PathRejection>,
-    request: Result<Json<SubmitRequest>, JsonRejection>,
-) -> Result<(StatusCode, Envelope<SubmittedPersonRequest>), WebApiError> {
-    let Path(space) = path.map_err(|_| invalid_query("space"))?;
-    let Json(request) = request.map_err(invalid_json)?;
-    let content = request.try_into()?;
-    let result = state
-        .library()
-        .run_write(async |write| {
-            submit_person_request(write, &caller, PersonRequestSource::Space(&space), content).await
-        })
-        .await?;
-    Ok((
-        StatusCode::CREATED,
-        Envelope::builder().data(result).build(),
-    ))
+impl TryFrom<ListQuery> for PersonRequestFilters {
+    type Error = ApiProblem;
+
+    fn try_from(query: ListQuery) -> Result<Self, Self::Error> {
+        let status = query
+            .status
+            .as_deref()
+            .map(PersonRequestStatus::try_from)
+            .transpose()
+            .map_err(|_| {
+                ApiProblem::invalid(
+                    "status",
+                    "invalid",
+                    "Send `pending`, `approved` or `rejected`.",
+                )
+            })?;
+        Ok(Self::new(status, query.keyword)?)
+    }
 }
 
-pub(crate) async fn submit_agent<S: WebApiState>(
-    State(state): State<S>,
-    ApiCaller(caller): ApiCaller,
-    path: Result<Path<TaskPath>, PathRejection>,
-    request: Result<Json<SubmitRequest>, JsonRejection>,
-) -> Result<(StatusCode, Envelope<SubmittedPersonRequest>), WebApiError> {
-    let Path(path) = path.map_err(|_| invalid_query("path"))?;
-    let Json(request) = request.map_err(invalid_json)?;
-    let content = request.try_into()?;
-    let source = PersonRequestSource::Task(TaskTarget {
-        path_space: Some(&path.space),
-        task_id: path.task_id.expose(),
-    });
-    let result = state
-        .library()
-        .run_write(async |write| submit_person_request(write, &caller, source, content).await)
-        .await?;
-    Ok((
-        StatusCode::CREATED,
-        Envelope::builder().data(result).build(),
-    ))
+impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
+    type Error = ApiProblem;
+
+    fn try_from(item: PersonRequestListItem) -> Result<Self, Self::Error> {
+        Ok(Self::builder()
+            .key(item.key)
+            .action(item.action)
+            .status(item.status)
+            .requested_by(item.requested_by)
+            .requester_agent_name(item.requester_agent_name)
+            .reviser_agent_name(item.reviser_agent_name)
+            .revised_by(item.revised_by)
+            .revised_at(optional_time(item.revised_at)?)
+            .revision(item.revision)
+            .outdated(item.outdated)
+            .target(item.target)
+            .new_name(item.new_name)
+            .new_summary(item.new_summary)
+            .created_at(api_time(item.created_at)?)
+            .build())
+    }
+}
+
+impl TryFrom<PersonRequest> for PersonRequestResponse {
+    type Error = ApiProblem;
+
+    fn try_from(request: PersonRequest) -> Result<Self, Self::Error> {
+        Ok(Self::builder()
+            .details(PersonRequestListItemResponse::try_from(request.details)?)
+            .new_content(request.new_content)
+            .from_task_key(request.from_task_key)
+            .base_version(request.base_version)
+            .decided_by(request.decided_by)
+            .decided_at(optional_time(request.decided_at)?)
+            .reject_reason(request.reject_reason)
+            .base_name(request.base_name)
+            .build())
+    }
+}
+
+impl TryFrom<SubmittedPersonRequest> for SubmittedResponse {
+    type Error = ApiProblem;
+
+    fn try_from(submitted: SubmittedPersonRequest) -> Result<Self, Self::Error> {
+        Ok(Self::builder()
+            .request(PersonRequestResponse::try_from(submitted.person_request)?)
+            .task_title(submitted.task_title)
+            .build())
+    }
+}
+
+impl TryFrom<RevisedPersonRequest> for RevisedResponse {
+    type Error = ApiProblem;
+
+    fn try_from(revised: RevisedPersonRequest) -> Result<Self, Self::Error> {
+        Ok(Self::builder()
+            .request(PersonRequestResponse::try_from(revised.person_request)?)
+            .was_outdated(revised.was_outdated)
+            .build())
+    }
 }
 
 pub(crate) async fn list<S: WebApiState>(
     State(state): State<S>,
-    ApiCaller(caller): ApiCaller,
-    path: Result<Path<String>, PathRejection>,
-    query: Result<Query<ListQuery>, QueryRejection>,
-) -> Result<Envelope<Vec<PersonRequestListItem>>, WebApiError> {
-    let Path(space) = path.map_err(|_| invalid_query("space"))?;
-    let Query(query) = query.map_err(|_| invalid_query("query"))?;
-    let options = PageOptions::from_text(query.page_size.as_deref(), query.cursor)
-        .map_err(|_| invalid_query("page_size"))?;
-    let status = query
-        .status
-        .as_deref()
-        .map(PersonRequestStatus::try_from)
-        .transpose()
-        .map_err(|_| invalid_query("status"))?;
-    let filters = PersonRequestFilters::new(status, query.keyword)?;
-    let page = list_person_requests(state.library(), &caller, &space, options, filters).await?;
-    Ok(Envelope::builder()
-        .data(page.items)
-        .meta(Meta::builder().next_cursor(page.next_cursor).build())
-        .build())
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<SpacePath>,
+    page: PageQuery,
+    ApiQuery(query): ApiQuery<ListQuery>,
+) -> Result<Json<Page<PersonRequestListItemResponse>>, ApiProblem> {
+    let filters = query.try_into()?;
+    let page = list_person_requests(
+        state.library(),
+        &caller,
+        &path.space,
+        page_options(&page),
+        filters,
+    )
+    .await?;
+    Ok(Json(api_page(page)?))
 }
 
 pub(crate) async fn read<S: WebApiState>(
     State(state): State<S>,
-    ApiCaller(caller): ApiCaller,
-    path: Result<Path<PersonRequestPath>, PathRejection>,
-) -> Result<Envelope<PersonRequest>, WebApiError> {
-    let Path(path) = path.map_err(|_| invalid_query("path"))?;
-    let result = read_person_request(state.library(), &caller, &path.space, &path.key).await?;
-    Ok(Envelope::builder().data(result).build())
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<RequestPath>,
+) -> Result<Json<PersonRequestResponse>, ApiProblem> {
+    let request = read_person_request(state.library(), &caller, &path.space, &path.request).await?;
+    Ok(Json(request.try_into()?))
+}
+
+pub(crate) async fn submit<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<SpacePath>,
+    ApiJson(mut request): ApiJson<SubmitRequest, KNOWLEDGE_BODY_MAX_BYTES>,
+) -> Result<(StatusCode, Json<SubmittedResponse>), ApiProblem> {
+    let task_id = request.task_id.take();
+    let content = request.try_into()?;
+    let source = match &task_id {
+        Some(task_id) => PersonRequestSource::Task(TaskTarget {
+            path_space: Some(&path.space),
+            task_id: task_id.expose(),
+        }),
+        None => PersonRequestSource::Space(&path.space),
+    };
+    let submitted = state
+        .library()
+        .run_write(async |write| submit_person_request(write, &caller, source, content).await)
+        .await?;
+    Ok((StatusCode::CREATED, Json(submitted.try_into()?)))
+}
+
+pub(crate) async fn revise<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<RequestPath>,
+    ApiJson(request): ApiJson<ReviseRequest, KNOWLEDGE_BODY_MAX_BYTES>,
+) -> Result<(StatusCode, Json<RevisedResponse>), ApiProblem> {
+    let changes =
+        if request.name.is_none() && request.summary.is_none() && request.content.is_none() {
+            None
+        } else {
+            Some(KnowledgeChanges::new(
+                request.name,
+                request.summary,
+                request.content,
+            )?)
+        };
+    let revised = state
+        .library()
+        .run_write(async |write| {
+            revise_person_request(write, &caller, &path.space, &path.request, changes).await
+        })
+        .await?;
+    Ok((StatusCode::CREATED, Json(revised.try_into()?)))
 }
 
 pub(crate) async fn approve<S: WebApiState>(
     State(state): State<S>,
-    ApiCaller(caller): ApiCaller,
-    path: Result<Path<PersonRequestPath>, PathRejection>,
-    request: Result<Json<DecisionRequest>, JsonRejection>,
-) -> Result<Envelope<PersonRequest>, WebApiError> {
-    let Path(path) = path.map_err(|_| invalid_query("path"))?;
-    let Json(request) = request.map_err(invalid_json)?;
-    let result = state
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<ProposalPath>,
+    ApiJson(request): ApiJson<DecisionRequest>,
+) -> Result<Json<PersonRequestResponse>, ApiProblem> {
+    let approved = state
         .library()
         .run_write(async |write| {
-            approve_person_request(write, &caller, &path.space, &path.key, request.revision).await
+            approve_person_request(
+                write,
+                &caller,
+                &path.space,
+                &path.proposal,
+                request.revision,
+            )
+            .await
         })
         .await?;
-    Ok(Envelope::builder().data(result).build())
+    Ok(Json(approved.try_into()?))
 }
 
-pub(crate) async fn reject<S: WebApiState>(
+pub(crate) async fn decline<S: WebApiState>(
     State(state): State<S>,
-    ApiCaller(caller): ApiCaller,
-    path: Result<Path<PersonRequestPath>, PathRejection>,
-    request: Result<Json<RejectRequest>, JsonRejection>,
-) -> Result<Envelope<PersonRequest>, WebApiError> {
-    let Path(path) = path.map_err(|_| invalid_query("path"))?;
-    let Json(request) = request.map_err(invalid_json)?;
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<ProposalPath>,
+    ApiJson(request): ApiJson<RejectRequest>,
+) -> Result<Json<PersonRequestResponse>, ApiProblem> {
     let rejection = PersonRequestRejection::new(request.reason, request.revision)?;
-    let result = state
+    let declined = state
         .library()
         .run_write(async |write| {
-            reject_person_request(write, &caller, &path.space, &path.key, rejection).await
+            reject_person_request(write, &caller, &path.space, &path.proposal, rejection).await
         })
         .await?;
-    Ok(Envelope::builder().data(result).build())
-}
-
-fn required(field: &str, value: Option<String>) -> Result<String, WebApiError> {
-    value.ok_or_else(|| invalid_field(field, "required", &format!("`{field}` is required.")))
-}
-
-fn refuse_fields(fields: &[(&str, &Option<String>)]) -> Result<(), WebApiError> {
-    if let Some((field, _)) = fields.iter().find(|(_, value)| value.is_some()) {
-        return Err(invalid_field(
-            field,
-            "invalid",
-            &format!("`{field}` is not accepted."),
-        ));
-    }
-    Ok(())
-}
-
-fn invalid_field(field: &str, code: &str, message: &str) -> WebApiError {
-    WebApiError::InvalidBody(vec![
-        FieldError::builder()
-            .field(field)
-            .code(code)
-            .message(message)
-            .build(),
-    ])
+    Ok(Json(declined.try_into()?))
 }
 
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {
     Router::new()
         .route(
-            "/spaces/{space}/requests",
-            get(list::<S>).merge(
-                post(submit_person::<S>).layer(DefaultBodyLimit::max(KNOWLEDGE_BODY_MAX_BYTES)),
-            ),
+            "/namespaces/{namespace}/spaces/{space}/requests",
+            get(list::<S>),
         )
         .route(
-            "/spaces/{space}/tasks/{task}/requests",
-            post(submit_agent::<S>).layer(DefaultBodyLimit::max(KNOWLEDGE_BODY_MAX_BYTES)),
+            "/namespaces/{namespace}/spaces/{space}/requests/{request}",
+            get(read::<S>),
         )
         .route(
-            "/spaces/{space}/requests/{key}",
-            get(read::<S>)
-                .merge(patch(revise::<S>).layer(DefaultBodyLimit::max(KNOWLEDGE_BODY_MAX_BYTES))),
+            "/namespaces/{namespace}/spaces/{space}/requests/{request}/revisions",
+            post(revise::<S>),
         )
-        .route("/spaces/{space}/requests/{key}/approve", post(approve::<S>))
-        .route("/spaces/{space}/requests/{key}/reject", post(reject::<S>))
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/knowledge/propose",
+            post(submit::<S>),
+        )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/approve",
+            post(approve::<S>),
+        )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/decline",
+            post(decline::<S>),
+        )
+}
+
+fn present_secret<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Secret<String>>, D::Error> {
+    present_string(deserializer).map(|value| value.map(Secret::from))
+}
+
+fn required(field: &str, value: Option<String>) -> Result<String, ApiProblem> {
+    value.ok_or_else(|| ApiProblem::invalid(field, "required", format!("`{field}` is required.")))
+}
+
+fn refuse_fields(fields: &[(&str, &Option<String>)]) -> Result<(), ApiProblem> {
+    if let Some((field, _)) = fields.iter().find(|(_, value)| value.is_some()) {
+        return Err(ApiProblem::invalid(
+            field,
+            "invalid",
+            format!("`{field}` is not accepted."),
+        ));
+    }
+    Ok(())
 }
