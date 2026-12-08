@@ -19,6 +19,8 @@ fileGroups:
     - "/libs/rust/telemetry/src/**/*"
     - "/libs/rust/types/src/**/*"
     - "/libs/rust/web-api/src/**/*"
+  rust-tests:
+    - "/libs/rust/core/tests/api/helpers/sqlite_busy.rs"
 
   entities:
     - "/ci/generate-entities.sh"

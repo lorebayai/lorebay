@@ -104,7 +104,7 @@ async fn list_tools_returns_seventeen_tools_in_fixed_order() {
 }
 
 #[tokio::test]
-async fn list_resources_returns_request_card() {
+async fn read_resource_returns_listed_request_card() {
     let server = Server::start().await;
     let agent = server.authorize_agent("MCP agent").await;
     let token = agent.tokens["access_token"].as_str().unwrap();
@@ -117,14 +117,6 @@ async fn list_resources_returns_request_card() {
     assert_eq!(resources[0]["name"], "request-card");
     assert_eq!(resources[0]["title"], "Request card");
     assert_request_card_metadata(&resources[0]);
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn read_resource_returns_request_card() {
-    let server = Server::start().await;
-    let agent = server.authorize_agent("MCP agent").await;
-    let token = agent.tokens["access_token"].as_str().unwrap();
     let read = mcp_request(
         &server,
         "resources/read",
