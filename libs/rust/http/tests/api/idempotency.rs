@@ -755,6 +755,7 @@ async fn retention_deletes_expired_records_and_counters() -> Result<()> {
 
     let leases: Arc<dyn JobLeases> = Arc::new(InProcessLeases::default());
     let settings = RunnerSettings::builder()
+        .parts(Arc::default())
         .database(database.clone())
         .leases(leases)
         .roles(vec![ProcessRole::Work])

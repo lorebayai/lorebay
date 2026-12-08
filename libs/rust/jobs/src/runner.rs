@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use chrono::Utc;
 use lorebay_database::{Database, WriteError};
+use lorebay_types::Parts;
 use sea_orm::sea_query::OnConflict;
 use sea_orm::{ColumnTrait, Condition, DbErr, EntityTrait, QueryFilter, Set};
 use thiserror::Error;
@@ -24,6 +25,7 @@ pub struct RunnerSettings {
     pub database: Database,
     pub leases: Arc<dyn JobLeases>,
     pub roles: Vec<ProcessRole>,
+    pub parts: Arc<Parts>,
 }
 
 #[derive(Debug, Error)]
@@ -81,7 +83,14 @@ impl JobRunner {
         };
         let claims = claims
             .into_iter()
-            .map(|job| tokio::spawn(run_claims(job, settings.database.clone(), stop.clone())))
+            .map(|job| {
+                tokio::spawn(run_claims(
+                    job,
+                    settings.database.clone(),
+                    settings.parts.clone(),
+                    stop.clone(),
+                ))
+            })
             .collect();
         Ok(RunningJobs {
             stop,
@@ -91,7 +100,7 @@ impl JobRunner {
     }
 }
 
-/// A runner's active jobs. Dropping this handle signals them to stop.
+/// A runner's active jobs. Dropping this handle aborts its jobs.
 pub struct RunningJobs {
     stop: CancellationToken,
     supervisor: Option<JoinHandle<()>>,
@@ -102,11 +111,13 @@ impl RunningJobs {
     /// Lets jobs finish their current steps, frees their leases and closes the lease session.
     pub async fn stop(mut self) {
         self.stop.cancel();
-        if let Some(task) = self.supervisor.take() {
+        if let Some(task) = self.supervisor.as_mut() {
             join_runner(task).await;
         }
-        for task in self.claims.drain(..) {
+        self.supervisor = None;
+        while let Some(task) = self.claims.last_mut() {
             join_runner(task).await;
+            self.claims.pop();
         }
     }
 }
@@ -114,6 +125,12 @@ impl RunningJobs {
 impl Drop for RunningJobs {
     fn drop(&mut self) {
         self.stop.cancel();
+        if let Some(task) = &self.supervisor {
+            task.abort();
+        }
+        for task in &self.claims {
+            task.abort();
+        }
     }
 }
 
@@ -156,11 +173,12 @@ impl RestartBackoff {
 pub(crate) async fn run_job_once(
     job: Arc<dyn Job>,
     database: Database,
+    parts: Arc<Parts>,
     stop: CancellationToken,
 ) -> RunOutcome {
     // Each run owns its stall receiver, so a report can only cancel the run that sent it.
     let (stalls, mut reports) = unbounded_channel();
-    let context = JobContext::new(database, stop, stalls, job.key().to_owned());
+    let context = JobContext::new(database, parts, stop, stalls, job.key().to_owned());
     if context.is_stopping() {
         return RunOutcome::Ended;
     }
@@ -276,12 +294,22 @@ fn check_lease_bindings(
     Ok(())
 }
 
-async fn run_claims(job: Arc<dyn Job>, database: Database, stop: CancellationToken) {
+async fn run_claims(
+    job: Arc<dyn Job>,
+    database: Database,
+    parts: Arc<Parts>,
+    stop: CancellationToken,
+) {
     let mut backoff = RestartBackoff::default();
     let mut running = JoinSet::new();
     while !stop.is_cancelled() {
         let started = Instant::now();
-        running.spawn(run_job_once(job.clone(), database.clone(), stop.clone()));
+        running.spawn(run_job_once(
+            job.clone(),
+            database.clone(),
+            parts.clone(),
+            stop.clone(),
+        ));
         if let Some(Err(error)) = running.join_next().await {
             error!(job = job.key(), %error, "claims-rows job task failed");
         }
@@ -294,7 +322,7 @@ async fn run_claims(job: Arc<dyn Job>, database: Database, stop: CancellationTok
     }
 }
 
-async fn join_runner(task: JoinHandle<()>) {
+async fn join_runner(task: &mut JoinHandle<()>) {
     if let Err(error) = task.await {
         error!(%error, "job supervision task failed");
     }

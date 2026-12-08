@@ -678,6 +678,7 @@ pub async fn start(database: &Database, jobs: Vec<Arc<dyn Job>>) -> RunningJobs 
     let leases: Arc<dyn JobLeases> = Arc::new(InProcessLeases::default());
     JobRunner::start(
         RunnerSettings::builder()
+            .parts(Arc::default())
             .database(database.clone())
             .leases(leases)
             .roles(vec![ProcessRole::Work])

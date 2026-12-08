@@ -11,12 +11,11 @@ one call, `free`, `heartbeat` and `close`.
 advisory locks on a dedicated connection. `JobRunner` starts jobs for the
 configured roles and supervises their leases, restarts and shutdown. A job
 uses `JobContext` to reach the database, bound each step and observe
-shutdown. `every` ticks immediately and then at a positive interval until
-the job stops, skipping missed ticks.
-`run_job` runs serial rounds at a positive interval, starting after one
-interval and skipping missed ticks. Shutdown lets its active round finish,
-and dropping the future cancels it. Pass retention rules to `jobs` to
-register the leased `RetentionJob`, which deletes expired rows in batches,
+shutdown and the server's assembled parts. Dropping `RunningJobs` aborts its
+jobs. `every` ticks immediately and then at a positive interval until
+the job stops, skipping missed ticks; `every_after` waits one interval first.
+Pass retention rules to `jobs` to register the leased `RetentionJob`, which
+deletes expired rows in batches,
 children first. `load_job_cursor` reads the last committed sweep position,
 and `save_job_cursor` saves progress in the same transaction as the work.
 Add the crate's `migrations()` to create `job_lease` and `job_cursor`.

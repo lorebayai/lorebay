@@ -1,9 +1,11 @@
 use std::future::{Future, pending};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
 use futures_util::future::BoxFuture;
 use lorebay_database::{Database, LEASE_CLASS};
+use lorebay_types::Parts;
 use serde::Deserialize;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::time::timeout;
@@ -56,6 +58,7 @@ pub enum RunMode {
 /// | 8 | `event_retention` | `EVENT_RETENTION_LEASE` | `lorebay-core` |
 /// | 9 | `notifications_retention` | `NOTIFICATIONS_RETENTION_LEASE` | `lorebay-notifications` |
 /// | 10 | `events.notifications_rebuild` (even generations) | `NOTIFICATIONS_REBUILD_LEASE` | `lorebay-notifications` |
+/// | 11 | `sign_in_cleanup` | `SIGN_IN_CLEANUP_LEASE` | `lorebay-auth` |
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct LeaseKey {
     class: i32,
@@ -90,6 +93,7 @@ impl LeaseKey {
 #[derive(Clone, Debug)]
 pub struct JobContext {
     database: Database,
+    parts: Arc<Parts>,
     stop: CancellationToken,
     stalls: UnboundedSender<String>,
     key: String,
@@ -98,6 +102,11 @@ pub struct JobContext {
 impl JobContext {
     pub fn database(&self) -> &Database {
         &self.database
+    }
+
+    /// The server's assembled ports and states.
+    pub fn parts(&self) -> &Parts {
+        &self.parts
     }
 
     pub fn is_stopping(&self) -> bool {
@@ -120,12 +129,14 @@ impl JobContext {
 
     pub(crate) fn new(
         database: Database,
+        parts: Arc<Parts>,
         stop: CancellationToken,
         stalls: UnboundedSender<String>,
         key: String,
     ) -> Self {
         Self {
             database,
+            parts,
             stop,
             stalls,
             key,

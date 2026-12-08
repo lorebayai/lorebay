@@ -576,6 +576,44 @@ async fn stop_holds_lease_until_active_step_finishes() -> Result<()> {
 }
 
 #[tokio::test]
+async fn dropped_stop_aborts_unfinished_jobs() -> Result<()> {
+    let database = test_database().await?;
+    let (leases, observer) = database.leases_for_two_processes();
+    let key = LeaseKey::new(900);
+    let job = Arc::new(DrainingJob {
+        job: CountingJob::new("drain", RunMode::Leased(key)),
+        entered: Notify::new(),
+        stopping: Notify::new(),
+        finish: Notify::new(),
+    });
+    let claims = Arc::new(DrainingJob {
+        job: CountingJob::new("drain_claims", RunMode::ClaimsRows),
+        entered: Notify::new(),
+        stopping: Notify::new(),
+        finish: Notify::new(),
+    });
+    let runner =
+        JobRunner::start(database.settings(leases), vec![job.clone(), claims.clone()]).await?;
+    timeout(Duration::from_secs(1), job.entered.notified()).await?;
+    timeout(Duration::from_secs(1), claims.entered.notified()).await?;
+    assert!(
+        timeout(Duration::from_millis(200), runner.stop())
+            .await
+            .is_err()
+    );
+    eventually(Duration::from_secs(1), || job.job.active() == 0)
+        .await
+        .context("leased job stays active after stop is dropped")?;
+    eventually(Duration::from_secs(1), || claims.job.active() == 0)
+        .await
+        .context("claims job stays active after stop is dropped")?;
+    let mut session = observer.open().await?;
+    assert_eq!(session.try_take(&[key]).await?, [key]);
+    session.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn stalled_leased_job_yields_to_another_runner() -> Result<()> {
     let database = test_database().await?;
     let (first, second) = database.leases_for_two_processes();

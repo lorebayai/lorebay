@@ -8,7 +8,6 @@ use std::time::Duration;
 use anyhow::{Context, Error, Result};
 use axum::Router;
 use axum::extract::FromRef;
-use futures_util::future::BoxFuture;
 use lorebay_auth::{
     AccountStore, AuthState, ConsentPages, FileUserStore, Identity, OrgTenant, UserStore,
     default_account_store, default_bot_check, default_consent_pages, default_sign_in_methods,
@@ -19,7 +18,10 @@ use lorebay_core::{
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, MigrateError, migrate};
 use lorebay_http::{DatabaseRateLimitStore, RateLimitStore, default_rate_limit_store};
-use lorebay_jobs::{Job, JobLeases, default_job_leases};
+use lorebay_jobs::{
+    InProcessLeases, Job, JobLeases, JobRunner, LeaseBackend, PostgresLeases, RunnerSettings,
+    RunningJobs,
+};
 use lorebay_live::default_live_bus;
 use lorebay_mcp::McpTool;
 use lorebay_notifications::{NotificationType, TypeRegistry, core_types, default_notifier};
@@ -32,7 +34,6 @@ use lorebay_types::{Bases, Clock, Parts, Surface, SystemClock};
 use sea_orm::{DatabaseConnection, DbBackend};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::watch;
-use tokio::task::JoinSet;
 use tokio::time::{sleep, timeout};
 
 use crate::bases::resolve as resolve_bases;
@@ -50,11 +51,6 @@ use crate::{
 };
 use crate::{discovery, server_setting};
 
-// TODO(#347): replace host worker loops with registered jobs.
-/// Starts one host loop from the opened parts; it returns once `stopped` turns true.
-pub type WorkerStart =
-    Box<dyn FnOnce(&Parts, watch::Receiver<bool>) -> Result<BoxFuture<'static, ()>> + Send>;
-
 /// Where every host builds its server.
 pub struct Server;
 
@@ -67,7 +63,6 @@ pub struct ServerBuilder {
     jobs: Vec<Arc<dyn Job>>,
     mcp_tools: Vec<McpTool>,
     mcp_server_name: String,
-    workers: Vec<WorkerStart>,
     migrations: HostMigrations,
     notification_types: Vec<NotificationType>,
     purge_functions: Vec<Arc<dyn PurgeFunction>>,
@@ -87,7 +82,6 @@ impl Server {
         parts.insert(default_account_store(&config.identity));
         parts.insert(default_bot_check(&config.identity));
         parts.insert(default_entitlements(&config.core));
-        parts.insert(default_job_leases(&config.jobs));
         parts.insert(default_key_provider(&config.storage));
         parts.insert(default_live_bus(&config.live));
         parts.insert(default_notifier(&config.notifier));
@@ -108,7 +102,6 @@ impl Server {
             jobs: Vec::new(),
             mcp_tools: Vec::new(),
             mcp_server_name: DEFAULT_MCP_SERVER_NAME.to_owned(),
-            workers: Vec::new(),
             migrations: HostMigrations::default(),
             notification_types: Vec::new(),
             purge_functions: Vec::new(),
@@ -125,7 +118,7 @@ impl ServerBuilder {
     }
 
     /// Creates the data directory, opens stores and returns the Public router;
-    /// starts no workers and leaves the database open.
+    /// starts no jobs and leaves the database open.
     /// Bootstraps or renames the org and synchronizes users-file people,
     /// removing absent people's credentials and memberships.
     pub async fn build(mut self) -> Result<Router> {
@@ -155,11 +148,6 @@ impl ServerBuilder {
 
     pub fn entitlements(mut self, entitlements: Arc<dyn Entitlements>) -> Self {
         self.parts.insert(entitlements);
-        self
-    }
-
-    pub fn job_leases(mut self, job_leases: Arc<dyn JobLeases>) -> Self {
-        self.parts.insert(job_leases);
         self
     }
 
@@ -249,7 +237,7 @@ impl ServerBuilder {
         .await
     }
 
-    /// Builds, starts workers and serves until shutdown, then drains for at most
+    /// Builds, starts jobs and serves until shutdown, then drains for at most
     /// ten seconds before closing the database.
     async fn serve(
         mut self,
@@ -258,24 +246,14 @@ impl ServerBuilder {
     ) -> Result<()> {
         let (routers, ready, database) = self.assemble().await?;
         let result = async {
-            let (stop_workers, workers_stopped) = watch::channel(false);
-            let pending = self
-                .workers
-                .into_iter()
-                .map(|start| start(&self.parts, workers_stopped.clone()))
-                .collect::<Result<Vec<_>>>()?;
-            let mut workers = JoinSet::new();
-            for worker in pending {
-                workers.spawn(worker);
-            }
-            serve_until_shutdown(
-                listeners,
-                routers,
-                (ready, stop_workers),
-                &mut workers,
-                shutdown,
-            )
-            .await
+            let settings = RunnerSettings::builder()
+                .database(self.parts.get::<Database>().context("missing Database")?)
+                .leases(job_leases(&self.config)?)
+                .roles(self.config.roles)
+                .parts(Arc::new(self.parts))
+                .build();
+            let jobs = JobRunner::start(settings, self.jobs).await?;
+            serve_until_shutdown(listeners, routers, ready, jobs, shutdown).await
         }
         .await;
         let closed = database.close().await.context("could not close database");
@@ -284,13 +262,6 @@ impl ServerBuilder {
             (Err(error), Ok(())) => Err(error),
             (Ok(()), closed) => closed,
         }
-    }
-
-    // TODO(#347): replace host worker loops with registered jobs.
-    /// Registers host loops started by `run` and stopped during shutdown.
-    pub fn workers(mut self, workers: Vec<WorkerStart>) -> Self {
-        self.workers = workers;
-        self
     }
 
     async fn assemble(&mut self) -> Result<(Routers, Arc<AtomicBool>, DatabaseConnection)> {
@@ -311,7 +282,7 @@ impl ServerBuilder {
         self.parts.insert(erasure);
         self.parts
             .insert([oss_consumers(&self.config), take(&mut self.consumers)].concat());
-        self.parts.insert(jobs);
+        self.jobs = jobs;
         self.parts.insert(take(&mut self.mcp_tools));
         let (released, surfaces) = released(&self.config, self.surfaces);
         self.parts.insert(released);
@@ -503,11 +474,10 @@ const DEFAULT_MCP_SERVER_NAME: &str = "Lorebay";
 async fn serve_until_shutdown(
     listeners: Listeners,
     routers: Routers,
-    control: (Arc<AtomicBool>, watch::Sender<bool>),
-    workers: &mut JoinSet<()>,
+    ready: Arc<AtomicBool>,
+    jobs: RunningJobs,
     shutdown: impl Future<Output = ()> + Send,
 ) -> Result<()> {
-    let (ready, stop_workers) = control;
     let (stop, stopped) = watch::channel(false);
     listeners.log_addresses()?;
     let server = listeners.serve(routers, stopped);
@@ -517,9 +487,12 @@ async fn serve_until_shutdown(
     tokio::select! {
         biased;
         () = shutdown => {},
-        result = &mut server => return result,
+        result = &mut server => {
+            ready.store(false, Ordering::Release);
+            let _ = timeout(SHUTDOWN_TIMEOUT, jobs.stop()).await;
+            return result;
+        },
     }
-    let _ = stop_workers.send(true);
     ready.store(false, Ordering::Release);
     tracing::info!("shutdown begun; readiness disabled");
     let drain = async {
@@ -531,29 +504,29 @@ async fn serve_until_shutdown(
             let _ = stop.send(true);
             server.await
         };
-        let (result, ()) = tokio::join!(drain_server, finish_workers(workers));
+        let (result, ()) = tokio::join!(drain_server, jobs.stop());
         result
     };
     match timeout(SHUTDOWN_TIMEOUT, drain).await {
         Ok(result) => result?,
         Err(_) => {
-            tracing::warn!("shutdown deadline reached; closing remaining connections and workers");
-            workers.abort_all();
-            finish_workers(workers).await;
+            tracing::warn!("shutdown deadline reached; closing remaining connections and jobs");
         }
     }
     tracing::info!("stopped");
     Ok(())
 }
 
-async fn finish_workers(workers: &mut JoinSet<()>) {
-    while let Some(result) = workers.join_next().await {
-        if let Err(error) = result
-            && !error.is_cancelled()
-        {
-            tracing::error!(%error, "background job task failed");
-        }
-    }
+fn job_leases(config: &ServerConfig) -> Result<Arc<dyn JobLeases>> {
+    Ok(match config.jobs.leases {
+        LeaseBackend::InProcess => Arc::new(InProcessLeases::default()),
+        LeaseBackend::Postgres => Arc::new(PostgresLeases::new(
+            config
+                .database_url
+                .clone()
+                .context("missing database_url")?,
+        )),
+    })
 }
 
 fn migration_failure(error: MigrateError) -> Error {

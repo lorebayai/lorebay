@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use lorebay_database::Database;
+use lorebay_types::Parts;
 use tokio::task::{Id, JoinError, JoinHandle, JoinSet};
 use tokio::time::error::Elapsed;
 use tokio::time::{Instant, Interval, MissedTickBehavior, interval_at, timeout};
@@ -16,6 +17,7 @@ use crate::{Job, JobLeases, LeaseKey, LeaseSession, RunnerSettings};
 
 pub(crate) struct Supervisor {
     database: Database,
+    parts: Arc<Parts>,
     leases: Arc<dyn JobLeases>,
     stop: CancellationToken,
     jobs: BTreeMap<LeaseKey, LeasedJob>,
@@ -33,6 +35,7 @@ impl Supervisor {
     ) -> Self {
         Self {
             database: settings.database.clone(),
+            parts: settings.parts.clone(),
             leases: settings.leases.clone(),
             stop,
             jobs: jobs
@@ -155,6 +158,7 @@ impl Supervisor {
         let task = self.running.spawn(run_job_once(
             leased.job.clone(),
             self.database.clone(),
+            self.parts.clone(),
             self.stop.clone(),
         ));
         self.runs.insert(task.id(), RunningLease { key, started });

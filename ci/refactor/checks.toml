@@ -30,7 +30,7 @@ checks = [
   { id = "C23", fixed_by = 350, state = "pending", run = "cargo test --locked orphan_scan_lists_only_storage_root" },
   { id = "C24", fixed_by = 341, state = "enforced", run = "cargo test --locked one_migration_lock_one_ordered_run" },
   { id = "C25", fixed_by = 356, state = "pending", run = "cargo test --locked rate_limiter_conformance && cargo test --locked job_lease_conformance" },
-  { id = "C26", fixed_by = 347, state = "pending", run = "cargo test --locked core_timers_set_from_config" },
+  { id = "C26", fixed_by = 347, state = "enforced", run = "cargo test --locked core_timers_set_from_config" },
   { id = "C27", fixed_by = 357, state = "pending", run = '''test -z "$(git ls-files -- 'tests/e2e/*.py')"''' },
   { id = "C29", fixed_by = 346, state = "enforced", run = '''! git ls-files | grep -qE '(^|/)app/api/(.+/)?route\.[cm]?[jt]sx?$' ''' },
   { id = "C30", fixed_by = 343, state = "enforced", run = "bash ci/refactor/checks/C30.sh" },

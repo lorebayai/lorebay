@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use lorebay_database::RetentionRule;
 use lorebay_jobs::Job;
@@ -12,7 +13,10 @@ pub(crate) fn oss_jobs(config: &ServerConfig) -> Vec<Arc<dyn Job>> {
         lorebay_storage::jobs(),
         lorebay_jobs::jobs(oss_retention_rules(config)),
         lorebay_notifications::jobs(),
-        lorebay_auth::jobs(),
+        lorebay_auth::jobs(
+            Duration::from_secs(config.credential_cleanup_interval_seconds),
+            config.timers.oauth_client_unused,
+        ),
     ]
     .concat()
 }

@@ -1,8 +1,64 @@
 use std::sync::Arc;
+use std::time::Duration;
 
-use lorebay_jobs::Job;
+use anyhow::Result;
+use futures_util::future::BoxFuture;
+use lorebay_database::Database;
+use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every_after};
+use typed_builder::TypedBuilder;
 
-pub fn jobs() -> Vec<Arc<dyn Job>> {
-    // TODO(#348): return the per-org job and the OAuth cleanup jobs.
-    Vec::new()
+pub fn jobs(cleanup_interval: Duration, oauth_client_unused: Duration) -> Vec<Arc<dyn Job>> {
+    // TODO(#348): return the per-org job.
+    vec![Arc::new(SignInCleanupJob {
+        interval: cleanup_interval,
+        unused_client: oauth_client_unused,
+    })]
+}
+
+const SIGN_IN_CLEANUP_LEASE: LeaseKey = LeaseKey::new(11);
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct SignInCleanupJob {
+    interval: Duration,
+    unused_client: Duration,
+}
+
+impl Job for SignInCleanupJob {
+    fn key(&self) -> &str {
+        "sign_in_cleanup"
+    }
+    fn role(&self) -> ProcessRole {
+        ProcessRole::Work
+    }
+    fn mode(&self) -> RunMode {
+        RunMode::Leased(SIGN_IN_CLEANUP_LEASE)
+    }
+    fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
+        let tick_context = context.clone();
+        let unused_client = self.unused_client;
+        Box::pin(every_after(context, self.interval, async move || {
+            let context = tick_context.clone();
+            context
+                .step(remove_round(context.database(), unused_client))
+                .await;
+            Ok(())
+        }))
+    }
+}
+
+async fn remove_round(database: &Database, unused_client_lifetime: Duration) {
+    tracing::debug!("expired credential cleanup started");
+    match crate::remove_expired_credentials(database, unused_client_lifetime).await {
+        Ok(removed) => tracing::info!(
+            authorization_codes = removed.authorization_codes,
+            device_sign_in_requests = removed.device_sign_in_requests,
+            person_sign_ins = removed.person_sign_ins,
+            agent_sign_ins = removed.agent_sign_ins,
+            refresh_token_history = removed.refresh_token_history,
+            unused_clients = removed.unused_clients,
+            "expired credential cleanup finished"
+        ),
+        Err(error) => tracing::error!(%error, "expired credential cleanup failed"),
+    }
 }

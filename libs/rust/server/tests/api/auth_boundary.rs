@@ -21,6 +21,7 @@ use lorebay_core::{
 };
 use lorebay_database::{Database, DatabaseOptions, is_database_timeout};
 use lorebay_http::{ClientIp, RateLimitStore};
+use lorebay_jobs::ProcessRole;
 use lorebay_server::{LocalDirectory, Server, ServerCommand};
 use lorebay_types::Parts;
 use lorebay_web_api::LocalFilesError;
@@ -49,8 +50,8 @@ use url::{Position, Url, form_urlencoded};
 use uuid::Uuid;
 
 use crate::helpers::{
-    Commit, Fixture, Records, WriteBoundary, assert_sqlite_busy, observed_library, public_listener,
-    recording_library, rollback_library, set_sqlite_busy_timeout, start_then_stop,
+    Commit, Fixture, Records, WriteBoundary, assert_sqlite_busy, host_job, observed_library,
+    public_listener, recording_library, rollback_library, set_sqlite_busy_timeout, start_then_stop,
     wait_for_database_lock_waiters, wait_for_person_tenant_lock,
 };
 
@@ -199,18 +200,24 @@ async fn with_mounted(
     config.internal_listen_address = Some("127.0.0.1:0".parse()?);
     config.render_listen_address = Some("127.0.0.1:0".parse()?);
     let (send_auth, receive_auth) = oneshot::channel();
-    let builder = Server::builder(config).workers(vec![Box::new(move |parts, _| {
-        let mut caller_parts = Parts::default();
-        caller_parts.insert(
-            parts
-                .get::<Arc<dyn RateLimitStore>>()
-                .context("missing RateLimitStore")?,
-        );
-        send_auth
-            .send((lorebay_auth::state(parts)?, caller_parts))
-            .map_err(|_| anyhow::anyhow!("auth receiver closed"))?;
-        Ok(Box::pin(async {}))
-    })]);
+    let builder = Server::builder(config).jobs(vec![host_job(
+        "host.auth",
+        ProcessRole::Work,
+        4,
+        move |context| {
+            let parts = context.parts();
+            let mut caller_parts = Parts::default();
+            caller_parts.insert(
+                parts
+                    .get::<Arc<dyn RateLimitStore>>()
+                    .context("missing RateLimitStore")?,
+            );
+            send_auth
+                .send((lorebay_auth::state(parts)?, caller_parts))
+                .map_err(|_| anyhow::anyhow!("auth receiver closed"))?;
+            Ok(())
+        },
+    )]);
     let (dispatch, listening) = public_listener();
     let serving = tokio::spawn(
         builder

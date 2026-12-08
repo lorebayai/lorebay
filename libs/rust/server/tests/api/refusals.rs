@@ -4,16 +4,15 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
 use axum::routing::get;
-use futures_util::future::BoxFuture;
 use lorebay_config::SectionsError;
-use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode};
+use lorebay_jobs::{Job, ProcessRole};
 use lorebay_notifications::core_types;
 use lorebay_server::{HostRoute, Listener, LocalDirectory, Server, ServerConfig, ServerError};
 use lorebay_storage::purge_functions;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-use crate::helpers::Fixture;
+use crate::helpers::{Fixture, host_job};
 
 const MOUNTED_PATHS: &[&str] = &[
     "/v1/discovery",
@@ -249,8 +248,8 @@ async fn assert_collision(fixture: &Fixture, mut host: HostRoute, expected: Opti
 async fn duplicate_job_fails_startup_with_its_key() {
     let fixture = Fixture::new().await;
     let jobs: Vec<Arc<dyn Job>> = vec![
-        Arc::new(HostJob("ref.job", 1)),
-        Arc::new(HostJob("ref.job", 2)),
+        host_job("ref.job", ProcessRole::Work, 1, |_| Ok(())),
+        host_job("ref.job", ProcessRole::Work, 2, |_| Ok(())),
     ];
     let error = Server::builder(fixture.config.clone())
         .jobs(jobs)
@@ -262,8 +261,8 @@ async fn duplicate_job_fails_startup_with_its_key() {
     );
     assert!(error.to_string().contains("ref.job"));
     let jobs: Vec<Arc<dyn Job>> = vec![
-        Arc::new(HostJob("ref.one", 1)),
-        Arc::new(HostJob("ref.two", 1)),
+        host_job("ref.one", ProcessRole::Work, 1, |_| Ok(())),
+        host_job("ref.two", ProcessRole::Work, 1, |_| Ok(())),
     ];
     let error = Server::builder(fixture.config.clone())
         .jobs(jobs)
@@ -316,26 +315,6 @@ async fn duplicate_purge_function_fails_startup_with_its_scope_kind_and_cause() 
         assert!(error.to_string().contains(item));
     }
     fixture.close().await;
-}
-
-struct HostJob(&'static str, i32);
-
-impl Job for HostJob {
-    fn key(&self) -> &str {
-        self.0
-    }
-    fn role(&self) -> ProcessRole {
-        ProcessRole::Work
-    }
-    fn mode(&self) -> RunMode {
-        RunMode::Leased(LeaseKey::in_class(123, self.1))
-    }
-    fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, anyhow::Result<()>> {
-        Box::pin(async move {
-            context.stopped().await;
-            Ok(())
-        })
-    }
 }
 
 #[tokio::test]

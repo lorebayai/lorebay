@@ -288,6 +288,14 @@ impl Server {
         self.task.wait_for_worker_event(message).await
     }
 
+    pub fn worker_events_so_far(&mut self) -> Vec<WorkerEvent> {
+        let mut events: Vec<_> = self.task.buffered.drain(..).collect();
+        while let Ok(event) = self.task.logs.try_recv() {
+            events.push(event);
+        }
+        events
+    }
+
     pub async fn startup_org_defaults(&mut self) -> Vec<WorkerEvent> {
         self.task.wait_for_worker_event("listening").await;
         self.task
@@ -856,7 +864,14 @@ async fn read_addresses(
             && entry["fields"]["message"] == "listening"
         {
             let address = |key| -> Result<SocketAddr> {
-                entry["fields"][key]
+                // A role without Public or Render probes readiness through Internal.
+                let value = &entry["fields"][key];
+                let value = if value.is_null() {
+                    &entry["fields"]["internal_listen_address"]
+                } else {
+                    value
+                };
+                value
                     .as_str()
                     .with_context(|| format!("listening event lacks {key}"))?
                     .parse()

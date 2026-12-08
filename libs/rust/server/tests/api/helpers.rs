@@ -19,6 +19,7 @@ use lorebay_core::{
     SpaceRoles, WriteRecord, WriteScope, create_tenant,
 };
 use lorebay_database::{Database, DatabaseOptions, begin_read};
+use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode};
 use lorebay_server::{LocalDirectory, Server, ServerCommand, ServerConfig};
 use lorebay_testkit::database::{PostgresDatabase, SqliteFile, postgres, sqlite};
 use lorebay_types::Secret;
@@ -173,9 +174,10 @@ pub async fn start_then_stop(mut config: ServerConfig) -> Result<()> {
     config.internal_listen_address = Some("127.0.0.1:0".parse()?);
     config.render_listen_address = Some("127.0.0.1:0".parse()?);
     let (started, ready) = oneshot::channel();
-    let builder = Server::builder(config).workers(vec![Box::new(move |_, _| {
+    let role = config.roles[0];
+    let builder = Server::builder(config).jobs(vec![host_job("host.start", role, 3, move |_| {
         let _ = started.send(());
-        Ok(Box::pin(async {}))
+        Ok(())
     })]);
     let serving = tokio::spawn(builder.command(ServerCommand::Serve).run());
     if let Err(error) = ready.await {
@@ -545,4 +547,50 @@ impl Visit for ListenerAddress {
             self.2 = value.parse().ok();
         }
     }
+}
+
+pub struct HostJob<F> {
+    pub key: &'static str,
+    pub role: ProcessRole,
+    pub lease: i32,
+    pub started: Mutex<Option<F>>,
+}
+
+impl<F> Job for HostJob<F>
+where
+    F: FnOnce(&JobContext) -> Result<()> + Send,
+{
+    fn key(&self) -> &str {
+        self.key
+    }
+    fn role(&self) -> ProcessRole {
+        self.role
+    }
+    fn mode(&self) -> RunMode {
+        RunMode::Leased(LeaseKey::in_class(123, self.lease))
+    }
+    fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let callback = self.started.lock().unwrap().take();
+            if let Some(callback) = callback {
+                callback(context)?;
+            }
+            context.stopped().await;
+            Ok(())
+        })
+    }
+}
+
+pub fn host_job(
+    key: &'static str,
+    role: ProcessRole,
+    lease: i32,
+    started: impl FnOnce(&JobContext) -> Result<()> + Send + 'static,
+) -> Arc<dyn Job> {
+    Arc::new(HostJob {
+        key,
+        role,
+        lease,
+        started: Mutex::new(Some(started)),
+    })
 }
