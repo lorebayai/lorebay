@@ -10,6 +10,7 @@ pub struct Model {
     #[sea_orm(column_type = "Text", unique)]
     pub code_hash: String,
     pub account_id: Uuid,
+    pub tenant_id: Uuid,
     pub oauth_client_id: Option<Uuid>,
     #[sea_orm(column_type = "Text")]
     pub redirect_uri: String,

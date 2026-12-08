@@ -52,6 +52,10 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- CLI and agent sign-ins, OAuth authorization codes and approved device
+  requests bind their tenant; CLI sign-ins also bind their linked org person,
+  `last_used_at` and device name `Lorebay CLI`, preserved across refresh.
+  Existing databases must be recreated.
 - Registered jobs run in their configured process roles under the selected
   `jobs.leases` adapter. Work processes start retention and credential cleanup,
   and the daemon's four cleanups share Postgres advisory leases across
@@ -251,6 +255,10 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** `person_sign_in`, `agent_sign_in`, `oauth_code` and
+  `device_sign_in_request` add tenant-binding columns (`person_sign_in`
+  also adds `person_id`, `device_name` and `last_used_at`); recreate
+  existing databases.
 - **Breaking:** remove `ServerBuilder::workers`, `WorkerStart`,
   `ServerBuilder::job_leases`, `ServerConfig::unused_client_lifetime_seconds`
   and `lorebay_jobs::run_job`.

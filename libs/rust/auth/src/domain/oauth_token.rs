@@ -126,8 +126,7 @@ async fn exchange_code(
             .await?;
     }
     let (id, tokens) = if is_cli {
-        person_sign_in::create_sign_in(state, &transaction, code.account_id, &account.username)
-            .await?
+        person_sign_in::create_sign_in(state, &transaction, code.account_id, &account).await?
     } else {
         create_agent(state, &transaction, code.clone(), &account.username, now).await?
     };
@@ -217,6 +216,7 @@ async fn create_agent(
     let model = ActiveModel {
         id: Set(id),
         account_id: Set(code.account_id),
+        tenant_id: Set(code.tenant_id),
         oauth_client_id: Set(code.oauth_client_id.ok_or(TokenError::InvalidGrant)?),
         name: Set(code.agent_name.ok_or(TokenError::InvalidGrant)?),
         random_id: Set(random_id),

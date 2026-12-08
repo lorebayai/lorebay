@@ -111,6 +111,7 @@ pub(crate) async fn request_device_code(
             user_code_hash: Set(sha256_hex(normalize_user_code(&codes.user_code).expose())),
             status: Set(DeviceStatus::Pending.as_str().to_owned()),
             account_id: Set(None),
+            tenant_id: Set(None),
             created_at: Set(stored_time(now)?),
             expires_at: Set(stored_time(
                 now + state.config.device_request_lifetime_seconds as i64 * MILLIS_PER_SECOND,
@@ -224,6 +225,7 @@ pub(crate) async fn decide_device_request(
                 .await?
                 .ok_or(LoginError::Unauthorized)?;
             model.account_id = Set(Some(require_stored_id(&caller.account_id)?));
+            model.tenant_id = Set(Some(require_stored_id(&caller.tenant_id)?));
             DeviceStatus::Approved
         }
         DeviceDecision::Decline => DeviceStatus::Declined,
@@ -310,12 +312,15 @@ async fn complete_device_request(
     row: &Model,
 ) -> Result<Tokens, DeviceError> {
     let account_id = row.account_id.as_ref().ok_or(DeviceError::InvalidGrant)?;
-    // TODO(#351): read the tenant from the CLI sign-in request.
-    let tenant_id = state.org_tenant.get().ok_or(DeviceError::InvalidGrant)?;
-    let account = linked_person(transaction, *account_id, tenant_id)
+    let tenant_id = row
+        .tenant_id
+        .as_ref()
+        .ok_or(DeviceError::InvalidGrant)?
+        .to_string();
+    let person = linked_person(transaction, *account_id, &tenant_id)
         .await?
         .ok_or(DeviceError::InvalidGrant)?;
-    let (_, tokens) = create_sign_in(state, transaction, *account_id, &account.username).await?;
+    let (_, tokens) = create_sign_in(state, transaction, *account_id, &person).await?;
     Ok(tokens)
 }
 

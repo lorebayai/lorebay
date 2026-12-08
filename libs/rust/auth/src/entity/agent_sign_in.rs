@@ -9,6 +9,7 @@ pub struct Model {
     pub id: Uuid,
     #[sea_orm(unique_key = "agent_sign_in_account_name")]
     pub account_id: Uuid,
+    pub tenant_id: Uuid,
     pub oauth_client_id: Uuid,
     #[sea_orm(column_type = "Text", unique_key = "agent_sign_in_account_name")]
     pub name: String,

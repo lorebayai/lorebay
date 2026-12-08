@@ -25,11 +25,19 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     Account,
+    #[sea_orm(has_many = "super::person_sign_in::Entity")]
+    PersonSignIn,
 }
 
 impl Related<super::account::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Account.def()
+    }
+}
+
+impl Related<super::person_sign_in::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::PersonSignIn.def()
     }
 }
 

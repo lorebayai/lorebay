@@ -18,17 +18,22 @@ pub(super) enum AgentSignIn {
     RefreshExpiresAt,
     RefreshTokenHash,
     Table,
+    TenantId,
 }
 
 #[derive(DeriveIden)]
 pub(super) enum PersonSignIn {
     AccountId,
     CreatedAt,
+    DeviceName,
     ExpiresAt,
     Id,
+    LastUsedAt,
+    PersonId,
     RandomId,
     RefreshTokenHash,
     Table,
+    TenantId,
 }
 
 #[derive(DeriveIden)]
@@ -58,6 +63,7 @@ pub(super) enum OauthCode {
     RedirectUri,
     ReplacesSignInId,
     Table,
+    TenantId,
 }
 
 #[derive(DeriveIden)]
@@ -71,6 +77,7 @@ pub(super) enum DeviceSignInRequest {
     PollIntervalSeconds,
     Status,
     Table,
+    TenantId,
     UserCodeHash,
 }
 

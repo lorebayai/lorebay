@@ -7,7 +7,7 @@ use std::time::Duration;
 use uuid::Uuid;
 
 use anyhow::{Context, anyhow};
-use lorebay_core::{TenantError, lock_tenant_for_write};
+use lorebay_core::{Person, TenantError, lock_tenant_for_write};
 use lorebay_database::Database;
 use lorebay_http::{RateLimitStore, address_key};
 use lorebay_types::{Parts, Secret, now_millis, sha256_hex};
@@ -187,7 +187,7 @@ pub(crate) async fn log_in(
     let person = active_linked_person(&transaction, tenant, link)
         .await?
         .ok_or(LoginError::Unauthorized)?;
-    let (_, tokens) = create_sign_in(state, &transaction, account.id, &person.username).await?;
+    let (_, tokens) = create_sign_in(state, &transaction, account.id, &person).await?;
     database.commit_write(transaction).await?;
     reset_rate_limit(state.identity.rate_limits.as_ref(), &address_key).await?;
     Ok(tokens)
@@ -399,11 +399,13 @@ pub(crate) async fn verify(
         .build())
 }
 
+const CLI_DEVICE_NAME: &str = "Lorebay CLI";
+
 pub(crate) async fn create_sign_in(
     state: &AuthState,
     transaction: &DatabaseTransaction,
     account: Uuid,
-    username: &str,
+    person: &Person,
 ) -> Result<(Uuid, Tokens), LoginError> {
     let now = now_millis().map_err(anyhow::Error::from)?;
     let random_id = random_uuid().map_err(anyhow::Error::from)?;
@@ -411,7 +413,7 @@ pub(crate) async fn create_sign_in(
     let tokens = issue_tokens(
         state,
         TokenSubject::builder()
-            .username(username)
+            .username(person.username.as_str())
             .random_id(encode_random_id(random_id).as_str())
             .kind(TokenKind::PersonSignIn)
             .build(),
@@ -419,12 +421,17 @@ pub(crate) async fn create_sign_in(
         now,
     )?;
     let id = primary_key();
+    let created_at = stored_time(now)?;
     let model = ActiveModel {
         id: Set(id),
         account_id: Set(account),
+        tenant_id: Set(require_stored_id(&person.tenant_id)?),
+        person_id: Set(require_stored_id(&person.id)?),
+        device_name: Set(CLI_DEVICE_NAME.to_owned()),
         random_id: Set(random_id),
         refresh_token_hash: Set(sha256_hex(refresh_token.expose())),
-        created_at: Set(stored_time(now)?),
+        created_at: Set(created_at),
+        last_used_at: Set(created_at),
         expires_at: Set(stored_time(sign_in_expiry(state, now))?),
     };
     PersonSignInRepository::builder()

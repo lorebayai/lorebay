@@ -177,6 +177,7 @@ async fn issue_code<C: ConnectionTrait>(
         id: Set(primary_key()),
         code_hash: Set(sha256_hex(code.expose())),
         account_id: Set(require_stored_id(&caller.account_id)?),
+        tenant_id: Set(require_stored_id(&caller.tenant_id)?),
         oauth_client_id: Set(oauth_client_id),
         redirect_uri: Set(input.redirect_uri.clone()),
         code_challenge: Set(input.code_challenge.clone()),

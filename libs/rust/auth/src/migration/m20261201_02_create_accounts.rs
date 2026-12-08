@@ -5,6 +5,7 @@ use sea_orm_migration::schema::{
 };
 
 use super::identifiers::*;
+use super::index;
 
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
@@ -16,6 +17,13 @@ impl MigrationTrait for Migration {
         manager.create_table(account_identity()).await?;
         manager.create_table(account_person()).await?;
         manager.create_table(person_sign_in()).await?;
+        manager
+            .create_index(index(
+                "person_sign_in_last_used_at_idx",
+                PersonSignIn::Table,
+                [PersonSignIn::LastUsedAt],
+            ))
+            .await?;
         manager.create_table(device_sign_in_request()).await?;
         Ok(())
     }
@@ -26,14 +34,31 @@ fn person_sign_in() -> TableCreateStatement {
         .table(PersonSignIn::Table)
         .col(uuid(PersonSignIn::Id).primary_key())
         .col(uuid(PersonSignIn::AccountId))
+        .col(uuid(PersonSignIn::TenantId))
+        .col(uuid(PersonSignIn::PersonId))
+        .col(text(PersonSignIn::DeviceName))
         .col(uuid_uniq(PersonSignIn::RandomId))
         .col(text_uniq(PersonSignIn::RefreshTokenHash))
         .col(timestamp_with_time_zone(PersonSignIn::CreatedAt))
+        .col(timestamp_with_time_zone(PersonSignIn::LastUsedAt))
         .col(timestamp_with_time_zone(PersonSignIn::ExpiresAt))
         .foreign_key(
             ForeignKey::create()
+                .name("person_sign_in_account_id_fkey")
                 .from(PersonSignIn::Table, PersonSignIn::AccountId)
                 .to(Account::Table, Account::Id),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("person_sign_in_tenant_id_fkey")
+                .from(PersonSignIn::Table, PersonSignIn::TenantId)
+                .to(SpaceTenant::Table, SpaceTenant::Id),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("person_sign_in_person_id_fkey")
+                .from(PersonSignIn::Table, PersonSignIn::PersonId)
+                .to(AccountPerson::Table, AccountPerson::PersonId),
         )
         .to_owned()
 }
@@ -46,6 +71,7 @@ fn device_sign_in_request() -> TableCreateStatement {
         .col(text_uniq(DeviceSignInRequest::UserCodeHash))
         .col(text(DeviceSignInRequest::Status))
         .col(uuid_null(DeviceSignInRequest::AccountId))
+        .col(uuid_null(DeviceSignInRequest::TenantId))
         .col(timestamp_with_time_zone(DeviceSignInRequest::CreatedAt))
         .col(timestamp_with_time_zone(DeviceSignInRequest::ExpiresAt))
         .col(big_integer(DeviceSignInRequest::PollIntervalSeconds))
@@ -53,10 +79,22 @@ fn device_sign_in_request() -> TableCreateStatement {
             DeviceSignInRequest::LastPolledAt,
         ))
         .check(Expr::col(DeviceSignInRequest::Status).is_in(["pending", "approved", "declined"]))
+        .check((
+            "device_sign_in_request_account_id_tenant_id_check",
+            Expr::col(DeviceSignInRequest::AccountId)
+                .is_null()
+                .eq(Expr::col(DeviceSignInRequest::TenantId).is_null()),
+        ))
         .foreign_key(
             ForeignKey::create()
                 .from(DeviceSignInRequest::Table, DeviceSignInRequest::AccountId)
                 .to(Account::Table, Account::Id),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("device_sign_in_request_tenant_id_fkey")
+                .from(DeviceSignInRequest::Table, DeviceSignInRequest::TenantId)
+                .to(SpaceTenant::Table, SpaceTenant::Id),
         )
         .to_owned()
 }
