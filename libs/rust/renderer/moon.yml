@@ -18,7 +18,7 @@ tasks:
   image:
     toolchains: ["system"]
     # The first container from a new image unpacks its layers; the warm-up keeps that wait out of the timed scenarios.
-    script: "docker build --build-arg PROFILE=dev --tag lorebay-renderer:test --file Dockerfile ../../.. && docker build --tag lorebay-renderer-probe:test tests/probe && docker run --rm --network none --entrypoint /bin/true lorebay-renderer:test"
+    script: "docker buildx build --load --cache-from type=gha,scope=renderer --build-arg PROFILE=dev --tag lorebay-renderer:test --file Dockerfile ../../.. && docker buildx build --load --tag lorebay-renderer-probe:test tests/probe && docker run --rm --network none --entrypoint /bin/true lorebay-renderer:test"
     inputs:
       - "@group(rust)"
       - "Dockerfile"

@@ -51,3 +51,20 @@ jobs:
       - name: Build Renderer Tests
         if: steps.cargo-cache.outputs.cache-hit != 'true'
         run: cargo test --package lorebay-renderer --locked --no-run
+
+  renderer:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repo
+        uses: actions/checkout@v7.0.1
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v4.4.1
+      - name: Cache Renderer Dependencies
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          file: libs/rust/renderer/Dockerfile
+          target: deps
+          build-args: PROFILE=dev
+          cache-from: type=gha,scope=renderer
+          cache-to: type=gha,scope=renderer,mode=max

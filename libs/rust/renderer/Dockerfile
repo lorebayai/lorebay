@@ -1,6 +1,7 @@
-FROM rust:1.100.1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS build
 # Tests build the dev profile; every shipped image is release.
 ARG PROFILE=release
+
+FROM rust:1.100.1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS chef
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
@@ -16,7 +17,20 @@ RUN case "$(uname -m)" in \
         "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8125/pdfium-linux-${arch}.tgz" \
     && echo "${sum}  pdfium.tgz" | sha256sum --check - \
     && tar --extract --gzip --file pdfium.tgz lib/libpdfium.so
+RUN cargo install --locked cargo-chef --version 0.1.78
 WORKDIR /repo
+
+FROM chef AS planner
+COPY . .
+RUN cargo chef prepare --recipe-path recipe.json
+
+FROM chef AS deps
+ARG PROFILE
+COPY --from=planner /repo/recipe.json recipe.json
+RUN cargo chef cook --locked --profile "$PROFILE" --package lorebay-renderer --features sidecar --recipe-path recipe.json
+
+FROM deps AS build
+ARG PROFILE
 COPY . .
 RUN cargo build --locked --profile "$PROFILE" --package lorebay-renderer --features sidecar --bin lorebay-renderer \
     && if [ "$PROFILE" = dev ]; then out=debug; else out="$PROFILE"; fi \
