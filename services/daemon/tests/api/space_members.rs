@@ -11,17 +11,7 @@ pub(super) mod helpers;
 
 #[tokio::test]
 async fn add_space_member_fails_when_caller_is_agent() {
-    let (server, owner) = setup().await;
-    let agent = authorize_for(&server, &owner, "Owner agent").await;
-    let before = list(&server, &owner, &members_path()).await;
-    assert_problem(
-        mutation(&server, &agent, Method::POST, "bob", "contributor").await,
-        StatusCode::FORBIDDEN,
-        "auth.person_required",
-    )
-    .await;
-    assert_eq!(list(&server, &owner, &members_path()).await, before);
-    server.stop().await;
+    assert_agent_refused(Method::POST, None, "contributor").await;
 }
 
 #[tokio::test]
@@ -146,18 +136,7 @@ async fn add_space_member_fails_when_username_is_not_in_users_file() {
 
 #[tokio::test]
 async fn change_space_member_role_fails_when_caller_is_agent() {
-    let (server, owner) = setup().await;
-    let agent = authorize_for(&server, &owner, "Owner agent").await;
-    add(&server, &owner, "bob", "viewer").await;
-    let before = list(&server, &owner, &members_path()).await;
-    assert_problem(
-        mutation(&server, &agent, Method::PATCH, "bob", "contributor").await,
-        StatusCode::FORBIDDEN,
-        "auth.person_required",
-    )
-    .await;
-    assert_eq!(list(&server, &owner, &members_path()).await, before);
-    server.stop().await;
+    assert_agent_refused(Method::PATCH, Some("viewer"), "contributor").await;
 }
 
 #[tokio::test]
@@ -334,18 +313,7 @@ async fn remove_space_member_blocks_person_and_their_agent() {
 
 #[tokio::test]
 async fn remove_space_member_fails_when_caller_is_agent() {
-    let (server, owner) = setup().await;
-    let agent = authorize_for(&server, &owner, "Owner agent").await;
-    add(&server, &owner, "bob", "contributor").await;
-    let before = list(&server, &owner, &members_path()).await;
-    assert_problem(
-        mutation(&server, &agent, Method::DELETE, "bob", "").await,
-        StatusCode::FORBIDDEN,
-        "auth.person_required",
-    )
-    .await;
-    assert_eq!(list(&server, &owner, &members_path()).await, before);
-    server.stop().await;
+    assert_agent_refused(Method::DELETE, Some("contributor"), "").await;
 }
 
 #[tokio::test]
@@ -494,6 +462,23 @@ async fn list_space_members_omits_person_when_account_was_removed_from_users_fil
     let owner = server.tokens().await;
     assert_target_role(&server, &owner, "alice", "owner").await;
     assert_hidden_space(&server, &bob).await;
+    server.stop().await;
+}
+
+async fn assert_agent_refused(method: Method, bob_role: Option<&str>, role: &str) {
+    let (server, owner) = setup().await;
+    let agent = authorize_for(&server, &owner, "Owner agent").await;
+    if let Some(bob_role) = bob_role {
+        add(&server, &owner, "bob", bob_role).await;
+    }
+    let before = list(&server, &owner, &members_path()).await;
+    assert_problem(
+        mutation(&server, &agent, method, "bob", role).await,
+        StatusCode::FORBIDDEN,
+        "auth.person_required",
+    )
+    .await;
+    assert_eq!(list(&server, &owner, &members_path()).await, before);
     server.stop().await;
 }
 

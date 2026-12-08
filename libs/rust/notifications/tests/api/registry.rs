@@ -364,27 +364,18 @@ fn registry_renders_registered_type() -> Result<()> {
 }
 
 #[test]
-fn registry_skips_unknown_type() -> Result<()> {
+fn registry_skips_unknown_type_and_unreadable_fields() -> Result<()> {
     let registry = TypeRegistry::new(vec![declaration("example.reviewed", &[])])?;
-    assert!(
-        registry
-            .render("example.removed", &Fields::default(), &render_context())
-            .is_none(),
-        "A saved row may outlive its registration"
-    );
-    Ok(())
-}
-
-#[test]
-fn registry_skips_unreadable_fields() -> Result<()> {
-    let registry = TypeRegistry::new(vec![declaration("example.reviewed", &[])])?;
-    let fields = Fields(BTreeMap::from([("reviewer".into(), json!(123))]));
-    assert!(
-        registry
-            .render("example.reviewed", &fields, &render_context())
-            .is_none(),
-        "A reader must skip a row its type cannot render"
-    );
+    let unreadable = Fields(BTreeMap::from([("reviewer".into(), json!(123))]));
+    for (key, fields) in [
+        ("example.removed", Fields::default()),
+        ("example.reviewed", unreadable),
+    ] {
+        assert!(
+            registry.render(key, &fields, &render_context()).is_none(),
+            "A saved row may outlive its registration or its field format, so a reader skips it"
+        );
+    }
     Ok(())
 }
 

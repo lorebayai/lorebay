@@ -668,7 +668,7 @@ async fn assert_refused_username(database: &DatabaseConnection, username: &str, 
         )
         .await
         .unwrap();
-    assert_eq!(links.len(), 1);
+    assert_eq!(links.len(), 2);
     assert_org_claims(database, slug).await;
 }
 

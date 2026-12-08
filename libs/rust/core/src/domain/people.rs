@@ -328,23 +328,6 @@ pub async fn active_person_by_username<'a>(
         .map(Into::into))
 }
 
-/// Returns at most two removed candidates, sufficient to refuse ambiguous restoration.
-pub async fn removed_people_by_username<'a>(
-    connection: impl Into<DatabaseExecutor<'a>>,
-    tenant: &str,
-    username: &str,
-) -> Result<Vec<Person>, TenantError> {
-    let connection = &person_read_connection(connection.into(), tenant).await?;
-    Ok(PersonRepository::builder()
-        .connection(connection)
-        .build()
-        .removed_by_username(tenant, username)
-        .await?
-        .into_iter()
-        .map(Into::into)
-        .collect())
-}
-
 async fn person_read_connection<'a>(
     connection: DatabaseExecutor<'a>,
     tenant: &str,
