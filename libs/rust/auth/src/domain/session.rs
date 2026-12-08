@@ -15,23 +15,24 @@ use uuid::Uuid;
 
 use super::account::{account_scoped_record, find_account};
 use super::person_sign_in::{
-    LoginError, PasswordAttemptError, begin_write, check_password_attempt, issue_tokens,
+    LoginError, PasswordAttemptError, Tokens, begin_write, check_password_attempt, issue_tokens,
     new_refresh_token,
 };
 use super::primary_key;
-use super::stored::stored_time;
+use super::stored::{DAY_MILLIS, stored_time, truncate_hour, wire_time};
 use super::token::{TokenKind, TokenSubject};
 use crate::AuthState;
-use crate::entity::session;
+use crate::entity::{refresh_token_history, session};
 use crate::rate_limit::{RateLimitError, reset_rate_limit};
 use crate::repository::account::AccountRepository;
 use crate::repository::device::{DeviceRepository, DeviceUpsert};
+use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
 use crate::repository::session::SessionRepository;
 
 const CLIENT_AGENT_MAX_BYTES: usize = 512;
 const DEVICE_ID_BYTES: usize = 32;
 const DEVICE_ID_CHARS: usize = 43;
-const HOUR_MILLIS: i64 = 3_600_000;
+const SESSION_IDLE_MILLIS: i64 = 400 * DAY_MILLIS;
 
 #[derive(Debug, Error)]
 pub(crate) enum SessionError {
@@ -160,9 +161,24 @@ async fn write_session_and_device(
         .ok_or(SessionError::Failed)?;
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     let signed_in_at = stored_time(now)?;
-    let last_used_at = stored_time(now - now.rem_euclid(HOUR_MILLIS))?;
+    let last_used_at = stored_time(truncate_hour(now))?;
     let session_id = primary_key();
     let device_hash = sha256_hex(input.device_id);
+    let (browser, system) = parse_client_agent(input.client_agent);
+    let new_device = DeviceRepository::builder()
+        .connection(transaction)
+        .build()
+        .upsert(
+            DeviceUpsert::builder()
+                .account_id(account.id)
+                .device_hash(device_hash.clone())
+                .browser(browser)
+                .system(system)
+                .signed_in_at(signed_in_at)
+                .build(),
+        )
+        .await?;
+    let created = build_session_created(state, session_id, &account.name, new_device, now)?;
     SessionRepository::builder()
         .connection(transaction)
         .build()
@@ -170,7 +186,7 @@ async fn write_session_and_device(
             id: Set(session_id),
             account_id: Set(account.id),
             method: Set("password".to_owned()),
-            device_hash: Set(device_hash.clone()),
+            device_hash: Set(device_hash),
             signed_in_at: Set(signed_in_at),
             last_used_at: Set(last_used_at),
             ended_at: Set(None),
@@ -179,24 +195,61 @@ async fn write_session_and_device(
             outside_session: Set(None),
             qualifying_signed_in_at: Set(signed_in_at),
             qualifying_method: Set("password".to_owned()),
+            refresh_token_hash: Set(Some(sha256_hex(created.refresh_token.expose()))),
         })
         .await?;
-    let (browser, system) = parse_client_agent(input.client_agent);
-    let new_device = DeviceRepository::builder()
+    Ok((account.id, created))
+}
+
+pub(crate) async fn rotate_refresh(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    hash: &Secret<String>,
+    (account_id, username): (Uuid, &str),
+    now: i64,
+) -> Result<Tokens, LoginError> {
+    let repository = SessionRepository::builder().connection(transaction).build();
+    let Some(row) = repository
+        .by_refresh_hash(hash.expose())
+        .await?
+        .filter(|row| row.account_id == account_id)
+    else {
+        return Err(LoginError::Unauthorized);
+    };
+    let cutoff = stored_time(now - SESSION_IDLE_MILLIS)?;
+    let Some(session) = repository.live_session(row.id, cutoff).await? else {
+        return Err(LoginError::Unauthorized);
+    };
+    let refresh_token = new_refresh_token()?;
+    let tokens = issue_tokens(
+        state,
+        TokenSubject::builder()
+            .username(username)
+            .random_id(session.id.to_string().as_str())
+            .kind(TokenKind::BrowserSession)
+            .build(),
+        refresh_token.clone(),
+        now,
+    )?;
+    RefreshTokenHistoryRepository::builder()
         .connection(transaction)
         .build()
-        .upsert(
-            DeviceUpsert::builder()
-                .account_id(account.id)
-                .device_hash(device_hash)
-                .browser(browser)
-                .system(system)
-                .signed_in_at(signed_in_at)
-                .build(),
-        )
+        .insert(refresh_token_history::ActiveModel {
+            id: Set(primary_key()),
+            token_hash: Set(hash.expose().clone()),
+            agent_sign_in_id: Set(None),
+            person_sign_in_id: Set(None),
+            session_id: Set(Some(session.id)),
+            expires_at: Set(stored_time(
+                wire_time(session.last_used_at) + SESSION_IDLE_MILLIS,
+            )?),
+        })
         .await?;
-    let created = build_session_created(state, session_id, &account.name, new_device, now)?;
-    Ok((account.id, created))
+    let mut model: session::ActiveModel = session.into();
+    model.refresh_token_hash = Set(Some(sha256_hex(refresh_token.expose())));
+    model.last_used_at = Set(stored_time(truncate_hour(now))?);
+    repository.update(model).await?;
+    Ok(tokens)
 }
 
 fn build_session_created(

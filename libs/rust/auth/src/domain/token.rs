@@ -3,9 +3,9 @@ use std::io::{ErrorKind, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
-use lorebay_types::Secret;
+use lorebay_types::{Clock, Secret, unix_millis};
 use serde::{Deserialize, Serialize};
 use tempfile::Builder;
 use typed_builder::TypedBuilder;
@@ -77,17 +77,22 @@ impl TokenSigner {
         )?))
     }
 
-    pub fn verify(&self, token: &str) -> Result<Claims> {
+    pub fn verify(&self, token: &str, clock: &dyn Clock) -> Result<Claims> {
         let mut validation = Validation::new(Algorithm::HS256);
         validation.leeway = 0;
+        validation.validate_exp = false;
+        validation.validate_nbf = false;
         validation.set_audience(&[TOKEN_AUDIENCE]);
         validation.set_issuer(&[&self.issuer]);
-        Ok(decode::<Claims>(
+        let claims = decode::<Claims>(
             token,
             &DecodingKey::from_secret(self.key.expose())?,
             &validation,
         )?
-        .claims)
+        .claims;
+        let now_secs = u64::try_from((unix_millis(clock.now())? / 1000).max(0))?;
+        ensure!(claims.exp > now_secs, "token expired");
+        Ok(claims)
     }
 }
 

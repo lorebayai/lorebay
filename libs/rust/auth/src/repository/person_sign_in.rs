@@ -1,3 +1,5 @@
+use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
     QuerySelect,
@@ -63,6 +65,20 @@ impl<C: ConnectionTrait> PersonSignInRepository<'_, C> {
 
     pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.update(self.connection).await
+    }
+
+    pub async fn touch_last_used(
+        &self,
+        id: Uuid,
+        last_used_at: DateTimeWithTimeZone,
+    ) -> Result<(), DbErr> {
+        Entity::update_many()
+            .col_expr(Column::LastUsedAt, Expr::value(last_used_at))
+            .filter(Column::Id.eq(id))
+            .filter(Column::LastUsedAt.lt(last_used_at))
+            .exec(self.connection)
+            .await?;
+        Ok(())
     }
 
     pub async fn delete(&self, id: Uuid, account_id: Uuid) -> Result<u64, DbErr> {

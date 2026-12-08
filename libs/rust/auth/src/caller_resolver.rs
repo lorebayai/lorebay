@@ -4,7 +4,8 @@ use anyhow::{Context, Result, ensure};
 use axum::http::HeaderMap;
 use futures_util::future::BoxFuture;
 use lorebay_core::{Caller, CallerResolver};
-use lorebay_types::{Parts, Surface};
+use lorebay_database::Database;
+use lorebay_types::{Clock, Parts, Surface};
 use sea_orm::DatabaseConnection;
 
 use crate::caller::bearer;
@@ -27,16 +28,20 @@ pub fn caller_resolver(parts: &Parts, surface: Surface) -> Result<Arc<dyn Caller
         surface.0
     );
     Ok(Arc::new(SignInResolver {
-        database: parts
+        connection: parts
             .get::<DatabaseConnection>()
             .context("missing DatabaseConnection")?,
+        database: parts.get::<Database>().context("missing Database")?,
+        clock: parts.get::<Arc<dyn Clock>>().context("missing Clock")?,
         identity: parts.get::<Arc<Identity>>().context("missing Identity")?,
         surface,
     }))
 }
 
 struct SignInResolver {
-    database: DatabaseConnection,
+    connection: DatabaseConnection,
+    database: Database,
+    clock: Arc<dyn Clock>,
     identity: Arc<Identity>,
     surface: Surface,
 }
@@ -47,14 +52,21 @@ impl CallerResolver for SignInResolver {
             let Some(value) = bearer(headers) else {
                 return Ok(None);
             };
-            let Ok(claims) = self.identity.signer.verify(value) else {
+            let Ok(claims) = self.identity.signer.verify(value, self.clock.as_ref()) else {
                 return Ok(None);
             };
             if claims.kind == TokenKind::BrowserSession {
                 return Ok(None);
             }
             if self.surface == MCP_SURFACE || claims.kind == TokenKind::AgentSignIn {
-                return match verify_agent(&self.database, claims, &self.identity.org_tenant).await {
+                return match verify_agent(
+                    &self.connection,
+                    claims,
+                    &self.identity.org_tenant,
+                    self.clock.as_ref(),
+                )
+                .await
+                {
                     Ok(caller) => {
                         tracing::debug!(account_id = %caller.account_id, agent_sign_in_id = %caller.agent_sign_in_id,
                             "authenticated agent caller");
@@ -65,7 +77,14 @@ impl CallerResolver for SignInResolver {
                     Err(error) => Err(error.into()),
                 };
             }
-            match person_sign_in::verify(&self.database, claims, &self.identity.org_tenant).await {
+            match person_sign_in::verify(
+                &self.database,
+                claims,
+                &self.identity.org_tenant,
+                self.clock.as_ref(),
+            )
+            .await
+            {
                 Ok(caller) => Ok(Some(VerifiedCaller::Person(caller).library_caller())),
                 Err(LoginError::Tenant(error)) => Err(error.into()),
                 Err(LoginError::Unauthorized) => Ok(None),

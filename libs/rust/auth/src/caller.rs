@@ -20,16 +20,27 @@ where
         let claims = state
             .identity
             .signer
-            .verify(token)
+            .verify(token, state.clock.as_ref())
             .map_err(|_| AuthError::Unauthorized)?;
         match claims.kind {
             TokenKind::AgentSignIn => Ok(Self::Agent(
-                verify_agent(state.database.connection(), claims, &state.org_tenant).await?,
+                verify_agent(
+                    state.database.connection(),
+                    claims,
+                    &state.org_tenant,
+                    state.clock.as_ref(),
+                )
+                .await?,
             )),
             TokenKind::BrowserSession => Err(AuthError::Unauthorized),
             TokenKind::PersonSignIn => Ok(Self::Person(
-                person_sign_in::verify(state.database.connection(), claims, &state.org_tenant)
-                    .await?,
+                person_sign_in::verify(
+                    &state.database,
+                    claims,
+                    &state.org_tenant,
+                    state.clock.as_ref(),
+                )
+                .await?,
             )),
         }
     }

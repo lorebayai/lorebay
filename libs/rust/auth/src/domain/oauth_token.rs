@@ -3,7 +3,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_core::{Person, TenantError};
 use lorebay_database::Database;
-use lorebay_types::{Secret, now_millis, sha256_hex};
+use lorebay_types::{Secret, now_millis, sha256_hex, unix_millis};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, Set, SqlErr};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -13,7 +13,7 @@ use super::access::{account_matches_identity, linked_person, lock_account_link};
 use super::authorization::{CLI_CLIENT_ID, validate_agent_name};
 use super::device_sign_in::{DeviceError, exchange_device_code};
 use super::person_sign_in::{
-    self, LoginError, Tokens, issue_tokens, new_refresh_token, sign_in_expiry,
+    self, LoginError, RefreshTarget, Tokens, issue_tokens, new_refresh_token, sign_in_expiry,
 };
 use super::token::{TokenKind, TokenSubject};
 use super::{encode_random_id, primary_key, random_uuid};
@@ -249,7 +249,7 @@ async fn refresh_agent(
     let repository = AgentSignInRepository::builder()
         .connection(transaction)
         .build();
-    let now = now_millis().map_err(anyhow::Error::from)?;
+    let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     let client = OAuthClientRepository::new(transaction)
         .by_client_id(&input.client_id)
         .await?
@@ -283,6 +283,7 @@ async fn refresh_agent(
             token_hash: Set(hash.expose().clone()),
             agent_sign_in_id: Set(Some(sign_in.id)),
             person_sign_in_id: Set(None),
+            session_id: Set(None),
             expires_at: Set(sign_in.refresh_expires_at),
         })
         .await?;
@@ -300,34 +301,18 @@ async fn refresh_tokens(
 ) -> Result<Tokens, TokenError> {
     let transaction = begin_write(database).await?;
     let hash = Secret::from(sha256_hex(input.refresh_token.expose()));
-    let account = person_sign_in::prepare_refresh(state, &transaction, &hash, &input.client_id)
+    let target = person_sign_in::prepare_refresh(state, &transaction, &hash, &input.client_id)
         .await?
         .ok_or(TokenError::InvalidGrant)?;
-    person_sign_in::lock_refresh(&transaction, &hash).await?;
-    let now = now_millis().map_err(anyhow::Error::from)?;
-    let history = RefreshTokenHistoryRepository::builder()
-        .connection(&transaction)
-        .build()
-        .by_hash(hash.expose(), now)
-        .await?;
-    if let Some(history) = history {
-        if let Some(id) = history.agent_sign_in_id {
-            AgentSignInRepository::builder()
-                .connection(&transaction)
-                .build()
-                .delete_by_id(id)
-                .await?;
-        }
-        if let Some(id) = history.person_sign_in_id {
-            PersonSignInRepository::builder()
-                .connection(&transaction)
-                .build()
-                .delete_by_id(id)
-                .await?;
-        }
+    person_sign_in::lock_discovered_refresh(&transaction, &hash, &target).await?;
+    let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
+    if person_sign_in::revoke_replayed_refresh(&transaction, &hash, now).await? {
         database.commit_write(transaction).await?;
         return Err(TokenError::InvalidGrant);
     }
+    let RefreshTarget::SignIn(account) = target else {
+        return Err(TokenError::InvalidGrant);
+    };
     let tokens = if input.client_id == CLI_CLIENT_ID {
         person_sign_in::rotate_refresh(state, &transaction, &hash, account).await?
     } else {

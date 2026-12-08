@@ -40,6 +40,13 @@ impl MigrationTrait for Migration {
             .await?;
         manager
             .create_index(index(
+                "refresh_token_history_session_id_idx",
+                RefreshTokenHistory::Table,
+                [RefreshTokenHistory::SessionId],
+            ))
+            .await?;
+        manager
+            .create_index(index(
                 "refresh_token_history_expiry",
                 RefreshTokenHistory::Table,
                 [RefreshTokenHistory::ExpiresAt],
@@ -170,12 +177,26 @@ fn refresh_token_history() -> TableCreateStatement {
         .col(text_uniq(RefreshTokenHistory::TokenHash))
         .col(uuid_null(RefreshTokenHistory::AgentSignInId))
         .col(uuid_null(RefreshTokenHistory::PersonSignInId))
+        .col(uuid_null(RefreshTokenHistory::SessionId))
         .col(timestamp_with_time_zone(RefreshTokenHistory::ExpiresAt))
-        .check(
-            Expr::col(RefreshTokenHistory::AgentSignInId)
-                .is_null()
-                .ne(Expr::col(RefreshTokenHistory::PersonSignInId).is_null()),
-        );
+        .check((
+            "refresh_token_history_owner_check",
+            only_one_owner(
+                RefreshTokenHistory::AgentSignInId,
+                RefreshTokenHistory::PersonSignInId,
+                RefreshTokenHistory::SessionId,
+            )
+            .or(only_one_owner(
+                RefreshTokenHistory::PersonSignInId,
+                RefreshTokenHistory::AgentSignInId,
+                RefreshTokenHistory::SessionId,
+            ))
+            .or(only_one_owner(
+                RefreshTokenHistory::SessionId,
+                RefreshTokenHistory::AgentSignInId,
+                RefreshTokenHistory::PersonSignInId,
+            )),
+        ));
     for (owner, target) in [
         (
             RefreshTokenHistory::AgentSignInId,
@@ -193,5 +214,23 @@ fn refresh_token_history() -> TableCreateStatement {
                 .on_delete(ForeignKeyAction::Cascade),
         );
     }
+    table.foreign_key(
+        ForeignKey::create()
+            .name("refresh_token_history_session_id_fkey")
+            .from(RefreshTokenHistory::Table, RefreshTokenHistory::SessionId)
+            .to(Session::Table, Session::Id)
+            .on_delete(ForeignKeyAction::NoAction),
+    );
     table
+}
+
+fn only_one_owner(
+    present: RefreshTokenHistory,
+    first_absent: RefreshTokenHistory,
+    second_absent: RefreshTokenHistory,
+) -> Expr {
+    Expr::col(present)
+        .is_not_null()
+        .and(Expr::col(first_absent).is_null())
+        .and(Expr::col(second_absent).is_null())
 }

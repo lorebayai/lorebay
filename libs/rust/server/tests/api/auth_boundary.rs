@@ -56,8 +56,8 @@ use crate::helpers::{
 };
 
 const COMMIT_REFUSED: &str = "commit refused by host adapter";
-const PASSWORD: &str = "test-password";
-const PEOPLE: &str = "/namespaces/team/people";
+pub(super) const PASSWORD: &str = "test-password";
+pub(super) const PEOPLE: &str = "/namespaces/team/people";
 
 #[tokio::test]
 async fn sync_people_refuses_empty_snapshot_without_removing_people_or_credentials() {
@@ -137,7 +137,9 @@ async fn person_bearer_is_unauthorized_without_org_even_when_database_is_closed(
         )?);
         auth.org_tenant = org_tenant;
         parts.insert(auth.identity.clone());
+        parts.insert(auth.database.clone());
         parts.insert(auth.database.connection().clone());
+        parts.insert(auth.clock.clone());
         let resolver = caller_resolver(&parts, WEB_API_SURFACE)?;
         auth.database.connection().clone().close().await?;
         let response = request(&auth, Method::GET, PEOPLE, Some(&token)).await?;
@@ -168,7 +170,7 @@ impl UserStore for EmptyUsers {
     }
 }
 
-async fn with_auth(
+pub(super) async fn with_auth(
     fixture: &Fixture,
     run: impl AsyncFnOnce(AuthState, Parts) -> Result<()>,
 ) -> Result<()> {
@@ -248,7 +250,7 @@ async fn with_mounted(
     result
 }
 
-async fn log_in(auth: &AuthState) -> Result<String> {
+pub(super) async fn log_in(auth: &AuthState) -> Result<String> {
     let response = request(auth, Method::POST, "/sign-in", None).await?;
     anyhow::ensure!(response.status() == StatusCode::OK, "sign-in failed");
     let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
@@ -1031,7 +1033,9 @@ async fn sync_people_adds_org_person_at_next_start_when_stopped_between_writes()
         let records = Records::default();
         let mut parts = Parts::default();
         parts.insert(auth.identity.clone());
+        parts.insert(auth.database.clone());
         parts.insert(auth.database.connection().clone());
+        parts.insert(auth.clock.clone());
         let caller = caller_resolver(&parts, WEB_API_SURFACE)?;
         let accounts = account_rows(&auth, "account").await?.len();
         auth.library = rollback_library(&fixture, &auth.database, records.clone()).await?;
@@ -1572,13 +1576,16 @@ const CREDENTIAL_VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 const CREDENTIAL_CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 const CREDENTIAL_REDIRECT: &str = "http://127.0.0.1:49152/callback";
 
-type CredentialCall<'a> = (Method, &'static str, Value, Option<&'a str>);
+pub(super) type CredentialCall<'a> = (Method, &'static str, Value, Option<&'a str>);
 
-async fn credential_request(auth: &AuthState, call: CredentialCall<'_>) -> Result<Response> {
+pub(super) async fn credential_request(
+    auth: &AuthState,
+    call: CredentialCall<'_>,
+) -> Result<Response> {
     credential_request_with_device(auth, call, None).await
 }
 
-async fn credential_request_with_device(
+pub(super) async fn credential_request_with_device(
     auth: &AuthState,
     call: CredentialCall<'_>,
     device: Option<&str>,
@@ -1613,7 +1620,7 @@ async fn credential_request_with_device(
         .await?)
 }
 
-async fn credential_body(response: Response, expected: StatusCode) -> Result<Value> {
+pub(super) async fn credential_body(response: Response, expected: StatusCode) -> Result<Value> {
     let status = response.status();
     let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
     assert_eq!(status, expected, "{body}");
@@ -1949,7 +1956,7 @@ async fn credentials_keep_person_rotation_replay_and_logout_under_tenant_lock() 
     fixture.close().await;
 }
 
-const SESSION_DEVICE: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+pub(super) const SESSION_DEVICE: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 
 async fn session_step(
     fixture: &Fixture,
@@ -1980,6 +1987,93 @@ async fn session_step(
             session_id,
         )],
     );
+    let original_refresh = created["refresh_token"].as_str().unwrap().to_owned();
+    assert_session_refresh_locks(&session_auth, observer, &original_refresh).await?;
+    if observer.get_database_backend() == DbBackend::Postgres {
+        assert_device_upsert_survives_concurrent_delete(&session_auth).await?;
+    }
+    Ok(())
+}
+
+async fn assert_device_upsert_survives_concurrent_delete(auth: &AuthState) -> Result<()> {
+    let holder = auth
+        .database
+        .connection()
+        .begin_with_config(
+            Some(IsolationLevel::ReadCommitted),
+            Some(AccessMode::ReadWrite),
+        )
+        .await?;
+    holder
+        .execute(&Query::delete().from_table(Alias::new("device")).to_owned())
+        .await?;
+    let actor = auth.clone();
+    let input = json!({"method": "password", "login": "bob", "password": PASSWORD});
+    let running = tokio::spawn(async move {
+        credential_request_with_device(
+            &actor,
+            (Method::POST, "/me/sessions", input, None),
+            Some(SESSION_DEVICE),
+        )
+        .await
+    });
+    wait_for_database_lock_waiters(auth.database.connection(), 1, |waiting| {
+        waiting[0].contains("\"device\"")
+    })
+    .await?;
+    holder.commit().await?;
+    let recreated = credential_body(running.await??, StatusCode::CREATED).await?;
+    assert_eq!(recreated["session"]["new_device"], true);
+    Ok(())
+}
+
+async fn assert_session_refresh_locks(
+    auth: &AuthState,
+    observer: &DatabaseConnection,
+    original_refresh: &str,
+) -> Result<()> {
+    let renewed = run_account_locked_call(
+        auth,
+        observer,
+        (
+            Method::POST,
+            "/sign-in/refresh",
+            json!({"refresh_token": original_refresh}),
+            None,
+        ),
+        None,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_ne!(renewed["refresh_token"], original_refresh);
+    let replay = run_account_locked_call(
+        auth,
+        observer,
+        (
+            Method::POST,
+            "/sign-in/refresh",
+            json!({"refresh_token": original_refresh}),
+            None,
+        ),
+        None,
+        StatusCode::UNAUTHORIZED,
+    )
+    .await?;
+    assert_eq!(replay["code"], "auth.unauthorized");
+    credential_body(
+        credential_request(
+            auth,
+            (
+                Method::POST,
+                "/sign-in/refresh",
+                json!({"refresh_token": renewed["refresh_token"]}),
+                None,
+            ),
+        )
+        .await?,
+        StatusCode::UNAUTHORIZED,
+    )
+    .await?;
     Ok(())
 }
 
@@ -2036,6 +2130,24 @@ async fn run_session_under_lock(
     observer: &DatabaseConnection,
     expected: StatusCode,
 ) -> Result<Value> {
+    let input = json!({"method":"password","login":"bob","password":PASSWORD});
+    run_account_locked_call(
+        auth,
+        observer,
+        (Method::POST, "/me/sessions", input, None),
+        Some(SESSION_DEVICE),
+        expected,
+    )
+    .await
+}
+
+async fn run_account_locked_call(
+    auth: &AuthState,
+    observer: &DatabaseConnection,
+    call: CredentialCall<'_>,
+    device: Option<&str>,
+    expected: StatusCode,
+) -> Result<Value> {
     let postgres = observer.get_database_backend() == DbBackend::Postgres;
     let holder = if postgres {
         credential_holder(auth, "account").await?
@@ -2045,13 +2157,15 @@ async fn run_session_under_lock(
     let _untraced = Dispatch::new(NoSubscriber::default());
     let boundary = WriteBoundary::default();
     let actor = auth.clone();
-    let input = json!({"method":"password","login":"bob","password":PASSWORD});
+    let (method, path, input, token) = call;
+    let token = token.map(str::to_owned);
+    let device = device.map(str::to_owned);
     let running = tokio::spawn(
         async move {
             credential_request_with_device(
                 &actor,
-                (Method::POST, "/me/sessions", input, None),
-                Some(SESSION_DEVICE),
+                (method, path, input, token.as_deref()),
+                device.as_deref(),
             )
             .await
         }
@@ -2367,7 +2481,7 @@ async fn credentials_recheck_device_binding_without_holding_request_lock() {
     fixture.close().await;
 }
 
-async fn caller_parts(
+pub(super) async fn caller_parts(
     fixture: &Fixture,
     (auth, source_parts): (&AuthState, &Parts),
     tenant: OrgTenant,
@@ -2388,7 +2502,9 @@ async fn caller_parts(
         &parts,
         tenant,
     )?));
+    parts.insert(auth.database.clone());
     parts.insert(auth.database.connection().clone());
+    parts.insert(auth.clock.clone());
     Ok(parts)
 }
 

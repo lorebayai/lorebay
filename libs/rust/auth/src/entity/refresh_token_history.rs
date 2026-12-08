@@ -11,6 +11,7 @@ pub struct Model {
     pub token_hash: String,
     pub agent_sign_in_id: Option<Uuid>,
     pub person_sign_in_id: Option<Uuid>,
+    pub session_id: Option<Uuid>,
     pub expires_at: DateTimeWithTimeZone,
 }
 
@@ -32,6 +33,14 @@ pub enum Relation {
         on_delete = "Cascade"
     )]
     PersonSignIn,
+    #[sea_orm(
+        belongs_to = "super::session::Entity",
+        from = "Column::SessionId",
+        to = "super::session::Column::Id",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    Session,
 }
 
 impl Related<super::agent_sign_in::Entity> for Entity {
@@ -43,6 +52,12 @@ impl Related<super::agent_sign_in::Entity> for Entity {
 impl Related<super::person_sign_in::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::PersonSignIn.def()
+    }
+}
+
+impl Related<super::session::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::Session.def()
     }
 }
 

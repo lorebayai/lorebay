@@ -222,7 +222,8 @@ fn account_person() -> TableCreateStatement {
 }
 
 fn session() -> TableCreateStatement {
-    Table::create()
+    let mut table = Table::create();
+    table
         .table(Session::Table)
         .col(uuid(Session::Id))
         .primary_key(Index::create().name("session_pkey").col(Session::Id))
@@ -237,6 +238,25 @@ fn session() -> TableCreateStatement {
         .col(text_null(Session::OutsideSession))
         .col(timestamp_with_time_zone(Session::QualifyingSignedInAt))
         .col(text(Session::QualifyingMethod))
+        .col(text_null(Session::RefreshTokenHash))
+        .index(
+            Index::create()
+                .name("session_refresh_token_hash_key")
+                .unique()
+                .col(Session::RefreshTokenHash),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("session_account_id_fkey")
+                .from(Session::Table, Session::AccountId)
+                .to(Account::Table, Account::Id),
+        );
+    add_session_checks(&mut table);
+    table
+}
+
+fn add_session_checks(table: &mut TableCreateStatement) {
+    table
         .check((
             "session_method_check",
             length(Session::Method).between(1, 64),
@@ -268,14 +288,7 @@ fn session() -> TableCreateStatement {
                     "passkey_removed",
                     "account_stopped",
                 ])),
-        ))
-        .foreign_key(
-            ForeignKey::create()
-                .name("session_account_id_fkey")
-                .from(Session::Table, Session::AccountId)
-                .to(Account::Table, Account::Id),
-        )
-        .to_owned()
+        ));
 }
 
 fn device() -> TableCreateStatement {
