@@ -2,7 +2,9 @@ use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use super::super::helpers::{Server, TEST_PASSWORD, api, create_space, list, request, space_path};
+use super::super::helpers::{
+    Server, TEST_PASSWORD, create_space, list, namespace_path, namespace_space_path, request,
+};
 
 pub const USERS: &[(&str, &str)] = &[
     ("alice", TEST_PASSWORD),
@@ -12,7 +14,7 @@ pub const USERS: &[(&str, &str)] = &[
 ];
 
 pub fn members_path() -> String {
-    format!("{}/members", space_path("team"))
+    format!("{}/members", namespace_space_path("team"))
 }
 
 pub async fn setup() -> (Server, Value) {
@@ -29,14 +31,15 @@ pub async fn mutation(
     username: &str,
     role: &str,
 ) -> Response {
-    request(
-        server,
-        tokens,
-        method,
-        &format!("{}/{username}", members_path()),
-        json!({"role":role}),
-    )
-    .await
+    let (path, body) = if method == Method::POST {
+        (members_path(), json!({"person":username,"role":role}))
+    } else {
+        (
+            format!("{}/{username}", members_path()),
+            json!({"role":role}),
+        )
+    };
+    request(server, tokens, method, &path, body).await
 }
 
 pub async fn add(server: &Server, tokens: &Value, username: &str, role: &str) {
@@ -44,7 +47,7 @@ pub async fn add(server: &Server, tokens: &Value, username: &str, role: &str) {
     assert_eq!(response.status(), StatusCode::CREATED);
     assert_eq!(
         response.json::<Value>().await.unwrap(),
-        json!({"data":{"type":"human", "username":username, "role":role}, "meta":{}})
+        json!({"type":"human", "username":username, "role":role})
     );
 }
 
@@ -53,7 +56,7 @@ pub async fn change(server: &Server, tokens: &Value, username: &str, role: &str)
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         response.json::<Value>().await.unwrap(),
-        json!({"data":{"type":"human", "username":username, "role":role}, "meta":{}})
+        json!({"type":"human", "username":username, "role":role})
     );
 }
 
@@ -62,15 +65,18 @@ pub async fn assert_role(server: &Server, tokens: &Value, role: &str) {
         server,
         tokens,
         Method::GET,
-        &space_path("team"),
+        &namespace_space_path("team"),
         Value::Null,
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
-    let space = response.json::<Value>().await.unwrap()["data"].clone();
+    let space = response.json::<Value>().await.unwrap();
     assert_eq!(space["role"], role);
     assert_eq!(space["slug"], "team");
-    assert_eq!(list(server, tokens, &api("/spaces")).await, json!([space]));
+    assert_eq!(
+        list(server, tokens, &namespace_path("/spaces")).await,
+        json!([space])
+    );
 }
 
 pub async fn assert_target_role(server: &Server, tokens: &Value, username: &str, role: &str) {

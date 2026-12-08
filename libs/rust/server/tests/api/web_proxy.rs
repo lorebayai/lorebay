@@ -89,7 +89,7 @@ async fn web_fallback_preserves_native_routes_and_listener_isolation() {
         serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
     assert_eq!(
         problem,
-        json!({"type":"about:blank", "title":"Not Found", "status":404, "code":"http.not_found", "errors":[]})
+        json!({"type":"about:blank", "title":"Not found", "status":404, "code":"not_found.generic", "detail":"The path doesn't exist or you don't have access.", "exit_code":4})
     );
     assert!(calls.try_recv().is_err());
     configure(&mut fixture.config);
@@ -215,7 +215,7 @@ async fn check_absolute_form(fixture: &Fixture) {
     assert_eq!(response.status(), 404);
     let problem: serde_json::Value =
         serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
-    assert_eq!(problem["code"], "http.not_found");
+    assert_eq!(problem["code"], "not_found.generic");
     let (public, serving) = serve(router).await;
     let address = public.strip_prefix("http://").unwrap().parse().unwrap();
     for target in [
@@ -233,7 +233,10 @@ async fn check_absolute_form(fixture: &Fixture) {
             response.starts_with("HTTP/1.1 404 Not Found"),
             "{target}: {response}"
         );
-        assert!(response.contains("http.not_found"), "{target}: {response}");
+        assert!(
+            response.contains("not_found.generic"),
+            "{target}: {response}"
+        );
     }
     serving.abort();
     upstream.abort();

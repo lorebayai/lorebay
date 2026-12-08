@@ -1,16 +1,21 @@
-use axum::extract::rejection::QueryRejection;
-use axum::extract::{Query, State};
-use axum::http::StatusCode;
-use lorebay_core::{PersonError, TenantError};
-use lorebay_http::{Envelope, ListQuery, Meta};
+use std::error::Error;
+
+use axum::Json;
+use axum::extract::rejection::PathRejection;
+use axum::extract::{Path, State};
+use lorebay_core::{CallerError, PageOptions, PersonError, TenantError, read_namespace};
+use lorebay_database::is_database_timeout;
+use lorebay_http::{
+    NOT_FOUND_GENERIC, Page, PageQuery, ProblemResponse, invalid_cursor, invalid_limit,
+    server_internal, server_timeout,
+};
+use lorebay_problem::{ErrorCode, Problem};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 
 use crate::AuthState;
 use crate::domain::caller::VerifiedCaller;
 use crate::domain::list_users;
-use crate::pagination::invalid_query;
-use crate::{AuthError, list_options};
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -18,36 +23,80 @@ pub(crate) struct UserResponse {
     username: String,
 }
 
-impl From<PersonError> for AuthError {
-    fn from(error: PersonError) -> Self {
-        match error {
-            PersonError::Caller(error) => error.into(),
-            PersonError::Tenant(TenantError::NotFound) => Self::Library {
-                code: "not_found.generic",
-                message: "Not found".into(),
-                status: StatusCode::NOT_FOUND,
-            },
-            PersonError::InvalidCursor => invalid_query("cursor"),
-            PersonError::InvalidPageSize(_) => invalid_query("page_size"),
-            error => Self::internal(&error, "user list failed"),
-        }
-    }
-}
-
 pub(crate) async fn list(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
-    query: Result<Query<ListQuery>, QueryRejection>,
-) -> Result<Envelope<Vec<UserResponse>>, AuthError> {
-    let Query(query) = query.map_err(|_| invalid_query("query"))?;
-    let page = list_users(&state.library, &caller, list_options(query)?).await?;
-    Ok(Envelope::builder()
-        .data(
-            page.items
-                .into_iter()
-                .map(|username| UserResponse::builder().username(username).build())
-                .collect::<Vec<_>>(),
-        )
-        .meta(Meta::builder().next_cursor(page.next_cursor).build())
-        .build())
+    path: Result<Path<String>, PathRejection>,
+    page: Result<PageQuery, ProblemResponse>,
+) -> Result<Json<Page<UserResponse>>, ProblemResponse> {
+    let Path(namespace) = path.map_err(|_| not_found())?;
+    read_namespace(&state.library, &caller.library_caller(), &namespace)
+        .await
+        .map_err(tenant_problem)?;
+    let page = page?;
+    let options = PageOptions::builder()
+        .page_size(u64::from(page.limit()))
+        .cursor(page.cursor().map(str::to_owned))
+        .build();
+    let users = list_users(&state.library, &caller, options)
+        .await
+        .map_err(person_problem)?;
+    Ok(Json(
+        Page::builder()
+            .items(
+                users
+                    .items
+                    .into_iter()
+                    .map(|username| UserResponse::builder().username(username).build())
+                    .collect::<Vec<_>>(),
+            )
+            .next_cursor(users.next_cursor)
+            .build(),
+    ))
+}
+
+const CALLER_PERSON_ONLY: ErrorCode = ErrorCode {
+    code: "caller.person_only",
+    status: 403,
+    title: "People only",
+    exit_code: 1,
+};
+
+fn not_found() -> ProblemResponse {
+    Problem::builder()
+        .code(NOT_FOUND_GENERIC)
+        .detail("It doesn't exist or you don't have access.")
+        .build()
+        .into()
+}
+
+fn tenant_problem(error: TenantError) -> ProblemResponse {
+    match error {
+        TenantError::NotFound => not_found(),
+        error => internal(&error),
+    }
+}
+
+fn person_problem(error: PersonError) -> ProblemResponse {
+    match error {
+        PersonError::Caller(CallerError::PersonRequired) => Problem::builder()
+            .code(CALLER_PERSON_ONLY)
+            .detail(CallerError::PersonRequired.to_string())
+            .build()
+            .into(),
+        PersonError::Tenant(TenantError::NotFound) => not_found(),
+        PersonError::InvalidCursor => invalid_cursor(),
+        PersonError::InvalidPageSize(_) => invalid_limit(),
+        error => internal(&error),
+    }
+}
+
+fn internal(error: &(dyn Error + 'static)) -> ProblemResponse {
+    if is_database_timeout(error) {
+        tracing::warn!(%error, "people list timed out");
+        server_timeout().into()
+    } else {
+        tracing::error!(%error, "people list failed");
+        server_internal().into()
+    }
 }

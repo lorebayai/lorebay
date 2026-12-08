@@ -3,7 +3,9 @@ use sea_orm::ConnectionTrait;
 use serde_json::{Value, json};
 use url::Url;
 
-use crate::helpers::{REDIRECT_URI, Server, api, create_space, oauth, request, space_path};
+use crate::helpers::{
+    REDIRECT_URI, Server, api, create_space, namespace_space_path, oauth, request,
+};
 
 use super::helpers::{Gate, expire_client, postgres, send, wait, wait_for_cleanup};
 
@@ -54,15 +56,12 @@ async fn authorize_client_keeps_first_code_when_cleanup_contends() {
         &server,
         &tokens,
         Method::GET,
-        &space_path("team"),
+        &namespace_space_path("team"),
         Value::Null,
     )
     .await;
     assert_eq!(read.status(), StatusCode::OK);
-    assert_eq!(
-        read.json::<Value>().await.unwrap()["data"]["role"],
-        "contributor"
-    );
+    assert_eq!(read.json::<Value>().await.unwrap()["role"], "contributor");
     server.stop().await;
 }
 

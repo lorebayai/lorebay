@@ -9,8 +9,9 @@ async fn call_web_api_fails_with_not_found_when_path_is_unknown() {
     let person = server.tokens().await;
     let token = person["access_token"].as_str();
     let expected = json!({
-        "type": "about:blank", "title": "Not Found", "status": 404,
-        "code": "http.not_found", "errors": []
+        "type": "about:blank", "title": "Not found", "status": 404,
+        "code": "not_found.generic",
+        "detail": "The path doesn't exist or you don't have access.", "exit_code": 4
     });
     for path in [
         &api("/unknown"),

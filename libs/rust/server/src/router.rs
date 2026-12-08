@@ -81,7 +81,7 @@ impl Routers {
 pub(crate) const OSS_ROUTES: &[&str] = &[
     DISCOVERY_PATH,
     "/v1/agents",
-    "/v1/users",
+    "/v1/namespaces",
     "/v1/device-sign-in-request",
     "/v1/device-sign-in-decision",
     "/v1/authorization-request",

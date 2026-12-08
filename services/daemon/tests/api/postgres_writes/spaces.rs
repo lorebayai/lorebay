@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::helpers::{Server, api, list};
+use crate::helpers::{Server, list, namespace_path};
 
 use super::helpers::{Gate, postgres, responses, send, wait};
 
@@ -21,7 +21,7 @@ async fn create_space_claims_distinct_slugs_when_requests_contend_in_tenant() {
                 &server,
                 &person,
                 Method::POST,
-                &api("/spaces"),
+                &namespace_path("/spaces"),
                 json!({"name":format!("Team {number}"),"summary":"Shared work"}),
             )
         })
@@ -40,14 +40,14 @@ async fn create_space_claims_distinct_slugs_when_requests_contend_in_tenant() {
     let mut keys = BTreeSet::new();
     for response in responses {
         let body = response.json::<Value>().await.unwrap();
-        keys.insert(body["data"]["slug"].as_str().unwrap().to_owned());
+        keys.insert(body["slug"].as_str().unwrap().to_owned());
     }
     assert_eq!(
         keys,
         (0..4).map(|number| format!("team-{number}")).collect()
     );
     assert_eq!(
-        list(&server, &person, &api("/spaces"))
+        list(&server, &person, &namespace_path("/spaces"))
             .await
             .as_array()
             .unwrap()

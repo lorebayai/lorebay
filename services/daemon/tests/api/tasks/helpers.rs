@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 use crate::helpers::{
     Server, assert_invalid_cursor_times, assert_problem, authorize_for, create_space, list_page,
-    list_response, request, space_path, task_key, two_people,
+    list_response, namespace_space_path, request, space_path, task_key, two_people,
 };
 
 pub const SPACE: &str = "team";
@@ -81,18 +81,25 @@ pub async fn scratchpad(server: &Server, tokens: &Value, key: &str) -> Value {
 }
 
 pub async fn space_member(server: &Server, owner: &Value, method: Method, role: &str) {
-    let response = request(
-        server,
-        owner,
-        method.clone(),
-        &format!("{}/members/bob", space_path("team")),
-        json!({"role":role}),
-    )
-    .await;
-    let status = match method {
-        Method::POST => StatusCode::CREATED,
-        _ => StatusCode::OK,
+    let members = format!("{}/members", namespace_space_path("team"));
+    let (path, body, status) = match method {
+        Method::POST => (
+            members,
+            json!({"person":"bob","role":role}),
+            StatusCode::CREATED,
+        ),
+        Method::DELETE => (
+            format!("{members}/bob"),
+            json!({"role":role}),
+            StatusCode::NO_CONTENT,
+        ),
+        _ => (
+            format!("{members}/bob"),
+            json!({"role":role}),
+            StatusCode::OK,
+        ),
     };
+    let response = request(server, owner, method, &path, body).await;
     assert_eq!(response.status(), status);
 }
 

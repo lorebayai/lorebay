@@ -6,7 +6,10 @@ use typed_builder::TypedBuilder;
 use crate::entity::space::Model;
 use crate::operation::OperationAccess;
 use crate::repository::{SpaceRepository, SpaceSlugRepository};
-use crate::{Caller, LibraryState, OperationHandle, TenantError, require_live_tenant};
+use crate::{
+    Caller, LibraryState, OperationHandle, TenantError, TenantKind, person_by_id,
+    require_live_tenant, resolve_tenant_slug,
+};
 
 use super::stored::stored_id;
 
@@ -34,6 +37,16 @@ impl SpaceAccessError {
             Self::Tenant(error) => error.code(),
         }
     }
+}
+
+/// The caller's own namespace, by a current or retained slug.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct Namespace {
+    pub id: String,
+    pub slug: String,
+    pub name: String,
+    pub kind: TenantKind,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -94,6 +107,33 @@ impl SpaceRole {
 #[builder(field_defaults(setter(into)))]
 pub struct SpaceReference {
     pub id: String,
+}
+
+/// A slug that doesn't resolve to the caller's live tenant, or a caller whose person isn't active in it, is `TenantError::NotFound`.
+pub async fn read_namespace(
+    state: &LibraryState,
+    caller: &Caller,
+    slug: &str,
+) -> Result<Namespace, TenantError> {
+    state
+        .run_read(async |handle| {
+            let transaction = handle.transaction();
+            let tenant = resolve_tenant_slug(transaction, slug).await?;
+            if tenant.id != caller.tenant_id {
+                return Err(TenantError::NotFound);
+            }
+            person_by_id(transaction, &tenant.id, caller.person_id())
+                .await?
+                .filter(|person| person.removed_at.is_none())
+                .ok_or(TenantError::NotFound)?;
+            Ok(Namespace::builder()
+                .id(tenant.id)
+                .slug(tenant.slug)
+                .name(tenant.name)
+                .kind(caller.tenant_kind)
+                .build())
+        })
+        .await
 }
 
 pub async fn resolve_space(

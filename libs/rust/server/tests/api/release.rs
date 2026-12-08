@@ -588,6 +588,7 @@ async fn callback_signature_is_checked_before_the_release_gate() {
             cases.push(("plain_empty_media", plain_media, 415));
         }
         for (row, request, expected) in cases {
+            let path = request.uri().path().to_owned();
             let before = calls.load(Ordering::SeqCst);
             let response = timeout(Duration::from_secs(1), router.clone().oneshot(request)).await;
             let Ok(response) = response else {
@@ -644,8 +645,9 @@ async fn callback_signature_is_checked_before_the_release_gate() {
                 401 => json!({"type":"about:blank", "title":"Invalid signature", "status":401,
                     "code":"ref.signature_invalid", "exit_code":3,
                     "detail":"The callback signature is missing or invalid."}),
-                405 => json!({"type":"about:blank", "title":"Method Not Allowed", "status":405,
-                    "code":"http.method_not_allowed", "errors":[]}),
+                405 => json!({"type":"about:blank", "title":"Method not allowed", "status":405,
+                    "code":"validation.method_not_allowed", "exit_code":2,
+                    "detail":format!("{path} doesn't take GET.")}),
                 413 => json!({"type":"about:blank", "title":"Payload too large", "status":413,
                     "code":"validation.payload_too_large", "exit_code":2,
                     "detail":"This is larger than 8 bytes, the most this call takes."}),
@@ -674,7 +676,7 @@ async fn unreleased_surface_verifies_a_sent_credential_first() {
     fixture.config.release.insert("mcp".into(), false);
     let builder = Server::builder(fixture.config.clone());
     let router = builder.build().await.unwrap();
-    for path in ["/api/v1/spaces", "/api/v1/sign-in"] {
+    for path in ["/api/v1/namespaces/team/spaces", "/api/v1/sign-in"] {
         assert_unsupported(call(&router, "POST", path, None).await, "web_api").await;
         let response = call(&router, "POST", path, Some("bad")).await;
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);

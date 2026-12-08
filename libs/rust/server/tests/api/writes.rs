@@ -27,7 +27,7 @@ async fn writes_succeed_through_the_server_on_both_backends() {
     let token = sign_in(&router).await;
     let (status, body) = create_space(&router, &token).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
-    assert_eq!(body["data"]["name"], "Bounded team");
+    assert_eq!(body["name"], "Bounded team");
     drop(router);
     fixture.close().await;
 }
@@ -98,7 +98,7 @@ async fn sign_in(router: &Router) -> String {
 async fn create_space(router: &Router, token: &str) -> (StatusCode, Value) {
     request(
         router,
-        "/api/v1/spaces",
+        "/api/v1/namespaces/team/spaces",
         json!({"name":"Bounded team", "summary":"Bounded writes"}),
         Some(token),
     )

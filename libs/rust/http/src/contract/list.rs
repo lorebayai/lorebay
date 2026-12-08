@@ -40,6 +40,11 @@ impl PageQuery {
         self.limit
     }
 
+    /// Returns the cursor the caller sent, if any.
+    pub fn cursor(&self) -> Option<&str> {
+        self.cursor.as_deref()
+    }
+
     /// Decodes a continuation for this binding, or refuses an invalid cursor with 422.
     pub fn position(
         &self,
@@ -96,7 +101,8 @@ impl<T> Page<T> {
     }
 }
 
-fn invalid_limit() -> ProblemResponse {
+/// Refuses a limit outside 1 to 100 with 422 `validation.failed`.
+pub fn invalid_limit() -> ProblemResponse {
     validation_failed(vec![
         InvalidField::builder()
             .field("limit")
@@ -107,7 +113,8 @@ fn invalid_limit() -> ProblemResponse {
     .into()
 }
 
-fn invalid_cursor() -> ProblemResponse {
+/// Refuses a cursor the list didn't return with 422 `validation.failed`.
+pub fn invalid_cursor() -> ProblemResponse {
     validation_failed(vec![
         InvalidField::builder()
             .field("cursor")

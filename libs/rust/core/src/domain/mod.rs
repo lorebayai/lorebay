@@ -14,7 +14,8 @@ pub use person_request_list::*;
 pub use person_request_revise::*;
 pub use person_requests::*;
 pub use space_access::{
-    SpaceAccessError, SpaceReference, SpaceRole, SpaceRoleError, resolve_space,
+    Namespace, SpaceAccessError, SpaceReference, SpaceRole, SpaceRoleError, read_namespace,
+    resolve_space,
 };
 pub use spaces::*;
 pub use task_access::TaskAccessError;
