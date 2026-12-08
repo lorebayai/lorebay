@@ -1,13 +1,18 @@
-use anyhow::Context;
 use std::slice::from_ref;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+use anyhow::Context;
+use futures_util::FutureExt;
+use futures_util::future::{BoxFuture, ready};
 use lorebay_core::{
-    Caller, CallerError, LibraryState, NewTenant, Person, PersonDetails, SpaceChanges, Tenant,
-    TenantDetails, TenantError, TenantInputError, TenantKind, TenantSlug, Write, WriteOperation,
-    WriteScope, add_person, change_person, change_space, change_tenant, create_tenant,
-    delete_tenant, list_spaces, people_in_tenant, person_by_id, read_role, read_space,
-    remove_person, resolve_space, tenant_slug_availability, tenants_by_id, tenants_by_slug,
-    tenants_without_creator,
+    Allowance, CallContext, CallOperation, Caller, CallerError, CallerPolicy, LibraryState,
+    NewTenant, Person, PersonChange, PersonDetails, PersonError, Refusal, RefusalKind, RoleChange,
+    SpaceChanges, Tenant, TenantDetails, TenantError, TenantInputError, TenantKind, TenantSlug,
+    Write, WriteOperation, WriteScope, add_person, change_person, change_person_as, change_space,
+    change_tenant, create_tenant, delete_tenant, list_spaces, people_in_tenant, person_by_id,
+    read_role, read_space, remove_person, remove_person_as, resolve_space,
+    tenant_slug_availability, tenants_by_id, tenants_by_slug, tenants_without_creator,
 };
 use lorebay_types::RESERVED_WORDS;
 use sea_orm::{DbBackend, TransactionTrait};
@@ -716,48 +721,273 @@ async fn unchanged_people(fixture: &Fixture) {
     assert_eq!(retry.created_at, person.created_at);
     assert_eq!(changed.created_at, person.created_at);
     assert!(records.lock().unwrap().iter().all(Vec::is_empty));
-    changed_people(&state, &person, &records).await;
+    changed_people(fixture, &person, &records).await;
+}
+
+#[derive(Default)]
+struct PersonWritePolicy {
+    armed: AtomicBool,
+    asks: AtomicUsize,
+}
+
+impl CallerPolicy for PersonWritePolicy {
+    fn allow<'a>(
+        &'a self,
+        _transaction: &'a sea_orm::DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
+        if matches!(call.operation, CallOperation::Write(_)) {
+            self.asks.fetch_add(1, Ordering::SeqCst);
+        }
+        if self.armed.load(Ordering::SeqCst) {
+            return ready(Ok(Allowance::Refused(
+                Refusal::builder()
+                    .kind(RefusalKind::Rule)
+                    .code("test.policy_refused")
+                    .sentence("Refused by test policy.")
+                    .build(),
+            )))
+            .boxed();
+        }
+        ready(Ok(Allowance::Allowed)).boxed()
+    }
 }
 
 #[expect(
     clippy::unwrap_used,
     reason = "scenario assertions verify changed and repeated removal records"
 )]
-async fn changed_people(state: &LibraryState, person: &Person, records: &super::helpers::Records) {
-    state
-        .run_write(async |write| {
-            change_person(
-                write,
-                TENANT_ID,
-                &person.id,
-                PersonDetails::new(person.username.clone(), "Changed".into()).unwrap(),
-            )
-            .await
-        })
-        .await
-        .unwrap();
+async fn changed_people(fixture: &Fixture, person: &Person, records: &super::helpers::Records) {
+    let policy = Arc::new(PersonWritePolicy::default());
+    let state = fixture.state_with(
+        Gates {
+            records: Some(records.clone()),
+            caller_policy: Some(policy.clone()),
+            ..Gates::default()
+        },
+        false,
+    );
+    assert_caller_policy_people_changes(fixture, &state, &policy, person).await;
     let removed = state
         .run_write(async |write| remove_person(write, TENANT_ID, &person.id).await)
         .await
         .unwrap();
+    assert!(!removed.left);
     let retry = state
         .run_write(async |write| remove_person(write, TENANT_ID, &person.id).await)
         .await
         .unwrap();
     assert_eq!(removed.removed_at, retry.removed_at);
+    assert_changed_people_records(records, fixture, person);
+    assert_leaving_person_record(&state, records).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario assertions verify caller-policy asks and rollbacks"
+)]
+async fn assert_caller_policy_people_changes(
+    fixture: &Fixture,
+    state: &LibraryState,
+    policy: &PersonWritePolicy,
+    person: &Person,
+) {
+    state
+        .run_write(async |write| {
+            write
+                .ask_caller_policy(&fixture.person, WriteOperation::ChangePerson, None)
+                .await??;
+            change_person_as(
+                write,
+                &fixture.person,
+                &person.id,
+                person_change(&person.username, &person.name, RoleChange::Changed),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    assert_eq!(policy.asks.load(Ordering::SeqCst), 1);
+
+    state
+        .run_write(async |write| {
+            change_person_as(
+                write,
+                &fixture.person,
+                &person.id,
+                person_change(&person.username, "Changed", RoleChange::Unchanged),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    assert_eq!(policy.asks.load(Ordering::SeqCst), 2);
+
+    assert_refused_and_late_person_asks(fixture, state, policy, person).await;
+
+    let asks_before_mismatch = policy.asks.load(Ordering::SeqCst);
+    state
+        .run_write(async |write| {
+            write
+                .ask_caller_policy(&fixture.person, WriteOperation::RemovePerson, None)
+                .await??;
+            change_person_as(
+                write,
+                &fixture.person,
+                &person.id,
+                person_change(&person.username, "Changed twice", RoleChange::Unchanged),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    assert_eq!(policy.asks.load(Ordering::SeqCst), asks_before_mismatch + 2);
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario assertions verify refused and misordered ask rollbacks"
+)]
+async fn assert_refused_and_late_person_asks(
+    fixture: &Fixture,
+    state: &LibraryState,
+    policy: &PersonWritePolicy,
+    person: &Person,
+) {
+    policy.armed.store(true, Ordering::SeqCst);
+    let refused = state
+        .run_write(async |write| {
+            write
+                .ask_caller_policy(&fixture.person, WriteOperation::ChangePerson, None)
+                .await??;
+            change_person_as(
+                write,
+                &fixture.person,
+                &person.id,
+                person_change(&person.username, "Refused", RoleChange::Unchanged),
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        refused,
+        PersonError::Caller(CallerError::Refused(ref refusal)) if refusal.code == "test.policy_refused"
+    ));
+    policy.armed.store(false, Ordering::SeqCst);
+    assert_eq!(
+        person_by_id(&fixture.database, TENANT_ID, &person.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .name,
+        "Changed"
+    );
+
+    let late_ask = state
+        .run_write(async |write| {
+            change_person_as(
+                write,
+                &fixture.person,
+                &person.id,
+                person_change(&person.username, "Late", RoleChange::Unchanged),
+            )
+            .await?;
+            write
+                .ask_caller_policy(&fixture.person, WriteOperation::ChangePerson, None)
+                .await??;
+            Ok::<_, PersonError>(())
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(late_ask, PersonError::Internal(ref error) if error.to_string().contains("before any operation")),
+        "{late_ask}"
+    );
+    assert_eq!(
+        person_by_id(&fixture.database, TENANT_ID, &person.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .name,
+        "Changed"
+    );
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario assertions verify committed record callers and operations"
+)]
+fn assert_changed_people_records(
+    records: &super::helpers::Records,
+    fixture: &Fixture,
+    person: &Person,
+) {
     let committed = records.lock().unwrap();
-    assert_eq!(committed.len(), 6);
+    assert_eq!(committed.len(), 8);
     assert_eq!(committed[3][0].operation, WriteOperation::ChangePerson);
-    assert_eq!(committed[4][0].operation, WriteOperation::RemovePerson);
-    assert!(committed[5].is_empty());
+    assert_eq!(committed[3][0].caller.as_ref(), Some(&fixture.person));
+    assert_eq!(committed[4][0].operation, WriteOperation::ChangePerson);
+    assert_eq!(committed[4][0].caller.as_ref(), Some(&fixture.person));
+    assert_eq!(committed[5][0].operation, WriteOperation::ChangePerson);
+    assert_eq!(committed[5][0].caller.as_ref(), Some(&fixture.person));
+    assert_eq!(committed[6][0].operation, WriteOperation::RemovePerson);
+    assert!(committed[6][0].caller.is_none());
+    assert!(committed[7].is_empty());
     for record in committed.iter().flatten() {
         assert_eq!(record.scope, WriteScope::Tenant(TENANT_ID.into()));
         assert_eq!(
             record.refs[0].record.as_ref().unwrap().id.to_string(),
             person.id
         );
-        assert!(record.caller.is_none());
     }
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario assertions verify leaving person flag and caller record"
+)]
+async fn assert_leaving_person_record(state: &LibraryState, records: &super::helpers::Records) {
+    let second_id = Uuid::now_v7().to_string();
+    state
+        .run_write(async |write| {
+            add_person(
+                write,
+                TENANT_ID,
+                TenantKind::Org,
+                &second_id,
+                PersonDetails::new("bob".into(), "Bob".into())?,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let second_caller = Caller {
+        person_id: second_id.clone(),
+        agent_name: None,
+        tenant_id: TENANT_ID.to_owned(),
+        tenant_kind: TenantKind::Org,
+    };
+    let left = state
+        .run_write(async |write| remove_person_as(write, &second_caller, &second_id).await)
+        .await
+        .unwrap();
+    assert!(left.left);
+    let committed = records.lock().unwrap();
+    assert_eq!(committed.len(), 10);
+    assert_eq!(committed[9][0].operation, WriteOperation::RemovePerson);
+    assert_eq!(committed[9][0].caller.as_ref(), Some(&second_caller));
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "helper constructs valid test PersonChange inputs"
+)]
+fn person_change(username: &str, name: &str, role: RoleChange) -> PersonChange {
+    PersonChange::builder()
+        .details(PersonDetails::new(username.to_owned(), name.to_owned()).unwrap())
+        .role(role)
+        .build()
 }
 
 #[tokio::test]

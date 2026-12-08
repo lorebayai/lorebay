@@ -15,14 +15,15 @@ use futures_util::future::BoxFuture;
 use http::HeaderMap;
 use lorebay_core::{
     AgentFileCleanupError, AgentFileCompleted, AgentFileError, AgentFileRegistered,
-    AgentFileRegistration, Caller, CallerResolver, CheckpointAdded, CreatedTask,
-    DatabaseTransactions, DownloadRequest, DownloadSpec, FilePage, FileStorage, LibraryInterfaces,
-    LibrarySettings, LibraryState, Membership, MembershipPage, NewAgentFile, NewSpace, NewTenant,
-    OperationHandle, PageOptions, PersonDetails, Space, SpaceError, SpaceReference, SpaceRole,
-    SpaceRoles, StoredFile, StoredFilePage, TaskFilters, TaskTarget, TaskTitle, Tenant,
-    TenantDetails, TenantError, UploadRequest, UploadSpec, Write, WriteRecord, add_checkpoint,
-    add_person, complete_agent_file, create_space, create_task, create_tenant, delete_agent_file,
-    prepare_agent_file_completion, register_agent_file, remove_abandoned_agent_files,
+    AgentFileRegistration, AllowAll, Caller, CallerPolicy, CallerResolver, CheckpointAdded,
+    CreatedTask, DatabaseTransactions, DownloadRequest, DownloadSpec, FilePage, FileStorage,
+    LibraryInterfaces, LibrarySettings, LibraryState, Membership, MembershipPage, NewAgentFile,
+    NewSpace, NewTenant, OperationHandle, PageOptions, PersonDetails, Space, SpaceError,
+    SpaceReference, SpaceRole, SpaceRoles, StoredFile, StoredFilePage, TaskFilters, TaskTarget,
+    TaskTitle, Tenant, TenantDetails, TenantError, UploadRequest, UploadSpec, Write, WriteRecord,
+    add_checkpoint, add_person, complete_agent_file, create_space, create_task, create_tenant,
+    delete_agent_file, prepare_agent_file_completion, register_agent_file,
+    remove_abandoned_agent_files,
 };
 use lorebay_testkit::database::{postgres, sqlite};
 use lorebay_types::Secret;
@@ -420,6 +421,7 @@ pub struct Gates {
     pub before_commit_number: Option<(usize, Arc<Gate>)>,
     pub report_pid: Option<mpsc::UnboundedSender<i32>>,
     pub records: Option<Records>,
+    pub caller_policy: Option<Arc<dyn CallerPolicy>>,
 }
 
 #[derive(Default)]
@@ -993,7 +995,7 @@ fn state(
     database: DatabaseConnection,
     storage: Arc<Files>,
     roles: Arc<Identity>,
-    gates: Gates,
+    mut gates: Gates,
     short_abandonment: bool,
 ) -> LibraryState {
     let lifetime = if short_abandonment {
@@ -1001,6 +1003,10 @@ fn state(
     } else {
         Duration::from_secs(30)
     };
+    let caller_policy = gates
+        .caller_policy
+        .take()
+        .unwrap_or_else(|| Arc::new(AllowAll));
     LibraryState::new(
         LibrarySettings::builder()
             .public_url("http://localhost".to_owned())
@@ -1017,6 +1023,7 @@ fn state(
             .build(),
         LibraryInterfaces::builder()
             .caller(roles.clone())
+            .caller_policy(caller_policy)
             .database(Arc::new(Transactions {
                 database,
                 gates,

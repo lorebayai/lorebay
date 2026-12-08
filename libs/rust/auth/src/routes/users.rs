@@ -22,6 +22,7 @@ use crate::domain::list_users;
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct UserResponse {
+    id: String,
     username: String,
 }
 
@@ -49,7 +50,12 @@ pub(crate) async fn list(
                 users
                     .items
                     .into_iter()
-                    .map(|username| UserResponse::builder().username(username).build())
+                    .map(|person| {
+                        UserResponse::builder()
+                            .id(person.id)
+                            .username(person.username)
+                            .build()
+                    })
                     .collect::<Vec<_>>(),
             )
             .next_cursor(users.next_cursor)
@@ -57,14 +63,14 @@ pub(crate) async fn list(
     ))
 }
 
-const CALLER_PERSON_ONLY: ErrorCode = ErrorCode {
+pub(super) const CALLER_PERSON_ONLY: ErrorCode = ErrorCode {
     code: "caller.person_only",
     status: 403,
     title: "People only",
     exit_code: 1,
 };
 
-fn not_found() -> ProblemResponse {
+pub(super) fn not_found() -> ProblemResponse {
     Problem::builder()
         .code(NOT_FOUND_GENERIC)
         .detail("It doesn't exist or you don't have access.")
@@ -72,40 +78,44 @@ fn not_found() -> ProblemResponse {
         .into()
 }
 
-fn tenant_problem(error: TenantError) -> ProblemResponse {
+pub(super) fn tenant_problem(error: TenantError) -> ProblemResponse {
     match error {
         TenantError::NotFound => not_found(),
         TenantError::Caller(CallerError::Refused(refusal)) => refused(refusal),
-        error => internal(&error),
+        error => internal(&error, "people namespace lookup"),
     }
 }
 
-fn person_problem(error: PersonError) -> ProblemResponse {
+pub(super) fn person_only() -> ProblemResponse {
+    Problem::builder()
+        .code(CALLER_PERSON_ONLY)
+        .detail(CallerError::PersonRequired.to_string())
+        .build()
+        .into()
+}
+
+pub(super) fn person_problem(error: PersonError) -> ProblemResponse {
     match error {
-        PersonError::Caller(CallerError::PersonRequired) => Problem::builder()
-            .code(CALLER_PERSON_ONLY)
-            .detail(CallerError::PersonRequired.to_string())
-            .build()
-            .into(),
+        PersonError::Caller(CallerError::PersonRequired) => person_only(),
         PersonError::Caller(CallerError::Refused(refusal)) => refused(refusal),
         PersonError::Tenant(TenantError::NotFound) => not_found(),
         PersonError::InvalidCursor => invalid_cursor(),
         PersonError::InvalidPageSize(_) => invalid_limit(),
-        error => internal(&error),
+        error => internal(&error, "people list"),
     }
 }
 
-fn internal(error: &(dyn Error + 'static)) -> ProblemResponse {
+pub(super) fn internal(error: &(dyn Error + 'static), operation: &'static str) -> ProblemResponse {
     if is_database_timeout(error) {
-        tracing::warn!(%error, "people list timed out");
+        tracing::warn!(%error, "{operation} timed out");
         server_timeout().into()
     } else {
-        tracing::error!(%error, "people list failed");
+        tracing::error!(%error, "{operation} failed");
         server_internal().into()
     }
 }
 
-fn refused(refusal: Refusal) -> ProblemResponse {
+pub(super) fn refused(refusal: Refusal) -> ProblemResponse {
     let (status, title) = match refusal.kind {
         RefusalKind::Limit => (402, "Limit reached"),
         RefusalKind::Rule => (403, "Not allowed"),

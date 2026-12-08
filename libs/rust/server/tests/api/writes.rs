@@ -1,12 +1,22 @@
+use std::collections::BTreeMap;
+use std::convert::Infallible;
 use std::fs;
 use std::net::SocketAddr;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use axum::Router;
-use axum::body::{Body, to_bytes};
-use axum::http::{Request, StatusCode};
+use axum::body::{Body, Bytes, to_bytes};
+use axum::http::{Method, Request, StatusCode};
+use futures_util::future::{BoxFuture, ready};
+use futures_util::{FutureExt, StreamExt, stream};
 use lorebay_auth::hash_password;
-use lorebay_core::tenants_without_creator;
+use lorebay_core::{
+    Allowance, CallContext, CallOperation, CallerPolicy, Refusal, RefusalKind, WriteOperation,
+    tenants_without_creator,
+};
 use lorebay_database::DatabaseOptions;
 use lorebay_server::Server;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
@@ -14,29 +24,660 @@ use sea_orm::{
     ConnectionTrait, DbBackend, SqliteTransactionMode, TransactionOptions, TransactionTrait,
 };
 use serde_json::{Value, json};
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
 use tokio::time::{Instant, timeout};
 use tower::ServiceExt;
 use uuid::Uuid;
 
 use crate::helpers::Fixture;
 
+const POLICY_REFUSED_DETAIL: &str = "Policy refused this write.";
+
+#[derive(Default)]
+struct TestCallerPolicy {
+    armed: AtomicBool,
+    change_person_asks: AtomicUsize,
+}
+
+impl CallerPolicy for TestCallerPolicy {
+    fn allow<'a>(
+        &'a self,
+        _transaction: &'a sea_orm::DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
+        if call.operation == CallOperation::Write(WriteOperation::ChangePerson) {
+            self.change_person_asks.fetch_add(1, Ordering::SeqCst);
+        }
+        if self.armed.load(Ordering::SeqCst)
+            && matches!(
+                call.operation,
+                CallOperation::Write(WriteOperation::ChangePerson | WriteOperation::RemovePerson)
+            )
+        {
+            return ready(Ok(Allowance::Refused(
+                Refusal::builder()
+                    .kind(RefusalKind::Rule)
+                    .code("test.policy_refused")
+                    .sentence(POLICY_REFUSED_DETAIL)
+                    .build(),
+            )))
+            .boxed();
+        }
+        ready(Ok(Allowance::Allowed)).boxed()
+    }
+}
+
 #[tokio::test]
 async fn writes_succeed_through_the_server_on_both_backends() {
     let mut fixture = Fixture::new().await;
     let router = signed_in_server(&mut fixture).await;
-    let token = sign_in(&router).await;
-    let (status, body) = create_space(&router, &token).await;
-    assert_eq!(status, StatusCode::CREATED, "{body}");
-    assert_eq!(body["name"], "Bounded team");
+    let users_file = fixture.config.users_file.clone().unwrap();
+    let alice = sign_in(&router, "alice").await;
+    let bob = sign_in(&router, "bob").await;
+    let carol = sign_in(&router, "carol").await;
+    let space = expect_json(
+        &router,
+        (Method::POST, "/api/v1/namespaces/team/spaces"),
+        Some(json!({"name":"Bounded team", "summary":"Bounded writes"})),
+        (Some(&alice), None),
+        StatusCode::CREATED,
+    )
+    .await;
+    assert_eq!(space["name"], "Bounded team");
+    let space_slug = space["slug"].as_str().unwrap().to_owned();
+    let ids = list_people_ids(&router, &alice).await;
+    promote_admin(&fixture, &ids["alice"]).await;
+    assert_users_file_refusals(&router, &alice, &ids["bob"]).await;
+
     drop(router);
+    let policy = Arc::new(TestCallerPolicy::default());
+    let router = rebuild_accounts_server(&mut fixture, &policy).await;
+    assert_eq!(list_people_ids(&router, &alice).await, ids);
+    let callers = PeopleCallers {
+        alice: &alice,
+        bob: &bob,
+        carol: &carol,
+    };
+    let key_k = assert_patch_and_idempotency(&router, &callers, &ids, &policy).await;
+    assert_validation_and_not_found(&router, &fixture, &callers, &ids).await;
+    let key_k5 = assert_policy_armed(&router, &callers, &ids, &policy, &key_k).await;
+    assert_removals(&router, &callers, &ids, &space_slug, &key_k5).await;
+
+    drop(router);
+    assert_restored_cleanup_replay_and_stale_actor(
+        &mut fixture,
+        &users_file,
+        &policy,
+        (&callers, &ids, &space_slug, &key_k5),
+    )
+    .await;
     fixture.close().await;
+}
+
+async fn rebuild_accounts_server(fixture: &mut Fixture, policy: &Arc<TestCallerPolicy>) -> Router {
+    fixture.config.users_file = None;
+    Server::builder(fixture.config.clone())
+        .caller_policy(policy.clone())
+        .build()
+        .await
+        .unwrap()
+}
+
+struct PeopleCallers<'a> {
+    alice: &'a str,
+    bob: &'a str,
+    carol: &'a str,
+}
+
+async fn assert_users_file_refusals(router: &Router, alice: &str, bob_id: &str) {
+    let body = expect_problem(
+        router,
+        (
+            Method::DELETE,
+            &format!("/api/v1/namespaces/team/people/{bob_id}"),
+        ),
+        None,
+        (Some(alice), None),
+        (StatusCode::CONFLICT, "person.users_file"),
+    )
+    .await;
+    assert_eq!(
+        body["detail"],
+        "Team's people come from its Users file, so remove them there."
+    );
+    assert!(list_people_ids(router, alice).await.contains_key("bob"));
+
+    expect_problem(
+        router,
+        (Method::POST, "/api/v1/namespaces/team/spaces"),
+        Some(json!({"name":"Key check", "summary":"Mount"})),
+        (Some(alice), Some("1")),
+        (StatusCode::UNPROCESSABLE_ENTITY, "validation.failed"),
+    )
+    .await;
+}
+
+async fn assert_patch_and_idempotency(
+    router: &Router,
+    callers: &PeopleCallers<'_>,
+    ids: &BTreeMap<String, String>,
+    policy: &TestCallerPolicy,
+) -> String {
+    let bob_id = &ids["bob"];
+    let bob_path = format!("/api/v1/namespaces/team/people/{bob_id}");
+    let carol_path = format!("/api/v1/namespaces/team/people/{}", ids["carol"]);
+    let key_k = Uuid::now_v7().to_string();
+    let (status, body) = send_json(
+        router,
+        Method::PATCH,
+        &bob_path,
+        Some(json!({"role":"admin"})),
+        (Some(callers.alice), Some(&key_k)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        json!({
+            "outcome": "done",
+            "person": {
+                "id": bob_id,
+                "username": "bob",
+                "name": "bob",
+                "role": "admin",
+                "removed_at": null,
+                "left": null
+            }
+        })
+    );
+    assert_eq!(policy.change_person_asks.load(Ordering::SeqCst), 1);
+
+    let key_kb = Uuid::now_v7().to_string();
+    let (status, body) = send_json(
+        router,
+        Method::PATCH,
+        &carol_path,
+        Some(json!({"name":"Carol Lee"})),
+        (Some(callers.bob), Some(&key_kb)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["person"]["name"], "Carol Lee");
+
+    let key_k2 = Uuid::now_v7().to_string();
+    let (status, body) = send_json(
+        router,
+        Method::PATCH,
+        &bob_path,
+        Some(json!({"role":"member"})),
+        (Some(callers.alice), Some(&key_k2)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["person"]["role"], "member");
+
+    assert_patch_replays(router, callers, (&bob_path, &carol_path), (&key_k, &key_kb)).await;
+    key_k
+}
+
+async fn assert_patch_replays(
+    router: &Router,
+    callers: &PeopleCallers<'_>,
+    paths: (&str, &str),
+    keys: (&str, &str),
+) {
+    let (bob_path, carol_path) = paths;
+    let (key_k, key_kb) = keys;
+    expect_problem(
+        router,
+        (Method::PATCH, carol_path),
+        Some(json!({"name":"Carol Lee"})),
+        (Some(callers.bob), Some(key_kb)),
+        (StatusCode::FORBIDDEN, "access.role_not_allowed"),
+    )
+    .await;
+
+    let body = expect_json(
+        router,
+        (Method::PATCH, bob_path),
+        Some(json!({"role":"admin"})),
+        (Some(callers.alice), Some(key_k)),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(body["person"]["role"], "member");
+
+    expect_problem(
+        router,
+        (Method::PATCH, bob_path),
+        Some(json!({"role":"member"})),
+        (Some(callers.alice), Some(key_k)),
+        (StatusCode::UNPROCESSABLE_ENTITY, "idempotency.key_reused"),
+    )
+    .await;
+
+    let key_k3 = Uuid::now_v7().to_string();
+    let s8 = expect_json(
+        router,
+        (Method::PATCH, bob_path),
+        Some(json!({"name":"Bob Park"})),
+        (Some(callers.alice), Some(&key_k3)),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(s8["person"]["name"], "Bob Park");
+
+    let key_k4 = Uuid::now_v7().to_string();
+    let s9 = expect_json(
+        router,
+        (Method::PATCH, bob_path),
+        Some(json!({"name":"Bob Park"})),
+        (Some(callers.alice), Some(&key_k4)),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(s9, s8);
+}
+
+async fn assert_validation_and_not_found(
+    router: &Router,
+    fixture: &Fixture,
+    callers: &PeopleCallers<'_>,
+    ids: &BTreeMap<String, String>,
+) {
+    let bob_path = format!("/api/v1/namespaces/team/people/{}", ids["bob"]);
+    for invalid_body in [
+        json!({}),
+        json!({"role":"owner"}),
+        json!({"name":" x"}),
+        json!({"nickname":"b"}),
+    ] {
+        expect_problem(
+            router,
+            (Method::PATCH, &bob_path),
+            Some(invalid_body),
+            (Some(callers.alice), None),
+            (StatusCode::UNPROCESSABLE_ENTITY, "validation.failed"),
+        )
+        .await;
+    }
+    for (content_type, raw, expected) in [
+        (
+            Some("application/json"),
+            "not json",
+            (StatusCode::BAD_REQUEST, "validation.malformed"),
+        ),
+        (
+            None,
+            "{}",
+            (
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "validation.unsupported_media_type",
+            ),
+        ),
+    ] {
+        let (status, body) = send_request(
+            router,
+            Method::PATCH,
+            &bob_path,
+            (content_type, Some(raw)),
+            (Some(callers.alice), None),
+        )
+        .await;
+        assert_eq!(status, expected.0, "{body}");
+        assert_eq!(body["code"], expected.1);
+    }
+    assert_not_found_and_non_admin_patch(router, fixture, callers, ids).await;
+}
+
+async fn assert_not_found_and_non_admin_patch(
+    router: &Router,
+    fixture: &Fixture,
+    callers: &PeopleCallers<'_>,
+    ids: &BTreeMap<String, String>,
+) {
+    let bob_id = &ids["bob"];
+    let carol_path = format!("/api/v1/namespaces/team/people/{}", ids["carol"]);
+    let random_id = Uuid::now_v7().to_string();
+    let personal_id = personal_person_id(fixture, &ids["alice"]).await;
+    for path in [
+        format!("/api/v1/namespaces/team/people/{random_id}"),
+        "/api/v1/namespaces/team/people/not-a-uuid".to_owned(),
+        format!("/api/v1/namespaces/team/people/{personal_id}"),
+        format!("/api/v1/namespaces/alice/people/{bob_id}"),
+    ] {
+        expect_problem(
+            router,
+            (Method::PATCH, &path),
+            Some(json!({"name":"Bob"})),
+            (Some(callers.alice), None),
+            (StatusCode::NOT_FOUND, "not_found.generic"),
+        )
+        .await;
+    }
+
+    expect_problem(
+        router,
+        (Method::PATCH, &carol_path),
+        Some(json!({"name":"Carol"})),
+        (Some(callers.bob), None),
+        (StatusCode::FORBIDDEN, "access.role_not_allowed"),
+    )
+    .await;
+}
+
+async fn assert_policy_armed(
+    router: &Router,
+    callers: &PeopleCallers<'_>,
+    ids: &BTreeMap<String, String>,
+    policy: &TestCallerPolicy,
+    key_k: &str,
+) -> String {
+    let bob_path = format!("/api/v1/namespaces/team/people/{}", ids["bob"]);
+    let carol_path = format!("/api/v1/namespaces/team/people/{}", ids["carol"]);
+    policy.armed.store(true, Ordering::SeqCst);
+    let random_id = Uuid::now_v7().to_string();
+    let key_k5 = Uuid::now_v7().to_string();
+    for (method, path, body, auth) in [
+        (
+            Method::PATCH,
+            format!("/api/v1/namespaces/team/people/{random_id}"),
+            Some(json!({"name":"Nobody"})),
+            (Some(callers.alice), None),
+        ),
+        (
+            Method::PATCH,
+            carol_path,
+            Some(json!({"name":"Carol"})),
+            (Some(callers.bob), None),
+        ),
+        (
+            Method::PATCH,
+            bob_path.clone(),
+            Some(json!({"role":"admin"})),
+            (Some(callers.alice), Some(key_k)),
+        ),
+        (
+            Method::DELETE,
+            bob_path,
+            None,
+            (Some(callers.alice), Some(key_k5.as_str())),
+        ),
+    ] {
+        let response = expect_problem(
+            router,
+            (method, &path),
+            body,
+            auth,
+            (StatusCode::FORBIDDEN, "test.policy_refused"),
+        )
+        .await;
+        assert_eq!(response["detail"], POLICY_REFUSED_DETAIL);
+    }
+
+    assert!(
+        list_people_ids(router, callers.alice)
+            .await
+            .contains_key("bob")
+    );
+    expect_json(
+        router,
+        (Method::GET, "/api/v1/namespaces/team/people"),
+        None,
+        (Some(callers.bob), None),
+        StatusCode::OK,
+    )
+    .await;
+    policy.armed.store(false, Ordering::SeqCst);
+    key_k5
+}
+
+async fn assert_removals(
+    router: &Router,
+    callers: &PeopleCallers<'_>,
+    ids: &BTreeMap<String, String>,
+    space_slug: &str,
+    key_k5: &str,
+) {
+    let bob_path = format!("/api/v1/namespaces/team/people/{}", ids["bob"]);
+    let members_path = format!("/api/v1/namespaces/team/spaces/{space_slug}/members");
+    expect_json(
+        router,
+        (Method::POST, &members_path),
+        Some(json!({"person":"bob","role":"viewer"})),
+        (Some(callers.alice), None),
+        StatusCode::CREATED,
+    )
+    .await;
+
+    let key_k6 = Uuid::now_v7().to_string();
+    for key in [key_k5, key_k5, key_k6.as_str()] {
+        let body = expect_json(
+            router,
+            (Method::DELETE, &bob_path),
+            None,
+            (Some(callers.alice), Some(key)),
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(body, json!({"outcome": "done"}));
+    }
+    assert!(
+        !list_people_ids(router, callers.alice)
+            .await
+            .contains_key("bob")
+    );
+    assert_bob_cleaned_up(router, callers.alice, callers.bob, &members_path).await;
+    expect_problem(
+        router,
+        (Method::PATCH, &bob_path),
+        Some(json!({"name":"Bob"})),
+        (Some(callers.alice), None),
+        (StatusCode::NOT_FOUND, "not_found.generic"),
+    )
+    .await;
+}
+
+async fn assert_bob_cleaned_up(router: &Router, alice: &str, old_bob: &str, members_path: &str) {
+    let members = expect_json(
+        router,
+        (Method::GET, members_path),
+        None,
+        (Some(alice), None),
+        StatusCode::OK,
+    )
+    .await;
+    assert!(
+        !members["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["username"] == "bob")
+    );
+    assert_eq!(
+        send_json(
+            router,
+            Method::GET,
+            "/api/v1/namespaces/team/people",
+            None,
+            (Some(old_bob), None),
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+async fn assert_restored_cleanup_replay_and_stale_actor(
+    fixture: &mut Fixture,
+    users_file: &Path,
+    policy: &Arc<TestCallerPolicy>,
+    state: (&PeopleCallers<'_>, &BTreeMap<String, String>, &str, &str),
+) {
+    let (callers, ids, space_slug, key_k5) = state;
+    fixture.config.users_file = Some(users_file.to_path_buf());
+    let users_router = Server::builder(fixture.config.clone())
+        .build()
+        .await
+        .unwrap();
+    assert_eq!(list_people_ids(&users_router, callers.alice).await, *ids);
+    let members_path = format!("/api/v1/namespaces/team/spaces/{space_slug}/members");
+    assert_bob_cleaned_up(&users_router, callers.alice, callers.bob, &members_path).await;
+    let fresh_bob = sign_in(&users_router, "bob").await;
+    drop(users_router);
+
+    let router = rebuild_accounts_server(fixture, policy).await;
+    let bob_path = format!("/api/v1/namespaces/team/people/{}", ids["bob"]);
+    let replay = expect_json(
+        &router,
+        (Method::DELETE, &bob_path),
+        None,
+        (Some(callers.alice), Some(key_k5)),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(replay, json!({"outcome": "done"}));
+    assert!(
+        list_people_ids(&router, callers.alice)
+            .await
+            .contains_key("bob")
+    );
+    expect_json(
+        &router,
+        (Method::GET, "/api/v1/namespaces/team/people"),
+        None,
+        (Some(&fresh_bob), None),
+        StatusCode::OK,
+    )
+    .await;
+
+    assert_stale_actor_refused(&router, callers, ids, &fresh_bob).await;
+    assert_self_leave(&router, callers.carol, &ids["carol"]).await;
+}
+
+async fn assert_stale_actor_refused(
+    router: &Router,
+    callers: &PeopleCallers<'_>,
+    ids: &BTreeMap<String, String>,
+    fresh_bob: &str,
+) {
+    let bob_path = format!("/api/v1/namespaces/team/people/{}", ids["bob"]);
+    let carol_path = format!("/api/v1/namespaces/team/people/{}", ids["carol"]);
+    expect_json(
+        router,
+        (Method::PATCH, &bob_path),
+        Some(json!({"role":"admin"})),
+        (Some(callers.alice), None),
+        StatusCode::OK,
+    )
+    .await;
+
+    let key_bob_replay = Uuid::now_v7().to_string();
+    let seeded = expect_json(
+        router,
+        (Method::PATCH, &carol_path),
+        Some(json!({"name":"Carol Admin"})),
+        (Some(fresh_bob), Some(&key_bob_replay)),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(seeded["person"]["name"], "Carol Admin");
+    assert_paused_patches_refused_after_removal(
+        router,
+        callers.alice,
+        fresh_bob,
+        (&bob_path, &carol_path),
+        &key_bob_replay,
+    )
+    .await;
+}
+
+async fn assert_paused_patches_refused_after_removal(
+    router: &Router,
+    alice: &str,
+    fresh_bob: &str,
+    paths: (&str, &str),
+    key_bob_replay: &str,
+) {
+    let (bob_path, carol_path) = paths;
+    let (fresh_polled, fresh_release, fresh_task) = spawn_paused_patch(
+        router,
+        carol_path,
+        fresh_bob,
+        None,
+        r#"{"name":"Carol Stale"}"#,
+    );
+    let (replay_polled, replay_release, replay_task) = spawn_paused_patch(
+        router,
+        carol_path,
+        fresh_bob,
+        Some(key_bob_replay),
+        r#"{"name":"Carol Admin"}"#,
+    );
+    fresh_polled.await.unwrap();
+    replay_polled.await.unwrap();
+
+    let key_k7 = Uuid::now_v7().to_string();
+    let removed = expect_json(
+        router,
+        (Method::DELETE, bob_path),
+        None,
+        (Some(alice), Some(&key_k7)),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(removed, json!({"outcome": "done"}));
+    assert!(!list_people_ids(router, alice).await.contains_key("bob"));
+
+    let _ = fresh_release.send(());
+    let _ = replay_release.send(());
+    for task in [fresh_task, replay_task] {
+        let (status, body) = task.await.unwrap();
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+        assert_eq!(body["code"], "not_found.generic");
+    }
+    let (status, _) = send_json(
+        router,
+        Method::GET,
+        "/api/v1/namespaces/team/people",
+        None,
+        (Some(fresh_bob), None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+async fn assert_self_leave(router: &Router, carol: &str, carol_id: &str) {
+    let carol_path = format!("/api/v1/namespaces/team/people/{carol_id}");
+    let left = expect_json(
+        router,
+        (Method::DELETE, &carol_path),
+        None,
+        (Some(carol), None),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(left, json!({"outcome": "done"}));
+    assert_eq!(
+        send_json(
+            router,
+            Method::GET,
+            "/api/v1/namespaces/team/people",
+            None,
+            (Some(carol), None),
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
 }
 
 #[tokio::test]
 async fn write_held_past_the_bound_answers_timeout() {
     let mut fixture = Fixture::new().await;
     let router = signed_in_server(&mut fixture).await;
-    let token = sign_in(&router).await;
+    let token = sign_in(&router, "alice").await;
     let options = DatabaseOptions::from_url(fixture.config.database_url.clone().unwrap()).unwrap();
     let holder = options.connect_for_migrations().await.unwrap();
     let transaction = holder
@@ -75,7 +716,17 @@ async fn write_held_past_the_bound_answers_timeout() {
 
 async fn signed_in_server(fixture: &mut Fixture) -> Router {
     let users = fixture.directory.path().join("users.json");
-    fs::write(&users, json!([{"username":"alice", "password_hash":hash_password("test-password").unwrap().expose()}]).to_string()).unwrap();
+    let password_hash = hash_password("test-password").unwrap();
+    fs::write(
+        &users,
+        json!([
+            {"username":"alice", "password_hash": password_hash.expose()},
+            {"username":"bob", "password_hash": password_hash.expose()},
+            {"username":"carol", "password_hash": password_hash.expose()},
+        ])
+        .to_string(),
+    )
+    .unwrap();
     fixture.config.users_file = Some(users);
     Server::builder(fixture.config.clone())
         .build()
@@ -83,16 +734,211 @@ async fn signed_in_server(fixture: &mut Fixture) -> Router {
         .unwrap()
 }
 
-async fn sign_in(router: &Router) -> String {
+async fn sign_in(router: &Router, username: &str) -> String {
     let (status, body) = request(
         router,
         "/api/v1/sign-in",
-        json!({"username":"alice", "password":"test-password"}),
+        json!({"username": username, "password":"test-password"}),
         None,
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     body["data"]["access_token"].as_str().unwrap().to_owned()
+}
+
+async fn list_people_ids(router: &Router, token: &str) -> BTreeMap<String, String> {
+    let (status, body) = send_json(
+        router,
+        Method::GET,
+        "/api/v1/namespaces/team/people?limit=100",
+        None,
+        (Some(token), None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            (
+                item["username"].as_str().unwrap().to_owned(),
+                item["id"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+async fn promote_admin(fixture: &Fixture, person_id: &str) {
+    let options = DatabaseOptions::from_url(fixture.config.database_url.clone().unwrap()).unwrap();
+    let database = options.connect_for_migrations().await.unwrap();
+    database
+        .execute(
+            &Query::update()
+                .table(Alias::new("account_person"))
+                .value(Alias::new("role"), "admin")
+                .and_where(
+                    Expr::col(Alias::new("person_id")).eq(Uuid::parse_str(person_id).unwrap()),
+                )
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+    database.close().await.unwrap();
+}
+
+async fn personal_person_id(fixture: &Fixture, org_person_id: &str) -> String {
+    let options = DatabaseOptions::from_url(fixture.config.database_url.clone().unwrap()).unwrap();
+    let database = options.connect_for_migrations().await.unwrap();
+    let org_person = Uuid::parse_str(org_person_id).unwrap();
+    let account_row = database
+        .query_one(
+            &Query::select()
+                .column(Alias::new("account_id"))
+                .from(Alias::new("account_person"))
+                .and_where(Expr::col(Alias::new("person_id")).eq(org_person))
+                .to_owned(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let account_id: Uuid = account_row.try_get_by_index(0).unwrap();
+    let personal_row = database
+        .query_one(
+            &Query::select()
+                .column(Alias::new("person_id"))
+                .from(Alias::new("account_person"))
+                .and_where(Expr::col(Alias::new("account_id")).eq(account_id))
+                .and_where(Expr::col(Alias::new("person_id")).ne(org_person))
+                .to_owned(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let personal_id: Uuid = personal_row.try_get_by_index(0).unwrap();
+    database.close().await.unwrap();
+    personal_id.to_string()
+}
+
+async fn expect_json(
+    router: &Router,
+    target: (Method, &str),
+    body: Option<Value>,
+    auth: (Option<&str>, Option<&str>),
+    expected: StatusCode,
+) -> Value {
+    let (method, path) = target;
+    let (status, response) = send_json(router, method, path, body, auth).await;
+    assert_eq!(status, expected, "{path}: {response}");
+    response
+}
+
+async fn expect_problem(
+    router: &Router,
+    target: (Method, &str),
+    body: Option<Value>,
+    auth: (Option<&str>, Option<&str>),
+    expected: (StatusCode, &str),
+) -> Value {
+    let response = expect_json(router, target, body, auth, expected.0).await;
+    assert_eq!(response["code"], expected.1, "{response}");
+    response
+}
+
+fn spawn_paused_patch(
+    router: &Router,
+    path: &str,
+    token: &str,
+    key: Option<&str>,
+    body: &str,
+) -> (
+    oneshot::Receiver<()>,
+    oneshot::Sender<()>,
+    JoinHandle<(StatusCode, Value)>,
+) {
+    let (polled_tx, polled_rx) = oneshot::channel();
+    let (release_tx, release_rx) = oneshot::channel();
+    let (head, tail) = body.split_at(body.len() / 2);
+    let head = head.to_owned();
+    let tail = tail.to_owned();
+    let stream = stream::once(async move {
+        let _ = polled_tx.send(());
+        Ok::<_, Infallible>(Bytes::from(head))
+    })
+    .chain(stream::once(async move {
+        let _ = release_rx.await;
+        Ok::<_, Infallible>(Bytes::from(tail))
+    }));
+    let mut builder = Request::builder()
+        .method(Method::PATCH)
+        .uri(path)
+        .extension(SocketAddr::from(([127, 0, 0, 1], 12345)))
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {token}"));
+    if let Some(key) = key {
+        builder = builder.header("idempotency-key", key);
+    }
+    let request = builder.body(Body::from_stream(stream)).unwrap();
+    let router = router.clone();
+    let task = tokio::spawn(async move {
+        let response = router.oneshot(request).await.unwrap();
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap())
+    });
+    (polled_rx, release_tx, task)
+}
+
+async fn send_json(
+    router: &Router,
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+    auth: (Option<&str>, Option<&str>),
+) -> (StatusCode, Value) {
+    let payload = body.map(|value| value.to_string());
+    let content_type = payload.as_ref().map(|_| "application/json");
+    send_request(
+        router,
+        method,
+        path,
+        (content_type, payload.as_deref()),
+        auth,
+    )
+    .await
+}
+
+async fn send_request(
+    router: &Router,
+    method: Method,
+    path: &str,
+    body: (Option<&str>, Option<&str>),
+    auth: (Option<&str>, Option<&str>),
+) -> (StatusCode, Value) {
+    let (content_type, raw_body) = body;
+    let (token, idempotency_key) = auth;
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(path)
+        .extension(SocketAddr::from(([127, 0, 0, 1], 12345)));
+    if let Some(token) = token {
+        builder = builder.header("authorization", format!("Bearer {token}"));
+    }
+    if let Some(key) = idempotency_key {
+        builder = builder.header("idempotency-key", key);
+    }
+    if let Some(content_type) = content_type {
+        builder = builder.header("content-type", content_type);
+    }
+    let payload = raw_body.map_or_else(Body::empty, |raw| Body::from(raw.to_owned()));
+    let response = router
+        .clone()
+        .oneshot(builder.body(payload).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap())
 }
 
 async fn create_space(router: &Router, token: &str) -> (StatusCode, Value) {
@@ -111,18 +957,5 @@ async fn request(
     body: Value,
     token: Option<&str>,
 ) -> (StatusCode, Value) {
-    let mut request = Request::post(path)
-        .extension(SocketAddr::from(([127, 0, 0, 1], 12345)))
-        .header("content-type", "application/json");
-    if let Some(token) = token {
-        request = request.header("authorization", format!("Bearer {token}"));
-    }
-    let response = router
-        .clone()
-        .oneshot(request.body(Body::from(body.to_string())).unwrap())
-        .await
-        .unwrap();
-    let status = response.status();
-    let body = to_bytes(response.into_body(), 65536).await.unwrap();
-    (status, serde_json::from_slice(&body).unwrap())
+    send_json(router, Method::POST, path, Some(body), (token, None)).await
 }

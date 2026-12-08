@@ -391,7 +391,7 @@ async fn finish_change(
     }
 }
 
-async fn remove_credentials(
+pub(super) async fn remove_credentials(
     transaction: &DatabaseTransaction,
     person: &Person,
     account: Uuid,
