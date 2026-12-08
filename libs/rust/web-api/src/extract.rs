@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use axum::Json;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Path, Request};
+use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Path, Query, Request};
 use axum::http::StatusCode;
 use axum::http::header::CONTENT_TYPE;
 use axum::http::request::Parts;
@@ -21,6 +21,10 @@ pub(crate) struct NamespaceCaller(pub Caller);
 /// A path whose segments don't parse is 404 `not_found.generic`.
 #[derive(Clone, Debug)]
 pub(crate) struct ApiPath<T>(pub T);
+
+/// A query that doesn't deserialize is 400 `validation.malformed`.
+#[derive(Clone, Debug)]
+pub(crate) struct ApiQuery<T>(pub T);
 
 /// A JSON body of at most `LIMIT` bytes; 415 without a JSON content type, 413 past the limit, 400 when it doesn't deserialize.
 #[derive(Clone, Debug)]
@@ -56,6 +60,17 @@ impl<S: Send + Sync, T: DeserializeOwned + Send> FromRequestParts<S> for ApiPath
             .await
             .map(|Path(value)| Self(value))
             .map_err(|_| ApiProblem::not_found())
+    }
+}
+
+impl<S: Send + Sync, T: DeserializeOwned> FromRequestParts<S> for ApiQuery<T> {
+    type Rejection = ApiProblem;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiProblem> {
+        Query::<T>::from_request_parts(parts, state)
+            .await
+            .map(|Query(value)| Self(value))
+            .map_err(|_| malformed().into())
     }
 }
 

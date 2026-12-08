@@ -2,8 +2,8 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    NEWEST_VERSION, Server, authorize_for, call, call_error, call_version, initialize, login,
-    request, task_key,
+    NEWEST_VERSION, Server, assert_problem, authorize_for, call, call_error, call_version,
+    initialize, login, request, task_key, with_message, with_millis,
 };
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 
@@ -40,25 +40,29 @@ async fn call_update_task_fails_when_arguments_are_invalid() {
     let (server, person, agent) = tasks::setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Original").await;
     let original = tasks::read(&server, &person, &task_key(1)).await;
-    for changes in [
-        json!({}),
-        json!({"unknown":"private-sentinel"}),
-        json!({"space":SPACE, "title":"Forbidden"}),
-        json!({"title":""}),
-        json!({"title":"   "}),
-        json!({"title":"x".repeat(201)}),
-        json!({"title":null}),
-        json!({"title":false}),
-        json!({"state":"closed"}),
-        json!({"state":null}),
-        json!({"state":false}),
-        json!({"result":"x".repeat(100_001)}),
-        json!({"result":null}),
-        json!({"result":false}),
+    let malformed = (StatusCode::BAD_REQUEST, "validation.malformed");
+    let failed = (StatusCode::UNPROCESSABLE_ENTITY, "validation.failed");
+    for (changes, (status, code)) in [
+        (json!({}), failed),
+        (json!({"unknown":"private-sentinel"}), malformed),
+        (json!({"space":SPACE, "title":"Forbidden"}), malformed),
+        (json!({"title":""}), failed),
+        (json!({"title":"   "}), failed),
+        (json!({"title":"x".repeat(201)}), failed),
+        (json!({"title":null}), malformed),
+        (json!({"title":false}), malformed),
+        (json!({"state":"closed"}), malformed),
+        (json!({"state":null}), malformed),
+        (json!({"state":false}), malformed),
+        (json!({"result":"x".repeat(100_001)}), failed),
+        (json!({"result":null}), malformed),
+        (json!({"result":false}), malformed),
     ] {
         let mut arguments = changes.clone();
         arguments["task_id"] = task["task_id"].clone();
         let error = call_error(&server, &agent, "update_task", arguments).await;
+        assert_eq!(error["code"], "request.invalid_body");
+        assert_eq!(error["message"], "Bad Request");
         let response = request(
             &server,
             &agent,
@@ -67,11 +71,12 @@ async fn call_update_task_fails_when_arguments_are_invalid() {
             changes,
         )
         .await;
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        let problem = response.json::<Value>().await.unwrap();
-        assert_eq!(error["code"], problem["code"]);
-        assert_eq!(error["message"], problem["title"]);
-        assert_eq!(error["errors"], problem["errors"]);
+        let problem = assert_problem(response, status, code).await;
+        if status == StatusCode::UNPROCESSABLE_ENTITY {
+            assert_eq!(with_message(&problem["errors"]), error["errors"]);
+        } else {
+            assert!(!error["errors"].as_array().unwrap().is_empty());
+        }
         assert!(!error.to_string().contains("private-sentinel"));
     }
     assert_eq!(tasks::read(&server, &person, &task_key(1)).await, original);
@@ -194,7 +199,7 @@ async fn update_and_reopen(
     assert_eq!(checkpoint["task_title"], "Revised title");
     let key = task["key"].as_str().unwrap();
     assert_eq!(
-        tasks::scratchpad(server, person, key).await,
+        with_millis(tasks::scratchpad(server, person, key).await),
         json!([{"time":checkpoint["time"], "agent_name":"Continuing agent", "content":"After reopening"}])
     );
 }
@@ -225,7 +230,7 @@ async fn assert_readback(server: &Server, person: &Value, updated: &Value) {
     let mut expected = updated.clone();
     expected.as_object_mut().unwrap().remove("task_title");
     assert_eq!(
-        tasks::read(server, person, updated["key"].as_str().unwrap()).await,
+        with_millis(tasks::read(server, person, updated["key"].as_str().unwrap()).await),
         expected
     );
 }

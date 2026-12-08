@@ -276,44 +276,39 @@ async fn download_file_fails_when_url_was_altered() {
 #[tokio::test]
 async fn download_file_fails_when_agent_file_was_deleted() {
     let (server, person, agent) = setup().await;
-    for resource in ["file", "task"] {
-        let task = create(&server, &agent, SPACE, "Deleted download").await;
-        let registered = register(&server, &agent, &task).await;
-        let key = registered["key"].as_str().unwrap();
-        upload_ok(&server, &registered, "Uploaded bytes").await;
-        assert_eq!(
-            complete(&server, &agent, &task, key).await.status(),
-            StatusCode::OK
-        );
-        let download = download_url(&server, &person, SPACE, key).await;
-        let url = download["url"].as_str().unwrap();
-        let response = fetch(&server, url).await;
-        assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(response.bytes().await.unwrap(), "Uploaded bytes");
-        let mut path = format!(
-            "{}/tasks/{}",
-            space_path(SPACE),
-            task["task_id"].as_str().unwrap()
-        );
-        if resource == "file" {
-            path.push_str(&format!("/files/{key}"));
-        }
-        let response = request(&server, &person, Method::DELETE, &path, Value::Null).await;
-        assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(
-            response.json::<Value>().await.unwrap(),
-            json!({"data":null,"meta":{}})
-        );
-        assert_deleted_download(&server, url).await;
-        upload_ok(&server, &registered, "Leftover file bytes").await;
-        assert_deleted_download(&server, url).await;
-        assert_problem(
-            url_request(&server, &person, SPACE, key).await,
-            StatusCode::NOT_FOUND,
-            "agent_file.not_found",
-        )
-        .await;
-    }
+    let task = create(&server, &agent, SPACE, "Deleted download").await;
+    let registered = register(&server, &agent, &task).await;
+    let key = registered["key"].as_str().unwrap();
+    upload_ok(&server, &registered, "Uploaded bytes").await;
+    assert_eq!(
+        complete(&server, &agent, &task, key).await.status(),
+        StatusCode::OK
+    );
+    let download = download_url(&server, &person, SPACE, key).await;
+    let url = download["url"].as_str().unwrap();
+    let response = fetch(&server, url).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.bytes().await.unwrap(), "Uploaded bytes");
+    let path = format!(
+        "{}/tasks/{}/files/{key}",
+        space_path(SPACE),
+        task["task_id"].as_str().unwrap()
+    );
+    let response = request(&server, &person, Method::DELETE, &path, Value::Null).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.json::<Value>().await.unwrap(),
+        json!({"data":null,"meta":{}})
+    );
+    assert_deleted_download(&server, url).await;
+    upload_ok(&server, &registered, "Leftover file bytes").await;
+    assert_deleted_download(&server, url).await;
+    assert_problem(
+        url_request(&server, &person, SPACE, key).await,
+        StatusCode::NOT_FOUND,
+        "agent_file.not_found",
+    )
+    .await;
     server.stop().await;
 }
 

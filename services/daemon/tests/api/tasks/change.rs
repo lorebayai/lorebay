@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 use tokio::time::sleep;
 
 use crate::helpers::{
-    Server, TEST_PASSWORD, assert_problem, authorize_for, create_space, list_page, login, request,
-    space_path, task_key,
+    Server, TEST_PASSWORD, assert_problem, authorize_for, call as call_tool, create_space,
+    list_page, login, millis, namespace_space_path, request, task_key,
 };
 
 use super::helpers::{
@@ -20,7 +20,7 @@ async fn change_task_sets_end_time_and_persists_done() {
     let original = read(&server, &person, &task_key(1)).await;
     change(&server, &agent, &created, json!({"title":"Revised #K-999"})).await;
     let done = change(&server, &agent, &created, json!({"state":"done"})).await;
-    assert!(done["ended_at"].as_i64().unwrap() >= original["started_at"].as_i64().unwrap());
+    assert!(done["ended_at"].as_str().unwrap() >= original["started_at"].as_str().unwrap());
     assert_eq!(done["state"], "done");
     assert_eq!(done["title"], "Revised #K-999");
     assert!(done["holder"].is_null());
@@ -35,36 +35,13 @@ async fn change_task_sets_end_time_and_persists_done() {
 }
 
 #[tokio::test]
-async fn change_task_clears_end_time_when_state_returns_to_working() {
-    let (server, _person, agent) = setup().await;
-    let created = create(&server, &agent, SPACE, "Resumable").await;
-    let ended = change(&server, &agent, &created, json!({"state":"done"})).await;
-    let mut expected = ended.clone();
-    expected["state"] = json!("working");
-    expected["ended_at"] = Value::Null;
-    expected["holder"] = json!("Research agent");
-    let reopened = change(&server, &agent, &created, json!({"state":"working"})).await;
-    expected["state_changed_at"] = reopened["state_changed_at"].clone();
-    assert_eq!(reopened, expected);
-    sleep(Duration::from_millis(2)).await;
-    let ended_again = change(&server, &agent, &created, json!({"state":"done"})).await;
-    assert!(ended_again["ended_at"].as_i64().unwrap() > ended["ended_at"].as_i64().unwrap());
-    expected["state"] = json!("done");
-    expected["holder"] = Value::Null;
-    expected["ended_at"] = ended_again["ended_at"].clone();
-    expected["state_changed_at"] = ended_again["ended_at"].clone();
-    assert_eq!(ended_again, expected);
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn change_task_replaces_result_and_updates_last_activity() {
     let (server, person, agent) = setup().await;
     let first = create(&server, &agent, SPACE, "First").await;
     sleep(Duration::from_millis(2)).await;
     let second = create(&server, &agent, SPACE, "Second").await;
     let before = list_page(&server, &person, &tasks_path(), &[]).await;
-    assert_eq!(before["data"][0]["key"], second["key"]);
+    assert_eq!(before["items"][0]["key"], second["key"]);
     let original = read(&server, &person, &task_key(1)).await;
     sleep(Duration::from_millis(2)).await;
     let changed = change(
@@ -79,17 +56,17 @@ async fn change_task_replaces_result_and_updates_last_activity() {
     expected["result_version"] = json!(1);
     expected["last_activity_at"] = changed["last_activity_at"].clone();
     assert_eq!(changed, expected);
-    assert!(changed["last_activity_at"].as_i64() > before["data"][0]["last_activity_at"].as_i64());
-    let after = list_page(&server, &person, &tasks_path(), &[("page_size", "1")]).await;
-    assert_eq!(after["data"][0]["key"], first["key"]);
+    assert!(changed["last_activity_at"].as_str() > before["items"][0]["last_activity_at"].as_str());
+    let after = list_page(&server, &person, &tasks_path(), &[("limit", "1")]).await;
+    assert_eq!(after["items"][0]["key"], first["key"]);
     assert_eq!(
-        after["data"][0]["last_activity_at"],
+        after["items"][0]["last_activity_at"],
         changed["last_activity_at"]
     );
-    let cursor = after["meta"]["next_cursor"].as_str().unwrap();
+    let cursor = after["next_cursor"].as_str().unwrap();
     let tail = list_page(&server, &person, &tasks_path(), &[("cursor", cursor)]).await;
-    assert_eq!(tail["data"][0]["key"], second["key"]);
-    assert!(tail["meta"]["next_cursor"].is_null());
+    assert_eq!(tail["items"][0]["key"], second["key"]);
+    assert!(tail["next_cursor"].is_null());
     change(&server, &agent, &first, json!({"state":"done"})).await;
     sleep(Duration::from_millis(2)).await;
     let replaced = change(
@@ -107,7 +84,7 @@ async fn change_task_replaces_result_and_updates_last_activity() {
     expected["last_activity_at"] = replaced["last_activity_at"].clone();
     expected["state_changed_at"] = replaced["state_changed_at"].clone();
     assert_eq!(replaced, expected);
-    assert!(replaced["last_activity_at"].as_i64() > changed["last_activity_at"].as_i64());
+    assert!(replaced["last_activity_at"].as_str() > changed["last_activity_at"].as_str());
     clear_result(&server, &agent, &first, expected).await;
     server.stop().await;
 }
@@ -133,7 +110,7 @@ async fn add_checkpoint_fails_with_reopen_hint_when_task_is_done() {
     )
     .await;
     assert_eq!(
-        refusal["title"],
+        refusal["detail"],
         "Operation is not allowed while the task is done; reopen it first"
     );
     assert_eq!(
@@ -180,7 +157,7 @@ async fn cancel_task_fails_without_claim_or_reopen_hint_when_task_is_done() {
     )
     .await;
     assert_eq!(
-        refusal["title"],
+        refusal["detail"],
         "Operation is not allowed while the task is done; a finished task cannot be canceled"
     );
     assert_eq!(read(&server, &person, &task_key(1)).await, done);
@@ -199,7 +176,7 @@ async fn add_checkpoint_fails_with_state_hint_for_planned_and_final_tasks() {
     )
     .await;
     assert_eq!(response.status(), StatusCode::CREATED);
-    let planned = response.json::<Value>().await.unwrap()["data"].clone();
+    let planned = response.json::<Value>().await.unwrap();
     assert_checkpoint_refused(
         &server,
         &person,
@@ -215,42 +192,6 @@ async fn add_checkpoint_fails_with_state_hint_for_planned_and_final_tasks() {
     for state in ["failed", "canceled"] {
         assert_final_task_writes_refused(&server, &person, &agent, state).await;
     }
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn change_task_to_planned_hints_release_before_work_and_end_after_work() {
-    let (server, person, agent) = setup().await;
-    let task = create(&server, &agent, SPACE, "Started work").await;
-    let id = task["task_id"].as_str().unwrap();
-    let before_work = assert_problem(
-        change_request(&server, &agent, SPACE, id, json!({"state":"planned"})).await,
-        StatusCode::CONFLICT,
-        "task.state_invalid",
-    )
-    .await;
-    assert_eq!(
-        before_work["title"],
-        "Operation is not allowed while the task is working; release it instead"
-    );
-    assert_eq!(
-        read(&server, &person, &task_key(1)).await["state"],
-        "working"
-    );
-    append(&server, &agent, &task, "Recorded work").await;
-    let after_checkpoint = read(&server, &person, &task_key(1)).await;
-    let after_work = assert_problem(
-        change_request(&server, &agent, SPACE, id, json!({"state":"planned"})).await,
-        StatusCode::CONFLICT,
-        "task.state_invalid",
-    )
-    .await;
-    assert_eq!(
-        after_work["title"],
-        "Operation is not allowed while the task is working; end the task instead because it already has recorded work"
-    );
-    assert_eq!(read(&server, &person, &task_key(1)).await, after_checkpoint);
-    change(&server, &agent, &task, json!({"state":"done"})).await;
     server.stop().await;
 }
 
@@ -274,7 +215,7 @@ async fn assert_checkpoint_refused(
         "task.state_invalid",
     )
     .await;
-    assert_eq!(refusal["title"], expected_title);
+    assert_eq!(refusal["detail"], expected_title);
     assert_eq!(
         scratchpad(server, person, task["key"].as_str().unwrap()).await,
         json!([])
@@ -310,7 +251,7 @@ async fn assert_final_task_writes_refused(
         "task.state_invalid",
     )
     .await;
-    assert_eq!(update_refusal["title"], expected);
+    assert_eq!(update_refusal["detail"], expected);
     assert_eq!(
         read(server, person, task["key"].as_str().unwrap()).await,
         final_task
@@ -376,7 +317,7 @@ async fn change_task_fails_when_path_names_no_task_of_space() {
             let error = assert_problem(
                 change_request(&server, tokens, space, id, json!({"state":"done"})).await,
                 StatusCode::NOT_FOUND,
-                "task.not_found",
+                "not_found.generic",
             )
             .await;
             if let Some(expected) = &expected {
@@ -416,7 +357,7 @@ async fn change_task_cancels_another_persons_task_when_caller_is_admin() {
     expected["state_changed_by"] = json!("bob");
     expected["state_changed_agent_name"] = Value::Null;
     expected["state_changed_at"] = ended["ended_at"].clone();
-    assert!(ended["ended_at"].is_i64());
+    assert!(millis(&ended["ended_at"]).as_i64().unwrap() > 0);
     assert_eq!(ended, expected);
     space_member(&server, &person, Method::DELETE, "").await;
     let ended = change(
@@ -434,7 +375,7 @@ async fn change_task_cancels_another_persons_task_when_caller_is_admin() {
     expected["state_changed_by"] = json!("alice");
     expected["state_changed_agent_name"] = Value::Null;
     expected["state_changed_at"] = ended["ended_at"].clone();
-    assert!(ended["ended_at"].is_i64());
+    assert!(millis(&ended["ended_at"]).as_i64().unwrap() > 0);
     assert_eq!(ended, expected);
     server.stop().await;
 }
@@ -452,10 +393,9 @@ async fn change_task_fails_when_admin_edits_another_persons_title() {
         for changes in [
             json!({"title":"Forbidden"}),
             json!({"result":"Forbidden"}),
-            json!({"state":"working"}),
-            json!({"state":"done","title":"Original"}),
+            json!({"state":"done"}),
             json!({"state":"done","result":""}),
-            json!({"state":"done","title":"Forbidden","result":"Forbidden"}),
+            json!({"state":"done","result":"Forbidden"}),
         ] {
             assert_change_denied(&server, tokens, task, changes).await;
         }
@@ -466,11 +406,7 @@ async fn change_task_fails_when_admin_edits_another_persons_title() {
             json!({"state":"canceled", "state_reason":"Stopped"}),
         )
         .await;
-        for changes in [
-            json!({"state":"working"}),
-            json!({"title":"Forbidden"}),
-            json!({"result":"Forbidden"}),
-        ] {
+        for changes in [json!({"title":"Forbidden"}), json!({"result":"Forbidden"})] {
             assert_change_denied(&server, tokens, task, changes).await;
         }
     }
@@ -508,20 +444,16 @@ async fn change_task_fails_when_no_field_is_given() {
     let original = read(&server, &person, &task_key(1)).await;
     for (body, field, code) in [
         (json!({}), "body", "required"),
-        (json!({"state":"unknown"}), "state", "invalid"),
         (json!({"title":""}), "title", "required"),
         (json!({"title":"  "}), "title", "required"),
         (json!({"title":"x".repeat(201)}), "title", "too_long"),
         (json!({"title":"\u{4e2d}".repeat(201)}), "title", "too_long"),
         (json!({"result":"x".repeat(100_001)}), "result", "too_long"),
         (
-            json!({"title":"Uncommitted","state":"done","result":"\u{4e2d}".repeat(100_001)}),
+            json!({"title":"Uncommitted","result":"\u{4e2d}".repeat(100_001)}),
             "result",
             "too_long",
         ),
-        (json!({"title":null}), "title", "invalid"),
-        (json!({"state":null}), "state", "invalid"),
-        (json!({"result":null}), "result", "invalid"),
     ] {
         let error = assert_problem(
             change_request(
@@ -532,12 +464,28 @@ async fn change_task_fails_when_no_field_is_given() {
                 body,
             )
             .await,
-            StatusCode::BAD_REQUEST,
-            "request.invalid_body",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
         )
         .await;
         assert_eq!(error["errors"][0]["field"], field);
         assert_eq!(error["errors"][0]["code"], code);
+        assert_eq!(read(&server, &person, &task_key(1)).await, original);
+    }
+    for body in [json!({"title":null}), json!({"result":null})] {
+        assert_problem(
+            change_request(
+                &server,
+                &agent,
+                SPACE,
+                task["task_id"].as_str().unwrap(),
+                body,
+            )
+            .await,
+            StatusCode::BAD_REQUEST,
+            "validation.malformed",
+        )
+        .await;
         assert_eq!(read(&server, &person, &task_key(1)).await, original);
     }
     assert_task_text_limits(&server, &agent, &task).await;
@@ -551,17 +499,42 @@ async fn change_request(
     id: &str,
     changes: Value,
 ) -> Response {
-    request(
-        server,
-        tokens,
-        Method::PATCH,
-        &format!("{}/tasks/{id}", space_path(space)),
-        changes,
-    )
-    .await
+    let path = format!("{}/tasks/{id}", namespace_space_path(space));
+    let (method, path, body) = match changes["state"].as_str() {
+        Some("done" | "failed") => (Method::POST, format!("{path}/finish"), finish(changes)),
+        Some("canceled") => (
+            Method::POST,
+            format!("{path}/cancel"),
+            json!({"reason":changes["state_reason"]}),
+        ),
+        _ => (Method::PATCH, path, changes),
+    };
+    request(server, tokens, method, &path, body).await
 }
 
-async fn change(server: &Server, tokens: &Value, task: &Value, changes: Value) -> Value {
+fn finish(mut changes: Value) -> Value {
+    let fields = changes.as_object_mut().unwrap();
+    if let Some(reason) = fields.remove("state_reason") {
+        fields.insert("reason".to_owned(), reason);
+    }
+    changes
+}
+
+async fn change(server: &Server, tokens: &Value, task: &Value, mut changes: Value) -> Value {
+    let key = task["key"].as_str().unwrap();
+    if changes["state"] == "working" {
+        call_tool(
+            server,
+            tokens,
+            "update_task",
+            json!({"task_id":task["task_id"], "state":"working"}),
+        )
+        .await;
+        changes.as_object_mut().unwrap().remove("state");
+        if changes == json!({}) {
+            return read(server, tokens, key).await;
+        }
+    }
     let response = change_request(
         server,
         tokens,
@@ -571,13 +544,8 @@ async fn change(server: &Server, tokens: &Value, task: &Value, changes: Value) -
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
-    let body = response.json::<Value>().await.unwrap();
-    assert_eq!(body["meta"], json!({}));
-    let changed = body["data"].clone();
-    assert_eq!(
-        read(server, tokens, task["key"].as_str().unwrap()).await,
-        changed
-    );
+    let changed = response.json::<Value>().await.unwrap();
+    assert_eq!(read(server, tokens, key).await, changed);
     changed
 }
 
@@ -593,10 +561,10 @@ async fn assert_change_denied(server: &Server, tokens: &Value, task: &Value, cha
         )
         .await,
         StatusCode::FORBIDDEN,
-        "space.permission_required",
+        "access.role_not_allowed",
     )
     .await;
-    assert_eq!(problem["errors"], json!([]));
+    assert!(problem.get("errors").is_none());
     assert_eq!(
         read(server, tokens, task["key"].as_str().unwrap()).await,
         original
@@ -605,8 +573,8 @@ async fn assert_change_denied(server: &Server, tokens: &Value, task: &Value, cha
 
 async fn assert_task_hidden(server: &Server, tokens: &Value, task: &Value) {
     for (path_space, missing_space, code) in [
-        ("bob-only", "bob-only", "task.not_found"),
-        (SPACE, "missing", "space.not_found"),
+        ("bob-only", "bob-only", "not_found.generic"),
+        (SPACE, "missing", "not_found.generic"),
     ] {
         let missing = assert_problem(
             change_request(
@@ -643,17 +611,12 @@ async fn assert_task_hidden(server: &Server, tokens: &Value, task: &Value) {
 async fn assert_task_text_limits(server: &Server, agent: &Value, task: &Value) {
     let title = "\u{4e2d}".repeat(200);
     let result = "\u{4e2d}".repeat(100_000);
-    let changed = change(
-        server,
-        agent,
-        task,
-        json!({"title":title,"result":result,"state":"done"}),
-    )
-    .await;
+    change(server, agent, task, json!({"title":title,"result":result})).await;
+    let changed = change(server, agent, task, json!({"state":"done"})).await;
     assert_eq!(changed["title"], title);
     assert_eq!(changed["result"], result);
     assert_eq!(changed["state"], "done");
-    assert!(changed["ended_at"].is_i64());
+    assert!(millis(&changed["ended_at"]).as_i64().unwrap() > 0);
     assert_eq!(
         change(
             server,

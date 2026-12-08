@@ -2,8 +2,9 @@ use std::error::Error as StdError;
 
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
-    CallerError, Refusal, RefusalKind, SpaceAccessError, SpaceError, SpaceInputError,
-    SpaceMemberError, TenantError,
+    CallerError, KnowledgeError, KnowledgeInputError, PersonRequestError, Refusal, RefusalKind,
+    SpaceAccessError, SpaceError, SpaceInputError, SpaceMemberError, TaskAccessError,
+    TaskChangeError, TaskError, TaskFilterError, TaskStateError, TaskTextError, TenantError,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
@@ -24,10 +25,40 @@ pub(crate) const CALLER_PERSON_ONLY: ErrorCode = ErrorCode {
     title: "People only",
     exit_code: 1,
 };
+pub(crate) const KNOWLEDGE_PATH_TAKEN: ErrorCode = ErrorCode {
+    code: "knowledge.path_taken",
+    status: 409,
+    title: "Path taken",
+    exit_code: 1,
+};
+pub(crate) const KNOWLEDGE_PROPOSAL_CHANGED: ErrorCode = ErrorCode {
+    code: "knowledge.proposal_changed",
+    status: 409,
+    title: "Proposal changed",
+    exit_code: 1,
+};
+pub(crate) const KNOWLEDGE_PROPOSAL_OUT_OF_DATE: ErrorCode = ErrorCode {
+    code: "knowledge.proposal_out_of_date",
+    status: 409,
+    title: "Proposal out of date",
+    exit_code: 1,
+};
+pub(crate) const KNOWLEDGE_VERSION_CHANGED: ErrorCode = ErrorCode {
+    code: "knowledge.version_changed",
+    status: 409,
+    title: "Version changed",
+    exit_code: 1,
+};
 pub(crate) const MEMBER_NOT_IN_TENANT: ErrorCode = ErrorCode {
     code: "member.not_in_tenant",
     status: 409,
     title: "Not in the namespace",
+    exit_code: 1,
+};
+pub(crate) const REQUEST_ALREADY_DECIDED: ErrorCode = ErrorCode {
+    code: "request.already_decided",
+    status: 409,
+    title: "Already decided",
     exit_code: 1,
 };
 pub(crate) const SPACE_SLUG_TAKEN: ErrorCode = ErrorCode {
@@ -40,6 +71,30 @@ pub(crate) const TASK_AGENT_ONLY: ErrorCode = ErrorCode {
     code: "task.agent_only",
     status: 403,
     title: "Agents only",
+    exit_code: 1,
+};
+pub(crate) const TASK_HELD: ErrorCode = ErrorCode {
+    code: "task.held",
+    status: 409,
+    title: "Task held",
+    exit_code: 1,
+};
+pub(crate) const TASK_NOT_HOLDER: ErrorCode = ErrorCode {
+    code: "task.not_holder",
+    status: 409,
+    title: "Not the holder",
+    exit_code: 1,
+};
+pub(crate) const TASK_RESULT_CHANGED: ErrorCode = ErrorCode {
+    code: "task.result_changed",
+    status: 409,
+    title: "Result changed",
+    exit_code: 1,
+};
+pub(crate) const TASK_STATE_INVALID: ErrorCode = ErrorCode {
+    code: "task.state_invalid",
+    status: 409,
+    title: "Wrong task state",
     exit_code: 1,
 };
 pub(crate) const TENANT_PERSONAL_NAMESPACE: ErrorCode = ErrorCode {
@@ -191,4 +246,136 @@ impl From<SpaceMemberError> for ApiProblem {
             error => Self::internal(&error),
         }
     }
+}
+
+impl From<TaskAccessError> for ApiProblem {
+    fn from(error: TaskAccessError) -> Self {
+        match error {
+            TaskAccessError::Held(_) | TaskAccessError::HeldByAnotherParty(_) => {
+                Self::new(TASK_HELD, error.to_string())
+            }
+            TaskAccessError::NotFound => Self::not_found(),
+            TaskAccessError::NotHolder(_) => Self::new(TASK_NOT_HOLDER, error.to_string()),
+            TaskAccessError::PermissionRequired => {
+                Self::new(ACCESS_ROLE_NOT_ALLOWED, error.to_string())
+            }
+            TaskAccessError::Space(error) => error.into(),
+            TaskAccessError::StateInvalid(_) | TaskAccessError::StateOperationInvalid { .. } => {
+                Self::new(TASK_STATE_INVALID, error.to_string())
+            }
+            error => Self::internal(&error),
+        }
+    }
+}
+
+impl From<TaskChangeError> for ApiProblem {
+    fn from(error: TaskChangeError) -> Self {
+        Self::invalid(
+            TaskChangeError::FIELD,
+            TaskChangeError::FIELD_CODE,
+            error.to_string(),
+        )
+    }
+}
+
+impl From<TaskStateError> for ApiProblem {
+    fn from(error: TaskStateError) -> Self {
+        Self::invalid(
+            TaskStateError::FIELD,
+            TaskStateError::FIELD_CODE,
+            error.to_string(),
+        )
+    }
+}
+
+impl From<TaskFilterError> for ApiProblem {
+    fn from(error: TaskFilterError) -> Self {
+        Self::invalid(error.field(), "invalid", error.to_string())
+    }
+}
+
+impl From<TaskError> for ApiProblem {
+    fn from(error: TaskError) -> Self {
+        match error {
+            TaskError::Access(error) => error.into(),
+            TaskError::Caller(error) => error.into(),
+            TaskError::CheckpointNotFound | TaskError::NotFound => Self::not_found(),
+            TaskError::Filter(error) => error.into(),
+            TaskError::HasWork => Self::new(TASK_STATE_INVALID, error.to_string()),
+            TaskError::InvalidCursor => invalid_cursor().into(),
+            TaskError::InvalidPageSize(_) => invalid_limit().into(),
+            TaskError::InvalidReason => Self::invalid("reason", "invalid", error.to_string()),
+            TaskError::NoChanges(error) => error.into(),
+            TaskError::ResultChanged => Self::new(TASK_RESULT_CHANGED, error.to_string()),
+            error => Self::internal(&error),
+        }
+    }
+}
+
+impl From<KnowledgeInputError> for ApiProblem {
+    fn from(error: KnowledgeInputError) -> Self {
+        Self::invalid(error.field(), "invalid", error.to_string())
+    }
+}
+
+impl From<KnowledgeError> for ApiProblem {
+    fn from(error: KnowledgeError) -> Self {
+        match error {
+            KnowledgeError::Access(error) => error.into(),
+            KnowledgeError::Caller(error) => error.into(),
+            KnowledgeError::Input(error) => error.into(),
+            KnowledgeError::InvalidCursor => invalid_cursor().into(),
+            KnowledgeError::InvalidFilter => Self::invalid("keyword", "invalid", error.to_string()),
+            KnowledgeError::InvalidPageSize(_) => invalid_limit().into(),
+            KnowledgeError::NameTaken { .. } => Self::new(KNOWLEDGE_PATH_TAKEN, error.to_string()),
+            KnowledgeError::NotFound | KnowledgeError::VersionNotFound => Self::not_found(),
+            KnowledgeError::VersionChanged => {
+                Self::new(KNOWLEDGE_VERSION_CHANGED, error.to_string())
+            }
+            error => Self::internal(&error),
+        }
+    }
+}
+
+impl From<PersonRequestError> for ApiProblem {
+    fn from(error: PersonRequestError) -> Self {
+        match error {
+            PersonRequestError::Access(error) => error.into(),
+            PersonRequestError::Caller(error) => error.into(),
+            PersonRequestError::Decided => Self::new(REQUEST_ALREADY_DECIDED, error.to_string()),
+            PersonRequestError::Input(error) => error.into(),
+            PersonRequestError::InvalidCursor => invalid_cursor().into(),
+            PersonRequestError::InvalidFilter => {
+                Self::invalid("keyword", "invalid", error.to_string())
+            }
+            PersonRequestError::InvalidPageSize(_) => invalid_limit().into(),
+            PersonRequestError::InvalidReason => {
+                Self::invalid("reason", "invalid", error.to_string())
+            }
+            PersonRequestError::InvalidRevision => {
+                Self::invalid("revision", "invalid", error.to_string())
+            }
+            PersonRequestError::Knowledge(error) => error.into(),
+            PersonRequestError::NameTaken => Self::new(KNOWLEDGE_PATH_TAKEN, error.to_string()),
+            PersonRequestError::NotFound => Self::not_found(),
+            PersonRequestError::Outdated => {
+                Self::new(KNOWLEDGE_PROPOSAL_OUT_OF_DATE, error.to_string())
+            }
+            PersonRequestError::OwnParty => Self::new(ACCESS_ROLE_NOT_ALLOWED, error.to_string()),
+            PersonRequestError::RevisionChanged => {
+                Self::new(KNOWLEDGE_PROPOSAL_CHANGED, error.to_string())
+            }
+            PersonRequestError::Task(error) => error.into(),
+            error => Self::internal(&error),
+        }
+    }
+}
+
+pub(crate) fn text_problem(field: &str, error: TaskTextError) -> ApiProblem {
+    let code = match error {
+        TaskTextError::Empty => "required",
+        TaskTextError::TooLong(_) => "too_long",
+        _ => "invalid",
+    };
+    ApiProblem::invalid(field, code, error.to_string())
 }

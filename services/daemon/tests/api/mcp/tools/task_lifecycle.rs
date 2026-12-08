@@ -2,9 +2,10 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    Server, assert_problem, authorize_for, call, call_error, list_page, login, request, space_path,
-    task_key, upload_ok,
+    Server, assert_problem, authorize_for, call, call_error, list_page, login, request, task_key,
+    upload_ok, with_millis,
 };
+use crate::person_requests::helpers::{proposal_path, requests_path};
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 
 #[tokio::test]
@@ -90,13 +91,13 @@ async fn update_task_requires_one_line_reason_before_waiting_or_stopping() {
         request(
             &server,
             &person,
-            Method::PATCH,
-            &format!("{}/{id}", tasks_path()),
+            Method::POST,
+            &format!("{}/{id}/finish", tasks_path()),
             json!({"state":"done"}),
         )
         .await,
         StatusCode::FORBIDDEN,
-        "space.permission_required",
+        "access.role_not_allowed",
     )
     .await;
     assert_eq!(
@@ -137,7 +138,7 @@ async fn claim_task_moves_planned_task_and_release_restores_planner() {
     )
     .await;
     assert_eq!(response.status(), StatusCode::CREATED);
-    let task = response.json::<Value>().await.unwrap()["data"].clone();
+    let task = response.json::<Value>().await.unwrap();
     let before = tasks::read(&server, &person, &task_key(1)).await;
     assert_attribution(&before, "alice", None);
     assert_eq!(before["state_changed_at"], before["created_at"]);
@@ -236,7 +237,7 @@ async fn create_request_waits_until_approved_or_withdrawn() {
     let (server, person, agent) = tasks::setup().await;
     let bob = login(&server, "bob").await;
     tasks::space_member(&server, &person, Method::POST, "contributor").await;
-    for (index, decision) in ["approve", "reject", "reject"].into_iter().enumerate() {
+    for (index, decision) in ["approve", "decline", "decline"].into_iter().enumerate() {
         let task = tasks::create(&server, &agent, SPACE, "Wait for Knowledge decision").await;
         let proposed = call(&server, &agent, "create_request", json!({"task_id":task["task_id"],"wait":true,"action":"create","name":format!("guide-{index}"),"summary":"Guide","content":"Guide body"})).await;
         let waiting = tasks::read(&server, &person, task["key"].as_str().unwrap()).await;
@@ -255,11 +256,10 @@ async fn create_request_waits_until_approved_or_withdrawn() {
             transition(&server, &agent, &task, "done", None).await;
         }
         let path = format!(
-            "{}/requests/{}/{decision}",
-            space_path(SPACE),
-            proposed["key"].as_str().unwrap()
+            "{}/{decision}",
+            proposal_path(proposed["key"].as_str().unwrap())
         );
-        let body = if decision == "reject" {
+        let body = if decision == "decline" {
             json!({"reason":"Withdrawn by sponsor","revision":1})
         } else {
             json!({"revision":1})
@@ -274,7 +274,7 @@ async fn create_request_waits_until_approved_or_withdrawn() {
             if index == 0 { "bob" } else { "alice" },
             (index == 2).then_some("Research agent"),
         );
-        assert!(after["state_changed_at"].as_i64() >= waiting["state_changed_at"].as_i64());
+        assert!(after["state_changed_at"].as_str() >= waiting["state_changed_at"].as_str());
         assert!(after["state_reason"].is_null());
     }
     server.stop().await;
@@ -347,9 +347,9 @@ async fn claim_task_refuses_viewer_and_person_cancels_planned_task() {
     let response = request(
         &server,
         &person,
-        Method::PATCH,
-        &format!("{}/{id}", tasks_path()),
-        json!({"state":"canceled","state_reason":"No longer needed"}),
+        Method::POST,
+        &format!("{}/{id}/cancel", tasks_path()),
+        json!({"reason":"No longer needed"}),
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -378,7 +378,12 @@ async fn assert_result_prevents_release(server: &Server, peer: &Value, task: &Va
 fn assert_attribution(task: &Value, person: &str, agent: Option<&str>) {
     assert_eq!(task["state_changed_by"], person);
     assert_eq!(task["state_changed_agent_name"], json!(agent));
-    assert!(task["state_changed_at"].as_i64().unwrap() > 0);
+    assert!(
+        with_millis(task.clone())["state_changed_at"]
+            .as_i64()
+            .unwrap()
+            > 0
+    );
 }
 
 async fn assert_planned_release_refused(
@@ -451,15 +456,9 @@ async fn assert_waiting_request_refused(
         tasks::read(server, person, task["key"].as_str().unwrap()).await["state"],
         "waiting"
     );
-    let requests = list_page(
-        server,
-        person,
-        &format!("{}/requests", space_path(SPACE)),
-        &[],
-    )
-    .await;
+    let requests = list_page(server, person, &requests_path(), &[]).await;
     assert_eq!(
-        requests["data"].as_array().unwrap().len(),
+        requests["items"].as_array().unwrap().len(),
         expected_requests
     );
 }
