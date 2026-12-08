@@ -304,12 +304,12 @@ pub async fn change_space(
     if let Some(summary) = changes.summary {
         model.summary = Set(summary);
     }
-    let now = now_millis()?;
-    model.updated_at = Set(stored_time(now)?);
     if new_slug.is_none() && model.clone().try_into_model()? == locked.space {
         write.finish_without_record();
         return Ok((locked, caller_person).into());
     }
+    let now = now_millis()?;
+    model.updated_at = Set(stored_time(now)?);
     let space = SpaceRepository::builder()
         .connection(write.transaction())
         .build()

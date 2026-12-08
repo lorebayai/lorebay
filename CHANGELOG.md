@@ -149,6 +149,22 @@ that depends on a crate under `libs/rust/` can observe.
   with the sign-in. Commands call the API base, OAuth metadata comes from
   it, and credentials go only to the listed bases' origins. A sign-in saved
   by an earlier build must sign in again.
+- **Breaking:** The Web API serves namespaces, spaces, space members and
+  people under `/v1/namespaces/<namespace>`: `GET /v1/namespaces/<namespace>`
+  (`id`, `slug`, `name`, `kind`), `GET` and `POST …/spaces`, `GET` and
+  `PATCH …/spaces/<space>`, `GET` and `POST …/spaces/<space>/members`
+  (`person`, `role`), `PATCH` and `DELETE …/members/<member>`, and
+  `GET …/people`. Nothing answers on `/v1/spaces`,
+  `/v1/spaces/<space>`, its `members` routes or `/v1/users`.
+- **Breaking:** These routes answer lists as `items` and `next_cursor`, taking
+  `limit` (1 to 100, 25 by default) and `cursor`; records without an envelope;
+  and refusals as problem documents with `<category>.<reason>` codes and
+  `exit_code`.
+- **Breaking:** Adding a person already in a space answers 200 with their
+  member record and changes nothing; removing a member answers 204.
+- **Breaking:** A path with no route answers 404 `not_found.generic`, and a
+  method its path doesn't take answers 405 `validation.method_not_allowed`,
+  each with `detail` and `exit_code`.
 
 ### Fixed
 
@@ -163,7 +179,8 @@ that depends on a crate under `libs/rust/` can observe.
   `lorebay agent revoke <name>`) returns 404 `agent.not_found` with a `name`
   field error naming the agent and pointing to `lorebay agent list`, instead
   of `http.not_found`. Another person's agent keeps the same answer as an
-  unknown name, and unknown paths keep `http.not_found`.
+  unknown name.
+- A space change naming only values the space already holds records no write.
 
 ### Library
 
@@ -1312,6 +1329,16 @@ Version 0.1.0, the first version, not yet tagged.
   `Membership.joined_at` replaces `space_number`, and `MembershipPage.after`,
   a `MembershipPosition`, replaces `after_number`; a `SpaceRoles` host pages
   by join time, then space ID. `OSS_TABLES` lists `space_slug`.
+- **Breaking:** `add_space_member` returns `MemberAddition`, and
+  `SpaceMemberError::AlreadyExists` is gone. Adding, changing and removing a
+  space member run through the write entry and record `AddMember`,
+  `ChangeMember` and `RemoveMember`.
+- `read_namespace` resolves a current or retained tenant slug to the caller's
+  own namespace.
+- `PageQuery::cursor` returns the sent cursor, and `invalid_limit` and
+  `invalid_cursor` build its refusals.
+- **Breaking:** A Host Web API route under `/v1/namespaces` overlaps the OSS
+  routes and is refused at startup; `/v1/users` is no longer an OSS route.
 
 ## 0.1.4
 

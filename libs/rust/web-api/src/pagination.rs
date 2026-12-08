@@ -1,5 +1,5 @@
 use lorebay_core::{PageOptions, PageSizeError};
-use lorebay_http::ListQuery;
+use lorebay_http::{ListQuery, PageQuery};
 use lorebay_problem::FieldError;
 
 use super::WebApiError;
@@ -18,4 +18,11 @@ pub(crate) fn invalid_query(field: &str) -> WebApiError {
             .message(PageSizeError.to_string())
             .build(),
     ])
+}
+
+pub(crate) fn page_options(query: &PageQuery) -> PageOptions {
+    PageOptions::builder()
+        .page_size(u64::from(query.limit()))
+        .cursor(query.cursor().map(str::to_owned))
+        .build()
 }

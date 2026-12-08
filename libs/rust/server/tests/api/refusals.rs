@@ -18,13 +18,13 @@ use crate::helpers::Fixture;
 const MOUNTED_PATHS: &[&str] = &[
     "/v1/discovery",
     "/v1/agents",
-    "/v1/users",
+    "/v1/namespaces/team",
     "/v1/device-sign-in-request",
     "/v1/device-sign-in-decision",
     "/v1/authorization-request",
     "/v1/authorization-decision",
     "/v1/sign-in",
-    "/v1/spaces",
+    "/v1/spaces/team/knowledge",
     "/oauth/authorize",
     "/oauth/token",
     "/oauth/device",
@@ -79,8 +79,8 @@ async fn invalid_host_route_path_fails_startup_with_its_path() {
     config.bases.api = Some("http://127.0.0.1:8080/v2".into());
     config.data_directory = fixture.directory.path().join("refused");
     for path in [
-        "/v2/v1/users",
-        "/v2/v1/users/child",
+        "/v2/v1/namespaces",
+        "/v2/v1/namespaces/child",
         "/v2",
         "/previews/host",
     ] {
@@ -180,7 +180,7 @@ async fn host_route_colliding_with_an_oss_route_fails_startup_with_its_path() {
             serde_json::from_slice::<Value>(&body)
                 .ok()
                 .map(|value| value["code"].clone()),
-            Some(Value::from("http.not_found")),
+            Some(Value::from("not_found.generic")),
             "{path}"
         );
         assert_collision(&fixture, route(path), None).await;

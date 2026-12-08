@@ -8,8 +8,8 @@ use crate::{
 
 pub use create_space::create_space_as_owner;
 pub use rules::{
-    SpaceMember, SpaceMemberError, add_space_member, change_space_member_role, list_space_members,
-    read_role, remove_space_member,
+    MemberAddition, SpaceMember, SpaceMemberError, add_space_member, change_space_member_role,
+    list_space_members, read_role, remove_space_member,
 };
 
 /// Reads one person's memberships in a live tenant.

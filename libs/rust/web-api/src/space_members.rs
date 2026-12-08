@@ -1,24 +1,41 @@
-use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
 use axum::http::StatusCode;
-use axum::routing::{get, post};
+use axum::routing::{get, patch};
 use axum::{Json, Router};
 use lorebay_core::{
-    SpaceMember, SpaceMemberError, SpaceRole, add_space_member, change_space_member_role,
-    list_space_members, remove_space_member,
+    SpaceMember, SpaceRole, add_space_member, change_space_member_role, list_space_members,
+    remove_space_member,
 };
-use lorebay_http::{Envelope, ListQuery, Meta};
-use lorebay_problem::FieldError;
+use lorebay_http::{Page, PageQuery};
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 
-use crate::{ApiCaller, WebApiError, WebApiState, invalid_json, invalid_query, list_options};
+use crate::WebApiState;
+use crate::extract::{ApiJson, ApiPath, NamespaceCaller};
+use crate::pagination::page_options;
+use crate::problems::ApiProblem;
+use crate::spaces::SpacePath;
+
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AddMemberRequest {
+    person: String,
+    role: String,
+}
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RoleRequest {
     role: String,
+}
+
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct MemberPath {
+    space: String,
+    member: String,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -30,24 +47,6 @@ pub(crate) struct SpaceMemberResponse {
     role: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     agent_name: Option<String>,
-}
-
-impl RoleRequest {
-    fn added_role(self) -> Result<SpaceRole, WebApiError> {
-        let role = SpaceRole::try_from(self)?;
-        match role {
-            SpaceRole::Contributor | SpaceRole::Viewer => Ok(role),
-            _ => Err(invalid_role()),
-        }
-    }
-}
-
-impl TryFrom<RoleRequest> for SpaceRole {
-    type Error = WebApiError;
-
-    fn try_from(request: RoleRequest) -> Result<Self, Self::Error> {
-        Self::try_from(request.role.as_str()).map_err(|_| invalid_role())
-    }
 }
 
 impl From<SpaceMember> for SpaceMemberResponse {
@@ -65,110 +64,83 @@ impl From<SpaceMember> for SpaceMemberResponse {
     }
 }
 
-impl From<SpaceMemberError> for WebApiError {
-    fn from(error: SpaceMemberError) -> Self {
-        match error {
-            SpaceMemberError::Access(error) => error.into(),
-            SpaceMemberError::AlreadyExists => Self::SpaceMemberAlreadyExists,
-            SpaceMemberError::Caller(error) => error.into(),
-            SpaceMemberError::InvalidCursor => invalid_query("cursor"),
-            SpaceMemberError::NotFound => Self::SpaceMemberNotFound,
-            SpaceMemberError::UserNotFound => Self::UserNotFound,
-            error => Self::internal(&error, "space member operation failed"),
-        }
-    }
-}
-
 pub(crate) async fn list<S: WebApiState>(
     State(state): State<S>,
-    ApiCaller(caller): ApiCaller,
-    key: Result<Path<String>, PathRejection>,
-    query: Result<Query<ListQuery>, QueryRejection>,
-) -> Result<Envelope<Vec<SpaceMemberResponse>>, WebApiError> {
-    let Path(key) = key.map_err(invalid_path)?;
-    let Query(query) = query.map_err(|_| invalid_query("query"))?;
-    let page = list_space_members(state.library(), &caller, &key, list_options(query)?).await?;
-    Ok(Envelope::builder()
-        .data(
-            page.items
-                .into_iter()
-                .map(SpaceMemberResponse::from)
-                .collect::<Vec<_>>(),
-        )
-        .meta(Meta::builder().next_cursor(page.next_cursor).build())
-        .build())
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<SpacePath>,
+    page: PageQuery,
+) -> Result<Json<Page<SpaceMemberResponse>>, ApiProblem> {
+    let page =
+        list_space_members(state.library(), &caller, &path.space, page_options(&page)).await?;
+    Ok(Json(
+        Page::builder()
+            .items(
+                page.items
+                    .into_iter()
+                    .map(SpaceMemberResponse::from)
+                    .collect::<Vec<_>>(),
+            )
+            .next_cursor(page.next_cursor)
+            .build(),
+    ))
 }
 
 pub(crate) async fn add<S: WebApiState>(
     State(state): State<S>,
-    ApiCaller(caller): ApiCaller,
-    path: Result<Path<(String, String)>, PathRejection>,
-    request: Result<Json<RoleRequest>, JsonRejection>,
-) -> Result<(StatusCode, Envelope<SpaceMemberResponse>), WebApiError> {
-    let Path((key, username)) = path.map_err(invalid_path)?;
-    let Json(request) = request.map_err(invalid_json)?;
-    let role = request.added_role()?;
-    let space_member = add_space_member(state.library(), &caller, &key, &username, role).await?;
-    Ok((
-        StatusCode::CREATED,
-        Envelope::builder().data(space_member).build(),
-    ))
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<SpacePath>,
+    ApiJson(request): ApiJson<AddMemberRequest>,
+) -> Result<(StatusCode, Json<SpaceMemberResponse>), ApiProblem> {
+    let role = parse_role(&request.role)?;
+    let addition =
+        add_space_member(state.library(), &caller, &path.space, &request.person, role).await?;
+    let status = if addition.added {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok((status, Json(SpaceMemberResponse::from(addition.member))))
 }
 
-pub(crate) async fn change_role<S: WebApiState>(
+pub(crate) async fn change<S: WebApiState>(
     State(state): State<S>,
-    ApiCaller(caller): ApiCaller,
-    path: Result<Path<(String, String)>, PathRejection>,
-    request: Result<Json<RoleRequest>, JsonRejection>,
-) -> Result<Envelope<SpaceMemberResponse>, WebApiError> {
-    let Path((key, username)) = path.map_err(invalid_path)?;
-    let Json(request) = request.map_err(invalid_json)?;
-    let space_member = change_space_member_role(
-        state.library(),
-        &caller,
-        &key,
-        &username,
-        request.try_into()?,
-    )
-    .await?;
-    Ok(Envelope::builder().data(space_member).build())
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<MemberPath>,
+    ApiJson(request): ApiJson<RoleRequest>,
+) -> Result<Json<SpaceMemberResponse>, ApiProblem> {
+    let role = parse_role(&request.role)?;
+    let member =
+        change_space_member_role(state.library(), &caller, &path.space, &path.member, role).await?;
+    Ok(Json(member.into()))
 }
 
 pub(crate) async fn remove<S: WebApiState>(
     State(state): State<S>,
-    ApiCaller(caller): ApiCaller,
-    path: Result<Path<(String, String)>, PathRejection>,
-) -> Result<Envelope<()>, WebApiError> {
-    let Path((key, username)) = path.map_err(invalid_path)?;
-    remove_space_member(state.library(), &caller, &key, &username).await?;
-    Ok(Envelope::builder().data(()).build())
-}
-
-fn invalid_role() -> WebApiError {
-    WebApiError::InvalidBody(vec![
-        FieldError::builder()
-            .field("role")
-            .code("invalid")
-            .message("Expected an allowed space role.")
-            .build(),
-    ])
-}
-
-fn invalid_path(_error: PathRejection) -> WebApiError {
-    WebApiError::InvalidPath(vec![
-        FieldError::builder()
-            .field("path")
-            .code("invalid")
-            .message("Expected a valid UTF-8 space slug and username.")
-            .build(),
-    ])
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<MemberPath>,
+) -> Result<StatusCode, ApiProblem> {
+    remove_space_member(state.library(), &caller, &path.space, &path.member).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {
     Router::new()
-        .route("/spaces/{space}/members", get(list::<S>))
         .route(
-            "/spaces/{space}/members/{username}",
-            post(add::<S>).patch(change_role::<S>).delete(remove::<S>),
+            "/namespaces/{namespace}/spaces/{space}/members",
+            get(list::<S>).post(add::<S>),
         )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/members/{member}",
+            patch(change::<S>).delete(remove::<S>),
+        )
+}
+
+fn parse_role(role: &str) -> Result<SpaceRole, ApiProblem> {
+    SpaceRole::try_from(role).map_err(|_| {
+        ApiProblem::invalid(
+            "role",
+            "invalid",
+            "Send `owner`, `admin`, `contributor` or `viewer`.",
+        )
+    })
 }

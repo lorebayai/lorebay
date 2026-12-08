@@ -4,7 +4,7 @@ use tempfile::TempDir;
 
 use crate::helpers::{
     Server, TEST_PASSWORD, authorize_for, call, call_error, create_space, knowledge_key, list_page,
-    login, request, request_key, space_path,
+    login, namespace_space_path, request, request_key,
 };
 use crate::knowledge::helpers::{self as knowledge, knowledge_path};
 use crate::person_requests::helpers as person_requests;
@@ -231,8 +231,8 @@ async fn three_people_with_space() -> (Server, Value, Value, Value) {
                 &server,
                 &owner,
                 Method::POST,
-                &format!("{}/members/{person}", space_path(SPACE)),
-                json!({"role":"contributor"}),
+                &format!("{}/members", namespace_space_path(SPACE)),
+                json!({"person":person,"role":"contributor"}),
             )
             .await,
             StatusCode::CREATED,

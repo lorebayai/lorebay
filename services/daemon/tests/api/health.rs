@@ -17,8 +17,8 @@ use tokio::time::timeout;
 use url::Url;
 
 use crate::helpers::{
-    Directory, STARTUP_TIMEOUT, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, api,
-    create_space, list, sqlite_database, write_users,
+    Directory, STARTUP_TIMEOUT, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, create_space,
+    list, namespace_path, sqlite_database, write_users,
 };
 
 #[tokio::test]
@@ -94,7 +94,7 @@ async fn restart_preserves_spaces_and_sign_ins() {
     let directory = server.stop().await;
     let restarted = Server::restart_serving(directory).await;
     assert_eq!(
-        list(&restarted, &person, &api("/spaces")).await,
+        list(&restarted, &person, &namespace_path("/spaces")).await,
         json!([space])
     );
     assert_eq!(
@@ -198,8 +198,9 @@ async fn shut_down_completes_in_flight_request() {
             assert_eq!(
                 serde_json::from_str::<Value>(body).unwrap(),
                 json!({
-                    "type": "about:blank", "title": "Not Found", "status": 404,
-                    "code": "http.not_found", "errors": []
+                    "type": "about:blank", "title": "Not found", "status": 404,
+                    "code": "not_found.generic",
+                    "detail": "The path doesn't exist or you don't have access.", "exit_code": 4
                 })
             );
         };

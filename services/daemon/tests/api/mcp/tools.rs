@@ -2,8 +2,8 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    NEWEST_VERSION, api, authorize_for, call, call_error, call_version, create_space, initialize,
-    list_page, login, request, task_key,
+    NEWEST_VERSION, authorize_for, call, call_error, call_version, create_space, initialize,
+    list_page, login, namespace_path, request, task_key,
 };
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 
@@ -54,13 +54,14 @@ async fn call_list_spaces_returns_spaces_with_capped_role() {
     let mut arguments = json!({"page_size":1});
     loop {
         let page = call(&server, &agent, "list_spaces", arguments.clone()).await;
-        let mut query = vec![("page_size", "1")];
+        let mut query = vec![("limit", "1")];
         if let Some(cursor) = arguments["cursor"].as_str() {
             query.push(("cursor", cursor));
         }
+        let web = list_page(&server, &agent, &namespace_path("/spaces"), &query).await;
         assert_eq!(
-            page,
-            list_page(&server, &agent, &api("/spaces"), &query).await
+            (&page["data"], &page["meta"]["next_cursor"]),
+            (&web["items"], &web["next_cursor"])
         );
         assert_eq!(page["data"][0]["role"], "contributor");
         assert_eq!(page["data"][0]["caller_person"], "alice");

@@ -12,8 +12,9 @@ use tokio::time::timeout;
 
 use crate::agent_files::helpers::{complete, register};
 use crate::helpers::{
-    ACCEPT_TYPES, NEWEST_VERSION, Server, VERSION_HEADER, api, assert_problem, file_url, mcp_path,
-    oauth, read_headers, request, request_body, space_path, upload_ok, wait_for_postgres_locks,
+    ACCEPT_TYPES, NEWEST_VERSION, Server, VERSION_HEADER, assert_problem, file_url, mcp_path,
+    namespace_path, oauth, read_headers, request, request_body, space_path, upload_ok,
+    wait_for_postgres_locks,
 };
 use crate::tasks::helpers::{SPACE, create, setup, tasks_path};
 
@@ -56,7 +57,14 @@ async fn pool_timeout_returns_retryable_unavailability_and_recovers_on_postgres(
     for response in responses {
         assert_timeout(response.unwrap()).await;
     }
-    let response = request(&server, &person, Method::GET, &api("/spaces"), Value::Null).await;
+    let response = request(
+        &server,
+        &person,
+        Method::GET,
+        &namespace_path("/spaces"),
+        Value::Null,
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::OK);
     observer.close().await.unwrap();
     database.close().await.unwrap();
@@ -160,7 +168,7 @@ fn timeout_requests(
 ) -> Vec<RequestBuilder> {
     let origin = format!("http://{}", server.address);
     vec![
-        server.client.get(format!("{}{}", server.api_base(), api("/spaces")))
+        server.client.get(format!("{}{}", server.api_base(), namespace_path("/spaces")))
             .bearer_auth(person["access_token"].as_str().unwrap()),
         server.client.post(format!("{origin}{}", mcp_path()))
             .bearer_auth(agent["access_token"].as_str().unwrap())

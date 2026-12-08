@@ -1,9 +1,20 @@
 use std::fmt::Display;
 
+pub const NAMESPACE: &str = "team";
+
 pub fn api(path: &str) -> String {
     format!("/v1{path}")
 }
 
+pub fn namespace_path(path: &str) -> String {
+    api(&format!("/namespaces/{NAMESPACE}{path}"))
+}
+
+pub fn namespace_space_path(space: impl Display) -> String {
+    namespace_path(&format!("/spaces/{space}"))
+}
+
+// TODO(#349): Knowledge, agent and file records move under namespace_space_path.
 pub fn space_path(space: impl Display) -> String {
     api(&format!("/spaces/{space}"))
 }

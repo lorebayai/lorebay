@@ -55,6 +55,7 @@ use crate::helpers::{
 
 const COMMIT_REFUSED: &str = "commit refused by host adapter";
 const PASSWORD: &str = "test-password";
+const PEOPLE: &str = "/namespaces/team/people";
 
 #[tokio::test]
 async fn sync_people_refuses_empty_snapshot_without_removing_people_or_credentials() {
@@ -94,10 +95,10 @@ async fn sync_people_refuses_empty_snapshot_without_removing_people_or_credentia
             Some(SpaceRole::Owner)
         );
         transaction.commit().await?;
-        let response = request(&auth, Method::GET, "/users", Some(&token)).await?;
+        let response = request(&auth, Method::GET, PEOPLE, Some(&token)).await?;
         assert_eq!(response.status(), StatusCode::OK);
         let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
-        assert_eq!(body["data"][0]["username"], "alice");
+        assert_eq!(body["items"][0]["username"], "alice");
         auth.database.connection().clone().close().await?;
         let error = sync_people(&auth, &EmptyUsers, tenant_id)
             .await
@@ -133,7 +134,7 @@ async fn person_bearer_is_unauthorized_without_org_even_when_database_is_closed(
         parts.insert(auth.database.connection().clone());
         let resolver = caller_resolver(&parts, WEB_API_SURFACE)?;
         auth.database.connection().clone().close().await?;
-        let response = request(&auth, Method::GET, "/users", Some(&token)).await?;
+        let response = request(&auth, Method::GET, PEOPLE, Some(&token)).await?;
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
         assert_eq!(response.headers()["www-authenticate"], "Bearer");
         let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
@@ -1247,7 +1248,7 @@ async fn assert_sync_access(
     );
     transaction.commit().await?;
     assert_eq!(
-        request(auth, Method::GET, "/users", Some(token))
+        request(auth, Method::GET, PEOPLE, Some(token))
             .await?
             .status(),
         role.map_or(StatusCode::UNAUTHORIZED, |_| StatusCode::OK)
@@ -1856,7 +1857,7 @@ async fn credentials_replay_revokes_rotation_committed_between_discovery_reads()
         let refused = spawn_blocking(move || losing.join().map_err(|_| anyhow::anyhow!("refresh thread panicked"))?).await??;
         let renewed = winner?;
         credential_body(refused, StatusCode::UNAUTHORIZED).await?;
-        credential_body(request(&auth, Method::GET, "/users", Some(credential_bearer(&renewed))).await?, StatusCode::UNAUTHORIZED).await?;
+        credential_body(request(&auth, Method::GET, PEOPLE, Some(credential_bearer(&renewed))).await?, StatusCode::UNAUTHORIZED).await?;
         credential_body(credential_request(&auth, (Method::POST, "/sign-in/refresh", json!({"refresh_token":renewed["refresh_token"]}), None)).await?, StatusCode::UNAUTHORIZED).await?;
         Ok(())
     }).await.unwrap();
@@ -1906,7 +1907,7 @@ async fn credentials_keep_person_rotation_replay_and_logout_under_tenant_lock() 
             request(
                 &auth,
                 Method::GET,
-                "/users",
+                PEOPLE,
                 Some(credential_bearer(&renewed)),
             )
             .await?,
@@ -2004,10 +2005,10 @@ async fn credentials_keep_oauth_code_rotation_replay_and_revoke_under_tenant_loc
             let missing = credential_refusal(&fixture, &auth, &tokens, client).await?;
             let person = people_in_tenant(auth.database.connection(), auth.org_tenant.get().unwrap()).await?.remove(0);
             auth.library.run_write(async |write| lorebay_core::change_person(write, &person.tenant_id, &person.id, PersonDetails::new("renamed".into(), person.name.clone())?).await).await?;
-            credential_body(credential_request(&missing, (Method::GET, "/users", json!({}), Some(credential_bearer(&tokens)))).await?, StatusCode::UNAUTHORIZED).await?;
+            credential_body(credential_request(&missing, (Method::GET, PEOPLE, json!({}), Some(credential_bearer(&tokens)))).await?, StatusCode::UNAUTHORIZED).await?;
             auth.library.run_write(async |write| lorebay_core::change_person(write, &person.tenant_id, &person.id, PersonDetails::new(person.username.clone(), person.name.clone())?).await).await?;
             auth.library.run_write(async |write| lorebay_core::remove_person(write, &person.tenant_id, &person.id).await).await?;
-            credential_body(credential_request(&missing, (Method::GET, "/users", json!({}), Some(credential_bearer(&tokens)))).await?, StatusCode::UNAUTHORIZED).await?;
+            credential_body(credential_request(&missing, (Method::GET, PEOPLE, json!({}), Some(credential_bearer(&tokens)))).await?, StatusCode::UNAUTHORIZED).await?;
             auth.library.run_write(async |write| add_person(write, &person.tenant_id, TenantKind::Org, &person.id, PersonDetails::new(person.username.clone(), person.name.clone())?).await).await?;
 
             let mut invalid = code.clone();
@@ -2015,7 +2016,7 @@ async fn credentials_keep_oauth_code_rotation_replay_and_revoke_under_tenant_loc
             credential_body(credential_request(&missing, (Method::POST, "/oauth/token", invalid, None)).await?, StatusCode::BAD_REQUEST).await?;
             let replay = credential_step(&auth, &observer, (Method::POST, "/oauth/token", code, None), StatusCode::BAD_REQUEST).await?;
             assert_eq!(replay["error"], "invalid_grant");
-            credential_body(credential_request(&auth, (Method::GET, "/users", json!({}), Some(credential_bearer(&tokens)))).await?, StatusCode::UNAUTHORIZED).await?;
+            credential_body(credential_request(&auth, (Method::GET, PEOPLE, json!({}), Some(credential_bearer(&tokens)))).await?, StatusCode::UNAUTHORIZED).await?;
             let code = credential_code(&auth, &observer, client, &bearer).await?;
             if client != "lorebay-cli" {
                 let hash = lorebay_types::sha256_hex(code["code"].as_str().unwrap());
@@ -2037,7 +2038,7 @@ async fn credentials_keep_oauth_code_rotation_replay_and_revoke_under_tenant_loc
             credential_grant_refusal(&missing, refresh.clone(), StatusCode::BAD_REQUEST, "invalid_grant").await?;
             let replay = credential_step(&auth, &observer, (Method::POST, "/oauth/token", refresh, None), StatusCode::BAD_REQUEST).await?;
             assert_eq!(replay["error"], "invalid_grant");
-            credential_body(credential_request(&auth, (Method::GET, "/users", json!({}), Some(credential_bearer(&rotated)))).await?, StatusCode::UNAUTHORIZED).await?;
+            credential_body(credential_request(&auth, (Method::GET, PEOPLE, json!({}), Some(credential_bearer(&rotated)))).await?, StatusCode::UNAUTHORIZED).await?;
         }
         let client = registered["client_id"].as_str().unwrap();
         let code = credential_code(&auth, &observer, client, &bearer).await?;
@@ -2250,7 +2251,7 @@ async fn credential_refusal(
         error.downcast_ref::<TenantError>(),
         Some(TenantError::NotFound)
     ));
-    let response = request(&target, Method::GET, "/users", Some(bearer)).await?;
+    let response = request(&target, Method::GET, PEOPLE, Some(bearer)).await?;
     let body = credential_body(response, StatusCode::NOT_FOUND).await?;
     assert_eq!(body["code"], "not_found.generic");
     let input = json!({"client_id":client, "grant_type":"refresh_token", "refresh_token":tokens["refresh_token"]});
@@ -2258,7 +2259,7 @@ async fn credential_refusal(
     assert_eq!(response.headers()["cache-control"], "no-store");
     let body = credential_body(response, StatusCode::NOT_FOUND).await?;
     assert_eq!(body["error"], "not_found.generic");
-    let response = request(&target, Method::GET, "/users", Some("forged")).await?;
+    let response = request(&target, Method::GET, PEOPLE, Some("forged")).await?;
     assert_eq!(response.headers()["www-authenticate"], "Bearer");
     let body = credential_body(response, StatusCode::UNAUTHORIZED).await?;
     assert_eq!(body["code"], "auth.unauthorized");
@@ -2331,8 +2332,8 @@ async fn mounted_callers_and_signed_files_keep_active_outcomes() {
         assert_resolved_people(&fixture, auth, agent, &owner.id, Some("Worker")).await?;
         let address = mounted.public;
         let json_header = "Content-Type: application/json\r\n";
-        let space = mounted_body(&mounted_request(address, ("POST", "/api/v1/spaces", Some(&person), json_header, &json!({"name":"Team","summary":"Shared work"}).to_string())).await, 201);
-        let space_path = format!("/api/v1/spaces/{}", space["data"]["slug"].as_str().unwrap());
+        let space = mounted_body(&mounted_request(address, ("POST", "/api/v1/namespaces/team/spaces", Some(&person), json_header, &json!({"name":"Team","summary":"Shared work"}).to_string())).await, 201);
+        let space_path = format!("/api/v1/spaces/{}", space["slug"].as_str().unwrap());
         let task = mounted_body(&mounted_request(address, ("POST", &format!("{space_path}/tasks"), Some(agent), json_header, &json!({"title":"File work"}).to_string())).await, 201);
         let files = format!("{space_path}/tasks/{}/files", task["data"]["task_id"].as_str().unwrap());
         let registered = mounted_body(&mounted_request(address, ("POST", &files, Some(agent), json_header, &json!({"file_name":"report.txt","summary":"The report"}).to_string())).await, 201);
@@ -2370,8 +2371,8 @@ async fn mounted_callers_and_signed_files_refuse_after_org_deletion() {
         let agent = credential_bearer(&tokens);
         let address = mounted.public;
         let json_header = "Content-Type: application/json\r\n";
-        let space = mounted_body(&mounted_request(address, ("POST", "/api/v1/spaces", Some(&person), json_header, &json!({"name":"Team","summary":"Shared work"}).to_string())).await, 201);
-        let space_path = format!("/api/v1/spaces/{}", space["data"]["slug"].as_str().unwrap());
+        let space = mounted_body(&mounted_request(address, ("POST", "/api/v1/namespaces/team/spaces", Some(&person), json_header, &json!({"name":"Team","summary":"Shared work"}).to_string())).await, 201);
+        let space_path = format!("/api/v1/spaces/{}", space["slug"].as_str().unwrap());
         let task = mounted_body(&mounted_request(address, ("POST", &format!("{space_path}/tasks"), Some(agent), json_header, &json!({"title":"File work"}).to_string())).await, 201);
         let files = format!("{space_path}/tasks/{}/files", task["data"]["task_id"].as_str().unwrap());
         let registered = mounted_body(&mounted_request(address, ("POST", &files, Some(agent), json_header, &json!({"file_name":"report.txt","summary":"The report"}).to_string())).await, 201);
@@ -2435,7 +2436,7 @@ async fn mounted_callers_and_signed_files_refuse_after_org_deletion() {
         revoke_database.connection().clone().close().await?;
         let task_path = format!("{space_path}/tasks");
         for call in [
-            ("GET", "/api/v1/spaces", Some(person.as_str()), "", ""),
+            ("GET", "/api/v1/namespaces/team/spaces", Some(person.as_str()), "", ""),
             ("POST", task_path.as_str(), Some(agent), json_header, r#"{"title":"Refused"}"#),
             ("POST", "/mcp", Some(agent), MCP_HEADERS, MCP_TOOLS),
             ("GET", &download[Position::BeforePath..], None, "", ""),
@@ -2571,7 +2572,13 @@ async fn mounted_callers_refuse_deleted_tenant(mounted: &Mounted, person: &str, 
     for bearer in [person, agent] {
         let response = mounted_request(
             mounted.public,
-            ("GET", "/api/v1/spaces", Some(bearer), "", ""),
+            (
+                "GET",
+                "/api/v1/namespaces/team/spaces",
+                Some(bearer),
+                "",
+                "",
+            ),
         )
         .await;
         assert_mounted_tenant_refusal(&response);

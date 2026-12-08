@@ -428,7 +428,7 @@ async fn client_address_header_is_trusted_on_the_internal_listener_alone() {
     let response = request(config.listen_address, "GET", "/v1/ref/public/address", "").await;
     assert!(response.starts_with("HTTP/1.1 404 Not Found"), "{response}");
     assert!(
-        response.contains("\"code\":\"http.not_found\""),
+        response.contains("\"code\":\"not_found.generic\""),
         "{response}"
     );
     for (address, path, expected) in [
@@ -487,7 +487,10 @@ async fn assert_health_and_application_fallbacks(address: SocketAddr, prefix: &s
             response.starts_with("HTTP/1.1 405 Method Not Allowed"),
             "{response}"
         );
-        assert!(response.contains("http.method_not_allowed"), "{response}");
+        assert!(
+            response.contains("validation.method_not_allowed"),
+            "{response}"
+        );
     }
     for (method, path, status) in [
         ("GET", "/missing", "404 Not Found"),

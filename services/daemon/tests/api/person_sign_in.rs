@@ -4,7 +4,7 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use tokio::time::sleep;
 
-use crate::helpers::{Server, Settings, TEST_PASSWORD, TEST_USERNAME, api};
+use crate::helpers::{Server, Settings, TEST_PASSWORD, TEST_USERNAME, namespace_path};
 
 #[tokio::test]
 async fn log_in_returns_access_and_refresh_tokens_when_password_matches() {
@@ -436,7 +436,7 @@ async fn web_api_refuses_a_missing_malformed_or_forged_token() {
     let (header_and_claims, signature) = access.rsplit_once('.').unwrap();
     let first = if signature.starts_with('A') { "B" } else { "A" };
     let forged = format!("{header_and_claims}.{first}{}", &signature[1..]);
-    let path = api("/spaces");
+    let path = namespace_path("/spaces");
     assert_eq!(
         server
             .json(Method::GET, &path, Value::Null, Some(access))

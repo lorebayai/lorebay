@@ -8,7 +8,8 @@ use tokio::time::sleep;
 use url::Url;
 
 use crate::helpers::{
-    Server, TEST_PASSWORD, api, create_space, oauth, request, space_path, wait_for_postgres_locks,
+    Server, TEST_PASSWORD, api, create_space, namespace_path, namespace_space_path, oauth, request,
+    wait_for_postgres_locks,
 };
 
 const CLI_CLIENT: &str = "lorebay-cli";
@@ -360,12 +361,25 @@ async fn assert_cli_sign_in(server: &Server, accepted: Response, person: &Value)
     server.assert_token_issuer(&tokens).await;
     assert_eq!(tokens["token_type"], "Bearer");
     create_space(server, &tokens, "Device space", "CLI sign-in").await;
-    let listed = request(server, &tokens, Method::GET, &api("/spaces"), Value::Null).await;
+    let listed = request(
+        server,
+        &tokens,
+        Method::GET,
+        &namespace_path("/spaces"),
+        Value::Null,
+    )
+    .await;
     assert_eq!(listed.status(), StatusCode::OK);
     assert_eq!(
-        request(server, person, Method::GET, &api("/spaces"), Value::Null)
-            .await
-            .status(),
+        request(
+            server,
+            person,
+            Method::GET,
+            &namespace_path("/spaces"),
+            Value::Null
+        )
+        .await
+        .status(),
         StatusCode::UNAUTHORIZED
     );
     let replacement = server.tokens().await;
@@ -373,15 +387,12 @@ async fn assert_cli_sign_in(server: &Server, accepted: Response, person: &Value)
         server,
         &replacement,
         Method::GET,
-        &space_path("device-space"),
+        &namespace_space_path("device-space"),
         Value::Null,
     )
     .await;
     assert_eq!(same_space.status(), StatusCode::OK);
-    assert_eq!(
-        same_space.json::<Value>().await.unwrap()["data"]["role"],
-        "owner"
-    );
+    assert_eq!(same_space.json::<Value>().await.unwrap()["role"], "owner");
     assert_sign_in_refresh(server, &tokens).await;
 }
 

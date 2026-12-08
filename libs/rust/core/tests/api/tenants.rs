@@ -796,11 +796,13 @@ async fn space_changes(fixture: &Fixture) {
     assert_eq!(space.summary, "Changed");
     let committed = records.lock().unwrap();
     assert_eq!(committed.len(), 2);
-    for records in committed.iter() {
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].operation, WriteOperation::ChangeSpace);
-        assert_eq!(records[0].refs[0].record.as_ref().unwrap().kind, "space");
-    }
+    assert!(committed[0].is_empty());
+    assert_eq!(committed[1].len(), 1);
+    assert_eq!(committed[1][0].operation, WriteOperation::ChangeSpace);
+    assert_eq!(
+        committed[1][0].refs[0].record.as_ref().unwrap().kind,
+        "space"
+    );
 }
 
 #[tokio::test]
@@ -1051,7 +1053,7 @@ async fn assert_person_membership(
         lorebay_core::SpaceRole::Contributor,
     )
     .await?;
-    assert_eq!(member.username, "alice");
+    assert_eq!(member.member.username, "alice");
     let transaction = fixture.database.begin().await?;
     let space =
         lorebay_core::resolve_space(&transaction, &fixture.person, super::helpers::SPACE).await?;

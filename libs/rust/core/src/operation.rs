@@ -230,11 +230,6 @@ impl LibraryState {
         }
     }
 
-    // TODO(#349): member writes need transactions until they use the write entry.
-    pub(crate) fn database(&self) -> &dyn DatabaseTransactions {
-        self.database.as_ref()
-    }
-
     pub(crate) fn roles(&self) -> &dyn SpaceRoles {
         self.roles.as_ref()
     }
@@ -458,9 +453,11 @@ impl Write<'_> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WriteOperation {
     AddCheckpoint,
+    AddMember,
     AddPerson,
     ApprovePersonRequest,
     ChangeKnowledgeEntry,
+    ChangeMember,
     ChangePerson,
     ChangeSpace,
     ChangeTask,
@@ -482,6 +479,7 @@ pub enum WriteOperation {
     RejectPersonRequest,
     ReleaseTask,
     RemoveAbandonedAgentFiles,
+    RemoveMember,
     RemoveOrphanedFiles,
     RemovePerson,
     RevisePersonRequest,

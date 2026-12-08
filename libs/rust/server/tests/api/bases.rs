@@ -179,7 +179,7 @@ async fn assert_api_and_mcp(
     let token = tokens["data"]["access_token"].as_str().unwrap();
     let (status, _, body) = call(
         "GET",
-        &format!("{api_path}/v1/users"),
+        &format!("{api_path}/v1/namespaces/team/people"),
         &api_host,
         Some(token),
         Value::Null,
@@ -187,7 +187,7 @@ async fn assert_api_and_mcp(
     .await;
     assert_eq!(status, 200);
     assert_eq!(
-        serde_json::from_slice::<Value>(&body).unwrap()["data"][0]["username"],
+        serde_json::from_slice::<Value>(&body).unwrap()["items"][0]["username"],
         "alice"
     );
     let missing = call(
@@ -201,7 +201,7 @@ async fn assert_api_and_mcp(
     assert_eq!(missing.0, 404);
     assert_eq!(
         serde_json::from_slice::<Value>(&missing.2).unwrap()["code"],
-        "http.not_found"
+        "not_found.generic"
     );
     assert_mcp_endpoint(mcp, call).await;
     token.to_owned()
@@ -317,7 +317,10 @@ async fn assert_preview_isolation(
         ),
         (
             "GET",
-            format!("{}/v1/users", bases[1].path().trim_end_matches('/')),
+            format!(
+                "{}/v1/namespaces/team/people",
+                bases[1].path().trim_end_matches('/')
+            ),
             Some(token),
         ),
         ("POST", bases[2].path().to_owned(), None),
@@ -328,7 +331,7 @@ async fn assert_preview_isolation(
         assert_eq!(headers["content-type"], "application/problem+json");
         assert_eq!(
             serde_json::from_slice::<Value>(&body).unwrap(),
-            json!({"type":"about:blank", "title":"Not Found", "status":404, "code":"http.not_found", "errors":[]})
+            json!({"type":"about:blank", "title":"Not found", "status":404, "code":"not_found.generic", "detail":"The path doesn't exist or you don't have access.", "exit_code":4})
         );
     }
 }

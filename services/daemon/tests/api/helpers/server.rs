@@ -31,7 +31,9 @@ use url::Url;
 
 use super::fixtures::write_users;
 use super::worker_events::{WorkerEvent, record_worker_event};
-use super::{Directory, STARTUP_TIMEOUT, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, api};
+use super::{
+    Directory, STARTUP_TIMEOUT, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, api, namespace_path,
+};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -546,14 +548,12 @@ pub async fn create_space(server: &Server, tokens: &Value, name: &str, summary: 
         server,
         tokens,
         Method::POST,
-        &api("/spaces"),
+        &namespace_path("/spaces"),
         json!({"name": name, "summary": summary}),
     )
     .await;
     assert_eq!(response.status(), StatusCode::CREATED);
-    let body = response.json::<Value>().await.unwrap();
-    assert_eq!(body["meta"], json!({}));
-    body["data"].clone()
+    response.json().await.unwrap()
 }
 
 pub async fn list_page(
@@ -568,7 +568,12 @@ pub async fn list_page(
 }
 
 pub async fn list(server: &Server, tokens: &Value, path: &str) -> Value {
-    list_page(server, tokens, path, &[]).await["data"].clone()
+    let (_, items, _) = page_shape(path);
+    list_page(server, tokens, path, &[])
+        .await
+        .pointer(items)
+        .cloned()
+        .unwrap()
 }
 
 pub async fn walk(
@@ -578,19 +583,20 @@ pub async fn walk(
     size: &str,
     max_items: usize,
 ) -> Vec<Value> {
+    let (size_key, items_pointer, cursor_pointer) = page_shape(path);
     let mut rows = Vec::new();
     let mut cursor: Option<String> = None;
     loop {
-        let mut query = vec![("page_size", size)];
+        let mut query = vec![(size_key, size)];
         if let Some(cursor) = &cursor {
             query.push(("cursor", cursor));
         }
         let page = list_page(server, tokens, path, &query).await;
-        let items = page["data"].as_array().unwrap();
+        let items = page.pointer(items_pointer).unwrap().as_array().unwrap();
         assert!(items.len() <= size.parse::<usize>().unwrap());
         rows.extend(items.iter().cloned());
         assert!(rows.len() <= max_items);
-        match page["meta"]["next_cursor"].as_str() {
+        match page.pointer(cursor_pointer).and_then(Value::as_str) {
             Some(next) => {
                 assert_eq!(items.len(), size.parse::<usize>().unwrap());
                 assert_ne!(cursor.as_deref(), Some(next));
@@ -892,5 +898,14 @@ async fn forward(listener: BoundListener, address: SocketAddr) -> Result<()> {
             }
             Some(_) = connections.join_next() => {}
         }
+    }
+}
+
+// TODO(#349): lists under the old space paths answer `data` and `meta` until those routes move.
+fn page_shape(path: &str) -> (&'static str, &'static str, &'static str) {
+    if path.starts_with(&namespace_path("")) {
+        ("limit", "/items", "/next_cursor")
+    } else {
+        ("page_size", "/data", "/meta/next_cursor")
     }
 }

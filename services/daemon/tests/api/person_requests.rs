@@ -4,8 +4,8 @@ use tempfile::TempDir;
 
 use crate::helpers::{
     Server, TEST_PASSWORD, assert_invalid_cursor_times, assert_problem, authorize_for,
-    create_space, knowledge_key, list_page, list_response, login, request, request_key, space_path,
-    task_key,
+    create_space, knowledge_key, list_page, list_response, login, namespace_space_path, request,
+    request_key, space_path, task_key,
 };
 use crate::tasks::helpers::{create as create_task, space_member};
 
@@ -633,8 +633,8 @@ async fn approve_person_request_succeeds_when_another_contributor_approves() {
                 &server,
                 &owner,
                 Method::POST,
-                &format!("{}/members/{person}", space_path("team")),
-                json!({"role":"contributor"}),
+                &format!("{}/members", namespace_space_path("team")),
+                json!({"person":person,"role":"contributor"}),
             )
             .await,
             StatusCode::CREATED,

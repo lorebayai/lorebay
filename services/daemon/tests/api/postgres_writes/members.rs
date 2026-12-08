@@ -7,7 +7,7 @@ use crate::space_members::helpers::{add, assert_target_role, change, members_pat
 use super::helpers::{Gate, postgres, responses, send, wait};
 
 #[tokio::test]
-async fn add_space_member_returns_conflict_when_admins_add_same_person() {
+async fn add_space_member_answers_existing_member_when_admins_add_same_person() {
     if !postgres() {
         return;
     }
@@ -23,22 +23,20 @@ async fn add_space_member_returns_conflict_when_admins_add_same_person() {
                 &server,
                 person,
                 Method::POST,
-                &format!("{}/bob", members_path()),
-                json!({"role":"contributor"}),
+                &members_path(),
+                json!({"person":"bob","role":"contributor"}),
             )
         })
         .collect();
     wait(&server, 2).await;
     gate.release().await;
-    let mut responses = responses(requests).await;
-    responses.sort_by_key(|response| response.status().as_u16());
-    assert_eq!(responses[0].status(), StatusCode::CREATED);
-    assert_problem(
-        responses.pop().unwrap(),
-        StatusCode::CONFLICT,
-        "space_member.already_exists",
-    )
-    .await;
+    let mut statuses: Vec<_> = responses(requests)
+        .await
+        .iter()
+        .map(|response| response.status().as_u16())
+        .collect();
+    statuses.sort_unstable();
+    assert_eq!(statuses, [200, 201]);
     assert_target_role(&server, &owner, "bob", "contributor").await;
     server.stop().await;
 }
@@ -69,11 +67,11 @@ async fn change_space_member_returns_not_found_when_removal_commits_first() {
     wait(&server, 2).await;
     gate.release().await;
     let mut responses = responses(vec![removal, change]).await;
-    assert_eq!(responses.remove(0).status(), StatusCode::OK);
+    assert_eq!(responses.remove(0).status(), StatusCode::NO_CONTENT);
     assert_problem(
         responses.pop().unwrap(),
         StatusCode::NOT_FOUND,
-        "space_member.not_found",
+        "not_found.generic",
     )
     .await;
     assert!(
@@ -110,11 +108,11 @@ async fn remove_space_member_returns_not_found_when_removal_is_repeated_concurre
     gate.release().await;
     let mut responses = responses(requests).await;
     responses.sort_by_key(|response| response.status().as_u16());
-    assert_eq!(responses[0].status(), StatusCode::OK);
+    assert_eq!(responses[0].status(), StatusCode::NO_CONTENT);
     assert_problem(
         responses.pop().unwrap(),
         StatusCode::NOT_FOUND,
-        "space_member.not_found",
+        "not_found.generic",
     )
     .await;
     assert!(
@@ -161,7 +159,7 @@ async fn change_space_member_refuses_admin_write_when_owner_promotes_target() {
     assert_problem(
         responses.pop().unwrap(),
         StatusCode::FORBIDDEN,
-        "space.permission_required",
+        "access.role_not_allowed",
     )
     .await;
     assert_target_role(&server, &owner, "bob", "admin").await;
@@ -201,7 +199,7 @@ async fn change_space_member_refuses_write_when_owner_demotes_caller() {
     assert_problem(
         responses.pop().unwrap(),
         StatusCode::FORBIDDEN,
-        "space.permission_required",
+        "access.role_not_allowed",
     )
     .await;
     assert_target_role(&server, &owner, "bob", "contributor").await;
