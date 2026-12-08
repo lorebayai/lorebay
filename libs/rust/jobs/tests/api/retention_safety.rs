@@ -464,60 +464,27 @@ async fn retention_drains_sparse_expiry_with_indexed_child_keys() -> Result<()> 
 
 #[tokio::test]
 async fn retention_drains_children_when_expired_parents_share_key() -> Result<()> {
-    if backend() != Backend::Sqlite {
-        return Ok(());
-    }
-    let fixture = test_database().await?;
-    create_logical_link(&fixture.admin).await?;
-    seed_shared_keys(&fixture.admin).await?;
-    prepare_sparse_indexes(&fixture.admin).await?;
-
-    let runner = JobRunner::start(
-        fixture.settings(Arc::new(InProcessLeases::default())),
-        jobs(vec![rule(CHILDREN)]),
-    )
-    .await?;
-    let connection = fixture.database.connection();
-    let completion = timeout(Duration::from_secs(60), async {
-        while has_row(connection, PARENT, Expr::val("shared")).await? {
-            sleep(Duration::from_millis(20)).await;
-        }
-        Ok::<(), DbErr>(())
-    })
-    .await;
-    runner.stop().await;
-
-    let expired_children = Query::select()
-        .expr(Expr::val(1))
-        .from(Alias::new(CHILD))
-        .and_where(Expr::col(Alias::new("parent_id")).eq("shared"))
-        .limit(1)
-        .to_owned();
-    assert!(
-        connection.query_one(&expired_children).await?.is_none(),
-        "multiple expired parents with the same key qualify each child once"
-    );
-    assert!(
-        !has_row(connection, PARENT, Expr::val("shared")).await?,
-        "expiry continues through all parents that shared the key"
-    );
-    assert!(
-        has_row(connection, PARENT, Expr::val("1")).await?
-            && has_row(connection, CHILD, Expr::val(-1)).await?,
-        "the current parent and its child survive expiry"
-    );
-    completion??;
-    Ok(())
+    drain_expired_key(seed_shared_keys, "shared", &["shared"], ("1", -1)).await
 }
 
 #[tokio::test]
 async fn retention_drains_children_of_last_expired_key() -> Result<()> {
+    let expired = ["other-expired", "matched"];
+    drain_expired_key(seed_last_expired_key, "matched", &expired, ("current", 901)).await
+}
+
+async fn drain_expired_key(
+    seed: impl AsyncFnOnce(&DatabaseConnection) -> Result<()>,
+    key: &str,
+    expired: &[&str],
+    (current_parent, current_child): (&str, i32),
+) -> Result<()> {
     if backend() != Backend::Sqlite {
         return Ok(());
     }
     let fixture = test_database().await?;
     create_logical_link(&fixture.admin).await?;
-    seed_last_expired_key(&fixture.admin).await?;
+    seed(&fixture.admin).await?;
     prepare_sparse_indexes(&fixture.admin).await?;
 
     let runner = JobRunner::start(
@@ -527,7 +494,7 @@ async fn retention_drains_children_of_last_expired_key() -> Result<()> {
     .await?;
     let connection = fixture.database.connection();
     let completion = timeout(Duration::from_secs(60), async {
-        while has_row(connection, PARENT, Expr::val("matched")).await? {
+        while has_row(connection, PARENT, Expr::val(key)).await? {
             sleep(Duration::from_millis(20)).await;
         }
         Ok::<(), DbErr>(())
@@ -535,25 +502,26 @@ async fn retention_drains_children_of_last_expired_key() -> Result<()> {
     .await;
     runner.stop().await;
 
-    let matched = Query::select()
+    let children = Query::select()
         .expr(Expr::val(1))
         .from(Alias::new(CHILD))
-        .and_where(Expr::col(Alias::new("parent_id")).eq("matched"))
+        .and_where(Expr::col(Alias::new("parent_id")).eq(key))
         .limit(1)
         .take();
     assert!(
-        connection.query_one(&matched).await?.is_none(),
-        "every child of the last expired key is eligible in the batch"
+        connection.query_one(&children).await?.is_none(),
+        "every child of the expired key qualifies once and is removed"
     );
+    for parent in expired {
+        assert!(
+            !has_row(connection, PARENT, Expr::val(*parent)).await?,
+            "expiry continues through every expired parent"
+        );
+    }
     assert!(
-        !has_row(connection, PARENT, Expr::val("other-expired")).await?
-            && !has_row(connection, PARENT, Expr::val("matched")).await?,
-        "expiry continues through all matching parents"
-    );
-    assert!(
-        has_row(connection, PARENT, Expr::val("current")).await?
-            && has_row(connection, CHILD, Expr::val(901)).await?,
-        "unrelated children and current parents survive expiry"
+        has_row(connection, PARENT, Expr::val(current_parent)).await?
+            && has_row(connection, CHILD, Expr::val(current_child)).await?,
+        "current parents and unrelated children survive expiry"
     );
     completion??;
     Ok(())

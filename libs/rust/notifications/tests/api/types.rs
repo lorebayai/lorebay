@@ -39,30 +39,20 @@ const PREFIXED_BASE: &str = "https://lorebay.example.com/team/";
 #[tokio::test]
 async fn spaces_added_writes_update_for_added_person() -> Result<()> {
     with_database(async |db| {
-        let directory = directory();
         let mut event = member_event("member.added", "AddMember", LARK, Some(SAM))?;
         event.recipients = vec![LARK];
-        raise(db, &directory, &event).await?;
-
-        let row = only_update(&db.database, LARK_ACCOUNT, TENANT).await?;
+        let (row, text) = raise_and_render(db, &event).await?;
         assert_eq!(
             (row.type_key.as_str(), row.kind.as_deref(), row.space_id),
             ("spaces.added", Some("space"), Some(SPACE)),
             "an addition files under its space"
         );
-        let text = render(&directory, &row, None).await?;
         assert_eq!(text.lines, ["You were added to Annual plans by Sam"]);
         assert_eq!(
             text.action.map(|action| action.sentence),
             Some("Open Annual plans in Lorebay.".into())
         );
-        assert!(
-            list_deliveries(db.database.connection(), LARK_ACCOUNT)
-                .await?
-                .is_empty(),
-            "an addition never sends email"
-        );
-        Ok(())
+        assert_no_email(db, "an addition never sends email").await
     })
     .await
 }
@@ -240,20 +230,12 @@ async fn tasks_failed_writes_nothing_when_task_finished_done() -> Result<()> {
 #[tokio::test]
 async fn tasks_canceled_writes_update_naming_canceler() -> Result<()> {
     with_database(async |db| {
-        let directory = directory();
-        raise(
-            db,
-            &directory,
-            &task_event("task.canceled", "CancelTask", None)?,
-        )
-        .await?;
-
-        let row = only_update(&db.database, LARK_ACCOUNT, TENANT).await?;
+        let event = task_event("task.canceled", "CancelTask", None)?;
+        let (row, text) = raise_and_render(db, &event).await?;
         assert_eq!(
             (row.type_key.as_str(), row.agent_id),
             ("tasks.canceled", Some(HARBOR))
         );
-        let text = render(&directory, &row, None).await?;
         assert_eq!(text.lines, ["Sam canceled Harbor's T-38 · Annual plans"]);
         Ok(())
     })
@@ -395,22 +377,13 @@ fn agents_new_sign_in_omits_link_when_namespace_slug_is_unknown() -> Result<()> 
 async fn agents_disconnected_writes_update_for_sponsor_when_someone_else_disconnected() -> Result<()>
 {
     with_database(async |db| {
-        let directory = directory();
-        raise(db, &directory, &disconnect_event(Some(SAM), None)?).await?;
-        let row = only_update(&db.database, LARK_ACCOUNT, TENANT).await?;
+        let (row, text) = raise_and_render(db, &disconnect_event(Some(SAM), None)?).await?;
         assert_eq!(
             (row.type_key.as_str(), row.kind.as_deref(), row.agent_id),
             ("agents.disconnected", Some("org"), Some(HARBOR))
         );
-        let text = render(&directory, &row, None).await?;
         assert_eq!(text.lines, ["Sam disconnected Harbor"]);
-        assert!(
-            list_deliveries(db.database.connection(), LARK_ACCOUNT)
-                .await?
-                .is_empty(),
-            "a disconnect never sends email"
-        );
-        Ok(())
+        assert_no_email(db, "a disconnect never sends email").await
     })
     .await
 }
@@ -506,14 +479,11 @@ fn agents_disconnected_words_only_contract_reasons() -> Result<()> {
 #[tokio::test]
 async fn tokens_stopped_writes_update_without_email() -> Result<()> {
     with_database(async |db| {
-        let directory = directory();
-        raise(db, &directory, &token_event(Some("left_space"))?).await?;
-        let row = only_update(&db.database, LARK_ACCOUNT, TENANT).await?;
+        let (row, text) = raise_and_render(db, &token_event(Some("left_space"))?).await?;
         assert_eq!(
             (row.type_key.as_str(), row.kind.as_deref()),
             ("tokens.stopped", Some("security"))
         );
-        let text = render(&directory, &row, None).await?;
         assert_eq!(
             text.lines,
             ["Your token Inkwell laptop stopped: you left Annual plans"]
@@ -522,13 +492,7 @@ async fn tokens_stopped_writes_update_without_email() -> Result<()> {
             text.action.map(|action| action.sentence),
             Some("Open Lorebay.".into())
         );
-        assert!(
-            list_deliveries(db.database.connection(), LARK_ACCOUNT)
-                .await?
-                .is_empty(),
-            "a stopped token sends no email"
-        );
-        Ok(())
+        assert_no_email(db, "a stopped token sends no email").await
     })
     .await
 }
@@ -902,6 +866,20 @@ fn consumer_for(directory: &Directory) -> Result<NotificationConsumer> {
 async fn raise(db: &TestDatabase, directory: &Directory, event: &Event) -> Result<()> {
     let producer = Arc::new(consumer_for(directory)?);
     project(db, &producer, from_ref(event)).await
+}
+
+async fn raise_and_render(db: &TestDatabase, event: &Event) -> Result<(InboxUpdate, RenderedText)> {
+    let directory = directory();
+    raise(db, &directory, event).await?;
+    let row = only_update(&db.database, LARK_ACCOUNT, TENANT).await?;
+    let text = render(&directory, &row, None).await?;
+    Ok((row, text))
+}
+
+async fn assert_no_email(db: &TestDatabase, reason: &str) -> Result<()> {
+    let deliveries = list_deliveries(db.database.connection(), LARK_ACCOUNT).await?;
+    assert!(deliveries.is_empty(), "{reason}");
+    Ok(())
 }
 
 async fn render(
