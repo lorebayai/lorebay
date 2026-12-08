@@ -1,8 +1,6 @@
 use std::env;
-use std::error::Error as StdError;
 use std::fmt::Debug;
 use std::fs;
-use std::iter::successors;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
@@ -25,7 +23,7 @@ use lorebay_server::{LocalDirectory, Server, ServerCommand, ServerConfig};
 use lorebay_testkit::database::{PostgresDatabase, SqliteFile, postgres, sqlite};
 use lorebay_types::Secret;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
-use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, RuntimeErr};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::runtime::Builder;
@@ -40,6 +38,11 @@ use tracing::{Dispatch, Event, Subscriber};
 use tracing_subscriber::Layer;
 use tracing_subscriber::layer::{Context as LayerContext, SubscriberExt};
 use typed_builder::TypedBuilder;
+
+#[path = "../../../core/tests/api/helpers/sqlite_busy.rs"]
+mod sqlite_busy;
+
+pub use sqlite_busy::*;
 
 pub struct Fixture {
     pub config: ServerConfig,
@@ -456,22 +459,6 @@ pub async fn set_sqlite_busy_timeout(
         .execute_unprepared(&format!("PRAGMA busy_timeout = {milliseconds}"))
         .await?;
     Ok(())
-}
-
-pub fn assert_sqlite_busy(error: &(dyn StdError + 'static)) {
-    let error = successors(Some(error), |error| (*error).source())
-        .find_map(|error| error.downcast_ref::<RuntimeErr>())
-        .expect("expected a database contention error");
-    let RuntimeErr::SqlxError(driver) = error else {
-        panic!("expected a SQLite driver error: {error}");
-    };
-    assert_eq!(
-        driver
-            .as_database_error()
-            .and_then(|error| error.code())
-            .as_deref(),
-        Some("5")
-    );
 }
 
 pub fn public_listener() -> (Dispatch, oneshot::Receiver<SocketAddr>) {

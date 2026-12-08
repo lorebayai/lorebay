@@ -3,8 +3,6 @@ use lorebay_core::{
     WriteOperation, WriteScope, read_task, remove_orphaned_files,
 };
 use std::collections::HashMap;
-use std::error::Error as StdError;
-use std::iter::successors;
 use std::panic::{AssertUnwindSafe, resume_unwind};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -30,13 +28,17 @@ use lorebay_types::Secret;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, JoinType, Query};
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DatabaseTransaction,
-    IsolationLevel, Order, RuntimeErr, SqliteTransactionMode, TransactionOptions, TransactionTrait,
+    IsolationLevel, Order, SqliteTransactionMode, TransactionOptions, TransactionTrait,
 };
 use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
 use tokio::sync::{Notify, Semaphore, mpsc};
 use tokio::task::{JoinHandle, yield_now};
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
+
+mod sqlite_busy;
+
+pub use sqlite_busy::*;
 
 pub const PERSON_ID: &str = "019b0200-0000-7000-8000-000000000011";
 pub const TENANT_ID: &str = "019b0200-0000-7000-8000-000000000012";
@@ -1190,20 +1192,4 @@ pub async fn sqlite_no_wait(connection: &DatabaseConnection) -> Result<()> {
         .execute_unprepared("PRAGMA busy_timeout = 0")
         .await?;
     Ok(())
-}
-
-pub fn assert_sqlite_busy(error: &(dyn StdError + 'static)) {
-    let error = successors(Some(error), |error| (*error).source())
-        .find_map(|error| error.downcast_ref::<RuntimeErr>())
-        .expect("expected a database contention error");
-    let RuntimeErr::SqlxError(driver) = error else {
-        panic!("expected a SQLite driver error: {error}");
-    };
-    assert_eq!(
-        driver
-            .as_database_error()
-            .and_then(|error| error.code())
-            .as_deref(),
-        Some("5")
-    );
 }
