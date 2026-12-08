@@ -19,6 +19,13 @@ impl MigrationTrait for Migration {
         manager.create_table(refresh_token_history()).await?;
         manager
             .create_index(index(
+                "oauth_code_oauth_client_id_idx",
+                OauthCode::Table,
+                [OauthCode::OauthClientId],
+            ))
+            .await?;
+        manager
+            .create_index(index(
                 "refresh_token_history_agent",
                 RefreshTokenHistory::Table,
                 [RefreshTokenHistory::AgentSignInId],
@@ -61,6 +68,7 @@ fn agent_sign_in() -> TableCreateStatement {
         .table(AgentSignIn::Table)
         .col(uuid(AgentSignIn::Id).primary_key())
         .col(uuid(AgentSignIn::AccountId))
+        .col(uuid(AgentSignIn::TenantId))
         .col(uuid(AgentSignIn::OauthClientId))
         .col(text(AgentSignIn::Name))
         .col(uuid_uniq(AgentSignIn::RandomId))
@@ -81,6 +89,12 @@ fn agent_sign_in() -> TableCreateStatement {
         )
         .foreign_key(
             ForeignKey::create()
+                .name("agent_sign_in_tenant_id_fkey")
+                .from(AgentSignIn::Table, AgentSignIn::TenantId)
+                .to(SpaceTenant::Table, SpaceTenant::Id),
+        )
+        .foreign_key(
+            ForeignKey::create()
                 .name("agent_sign_in_oauth_client_id_fkey")
                 .from(AgentSignIn::Table, AgentSignIn::OauthClientId)
                 .to(OauthClient::Table, OauthClient::Id),
@@ -94,6 +108,7 @@ fn oauth_code() -> TableCreateStatement {
         .col(uuid(OauthCode::Id).primary_key())
         .col(text_uniq(OauthCode::CodeHash))
         .col(uuid(OauthCode::AccountId))
+        .col(uuid(OauthCode::TenantId))
         .col(uuid_null(OauthCode::OauthClientId))
         .col(text(OauthCode::RedirectUri))
         .col(text(OauthCode::CodeChallenge))
@@ -125,6 +140,12 @@ fn oauth_code() -> TableCreateStatement {
             ForeignKey::create()
                 .from(OauthCode::Table, OauthCode::AccountId)
                 .to(Account::Table, Account::Id),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("oauth_code_tenant_id_fkey")
+                .from(OauthCode::Table, OauthCode::TenantId)
+                .to(SpaceTenant::Table, SpaceTenant::Id),
         )
         .foreign_key(
             ForeignKey::create()

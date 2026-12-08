@@ -72,7 +72,10 @@ impl Related<super::oauth_code::Entity> for Entity {
 
 impl Related<super::person_sign_in::Entity> for Entity {
     fn to() -> RelationDef {
-        Relation::PersonSignIn.def()
+        super::account_person::Relation::PersonSignIn.def()
+    }
+    fn via() -> Option<RelationDef> {
+        Some(super::account_person::Relation::Account.def().rev())
     }
 }
 

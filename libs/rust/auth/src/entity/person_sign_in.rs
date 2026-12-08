@@ -8,11 +8,16 @@ pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
     pub account_id: Uuid,
+    pub tenant_id: Uuid,
+    pub person_id: Uuid,
+    #[sea_orm(column_type = "Text")]
+    pub device_name: String,
     #[sea_orm(unique)]
     pub random_id: Uuid,
     #[sea_orm(column_type = "Text", unique)]
     pub refresh_token_hash: String,
     pub created_at: DateTimeWithTimeZone,
+    pub last_used_at: DateTimeWithTimeZone,
     pub expires_at: DateTimeWithTimeZone,
 }
 
@@ -26,15 +31,23 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     Account,
+    #[sea_orm(
+        belongs_to = "super::account_person::Entity",
+        from = "Column::PersonId",
+        to = "super::account_person::Column::PersonId",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    AccountPerson,
     #[sea_orm(has_many = "super::oauth_code::Entity")]
     OauthCode,
     #[sea_orm(has_many = "super::refresh_token_history::Entity")]
     RefreshTokenHistory,
 }
 
-impl Related<super::account::Entity> for Entity {
+impl Related<super::account_person::Entity> for Entity {
     fn to() -> RelationDef {
-        Relation::Account.def()
+        Relation::AccountPerson.def()
     }
 }
 
@@ -47,6 +60,15 @@ impl Related<super::oauth_code::Entity> for Entity {
 impl Related<super::refresh_token_history::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::RefreshTokenHistory.def()
+    }
+}
+
+impl Related<super::account::Entity> for Entity {
+    fn to() -> RelationDef {
+        super::account_person::Relation::Account.def()
+    }
+    fn via() -> Option<RelationDef> {
+        Some(super::account_person::Relation::PersonSignIn.def().rev())
     }
 }
 
