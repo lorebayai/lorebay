@@ -598,6 +598,7 @@ pub enum WriteOperation {
     CompleteAgentFile,
     CreateAccount,
     CreateKnowledgeEntry,
+    CreateSession,
     CreateSpace,
     CreateTask,
     CreateTenant,

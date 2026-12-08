@@ -24,6 +24,11 @@ pub struct AuthorizedAgent {
     pub tokens: Value,
 }
 
+pub fn decode_claims(token: &str) -> Value {
+    let payload = token.split('.').nth(1).unwrap();
+    serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).unwrap()).unwrap()
+}
+
 impl Server {
     pub fn internal(&self, method: Method, path: &str, address: &str) -> RequestBuilder {
         self.client
@@ -32,6 +37,23 @@ impl Server {
                 format!("http://{}{path}", self.internal_listen_address),
             )
             .header("Lorebay-Client-Address", address)
+    }
+
+    pub async fn create_session(
+        &self,
+        address: &str,
+        device: Option<&str>,
+        agent: Option<&str>,
+        body: Value,
+    ) -> Response {
+        let mut request = self.internal(Method::POST, "/v1/me/sessions", address);
+        if let Some(device) = device {
+            request = request.header("Lorebay-Device", device);
+        }
+        if let Some(agent) = agent {
+            request = request.header("Lorebay-Client-Agent", agent);
+        }
+        request.json(&body).send().await.unwrap()
     }
 
     pub async fn log_in(&self, username: &str, password: &str) -> Response {
@@ -77,14 +99,7 @@ impl Server {
     }
 
     pub async fn assert_token_issuer(&self, tokens: &Value) {
-        let payload = tokens["access_token"]
-            .as_str()
-            .unwrap()
-            .split('.')
-            .nth(1)
-            .unwrap();
-        let claims: Value =
-            serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).unwrap()).unwrap();
+        let claims = decode_claims(tokens["access_token"].as_str().unwrap());
         assert_eq!(claims["iss"], self.api_issuer);
         let metadata = self
             .get("/.well-known/oauth-authorization-server/api")

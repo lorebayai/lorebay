@@ -50,6 +50,9 @@ impl CallerResolver for SignInResolver {
             let Ok(claims) = self.identity.signer.verify(value) else {
                 return Ok(None);
             };
+            if claims.kind == TokenKind::BrowserSession {
+                return Ok(None);
+            }
             if self.surface == MCP_SURFACE || claims.kind == TokenKind::AgentSignIn {
                 return match verify_agent(&self.database, claims, &self.identity.org_tenant).await {
                     Ok(caller) => {

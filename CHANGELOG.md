@@ -8,6 +8,10 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Browser sessions and devices (`session` and `device` tables) with
+  Internal-only `POST /v1/me/sessions` behind `release.sign_in`, checking
+  `Lorebay-Device`, recording `CreateSession` and enforcing password rate
+  limits with 429 `sign_in.locked` (`retry_at` and `Retry-After`).
 - `GET /v1/discovery` answers without credentials under the API base, on the
   Internal listener and at each web, API and MCP origin, even when `web_api`
   is off. It publishes the resolved bases, released surfaces and wired
@@ -260,6 +264,10 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** add `WriteOperation::CreateSession`, `session` and `device`
+  tables (`OSS_TABLES`) and `lorebay_auth::session_routes()` (Internal-only
+  `/v1/me/sessions` in `OSS_ROUTES`); browser session tokens are refused by
+  current callers, and existing databases must be recreated.
 - **Breaking:** `person_sign_in`, `agent_sign_in`, `oauth_code` and
   `device_sign_in_request` add tenant-binding columns (`person_sign_in`
   also adds `person_id`, `device_name` and `last_used_at`); recreate

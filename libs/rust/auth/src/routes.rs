@@ -30,9 +30,21 @@ where
         .layer(idempotency_layer())
 }
 
+/// Internal-only browser session routes, mounted behind the `sign_in` release gate.
+pub fn session_routes<S>() -> Router<S>
+where
+    AuthState: FromRef<S>,
+    S: Clone + Send + Sync + 'static,
+{
+    Router::new()
+        .route("/me/sessions", post(sessions::create))
+        .layer(idempotency_layer())
+}
+
 mod agents;
 mod authorization;
 mod device_sign_in;
 mod people;
 mod person_sign_in;
+mod sessions;
 mod users;

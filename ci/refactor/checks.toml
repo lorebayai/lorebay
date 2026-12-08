@@ -36,6 +36,6 @@ checks = [
   { id = "C30", fixed_by = 343, state = "enforced", run = "bash ci/refactor/checks/C30.sh" },
   { id = "C32", fixed_by = 353, state = "pending", run = "bash ci/refactor/checks/C32.sh" },
   { id = "C33", fixed_by = 353, state = "pending", run = "git grep -qF views-gate-on-capabilities -- '*eslint.config.*' && CI= moon run :lint --query language=typescript" },
-  { id = "C34", fixed_by = 348, state = "pending", run = "cargo test --locked one_account_table_set_and_one_session_table" },
+  { id = "C34", fixed_by = 348, state = "enforced", run = "cargo test --locked one_account_table_set_and_one_session_table" },
   { id = "C35", fixed_by = 359, state = "pending", run = "bash ci/refactor/checks/C35.sh" },
 ]

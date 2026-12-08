@@ -1,10 +1,14 @@
 use std::time::Duration;
 
+use chrono::DateTime;
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use tokio::time::sleep;
+use uuid::Uuid;
 
-use crate::helpers::{Server, Settings, TEST_PASSWORD, TEST_USERNAME, namespace_path, two_people};
+use crate::helpers::{
+    Server, Settings, TEST_PASSWORD, TEST_USERNAME, decode_claims, namespace_path, two_people,
+};
 
 #[tokio::test]
 async fn log_in_returns_access_and_refresh_tokens_when_password_matches() {
@@ -583,4 +587,499 @@ async fn web_api_refuses_a_missing_malformed_or_forged_token() {
         );
     }
     server.stop().await;
+}
+
+const CHROME_MAC_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const DEVICE_A: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+const DEVICE_B: &str = "Dw4NDAsKCQgHBgUEAwIBAAECAwQFBgcICQoLDA0ODxA";
+
+fn password_session(login: &str, password: &str) -> Value {
+    json!({"method": "password", "login": login, "password": password})
+}
+
+#[tokio::test]
+async fn one_account_table_set_and_one_session_table() {
+    let server = Server::start().await;
+    let first = server
+        .create_session(
+            "127.0.0.1",
+            Some(DEVICE_A),
+            Some(CHROME_MAC_AGENT),
+            password_session(TEST_USERNAME, TEST_PASSWORD),
+        )
+        .await;
+    assert_eq!(first.status(), StatusCode::CREATED);
+    assert_eq!(
+        first.json::<Value>().await.unwrap()["session"]["new_device"],
+        true
+    );
+    let _cli = server.tokens().await;
+    let second = server
+        .create_session(
+            "127.0.0.1",
+            Some(DEVICE_A),
+            None,
+            password_session(TEST_USERNAME, TEST_PASSWORD),
+        )
+        .await;
+    assert_eq!(second.status(), StatusCode::CREATED);
+    assert_eq!(
+        second.json::<Value>().await.unwrap()["session"]["new_device"],
+        false
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn create_session_returns_browser_session() {
+    let server = Server::configured(|config| {
+        config["http"]["trusted_proxies"] = json!(["127.0.0.1/32"]);
+    })
+    .await;
+    let first = assert_first_browser_session(&server).await;
+    assert_unknown_agent_device(&server).await;
+    assert_device_reuse_s3(&server, &first).await;
+    assert_browser_token_refused(&server, &first).await;
+    assert_session_input_refusals(&server).await;
+    assert_public_refusal_s5(&server).await;
+    server.stop().await;
+    assert_sign_in_gate_refusal_s5().await;
+}
+
+async fn assert_first_browser_session(server: &Server) -> Value {
+    let response = server
+        .create_session(
+            "127.0.0.1",
+            Some(DEVICE_A),
+            Some(CHROME_MAC_AGENT),
+            password_session(TEST_USERNAME, TEST_PASSWORD),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["outcome"], "done");
+    let session = &body["session"];
+    let session_id = Uuid::parse_str(session["id"].as_str().unwrap()).unwrap();
+    assert_eq!(session_id.get_version_num(), 7);
+    assert_eq!(session["method"], "password");
+    assert_eq!(session["new_device"], true);
+    let _signed_in_at = parse_utc_millis(session["signed_in_at"].as_str().unwrap());
+    let expires_at = parse_utc_millis(body["expires_at"].as_str().unwrap());
+    let claims = decode_claims(body["access_token"].as_str().unwrap());
+    assert_eq!(claims["kind"], "browser_session");
+    assert_eq!(claims["sid"], session_id.to_string());
+    assert_eq!(claims["sub"], TEST_USERNAME);
+    assert_eq!(claims["iss"], server.api_issuer);
+    assert_eq!(claims["exp"].as_i64().unwrap() * 1000, expires_at);
+    assert_eq!(body["refresh_token"].as_str().unwrap().len(), 44);
+    body
+}
+
+async fn assert_unknown_agent_device(server: &Server) {
+    let body = password_session(TEST_USERNAME, TEST_PASSWORD);
+    let created = server
+        .create_session(
+            "127.0.0.1",
+            Some(DEVICE_B),
+            Some("UnknownAgent/1.0"),
+            body.clone(),
+        )
+        .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    assert_eq!(
+        created.json::<Value>().await.unwrap()["session"]["new_device"],
+        true
+    );
+    let reused = server
+        .create_session("127.0.0.1", Some(DEVICE_B), Some("UnknownAgent/1.0"), body)
+        .await;
+    assert_eq!(reused.status(), StatusCode::CREATED);
+    assert_eq!(
+        reused.json::<Value>().await.unwrap()["session"]["new_device"],
+        false
+    );
+}
+
+async fn assert_device_reuse_s3(server: &Server, first: &Value) {
+    let response = server
+        .create_session(
+            "127.0.0.1",
+            Some(DEVICE_A),
+            None,
+            password_session(TEST_USERNAME, TEST_PASSWORD),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let reused: Value = response.json().await.unwrap();
+    assert_eq!(reused["session"]["new_device"], false);
+    assert_ne!(reused["session"]["id"], first["session"]["id"]);
+}
+
+async fn assert_browser_token_refused(server: &Server, session_body: &Value) {
+    let access = session_body["access_token"].as_str().unwrap();
+    for path in [namespace_path("/spaces"), "/v1/agents".to_owned()] {
+        let response = server
+            .json(Method::GET, &path, Value::Null, Some(access))
+            .await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{path}");
+        assert_eq!(response.headers()["www-authenticate"], "Bearer");
+        assert_eq!(
+            response.json::<Value>().await.unwrap()["code"],
+            "auth.unauthorized"
+        );
+    }
+    let refresh = session_body["refresh_token"].as_str().unwrap();
+    assert_eq!(
+        server.refresh(refresh).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+async fn assert_session_input_refusals(server: &Server) {
+    for _ in 0..4 {
+        fail_session(server, "192.0.2.40", TEST_USERNAME).await;
+    }
+    assert_bad_devices(server).await;
+    for (body, field) in [
+        (json!({"method": "oidc", "provider": "github"}), "method"),
+        (
+            json!({"method": "password", "login": "", "password": "wrong"}),
+            "login",
+        ),
+        (
+            json!({"method": "password", "login": TEST_USERNAME}),
+            "password",
+        ),
+    ] {
+        assert_validation_refusal(
+            server
+                .create_session("192.0.2.40", Some(DEVICE_A), Some(CHROME_MAC_AGENT), body)
+                .await,
+            field,
+        )
+        .await;
+    }
+    assert_bad_idempotency_key(server).await;
+    fail_session(server, "192.0.2.40", TEST_USERNAME).await;
+    let locked = server
+        .create_session(
+            "192.0.2.40",
+            Some(DEVICE_A),
+            Some(CHROME_MAC_AGENT),
+            password_session(TEST_USERNAME, TEST_PASSWORD),
+        )
+        .await;
+    assert_eq!(locked.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(
+        locked.json::<Value>().await.unwrap()["code"],
+        "sign_in.locked"
+    );
+}
+
+async fn assert_bad_devices(server: &Server) {
+    for header in [
+        None,
+        Some(""),
+        Some("short"),
+        Some("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh="),
+        Some("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHhB"),
+        Some("bad!char_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+    ] {
+        assert_validation_refusal(
+            server
+                .create_session(
+                    "192.0.2.40",
+                    header,
+                    Some(CHROME_MAC_AGENT),
+                    password_session(TEST_USERNAME, "wrong"),
+                )
+                .await,
+            "Lorebay-Device",
+        )
+        .await;
+    }
+}
+
+async fn assert_bad_idempotency_key(server: &Server) {
+    let response = server
+        .internal(Method::POST, "/v1/me/sessions", "192.0.2.40")
+        .header("Lorebay-Device", DEVICE_A)
+        .header("Lorebay-Client-Agent", CHROME_MAC_AGENT)
+        .header("Idempotency-Key", "not-a-uuid")
+        .json(&password_session(TEST_USERNAME, TEST_PASSWORD))
+        .send()
+        .await
+        .unwrap();
+    let body = assert_validation_refusal(response, "Idempotency-Key").await;
+    assert_eq!(body["errors"][0]["code"], "invalid_format");
+}
+
+async fn assert_validation_refusal(response: Response, expected_field: &str) -> Value {
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["code"], "validation.failed");
+    assert_eq!(body["exit_code"], 2);
+    assert_eq!(body["errors"].as_array().unwrap().len(), 1);
+    assert_eq!(body["errors"][0]["field"], expected_field);
+    body
+}
+
+async fn assert_public_refusal_s5(server: &Server) {
+    for _ in 0..4 {
+        fail_session(server, "192.0.2.50", TEST_USERNAME).await;
+    }
+    for _ in 0..5 {
+        let response = server
+            .client
+            .post(format!("{}/v1/me/sessions", server.api_base()))
+            .header("Lorebay-Device", DEVICE_A)
+            .header("X-Forwarded-For", "192.0.2.50")
+            .json(&password_session(TEST_USERNAME, "wrong"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            response.json::<Value>().await.unwrap()["code"],
+            "not_found.generic"
+        );
+    }
+    fail_session(server, "192.0.2.50", TEST_USERNAME).await;
+    let locked = server
+        .create_session(
+            "192.0.2.50",
+            Some(DEVICE_A),
+            Some(CHROME_MAC_AGENT),
+            password_session(TEST_USERNAME, TEST_PASSWORD),
+        )
+        .await;
+    assert_eq!(locked.status(), StatusCode::TOO_MANY_REQUESTS);
+}
+
+async fn assert_sign_in_gate_refusal_s5() {
+    let gated = Server::configured(|config| {
+        config["release"]["sign_in"] = json!(false);
+        config["http"]["trusted_proxies"] = json!(["127.0.0.1/32"]);
+    })
+    .await;
+    for _ in 0..4 {
+        let seed = gated
+            .client
+            .post(format!("{}/v1/sign-in", gated.api_base()))
+            .header("X-Forwarded-For", "192.0.2.51")
+            .json(&json!({"username": TEST_USERNAME, "password": "wrong"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(seed.status(), StatusCode::UNAUTHORIZED);
+    }
+    for password in ["wrong", "wrong", "wrong", "wrong", "wrong", TEST_PASSWORD] {
+        let response = gated
+            .create_session(
+                "192.0.2.51",
+                Some(DEVICE_A),
+                Some(CHROME_MAC_AGENT),
+                password_session(TEST_USERNAME, password),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+        let body: Value = response.json().await.unwrap();
+        assert_eq!(body["code"], "server.feature_unsupported");
+        assert_eq!(body["exit_code"], 7);
+        assert_eq!(
+            body["detail"],
+            "This Lorebay server doesn't support sign-in."
+        );
+    }
+    let fifth = gated
+        .client
+        .post(format!("{}/v1/sign-in", gated.api_base()))
+        .header("X-Forwarded-For", "192.0.2.51")
+        .json(&json!({"username": TEST_USERNAME, "password": "wrong"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(fifth.status(), StatusCode::UNAUTHORIZED);
+    let locked = gated
+        .client
+        .post(format!("{}/v1/sign-in", gated.api_base()))
+        .header("X-Forwarded-For", "192.0.2.51")
+        .json(&json!({"username": TEST_USERNAME, "password": TEST_PASSWORD}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(locked.status(), StatusCode::TOO_MANY_REQUESTS);
+    gated.stop().await;
+}
+
+#[tokio::test]
+async fn create_session_answers_locked_after_the_limit() {
+    let server = two_people().await;
+    assert_same_failed_body_s4(&server).await;
+    assert_session_address_lock_and_reset(&server).await;
+    assert_session_username_lock_stays(&server).await;
+    server.stop().await;
+}
+
+async fn assert_same_failed_body_s4(server: &Server) {
+    let wrong = server
+        .create_session(
+            "192.0.2.99",
+            Some(DEVICE_A),
+            Some(CHROME_MAC_AGENT),
+            password_session(TEST_USERNAME, "wrong"),
+        )
+        .await;
+    let unknown = server
+        .create_session(
+            "192.0.2.98",
+            Some(DEVICE_A),
+            Some(CHROME_MAC_AGENT),
+            password_session("unknown", TEST_PASSWORD),
+        )
+        .await;
+    assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(unknown.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(wrong.headers()["content-type"], "application/problem+json");
+    let wrong_body: Value = wrong.json().await.unwrap();
+    assert_eq!(wrong_body, unknown.json::<Value>().await.unwrap());
+    assert_eq!(
+        wrong_body,
+        json!({
+            "type": "about:blank",
+            "title": "Sign-in failed",
+            "status": 401,
+            "code": "sign_in.failed",
+            "detail": "That username and password don't match.",
+            "exit_code": 1
+        })
+    );
+}
+
+async fn assert_session_address_lock_and_reset(server: &Server) {
+    for _ in 0..5 {
+        fail_session(server, "192.0.2.1", TEST_USERNAME).await;
+    }
+    let locked = server
+        .create_session(
+            "192.0.2.1",
+            Some(DEVICE_A),
+            None,
+            password_session(TEST_USERNAME, TEST_PASSWORD),
+        )
+        .await;
+    assert_session_locked(locked, 1).await;
+    sleep(Duration::from_millis(1100)).await;
+    fail_session(server, "192.0.2.1", TEST_USERNAME).await;
+    let doubled = server
+        .create_session(
+            "192.0.2.1",
+            Some(DEVICE_A),
+            None,
+            password_session(TEST_USERNAME, TEST_PASSWORD),
+        )
+        .await;
+    assert_session_locked(doubled, 2).await;
+    sleep(Duration::from_millis(2100)).await;
+    assert_eq!(
+        server
+            .create_session(
+                "192.0.2.1",
+                Some(DEVICE_A),
+                None,
+                password_session(TEST_USERNAME, TEST_PASSWORD),
+            )
+            .await
+            .status(),
+        StatusCode::CREATED
+    );
+}
+
+async fn fail_session(server: &Server, address: &str, login: &str) {
+    assert_eq!(
+        server
+            .create_session(
+                address,
+                Some(DEVICE_A),
+                None,
+                password_session(login, "wrong"),
+            )
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+async fn assert_session_username_lock_stays(server: &Server) {
+    for _ in 0..4 {
+        fail_session(server, "192.0.2.1", "bob").await;
+    }
+    for (address, count) in [("192.0.2.2", 4), ("192.0.2.3", 2)] {
+        for _ in 0..count {
+            fail_session(server, address, "bob").await;
+        }
+    }
+    let locked_bob = server
+        .create_session(
+            "192.0.2.4",
+            Some(DEVICE_A),
+            None,
+            password_session("bob", TEST_PASSWORD),
+        )
+        .await;
+    assert_session_locked(locked_bob, 1).await;
+    // Alice had 7 failures (1 baseline + 6 in address lock); 3 more reach her username limit of 10.
+    for address in ["192.0.2.11", "192.0.2.12", "192.0.2.13"] {
+        fail_session(server, address, TEST_USERNAME).await;
+    }
+    let locked_alice = server
+        .create_session(
+            "192.0.2.15",
+            Some(DEVICE_A),
+            None,
+            password_session(TEST_USERNAME, TEST_PASSWORD),
+        )
+        .await;
+    assert_session_locked(locked_alice, 1).await;
+}
+
+async fn assert_session_locked(response: Response, expected_wait: u64) {
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(
+        response.headers()["content-type"],
+        "application/problem+json"
+    );
+    let retry_after: u64 = response.headers()["retry-after"]
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(retry_after, expected_wait);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["code"], "sign_in.locked");
+    assert_eq!(body["exit_code"], 1);
+    let retry_at = body["retry_at"].as_str().unwrap();
+    assert!(
+        retry_at.ends_with('Z') && retry_at.contains('.'),
+        "{retry_at}"
+    );
+    let retry_ms = parse_utc_millis(retry_at);
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let delta_secs = ((retry_ms - now_ms) as f64 / 1000.0).ceil() as i64;
+    assert!(
+        (delta_secs - retry_after as i64).abs() <= 2,
+        "retry_at={retry_at} retry_after={retry_after} delta={delta_secs}"
+    );
+    assert_eq!(
+        body["detail"],
+        format!("Too many tries. Try again at {retry_at}.")
+    );
+}
+
+fn parse_utc_millis(value: &str) -> i64 {
+    assert!(value.ends_with('Z') && value.contains('.'), "{value}");
+    DateTime::parse_from_rfc3339(value)
+        .unwrap()
+        .timestamp_millis()
 }

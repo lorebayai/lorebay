@@ -45,6 +45,15 @@ impl Routers {
         let internal = api
             .merge(web)
             .merge(oauth(&state))
+            .merge(Router::new().nest(
+                "/v1",
+                gate(
+                    lorebay_auth::session_routes(),
+                    &state,
+                    Surface("sign_in"),
+                    None,
+                ),
+            ))
             .merge(gate(
                 lorebay_mcp::metadata_routes(),
                 &state,
@@ -93,6 +102,7 @@ pub(crate) const OSS_ROUTES: &[&str] = &[
     DISCOVERY_PATH,
     "/v1/agents",
     "/v1/namespaces",
+    "/v1/me/sessions",
     "/v1/device-sign-in-request",
     "/v1/device-sign-in-decision",
     "/v1/authorization-request",

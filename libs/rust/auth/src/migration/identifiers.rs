@@ -67,6 +67,21 @@ pub(super) enum OauthCode {
 }
 
 #[derive(DeriveIden)]
+#[expect(
+    clippy::enum_variant_names,
+    reason = "SeaORM identifier matches database column name"
+)]
+pub(super) enum Device {
+    AccountId,
+    Browser,
+    DeviceHash,
+    FirstSignedInAt,
+    LastSignedInAt,
+    System,
+    Table,
+}
+
+#[derive(DeriveIden)]
 pub(super) enum DeviceSignInRequest {
     AccountId,
     CreatedAt,
@@ -123,6 +138,27 @@ pub(super) enum AccountPerson {
     Role,
     Table,
     TenantId,
+}
+
+#[derive(DeriveIden)]
+#[expect(
+    clippy::enum_variant_names,
+    reason = "SeaORM identifier matches database column name"
+)]
+pub(super) enum Session {
+    AccountId,
+    DeviceHash,
+    EndReason,
+    EndedAt,
+    Id,
+    LastUsedAt,
+    Method,
+    OutsideSession,
+    QualifyingMethod,
+    QualifyingSignedInAt,
+    SecondStepPassedAt,
+    SignedInAt,
+    Table,
 }
 
 #[derive(DeriveIden)]

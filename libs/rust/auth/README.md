@@ -6,8 +6,10 @@
 It also owns the users-file store, token signing, sign-in rules and OAuth.
 
 A host assembles `AuthState` through `state(&Parts)`, which reports missing
-parts. `routes()` exports API routes without a prefix; `oauth_routes()`
-exports the root OAuth and authorization metadata routes. `ConsentPages`
+parts. `routes()` exports API routes without a prefix; `session_routes()`
+exports browser session routes (`POST /me/sessions`) for the Internal
+listener; `oauth_routes()` exports the root OAuth and authorization metadata
+routes. `ConsentPages`
 lets a host supply its authorization and device verification pages. The
 default returns 501 when no page is provided. `caller_resolver(&Parts, Surface)`
 accepts agent sign-ins for `MCP_SURFACE` and person or agent sign-ins for
@@ -32,7 +34,11 @@ Device requests without an account remain global; exchange rechecks their
 binding under the request lock. CLI sign-ins bind their tenant, linked person,
 `Lorebay CLI` device name and `last_used_at` across password, code and device
 flows; OAuth codes, approved device requests and agent sign-ins also bind their
-tenant, and refresh keeps those bindings. Auth and OAuth preserve typed tenant
+tenant, and refresh keeps those bindings. Browser session creation locks the
+account `FOR NO KEY UPDATE`, inserts a `session` row and upserts the `device`
+row under `CreateSession` with `WriteScope::Account`, leaving existing
+sessions live and resetting only the source address rate limit on commit.
+Auth and OAuth preserve typed tenant
 refusals as `not_found.generic` with HTTP 404 after validating credentials.
 
 ## Usage

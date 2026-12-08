@@ -1,0 +1,351 @@
+use std::net::IpAddr;
+use std::time::Duration;
+
+use anyhow::{Context, anyhow};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use chrono::DateTime;
+use lorebay_core::WriteOperation;
+use lorebay_http::ApiTime;
+use lorebay_types::{Secret, sha256_hex, unix_millis};
+use sea_orm::{DatabaseTransaction, DbErr, Set};
+use thiserror::Error;
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use super::account::{account_scoped_record, find_account};
+use super::person_sign_in::{
+    LoginError, PasswordAttemptError, begin_write, check_password_attempt, issue_tokens,
+    new_refresh_token,
+};
+use super::primary_key;
+use super::stored::stored_time;
+use super::token::{TokenKind, TokenSubject};
+use crate::AuthState;
+use crate::entity::session;
+use crate::rate_limit::{RateLimitError, reset_rate_limit};
+use crate::repository::account::AccountRepository;
+use crate::repository::device::{DeviceRepository, DeviceUpsert};
+use crate::repository::session::SessionRepository;
+
+const CLIENT_AGENT_MAX_BYTES: usize = 512;
+const DEVICE_ID_BYTES: usize = 32;
+const DEVICE_ID_CHARS: usize = 43;
+const HOUR_MILLIS: i64 = 3_600_000;
+
+#[derive(Debug, Error)]
+pub(crate) enum SessionError {
+    #[error(transparent)]
+    Database(#[from] DbErr),
+    #[error("Sign-in failed")]
+    Failed,
+    #[error(transparent)]
+    Internal(#[from] anyhow::Error),
+    #[error("Too many tries")]
+    Locked {
+        retry_after: Duration,
+        retry_at: ApiTime,
+    },
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct PasswordSessionInput<'a> {
+    pub address: IpAddr,
+    pub client_agent: Option<&'a str>,
+    pub device_id: &'a str,
+    pub login: String,
+    pub password: Secret<String>,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct SessionCreated {
+    pub access_token: Secret<String>,
+    pub expires_at: ApiTime,
+    pub new_device: bool,
+    pub refresh_token: Secret<String>,
+    pub session_id: Uuid,
+    pub signed_in_at: ApiTime,
+}
+
+impl From<LoginError> for SessionError {
+    fn from(error: LoginError) -> Self {
+        match error {
+            LoginError::Database(error) => Self::Database(error),
+            LoginError::Internal(error) => Self::Internal(error),
+            other => Self::Internal(anyhow!(other)),
+        }
+    }
+}
+
+pub(crate) fn valid_device_id(value: &str) -> bool {
+    value.len() == DEVICE_ID_CHARS
+        && URL_SAFE_NO_PAD
+            .decode(value)
+            .ok()
+            .is_some_and(|bytes| bytes.len() == DEVICE_ID_BYTES)
+}
+
+pub(crate) fn parse_client_agent(
+    agent: Option<&str>,
+) -> (Option<&'static str>, Option<&'static str>) {
+    let Some(agent) = agent else {
+        return (None, None);
+    };
+    let bounded = &agent[..agent.floor_char_boundary(CLIENT_AGENT_MAX_BYTES)];
+    (parse_browser(bounded), parse_system(bounded))
+}
+
+pub(crate) async fn create_password_session(
+    state: &AuthState,
+    input: PasswordSessionInput<'_>,
+) -> Result<SessionCreated, SessionError> {
+    let address_key = check_password_attempt(state, input.address, &input.login, &input.password)
+        .await
+        .map_err(|error| map_attempt_error(state, error))?;
+
+    let transaction = begin_write(&state.database).await?;
+    let outcome = write_session_and_device(state, &transaction, &input).await;
+    let (account_id, created) = match outcome {
+        Ok(result) => result,
+        Err(error) => {
+            if let Err(rollback_error) = transaction.rollback().await {
+                tracing::warn!(%rollback_error, "could not roll back failed session creation");
+            }
+            return Err(error);
+        }
+    };
+    state
+        .library
+        .finish_write(
+            transaction,
+            &[account_scoped_record(
+                WriteOperation::CreateSession,
+                account_id,
+                "session",
+                created.session_id,
+            )],
+            None,
+        )
+        .await?;
+    reset_rate_limit(state.identity.rate_limits.as_ref(), &address_key)
+        .await
+        .map_err(rate_limit_unavailable)?;
+    Ok(created)
+}
+
+fn map_attempt_error(state: &AuthState, error: PasswordAttemptError) -> SessionError {
+    match error {
+        PasswordAttemptError::CheckedRateLimit(error) => rate_limit_error(state, error),
+        PasswordAttemptError::HitRateLimit(error) => rate_limit_unavailable(error),
+        PasswordAttemptError::Internal(error) => SessionError::Internal(error),
+        PasswordAttemptError::WrongCredentials => SessionError::Failed,
+    }
+}
+
+async fn write_session_and_device(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    input: &PasswordSessionInput<'_>,
+) -> Result<(Uuid, SessionCreated), SessionError> {
+    let account = find_account(transaction, &input.login)
+        .await?
+        .ok_or(SessionError::Failed)?;
+    let account = AccountRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_for_no_key_update(account.id)
+        .await?
+        .ok_or(SessionError::Failed)?;
+    let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
+    let signed_in_at = stored_time(now)?;
+    let last_used_at = stored_time(now - now.rem_euclid(HOUR_MILLIS))?;
+    let session_id = primary_key();
+    let device_hash = sha256_hex(input.device_id);
+    SessionRepository::builder()
+        .connection(transaction)
+        .build()
+        .insert(session::ActiveModel {
+            id: Set(session_id),
+            account_id: Set(account.id),
+            method: Set("password".to_owned()),
+            device_hash: Set(device_hash.clone()),
+            signed_in_at: Set(signed_in_at),
+            last_used_at: Set(last_used_at),
+            ended_at: Set(None),
+            end_reason: Set(None),
+            second_step_passed_at: Set(None),
+            outside_session: Set(None),
+            qualifying_signed_in_at: Set(signed_in_at),
+            qualifying_method: Set("password".to_owned()),
+        })
+        .await?;
+    let (browser, system) = parse_client_agent(input.client_agent);
+    let new_device = DeviceRepository::builder()
+        .connection(transaction)
+        .build()
+        .upsert(
+            DeviceUpsert::builder()
+                .account_id(account.id)
+                .device_hash(device_hash)
+                .browser(browser)
+                .system(system)
+                .signed_in_at(signed_in_at)
+                .build(),
+        )
+        .await?;
+    let created = build_session_created(state, session_id, &account.name, new_device, now)?;
+    Ok((account.id, created))
+}
+
+fn build_session_created(
+    state: &AuthState,
+    session_id: Uuid,
+    username: &str,
+    new_device: bool,
+    now: i64,
+) -> Result<SessionCreated, SessionError> {
+    let signed_in_at = ApiTime(stored_time(now)?.to_utc());
+    let refresh_token = new_refresh_token()?;
+    let tokens = issue_tokens(
+        state,
+        TokenSubject::builder()
+            .username(username)
+            .random_id(session_id.to_string().as_str())
+            .kind(TokenKind::BrowserSession)
+            .build(),
+        refresh_token,
+        now,
+    )?;
+    let expiry_seconds = i64::try_from((now / 1000).max(0) as u64 + tokens.expires_in)
+        .map_err(anyhow::Error::from)?;
+    let expires_at = ApiTime(
+        DateTime::from_timestamp(expiry_seconds, 0)
+            .context("session access expiry out of range")?,
+    );
+    Ok(SessionCreated::builder()
+        .session_id(session_id)
+        .signed_in_at(signed_in_at)
+        .new_device(new_device)
+        .access_token(tokens.access_token)
+        .refresh_token(tokens.refresh_token)
+        .expires_at(expires_at)
+        .build())
+}
+
+fn rate_limit_error(state: &AuthState, error: RateLimitError) -> SessionError {
+    match error {
+        RateLimitError::Exceeded { retry_after } => {
+            let retry_at = (|| -> Result<ApiTime, anyhow::Error> {
+                let now = unix_millis(state.clock.now())?;
+                let wait_millis = i64::try_from(retry_after.as_millis())?;
+                Ok(ApiTime(
+                    DateTime::from_timestamp_millis(now.saturating_add(wait_millis))
+                        .context("session retry time out of range")?,
+                ))
+            })();
+            match retry_at {
+                Ok(retry_at) => SessionError::Locked {
+                    retry_after,
+                    retry_at,
+                },
+                Err(error) => SessionError::Internal(error),
+            }
+        }
+        RateLimitError::Unavailable(error) => {
+            SessionError::Internal(error.context("sign-in rate limiter is unavailable"))
+        }
+    }
+}
+
+fn rate_limit_unavailable(error: RateLimitError) -> SessionError {
+    match error {
+        RateLimitError::Unavailable(error) => {
+            SessionError::Internal(error.context("sign-in rate limiter is unavailable"))
+        }
+        RateLimitError::Exceeded { retry_after } => SessionError::Internal(anyhow!(
+            "unexpected rate limit exceeded on hit after {retry_after:?}"
+        )),
+    }
+}
+
+fn parse_browser(agent: &str) -> Option<&'static str> {
+    const BROWSERS: &[(&[&str], &str)] = &[
+        (&["Edg/", "EdgA/", "EdgiOS/", "Edge/"], "edge"),
+        (&["OPR/", "Opera/"], "opera"),
+        (&["Firefox/", "FxiOS/"], "firefox"),
+        (&["Chrome/", "CriOS/"], "chrome"),
+        (&["Safari/"], "safari"),
+    ];
+    BROWSERS
+        .iter()
+        .find(|(tokens, _)| tokens.iter().any(|token| agent.contains(token)))
+        .map(|(_, browser)| *browser)
+}
+
+fn parse_system(agent: &str) -> Option<&'static str> {
+    const SYSTEMS: &[(&[&str], &str)] = &[
+        (&["iPhone", "iPad", "iPod"], "ios"),
+        (&["Android"], "android"),
+        (&["CrOS"], "chromeos"),
+        (&["Windows"], "windows"),
+        (&["Macintosh", "Mac OS X"], "macos"),
+        (&["Linux"], "linux"),
+    ];
+    SYSTEMS
+        .iter()
+        .find(|(tokens, _)| tokens.iter().any(|token| agent.contains(token)))
+        .map(|(_, system)| *system)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_client_agent;
+
+    #[test]
+    fn client_agent_parser_classifies_browsers_systems_and_unknowns() {
+        let cases = [
+            (
+                Some(
+                    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                ),
+                (Some("chrome"), Some("macos")),
+            ),
+            (
+                Some(
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0",
+                ),
+                (Some("edge"), Some("windows")),
+            ),
+            (
+                Some("Mozilla/5.0 (X11; Linux x86_64; rv:132.0) Gecko/20100101 Firefox/132.0"),
+                (Some("firefox"), Some("linux")),
+            ),
+            (
+                Some(
+                    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
+                ),
+                (Some("safari"), Some("ios")),
+            ),
+            (
+                Some(
+                    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 OPR/85.0.0.0",
+                ),
+                (Some("opera"), Some("android")),
+            ),
+            (
+                Some(
+                    "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                ),
+                (Some("chrome"), Some("chromeos")),
+            ),
+            (Some("CustomAgent/1.0"), (None, None)),
+            (Some(""), (None, None)),
+            (None, (None, None)),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(parse_client_agent(input), expected, "{input:?}");
+        }
+    }
+}
