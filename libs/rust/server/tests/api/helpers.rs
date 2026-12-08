@@ -37,7 +37,8 @@ use tracing::span::{Attributes, Id};
 use tracing::{Dispatch, Event, Subscriber};
 use tracing_subscriber::Layer;
 use tracing_subscriber::layer::{Context as LayerContext, SubscriberExt};
-use typed_builder::TypedBuilder;
+
+pub type ListenerAddresses = (Option<SocketAddr>, SocketAddr, Option<SocketAddr>);
 
 #[path = "../../../core/tests/api/helpers/sqlite_busy.rs"]
 mod sqlite_busy;
@@ -358,7 +359,9 @@ pub async fn observed_library(
 pub async fn wait_for_database_lock_waiters(
     database: &DatabaseConnection,
     count: usize,
-) -> Result<Vec<String>> {
+    matches: impl Fn(&[String]) -> bool,
+) -> Result<()> {
+    let mut last = Vec::new();
     timeout(Duration::from_secs(5), async {
         loop {
             let waiting = database
@@ -373,16 +376,20 @@ pub async fn wait_for_database_lock_waiters(
                         .and_where(Expr::col(Alias::new("wait_event_type")).eq("Lock")),
                 )
                 .await?;
-            if waiting.len() == count {
-                return waiting
-                    .into_iter()
-                    .map(|row| row.try_get_by_index(0).map_err(Into::into))
-                    .collect::<Result<Vec<String>>>();
+            last = waiting
+                .into_iter()
+                .map(|row| row.try_get_by_index(0).map_err(Into::into))
+                .collect::<Result<Vec<String>>>()?;
+            if last.len() == count && matches(&last) {
+                return Ok(());
             }
             yield_now().await;
         }
     })
-    .await?
+    .await
+    .with_context(|| {
+        format!("timed out waiting for {count} database lock waiters; last sample: {last:?}")
+    })?
 }
 
 pub fn settings_starter(
@@ -395,9 +402,9 @@ pub fn settings_starter(
         let result = (|| {
             let passed = Arc::new(AtomicBool::new(false));
             let gate = SettingsGate {
-                begins: Arc::new(AtomicUsize::new(0)),
+                begins: AtomicUsize::new(0),
                 events: events.clone(),
-                released: Arc::new(Mutex::new(released)),
+                released: Mutex::new(released),
                 passed: passed.clone(),
             };
             // Count SQLite attempts only after the gate receives release.
@@ -438,12 +445,10 @@ impl Visit for TransactionMode {
 }
 
 pub async fn wait_for_person_tenant_lock(database: &DatabaseConnection) -> Result<()> {
-    let waiters = wait_for_database_lock_waiters(database, 1).await?;
-    let query = &waiters[0];
-    anyhow::ensure!(
-        query.contains("space_tenant") && query.contains("FOR NO KEY UPDATE"),
-        "wrong waiting statement: {query}"
-    );
+    wait_for_database_lock_waiters(database, 1, |waiting| {
+        waiting[0].contains("space_tenant") && waiting[0].contains("FOR NO KEY UPDATE")
+    })
+    .await?;
     Ok(())
 }
 
@@ -461,7 +466,7 @@ pub async fn set_sqlite_busy_timeout(
     Ok(())
 }
 
-pub fn public_listener() -> (Dispatch, oneshot::Receiver<SocketAddr>) {
+pub fn public_listener() -> (Dispatch, oneshot::Receiver<ListenerAddresses>) {
     let (send, receive) = oneshot::channel();
     let listener = Listening(Mutex::new(Some(send)));
     (
@@ -470,12 +475,10 @@ pub fn public_listener() -> (Dispatch, oneshot::Receiver<SocketAddr>) {
     )
 }
 
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
 struct SettingsGate {
-    begins: Arc<AtomicUsize>,
+    begins: AtomicUsize,
     events: Sender<Result<()>>,
-    released: Arc<Mutex<Receiver<()>>>,
+    released: Mutex<Receiver<()>>,
     passed: Arc<AtomicBool>,
 }
 
@@ -501,7 +504,7 @@ impl<S: Subscriber> Layer<S> for SettingsGate {
     }
 }
 
-struct Listening(Mutex<Option<oneshot::Sender<SocketAddr>>>);
+struct Listening(Mutex<Option<oneshot::Sender<ListenerAddresses>>>);
 
 impl<S: Subscriber> Layer<S> for Listening {
     fn on_event(&self, event: &Event<'_>, _context: LayerContext<'_, S>) {
@@ -510,23 +513,29 @@ impl<S: Subscriber> Layer<S> for Listening {
         }
         let mut address = ListenerAddress::default();
         event.record(&mut address);
-        if let Some(address) = address.0
+        if let Some(internal) = address.1
             && let Some(send) = self.0.lock().unwrap().take()
         {
-            let _ = send.send(address);
+            let _ = send.send((address.0, internal, address.2));
         }
     }
 }
 
 #[derive(Default)]
-struct ListenerAddress(Option<SocketAddr>);
+struct ListenerAddress(Option<SocketAddr>, Option<SocketAddr>, Option<SocketAddr>);
 
 impl Visit for ListenerAddress {
-    fn record_debug(&mut self, _field: &Field, _value: &dyn Debug) {}
+    fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
+        if field.name() == "internal_listen_address" {
+            self.1 = format!("{value:?}").parse().ok();
+        }
+    }
 
     fn record_str(&mut self, field: &Field, value: &str) {
         if field.name() == "listen_address" {
             self.0 = value.parse().ok();
+        } else if field.name() == "render_listen_address" {
+            self.2 = value.parse().ok();
         }
     }
 }

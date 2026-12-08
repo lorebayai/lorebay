@@ -18,8 +18,12 @@ pub async fn read_memberships(
     request: MembershipPage<'_>,
 ) -> anyhow::Result<Vec<Membership>> {
     handle.check_live_tenant(request.tenant_id).await?;
-    if crate::person_by_id(handle.transaction(), request.tenant_id, request.person_id)
-        .await?
+    if PersonRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_id(request.tenant_id, request.person_id)
+        .await
+        .map_err(TenantError::from)?
         .is_none()
     {
         return Ok(Vec::new());

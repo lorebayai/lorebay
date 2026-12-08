@@ -131,7 +131,9 @@ pub async fn add_person(
             write.finish_without_record();
             return Ok(existing.into());
         }
-        return restore_person(write, existing).await;
+        let model = restore_person(&repository, existing).await?;
+        record_person(write, WriteOperation::AddPerson, &model);
+        return Ok(model.into());
     }
     if repository
         .active_by_username(tenant, &input.username)
@@ -166,21 +168,14 @@ pub async fn add_person(
     Ok(model.into())
 }
 
-async fn restore_person(
-    write: &mut Write<'_>,
+async fn restore_person<C: ConnectionTrait>(
+    repository: &PersonRepository<'_, C>,
     person: space_person::Model,
-) -> Result<Person, PersonError> {
+) -> Result<space_person::Model, PersonError> {
     let mut model = person.into_active_model();
     model.removed_at = Set(None);
     model.left = Set(false);
-    let model = PersonRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .update(model)
-        .await
-        .map_err(person_update_error)?;
-    record_person(write, WriteOperation::AddPerson, &model);
-    Ok(model.into())
+    repository.update(model).await.map_err(person_update_error)
 }
 
 /// Products authorize this feed operation and commit their own effects in the handed transaction.

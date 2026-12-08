@@ -6,6 +6,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::domain::stored::{require_stored_id, stored_time};
+use crate::domain::tenant_space;
 use crate::entity::member;
 use crate::operation::object_refs;
 use crate::repository::{MemberRecord, MemberRepository, RosterAfter, SpaceRepository};
@@ -366,7 +367,10 @@ async fn check_space_for_write(
     lock_tenant_for_write(transaction, &caller.tenant_id)
         .await
         .map_err(SpaceAccessError::from)?;
-    let space = resolve_space(transaction, caller, slug).await?;
+    let (space, _) = tenant_space(transaction, caller, slug).await?;
+    let space = SpaceReference {
+        id: space.id.to_string(),
+    };
     MemberRepository::builder()
         .connection(transaction)
         .build()

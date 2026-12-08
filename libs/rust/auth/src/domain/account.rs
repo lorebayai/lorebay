@@ -366,10 +366,10 @@ async fn begin_change(database: &Database) -> Result<DatabaseTransaction> {
     Ok(database.begin_write().await?)
 }
 
-async fn finish_change<E: Into<anyhow::Error>>(
+async fn finish_change(
     state: &LibraryState,
     transaction: DatabaseTransaction,
-    result: Result<Option<WriteOutcome<()>>, E>,
+    result: Result<Option<WriteOutcome<()>>>,
 ) -> Result<()> {
     match result {
         Ok(Some(outcome)) => {
@@ -383,7 +383,6 @@ async fn finish_change<E: Into<anyhow::Error>>(
         }
         Ok(None) => state.finish_write(transaction, &[], None).await,
         Err(error) => {
-            let error = error.into();
             transaction.rollback().await.with_context(|| {
                 format!("{error:#}; could not roll back person synchronization")
             })?;

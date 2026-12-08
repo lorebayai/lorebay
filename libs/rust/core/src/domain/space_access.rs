@@ -165,7 +165,7 @@ pub(super) struct AuthorizedSpace {
     pub role: SpaceRole,
 }
 
-pub(super) async fn tenant_space(
+pub(crate) async fn tenant_space(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     slug: &str,

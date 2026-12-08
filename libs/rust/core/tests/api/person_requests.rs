@@ -340,8 +340,17 @@ async fn repeated_deletion(fixture: &Fixture) {
     )
     .await
     .unwrap();
+    let reported = Records::default();
+    super::report_task(
+        &fixture.recording_state(&reported),
+        &fixture.agent,
+        &task,
+        super::report_changes(None, Some("First result".to_owned().try_into().unwrap())),
+    )
+    .await;
+    let submitted = Records::default();
     let second = delete_request(
-        &fixture.state,
+        &fixture.recording_state(&submitted),
         &fixture.agent,
         PersonRequestSource::WaitingTask(task_target(&task)),
     )
@@ -372,7 +381,7 @@ async fn repeated_deletion(fixture: &Fixture) {
         serde_json::to_value(after).unwrap()
     );
     assert_eq!(fixture.read(&task).await.task.state.as_str(), "working");
-    assert_repeated_deletion_refs(&records);
+    assert_repeated_deletion_refs(&records, &reported, &submitted);
 }
 
 async fn decide(
@@ -411,8 +420,16 @@ async fn delete_request(
     clippy::unwrap_used,
     reason = "scenario asserts only the request and a real task resumption changed"
 )]
-fn assert_repeated_deletion_refs(records: &Records) {
+fn assert_repeated_deletion_refs(records: &Records, reported: &Records, submitted: &Records) {
     let committed = records.lock().unwrap();
+    let reported = reported.lock().unwrap();
+    let submitted = submitted.lock().unwrap();
+    let expected = &reported[0][0].refs[0];
+    for refs in [&submitted[0][0].refs[1], &committed[2][0].refs[1]] {
+        assert_eq!(refs.record, expected.record);
+        assert_eq!(refs.space_id, expected.space_id);
+        assert_eq!(refs.version, Some(1));
+    }
     let kinds = |index: usize| {
         committed[index][0]
             .refs

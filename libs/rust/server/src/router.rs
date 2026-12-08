@@ -11,6 +11,7 @@ use lorebay_http::{
     Config, ListenerKind, NOT_FOUND_GENERIC, ProblemResponse, ProblemSettings, apply_limits,
     apply_listener, apply_problems,
 };
+use lorebay_jobs::ProcessRole;
 use lorebay_problem::{ExitCodes, Problem};
 use lorebay_types::Surface;
 use lorebay_web_api::{WebApiState, file_routes};
@@ -37,6 +38,7 @@ impl Routers {
         host_routes: Vec<HostRoute>,
         ready: Arc<AtomicBool>,
         http: &Config,
+        roles: &[ProcessRole],
     ) -> Self {
         let public = public_routes(&state, host_routes.clone(), http);
         let (api, web) = branches(&state, host_routes, Listener::Internal);
@@ -56,7 +58,16 @@ impl Routers {
             public: finish(problems(public, &state), ready.clone()),
             internal: finish(
                 problems(
-                    listener(application(internal), ListenerKind::Internal, http, None),
+                    listener(
+                        application(if roles.contains(&ProcessRole::Serve) {
+                            internal
+                        } else {
+                            Router::new()
+                        }),
+                        ListenerKind::Internal,
+                        http,
+                        None,
+                    ),
                     &state,
                 ),
                 ready,

@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs;
-use std::net::{SocketAddr, TcpListener as PortReservation};
+use std::net::SocketAddr;
 
 use axum::Router;
 use axum::extract::Extension;
@@ -9,14 +9,17 @@ use axum::routing::get;
 use lorebay_config::{SectionSources, SectionsError};
 use lorebay_http::{ClientIp, ListenerKind, internal_only};
 use lorebay_jobs::ProcessRole;
-use lorebay_server::{HostRoute, Listener, Server, ServerCommand, ServerConfig};
+use lorebay_server::{HostRoute, Listener, Server, ServerBuilder, ServerCommand, ServerConfig};
 use lorebay_types::Surface;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 
-use crate::helpers::Fixture;
+use tracing::instrument::WithSubscriber;
+
+use crate::helpers::{Fixture, ListenerAddresses, public_listener};
 use crate::{CONNECT_RETRY_DELAY, REQUEST_TIMEOUT};
 
 #[tokio::test]
@@ -39,11 +42,8 @@ async fn health_answers_on_both_listeners() {
         .router(Router::new().route("/ping", get(|| async { "host route" })))
         .build();
     let builder = Server::builder(config.clone()).routes(vec![route]);
-    let serving = tokio::spawn(builder.command(ServerCommand::Serve).run());
-    for (address, prefix) in [
-        (config.listen_address, "/api"),
-        (config.internal_listen_address.unwrap(), ""),
-    ] {
+    let (serving, (public, internal, render)) = serve(builder).await;
+    for (address, prefix) in [(public.unwrap(), "/api"), (internal, "")] {
         assert_health_and_application_fallbacks(address, prefix).await;
         let response = request(
             address,
@@ -58,15 +58,12 @@ async fn health_answers_on_both_listeners() {
         );
         assert!(response.contains("auth.unauthorized"), "{response}");
     }
-    let response = request(config.render_listen_address.unwrap(), "GET", "/readyz", "").await;
+    let response = request(render.unwrap(), "GET", "/readyz", "").await;
     assert!(response.starts_with("HTTP/1.1 404 Not Found"), "{response}");
-    let host = request(config.listen_address, "GET", "/docs/ping", "").await;
+    let host = request(public.unwrap(), "GET", "/docs/ping", "").await;
     assert!(host.starts_with("HTTP/1.1 200 OK"), "{host}");
     assert!(host.ends_with("host route"), "{host}");
-    for address in [
-        config.internal_listen_address.unwrap(),
-        config.render_listen_address.unwrap(),
-    ] {
+    for address in [internal, render.unwrap()] {
         let response = request(address, "GET", "/docs/ping", "").await;
         assert!(response.starts_with("HTTP/1.1 404 Not Found"), "{response}");
     }
@@ -106,12 +103,16 @@ async fn work_only_process_opens_render_and_internal_health() {
         &fixture,
         json!({
             "roles": ["serve"], "listen_address": fixture.config.listen_address,
+            "bases": {
+                "web": "https://web.lorebay.test/web", "api": "https://api.lorebay.test/v2",
+                "mcp": "https://mcp.lorebay.test/agents", "previews": "https://preview.lorebay.test",
+            },
         }),
     );
     let dotenv = fixture.directory.path().join("roles.env");
     fs::write(&dotenv, format!(
         "LOREBAY__ROLES=serve,work\nLOREBAY__INTERNAL_LISTEN_ADDRESS={}\nLOREBAY__RENDER_LISTEN_ADDRESS={}\n",
-        fixture.config.internal_listen_address.unwrap(), fixture.config.render_listen_address.unwrap(),
+        "127.0.0.1:18081", "127.0.0.1:18082",
     )).unwrap();
     sources.dotenv_file = Some(dotenv);
     let dotenv_config = ServerConfig::load(&sources).unwrap();
@@ -121,11 +122,11 @@ async fn work_only_process_opens_render_and_internal_health() {
     );
     assert_eq!(
         dotenv_config.internal_listen_address,
-        fixture.config.internal_listen_address
+        Some("127.0.0.1:18081".parse().unwrap())
     );
     assert_eq!(
         dotenv_config.render_listen_address,
-        fixture.config.render_listen_address
+        Some("127.0.0.1:18082".parse().unwrap())
     );
     sources.environment = BTreeMap::from([
         ("LOREBAY__ROLES".into(), "work".into()),
@@ -139,19 +140,19 @@ async fn work_only_process_opens_render_and_internal_health() {
         ),
     ]);
     let config = ServerConfig::load(&sources).unwrap();
-    let builder = Server::builder(config.clone()).command(ServerCommand::Serve);
-    let serving = tokio::spawn(builder.run());
-    let internal = config.internal_listen_address.unwrap();
-    let response = request(internal, "GET", "/readyz", "").await;
-    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
-    assert!(TcpStream::connect(config.listen_address).await.is_err());
-    let response = request(
-        config.render_listen_address.unwrap(),
-        "GET",
-        "/api/v1/sign-in",
-        "",
-    )
-    .await;
+    assert_eq!(
+        config.internal_listen_address,
+        fixture.config.internal_listen_address
+    );
+    assert_eq!(
+        config.render_listen_address,
+        fixture.config.render_listen_address
+    );
+    let builder = Server::builder(config.clone()).routes(vec![internal_help_route()]);
+    let (serving, (public, internal, render)) = serve(builder).await;
+    assert!(public.is_none());
+    assert_only_health(internal).await;
+    let response = request(render.unwrap(), "GET", "/api/v1/sign-in", "").await;
     assert!(response.starts_with("HTTP/1.1 404 Not Found"), "{response}");
     serving.abort();
     let _ = serving.await;
@@ -166,26 +167,16 @@ async fn serve_only_process_opens_no_render_listener() {
     let occupied = TcpListener::bind("127.0.0.1:0").await.unwrap();
     fixture.config.render_listen_address = Some(occupied.local_addr().unwrap());
     let config = fixture.config.clone();
-    let builder = Server::builder(config.clone()).command(ServerCommand::Serve);
-    let serving = tokio::spawn(builder.run());
-    let response = request(config.listen_address, "GET", "/readyz", "").await;
+    let builder = Server::builder(config.clone());
+    let (serving, (public, internal, render)) = serve(builder).await;
+    assert!(render.is_none());
+    let response = request(public.unwrap(), "GET", "/readyz", "").await;
     assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
-    let response = request(
-        config.internal_listen_address.unwrap(),
-        "GET",
-        "/readyz",
-        "",
-    )
-    .await;
+    let response = request(internal, "GET", "/readyz", "").await;
     assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
-    drop(occupied);
-    assert!(
-        TcpStream::connect(config.render_listen_address.unwrap())
-            .await
-            .is_err()
-    );
     serving.abort();
     let _ = serving.await;
+    drop(occupied);
     fixture.close().await;
 }
 
@@ -258,12 +249,9 @@ async fn missing_listener_address_refuses_startup_naming_it() {
         }),
     ))
     .unwrap();
-    let builder = Server::builder(config.clone()).command(ServerCommand::Serve);
-    let serving = tokio::spawn(builder.run());
-    for address in [
-        config.listen_address,
-        config.internal_listen_address.unwrap(),
-    ] {
+    let builder = Server::builder(config.clone());
+    let (serving, (public, internal, _)) = serve(builder).await;
+    for address in [public.unwrap(), internal] {
         assert!(
             request(address, "GET", "/readyz", "")
                 .await
@@ -287,11 +275,23 @@ fn configuration_sources(fixture: &Fixture, mut settings: Value) -> SectionSourc
 }
 
 pub(super) fn configure(config: &mut ServerConfig) {
-    let reservations = [(); 3].map(|()| PortReservation::bind("127.0.0.1:0").unwrap());
-    let [public, internal, render] = reservations.map(|listener| listener.local_addr().unwrap());
-    config.listen_address = public;
-    config.internal_listen_address = Some(internal);
-    config.render_listen_address = Some(render);
+    config.listen_address = "127.0.0.1:0".parse().unwrap();
+    config.internal_listen_address = Some(config.listen_address);
+    config.render_listen_address = Some(config.listen_address);
+}
+
+pub(super) async fn serve(
+    builder: ServerBuilder,
+) -> (JoinHandle<anyhow::Result<()>>, ListenerAddresses) {
+    let (dispatch, listening) = public_listener();
+    let serving = tokio::spawn(
+        builder
+            .command(ServerCommand::Serve)
+            .run()
+            .with_subscriber(dispatch),
+    );
+    let addresses = timeout(REQUEST_TIMEOUT, listening).await.unwrap().unwrap();
+    (serving, addresses)
 }
 
 pub(super) async fn request(address: SocketAddr, method: &str, path: &str, body: &str) -> String {
@@ -331,7 +331,7 @@ async fn internal_route_is_unreachable_on_the_public_listener() {
         .map(|(listener, path)| {
             let plain = Router::new().route("/plain", get(|| async { "plain" }));
             let router = match listener {
-                Listener::Internal => plain.route("/private", get(|| async { "private" })),
+                Listener::Internal => plain,
                 Listener::Public => plain.merge(private.clone()),
             };
             HostRoute::builder()
@@ -351,17 +351,15 @@ async fn internal_route_is_unreachable_on_the_public_listener() {
     );
     let config = fixture.config.clone();
     let builder = Server::builder(config.clone()).routes(routes);
-    let serving = tokio::spawn(builder.command(ServerCommand::Serve).run());
-    let internal = config.internal_listen_address.unwrap();
+    let (serving, (public, internal, _)) = serve(builder).await;
     for (address, path, status) in [
         (internal, "/settings/private", "200 OK"),
-        (config.listen_address, "/settings/private", "404 Not Found"),
+        (public.unwrap(), "/settings/private", "404 Not Found"),
         (internal, "/help/plain", "200 OK"),
-        (internal, "/help/private", "200 OK"),
-        (config.listen_address, "/docs/plain", "200 OK"),
+        (public.unwrap(), "/docs/plain", "200 OK"),
         (internal, "/docs/plain", "404 Not Found"),
-        (config.listen_address, "/help/plain", "404 Not Found"),
-        (config.listen_address, "/docs/private", "404 Not Found"),
+        (public.unwrap(), "/help/plain", "404 Not Found"),
+        (public.unwrap(), "/docs/private", "404 Not Found"),
         (internal, "/docs/private", "404 Not Found"),
     ] {
         let response = request(address, "GET", path, "").await;
@@ -370,10 +368,10 @@ async fn internal_route_is_unreachable_on_the_public_listener() {
             "{response}"
         );
     }
-    assert_discovery_listeners(&config).await;
-    let response = request(config.listen_address, "POST", "/help/plain", "bad body").await;
+    assert_discovery_listeners(public.unwrap(), internal).await;
+    let response = request(public.unwrap(), "POST", "/help/plain", "bad body").await;
     assert!(response.starts_with("HTTP/1.1 404 Not Found"), "{response}");
-    let response = request(config.listen_address, "POST", "/docs/private", "bad body").await;
+    let response = request(public.unwrap(), "POST", "/docs/private", "bad body").await;
     assert!(response.starts_with("HTTP/1.1 404 Not Found"), "{response}");
     assert!(response.contains("not_found.generic"), "{response}");
     serving.abort();
@@ -381,15 +379,9 @@ async fn internal_route_is_unreachable_on_the_public_listener() {
     fixture.close().await;
 }
 
-async fn assert_discovery_listeners(config: &ServerConfig) {
-    let internal_discovery = request(
-        config.internal_listen_address.unwrap(),
-        "GET",
-        "/v1/discovery",
-        "",
-    )
-    .await;
-    let public_discovery = request(config.listen_address, "GET", "/api/v1/discovery", "").await;
+async fn assert_discovery_listeners(public: SocketAddr, internal: SocketAddr) {
+    let internal_discovery = request(internal, "GET", "/v1/discovery", "").await;
+    let public_discovery = request(public, "GET", "/api/v1/discovery", "").await;
     for response in [&internal_discovery, &public_discovery] {
         assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
         assert!(
@@ -422,10 +414,9 @@ async fn client_address_header_is_trusted_on_the_internal_listener_alone() {
     })
     .collect();
     let config = fixture.config.clone();
-    let internal = config.internal_listen_address.unwrap();
     let builder = Server::builder(config.clone()).routes(routes);
-    let serving = tokio::spawn(builder.command(ServerCommand::Serve).run());
-    let response = request(config.listen_address, "GET", "/v1/ref/public/address", "").await;
+    let (serving, (public, internal, _)) = serve(builder).await;
+    let response = request(public.unwrap(), "GET", "/v1/ref/public/address", "").await;
     assert!(response.starts_with("HTTP/1.1 404 Not Found"), "{response}");
     assert!(
         response.contains("\"code\":\"not_found.generic\""),
@@ -433,7 +424,7 @@ async fn client_address_header_is_trusted_on_the_internal_listener_alone() {
     );
     for (address, path, expected) in [
         (
-            config.listen_address,
+            public.unwrap(),
             "/api/v1/ref/public/address",
             "Public 192.0.2.2",
         ),
@@ -447,7 +438,7 @@ async fn client_address_header_is_trusted_on_the_internal_listener_alone() {
     for (address, path) in [
         (internal, "/v1/sign-in"),
         (internal, "/api/v1/sign-in"),
-        (config.listen_address, "/api/v1/ref/internal/address"),
+        (public.unwrap(), "/api/v1/ref/internal/address"),
         (internal, "/v1/ref/public/address"),
     ] {
         let response = request(address, "GET", path, "").await;
@@ -478,7 +469,7 @@ async fn client_address(
     format!("{kind:?} {ip}")
 }
 
-async fn assert_health_and_application_fallbacks(address: SocketAddr, prefix: &str) {
+async fn assert_health(address: SocketAddr) {
     for path in ["/healthz", "/readyz"] {
         let response = request(address, "GET", path, "").await;
         assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
@@ -492,6 +483,10 @@ async fn assert_health_and_application_fallbacks(address: SocketAddr, prefix: &s
             "{response}"
         );
     }
+}
+
+async fn assert_health_and_application_fallbacks(address: SocketAddr, prefix: &str) {
+    assert_health(address).await;
     for (method, path, status) in [
         ("GET", "/missing", "404 Not Found"),
         (
@@ -504,6 +499,37 @@ async fn assert_health_and_application_fallbacks(address: SocketAddr, prefix: &s
         assert!(
             response.starts_with(&format!("HTTP/1.1 {status}")),
             "{response}"
+        );
+    }
+}
+
+fn internal_help_route() -> HostRoute {
+    HostRoute::builder()
+        .listener(Listener::Internal)
+        .path("/help")
+        .router(Router::new().route("/plain", get(|| async { "plain" })))
+        .build()
+}
+
+async fn assert_only_health(address: SocketAddr) {
+    assert_health(address).await;
+    for (method, path) in [
+        ("POST", "/v1/sign-in"),
+        ("GET", "/v1/namespaces/team/spaces"),
+        ("POST", "/oauth/token"),
+        ("GET", "/.well-known/oauth-authorization-server"),
+        ("GET", "/.well-known/oauth-protected-resource/mcp"),
+        ("GET", "/files/x"),
+        ("POST", "/mcp"),
+        ("GET", "/help/plain"),
+        ("GET", "/oauth/authorize"),
+        ("GET", "/oauth/device/verify"),
+    ] {
+        let response = request(address, method, path, "").await;
+        assert!(
+            response.starts_with("HTTP/1.1 404 Not Found")
+                && response.contains("\"code\":\"not_found.generic\""),
+            "{method} {path}: {response}"
         );
     }
 }

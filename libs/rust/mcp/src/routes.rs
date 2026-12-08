@@ -8,14 +8,6 @@ use crate::{
     resource_method_not_allowed,
 };
 
-pub fn routes<S>() -> Router<S>
-where
-    McpState: FromRef<S>,
-    S: Clone + Send + Sync + 'static,
-{
-    transport_routes().merge(metadata_routes())
-}
-
 /// Serves MCP calls without mounting OAuth protected-resource metadata.
 pub fn transport_routes<S>() -> Router<S>
 where

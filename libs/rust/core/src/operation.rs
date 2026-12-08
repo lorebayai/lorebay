@@ -174,7 +174,11 @@ impl LibraryState {
             .collect();
         self.database.commit_write(transaction, &records).await?;
         if let Some(pending) = pending {
-            self.delete_committed_files(pending).await;
+            for location in pending.locations {
+                if let Err(cause) = self.storage.delete(&location).await {
+                    tracing::warn!(%cause, %location, "could not delete stored file");
+                }
+            }
         }
         Ok(())
     }
@@ -208,15 +212,6 @@ impl LibraryState {
                 locations: context.delete,
             },
         })
-    }
-
-    /// Call only after commit; dropping pending deletions leaves files for orphan cleanup.
-    pub async fn delete_committed_files(&self, pending: PendingFileDeletions) {
-        for location in pending.locations {
-            if let Err(cause) = self.storage.delete(&location).await {
-                tracing::warn!(%cause, %location, "could not delete stored file");
-            }
-        }
     }
 
     /// Asks the caller policy inside the read's transaction before the read's first statement.
