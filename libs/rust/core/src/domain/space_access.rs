@@ -165,34 +165,47 @@ pub(super) struct AuthorizedSpace {
     pub role: SpaceRole,
 }
 
+/// The caller's space by its ID, else by a current or retained slug, with its current slug.
 pub(crate) async fn tenant_space(
     transaction: &DatabaseTransaction,
     caller: &Caller,
-    slug: &str,
+    space: &str,
 ) -> Result<(Model, String), SpaceAccessError> {
+    let spaces = SpaceRepository::builder().connection(transaction).build();
     let slugs = SpaceSlugRepository::builder()
         .connection(transaction)
         .build();
+    let tenant = stored_id(&caller.tenant_id);
+    // A slug may have a UUID's shape, so an ID naming no space in the tenant is tried as a slug.
+    if let Some(found) = spaces
+        .by_id(space)
+        .await?
+        .filter(|found| Some(found.tenant_id) == tenant)
+    {
+        let current = slugs
+            .current(space)
+            .await?
+            .ok_or(SpaceAccessError::NotFound)?;
+        return Ok((found, current.slug));
+    }
     let row = slugs
-        .by_slug(&caller.tenant_id, slug)
+        .by_slug(&caller.tenant_id, space)
         .await?
         .ok_or(SpaceAccessError::NotFound)?;
     let space_id = row.space_id.to_string();
-    let space = SpaceRepository::builder()
-        .connection(transaction)
-        .build()
+    let found = spaces
         .by_id(&space_id)
         .await?
-        .filter(|space| Some(space.tenant_id) == stored_id(&caller.tenant_id))
+        .filter(|found| Some(found.tenant_id) == tenant)
         .ok_or(SpaceAccessError::NotFound)?;
     if row.retained_at.is_none() {
-        return Ok((space, row.slug));
+        return Ok((found, row.slug));
     }
     let current = slugs
         .current(&space_id)
         .await?
         .ok_or(SpaceAccessError::NotFound)?;
-    Ok((space, current.slug))
+    Ok((found, current.slug))
 }
 
 pub(super) async fn check_space(

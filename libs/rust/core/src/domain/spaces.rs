@@ -134,6 +134,7 @@ impl NewSpace {
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct Space {
+    pub id: String,
     pub slug: String,
     pub name: String,
     pub summary: String,
@@ -144,6 +145,7 @@ pub struct Space {
 impl From<(AuthorizedSpace, String)> for Space {
     fn from((authorized, caller_person): (AuthorizedSpace, String)) -> Self {
         Self {
+            id: authorized.space.id.to_string(),
             slug: authorized.slug,
             name: authorized.space.name,
             summary: authorized.space.summary,

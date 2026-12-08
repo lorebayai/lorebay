@@ -526,22 +526,34 @@ pub async fn read_task(
     state
         .run_read(caller, "get_task", Some(space), async |handle| {
             let task = task_in_space(state, handle, caller, space, key).await?;
-            let checkpoints = match &include {
-                Some(TaskInclude::Outline(options)) => Some(
-                    checkpoint_page(handle.transaction(), caller, &task, space, options.clone())
-                        .await?,
-                ),
-                _ => None,
-            };
-            let results = match include {
-                Some(TaskInclude::Results(options)) => {
-                    Some(result_page(handle, caller, &task, options).await?)
-                }
-                _ => None,
-            };
-            let mut read = full_task(&caller.tenant_id, handle, task, checkpoints).await?;
-            read.results = results;
-            Ok(read)
+            task_with(handle, caller, task, space, include).await
+        })
+        .await
+}
+
+/// Reads a task by its ID alone, as `read_task` would; one in no space the caller can read is `NotFound`.
+pub async fn read_task_by_id(
+    state: &LibraryState,
+    caller: &Caller,
+    task_id: &str,
+    include: Option<TaskInclude>,
+) -> Result<TaskRead, TaskError> {
+    state
+        .run_read(caller, "get_task", None, async |handle| {
+            handle
+                .check_live_tenant(&caller.tenant_id)
+                .await
+                .map_err(SpaceAccessError::from)?;
+            let task = resolve_task(handle.transaction(), caller, None, task_id)
+                .await
+                .map_err(unknown_task_access)?
+                .ok_or(TaskError::NotFound)?;
+            let space = task.space_id.to_string();
+            let access = OperationAccess::Read(state, handle);
+            check_space(access, caller, &space, READ_ROLES)
+                .await
+                .map_err(unknown_task)?;
+            task_with(handle, caller, task, &space, include).await
         })
         .await
 }
@@ -890,5 +902,45 @@ fn listing_filter<'a>(filters: &'a TaskFilters, person_id: Option<&'a str>) -> T
             .map(TaskState::as_str),
         own_open: filters.own_open,
         keyword: filters.keyword.as_ref().map(TaskKeyword::as_str),
+    }
+}
+
+async fn task_with(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    task: task::Model,
+    space: &str,
+    include: Option<TaskInclude>,
+) -> Result<TaskRead, TaskError> {
+    let checkpoints = match &include {
+        Some(TaskInclude::Outline(options)) => Some(
+            checkpoint_page(handle.transaction(), caller, &task, space, options.clone()).await?,
+        ),
+        _ => None,
+    };
+    let results = match include {
+        Some(TaskInclude::Results(options)) => {
+            Some(result_page(handle, caller, &task, options).await?)
+        }
+        _ => None,
+    };
+    let mut read = full_task(&caller.tenant_id, handle, task, checkpoints).await?;
+    read.results = results;
+    Ok(read)
+}
+
+// A call by task ID names no space, so a space the caller can't see answers as an unknown task.
+fn unknown_task(error: SpaceAccessError) -> TaskError {
+    match error {
+        SpaceAccessError::NotFound => TaskError::NotFound,
+        error => error.into(),
+    }
+}
+
+// A task of another tenant answers as an unknown task, like an unreadable space.
+fn unknown_task_access(error: TaskAccessError) -> TaskError {
+    match error {
+        TaskAccessError::NotFound => TaskError::NotFound,
+        error => error.into(),
     }
 }

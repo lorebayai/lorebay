@@ -157,6 +157,21 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         model.update(self.connection).await
     }
 
+    /// The space of a file in the given tenant; `None` for a malformed ID or a file in another tenant.
+    pub async fn space_of(&self, tenant: &str, id: &str) -> Result<Option<Uuid>, DbErr> {
+        let (Some(tenant), Some(id)) = (stored_id(tenant), stored_id(id)) else {
+            return Ok(None);
+        };
+        Entity::find_by_id(id)
+            .select_only()
+            .column(Column::SpaceId)
+            .join(JoinType::InnerJoin, Relation::Space.def())
+            .filter(space::Column::TenantId.eq(tenant))
+            .into_tuple::<Uuid>()
+            .one(self.connection)
+            .await
+    }
+
     async fn delete_returning(&self, condition: Expr) -> Result<Vec<Model>, DbErr> {
         let mut rows = Entity::delete_many()
             .filter(condition)

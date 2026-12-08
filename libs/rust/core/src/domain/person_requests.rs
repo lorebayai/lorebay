@@ -17,7 +17,9 @@ use crate::{Caller, LibraryState, OperationHandle, Refs, Write, WriteOperation};
 use super::id::primary_key;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::person_request_list::{PersonRequestListItem, named_items};
-use super::space_access::{AuthorizedSpace, READ_ROLES, WRITE_ROLES, check_space};
+use super::space_access::{
+    AuthorizedSpace, READ_ROLES, SpaceAccessError, WRITE_ROLES, check_space,
+};
 use super::task_access::{TaskAction, check_task};
 use super::time::now_millis;
 use super::{KnowledgeError, PersonRequestContent, PersonRequestError, PersonRequestSource};
@@ -48,6 +50,7 @@ pub struct SubmittedPersonRequest {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct PersonRequestSpace {
+    pub id: String,
     pub slug: String,
     pub name: String,
 }
@@ -55,6 +58,7 @@ pub struct PersonRequestSpace {
 impl From<AuthorizedSpace> for PersonRequestSpace {
     fn from(authorized: AuthorizedSpace) -> Self {
         Self {
+            id: authorized.space.id.to_string(),
             slug: authorized.slug,
             name: authorized.space.name,
         }
@@ -93,6 +97,7 @@ pub async fn submit_person_request_with_space(
     Ok((
         request,
         PersonRequestSpace {
+            id: space.id.to_string(),
             slug: slug.slug,
             name: space.name,
         },
@@ -117,16 +122,39 @@ pub async fn read_person_request_with_space(
 ) -> Result<(PersonRequest, PersonRequestSpace), PersonRequestError> {
     state
         .run_read(caller, "get_request", Some(space), async |handle| {
-            let access = OperationAccess::Read(state, handle);
-            let space = check_space(access, caller, space, READ_ROLES).await?;
-            let request = person_request_result(
-                &caller.tenant_id,
+            let item = ItemRef::parse(KeyKind::Request, key);
+            request_in_space(state, handle, caller, space, item).await
+        })
+        .await
+}
+
+/// Reads a request by its ID alone, with its space, as `read_person_request_with_space` would; one in no space the caller can read is `NotFound`.
+pub async fn read_person_request_by_id(
+    state: &LibraryState,
+    caller: &Caller,
+    request_id: &str,
+) -> Result<(PersonRequest, PersonRequestSpace), PersonRequestError> {
+    state
+        .run_read(caller, "get_request", None, async |handle| {
+            handle
+                .check_live_tenant(&caller.tenant_id)
+                .await
+                .map_err(SpaceAccessError::from)?;
+            let space = PersonRequestRepository::builder()
+                .connection(handle.transaction())
+                .build()
+                .space_of(&caller.tenant_id, request_id)
+                .await?
+                .ok_or(PersonRequestError::NotFound)?;
+            request_in_space(
+                state,
                 handle,
-                &space.space.id.to_string(),
-                ItemRef::parse(KeyKind::Request, key),
+                caller,
+                &space.to_string(),
+                ItemRef::Id(request_id),
             )
-            .await?;
-            Ok((request, space.into()))
+            .await
+            .map_err(unknown_request)
         })
         .await
 }
@@ -365,5 +393,27 @@ fn named_space<'a>(source: PersonRequestSource<'a>) -> Option<&'a str> {
         PersonRequestSource::Task(target) | PersonRequestSource::WaitingTask(target) => {
             target.path_space
         }
+    }
+}
+
+async fn request_in_space(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    space: &str,
+    item: ItemRef<'_>,
+) -> Result<(PersonRequest, PersonRequestSpace), PersonRequestError> {
+    let access = OperationAccess::Read(state, handle);
+    let space = check_space(access, caller, space, READ_ROLES).await?;
+    let request =
+        person_request_result(&caller.tenant_id, handle, &space.space.id.to_string(), item).await?;
+    Ok((request, space.into()))
+}
+
+// A call by request ID names no space, so a space the caller can't see answers as an unknown request.
+pub(super) fn unknown_request(error: PersonRequestError) -> PersonRequestError {
+    match error {
+        PersonRequestError::Access(SpaceAccessError::NotFound) => PersonRequestError::NotFound,
+        error => error,
     }
 }

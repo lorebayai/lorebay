@@ -225,7 +225,7 @@ async fn call_list_person_requests_returns_only_matching_status() {
 #[tokio::test]
 async fn call_get_person_request_returns_rejection_reason() {
     let (server, person, agent) = tasks::setup().await;
-    person_requests::seed(&server, &person, "Guide").await;
+    let guide = person_requests::seed(&server, &person, "Guide").await;
     person_requests::submit(
         &server,
         &person,
@@ -239,7 +239,7 @@ async fn call_get_person_request_returns_rejection_reason() {
     assert_eq!(pending["space_name"], "Team");
     assert_eq!(
         pending["target"],
-        json!({"key":knowledge_key(1),"name":"Guide"})
+        json!({"id":guide["id"],"key":knowledge_key(1),"name":"Guide"})
     );
     assert!(pending["created_at"].as_i64().unwrap() > 0);
     person_requests::change_entry(

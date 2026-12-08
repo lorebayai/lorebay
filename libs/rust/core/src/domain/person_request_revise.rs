@@ -9,7 +9,7 @@ use crate::repository::{KnowledgeRepository, PersonRequestRepository};
 use crate::{Caller, Write, WriteOperation};
 
 use super::key::{ItemRef, KeyKind};
-use super::person_requests::person_request_result;
+use super::person_requests::{person_request_result, unknown_request};
 use super::space_access::{WRITE_ROLES, check_space};
 use super::time::now_millis;
 use super::{
@@ -42,12 +42,81 @@ pub async fn revise_person_request_with_space(
     key: &str,
     changes: Option<KnowledgeChanges>,
 ) -> Result<(RevisedPersonRequest, PersonRequestSpace), PersonRequestError> {
-    let operation = WriteOperation::RevisePersonRequest;
     write
-        .begin_operation(caller, operation, Some(space))
+        .begin_operation(caller, WriteOperation::RevisePersonRequest, Some(space))
         .await??;
-    let space = check_space(write.access(), caller, space, WRITE_ROLES).await?;
     let item = ItemRef::parse(KeyKind::Request, key);
+    revise_in_space(write, caller, space, item, changes).await
+}
+
+/// Revises a request by its ID alone, with the refusals of `revise_person_request_with_space`; one in no space the caller belongs to is `NotFound`.
+pub async fn revise_person_request_by_id(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    request_id: &str,
+    changes: Option<KnowledgeChanges>,
+) -> Result<(RevisedPersonRequest, PersonRequestSpace), PersonRequestError> {
+    write
+        .begin_operation(caller, WriteOperation::RevisePersonRequest, None)
+        .await??;
+    write
+        .handle()
+        .check_live_tenant(&caller.tenant_id)
+        .await
+        .map_err(SpaceAccessError::from)?;
+    let space = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .space_of(&caller.tenant_id, request_id)
+        .await?
+        .ok_or(PersonRequestError::NotFound)?;
+    revise_in_space(
+        write,
+        caller,
+        &space.to_string(),
+        ItemRef::Id(request_id),
+        changes,
+    )
+    .await
+    .map_err(unknown_request)
+}
+
+async fn refresh_snapshot(
+    write: &Write<'_>,
+    model: &mut space_person_request::Model,
+) -> Result<bool, PersonRequestError> {
+    let knowledge = KnowledgeRepository::builder()
+        .connection(write.transaction())
+        .build();
+    if let Some(id) = &model.knowledge_id {
+        let entry = knowledge
+            .lock_by_id(&id.to_string())
+            .await?
+            .ok_or(super::KnowledgeError::NotFound)?;
+        let outdated = model.base_version != Some(entry.latest_version)
+            || model.base_name.as_ref() != Some(&entry.name);
+        model.base_version = Some(entry.latest_version);
+        model.base_name = Some(entry.name);
+        return Ok(outdated);
+    }
+    let Some(name) = &model.new_name else {
+        return Ok(false);
+    };
+    Ok(knowledge
+        .by_name(&model.space_id.to_string(), &name.to_lowercase())
+        .await?
+        .is_some())
+}
+
+async fn revise_in_space(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &str,
+    item: ItemRef<'_>,
+    changes: Option<KnowledgeChanges>,
+) -> Result<(RevisedPersonRequest, PersonRequestSpace), PersonRequestError> {
+    let operation = WriteOperation::RevisePersonRequest;
+    let space = check_space(write.access(), caller, space, WRITE_ROLES).await?;
     let requests = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build();
@@ -98,31 +167,4 @@ pub async fn revise_person_request_with_space(
         },
         space.into(),
     ))
-}
-
-async fn refresh_snapshot(
-    write: &Write<'_>,
-    model: &mut space_person_request::Model,
-) -> Result<bool, PersonRequestError> {
-    let knowledge = KnowledgeRepository::builder()
-        .connection(write.transaction())
-        .build();
-    if let Some(id) = &model.knowledge_id {
-        let entry = knowledge
-            .lock_by_id(&id.to_string())
-            .await?
-            .ok_or(super::KnowledgeError::NotFound)?;
-        let outdated = model.base_version != Some(entry.latest_version)
-            || model.base_name.as_ref() != Some(&entry.name);
-        model.base_version = Some(entry.latest_version);
-        model.base_name = Some(entry.name);
-        return Ok(outdated);
-    }
-    let Some(name) = &model.new_name else {
-        return Ok(false);
-    };
-    Ok(knowledge
-        .by_name(&model.space_id.to_string(), &name.to_lowercase())
-        .await?
-        .is_some())
 }
