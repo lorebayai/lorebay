@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import json
+import os
 import re
 import sys
 import tempfile
@@ -28,7 +29,7 @@ if "--no-docker" in sys.argv[1:]:
 compose = run(
     "docker", "compose", "--env-file", HERE.parent / "docker/example.env",
     "-f", HERE.parent / "docker/compose.yml", "config", "--format", "json",
-    capture_output=True,
+    capture_output=True, env={**os.environ, "ACTIONS_KEY": "check"},
 )
 IMAGE = json.loads(compose.stdout)["services"]["nginx"]["image"]
 

@@ -31,11 +31,12 @@ def paths():
 def build():
     target, directory, stored = paths()
     architecture = {"x86_64": "amd64", "aarch64": "arm64"}[target.split("-")[0]]
-    context = ROOT / "target/release-archives" / target / "lorebayd"
+    server = ROOT / "target/release-archives" / target / "lorebayd"
     image = f"lorebay-build-{uuid.uuid4().hex}:build"
     try:
         run("docker", "build", "--platform", f"linux/{architecture}",
-            "--provenance=false", "--file", ROOT / "deploy/docker/Dockerfile", "--tag", image, context)
+            "--provenance=false", "--file", ROOT / "deploy/docker/Dockerfile",
+            "--build-context", f"server={server}", "--tag", image, ROOT)
         with tempfile.TemporaryDirectory(dir=directory) as temporary:
             archive = Path(temporary) / "image.tar"
             run("docker", "image", "save", "--output", archive, image)
@@ -66,7 +67,7 @@ def smoke():
             users = temporary / "users.json"
             users.write_text(json.dumps([{"username": "smoke", "password_hash": hashed}]))
             users.chmod(0o444)
-            run("docker", "run", "--detach", "--env", "LOREBAY__ORG__SLUG=smoke", "--env", "LOREBAY__ORG__NAME=Smoke", "--name", name, "--network", "none",
+            run("docker", "run", "--detach", "--env", "LOREBAY__ORG__SLUG=smoke-org", "--env", "LOREBAY__ORG__NAME=Smoke", "--name", name, "--network", "none",
                 "--tmpfs", "/data:uid=65532,gid=65532,mode=0700",
                 "--mount", f"type=bind,source={users},target=/etc/lorebay/users.yaml,readonly",
                 "--mount", f"type=bind,source={ROOT}/deploy/docker/lorebayd.json,target=/etc/lorebay/lorebayd.json,readonly", image)

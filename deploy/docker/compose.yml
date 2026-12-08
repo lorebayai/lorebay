@@ -9,8 +9,9 @@ services:
       LOREBAY__ORG__SLUG: ${ORG_SLUG:-team}
       LOREBAY__ORG__NAME: ${ORG_NAME:-Team}
       LOREBAY__LISTEN_ADDRESS: 0.0.0.0:8080
-      LOREBAY__INTERNAL_LISTEN_ADDRESS: 127.0.0.1:8081
+      LOREBAY__INTERNAL_LISTEN_ADDRESS: 0.0.0.0:8081
       LOREBAY__RENDER_LISTEN_ADDRESS: 127.0.0.1:8082
+      LOREBAY__WEB_PROCESS_URL: http://web:3000
     volumes:
       - type: bind
         source: ${DATA_DIRECTORY:?Set DATA_DIRECTORY}
@@ -29,11 +30,41 @@ services:
         read_only: true
         bind:
           create_host_path: false
+  web:
+    image: ghcr.io/lorebayai/lorebayd:0.1.4
+    restart: unless-stopped
+    entrypoint: ["node", "/opt/lorebay/web/apps/app/server.js"]
+    command: []
+    environment:
+      # Docker sets HOSTNAME to the container ID; Next binds to it.
+      HOSTNAME: 0.0.0.0
+      PORT: "3000"
+      WEB__BASES__WEB: https://${DOMAIN:?Set DOMAIN}${HTTPS_SUFFIX:-}
+      WEB__BASES__API: https://${DOMAIN:?Set DOMAIN}${HTTPS_SUFFIX:-}/api
+      WEB__BASES__MCP: https://${DOMAIN:?Set DOMAIN}${HTTPS_SUFFIX:-}/mcp
+      WEB__API__URL: http://lorebayd:8081
+      WEB__PROXY__TRUSTED_HOPS: "0"
+      NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: ${ACTIONS_KEY:?Set ACTIONS_KEY}
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch("http://127.0.0.1:3000/", {redirect: "manual"})
+          .then((response) => process.exit(response.status < 500 ? 0 : 1),
+          () => process.exit(1))
+      interval: 5s
+      timeout: 4s
+      start_period: 10s
+      retries: 6
   nginx:
     image: nginx:1.31-alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
     restart: unless-stopped
     depends_on:
       lorebayd:
+        condition: service_healthy
+      web:
         condition: service_healthy
     environment:
       DOMAIN: ${DOMAIN:?Set DOMAIN}
