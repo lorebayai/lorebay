@@ -1317,7 +1317,7 @@ class Suite:
             "internal_listen_address": "127.0.0.1:8081",
             "render_listen_address": "127.0.0.1:8082",
             "bases": {"web": "http://127.0.0.1:8080"},
-            "identity": {"hash_key": secrets.token_hex(32), "login_rate_limit": 1000, "registration_rate_limit": 1000},
+            "identity": {"hash_key": secrets.token_hex(32), "registration_rate_limit": 1000},
         }
         self.execute(name, "sh", "-c", "cat > /work/config.json", input=json.dumps(config))
         self.execute(name, "sh", "-c", "/work/lorebayd --config /work/config.json > /work/server.log 2>&1 &")

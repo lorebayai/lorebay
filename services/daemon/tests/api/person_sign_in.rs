@@ -1,10 +1,10 @@
 use std::time::Duration;
 
-use reqwest::{Method, StatusCode};
+use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use tokio::time::sleep;
 
-use crate::helpers::{Server, Settings, TEST_PASSWORD, TEST_USERNAME, namespace_path};
+use crate::helpers::{Server, Settings, TEST_PASSWORD, TEST_USERNAME, namespace_path, two_people};
 
 #[tokio::test]
 async fn log_in_returns_access_and_refresh_tokens_when_password_matches() {
@@ -273,28 +273,43 @@ async fn log_in_succeeds_when_removed_account_is_added_back() {
 }
 
 #[tokio::test]
-async fn log_in_fails_when_rate_limit_is_exceeded() {
-    let server = Server::start_with_settings(Settings::builder().rate_limit(1_u32).build()).await;
-    let tokens = server.tokens().await;
+async fn log_in_waits_after_failures_by_address_and_username() {
+    let server = two_people().await;
+    assert_password_base_waits(&server).await;
+    assert_password_reset_keeps_username_count(&server).await;
+    assert_password_username_across_addresses(&server).await;
+    assert_password_later_wait_and_username_cap(&server).await;
+    server.stop().await;
+}
+
+async fn assert_password_base_waits(server: &Server) {
+    let unauthorized = json!({
+        "type": "about:blank",
+        "title": "Unauthorized",
+        "status": 401,
+        "code": "auth.unauthorized",
+        "errors": []
+    });
+    for _ in 0..5 {
+        let response = server.log_in(TEST_USERNAME, "wrong password").await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(response.json::<Value>().await.unwrap(), unauthorized);
+    }
+    assert_rate_limited(server.log_in(TEST_USERNAME, TEST_PASSWORD).await, None).await;
+    assert_rate_limited(server.log_in("unknown", "wrong password").await, None).await;
+    sleep(Duration::from_millis(1100)).await;
+    assert_eq!(
+        server
+            .log_in(TEST_USERNAME, "wrong password")
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_rate_limited(server.log_in(TEST_USERNAME, TEST_PASSWORD).await, Some(2)).await;
+    sleep(Duration::from_millis(2100)).await;
     let response = server.log_in(TEST_USERNAME, TEST_PASSWORD).await;
-    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
-    assert!(
-        (1..=61).contains(
-            &response.headers()["retry-after"]
-                .to_str()
-                .unwrap()
-                .parse::<u64>()
-                .unwrap()
-        )
-    );
-    assert_eq!(
-        response.headers()["content-type"],
-        "application/problem+json"
-    );
-    assert_eq!(
-        response.json::<Value>().await.unwrap()["code"],
-        "auth.rate_limited"
-    );
+    assert_eq!(response.status(), StatusCode::OK);
+    let tokens = response.json::<Value>().await.unwrap()["data"].clone();
     assert_eq!(
         server
             .refresh(tokens["refresh_token"].as_str().unwrap())
@@ -302,15 +317,117 @@ async fn log_in_fails_when_rate_limit_is_exceeded() {
             .status(),
         StatusCode::OK
     );
-    let response = server
-        .internal(Method::POST, "/v1/sign-in", "192.0.2.1")
-        .json(&json!({"username": TEST_USERNAME, "password": TEST_PASSWORD}))
-        .send()
-        .await
-        .unwrap();
+}
+
+async fn assert_password_reset_keeps_username_count(server: &Server) {
+    for _ in 0..4 {
+        assert_eq!(
+            server
+                .log_in(TEST_USERNAME, "wrong password")
+                .await
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    assert_rate_limited(server.log_in(TEST_USERNAME, TEST_PASSWORD).await, Some(1)).await;
+}
+
+async fn assert_password_username_across_addresses(server: &Server) {
+    for (address, count) in [("192.0.2.1", 4), ("192.0.2.2", 4), ("192.0.2.3", 2)] {
+        for _ in 0..count {
+            assert_eq!(
+                internal_log_in(server, address, "bob", "wrong password")
+                    .await
+                    .status(),
+                StatusCode::UNAUTHORIZED
+            );
+        }
+    }
+    assert_rate_limited(
+        internal_log_in(server, "192.0.2.4", "bob", TEST_PASSWORD).await,
+        Some(1),
+    )
+    .await;
+    sleep(Duration::from_millis(1100)).await;
+    let response = internal_log_in(server, "192.0.2.4", TEST_USERNAME, TEST_PASSWORD).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert!(response.json::<Value>().await.unwrap()["data"]["refresh_token"].is_string());
-    server.stop().await;
+}
+
+async fn assert_password_later_wait_and_username_cap(server: &Server) {
+    assert_eq!(
+        internal_log_in(server, "192.0.2.1", "bob", "wrong password")
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_rate_limited(
+        internal_log_in(server, "192.0.2.1", "bob", TEST_PASSWORD).await,
+        Some(2),
+    )
+    .await;
+    for (wait_ms, address) in [
+        (2100, "192.0.2.5"),
+        (4100, "192.0.2.6"),
+        (8100, "192.0.2.7"),
+        (16100, "192.0.2.8"),
+        (32100, "192.0.2.9"),
+    ] {
+        sleep(Duration::from_millis(wait_ms)).await;
+        assert_eq!(
+            internal_log_in(server, address, "bob", "wrong password")
+                .await
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    assert_rate_limited(
+        internal_log_in(server, "192.0.2.10", "bob", TEST_PASSWORD).await,
+        Some(60),
+    )
+    .await;
+}
+
+async fn internal_log_in(
+    server: &Server,
+    address: &str,
+    username: &str,
+    password: &str,
+) -> Response {
+    server
+        .internal(Method::POST, "/v1/sign-in", address)
+        .json(&json!({"username": username, "password": password}))
+        .send()
+        .await
+        .unwrap()
+}
+
+async fn assert_rate_limited(response: Response, expected_wait: Option<u64>) {
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    let wait = response.headers()["retry-after"]
+        .to_str()
+        .unwrap()
+        .parse::<u64>()
+        .unwrap();
+    if let Some(expected) = expected_wait {
+        assert_eq!(wait, expected);
+    } else {
+        assert!(wait >= 1);
+    }
+    assert_eq!(
+        response.headers()["content-type"],
+        "application/problem+json"
+    );
+    assert_eq!(
+        response.json::<Value>().await.unwrap(),
+        json!({
+            "type": "about:blank",
+            "title": "Too Many Requests",
+            "status": 429,
+            "code": "auth.rate_limited",
+            "errors": []
+        })
+    );
 }
 
 #[tokio::test]

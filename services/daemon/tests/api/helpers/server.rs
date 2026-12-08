@@ -42,10 +42,6 @@ pub struct Settings {
     pub access_seconds: u64,
     #[builder(default = 2_592_000)]
     pub refresh_seconds: u64,
-    #[builder(default = 10)]
-    pub rate_limit: u32,
-    #[builder(default = 60)]
-    pub rate_window_seconds: u64,
 }
 
 pub struct Server {
@@ -164,8 +160,6 @@ impl Server {
         Self::configured(|config| {
             config["identity"]["access_token_lifetime_seconds"] = json!(settings.access_seconds);
             config["identity"]["refresh_token_lifetime_seconds"] = json!(settings.refresh_seconds);
-            config["identity"]["login_rate_limit"] = json!(settings.rate_limit);
-            config["identity"]["login_rate_window_seconds"] = json!(settings.rate_window_seconds);
         })
         .await
     }

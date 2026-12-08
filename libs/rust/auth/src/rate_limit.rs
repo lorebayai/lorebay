@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 use aws_lc_rs::hmac;
-use lorebay_http::{AttemptLimit, Decision, RateLimitStore};
+use lorebay_http::{AttemptLimit, Decision, DoublingWait, RateLimitStore};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
@@ -13,6 +13,7 @@ pub(crate) const DEVICE_SIGN_IN_PREFIX: &str = "device-sign-in";
 pub(crate) const DEVICE_VERIFICATION_PREFIX: &str = "device-verification";
 pub(crate) const REGISTRATION_PREFIX: &str = "registration";
 pub(crate) const SIGN_IN_PREFIX: &str = "sign-in";
+pub(crate) const SIGN_IN_USERNAME_PREFIX: &str = "sign-in-username";
 
 #[derive(Debug, Error)]
 pub(crate) enum RateLimitError {
@@ -34,6 +35,23 @@ impl FixedRateLimit {
         Self::builder()
             .window(window)
             .limit(AttemptLimit::builder().attempts(attempts).build())
+            .build()
+    }
+
+    pub(crate) fn doubling(
+        window: Duration,
+        attempts: NonZeroU32,
+        first: Duration,
+        cap: Duration,
+    ) -> Self {
+        Self::builder()
+            .window(window)
+            .limit(
+                AttemptLimit::builder()
+                    .attempts(attempts)
+                    .wait(Some(DoublingWait::builder().first(first).cap(cap).build()))
+                    .build(),
+            )
             .build()
     }
 }
@@ -74,6 +92,20 @@ impl HashKey {
     }
 }
 
+pub(crate) async fn precheck_rate_limit(
+    store: &dyn RateLimitStore,
+    key: &LimiterKey,
+) -> Result<(), RateLimitError> {
+    match store
+        .check(&key.0)
+        .await
+        .map_err(RateLimitError::Unavailable)?
+    {
+        Decision::Allowed => Ok(()),
+        Decision::Limited { retry_after } => Err(RateLimitError::Exceeded { retry_after }),
+    }
+}
+
 pub(crate) async fn check_rate_limit(
     store: &dyn RateLimitStore,
     key: &LimiterKey,
@@ -87,4 +119,56 @@ pub(crate) async fn check_rate_limit(
         Decision::Allowed => Ok(()),
         Decision::Limited { retry_after } => Err(RateLimitError::Exceeded { retry_after }),
     }
+}
+
+pub(crate) async fn check_two_rate_limits(
+    store: &dyn RateLimitStore,
+    first: &LimiterKey,
+    second: &LimiterKey,
+) -> Result<(), RateLimitError> {
+    let first_decision = store
+        .check(&first.0)
+        .await
+        .map_err(RateLimitError::Unavailable)?;
+    let second_decision = store
+        .check(&second.0)
+        .await
+        .map_err(RateLimitError::Unavailable)?;
+    let later = [first_decision, second_decision]
+        .into_iter()
+        .filter_map(|decision| match decision {
+            Decision::Allowed => None,
+            Decision::Limited { retry_after } => Some(retry_after),
+        })
+        .max();
+    match later {
+        Some(retry_after) => Err(RateLimitError::Exceeded { retry_after }),
+        None => Ok(()),
+    }
+}
+
+pub(crate) async fn hit_two_rate_limits(
+    store: &dyn RateLimitStore,
+    first: (&LimiterKey, &FixedRateLimit),
+    second: (&LimiterKey, &FixedRateLimit),
+) -> Result<(), RateLimitError> {
+    store
+        .hit(&first.0.0, first.1.window, &first.1.limit)
+        .await
+        .map_err(RateLimitError::Unavailable)?;
+    store
+        .hit(&second.0.0, second.1.window, &second.1.limit)
+        .await
+        .map_err(RateLimitError::Unavailable)?;
+    Ok(())
+}
+
+pub(crate) async fn reset_rate_limit(
+    store: &dyn RateLimitStore,
+    key: &LimiterKey,
+) -> Result<(), RateLimitError> {
+    store
+        .reset(&key.0)
+        .await
+        .map_err(RateLimitError::Unavailable)
 }

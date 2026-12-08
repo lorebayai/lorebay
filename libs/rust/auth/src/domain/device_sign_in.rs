@@ -21,6 +21,7 @@ use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::device_sign_in_request::{ActiveModel, Model};
 use crate::rate_limit::{
     DEVICE_SIGN_IN_PREFIX, DEVICE_VERIFICATION_PREFIX, RateLimitError, check_rate_limit,
+    precheck_rate_limit,
 };
 use crate::repository::device_sign_in_request::DeviceSignInRequestRepository;
 
@@ -145,15 +146,11 @@ pub(crate) async fn read_device_request(
     input: DeviceVerification,
 ) -> Result<DeviceDetails, DeviceError> {
     caller.person()?;
-    check_rate_limit(
-        state.identity.rate_limits.as_ref(),
-        &state
-            .identity
-            .hash_key
-            .limiter_key(DEVICE_VERIFICATION_PREFIX, &address_key(input.address)),
-        &state.identity.device_verification_window,
-    )
-    .await?;
+    let key = state
+        .identity
+        .hash_key
+        .limiter_key(DEVICE_VERIFICATION_PREFIX, &address_key(input.address));
+    precheck_rate_limit(state.identity.rate_limits.as_ref(), &key).await?;
     let normalized = normalize_user_code(&input.user_code);
     let now = now_millis().map_err(anyhow::Error::from)?;
     let row = DeviceSignInRequestRepository::builder()
@@ -163,8 +160,16 @@ pub(crate) async fn read_device_request(
         .await?
         .filter(|row| {
             wire_time(row.expires_at) > now && row.status == DeviceStatus::Pending.as_str()
-        })
-        .ok_or(DeviceError::InvalidUserCode)?;
+        });
+    let Some(row) = row else {
+        check_rate_limit(
+            state.identity.rate_limits.as_ref(),
+            &key,
+            &state.identity.device_verification_window,
+        )
+        .await?;
+        return Err(DeviceError::InvalidUserCode);
+    };
     Ok(DeviceDetails::builder()
         .user_code(display_user_code(&normalized))
         .created_at(wire_time(row.created_at))
@@ -179,15 +184,11 @@ pub(crate) async fn decide_device_request(
     decision: DeviceDecision,
 ) -> Result<(), DeviceError> {
     let caller = caller.person()?;
-    check_rate_limit(
-        state.identity.rate_limits.as_ref(),
-        &state
-            .identity
-            .hash_key
-            .limiter_key(DEVICE_VERIFICATION_PREFIX, &address_key(input.address)),
-        &state.identity.device_verification_window,
-    )
-    .await?;
+    let key = state
+        .identity
+        .hash_key
+        .limiter_key(DEVICE_VERIFICATION_PREFIX, &address_key(input.address));
+    precheck_rate_limit(state.identity.rate_limits.as_ref(), &key).await?;
     let transaction = begin_write(database).await?;
     let link = lock_account_link(
         &transaction,
@@ -204,8 +205,18 @@ pub(crate) async fn decide_device_request(
         .await?
         .filter(|row| {
             wire_time(row.expires_at) > now && row.status == DeviceStatus::Pending.as_str()
-        })
-        .ok_or(DeviceError::InvalidUserCode)?;
+        });
+    let Some(row) = row else {
+        // Release credential locks and the write pool before recording the limiter hit.
+        transaction.rollback().await?;
+        check_rate_limit(
+            state.identity.rate_limits.as_ref(),
+            &key,
+            &state.identity.device_verification_window,
+        )
+        .await?;
+        return Err(DeviceError::InvalidUserCode);
+    };
     let mut model: ActiveModel = row.into();
     let status = match decision {
         DeviceDecision::Approve => {

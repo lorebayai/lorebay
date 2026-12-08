@@ -86,6 +86,17 @@ that depends on a crate under `libs/rust/` can observe.
   SQLite keeps counters in memory; Postgres shares them across restarts
   and processes. A limiter database timeout answers 503 `server.timeout`
   with `Retry-After: 1`.
+- **Breaking:** `identity.login_rate_limit` and
+  `identity.login_rate_window_seconds` are removed; unknown keys inside a
+  section refuse startup. Failed password sign-ins wait 1 second doubling up
+  to 15 minutes after 5 failures per address, and up to 1 minute after 10
+  failures per username, within 15-minute windows, checked before verifying
+  passwords and refusing with 429 `auth.rate_limited` and `Retry-After`.
+  Successful sign-in resets only the address count.
+- Device verification (`POST /v1/device-sign-in-request` and
+  `POST /v1/device-sign-in-decision`) checks the wrong-code limit before
+  lookup, counts only unknown, expired or already decided codes, and returns
+  404 `not_found.generic` instead of 400.
 - Item keys use one letter: tasks `T-1`, Knowledge entries `K-1`, requests
   `R-1` and files `F-1`.
 - Web API task, Knowledge, request and file paths take an item's key or its
@@ -257,6 +268,9 @@ that depends on a crate under `libs/rust/` can observe.
   `Identity::new` validates it. `AuthState.rate_limits` is removed; Identity
   holds the limiter and its prebuilt registration window. Auth routes require
   the listener's `ClientIp` extension.
+- **Breaking:** `lorebay_auth::Config` removes `login_rate_limit` and
+  `login_rate_window_seconds`, and `DeviceError::InvalidUserCode` maps to
+  404 `not_found.generic`.
 - **Breaking:** The `account_id` foreign keys of `person_sign_in`,
   `agent_sign_in`, `oauth_code` and `device_sign_in_request` reference
   `account`; recreate existing databases. `PersonCaller.account_id` and

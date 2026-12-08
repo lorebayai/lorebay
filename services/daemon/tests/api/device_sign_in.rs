@@ -8,8 +8,8 @@ use tokio::time::sleep;
 use url::Url;
 
 use crate::helpers::{
-    Server, TEST_PASSWORD, api, create_space, namespace_path, namespace_space_path, oauth, request,
-    wait_for_postgres_locks,
+    Server, TEST_PASSWORD, api, assert_problem, create_space, namespace_path, namespace_space_path,
+    oauth, request, wait_for_postgres_locks,
 };
 
 const CLI_CLIENT: &str = "lorebay-cli";
@@ -163,10 +163,12 @@ async fn exchange_device_code_returns_person_sign_in_when_person_approved() {
         StatusCode::OK
     );
     assert_decision(decide(&server, &codes, &person, "approve").await).await;
-    assert_eq!(
-        decide(&server, &codes, &person, "decline").await.status(),
-        StatusCode::BAD_REQUEST
-    );
+    assert_problem(
+        decide(&server, &codes, &person, "decline").await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
     assert_eq!(
         server.log_out(Some(token(&person))).await.status(),
         StatusCode::OK
@@ -190,10 +192,12 @@ async fn exchange_device_code_fails_when_person_declined() {
     let codes = codes(&server).await;
     let person = server.tokens().await;
     assert_decision(decide(&server, &codes, &person, "decline").await).await;
-    assert_eq!(
-        decide(&server, &codes, &person, "approve").await.status(),
-        StatusCode::BAD_REQUEST
-    );
+    assert_problem(
+        decide(&server, &codes, &person, "approve").await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
     assert_error(exchange(&server, CLI_CLIENT, &codes).await, "access_denied").await;
     server.stop().await;
 }
@@ -207,16 +211,18 @@ async fn exchange_device_code_fails_when_request_is_expired() {
         .await;
     assert_error(exchange(&server, CLI_CLIENT, &codes).await, "expired_token").await;
     let person = server.tokens().await;
-    assert_eq!(
-        read(&server, codes["user_code"].as_str().unwrap(), &person)
-            .await
-            .status(),
-        StatusCode::BAD_REQUEST
-    );
-    assert_eq!(
-        decide(&server, &codes, &person, "approve").await.status(),
-        StatusCode::BAD_REQUEST
-    );
+    assert_problem(
+        read(&server, codes["user_code"].as_str().unwrap(), &person).await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    assert_problem(
+        decide(&server, &codes, &person, "approve").await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
     server.stop().await;
 }
 
@@ -245,25 +251,36 @@ async fn read_device_request_fails_when_user_code_is_unknown() {
     })
     .await;
     let person = server.tokens().await;
-    let response = read(&server, "AAAA-AAAA", &person).await;
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_wrong_code_limits(&server, &person).await;
+    assert_decided_and_lapsed_codes_count(&server, &person).await;
+    server.stop().await;
+}
+
+async fn assert_wrong_code_limits(server: &Server, person: &Value) {
+    let codes = codes(server).await;
     assert_eq!(
-        response.json::<Value>().await.unwrap()["errors"][0]["field"],
-        "user_code"
+        read(server, codes["user_code"].as_str().unwrap(), person)
+            .await
+            .status(),
+        StatusCode::OK
     );
-    let unknown = json!({"user_code":"AAAA-AAAA"});
-    assert_eq!(
-        decide(&server, &unknown, &person, "approve").await.status(),
-        StatusCode::BAD_REQUEST
-    );
-    let codes = codes(&server).await;
-    let response = read(&server, codes["user_code"].as_str().unwrap(), &person).await;
-    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
-    assert!(response.headers().contains_key("retry-after"));
-    assert_eq!(
-        decide(&server, &codes, &person, "approve").await.status(),
-        StatusCode::TOO_MANY_REQUESTS
-    );
+    assert_problem(
+        read(server, "AAAA-AAAA", person).await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    let unknown = json!({"user_code": "AAAA-AAAA"});
+    assert_problem(
+        decide(server, &unknown, person, "approve").await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    assert_rate_limited_code(read(server, "AAAA-AAAA", person).await).await;
+    assert_rate_limited_code(read(server, codes["user_code"].as_str().unwrap(), person).await)
+        .await;
+    assert_rate_limited_code(decide(server, &codes, person, "approve").await).await;
     for (path, body) in [
         (
             "/v1/device-sign-in-request",
@@ -281,20 +298,42 @@ async fn read_device_request_fails_when_user_code_is_unknown() {
             .send()
             .await
             .unwrap();
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        assert_eq!(
-            response.json::<Value>().await.unwrap()["errors"][0]["field"],
-            "user_code"
-        );
+        assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
     }
     sleep(Duration::from_millis(1100)).await;
     assert_eq!(
-        read(&server, codes["user_code"].as_str().unwrap(), &person)
+        read(server, codes["user_code"].as_str().unwrap(), person)
             .await
             .status(),
         StatusCode::OK
     );
-    server.stop().await;
+}
+
+async fn assert_decided_and_lapsed_codes_count(server: &Server, person: &Value) {
+    let lapsed = codes(server).await;
+    server
+        .expire_oauth_credential("device_sign_in_request", "expires_at")
+        .await;
+    let decided = codes(server).await;
+    assert_decision(decide(server, &decided, person, "approve").await).await;
+    assert_problem(
+        read(server, decided["user_code"].as_str().unwrap(), person).await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    assert_problem(
+        decide(server, &lapsed, person, "approve").await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    assert_rate_limited_code(read(server, "AAAA-AAAA", person).await).await;
+}
+
+async fn assert_rate_limited_code(response: Response) {
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(response.headers().contains_key("retry-after"));
 }
 
 #[tokio::test]

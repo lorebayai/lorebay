@@ -23,12 +23,6 @@ pub struct Config {
     /// Refresh-token lifetime in seconds.
     #[builder(default = DEFAULT_REFRESH_TOKEN_LIFETIME_SECONDS)]
     pub refresh_token_lifetime_seconds: u64,
-    /// Maximum password sign-in attempts per client address in each window; must be positive.
-    #[builder(default = DEFAULT_LOGIN_RATE_LIMIT)]
-    pub login_rate_limit: u32,
-    /// Password sign-in rate window in seconds.
-    #[builder(default = DEFAULT_LOGIN_RATE_WINDOW_SECONDS)]
-    pub login_rate_window_seconds: u64,
     /// Maximum UTF-8 byte length of a registered client name.
     #[builder(default = DEFAULT_REGISTRATION_CLIENT_NAME_MAX_BYTES)]
     pub registration_client_name_max_bytes: usize,
@@ -88,8 +82,6 @@ impl Default for Config {
 
 const DEFAULT_ACCESS_TOKEN_LIFETIME_SECONDS: u64 = 900;
 const DEFAULT_REFRESH_TOKEN_LIFETIME_SECONDS: u64 = 2_592_000;
-const DEFAULT_LOGIN_RATE_LIMIT: u32 = 10;
-const DEFAULT_LOGIN_RATE_WINDOW_SECONDS: u64 = 60;
 const DEFAULT_REGISTRATION_RATE_LIMIT: u32 = 10;
 const DEFAULT_REGISTRATION_RATE_WINDOW_SECONDS: u64 = 3600;
 const DEFAULT_REGISTRATION_CLIENT_NAME_MAX_BYTES: usize = 256;
