@@ -11,6 +11,7 @@ pub use migration::*;
 pub use migrations::*;
 pub use org_directory::*;
 pub use refusals::ServerError;
+pub use signature::*;
 
 mod app_state;
 mod bases;
@@ -43,5 +44,6 @@ mod release_gates;
 mod repository;
 mod router;
 mod server_setting;
+mod signature;
 mod web_api_state;
 mod web_proxy;

@@ -1,17 +1,27 @@
 use std::collections::BTreeMap;
+use std::convert::Infallible;
 use std::fs::{self, File};
+use std::io;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::task::Poll;
+use std::thread;
+use std::time::Duration;
 
-use axum::body::{Body, to_bytes};
+use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::State;
 use axum::http::{Request, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use futures_util::{StreamExt, stream};
 use lorebay_config::{SectionSources, SectionsError};
 use lorebay_http::RouteLimits;
-use lorebay_server::{HostRoute, Listener, Server, ServerConfig};
+use lorebay_problem::{ErrorCode, Problem};
+use lorebay_server::{HostRoute, Listener, Server, ServerConfig, SignatureCheck};
 use lorebay_types::{Released, Surface};
 use serde_json::{Value, json};
+use tokio::time::{sleep, timeout};
 use tower::ServiceExt;
 use tracing::instrument::WithSubscriber;
 
@@ -304,6 +314,356 @@ async fn unreleased_surface_answers_not_released() {
         .unwrap();
     assert_unsupported(router.oneshot(oversized).await.unwrap(), "personal_spaces").await;
     fixture.close().await;
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one callback signature scenario covers gate states and bounded body inputs"
+)]
+async fn callback_signature_is_checked_before_the_release_gate() {
+    let signature = SignatureCheck::new(|headers, body| {
+        if headers.get("ref-signature").map(|value| value.as_bytes())
+            == Some([b"signed:", body].concat().as_slice())
+        {
+            return Ok(());
+        }
+        Err(Problem::builder()
+            .code(
+                ErrorCode::builder()
+                    .code("ref.signature_invalid")
+                    .status(401_u16)
+                    .title("Invalid signature")
+                    .exit_code(3_u8)
+                    .build(),
+            )
+            .detail("The callback signature is missing or invalid.")
+            .build())
+    });
+    let request = |path: &str, signature: Option<&str>, body: Body| {
+        let mut builder =
+            Request::post(format!("/api/v1/ref/{path}")).header("content-type", "application/json");
+        if let Some(signature) = signature {
+            builder = builder.header("ref-signature", signature);
+        }
+        builder.body(body).unwrap()
+    };
+    let body = r#"{"ref":1}"#;
+    let signed = Some(r#"signed:{"ref":1}"#);
+    let wrong_method = |mut request: Request<Body>| {
+        *request.method_mut() = "GET".parse().unwrap();
+        request
+    };
+    let empty_stream = || {
+        Body::from_stream(stream::poll_fn(|_| {
+            Poll::Ready(None::<Result<Bytes, Infallible>>)
+        }))
+    };
+    let mut failures = Vec::new();
+    for released in [false, true] {
+        let mut fixture = Fixture::new().await;
+        if !released {
+            fixture.config.release.insert("ref_callbacks".into(), false);
+        }
+        let calls = Arc::new(AtomicUsize::new(0));
+        let declared_polls = Arc::new(AtomicUsize::new(0));
+        let routes = [
+            ("/v1/ref/callbacks", Some(Surface("ref_callbacks"))),
+            ("/v1/ref/plain", None),
+            ("/v1/ref/bounded", Some(Surface("ref_callbacks"))),
+            ("/v1/ref/idle", Some(Surface("ref_callbacks"))),
+            ("/v1/ref/zero", Some(Surface("ref_callbacks"))),
+            ("/v1/ref/completion", Some(Surface("ref_callbacks"))),
+            ("/v1/ref/ended", None),
+            ("/v1/ref/delayed", None),
+            ("/v1/ref/handler", None),
+            ("/v1/ref/custom", None),
+        ]
+        .into_iter()
+        .map(|(path, surface)| {
+            let calls = calls.clone();
+            let mut limits = RouteLimits::builder().build();
+            match path.rsplit('/').next().unwrap() {
+                "bounded" => {
+                    limits.body_limit = 8;
+                    limits.body_idle = Duration::from_millis(50);
+                    limits.body_whole = Some(Duration::from_millis(100));
+                }
+                "idle" => {
+                    limits.body_idle = Duration::from_millis(50);
+                    limits.body_whole = None;
+                }
+                "zero" | "ended" => limits.body_whole = Some(Duration::ZERO),
+                "completion" | "delayed" => {
+                    limits.body_whole = Some(Duration::from_millis(20));
+                    limits.timeout = Duration::from_millis(300);
+                }
+                "handler" => limits.timeout = Duration::from_millis(20),
+                _ => {}
+            }
+            let delay = if path.ends_with("delayed") || path.ends_with("handler") {
+                Duration::from_millis(80)
+            } else {
+                Duration::ZERO
+            };
+            let fallback_calls = calls.clone();
+            let handler = post(move |request: Request<Body>| async move {
+                calls.fetch_add(1, Ordering::SeqCst);
+                sleep(delay).await;
+                to_bytes(request.into_body(), usize::MAX).await.unwrap()
+            });
+            let custom_fallback = move || async move {
+                fallback_calls.fetch_add(1, Ordering::SeqCst);
+                (StatusCode::IM_A_TEAPOT, "custom fallback")
+            };
+            let handler = if path.ends_with("custom") {
+                handler.fallback(custom_fallback)
+            } else {
+                handler
+            };
+            HostRoute::builder()
+                .listener(Listener::Public)
+                .path(path)
+                .surface(surface)
+                .signature(Some(signature.clone()))
+                .limits(limits)
+                .router(Router::new().route("/", handler))
+                .build()
+        })
+        .collect();
+        let router = Server::builder(fixture.config.clone())
+            .release(&[Surface("ref_callbacks")])
+            .routes(routes)
+            .build()
+            .await
+            .unwrap();
+        let mut media = request("callbacks", Some("signed:"), empty_stream());
+        media
+            .headers_mut()
+            .insert("content-type", "text/plain".parse().unwrap());
+        let mut missing_media = request("callbacks", Some("signed:"), empty_stream());
+        missing_media.headers_mut().remove("content-type");
+        let mut cases = if released {
+            vec![
+                (
+                    "g",
+                    request("callbacks", Some("wrong"), Body::from(body)),
+                    401,
+                ),
+                ("h", request("callbacks", signed, Body::from(body)), 200),
+                (
+                    "open_method_bad",
+                    wrong_method(request("callbacks", Some("wrong"), Body::from(body))),
+                    401,
+                ),
+                (
+                    "open_method_good",
+                    wrong_method(request("callbacks", signed, Body::from(body))),
+                    405,
+                ),
+                ("open_empty_media", media, 415),
+                ("open_empty_missing_media", missing_media, 415),
+            ]
+        } else {
+            let mut bearer = request("callbacks", signed, Body::from(body));
+            bearer
+                .headers_mut()
+                .insert("authorization", "Bearer bad".parse().unwrap());
+            let mut wrong_media = request("callbacks", signed, Body::from(body));
+            wrong_media
+                .headers_mut()
+                .insert("content-type", "text/plain".parse().unwrap());
+            let polls = declared_polls.clone();
+            let mut declared_bytes = Some(Bytes::from_static(b"123456789"));
+            let unread = Body::from_stream(stream::poll_fn(move |_| {
+                polls.fetch_add(1, Ordering::SeqCst);
+                Poll::Ready(declared_bytes.take().map(Ok::<_, Infallible>))
+            }));
+            let mut declared = request("bounded", Some("signed:123456789"), unread);
+            declared
+                .headers_mut()
+                .insert("content-length", "9".parse().unwrap());
+            let chunks = Body::from_stream(stream::iter([
+                Ok::<_, Infallible>(Bytes::from_static(b"1234")),
+                Ok(Bytes::from_static(b"56789")),
+            ]));
+            let idle = Body::from_stream(stream::pending::<Result<Bytes, Infallible>>());
+            let empty_frames = Body::from_stream(stream::unfold((), |()| async {
+                sleep(Duration::from_millis(20)).await;
+                Some((Ok::<_, Infallible>(Bytes::new()), ()))
+            }));
+            let slow = Body::from_stream(stream::iter(0..7).then(|_| async {
+                sleep(Duration::from_millis(20)).await;
+                Ok::<_, Infallible>(Bytes::from_static(b"x"))
+            }));
+            let late_eof = Body::from_stream(stream::poll_fn(|_| {
+                thread::sleep(Duration::from_millis(30));
+                Poll::Ready(None::<Result<Bytes, Infallible>>)
+            }));
+            let late_error = Body::from_stream(stream::poll_fn(|_| {
+                thread::sleep(Duration::from_millis(30));
+                Poll::Ready(Some(Err::<Bytes, _>(io::Error::other("body read failed"))))
+            }));
+            vec![
+                ("a", request("callbacks", None, Body::from(body)), 401),
+                (
+                    "b",
+                    request("callbacks", Some("wrong"), Body::from(body)),
+                    401,
+                ),
+                ("c", request("callbacks", signed, Body::from(body)), 501),
+                ("d", bearer, 501),
+                ("e", wrong_media, 501),
+                (
+                    "f",
+                    wrong_method(request("callbacks", signed, Body::from(body))),
+                    501,
+                ),
+                ("i", request("plain", Some("wrong"), Body::from(body)), 401),
+                ("j", request("plain", signed, Body::from(body)), 200),
+                (
+                    "plain_method_bad",
+                    wrong_method(request("plain", Some("wrong"), Body::from(body))),
+                    401,
+                ),
+                (
+                    "plain_method_good",
+                    wrong_method(request("plain", signed, Body::from(body))),
+                    405,
+                ),
+                (
+                    "custom_method_bad",
+                    wrong_method(request("custom", Some("wrong"), Body::from(body))),
+                    401,
+                ),
+                (
+                    "custom_method_good",
+                    wrong_method(request("custom", signed, Body::from(body))),
+                    418,
+                ),
+                (
+                    "k",
+                    request("bounded", Some("signed:123456789"), chunks),
+                    413,
+                ),
+                ("k2", declared, 413),
+                ("l", request("idle", Some("signed:"), idle), 408),
+                (
+                    "empty_frames",
+                    request("idle", Some("signed:"), empty_frames),
+                    408,
+                ),
+                ("m", request("bounded", Some("signed:xxxxxxx"), slow), 408),
+                ("zero_ready", request("zero", signed, Body::from(body)), 408),
+                (
+                    "late_eof",
+                    request("completion", Some("signed:"), late_eof),
+                    408,
+                ),
+                (
+                    "late_error",
+                    request("completion", Some("signed:"), late_error),
+                    408,
+                ),
+                (
+                    "ended",
+                    request("ended", Some("signed:"), Body::empty()),
+                    200,
+                ),
+                ("delayed", request("delayed", signed, Body::from(body)), 200),
+                (
+                    "handler_timeout",
+                    request("handler", signed, Body::from(body)),
+                    503,
+                ),
+                ("closed_empty_media", media, 501),
+                ("closed_empty_missing_media", missing_media, 501),
+            ]
+        };
+        if !released {
+            let mut plain_media = request("plain", Some("signed:"), empty_stream());
+            plain_media
+                .headers_mut()
+                .insert("content-type", "text/plain".parse().unwrap());
+            cases.push(("plain_empty_media", plain_media, 415));
+        }
+        for (row, request, expected) in cases {
+            let before = calls.load(Ordering::SeqCst);
+            let response = timeout(Duration::from_secs(1), router.clone().oneshot(request)).await;
+            let Ok(response) = response else {
+                failures.push(format!(
+                    "row {row}: expected {expected}, reached the finite test guard"
+                ));
+                continue;
+            };
+            let response = response.unwrap();
+            if response.status().as_u16() != expected {
+                failures.push(format!(
+                    "row {row}: expected {expected}, got {}",
+                    response.status()
+                ));
+                continue;
+            }
+            let entered = usize::from(matches!(expected, 200 | 418 | 503));
+            assert_eq!(calls.load(Ordering::SeqCst), before + entered, "row {row}");
+            assert_eq!(
+                declared_polls.load(Ordering::SeqCst),
+                0,
+                "row k2 body must remain unpolled"
+            );
+            if expected == 501 {
+                assert_unsupported(response, "ref_callbacks").await;
+                continue;
+            }
+            if expected == 200 || expected == 418 {
+                let expected_body = match row {
+                    "ended" => "",
+                    "custom_method_good" => "custom fallback",
+                    _ => body,
+                };
+                assert_eq!(
+                    to_bytes(response.into_body(), usize::MAX).await.unwrap(),
+                    expected_body,
+                    "row {row}"
+                );
+                continue;
+            }
+            assert_eq!(
+                response.headers()["content-type"],
+                "application/problem+json"
+            );
+            if expected == 503 {
+                assert_eq!(response.headers()["retry-after"], "1");
+            }
+            let media_detail = if row.ends_with("missing_media") {
+                "This call doesn't take a body without a Content-Type."
+            } else {
+                "This call doesn't take text/plain."
+            };
+            let expected = match expected {
+                401 => json!({"type":"about:blank", "title":"Invalid signature", "status":401,
+                    "code":"ref.signature_invalid", "exit_code":3,
+                    "detail":"The callback signature is missing or invalid."}),
+                405 => json!({"type":"about:blank", "title":"Method Not Allowed", "status":405,
+                    "code":"http.method_not_allowed", "errors":[]}),
+                413 => json!({"type":"about:blank", "title":"Payload too large", "status":413,
+                    "code":"validation.payload_too_large", "exit_code":2,
+                    "detail":"This is larger than 8 bytes, the most this call takes."}),
+                415 => json!({"type":"about:blank", "title":"Unsupported media type", "status":415,
+                    "code":"validation.unsupported_media_type", "exit_code":2, "detail":media_detail}),
+                408 => json!({"type":"about:blank", "title":"Request timeout", "status":408,
+                    "code":"request.timeout", "exit_code":8,
+                    "detail":"The call took too long to arrive. Try again."}),
+                503 => json!({"type":"about:blank", "title":"Server busy", "status":503,
+                    "code":"server.timeout", "exit_code":8,
+                    "detail":"Lorebay is busy. Try again in a moment."}),
+                _ => panic!("unexpected case"),
+            };
+            assert_eq!(response_json(response).await, expected, "row {row}");
+        }
+        fixture.close().await;
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[tokio::test]

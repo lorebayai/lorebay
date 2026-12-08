@@ -550,7 +550,7 @@ async fn read_task(server: &Server, agent: &Value, task: &Value) -> Value {
         server,
         agent,
         "get_task",
-        json!({"space":SPACE, "key":task["key"]}),
+        json!({"space":SPACE, "task_id":task["task_id"]}),
     )
     .await
 }

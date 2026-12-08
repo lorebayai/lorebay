@@ -89,12 +89,12 @@ Core defaults remain fixed; config overrides apply to both tables.
 Routes and workers read `lorebay_types::Released` from state or `Parts`.
 
 `HostRoute.listener` selects `Public` or `Internal`; optional `surface` gates
-its routes. The builder defaults `surface` to `None` and `limits` to
-`RouteLimits::builder().build()`: JSON, 1 MiB bodies, 30s body idle, 120s
-whole body and 30s handler timeout. Each group's custom limits apply
-independently, including `body_whole: None`. Closed surfaces answer 501
-`server.feature_unsupported` with `exit_code: 7` before method, media-type
-or body checks, after verifying any sent bearer where a verifier exists.
-`internal_only` confines OSS routes to Internal; wrap it in `apply_problems`.
-A surfaced host group must not contain `internal_only`; an Internal-only
-group selects `Listener::Internal`. Health stays ungated.
+its routes; optional `signature` checks callbacks. Limits default to JSON,
+1 MiB bodies, 30s body idle, 120s whole body and 30s handler timeout.
+Each group's limits apply independently, including `body_whole: None`.
+Closed surfaces answer 501 `server.feature_unsupported` (`exit_code: 7`)
+before method/media checks. Signed routes first read within body limits,
+then check the signature, returning its 401 as is. Unsigned 501 precedes
+body checks, after bearer verification where a verifier exists.
+`internal_only` requires `apply_problems`; surfaced groups cannot use it.
+Internal-only groups select `Listener::Internal`. Health stays ungated.

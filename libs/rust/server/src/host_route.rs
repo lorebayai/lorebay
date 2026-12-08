@@ -3,7 +3,7 @@ use lorebay_http::RouteLimits;
 use lorebay_types::Surface;
 use typed_builder::TypedBuilder;
 
-use crate::AppState;
+use crate::{AppState, SignatureCheck};
 
 /// Capabilities a host's routes contribute to discovery.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -38,4 +38,7 @@ pub struct HostRoute {
     /// The capabilities these routes provide.
     #[builder(default = Vec::new())]
     pub provides: Vec<Capability>,
+    /// Checks external callbacks before the release gate, method and media type, after a bounded body read.
+    #[builder(default = None)]
+    pub signature: Option<SignatureCheck>,
 }

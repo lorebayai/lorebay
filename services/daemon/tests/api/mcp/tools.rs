@@ -116,7 +116,7 @@ async fn call_create_task_returns_task_id_and_key() {
             &server,
             &agent,
             "get_task",
-            json!({"space":SPACE, "key":task_key(1)})
+            json!({"space":SPACE, "task_id":created["task_id"]})
         )
         .await,
         task
@@ -337,7 +337,7 @@ async fn call_list_tasks_returns_tasks_with_reusable_ids() {
 }
 
 #[tokio::test]
-async fn call_get_task_returns_scratchpad_page_when_requested() {
+async fn call_get_task_returns_outline_page_when_requested() {
     let (server, person, agent) = tasks::setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Paged checkpoints").await;
     let mut expected = Vec::new();
@@ -347,7 +347,7 @@ async fn call_get_task_returns_scratchpad_page_when_requested() {
             .push(json!({"time":added["time"], "agent_name":"Research agent", "content":content}));
     }
     let mut arguments =
-        json!({"space":SPACE, "key":task_key(1), "include_scratchpad":true, "page_size":2});
+        json!({"space":SPACE, "task_id":task["task_id"], "include_outline":true, "page_size":2});
     let mut rows = Vec::new();
     loop {
         let page = call(&server, &agent, "get_task", arguments.clone()).await;
@@ -355,7 +355,7 @@ async fn call_get_task_returns_scratchpad_page_when_requested() {
         if let Some(cursor) = arguments["cursor"].as_str() {
             query.push(("cursor", cursor));
         }
-        let mut web = list_page(
+        let web = list_page(
             &server,
             &person,
             &format!("{}/{}", tasks_path(), task_key(1)),
@@ -363,17 +363,9 @@ async fn call_get_task_returns_scratchpad_page_when_requested() {
         )
         .await["data"]
             .clone();
-        let outline = web.as_object_mut().unwrap().remove("outline").unwrap();
-        web["scratchpad"] = outline;
         assert_eq!(page, web);
-        rows.extend(
-            page["scratchpad"]["data"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .cloned(),
-        );
-        if let Some(cursor) = page["scratchpad"]["meta"]["next_cursor"].as_str() {
+        rows.extend(page["outline"]["data"].as_array().unwrap().iter().cloned());
+        if let Some(cursor) = page["outline"]["meta"]["next_cursor"].as_str() {
             arguments["cursor"] = json!(cursor);
         } else {
             break;
@@ -382,7 +374,7 @@ async fn call_get_task_returns_scratchpad_page_when_requested() {
     }
     assert_eq!(rows, expected);
     for field in ["page_size", "cursor"] {
-        let mut arguments = json!({"space":SPACE, "key":task_key(1)});
+        let mut arguments = json!({"space":SPACE, "task_id":task["task_id"]});
         arguments[field] = if field == "page_size" {
             json!(1)
         } else {
