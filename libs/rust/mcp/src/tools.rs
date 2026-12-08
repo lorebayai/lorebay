@@ -31,16 +31,20 @@ pub(super) async fn call(
                 list_tasks(state, caller, &arguments.string("space")?, options, filters).await?,
             )
         }
-        ToolName::GetTask => task_response(
-            read_task(
-                state,
-                caller,
-                &arguments.string("space")?,
-                &arguments.string("key")?,
-                arguments.include()?,
+        ToolName::GetTask => {
+            let space = arguments.string("space")?;
+            let task_id = arguments.string("task_id")?;
+            task_response(
+                read_task(
+                    state,
+                    caller,
+                    &space,
+                    id_only(&task_id),
+                    arguments.include()?,
+                )
+                .await?,
             )
-            .await?,
-        ),
+        }
         ToolName::AddCheckpoint => append(state, caller, &arguments).await,
         ToolName::CreateAgentFile => register(state, caller, &arguments).await,
         ToolName::CompleteAgentFile => complete(state, caller, &arguments).await,
@@ -153,11 +157,20 @@ fn target(task_id: &str) -> TaskTarget<'_> {
     }
 }
 
+// Core reads a key inside the named space; tools take the ID alone, so a key finds no task.
+fn id_only(task_id: &str) -> &str {
+    let is_key = task_id
+        .strip_prefix("T-")
+        .and_then(|number| number.parse::<i64>().ok())
+        .is_some_and(|number| number > 0 && task_id == format!("T-{number}"));
+    if is_key { "" } else { task_id }
+}
+
 fn task_response(read: TaskRead) -> Result<Value, ToolError> {
     let mut result = value(read.task)?;
     result["files"] = value(read.files)?;
     if let Some(outline) = read.outline {
-        result["scratchpad"] = page_response(outline)?;
+        result["outline"] = page_response(outline)?;
     }
     if let Some(results) = read.results {
         result["results"] = page_response(results)?;

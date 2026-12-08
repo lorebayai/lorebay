@@ -139,6 +139,9 @@ that depends on a crate under `libs/rust/` can observe.
   another space's current slug answers 409 `space.slug_taken` with a free
   suggestion. Space answers carry `slug` in place of `key`, and
   `lorebay space` shows it.
+- **Breaking:** MCP `get_task` names its task by `task_id` instead of
+  `key`, and takes `include_outline` instead of `include_scratchpad`.
+  Task answers carry `outline` instead of `scratchpad`.
 
 ### Fixed
 
