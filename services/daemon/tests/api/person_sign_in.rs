@@ -9,8 +9,8 @@ use tokio::time::sleep;
 use uuid::Uuid;
 
 use crate::helpers::{
-    Server, Settings, TEST_PASSWORD, TEST_USERNAME, assert_problem, decode_claims, namespace_path,
-    two_people,
+    Server, Settings, TEST_PASSWORD, TEST_USERNAME, assert_problem, decode_claims, list, login,
+    namespace_path, two_people,
 };
 
 #[tokio::test]
@@ -22,6 +22,18 @@ async fn log_in_returns_access_and_refresh_tokens_when_password_matches() {
     assert_eq!(
         discovery["capabilities"]["sign_in_methods"],
         json!({"password": true, "oidc": [], "email_link": false, "device_code": true})
+    );
+    assert_eq!(discovery["capabilities"]["sign_up"], Value::Null);
+    assert_eq!(discovery["capabilities"]["account"], json!(["password"]));
+    assert_eq!(
+        discovery["capabilities"]["flow_modes"],
+        json!({
+            "sign_up": null,
+            "recovery": null,
+            "email_change": null,
+            "social_sign_in": null,
+            "session_token": null
+        })
     );
     let response = server.log_in(TEST_USERNAME, TEST_PASSWORD).await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -288,6 +300,7 @@ async fn call_web_api_fails_when_access_token_signature_is_invalid() {
 async fn log_in_fails_when_account_was_removed_from_users_file() {
     let server = Server::start().await;
     let tokens = server.tokens().await;
+    let session = create_password_session_ok(&server, DEVICE_A).await;
     let directory = server.stop().await;
     let server = Server::restart_with_users(directory, &[("survivor", TEST_PASSWORD)]).await;
     assert_eq!(
@@ -308,6 +321,16 @@ async fn log_in_fails_when_account_was_removed_from_users_file() {
             .status(),
         StatusCode::UNAUTHORIZED
     );
+    let survivor = login(&server, "survivor").await;
+    let people = list(&server, &survivor, &namespace_path("/people")).await;
+    assert_eq!(people.as_array().unwrap().len(), 1);
+    assert_eq!(people[0]["username"], "survivor");
+    refresh_session_ok(
+        &server,
+        session["refresh_token"].as_str().unwrap(),
+        session["session"]["id"].as_str().unwrap(),
+    )
+    .await;
     server.stop().await;
 }
 
@@ -567,6 +590,15 @@ async fn log_in_returns_same_error_for_unknown_username_when_hash_uses_nondefaul
         response.json::<Value>().await.unwrap(),
         json!({"data": null, "meta": {}})
     );
+    let directory = server.stop().await;
+    let server = Server::restart_configured(directory, |config| {
+        config.as_object_mut().unwrap().remove("users_file");
+        config["org"]["bootstrap"] = json!(true);
+    })
+    .await;
+    let response = server.log_in(TEST_USERNAME, TEST_PASSWORD).await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(response.json::<Value>().await.unwrap(), body);
     server.stop().await;
 }
 

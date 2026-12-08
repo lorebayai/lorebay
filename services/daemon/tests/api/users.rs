@@ -223,11 +223,38 @@ async fn sync_people_keeps_old_work_when_user_is_removed_and_readded() {
     assert_historical_task(&server, &owner, &task).await;
     let directory = server.stop().await;
     let server = Server::restart_with_users(directory, &users).await;
-    assert_readded_bob_cancels_old_task(&server, &people, &task).await;
+    assert_readded_bob_cancels_old_task(&server, &people, &task, &bob_id).await;
+    let directory = server.stop().await;
+    let server = Server::restart_with_users(
+        directory,
+        &[("alice", TEST_PASSWORD), ("robert", TEST_PASSWORD)],
+    )
+    .await;
+    assert_renamed_robert(&server, &people, &alice_id, &bob_id).await;
     server.stop().await;
 }
 
-async fn assert_readded_bob_cancels_old_task(server: &Server, people: &str, task: &Value) {
+async fn assert_renamed_robert(server: &Server, people: &str, alice_id: &str, bob_id: &str) {
+    let owner = server.tokens().await;
+    let _robert = login(server, "robert").await;
+    let listed = walk(server, &owner, people, "1", 99).await;
+    let robert_id = listed[1]["id"].as_str().unwrap();
+    assert_ne!(robert_id, bob_id);
+    assert_eq!(
+        listed,
+        vec![
+            json!({"id": alice_id, "username": "alice"}),
+            json!({"id": robert_id, "username": "robert"}),
+        ]
+    );
+}
+
+async fn assert_readded_bob_cancels_old_task(
+    server: &Server,
+    people: &str,
+    task: &Value,
+    bob_id: &str,
+) {
     let owner = server.tokens().await;
     let bob = login(server, "bob").await;
     assert_eq!(
@@ -249,7 +276,9 @@ async fn assert_readded_bob_cancels_old_task(server: &Server, people: &str, task
     .await;
     assert_eq!(canceled.status(), StatusCode::OK);
     assert_eq!(canceled.json::<Value>().await.unwrap()["person"], "bob");
-    assert_eq!(walk(server, &owner, people, "1", 99).await.len(), 2);
+    let listed = walk(server, &owner, people, "1", 99).await;
+    assert_eq!(listed.len(), 2);
+    assert!(listed.contains(&json!({"id": bob_id, "username": "bob"})));
 }
 
 async fn assert_people_write_refusals(

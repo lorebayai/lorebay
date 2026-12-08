@@ -21,5 +21,4 @@ pub(crate) mod session;
 pub(crate) mod stored;
 pub(crate) mod token;
 mod user_directory;
-pub(crate) mod user_store;
 pub(crate) mod users;

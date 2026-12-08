@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use uuid::Uuid;
 
-use anyhow::{Context, anyhow};
+use anyhow::Context;
 use lorebay_core::{Person, TenantError, lock_tenant_for_write};
 use lorebay_database::Database;
 use lorebay_http::{RateLimitStore, address_key};
@@ -14,20 +14,17 @@ use lorebay_types::{Clock, Parts, Secret, sha256_hex, unix_millis};
 use sea_orm::sea_query::{Expr, Query, UnionType};
 use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, Set, TransactionTrait};
 use thiserror::Error;
-use tokio::task::spawn_blocking;
 use typed_builder::TypedBuilder;
 
 use super::access::{
     PersonCaller, account_matches_identity, active_linked_person, linked_person, lock_account_link,
     tenant_kind,
 };
-use super::account::find_account;
 use super::authorization::CLI_CLIENT_ID;
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::session;
 use super::stored::{DAY_MILLIS, require_stored_id, stored_time, truncate_hour, wire_time};
 use super::token::{Claims, TokenKind, TokenSigner, TokenSubject};
-use super::user_store::UserStore;
 use super::{encode_random_id, primary_key, random_id, random_uuid};
 use crate::entity::person_sign_in::{ActiveModel, Model};
 use crate::entity::{refresh_token_history, session as session_entity};
@@ -42,7 +39,7 @@ use crate::repository::person_sign_in::PersonSignInRepository;
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
 use crate::repository::session::SessionRepository;
 use crate::state::rate_window;
-use crate::{AuthState, Config, OrgTenant};
+use crate::{AccountStore, AuthState, Config, OrgTenant};
 
 pub(super) const CLI_INACTIVITY_MILLIS: i64 = 90 * DAY_MILLIS;
 const REFRESH_REUSED_REASON: &str = "refresh_reused";
@@ -67,7 +64,7 @@ pub(crate) enum LoginError {
 #[builder(field_defaults(setter(into)))]
 pub struct Identity {
     pub(crate) org_tenant: OrgTenant,
-    pub(crate) user_store: Arc<dyn UserStore>,
+    pub(crate) account_store: Arc<dyn AccountStore>,
     pub(crate) signer: TokenSigner,
     pub(crate) rate_limits: Arc<dyn RateLimitStore>,
     pub(crate) hash_key: HashKey,
@@ -97,10 +94,10 @@ impl Identity {
         Ok(Self::builder()
             .hash_key(hash_key)
             .org_tenant(org_tenant)
-            .user_store(
+            .account_store(
                 parts
-                    .get::<Arc<dyn UserStore>>()
-                    .context("missing UserStore")?,
+                    .get::<Arc<dyn AccountStore>>()
+                    .context("missing AccountStore")?,
             )
             .signer(TokenSigner::load(directory, issuer)?)
             .rate_limits(
@@ -180,7 +177,7 @@ pub(super) async fn check_password_attempt(
     address: IpAddr,
     username: &str,
     password: &Secret<String>,
-) -> Result<LimiterKey, PasswordAttemptError> {
+) -> Result<(LimiterKey, Uuid), PasswordAttemptError> {
     let address_key = state.identity.address_limit_key(SIGN_IN_PREFIX, address);
     let username_key = state
         .identity
@@ -192,14 +189,13 @@ pub(super) async fn check_password_attempt(
     )
     .await
     .map_err(PasswordAttemptError::CheckedRateLimit)?;
-    let store = Arc::clone(&state.identity.user_store);
-    let supplied_username = username.to_owned();
-    let password = password.clone();
-    let matches = spawn_blocking(move || store.verify(&supplied_username, password.expose()))
+    let account_id = state
+        .identity
+        .account_store
+        .check_password(None, username, password)
         .await
-        .map_err(|error| PasswordAttemptError::Internal(anyhow!(error)))?
         .map_err(PasswordAttemptError::Internal)?;
-    if !matches {
+    let Some(account_id) = account_id else {
         hit_two_rate_limits(
             state.identity.rate_limits.as_ref(),
             (&address_key, &password_address_limit()),
@@ -208,8 +204,10 @@ pub(super) async fn check_password_attempt(
         .await
         .map_err(PasswordAttemptError::HitRateLimit)?;
         return Err(PasswordAttemptError::WrongCredentials);
-    }
-    Ok(address_key)
+    };
+    let account_id = require_stored_id(&account_id)
+        .map_err(|error| PasswordAttemptError::Internal(error.into()))?;
+    Ok((address_key, account_id))
 }
 
 pub(crate) async fn log_in(
@@ -219,18 +217,15 @@ pub(crate) async fn log_in(
     username: String,
     password: Secret<String>,
 ) -> Result<Tokens, LoginError> {
-    let address_key = check_password_attempt(state, address, &username, &password).await?;
+    let (address_key, account_id) =
+        check_password_attempt(state, address, &username, &password).await?;
     let transaction = begin_write(database).await?;
-    // TODO(#349): use the namespace resolved from the sign-in address.
-    let account = find_account(&transaction, &username)
-        .await?
-        .ok_or(LoginError::Unauthorized)?;
     let tenant = state.org_tenant.get().ok_or(LoginError::Unauthorized)?;
-    let link = lock_account_link(&transaction, account.id, tenant).await?;
+    let link = lock_account_link(&transaction, account_id, tenant).await?;
     let person = active_linked_person(&transaction, tenant, link)
         .await?
         .ok_or(LoginError::Unauthorized)?;
-    let (_, tokens) = create_sign_in(state, &transaction, account.id, &person).await?;
+    let (_, tokens) = create_sign_in(state, &transaction, account_id, &person).await?;
     database.commit_write(transaction).await?;
     reset_rate_limit(state.identity.rate_limits.as_ref(), &address_key).await?;
     Ok(tokens)

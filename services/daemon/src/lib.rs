@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use anyhow::{Error, Result};
 use lorebay_auth::ConsentPages;
+use lorebay_database::HostMigrations;
 use lorebay_server::{MigrationRefusal, Server, ServerCommand, ServerConfig};
 use url::Url;
 
@@ -26,6 +27,8 @@ pub async fn run(
         .command(command)
         .mcp_server_name("lorebayd")
         .consent_pages(pages)
+        .migrations(HostMigrations::of::<migration::Migrator>())
+        .users_file_accounts(Arc::new(accounts::DaemonUsersFileAccounts))
         .jobs(worker::jobs(&config))
         .run()
         .await
@@ -55,5 +58,13 @@ fn earlier_schema_message(config: &ServerConfig) -> String {
     "The SQLite database selected by database_url was written by an earlier release. Start with an empty SQLite database; the users file recreates the accounts.".to_owned()
 }
 
+mod accounts;
+#[expect(
+    clippy::arbitrary_source_item_ordering,
+    reason = "sea-orm-cli emits column enums in database column order"
+)]
+mod entity;
+mod migration;
 mod pages;
+mod repository;
 mod worker;

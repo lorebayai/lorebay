@@ -13,7 +13,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::account::{account_scoped_record, find_account};
+use super::account::account_scoped_record;
 use super::person_sign_in::{
     LoginError, PasswordAttemptError, Tokens, begin_write, check_password_attempt, issue_tokens,
     new_refresh_token,
@@ -102,13 +102,14 @@ pub(crate) async fn create_password_session(
     state: &AuthState,
     input: PasswordSessionInput<'_>,
 ) -> Result<SessionCreated, SessionError> {
-    let address_key = check_password_attempt(state, input.address, &input.login, &input.password)
-        .await
-        .map_err(|error| map_attempt_error(state, error))?;
+    let (address_key, account_id) =
+        check_password_attempt(state, input.address, &input.login, &input.password)
+            .await
+            .map_err(|error| map_attempt_error(state, error))?;
 
     let transaction = begin_write(&state.database).await?;
-    let outcome = write_session_and_device(state, &transaction, &input).await;
-    let (account_id, created) = match outcome {
+    let outcome = write_session_and_device(state, &transaction, account_id, &input).await;
+    let created = match outcome {
         Ok(result) => result,
         Err(error) => {
             if let Err(rollback_error) = transaction.rollback().await {
@@ -148,15 +149,13 @@ fn map_attempt_error(state: &AuthState, error: PasswordAttemptError) -> SessionE
 async fn write_session_and_device(
     state: &AuthState,
     transaction: &DatabaseTransaction,
+    account_id: Uuid,
     input: &PasswordSessionInput<'_>,
-) -> Result<(Uuid, SessionCreated), SessionError> {
-    let account = find_account(transaction, &input.login)
-        .await?
-        .ok_or(SessionError::Failed)?;
+) -> Result<SessionCreated, SessionError> {
     let account = AccountRepository::builder()
         .connection(transaction)
         .build()
-        .lock_for_no_key_update(account.id)
+        .lock_for_no_key_update(account_id)
         .await?
         .ok_or(SessionError::Failed)?;
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
@@ -198,7 +197,7 @@ async fn write_session_and_device(
             refresh_token_hash: Set(Some(sha256_hex(created.refresh_token.expose()))),
         })
         .await?;
-    Ok((account.id, created))
+    Ok(created)
 }
 
 pub(crate) async fn rotate_refresh(

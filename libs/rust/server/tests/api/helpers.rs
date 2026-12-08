@@ -1,7 +1,9 @@
+use std::collections::BTreeMap;
 use std::env;
 use std::fmt::Debug;
 use std::fs;
 use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -9,22 +11,28 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
+use axum::Router;
 use axum::body::{Body, to_bytes};
-use axum::http::{HeaderMap, Request};
+use axum::http::{HeaderMap, Method, Request, StatusCode};
+use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
-use lorebay_auth::{Config as IdentityConfig, hash_password};
+use lorebay_auth::{Config as IdentityConfig, UsersFileAccountMap, hash_password};
 use lorebay_core::{
     Caller, CallerResolver, DatabaseTransactions, LibraryInterfaces, LibrarySettings, LibraryState,
     Membership, MembershipPage, NewTenant, OperationHandle, OperationWriteRecord, SpaceRole,
     SpaceRoles, WriteRecord, WriteScope, create_tenant,
 };
-use lorebay_database::{Database, DatabaseOptions, begin_read};
+use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read};
+use lorebay_http::ClientIp;
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode};
-use lorebay_server::{LocalDirectory, Server, ServerCommand, ServerConfig};
+use lorebay_server::{LocalDirectory, Server, ServerBuilder, ServerCommand, ServerConfig};
 use lorebay_testkit::database::{PostgresDatabase, SqliteFile, postgres, sqlite};
 use lorebay_types::{Clock, Secret};
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
+use sea_orm_migration::prelude::*;
+use sea_orm_migration::schema::{text, timestamp_with_time_zone, uuid};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::runtime::Builder;
@@ -38,6 +46,7 @@ use tracing::span::{Attributes, Id};
 use tracing::{Dispatch, Event, Subscriber};
 use tracing_subscriber::Layer;
 use tracing_subscriber::layer::{Context as LayerContext, SubscriberExt};
+use uuid::Uuid;
 
 pub type ListenerAddresses = (Option<SocketAddr>, SocketAddr, Option<SocketAddr>);
 
@@ -119,25 +128,158 @@ impl Fixture {
     }
 }
 
-pub async fn sign_in(fixture: &mut Fixture) -> String {
-    let users = fixture.directory.path().join("release-users.json");
-    fs::write(&users, json!([{"username":"alice", "password_hash":hash_password("test-password").unwrap().expose()}]).to_string()).unwrap();
-    fixture.config.users_file = Some(users);
-    let builder = Server::builder(fixture.config.clone());
-    let router = builder.build().await.unwrap();
-    let body = json!({"username":"alice", "password":"test-password"});
+pub fn write_users_file(directory: &Path, name: &str, usernames: &[&str]) -> PathBuf {
+    let users = directory.join(name);
+    let hash = hash_password("test-password").unwrap();
+    let entries: Vec<_> = usernames
+        .iter()
+        .map(|username| json!({"username": username, "password_hash": hash.expose()}))
+        .collect();
+    fs::write(&users, Value::Array(entries).to_string()).unwrap();
+    users
+}
+
+pub fn users_file_builder(config: ServerConfig) -> ServerBuilder {
+    if config.users_file.is_some() {
+        Server::builder(config)
+            .migrations(HostMigrations::of::<TestHostMigrator>())
+            .users_file_accounts(Arc::new(TestUsersFileAccountMap))
+    } else {
+        Server::builder(config)
+    }
+}
+
+pub async fn sign_in_with(router: &Router, path: &str, username: &str) -> Result<String> {
+    let body = json!({"username": username, "password": "test-password"});
     let request = Request::builder()
-        .method("POST")
-        .uri("/api/v1/sign-in")
+        .method(Method::POST)
+        .uri(path)
         .extension("127.0.0.1:12345".parse::<SocketAddr>().unwrap())
+        .extension(ClientIp([127, 0, 0, 1].into()))
         .header("content-type", "application/json")
-        .body(Body::from(body.to_string()))
-        .unwrap();
-    let response = router.oneshot(request).await.unwrap();
-    assert_eq!(response.status(), 200);
-    let body: Value =
-        serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap();
-    body["data"]["access_token"].as_str().unwrap().to_owned()
+        .body(Body::from(body.to_string()))?;
+    let response = router.clone().oneshot(request).await?;
+    anyhow::ensure!(
+        response.status() == StatusCode::OK,
+        "sign-in failed with {}",
+        response.status()
+    );
+    let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await?)?;
+    Ok(body["data"]["access_token"]
+        .as_str()
+        .context("missing access token")?
+        .to_owned())
+}
+
+pub async fn sign_in(fixture: &mut Fixture) -> String {
+    let mut config = fixture.config.clone();
+    config.users_file = Some(write_users_file(
+        fixture.directory.path(),
+        "release-users.json",
+        &["alice"],
+    ));
+    let router = users_file_builder(config).build().await.unwrap();
+    sign_in_with(&router, "/api/v1/sign-in", "alice")
+        .await
+        .unwrap()
+}
+
+pub struct TestUsersFileAccountMap;
+
+impl UsersFileAccountMap for TestUsersFileAccountMap {
+    fn all<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+    ) -> BoxFuture<'a, Result<BTreeMap<String, Uuid>>> {
+        async move {
+            let rows = transaction
+                .query_all(
+                    Query::select()
+                        .columns([TestUsersFileAccount::Name, TestUsersFileAccount::AccountId])
+                        .from(TestUsersFileAccount::Table),
+                )
+                .await?;
+            rows.into_iter()
+                .map(|row| Ok((row.try_get_by_index(0)?, row.try_get_by_index(1)?)))
+                .collect()
+        }
+        .boxed()
+    }
+
+    fn insert<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        name: &'a str,
+        account_id: Uuid,
+        created_at: DateTimeWithTimeZone,
+    ) -> BoxFuture<'a, Result<()>> {
+        let name = name.to_owned();
+        async move {
+            transaction
+                .execute(
+                    Query::insert()
+                        .into_table(TestUsersFileAccount::Table)
+                        .columns([
+                            TestUsersFileAccount::Name,
+                            TestUsersFileAccount::AccountId,
+                            TestUsersFileAccount::CreatedAt,
+                        ])
+                        .values_panic([name.into(), account_id.into(), created_at.into()]),
+                )
+                .await?;
+            Ok(())
+        }
+        .boxed()
+    }
+}
+
+struct TestHostMigrator;
+struct CreateTestUsersFileAccounts;
+
+#[async_trait::async_trait]
+impl MigratorTrait for TestHostMigrator {
+    fn migration_table_name() -> DynIden {
+        Alias::new("test_host_migration").into_iden()
+    }
+
+    fn migrations() -> Vec<Box<dyn MigrationTrait>> {
+        vec![Box::new(CreateTestUsersFileAccounts)]
+    }
+}
+
+impl MigrationName for CreateTestUsersFileAccounts {
+    fn name(&self) -> &str {
+        "m20261208_01_create_test_users_file_accounts"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for CreateTestUsersFileAccounts {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .create_table(
+                Table::create()
+                    .table(TestUsersFileAccount::Table)
+                    .col(text(TestUsersFileAccount::Name))
+                    .col(uuid(TestUsersFileAccount::AccountId))
+                    .col(timestamp_with_time_zone(TestUsersFileAccount::CreatedAt))
+                    .primary_key(
+                        Index::create()
+                            .name("test_users_file_account_pkey")
+                            .col(TestUsersFileAccount::Name),
+                    )
+                    .to_owned(),
+            )
+            .await
+    }
+}
+
+#[derive(Clone, Copy, DeriveIden)]
+enum TestUsersFileAccount {
+    AccountId,
+    CreatedAt,
+    Name,
+    Table,
 }
 
 impl WriteBoundary {
@@ -194,10 +336,11 @@ pub async fn start_then_stop(mut config: ServerConfig) -> Result<()> {
     config.render_listen_address = Some("127.0.0.1:0".parse()?);
     let (started, ready) = oneshot::channel();
     let role = config.roles[0];
-    let builder = Server::builder(config).jobs(vec![host_job("host.start", role, 3, move |_| {
-        let _ = started.send(());
-        Ok(())
-    })]);
+    let builder =
+        users_file_builder(config).jobs(vec![host_job("host.start", role, 3, move |_| {
+            let _ = started.send(());
+            Ok(())
+        })]);
     let serving = tokio::spawn(builder.command(ServerCommand::Serve).run());
     if let Err(error) = ready.await {
         serving.await??;

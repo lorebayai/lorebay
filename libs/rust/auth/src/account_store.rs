@@ -217,6 +217,6 @@ pub fn default_account_store(_config: &Config) -> Arc<dyn AccountStore> {
     Arc::new(NoAccounts)
 }
 
-fn refuse<'a, T: Send + 'a>() -> BoxFuture<'a, Result<T>> {
+pub(crate) fn refuse<'a, T: Send + 'a>() -> BoxFuture<'a, Result<T>> {
     ready(Err(Unsupported("account store").into())).boxed()
 }

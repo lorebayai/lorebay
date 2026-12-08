@@ -9,13 +9,11 @@ pub use consent_pages::*;
 // TODO(#348): replace these sign-in contracts with the identity ports.
 pub use domain::{
     access::{AgentCaller, PersonCaller},
-    account::sync_people,
     caller::{PersonCallerError, VerifiedCaller},
     credential_cleanup::{CredentialCleanupError, RemovedCredentials, remove_expired_credentials},
     password::hash_password,
     person_sign_in::Identity,
-    user_store::UserStore,
-    users::FileUserStore,
+    users::{UsersFileAccountMap, UsersFileAccounts},
 };
 
 pub use error::*;

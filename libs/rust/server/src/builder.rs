@@ -9,9 +9,9 @@ use anyhow::{Context, Error, Result};
 use axum::Router;
 use axum::extract::FromRef;
 use lorebay_auth::{
-    AccountStore, AuthState, ConsentPages, FileUserStore, Identity, OrgTenant, PeopleSource,
-    SignInMethod, UserStore, default_account_store, default_bot_check, default_consent_pages,
-    default_sign_in_methods, default_sign_up_policy, default_token_verifier, sync_people,
+    AccountStore, AuthState, ConsentPages, Identity, OrgTenant, PeopleSource, SignInMethod,
+    UsersFileAccountMap, UsersFileAccounts, default_account_store, default_bot_check,
+    default_consent_pages, default_sign_in_methods, default_sign_up_policy, default_token_verifier,
 };
 use lorebay_core::{
     AllowAll, AuditLog, CallerPolicy, ChangeConsumer, Entitlements, EventWake, EventWakeJob,
@@ -60,6 +60,8 @@ pub struct ServerBuilder {
     config: ServerConfig,
     command: Option<ServerCommand>,
     parts: Parts,
+    custom_account_store: bool,
+    users_file_accounts: Option<Arc<dyn UsersFileAccountMap>>,
     consumers: Vec<Arc<dyn ChangeConsumer>>,
     jobs: Vec<Arc<dyn Job>>,
     mcp_tools: Vec<McpTool>,
@@ -106,6 +108,8 @@ impl Server {
             config,
             command: None,
             parts,
+            custom_account_store: false,
+            users_file_accounts: None,
             consumers: Vec::new(),
             jobs: Vec::new(),
             mcp_tools: Vec::new(),
@@ -121,7 +125,14 @@ impl Server {
 
 impl ServerBuilder {
     pub fn account_store(mut self, account_store: Arc<dyn AccountStore>) -> Self {
+        self.custom_account_store = true;
         self.parts.insert(account_store);
+        self
+    }
+
+    /// Supplies the host's persisted users-file name-to-account map.
+    pub fn users_file_accounts(mut self, map: Arc<dyn UsersFileAccountMap>) -> Self {
+        self.users_file_accounts = Some(map);
         self
     }
 
@@ -297,9 +308,18 @@ impl ServerBuilder {
             tracing::info!("bases.web is not set; using the default http://127.0.0.1:8080");
         }
         self.parts.insert(bases);
+        self.check_users_file_wiring()?;
+        create_data_directory(&self.config.data_directory).with_context(|| {
+            format!(
+                "could not create data_directory {}",
+                self.config.data_directory.display()
+            )
+        })?;
+        let options = self.migrate().await?;
+        self.load_users_file_accounts().await?;
         self.parts
             .insert(discovery::build(&self.parts, &self.routes, &surfaces)?);
-        let (state, database) = self.open_parts().await?;
+        let (state, database) = self.open_parts(options).await?;
         let ready = Arc::new(AtomicBool::new(false));
         let routers = Routers::new(
             state,
@@ -336,14 +356,10 @@ impl ServerBuilder {
         Ok(jobs)
     }
 
-    async fn open_parts(&mut self) -> Result<(AppState, DatabaseConnection)> {
-        create_data_directory(&self.config.data_directory).with_context(|| {
-            format!(
-                "could not create data_directory {}",
-                self.config.data_directory.display()
-            )
-        })?;
-        let options = self.migrate().await?;
+    async fn open_parts(
+        &mut self,
+        options: DatabaseOptions,
+    ) -> Result<(AppState, DatabaseConnection)> {
         let blobs = default_blob_store(&self.config.storage)
             .await
             .context("could not open the blob store selected by storage.blob_store")?;
@@ -390,18 +406,49 @@ impl ServerBuilder {
         }
     }
 
+    fn check_users_file_wiring(&self) -> Result<()> {
+        if self.config.users_file.is_none() {
+            return Ok(());
+        }
+        anyhow::ensure!(
+            !self.custom_account_store,
+            "users_file cannot be combined with a custom account_store"
+        );
+        anyhow::ensure!(
+            self.users_file_accounts.is_some(),
+            "users_file requires a host account map from users_file_accounts"
+        );
+        Ok(())
+    }
+
+    async fn load_users_file_accounts(&mut self) -> Result<()> {
+        let Some(path) = &self.config.users_file else {
+            return Ok(());
+        };
+        let map = self
+            .users_file_accounts
+            .clone()
+            .context("users_file requires a host account map from users_file_accounts")?;
+        let accounts =
+            Arc::new(UsersFileAccounts::load(path, self.config.org.slug_or_default(), map).await?);
+        let store: Arc<dyn AccountStore> = accounts.clone();
+        self.parts.insert(store);
+        self.parts.insert(accounts);
+        Ok(())
+    }
+
     async fn sync_users(&mut self, state: &AppState) -> Result<()> {
         if self.config.users_file.is_some() {
             let auth = AuthState::from_ref(state);
-            let users = self
+            let accounts = self
                 .parts
-                .get::<Arc<dyn UserStore>>()
-                .context("missing UserStore")?;
+                .get::<Arc<UsersFileAccounts>>()
+                .context("missing UsersFileAccounts")?;
             let id = auth
                 .org_tenant
                 .get()
                 .context("users_file requires an org from the org directory")?;
-            sync_people(&auth, users.as_ref(), id).await?;
+            accounts.apply(&auth, id).await?;
         }
         Ok(())
     }
@@ -427,12 +474,6 @@ impl ServerBuilder {
     }
 
     async fn open_library(&mut self, database: &Database) -> Result<()> {
-        let users: Arc<dyn UserStore> = if let Some(path) = &self.config.users_file {
-            Arc::new(FileUserStore::load(path, self.config.org.slug_or_default()).await?)
-        } else {
-            Arc::new(EmptyUsers)
-        };
-        self.parts.insert(users);
         let org_tenant = self.parts.get::<OrgTenant>().context("missing OrgTenant")?;
         let identity = Arc::new(Identity::new(
             &self.config.identity,
@@ -479,19 +520,6 @@ fn insert_sections(parts: &mut Parts, config: &ServerConfig) {
     parts.insert(config.org.clone());
     parts.insert(config.notifier.clone());
     parts.insert(config.storage.clone());
-}
-
-#[derive(Debug)]
-struct EmptyUsers;
-
-impl UserStore for EmptyUsers {
-    fn usernames(&self) -> Result<Vec<String>> {
-        Ok(Vec::new())
-    }
-
-    fn verify(&self, _username: &str, _password: &str) -> Result<bool> {
-        Ok(false)
-    }
 }
 
 const DEFAULT_MCP_SERVER_NAME: &str = "Lorebay";

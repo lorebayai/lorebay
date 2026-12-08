@@ -1,9 +1,10 @@
 use std::collections::BTreeSet;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use lorebay_auth::{AuthState, OrgTenant, UserStore, remove_expired_credentials, sync_people};
+use lorebay_auth::{AuthState, OrgTenant, UsersFileAccounts, remove_expired_credentials};
 use lorebay_core::{
     NewTenant, OperationWriteRecord, TenantDetails, TenantKind, TenantSlug, WriteOperation,
     WriteScope, create_tenant, delete_tenant,
@@ -15,6 +16,7 @@ use sea_orm::{
     AccessMode, ConnectionTrait, DbBackend, IsolationLevel, TransactionOptions, TransactionTrait,
 };
 use serde_json::{Value, json};
+use tempfile::TempDir;
 use tokio::task::JoinHandle;
 use tracing::Dispatch;
 use tracing::instrument::WithSubscriber;
@@ -29,26 +31,14 @@ use crate::auth_boundary::{
     credential_request, credential_tables, hold_row, log_in, with_auth,
 };
 use crate::helpers::{
-    Fixture, Records, WriteBoundary, recording_library, wait_for_database_lock_waiters,
+    Fixture, Records, TestUsersFileAccountMap, WriteBoundary, recording_library,
+    wait_for_database_lock_waiters, write_users_file,
 };
 use crate::sign_in_expiry::{refresh_session, sign_in_session};
 
 const BATCH_OVERFLOW_REFRESHES: usize = 105;
 const DAY: Duration = Duration::from_secs(86_400);
 const UNUSED_CLIENT_LIFETIME: Duration = Duration::from_secs(7 * 86_400);
-
-#[derive(Debug)]
-struct AliceOnly;
-
-impl UserStore for AliceOnly {
-    fn usernames(&self) -> Result<Vec<String>> {
-        Ok(vec!["alice".to_owned()])
-    }
-
-    fn verify(&self, _username: &str, _password: &str) -> Result<bool> {
-        Ok(false)
-    }
-}
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -882,7 +872,12 @@ async fn create_secondary_org(auth: &AuthState, slug: &str) -> Result<String> {
             .await
         })
         .await?;
-    sync_people(auth, &AliceOnly, &tenant_id).await?;
+    let directory = TempDir::new()?;
+    let users = write_users_file(directory.path(), "users.json", &["alice"]);
+    UsersFileAccounts::load(&users, slug, Arc::new(TestUsersFileAccountMap))
+        .await?
+        .apply(auth, &tenant_id)
+        .await?;
     Ok(tenant_id)
 }
 

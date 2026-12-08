@@ -4,6 +4,7 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
 use axum::routing::get;
+use lorebay_auth::NoAccounts;
 use lorebay_config::SectionsError;
 use lorebay_jobs::{Job, ProcessRole};
 use lorebay_notifications::core_types;
@@ -12,7 +13,7 @@ use lorebay_storage::purge_functions;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-use crate::helpers::{Fixture, host_job};
+use crate::helpers::{Fixture, host_job, write_users_file};
 
 const MOUNTED_PATHS: &[&str] = &[
     "/v1/discovery",
@@ -493,4 +494,35 @@ async fn assert_discovery_host_collision(fixture: &Fixture) {
         "{error}"
     );
     assert!(!fixture.directory.path().join("refused").exists());
+}
+
+#[tokio::test]
+async fn start_refuses_users_file_without_its_account_map() {
+    let fixture = Fixture::new().await;
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
+    let mut config = fixture.config.clone();
+    config.users_file = Some(users);
+    config.data_directory = fixture.directory.path().join("refused");
+
+    let missing_map = Server::builder(config.clone()).build().await.unwrap_err();
+    let missing_map_message = format!("{missing_map:#}");
+    assert!(
+        missing_map_message.contains("users_file"),
+        "{missing_map_message}"
+    );
+    assert!(!fixture.directory.path().join("refused").exists());
+
+    let custom_store = Server::builder(config)
+        .account_store(Arc::new(NoAccounts))
+        .build()
+        .await
+        .unwrap_err();
+    let custom_store_message = format!("{custom_store:#}");
+    assert!(
+        custom_store_message.contains("users_file")
+            && custom_store_message.contains("account_store"),
+        "{custom_store_message}"
+    );
+    assert!(!fixture.directory.path().join("refused").exists());
+    fixture.close().await;
 }
