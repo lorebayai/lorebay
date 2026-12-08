@@ -93,7 +93,7 @@ async fn list_users_fails_when_caller_is_agent() {
         "auth.person_required",
     )
     .await;
-    for key in ["SPACE-1", "SPACE-999"] {
+    for key in ["team", "missing"] {
         for method in [Method::POST, Method::PATCH, Method::DELETE] {
             let response = server
                 .json(
@@ -107,15 +107,11 @@ async fn list_users_fails_when_caller_is_agent() {
         }
     }
     assert_eq!(
-        list(
-            &server,
-            &owner,
-            &format!("{}/members", space_path("SPACE-1"))
-        )
-        .await
-        .as_array()
-        .unwrap()
-        .len(),
+        list(&server, &owner, &format!("{}/members", space_path("team")))
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
         2
     );
     server.stop().await;
@@ -277,8 +273,8 @@ async fn startup_keeps_spaces_when_org_slug_changes() {
     let owner = server.tokens().await;
     create_space(&server, &owner, "Next", "Next space").await;
     assert_eq!(
-        list(&server, &owner, &api("/spaces")).await[1]["key"],
-        "SPACE-2"
+        list(&server, &owner, &api("/spaces")).await[1]["slug"],
+        "next"
     );
     server.stop().await;
 }

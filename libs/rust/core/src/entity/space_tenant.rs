@@ -13,7 +13,6 @@ pub struct Model {
     pub slug: String,
     pub creator_person_id: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
-    pub next_space_number: i64,
     pub deleted_at: Option<DateTimeWithTimeZone>,
 }
 
@@ -23,14 +22,10 @@ pub enum Relation {
     Space,
     #[sea_orm(has_many = "super::space_person::Entity")]
     SpacePerson,
+    #[sea_orm(has_many = "super::space_slug::Entity")]
+    SpaceSlug,
     #[sea_orm(has_many = "super::space_tenant_slug::Entity")]
     SpaceTenantSlug,
-}
-
-impl Related<super::space::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::Space.def()
-    }
 }
 
 impl Related<super::space_person::Entity> for Entity {
@@ -39,9 +34,24 @@ impl Related<super::space_person::Entity> for Entity {
     }
 }
 
+impl Related<super::space_slug::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceSlug.def()
+    }
+}
+
 impl Related<super::space_tenant_slug::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceTenantSlug.def()
+    }
+}
+
+impl Related<super::space::Entity> for Entity {
+    fn to() -> RelationDef {
+        super::space_slug::Relation::Space.def()
+    }
+    fn via() -> Option<RelationDef> {
+        Some(super::space_slug::Relation::SpaceTenant.def().rev())
     }
 }
 

@@ -10,6 +10,7 @@ pub mod space_knowledge;
 pub mod space_knowledge_version;
 pub mod space_person;
 pub mod space_person_request;
+pub mod space_slug;
 pub mod space_task;
 pub mod space_task_result;
 pub mod space_tenant;

@@ -144,7 +144,7 @@ async fn change_tenant_refuses_competing_claim_of_a_retained_slug() {
 }
 
 #[tokio::test]
-async fn create_space_assigns_distinct_numbers_when_creates_race_in_tenant() {
+async fn create_space_refuses_taken_slug_when_creates_race_in_tenant() {
     with_postgres(async |fixture| {
         let held = Pause::default();
         let first = fixture.state_with(
@@ -157,7 +157,7 @@ async fn create_space_assigns_distinct_numbers_when_creates_race_in_tenant() {
         let caller = fixture.person.clone();
         let creating = tokio::spawn(async move {
             first
-                .run_write(async |write| new_space(write, &caller).await)
+                .run_write(async |write| new_space(write, &caller, "team").await)
                 .await
         });
         held.reached().await;
@@ -172,25 +172,23 @@ async fn create_space_assigns_distinct_numbers_when_creates_race_in_tenant() {
         let caller = fixture.person.clone();
         let concurrent = tokio::spawn(async move {
             second
-                .run_write(async |write| new_space(write, &caller).await)
+                .run_write(async |write| new_space(write, &caller, "team").await)
                 .await
         });
         fixture.wait_for_lock(next_pid(&mut pid).await).await;
         held.release();
-        let (first, first_ref) = creating.await.unwrap().unwrap();
-        let (second, second_ref) = concurrent.await.unwrap().unwrap();
-        assert_eq!(first.key, "SPACE-1");
-        assert_eq!(second.key, "SPACE-2");
-        assert_eq!((first_ref.number, second_ref.number), (1, 2));
-        assert_ne!(first_ref.id, second_ref.id);
-        for space in [first, second] {
-            let read = read_space(&fixture.state, &fixture.person, &space.key)
-                .await
-                .unwrap();
-            assert_eq!(read.key, space.key);
-            assert_eq!(read.name, space.name);
-            assert_eq!(read.summary, space.summary);
-        }
+        let (first, _) = creating.await.unwrap().unwrap();
+        assert_eq!(first.slug, "team");
+        assert!(matches!(
+            concurrent.await.unwrap(),
+            Err(lorebay_core::SpaceError::SlugTaken { slug, suggestion })
+                if slug == "team" && suggestion == "team-2"
+        ));
+        let read = read_space(&fixture.state, &fixture.person, "team")
+            .await
+            .unwrap();
+        assert_eq!(read.name, first.name);
+        assert_eq!(read.summary, first.summary);
         space_changes(fixture).await;
     })
     .await;
@@ -785,17 +783,15 @@ async fn space_changes(fixture: &Fixture) {
     let state = fixture.recording_state(&records);
     wait_until_after(now_millis()).await;
     for changes in [
-        SpaceChanges::new(Some("Team".into()), None).unwrap(),
-        SpaceChanges::new(None, Some("Changed".into())).unwrap(),
+        SpaceChanges::new(Some("Team".into()), None, None).unwrap(),
+        SpaceChanges::new(None, Some("Changed".into()), None).unwrap(),
     ] {
         state
-            .run_write(async |write| change_space(write, &fixture.person, "SPACE-1", changes).await)
+            .run_write(async |write| change_space(write, &fixture.person, "team", changes).await)
             .await
             .unwrap();
     }
-    let space = read_space(&state, &fixture.person, "SPACE-1")
-        .await
-        .unwrap();
+    let space = read_space(&state, &fixture.person, "team").await.unwrap();
     assert_eq!(space.name, "Team");
     assert_eq!(space.summary, "Changed");
     let committed = records.lock().unwrap();
@@ -819,7 +815,7 @@ async fn person_history(fixture: &Fixture) -> anyhow::Result<()> {
     lorebay_core::create_space_as_owner(
         &state,
         &fixture.person,
-        lorebay_core::NewSpace::new("Team".into(), "History".into())?,
+        lorebay_core::NewSpace::new("Team".into(), "History".into(), None)?,
     )
     .await?;
     let original = state
@@ -1070,7 +1066,7 @@ async fn assert_person_membership(
     transaction.commit().await?;
     let page = lorebay_core::list_spaces(state, &caller, super::helpers::page()).await?;
     assert_eq!(page.items.len(), 1);
-    assert_eq!(page.items[0].key, super::helpers::SPACE);
+    assert_eq!(page.items[0].slug, super::helpers::SPACE);
     assert_eq!(page.items[0].role, lorebay_core::SpaceRole::Contributor);
     Ok(())
 }
@@ -1265,7 +1261,7 @@ async fn tenant_lock_races(fixture: &Fixture, other: &Fixture) -> anyhow::Result
     create_space_as_owner(
         &fixture.state,
         &fixture.person,
-        lorebay_core::NewSpace::new("Team".into(), "Work".into())?,
+        lorebay_core::NewSpace::new("Team".into(), "Work".into(), None)?,
     )
     .await?;
     let bob = Uuid::now_v7().to_string();
@@ -1320,13 +1316,14 @@ async fn tenant_lock_races(fixture: &Fixture, other: &Fixture) -> anyhow::Result
     ] {
         let tx = fixture.database.begin().await?;
         let mut created_key = None;
+        let slug = Uuid::now_v7().simple().to_string();
         let result = state
             .run_write_in_transaction(&tx, async |write| {
                 if deletion_first {
                     delete_tenant(write, None, TENANT_ID, TenantKind::Org).await?;
-                    assert!(new_space(write, person).await.is_err());
+                    assert!(new_space(write, person, &slug).await.is_err());
                 } else {
-                    created_key = Some(new_space(write, person).await?.0.key);
+                    created_key = Some(new_space(write, person, &slug).await?.0.slug);
                     delete_tenant(write, None, TENANT_ID, TenantKind::Org).await?;
                 }
                 Ok::<_, anyhow::Error>(())
@@ -1351,7 +1348,7 @@ async fn tenant_lock_races(fixture: &Fixture, other: &Fixture) -> anyhow::Result
     };
     add_identity(state, SECOND_TENANT_ID, TenantKind::Org, &foreign.person_id).await?;
     state
-        .run_write(async |write| new_space(write, &foreign).await)
+        .run_write(async |write| new_space(write, &foreign, SPACE).await)
         .await?;
 
     let pause = Pause::default();
@@ -1545,8 +1542,9 @@ async fn active_child_write(
     use lorebay_core::{SpaceRole, TaskChanges, TaskTarget, change_space_member_role, change_task};
     match writer {
         CoreWriter::Counter => {
+            let slug = Uuid::now_v7().simple().to_string();
             state
-                .run_write(async |write| new_space(write, caller).await)
+                .run_write(async |write| new_space(write, caller, &slug).await)
                 .await?;
         }
         CoreWriter::Member => {
@@ -1603,7 +1601,7 @@ async fn mixed_membership_removal(fixture: &Fixture, local: &str) -> anyhow::Res
         &foreign.person_id,
     )
     .await?;
-    let input = NewSpace::new("Other".into(), "Work".into())?;
+    let input = NewSpace::new("Other".into(), "Work".into(), None)?;
     let space = create_space_as_owner(&fixture.state, &foreign, input).await?;
     let ids = [local.to_owned(), foreign.person_id.clone()];
     fixture
@@ -1615,7 +1613,7 @@ async fn mixed_membership_removal(fixture: &Fixture, local: &str) -> anyhow::Res
         })
         .await?;
     let transaction = fixture.database.begin().await?;
-    let foreign_space = resolve_space(&transaction, &foreign, &space.key).await?;
+    let foreign_space = resolve_space(&transaction, &foreign, &space.slug).await?;
     let local_space = resolve_space(&transaction, &fixture.person, super::helpers::SPACE).await?;
     let role = read_role(&transaction, &foreign.person_id, &foreign_space.id).await?;
     assert_eq!(role, Some(SpaceRole::Owner));

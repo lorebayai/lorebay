@@ -12,6 +12,7 @@ pub(crate) use person_request::{
     PersonRequestAfter, PersonRequestListRequest, PersonRequestRepository, PersonRequestRow,
 };
 pub(crate) use space::SpaceRepository;
+pub(crate) use space_slug::SpaceSlugRepository;
 pub(crate) use task::{TaskAfter, TaskListFilter, TaskRepository};
 pub(crate) use task_result::TaskResultRepository;
 pub(crate) use tenant::TenantRepository;
@@ -27,6 +28,7 @@ mod member;
 mod person;
 mod person_request;
 mod space;
+mod space_slug;
 mod task;
 mod task_result;
 mod tenant;

@@ -12,12 +12,12 @@ use futures_util::future::{BoxFuture, pending, ready};
 use futures_util::{FutureExt, StreamExt, TryStreamExt, stream};
 use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions, HostMigrations, migrate};
 use lorebay_storage::{
-    BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, JournalPage, Part, S3BlobStore,
-    S3Config, StorageError, Upload,
+    BlobPage, BlobStore, BlobStoreCapabilities, BlobStoreKind, ByteStream, Config, JournalPage,
+    Part, S3BlobStore, S3Config, StorageError, Upload, default_blob_store,
 };
 use lorebay_storage::{LocalKeyFile, Scope, ScopeChain, ScopeKind, migrations};
 use lorebay_testkit::database::{PostgresDatabase, postgres};
-use lorebay_testkit::object_store::TestObjectStore;
+use lorebay_testkit::object_store::{TestObjectStore, object_store};
 use lorebay_types::Clock;
 use sea_orm::DatabaseConnection;
 use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
@@ -35,6 +35,52 @@ pub struct KeyDatabase {
     pub options: DatabaseOptions,
     pub directory: TempDir,
     postgres: Option<PostgresDatabase>,
+}
+
+pub struct Stores {
+    pub local: Arc<dyn BlobStore>,
+    pub s3: Arc<dyn BlobStore>,
+    pub directory: TempDir,
+    pub service: TestObjectStore,
+}
+
+impl Stores {
+    pub async fn new(root: &str) -> Self {
+        let (directory, local) = local_store(root).await;
+        let service = object_store().await.unwrap();
+        let s3 = S3Config::builder()
+            .bucket(service.bucket().to_owned())
+            .endpoint(service.endpoint().to_owned())
+            .region(service.region().to_owned())
+            .access_key_id(service.access_key_id().to_owned())
+            .secret_access_key(service.secret_access_key().to_owned())
+            .build();
+        let config = Config::builder()
+            .blob_store(BlobStoreKind::S3)
+            .s3(s3)
+            .build();
+        let s3 = default_blob_store(&config).await.unwrap();
+        Self {
+            local,
+            s3,
+            directory,
+            service,
+        }
+    }
+
+    pub fn both(&self) -> [(&str, &Arc<dyn BlobStore>); 2] {
+        [("local", &self.local), ("s3", &self.s3)]
+    }
+}
+
+pub async fn local_store(root: &str) -> (TempDir, Arc<dyn BlobStore>) {
+    let directory = tempdir().unwrap();
+    let config = Config::builder()
+        .path(directory.path().to_path_buf())
+        .root(root)
+        .build();
+    let store = default_blob_store(&config).await.unwrap();
+    (directory, store)
 }
 
 pub struct TestClock(Mutex<SystemTime>);

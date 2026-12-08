@@ -425,12 +425,12 @@ async fn second_person(fixture: &Fixture, slug: &str) -> Caller {
     reason = "scenario creates an expired upload in another tenant"
 )]
 async fn second_tenant_file(fixture: &Fixture, slug: &str) -> Caller {
-    use super::helpers::{new_space, title};
+    use super::helpers::{SPACE, new_space, title};
     use lorebay_core::{Caller, create_task};
     let caller = second_person(fixture, slug).await;
     fixture
         .state
-        .run_write(async |write| new_space(write, &caller).await)
+        .run_write(async |write| new_space(write, &caller, SPACE).await)
         .await
         .unwrap();
     let caller = Caller {
@@ -439,7 +439,7 @@ async fn second_tenant_file(fixture: &Fixture, slug: &str) -> Caller {
     };
     let task = fixture
         .state
-        .run_write(async |write| create_task(write, &caller, "SPACE-1", title("Other task")).await)
+        .run_write(async |write| create_task(write, &caller, SPACE, title("Other task")).await)
         .await
         .unwrap();
     let file = register(&fixture.state, &caller, &task).await;

@@ -1,7 +1,6 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    big_integer, boolean, text, timestamp_with_time_zone, timestamp_with_time_zone_null, uuid,
-    uuid_null,
+    boolean, text, timestamp_with_time_zone, timestamp_with_time_zone_null, uuid, uuid_null,
 };
 
 use super::identifiers::*;
@@ -39,7 +38,6 @@ fn tenant() -> TableCreateStatement {
         .col(text(SpaceTenant::Slug))
         .col(uuid_null(SpaceTenant::CreatorPersonId))
         .col(timestamp_with_time_zone(SpaceTenant::CreatedAt))
-        .col(big_integer(SpaceTenant::NextSpaceNumber).default(1))
         .col(timestamp_with_time_zone_null(SpaceTenant::DeletedAt))
         .to_owned()
 }

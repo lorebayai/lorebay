@@ -373,7 +373,7 @@ async fn assert_cli_sign_in(server: &Server, accepted: Response, person: &Value)
         server,
         &replacement,
         Method::GET,
-        &space_path("SPACE-1"),
+        &space_path("device-space"),
         Value::Null,
     )
     .await;

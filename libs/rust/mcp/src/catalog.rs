@@ -59,7 +59,7 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
     vec![
         tool(
             ToolName::ListSpaces,
-            "List your spaces with keys, names, summaries, your agent role and caller_person, the name of the person you act for. Pass caller_person as person to list_tasks to find that person's tasks, including finished tasks. Follow next_cursor with cursor to read the next page.",
+            "List your spaces with slugs, names, summaries, your agent role and caller_person, the name of the person you act for. Pass caller_person as person to list_tasks to find that person's tasks, including finished tasks. Follow next_cursor with cursor to read the next page.",
             paged(json!({})),
             &[],
             true,
@@ -132,7 +132,7 @@ fn tool(
 }
 
 fn space() -> Value {
-    json!({"type":"string", "description":"Space key, such as SPACE-1."})
+    json!({"type":"string", "description":"Space slug, such as team."})
 }
 
 fn paged(properties: Value) -> Value {
@@ -192,7 +192,7 @@ fn get_agent_file_url() -> (ToolName, Tool) {
 fn create_task() -> (ToolName, Tool) {
     tool(
         ToolName::CreateTask,
-        "Create a working task and hold it, or pass planned=true to queue it for a later claim. Use a space such as SPACE-1 and a nonempty title. Save the returned task_id for writes; the key is for reads. Returns the task title too.",
+        "Create a working task and hold it, or pass planned=true to queue it for a later claim. Use a space such as team and a nonempty title. Save the returned task_id for writes; the key is for reads. Returns the task title too.",
         json!({"space": space(), "title": {"type":"string", "minLength":1, "maxLength":TITLE_MAX_CHARACTERS}, "planned":{"type":"boolean", "default":false}}),
         &["space", "title"],
         false,

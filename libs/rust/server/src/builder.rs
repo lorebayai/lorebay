@@ -78,9 +78,11 @@ impl Server {
         if config.storage.key_file.is_none() {
             config.storage.key_file = Some(config.data_directory.join("keys"));
         }
+        if config.storage.path.is_none() {
+            config.storage.path = Some(config.data_directory.join("blobs"));
+        }
         let mut parts = Parts::default();
         parts.insert(default_account_store(&config.identity));
-        parts.insert(default_blob_store(&config.storage));
         parts.insert(default_bot_check(&config.identity));
         parts.insert(default_entitlements(&config.core));
         parts.insert(default_job_leases(&config.jobs));
@@ -329,6 +331,10 @@ impl ServerBuilder {
             )
         })?;
         let options = self.migrate().await?;
+        let blobs = default_blob_store(&self.config.storage)
+            .await
+            .context("could not open the blob store selected by storage.blob_store")?;
+        self.parts.insert(blobs);
         let database = Database::connect(&options).await?;
         self.parts.insert(database.clone());
         self.parts.insert(database.connection().clone());

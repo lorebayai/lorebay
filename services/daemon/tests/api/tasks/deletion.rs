@@ -86,7 +86,7 @@ async fn delete_task_fails_when_caller_is_agent() {
     let id = task["task_id"].as_str().unwrap();
     let time = checkpoint["time"].to_string();
     let original = read(&server, &person, &task_key(1)).await;
-    for space in [SPACE, "SPACE-999"] {
+    for space in [SPACE, "missing"] {
         for task_id in [id, "unknown"] {
             for time in [None, Some(time.as_str())] {
                 assert_problem(
@@ -128,7 +128,7 @@ async fn delete_task_fails_when_task_belongs_to_another_person() {
     create_space(&server, &bob, "Bob only", "Private work").await;
     for time in [None, Some(time.as_str())] {
         assert_problem(
-            remove(&server, &bob, "SPACE-2", id, time).await,
+            remove(&server, &bob, "bob-only", id, time).await,
             StatusCode::NOT_FOUND,
             "task.not_found",
         )

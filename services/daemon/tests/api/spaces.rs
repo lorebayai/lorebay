@@ -10,13 +10,13 @@ use crate::helpers::{
 async fn create_space_makes_creator_owner() {
     let server = Server::start().await;
     let person = server.tokens().await;
-    for number in 1..=2 {
-        let space = create_space(&server, &person, "Research", "Shared research").await;
-        let expected = json!({"key": format!("SPACE-{number}"), "name": "Research",
+    for (name, slug) in [("Research", "research"), ("Field notes", "field-notes")] {
+        let space = create_space(&server, &person, name, "Shared research").await;
+        let expected = json!({"slug": slug, "name": name,
             "summary": "Shared research", "role": "owner", "caller_person": "alice"});
         assert_eq!(space, expected);
         assert_eq!(
-            read(&server, &person, space["key"].as_str().unwrap()).await,
+            read(&server, &person, space["slug"].as_str().unwrap()).await,
             expected
         );
     }
@@ -25,19 +25,19 @@ async fn create_space_makes_creator_owner() {
         create_space(&server, &person, "Concurrent B", "Shared research"),
     );
     let mut keys = [
-        third["key"].as_str().unwrap(),
-        fourth["key"].as_str().unwrap(),
+        third["slug"].as_str().unwrap(),
+        fourth["slug"].as_str().unwrap(),
     ];
     keys.sort_unstable();
-    assert_eq!(keys, ["SPACE-3", "SPACE-4"]);
+    assert_eq!(keys, ["concurrent-a", "concurrent-b"]);
     let directory = server.stop().await;
     let server = Server::restart(directory).await;
     let person = server.tokens().await;
     assert_eq!(
-        create_space(&server, &person, "After restart", "Shared research").await["key"],
-        "SPACE-5"
+        create_space(&server, &person, "After restart", "Shared research").await["slug"],
+        "after-restart"
     );
-    assert_eq!(read(&server, &person, "SPACE-1").await["role"], "owner");
+    assert_eq!(read(&server, &person, "research").await["role"], "owner");
     server.stop().await;
 }
 
@@ -60,7 +60,7 @@ async fn create_space_fails_when_caller_is_agent() {
         "auth.person_required",
     )
     .await;
-    for key in ["SPACE-1", "SPACE-999", "invalid"] {
+    for key in ["research", "missing", "invalid"] {
         assert_eq!(
             assert_problem(
                 request(
@@ -78,7 +78,7 @@ async fn create_space_fails_when_caller_is_agent() {
             refusal
         );
     }
-    assert_eq!(read(&server, &person, "SPACE-1").await, space);
+    assert_eq!(read(&server, &person, "research").await, space);
     assert_eq!(
         list_page(&server, &person, &api("/spaces"), &[]).await["data"]
             .as_array()
@@ -123,7 +123,7 @@ async fn create_space_fails_when_name_is_empty() {
     .await;
     assert_eq!(response.status(), StatusCode::CREATED);
     let original = response.json::<Value>().await.unwrap()["data"].clone();
-    assert_eq!(original["key"], "SPACE-1");
+    assert_eq!(original["slug"], "a".repeat(63));
     for body in [
         json!({}),
         json!({"name": ""}),
@@ -137,7 +137,7 @@ async fn create_space_fails_when_name_is_empty() {
                 &server,
                 &person,
                 Method::PATCH,
-                &space_path("SPACE-1"),
+                &space_path("a".repeat(63)),
                 body,
             )
             .await,
@@ -145,7 +145,7 @@ async fn create_space_fails_when_name_is_empty() {
             "request.invalid_body",
         )
         .await;
-        assert_eq!(read(&server, &person, "SPACE-1").await, original);
+        assert_eq!(read(&server, &person, &"a".repeat(63)).await, original);
     }
     server.stop().await;
 }
@@ -188,12 +188,12 @@ async fn list_spaces_returns_only_spaces_caller_is_in() {
         expected_agent
     );
     assert_eq!(
-        read(&server, &agent.tokens, "SPACE-2").await,
+        read(&server, &agent.tokens, "space-2").await,
         expected_agent[0]
     );
     let bob_spaces = list_page(&server, &bob, &path, &[]).await;
     assert_eq!(bob_spaces["data"].as_array().unwrap().len(), 1);
-    assert_eq!(bob_spaces["data"][0]["key"], "SPACE-1");
+    assert_eq!(bob_spaces["data"][0]["slug"], "bob-only");
     assert_eq!(bob_spaces["data"][0]["caller_person"], "bob");
     assert_eq!(
         list_page(&server, &alice, &path, &[]).await["data"]
@@ -222,7 +222,7 @@ async fn read_space_fails_when_caller_is_not_in_space() {
     let agent = server.authorize_agent("Research agent").await;
     let mut refusal = None;
     for tokens in [&alice, &agent.tokens] {
-        for key in ["SPACE-1", "SPACE-999", "SPACE-0", "SPACE-01", "invalid"] {
+        for key in ["bob-only", "missing", "invalid"] {
             let body = assert_problem(
                 request(&server, tokens, Method::GET, &space_path(key), Value::Null).await,
                 StatusCode::NOT_FOUND,
@@ -257,7 +257,7 @@ async fn read_space_fails_when_caller_is_not_in_space() {
             }
         }
     }
-    assert_eq!(read(&server, &bob, "SPACE-1").await, original);
+    assert_eq!(read(&server, &bob, "bob-only").await, original);
     assert_eq!(
         list_page(&server, &alice, &api("/spaces"), &[]).await["data"],
         json!([])
@@ -274,7 +274,7 @@ async fn change_space_updates_name_and_summary_when_caller_is_owner() {
     let server = Server::start().await;
     let person = server.tokens().await;
     create_space(&server, &person, "Research", "Shared research").await;
-    let mut expected = json!({"key": "SPACE-1", "name": "Research",
+    let mut expected = json!({"slug": "research", "name": "Research",
         "summary": "Shared research", "role": "owner", "caller_person": "alice"});
     for changes in [
         json!({"name": "New name"}),
@@ -288,7 +288,7 @@ async fn change_space_updates_name_and_summary_when_caller_is_owner() {
             &server,
             &person,
             Method::PATCH,
-            &space_path("SPACE-1"),
+            &space_path("research"),
             changes,
         )
         .await;
@@ -297,7 +297,7 @@ async fn change_space_updates_name_and_summary_when_caller_is_owner() {
             response.json::<Value>().await.unwrap(),
             json!({"data": expected, "meta": {}})
         );
-        assert_eq!(read(&server, &person, "SPACE-1").await, expected);
+        assert_eq!(read(&server, &person, "research").await, expected);
     }
     assert_eq!(
         list_page(&server, &person, &api("/spaces"), &[]).await["data"],

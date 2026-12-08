@@ -3171,6 +3171,7 @@ dependencies = [
  "tokio",
  "tracing",
  "typed-builder",
+ "unicode-normalization",
  "uuid",
 ]
 
@@ -3499,6 +3500,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
+ "tokio-util",
  "tracing",
  "tracing-subscriber",
  "typed-builder",

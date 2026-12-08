@@ -54,7 +54,7 @@ async fn authorize_client_keeps_first_code_when_cleanup_contends() {
         &server,
         &tokens,
         Method::GET,
-        &space_path("SPACE-1"),
+        &space_path("team"),
         Value::Null,
     )
     .await;

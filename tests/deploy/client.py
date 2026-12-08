@@ -50,7 +50,7 @@ def journeys():
 
 def large():
     login(0)
-    space = cli("space", "create", "--name", "Streaming and persistence", "--summary", "Deployment operation")["key"]
+    space = cli("space", "create", "--name", "Streaming and persistence", "--summary", "Deployment operation")["slug"]
     agent = Agent(CLIENTS, 0, "Deployment probe")
     state = {"space": space, "agent": agent.token}
     task = agent.call("create_task", space=space, title="Large file persistence")
@@ -78,7 +78,7 @@ def large():
 
 def persist():
     state = json.loads(STATE.read_text())
-    require(cli("space", "show", state["space"])["key"] == state["space"], "Space did not persist")
+    require(cli("space", "show", state["space"])["slug"] == state["space"], "Space did not persist")
     require(
         download(state["space"], state["file"]) == (state["size"], state["sha256"]), "Persistent file bytes changed"
     )

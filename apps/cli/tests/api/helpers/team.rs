@@ -30,7 +30,7 @@ pub async fn create(server: &Server, name: &str, summary: &str) -> String {
     assert_eq!(body["data"]["summary"], summary);
     assert_eq!(body["data"]["role"], "owner");
     assert_eq!(body["meta"], json!({}));
-    body["data"]["key"].as_str().unwrap().to_owned()
+    body["data"]["slug"].as_str().unwrap().to_owned()
 }
 
 pub fn assert_space_member(output: &Output, mode: &str, role: &str) {
@@ -144,29 +144,22 @@ pub fn path_commands(segment: &str) -> Vec<Vec<&str>> {
     vec![
         vec!["space", "show", segment],
         vec!["file", "url", segment, "F-1"],
-        vec!["file", "url", "SPACE-1", segment],
+        vec!["file", "url", "team", segment],
         vec!["file", "delete", segment, "task-id", "F-1", "--yes"],
-        vec!["file", "delete", "SPACE-1", segment, "F-1", "--yes"],
-        vec!["file", "delete", "SPACE-1", "task-id", segment, "--yes"],
+        vec!["file", "delete", "team", segment, "F-1", "--yes"],
+        vec!["file", "delete", "team", "task-id", segment, "--yes"],
         vec!["task", "list", segment],
         vec!["task", "show", segment, "T-1"],
-        vec!["task", "show", "SPACE-1", segment],
+        vec!["task", "show", "team", segment],
         vec!["task", "cancel", segment, "task-id", "--reason", "Stopped"],
-        vec!["task", "cancel", "SPACE-1", segment, "--reason", "Stopped"],
+        vec!["task", "cancel", "team", segment, "--reason", "Stopped"],
         vec!["task", "delete", segment, "task-id", "--yes"],
-        vec!["task", "delete", "SPACE-1", segment, "--yes"],
+        vec!["task", "delete", "team", segment, "--yes"],
         vec!["checkpoint", "delete", segment, "task-id", "0", "--yes"],
-        vec!["checkpoint", "delete", "SPACE-1", segment, "0", "--yes"],
-        vec![
-            "checkpoint",
-            "delete",
-            "SPACE-1",
-            "task-id",
-            segment,
-            "--yes",
-        ],
+        vec!["checkpoint", "delete", "team", segment, "0", "--yes"],
+        vec!["checkpoint", "delete", "team", "task-id", segment, "--yes"],
         vec!["task", "scratchpad", segment, "T-1"],
-        vec!["task", "scratchpad", "SPACE-1", segment],
+        vec!["task", "scratchpad", "team", segment],
         vec!["space", "change", segment, "--name", "Unchanged"],
         vec!["member", "list", segment],
         vec![
@@ -186,9 +179,9 @@ pub fn path_commands(segment: &str) -> Vec<Vec<&str>> {
             "viewer",
         ],
         vec!["member", "remove", segment, SECOND_USERNAME],
-        vec!["member", "add", "SPACE-1", segment, "--role", "viewer"],
-        vec!["member", "set-role", "SPACE-1", segment, "--role", "viewer"],
-        vec!["member", "remove", "SPACE-1", segment],
+        vec!["member", "add", "team", segment, "--role", "viewer"],
+        vec!["member", "set-role", "team", segment, "--role", "viewer"],
+        vec!["member", "remove", "team", segment],
         vec!["agent", "revoke", segment, "--yes"],
         vec!["agent", "revoke", segment],
     ]

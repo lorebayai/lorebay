@@ -1,5 +1,7 @@
 use sea_orm_migration::prelude::*;
-use sea_orm_migration::schema::{big_integer, text, timestamp_with_time_zone, uuid};
+use sea_orm_migration::schema::{
+    big_integer, text, timestamp_with_time_zone, timestamp_with_time_zone_null, uuid,
+};
 
 use super::identifiers::*;
 use super::index;
@@ -20,6 +22,21 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
+        manager
+            .create_index(index(
+                "member_account_id_created_at_space_id_idx",
+                Member::Table,
+                [Member::AccountId, Member::CreatedAt, Member::SpaceId],
+            ))
+            .await?;
+        manager.create_table(space_slug()).await?;
+        manager
+            .create_index(index(
+                "space_slug_space_id_idx",
+                SpaceSlug::Table,
+                [SpaceSlug::SpaceId],
+            ))
+            .await?;
         Ok(())
     }
 }
@@ -28,7 +45,6 @@ fn space() -> TableCreateStatement {
     Table::create()
         .table(Space::Table)
         .col(uuid(Space::Id).primary_key())
-        .col(big_integer(Space::Number))
         .col(uuid(Space::TenantId))
         .col(text(Space::Name))
         .col(text(Space::Summary))
@@ -38,13 +54,6 @@ fn space() -> TableCreateStatement {
         .col(big_integer(Space::NextPersonRequestNumber).default(1))
         .col(timestamp_with_time_zone(Space::CreatedAt))
         .col(timestamp_with_time_zone(Space::UpdatedAt))
-        .index(
-            Index::create()
-                .name("space_tenant_number")
-                .unique()
-                .col(Space::TenantId)
-                .col(Space::Number),
-        )
         .foreign_key(
             ForeignKey::create()
                 .from(Space::Table, Space::TenantId)
@@ -59,7 +68,6 @@ fn member() -> TableCreateStatement {
         .col(uuid(Member::Id).primary_key())
         .col(uuid(Member::SpaceId))
         .col(uuid(Member::AccountId))
-        .col(big_integer(Member::SpaceNumber))
         .col(text(Member::Role))
         .col(timestamp_with_time_zone(Member::CreatedAt))
         .col(timestamp_with_time_zone(Member::UpdatedAt))
@@ -69,13 +77,6 @@ fn member() -> TableCreateStatement {
                 .unique()
                 .col(Member::SpaceId)
                 .col(Member::AccountId),
-        )
-        .index(
-            Index::create()
-                .name("member_account_space_number")
-                .unique()
-                .col(Member::AccountId)
-                .col(Member::SpaceNumber),
         )
         .check(Expr::col(Member::Role).is_in(["owner", "admin", "contributor", "viewer"]))
         .foreign_key(
@@ -89,4 +90,44 @@ fn member() -> TableCreateStatement {
                 .to(SpacePerson::Table, SpacePerson::Id),
         )
         .to_owned()
+}
+
+fn space_slug() -> TableCreateStatement {
+    Table::create()
+        .table(SpaceSlug::Table)
+        .col(uuid(SpaceSlug::TenantId))
+        .col(text(SpaceSlug::Slug))
+        .col(uuid(SpaceSlug::SpaceId))
+        .col(timestamp_with_time_zone_null(SpaceSlug::RetainedAt))
+        .col(timestamp_with_time_zone(SpaceSlug::CreatedAt))
+        .col(timestamp_with_time_zone(SpaceSlug::UpdatedAt))
+        .primary_key(
+            Index::create()
+                .name("space_slug_pkey")
+                .col(SpaceSlug::TenantId)
+                .col(SpaceSlug::Slug),
+        )
+        .check((
+            "space_slug_slug_check",
+            length(SpaceSlug::Slug).between(1, 63),
+        ))
+        .foreign_key(
+            ForeignKey::create()
+                .name("space_slug_space_id_fkey")
+                .from(SpaceSlug::Table, SpaceSlug::SpaceId)
+                .to(Space::Table, Space::Id),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("space_slug_tenant_id_fkey")
+                .from(SpaceSlug::Table, SpaceSlug::TenantId)
+                .to(SpaceTenant::Table, SpaceTenant::Id),
+        )
+        .to_owned()
+}
+
+fn length(column: impl IntoColumnRef) -> Expr {
+    Func::cust(Alias::new("length"))
+        .arg(Expr::col(column))
+        .into()
 }

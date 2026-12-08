@@ -54,6 +54,8 @@ that depends on a crate under `libs/rust/` can observe.
   Protected-resource metadata follows the `mcp` release gate. The CLI
   queries the default `/.well-known/oauth-authorization-server/api` metadata
   path. Access tokens carrying the former issuer are rejected.
+- With the local blob store at its default path, `lorebayd` startup creates
+  `blobs/` in its data directory.
 - Item keys use one letter: tasks `T-1`, Knowledge entries `K-1`, requests
   `R-1` and files `F-1`.
 - Web API task, Knowledge, request and file paths take an item's key or its
@@ -127,6 +129,14 @@ that depends on a crate under `libs/rust/` can observe.
   workflow instead of on pull requests; releases still smoke both images.
 - The native installer supports x86_64 Debian 12 and Ubuntu 26.04, and
   refuses earlier Ubuntu releases.
+- Existing databases must be recreated: spaces are addressed by slug and
+  carry no number. A space's slug is unique in its namespace; `settings` is
+  refused; a create without one derives it from the name and needs one when
+  the name has no ASCII letters or digits. A renamed space's old slug
+  resolves to it until another space claims it. Creating or renaming onto
+  another space's current slug answers 409 `space.slug_taken` with a free
+  suggestion. Space answers carry `slug` in place of `key`, and
+  `lorebay space` shows it.
 
 ### Fixed
 
@@ -161,6 +171,11 @@ that depends on a crate under `libs/rust/` can observe.
   serves `/v1` directly and no longer serves `/api/v1`.
   Host route paths allow only whole-segment `{name}` parameters and no
   literal braces, including the escaped `{{` and `}}` forms.
+- **Breaking:** `default_blob_store` is async, returns `Result`, and selects
+  local disk (default) or `S3BlobStore` from `storage.blob_store`;
+  `RefusingBlobs` is removed. `BlobStoreKind`, `storage.blob_store` and
+  `storage.path` configure the store; the server stores blobs in `blobs/`
+  in its data directory unless `storage.path` says otherwise.
 - **Breaking:** MCP's tool catalog is built at startup from Core's tools and
   the host's `.mcp_tools()`. A host tool's name carries its prefix, a
   lowercase word and `_`, such as `ref_list_reviews`. A duplicate name or a
@@ -1260,6 +1275,13 @@ Version 0.1.0, the first version, not yet tagged.
   `HiddenRun::overlaps` tells whether a run shares a byte with a range.
   `RendererClient::render` streams an extract's JSON and resolves its facts
   empty.
+- **Breaking:** `Space.slug` replaces `key`; `NewSpace::new` and
+  `SpaceChanges::new` take an optional slug; `SpaceError::SlugTaken` and
+  `SpaceInputError::{InvalidSlug, SlugRequired}` are new; `SpaceReference`
+  has no number; `PersonRequestSpace.slug` replaces `key`.
+  `Membership.joined_at` replaces `space_number`, and `MembershipPage.after`,
+  a `MembershipPosition`, replaces `after_number`; a `SpaceRoles` host pages
+  by join time, then space ID. `OSS_TABLES` lists `space_slug`.
 
 ## 0.1.4
 

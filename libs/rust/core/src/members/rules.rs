@@ -72,14 +72,14 @@ pub async fn read_role(
 pub async fn list_space_members(
     state: &LibraryState,
     caller: &Caller,
-    key: &str,
+    slug: &str,
     options: PageOptions,
 ) -> Result<Page<SpaceMember>, SpaceMemberError> {
     state
         .run_read(async |handle| {
             let transaction = handle.transaction();
-            let authorized = check_space(transaction, caller, key, READ_ROLES).await?;
-            let version = format!("members-v2:{key}");
+            let authorized = check_space(transaction, caller, slug, READ_ROLES).await?;
+            let version = format!("members-v2:{slug}");
             let after = options
                 .cursor
                 .map(|cursor| {
@@ -128,13 +128,13 @@ pub async fn list_space_members(
 pub async fn add_space_member(
     state: &LibraryState,
     caller: &Caller,
-    key: &str,
+    slug: &str,
     username: &str,
     role: SpaceRole,
 ) -> Result<SpaceMember, SpaceMemberError> {
     caller.person()?;
     run_member_write(state, async |transaction| {
-        let authorized = check_space_for_write(transaction, caller, key).await?;
+        let authorized = check_space_for_write(transaction, caller, slug).await?;
         if !matches!(role, SpaceRole::Contributor | SpaceRole::Viewer) {
             return Err(SpaceAccessError::PermissionRequired.into());
         }
@@ -156,7 +156,6 @@ pub async fn add_space_member(
                 id: Set(Uuid::now_v7()),
                 space_id: Set(require_stored_id(&authorized.space.id)?),
                 account_id: Set(require_stored_id(&account.id)?),
-                space_number: Set(authorized.space.number),
                 role: Set(role.as_str().to_owned()),
                 created_at: Set(stored_time(now)?),
                 updated_at: Set(stored_time(now)?),
@@ -178,13 +177,13 @@ pub async fn add_space_member(
 pub async fn change_space_member_role(
     state: &LibraryState,
     caller: &Caller,
-    key: &str,
+    slug: &str,
     username: &str,
     role: SpaceRole,
 ) -> Result<SpaceMember, SpaceMemberError> {
     caller.person()?;
     run_member_write(state, async |transaction| {
-        let model = mutation_target(transaction, caller, key, username, Some(role)).await?;
+        let model = mutation_target(transaction, caller, slug, username, Some(role)).await?;
         let mut model = model.into_active_model();
         model.role = Set(role.as_str().to_owned());
         model.updated_at = Set(stored_time(now_millis().map_err(anyhow::Error::from)?)?);
@@ -205,12 +204,12 @@ pub async fn change_space_member_role(
 pub async fn remove_space_member(
     state: &LibraryState,
     caller: &Caller,
-    key: &str,
+    slug: &str,
     username: &str,
 ) -> Result<(), SpaceMemberError> {
     caller.person()?;
     run_member_write(state, async |transaction| {
-        let model = mutation_target(transaction, caller, key, username, None).await?;
+        let model = mutation_target(transaction, caller, slug, username, None).await?;
         MemberRepository::builder()
             .connection(transaction)
             .build()
@@ -262,11 +261,11 @@ fn roster_cursor(
 async fn mutation_target(
     transaction: &DatabaseTransaction,
     caller: &Caller,
-    key: &str,
+    slug: &str,
     username: &str,
     role: Option<SpaceRole>,
 ) -> Result<member::Model, SpaceMemberError> {
-    let authorized = check_space_for_write(transaction, caller, key).await?;
+    let authorized = check_space_for_write(transaction, caller, slug).await?;
     let account = active_person_by_username(transaction, &caller.tenant_id, username)
         .await
         .map_err(SpaceAccessError::from)?
@@ -316,22 +315,22 @@ struct AuthorizedSpace {
 async fn check_space(
     transaction: &DatabaseTransaction,
     caller: &Caller,
-    key: &str,
+    slug: &str,
     allowed: &[SpaceRole],
 ) -> Result<AuthorizedSpace, SpaceAccessError> {
-    let space = resolve_space(transaction, caller, key).await?;
+    let space = resolve_space(transaction, caller, slug).await?;
     check_role(transaction, caller, space, allowed).await
 }
 
 async fn check_space_for_write(
     transaction: &DatabaseTransaction,
     caller: &Caller,
-    key: &str,
+    slug: &str,
 ) -> Result<AuthorizedSpace, SpaceAccessError> {
     lock_tenant_for_write(transaction, &caller.tenant_id)
         .await
         .map_err(SpaceAccessError::from)?;
-    let space = resolve_space(transaction, caller, key).await?;
+    let space = resolve_space(transaction, caller, slug).await?;
     MemberRepository::builder()
         .connection(transaction)
         .build()

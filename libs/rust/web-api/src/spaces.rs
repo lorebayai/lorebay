@@ -19,6 +19,8 @@ use crate::{ApiCaller, WebApiError, WebApiState, invalid_json, invalid_query, li
 pub(crate) struct CreateSpaceRequest {
     name: String,
     summary: String,
+    #[serde(default)]
+    slug: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -29,13 +31,15 @@ pub(crate) struct ChangeSpaceRequest {
     name: Option<String>,
     #[serde(default, deserialize_with = "present_string")]
     summary: Option<String>,
+    #[serde(default, deserialize_with = "present_string")]
+    slug: Option<String>,
 }
 
 impl TryFrom<CreateSpaceRequest> for NewSpace {
     type Error = WebApiError;
 
     fn try_from(request: CreateSpaceRequest) -> Result<Self, Self::Error> {
-        Self::new(request.name, request.summary).map_err(Into::into)
+        Self::new(request.name, request.summary, request.slug).map_err(Into::into)
     }
 }
 
@@ -43,7 +47,7 @@ impl TryFrom<ChangeSpaceRequest> for SpaceChanges {
     type Error = WebApiError;
 
     fn try_from(request: ChangeSpaceRequest) -> Result<Self, Self::Error> {
-        Self::new(request.name, request.summary).map_err(Into::into)
+        Self::new(request.name, request.summary, request.slug).map_err(Into::into)
     }
 }
 
@@ -105,7 +109,7 @@ fn invalid_space_path(_error: PathRejection) -> WebApiError {
         FieldError::builder()
             .field("space")
             .code("invalid")
-            .message("Expected a valid UTF-8 space key.")
+            .message("Expected a valid UTF-8 space slug.")
             .build(),
     ])
 }

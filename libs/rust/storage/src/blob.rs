@@ -4,13 +4,16 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use bytes::{Bytes, BytesMut};
-use futures_util::future::{BoxFuture, ready};
+use futures_util::TryStreamExt;
+use futures_util::future::BoxFuture;
 use futures_util::stream::BoxStream;
-use futures_util::{FutureExt, TryStreamExt};
 use tokio::runtime::Handle;
 use typed_builder::TypedBuilder;
 
-use crate::{Config, StorageError};
+use crate::local::LocalBlobStore;
+use crate::{BlobStoreKind, Config, Root, S3BlobStore, StorageError};
+
+pub(crate) const LIST_PAGE_LIMIT: i32 = 1_000;
 
 /// The most bytes `write` holds in memory: one part of a multipart write.
 pub const PART_LEN: usize = 8 * 1024 * 1024;
@@ -146,94 +149,21 @@ pub struct Upload {
     pub upload_id: String,
 }
 
-// TODO(#350): replace with the local disk store.
-pub struct RefusingBlobs;
-
-impl BlobStore for RefusingBlobs {
-    fn capabilities(&self) -> BlobStoreCapabilities {
-        BlobStoreCapabilities {
-            conditional_writes: false,
-            erasure_journal: false,
-        }
+/// Selects local disk or S3 from `storage.blob_store`; an unopenable store refuses startup.
+pub async fn default_blob_store(config: &Config) -> Result<Arc<dyn BlobStore>, StorageError> {
+    match config.blob_store {
+        BlobStoreKind::Local => Ok(Arc::new(
+            LocalBlobStore::open(
+                config
+                    .path
+                    .clone()
+                    .ok_or(StorageError::NotConfigured("storage.path"))?,
+                Root::new(&config.root)?,
+            )
+            .await?,
+        )),
+        BlobStoreKind::S3 => Ok(Arc::new(S3BlobStore::connect(&config.s3).await?)),
     }
-
-    fn abort<'a>(&'a self, _upload: &'a Upload) -> BoxFuture<'a, Result<(), StorageError>> {
-        refuse()
-    }
-
-    fn append_journal<'a>(
-        &'a self,
-        _name: &'a str,
-        _entry: Bytes,
-    ) -> BoxFuture<'a, Result<(), StorageError>> {
-        refuse()
-    }
-
-    fn complete<'a>(
-        &'a self,
-        _upload: &'a Upload,
-        _parts: Vec<Part>,
-    ) -> BoxFuture<'a, Result<(), StorageError>> {
-        refuse()
-    }
-
-    fn create<'a>(
-        &'a self,
-        _location: &'a str,
-        _bytes: Bytes,
-    ) -> BoxFuture<'a, Result<(), StorageError>> {
-        refuse()
-    }
-
-    fn create_multipart<'a>(
-        &'a self,
-        _location: &'a str,
-    ) -> BoxFuture<'a, Result<Upload, StorageError>> {
-        refuse()
-    }
-
-    fn delete<'a>(&'a self, _location: &'a str) -> BoxFuture<'a, Result<(), StorageError>> {
-        refuse()
-    }
-
-    fn list<'a>(
-        &'a self,
-        _prefix: &'a str,
-        _cursor: Option<&'a str>,
-    ) -> BoxFuture<'a, Result<BlobPage, StorageError>> {
-        refuse()
-    }
-
-    fn put_part<'a>(
-        &'a self,
-        _upload: &'a Upload,
-        _number: u32,
-        _bytes: Bytes,
-    ) -> BoxFuture<'a, Result<Part, StorageError>> {
-        refuse()
-    }
-
-    fn read<'a>(
-        &'a self,
-        _location: &'a str,
-        _range: Option<Range<u64>>,
-        _max_bytes: u64,
-    ) -> BoxFuture<'a, Result<ByteStream<'static>, StorageError>> {
-        refuse()
-    }
-
-    fn list_journal<'a>(
-        &'a self,
-        _after: &'a str,
-        _cursor: Option<&'a str>,
-    ) -> BoxFuture<'a, Result<JournalPage, StorageError>> {
-        refuse()
-    }
-}
-
-// TODO(#350): select `S3BlobStore` or local disk from `storage.blob_store`.
-pub fn default_blob_store(_config: &Config) -> Arc<dyn BlobStore> {
-    Arc::new(RefusingBlobs)
 }
 
 /// Writes `bytes` to `location` with one `create` up to `PART_LEN`, else as a multipart write,
@@ -353,8 +283,4 @@ async fn abort_quietly(store: &dyn BlobStore, upload: &Upload) {
     if let Err(error) = store.abort(upload).await {
         tracing::warn!(location = %upload.location, error = %error, "could not abort a multipart write");
     }
-}
-
-fn refuse<'a, T: Send + 'a>() -> BoxFuture<'a, Result<T, StorageError>> {
-    ready(Err(StorageError::Unsupported("blob store"))).boxed()
 }

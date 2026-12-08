@@ -18,6 +18,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
 mod auth_boundary;
 mod bases;
+mod blob_store;
 mod commands;
 mod discovery;
 mod helpers;
