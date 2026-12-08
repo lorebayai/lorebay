@@ -108,7 +108,7 @@ impl Server {
                 "users_file": users, "data_directory": directory.path().join("data"),
                 "database_url": format!("sqlite:{}", directory.path().join("data/lorebay.sqlite3").display()),
                 "org": {"name":"Team", "slug":"team"},
-                "identity": {"hash_key": TEST_HASH_KEY, "login_rate_limit": 1000, "registration_rate_limit": 1000}});
+                "identity": {"hash_key": TEST_HASH_KEY, "registration_rate_limit": 1000}});
             merge_settings(&mut config, &settings);
             let path = directory.path().join("server.json");
             fs::write(&path, config.to_string()).unwrap();

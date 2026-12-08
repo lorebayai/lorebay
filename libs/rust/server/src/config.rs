@@ -207,10 +207,6 @@ impl ServerConfig {
                 self.identity.refresh_token_lifetime_seconds,
             ),
             (
-                "identity.login_rate_window_seconds",
-                self.identity.login_rate_window_seconds,
-            ),
-            (
                 "credential_cleanup_interval_seconds",
                 self.credential_cleanup_interval_seconds,
             ),
@@ -218,12 +214,6 @@ impl ServerConfig {
             if !(1..=MAX_DURATION_SECONDS).contains(&value) {
                 return Err(invalid(key, "must be between 1 and 315360000 seconds"));
             }
-        }
-        if self.identity.login_rate_limit == 0 {
-            return Err(invalid(
-                "identity.login_rate_limit",
-                "must be greater than zero",
-            ));
         }
         Ok(())
     }

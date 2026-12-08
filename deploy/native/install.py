@@ -361,7 +361,6 @@ def install(args):
                 "http": {"trusted_proxies": ["127.0.0.1/32"]},
                 "identity": {
                     "hash_key": secrets.token_hex(32),
-                    "login_rate_limit": 1000,
                     "registration_rate_limit": 1000,
                     "device_rate_limit": 1000,
                     "device_verification_rate_limit": 1000,

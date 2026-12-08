@@ -2,8 +2,8 @@ use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
+use lorebay_core::TenantError;
 use lorebay_http::{ClientIp, Envelope};
-use lorebay_problem::FieldError;
 use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
@@ -36,13 +36,7 @@ impl From<DeviceError> for AuthError {
             DeviceError::Tenant(error) => error.into(),
             DeviceError::Login(error) => error.into(),
             DeviceError::Caller(error) => error.into(),
-            DeviceError::InvalidUserCode => Self::InvalidBody(vec![
-                FieldError::builder()
-                    .field("user_code")
-                    .code("invalid")
-                    .message("Unknown, expired or already decided user code.")
-                    .build(),
-            ]),
+            DeviceError::InvalidUserCode => TenantError::NotFound.into(),
             DeviceError::RateLimit(error) => LoginError::from(error).into(),
             error => Self::internal(&error, "device verification operation failed"),
         }

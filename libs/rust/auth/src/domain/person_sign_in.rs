@@ -1,5 +1,6 @@
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::net::IpAddr;
+use std::num::NonZeroU32;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -29,7 +30,8 @@ use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::person_sign_in::{ActiveModel, Model};
 use crate::entity::refresh_token_history;
 use crate::rate_limit::{
-    FixedRateLimit, HashKey, RateLimitError, SIGN_IN_PREFIX, check_rate_limit,
+    FixedRateLimit, HashKey, RateLimitError, SIGN_IN_PREFIX, SIGN_IN_USERNAME_PREFIX,
+    check_two_rate_limits, hit_two_rate_limits, reset_rate_limit,
 };
 use crate::repository::OAuthClientRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
@@ -63,7 +65,6 @@ pub struct Identity {
     pub(crate) rate_limits: Arc<dyn RateLimitStore>,
     pub(crate) hash_key: HashKey,
     pub(crate) registration_window: FixedRateLimit,
-    pub(crate) login_window: FixedRateLimit,
     pub(crate) device_window: FixedRateLimit,
     pub(crate) device_verification_window: FixedRateLimit,
 }
@@ -104,11 +105,6 @@ impl Identity {
                 config.registration_rate_limit,
                 config.registration_rate_window_seconds,
                 "registration_rate_limit",
-            )?)
-            .login_window(rate_window(
-                config.login_rate_limit,
-                config.login_rate_window_seconds,
-                "login_rate_limit",
             )?)
             .device_window(rate_window(
                 config.device_rate_limit,
@@ -153,13 +149,18 @@ pub(crate) async fn log_in(
     username: String,
     password: Secret<String>,
 ) -> Result<Tokens, LoginError> {
-    check_rate_limit(
+    let address_key = state
+        .identity
+        .hash_key
+        .limiter_key(SIGN_IN_PREFIX, &address_key(address));
+    let username_key = state
+        .identity
+        .hash_key
+        .limiter_key(SIGN_IN_USERNAME_PREFIX, &username);
+    check_two_rate_limits(
         state.identity.rate_limits.as_ref(),
-        &state
-            .identity
-            .hash_key
-            .limiter_key(SIGN_IN_PREFIX, &address_key(address)),
-        &state.identity.login_window,
+        &address_key,
+        &username_key,
     )
     .await?;
     let store = Arc::clone(&state.identity.user_store);
@@ -168,6 +169,12 @@ pub(crate) async fn log_in(
         .await
         .map_err(|error| anyhow!(error))??;
     if !matches {
+        hit_two_rate_limits(
+            state.identity.rate_limits.as_ref(),
+            (&address_key, &password_address_limit()),
+            (&username_key, &password_username_limit()),
+        )
+        .await?;
         return Err(LoginError::Unauthorized);
     }
     let transaction = begin_write(database).await?;
@@ -182,7 +189,41 @@ pub(crate) async fn log_in(
         .ok_or(LoginError::Unauthorized)?;
     let (_, tokens) = create_sign_in(state, &transaction, account.id, &person.username).await?;
     database.commit_write(transaction).await?;
+    reset_rate_limit(state.identity.rate_limits.as_ref(), &address_key).await?;
     Ok(tokens)
+}
+
+const PASSWORD_LIMIT_WINDOW: Duration = Duration::from_secs(900);
+const PASSWORD_ADDRESS_ATTEMPTS: NonZeroU32 = non_zero(5);
+const PASSWORD_ADDRESS_FIRST_WAIT: Duration = Duration::from_secs(1);
+const PASSWORD_ADDRESS_MAX_WAIT: Duration = Duration::from_secs(900);
+const PASSWORD_USERNAME_ATTEMPTS: NonZeroU32 = non_zero(10);
+const PASSWORD_USERNAME_FIRST_WAIT: Duration = Duration::from_secs(1);
+const PASSWORD_USERNAME_MAX_WAIT: Duration = Duration::from_secs(60);
+
+const fn non_zero(value: u32) -> NonZeroU32 {
+    match NonZeroU32::new(value) {
+        Some(value) => value,
+        None => NonZeroU32::MIN,
+    }
+}
+
+fn password_address_limit() -> FixedRateLimit {
+    FixedRateLimit::doubling(
+        PASSWORD_LIMIT_WINDOW,
+        PASSWORD_ADDRESS_ATTEMPTS,
+        PASSWORD_ADDRESS_FIRST_WAIT,
+        PASSWORD_ADDRESS_MAX_WAIT,
+    )
+}
+
+fn password_username_limit() -> FixedRateLimit {
+    FixedRateLimit::doubling(
+        PASSWORD_LIMIT_WINDOW,
+        PASSWORD_USERNAME_ATTEMPTS,
+        PASSWORD_USERNAME_FIRST_WAIT,
+        PASSWORD_USERNAME_MAX_WAIT,
+    )
 }
 
 pub(crate) async fn refresh(

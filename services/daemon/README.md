@@ -38,7 +38,7 @@ see [the deployment guide](../../deploy/README.md#usage). Flags are optional.
 
 Values load from defaults, the `--config` JSON file, the `--dotenv` file and
 `LOREBAY__` environment variables, in that order. Names are case-insensitive;
-section paths use `__`, e.g. `LOREBAY__IDENTITY__LOGIN_RATE_LIMIT`. Unknown keys
+section paths use `__`, e.g. `LOREBAY__IDENTITY__HASH_KEY`. Unknown keys
 inside a section refuse startup; unknown top-level keys are ignored. Dotenv
 substitutions use earlier assignments and supplied environment values; loading
 changes no process environment. Relative paths use the working directory.
@@ -64,7 +64,6 @@ changes no process environment. Relative paths use the working directory.
 | `identity.hash_key` | Required | 64 lowercase hex characters; generate once, share across processes, refused if missing |
 | `identity.access_token_lifetime_seconds` | `900` | 1..315360000 seconds |
 | `identity.refresh_token_lifetime_seconds` | `2592000` | 1..315360000 seconds |
-| `identity.login_rate_limit`, `identity.login_rate_window_seconds` | `10`, `60` | Positive attempts and window seconds |
 | `identity.registration_rate_limit`, `identity.registration_rate_window_seconds` | `10`, `3600` | Positive attempts and window seconds |
 | `identity.registration_client_name_max_bytes` | `256` | Positive UTF-8 byte limit |
 | `identity.registration_redirect_uri_limit` | `4` | Positive URI count |

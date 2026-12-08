@@ -94,7 +94,7 @@ All supplied paths are absolute. Every bind refuses a missing source.
 | `HTTPS_PORT` | Published nginx port; default `443` |
 | `HTTPS_SUFFIX` | Empty for `443`; otherwise `:<HTTPS_PORT>` for the public origin |
 
-nginx forwards IPs and limits callers; app budgets are raised. Custom API
+nginx forwards IPs and limits callers; three app budgets are raised. Custom API
 prefixes update login, registration, device and verification maps; web moves
 `/files/`. Change fixed subnet in `compose.yml` and `lorebayd.json` together.
 Match uploads to `upload_size_limit_bytes`; run `nginx -t` in nginx, reload,
