@@ -44,10 +44,10 @@ async fn get_task_preserves_each_writer_after_takeover_and_person_cancel() {
         &server,
         &peer,
         "get_task",
-        json!({"space":SPACE,"key":task_key(1),"include_scratchpad":true}),
+        json!({"space":SPACE,"task_id":task["task_id"],"include_outline":true}),
     )
     .await;
-    assert_eq!(fetched["scratchpad"]["data"], checkpoints);
+    assert_eq!(fetched["outline"]["data"], checkpoints);
     assert_eq!(fetched["files"][0]["agent_name"], "Research agent");
     assert_eq!(fetched["files"][1]["agent_name"], "Continuing agent");
     let canceled = cancel_task(&server, &person, &task).await;
@@ -58,7 +58,7 @@ async fn get_task_preserves_each_writer_after_takeover_and_person_cancel() {
         &server,
         &peer,
         "get_task",
-        json!({"space":SPACE,"key":task_key(1)}),
+        json!({"space":SPACE,"task_id":task["task_id"]}),
     )
     .await;
     assert_eq!(fetched, canceled);

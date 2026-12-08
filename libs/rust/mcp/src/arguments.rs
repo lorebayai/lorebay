@@ -35,7 +35,7 @@ impl Arguments {
                     "page_size" | "cursor" if properties.contains_key(name) => {
                         return Err(invalid_query(name));
                     }
-                    "include_scratchpad" | "include_results" if properties.contains_key(name) => {
+                    "include_outline" | "include_results" if properties.contains_key(name) => {
                         return Err(invalid_query("query"));
                     }
                     _ if tool_name == ToolName::ListTasks => {
@@ -82,12 +82,12 @@ impl Arguments {
 
     pub fn include(&self) -> Result<Option<TaskInclude>, ToolError> {
         if self.enabled("include_results") {
-            if self.enabled("include_scratchpad") {
+            if self.enabled("include_outline") {
                 return Err(invalid_query("query"));
             }
             return self.page().map(TaskInclude::Results).map(Some);
         }
-        if self.enabled("include_scratchpad") {
+        if self.enabled("include_outline") {
             return self.page().map(TaskInclude::Outline).map(Some);
         }
         if self.values.contains_key("page_size") {
