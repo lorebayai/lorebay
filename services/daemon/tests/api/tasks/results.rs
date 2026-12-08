@@ -144,7 +144,7 @@ async fn read_task_results_checks_membership_and_history_queries() {
         &viewer,
         "get_task",
         json!({
-            "space":SPACE,"key":task_key(1),"include_results":true
+            "space":SPACE,"task_id":task["task_id"],"include_results":true
         }),
     )
     .await;
@@ -208,12 +208,13 @@ async fn refuse_stale(server: &Server, agent: &Value, task: &Value, expected: &V
 }
 
 async fn check_pages(server: &Server, agent: &Value, history: &Value) {
+    let task_id = read(server, agent, &task_key(1)).await["task_id"].clone();
     let first = call(
         server,
         agent,
         "get_task",
         json!({
-            "space":SPACE, "key":task_key(1), "include_results":true, "page_size":2
+            "space":SPACE, "task_id":task_id, "include_results":true, "page_size":2
         }),
     )
     .await;
@@ -235,7 +236,7 @@ async fn check_pages(server: &Server, agent: &Value, history: &Value) {
         agent,
         "get_task",
         json!({
-            "space":SPACE, "key":task_key(1), "include_results":true, "page_size":2, "cursor":cursor
+            "space":SPACE, "task_id":task_id, "include_results":true, "page_size":2, "cursor":cursor
         }),
     )
     .await;
@@ -263,6 +264,7 @@ async fn assert_unwritten(server: &Server, person: &Value, path: &str) {
 }
 
 async fn check_history_queries(server: &Server, agent: &Value) {
+    let task_id = read(server, agent, &task_key(1)).await["task_id"].clone();
     for query in [
         "include_results=true&include_outline=true",
         "include_results=true&cursor=invalid",
@@ -283,13 +285,13 @@ async fn check_history_queries(server: &Server, agent: &Value) {
         .await;
     }
     for arguments in [
-        json!({"include_results":true,"include_scratchpad":true}),
+        json!({"include_results":true,"include_outline":true}),
         json!({"include_results":true,"cursor":"invalid"}),
         json!({"include_results":true,"page_size":0}),
     ] {
         let mut arguments = arguments;
         arguments["space"] = json!(SPACE);
-        arguments["key"] = json!(task_key(1));
+        arguments["task_id"] = task_id.clone();
         assert_eq!(
             call_error(server, agent, "get_task", arguments).await["code"],
             "request.invalid_query"
