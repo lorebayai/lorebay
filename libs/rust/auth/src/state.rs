@@ -7,7 +7,6 @@ use anyhow::{Context, Result};
 use lorebay_config::SectionsError;
 use lorebay_core::LibraryState;
 use lorebay_database::Database;
-use lorebay_http::RateLimitStore;
 use lorebay_types::{Bases, Clock, Parts};
 use typed_builder::TypedBuilder;
 
@@ -42,7 +41,6 @@ pub struct AuthState {
     pub library: LibraryState,
     pub identity: Arc<Identity>,
     pub consent_pages: Arc<dyn ConsentPages>,
-    pub rate_limits: Arc<dyn RateLimitStore>,
     pub clock: Arc<dyn Clock>,
     pub config: Config,
     /// Canonical surface addresses supplied as [`Bases`] in Parts.
@@ -58,11 +56,6 @@ impl Debug for AuthState {
 /// Fails with the missing part's name when the host has not finished assembling state.
 pub fn state(parts: &Parts) -> Result<AuthState> {
     let config = parts.get::<Config>().context("missing auth Config")?;
-    rate_window(
-        config.registration_rate_limit,
-        config.registration_rate_window_seconds,
-        "registration_rate_limit",
-    )?;
     Ok(AuthState::builder()
         .org_tenant(parts.get::<OrgTenant>().context("missing OrgTenant")?)
         .database(parts.get::<Database>().context("missing Database")?)
@@ -76,11 +69,6 @@ pub fn state(parts: &Parts) -> Result<AuthState> {
             parts
                 .get::<Arc<dyn ConsentPages>>()
                 .context("missing ConsentPages")?,
-        )
-        .rate_limits(
-            parts
-                .get::<Arc<dyn RateLimitStore>>()
-                .context("missing RateLimitStore")?,
         )
         .clock(parts.get::<Arc<dyn Clock>>().context("missing Clock")?)
         .bases(parts.get::<Bases>().context("missing Bases")?)

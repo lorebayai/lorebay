@@ -67,6 +67,9 @@ impl Default for Settings {
 }
 
 impl Server {
+    pub const TEST_HASH_KEY: &str =
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
     pub async fn start() -> Self {
         Self::restart(TempDir::new().unwrap()).await
     }
@@ -93,7 +96,8 @@ impl Server {
                 "render_listen_address":"127.0.0.1:0",
                 "users_file":users, "data_directory":directory.path().join("data"),
                 "database_url": directory.database_url().unwrap_or_else(|| format!("sqlite:{}", directory.path().join("data/lorebay.sqlite3").display())),
-                "org": {"name":"Team", "slug":"team"}
+                "org": {"name":"Team", "slug":"team"},
+                "identity": {"hash_key": Server::TEST_HASH_KEY}
             }))
             .unwrap(),
         )
@@ -775,7 +779,7 @@ async fn start_config(directory: &Directory, users: &[(&str, &str)]) -> Value {
         "bases":{"web":public_url},
         "database_url": directory.database_url().unwrap_or_else(|| format!("sqlite:{}", directory.path().join("data/lorebay.sqlite3").display())),
         "org": {"name":"Team", "slug":"team"},
-        "identity": {}, "telemetry": {}
+        "identity": {"hash_key": Server::TEST_HASH_KEY}, "telemetry": {}
     })
 }
 

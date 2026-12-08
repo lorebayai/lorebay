@@ -18,7 +18,7 @@ use lorebay_core::{
     AllowAll, CallerPolicy, ChangeConsumer, Entitlements, LibraryState, default_entitlements,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, MigrateError, migrate};
-use lorebay_http::default_rate_limit_store;
+use lorebay_http::{DatabaseRateLimitStore, RateLimitStore, default_rate_limit_store};
 use lorebay_jobs::{Job, JobLeases, default_job_leases};
 use lorebay_live::default_live_bus;
 use lorebay_mcp::McpTool;
@@ -29,7 +29,7 @@ use lorebay_storage::{
     default_key_provider, purge_functions,
 };
 use lorebay_types::{Bases, Clock, Parts, Surface, SystemClock};
-use sea_orm::DatabaseConnection;
+use sea_orm::{DatabaseConnection, DbBackend};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
@@ -349,6 +349,15 @@ impl ServerBuilder {
         self.parts.insert(database.clone());
         self.parts.insert(database.connection().clone());
         let result = async {
+            if database.connection().get_database_backend() == DbBackend::Postgres {
+                let clock = self
+                    .parts
+                    .get::<Arc<dyn Clock>>()
+                    .context("missing Clock")?;
+                self.parts.insert::<Arc<dyn RateLimitStore>>(Arc::new(
+                    DatabaseRateLimitStore::new(database.clone(), clock),
+                ));
+            }
             server_setting::initialize(&database, &self.parts).await?;
             let org_tenant = OrgTenant::default();
             self.parts.insert(org_tenant.clone());

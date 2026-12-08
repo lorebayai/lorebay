@@ -1,6 +1,7 @@
 {
   "data_directory": "/data",
   "users_file": "/etc/lorebay/users.yaml",
+  "http": { "trusted_proxies": ["10.203.47.0/24"] },
   "identity": {
     "login_rate_limit": 1000,
     "registration_rate_limit": 1000,
