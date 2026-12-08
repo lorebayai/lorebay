@@ -23,9 +23,11 @@ account's link. A first join links a new person as `member`; rejoining keeps
 the linked person's ID, name and first-added time without restoring space
 roles. Removal keeps the account, personal namespace and link. Selection holds
 the account key-share lock before Core's person-write tenant lock through
-commit. Current callers carry
-`TenantKind::Org`. Credential transactions take the live tenant's key-share
-lock before credential row locks and mutations, including replay revocation.
+commit. Callers carry the account's linked person in the tenant and a kind
+derived from account ownership. Account-bound request processing takes the
+account's key-share lock, the live tenant's key-share lock and the caller's
+link share lock before credential row locks and mutations, including replay
+revocation.
 Device requests without an account remain global; exchange rechecks their
 binding under the request lock. Auth and OAuth preserve typed tenant
 refusals as `not_found.generic` with HTTP 404 after validating credentials.

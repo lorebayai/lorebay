@@ -130,7 +130,7 @@ async fn existing_accounts(
     Ok(existing)
 }
 
-async fn find_account(
+pub(super) async fn find_account(
     transaction: &DatabaseTransaction,
     username: &str,
 ) -> Result<Option<account::Model>> {
@@ -353,7 +353,7 @@ async fn remove_member(
             .run_write_in_transaction(&transaction, async |write| {
                 let person =
                     remove_person(write, org_tenant_id, &link.person_id.to_string()).await?;
-                remove_credentials(write.transaction(), &person).await?;
+                remove_credentials(write.transaction(), &person, account_id).await?;
                 Ok::<_, anyhow::Error>(())
             })
             .await
@@ -392,14 +392,19 @@ async fn finish_change<E: Into<anyhow::Error>>(
     }
 }
 
-async fn remove_credentials(transaction: &DatabaseTransaction, person: &Person) -> Result<()> {
-    let ids = from_ref(&person.id);
+async fn remove_credentials(
+    transaction: &DatabaseTransaction,
+    person: &Person,
+    account: Uuid,
+) -> Result<()> {
+    let account = account.to_string();
+    let ids = from_ref(&account);
     DeviceSignInRequestRepository::builder()
         .connection(transaction)
         .build()
         .delete_by_accounts(ids)
         .await?;
-    delete_memberships_by_accounts(transaction, &person.tenant_id, ids).await?;
+    delete_memberships_by_accounts(transaction, &person.tenant_id, from_ref(&person.id)).await?;
     OauthCodeRepository::builder()
         .connection(transaction)
         .build()

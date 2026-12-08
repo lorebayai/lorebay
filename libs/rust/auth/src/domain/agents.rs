@@ -1,13 +1,14 @@
-use lorebay_core::{Page, PageOptions, TenantError, lock_tenant_for_write, require_live_tenant};
+use lorebay_core::{Page, PageOptions, TenantError, require_live_tenant};
 use lorebay_database::Database;
 use lorebay_types::{decode_cursor, encode_cursor};
 use sea_orm::{DatabaseConnection, DbErr, TransactionTrait};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
+use super::access::lock_account_link;
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::encode_random_id;
-use crate::domain::stored::wire_time;
+use crate::domain::stored::{require_stored_id, wire_time};
 use crate::entity::agent_sign_in::Model;
 use crate::entity::oauth_client;
 use crate::repository::agent_sign_in::AgentSignInRepository;
@@ -92,7 +93,12 @@ pub(crate) async fn revoke(
 ) -> Result<(), AgentError> {
     let person = caller.person()?;
     let transaction = database.begin_write().await?;
-    lock_tenant_for_write(&transaction, &person.tenant_id).await?;
+    lock_account_link(
+        &transaction,
+        require_stored_id(caller.account_id())?,
+        &person.tenant_id,
+    )
+    .await?;
     let deleted = AgentSignInRepository::builder()
         .connection(&transaction)
         .build()

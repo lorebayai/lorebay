@@ -473,5 +473,18 @@ async fn exchange_codes_fails_when_person_was_removed_from_users_file() {
         "invalid_grant",
     )
     .await;
+    let directory = server.stop().await;
+    let server = Server::restart(directory).await;
+    for (client, code) in [
+        (&agent_client[..], &agent_code[..]),
+        (CLI_CLIENT, &cli_code[..]),
+    ] {
+        assert_error(server.exchange_code(client, code).await, "invalid_grant").await;
+    }
+    assert_error(
+        exchange(&server, CLI_CLIENT, &device).await,
+        "invalid_grant",
+    )
+    .await;
     server.stop().await;
 }

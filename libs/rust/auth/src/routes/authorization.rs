@@ -88,6 +88,7 @@ impl From<AuthorizationError> for AuthError {
     fn from(error: AuthorizationError) -> Self {
         match error {
             AuthorizationError::Tenant(error) => error.into(),
+            AuthorizationError::Unauthorized => Self::Unauthorized,
             AuthorizationError::Caller(error) => error.into(),
             AuthorizationError::AgentNameTaken => Self::InvalidBody(vec![
                 FieldError::builder()

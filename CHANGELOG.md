@@ -181,6 +181,15 @@ that depends on a crate under `libs/rust/` can observe.
   `ServerConfig.bases` replaces `public_url`, and `AuthState.bases`
   replaces `public_url`. `Identity::new` takes the API issuer. Signed
   file URLs stay beneath the web base.
+- **Breaking:** The `account_id` foreign keys of `person_sign_in`,
+  `agent_sign_in`, `oauth_code` and `device_sign_in_request` reference
+  `account`; recreate existing databases. `PersonCaller.account_id` and
+  `AgentCaller.account_id` identify the account. Both callers carry the
+  linked `person_id` and derived `tenant_kind`;
+  `VerifiedCaller::library_caller` preserves them. Account-bound request
+  processing locks the account, tenant and account-person link before
+  credential rows. Approvals refuse a person removed while waiting for
+  those locks.
 - **Breaking:** Host Web API routes declare logical `/v1/...` paths.
   Public mounts them beneath `bases.api` (`/api/v1` by default); Internal
   serves `/v1` directly and no longer serves `/api/v1`.

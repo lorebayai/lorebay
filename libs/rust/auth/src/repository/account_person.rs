@@ -31,6 +31,25 @@ impl<C: ConnectionTrait> AccountPersonRepository<'_, C> {
             .await
     }
 
+    pub async fn by_account(&self, account_id: Uuid) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::AccountId.eq(account_id))
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn lock_share(
+        &self,
+        account_id: Uuid,
+        tenant_id: Uuid,
+    ) -> Result<Option<Model>, DbErr> {
+        let mut query = Entity::find_by_id((account_id, tenant_id));
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock_shared();
+        }
+        query.one(self.connection).await
+    }
+
     pub async fn lock_for_removal(
         &self,
         account_id: Uuid,

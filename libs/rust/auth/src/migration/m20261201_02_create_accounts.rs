@@ -33,7 +33,7 @@ fn person_sign_in() -> TableCreateStatement {
         .foreign_key(
             ForeignKey::create()
                 .from(PersonSignIn::Table, PersonSignIn::AccountId)
-                .to(SpacePerson::Table, SpacePerson::Id),
+                .to(Account::Table, Account::Id),
         )
         .to_owned()
 }
@@ -56,7 +56,7 @@ fn device_sign_in_request() -> TableCreateStatement {
         .foreign_key(
             ForeignKey::create()
                 .from(DeviceSignInRequest::Table, DeviceSignInRequest::AccountId)
-                .to(SpacePerson::Table, SpacePerson::Id),
+                .to(Account::Table, Account::Id),
         )
         .to_owned()
 }

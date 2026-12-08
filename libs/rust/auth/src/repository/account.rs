@@ -17,6 +17,10 @@ pub(crate) struct AccountRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> AccountRepository<'_, C> {
+    pub async fn by_id(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
+        Entity::find_by_id(id).one(self.connection).await
+    }
+
     pub async fn by_namespace(&self, tenant_id: Uuid) -> Result<Option<Model>, DbErr> {
         Entity::find()
             .filter(Column::NamespaceTenantId.eq(tenant_id))
