@@ -46,7 +46,7 @@ changes no process environment. Relative paths use the working directory.
 | Key | Default | Values |
 | --- | --- | --- |
 | `database_url` | Required | Secret file-backed `sqlite:` or Postgres URL (TCP host or Unix socket) |
-| `roles` | `["serve", "work"]` | Nonempty list: `serve` opens Public and Internal; `work` opens Render and Internal for health |
+| `roles` | `["serve", "work"]` | Nonempty list: `serve` opens Public and Internal; `work` opens Render and Internal for health and runs jobs |
 | `internal_listen_address` | None | Required Internal IP and port; 0 selects a free port |
 | `render_listen_address` | None | Required when roles include `work`; 0 selects a free port |
 | `listen_address` | `127.0.0.1:8080` | IP and port; 0 selects a free port |
@@ -77,15 +77,15 @@ changes no process environment. Relative paths use the working directory.
 | `storage.key_file` | `<data_directory>/keys` | Private master-key JSON file |
 | `storage.root`, `storage.s3.*` | `lorebay`, unset | [Storage configuration](../../libs/rust/storage/README.md#configuration) |
 | `http.trusted_proxies` | `[]` | Trusted proxy addresses and CIDRs |
-| `jobs.leases` | `in_process` | `in_process` or `postgres` |
+| `jobs.leases` | `in_process` | `in_process` or `postgres`; use `postgres` across several processes |
 | `telemetry.log_filter`, `telemetry.log_format` | `info`, `json` | Tracing filter and `json` or `text` stdout logs |
 | `telemetry.otlp_endpoint`, `telemetry.export_interval_ms` | Unset, `10000` | Optional collector URL and positive export interval |
 | `notifier`, `notifications`, `previews`, `live` | Empty | Owning crate's configuration |
 | `upload_url_lifetime_seconds` | `900` | Positive upload and download URL lifetime |
 | `upload_size_limit_bytes` | `5000000000` | 1..5000000000 bytes |
 | `upload_concurrency_limit`, `upload_idle_timeout_seconds` | `4`, `30` | Positive concurrent upload limit and wait for an upload chunk |
-| `file_cleanup_interval_seconds` | `3600` | Positive file worker interval |
-| `credential_cleanup_interval_seconds`, `unused_client_lifetime_seconds` | `300`, `2592000` | Positive credential worker interval and unused-client cleanup age |
+| `file_cleanup_interval_seconds`, `credential_cleanup_interval_seconds` | `3600`, `300` | File and credential cleanup job intervals in seconds |
+| `timers.<name>` | `claim_lease=30m`, `quiet=4h`, `quiet_early=30m`, `request_reminder=4h`, `lapse=24h`, `digest=24h`, `sign_in_unused=45d`, `sign_in_disconnect=90d`, `oauth_client_unused=7d` | Whole durations with `s`, `m`, `h` or `d`; 1 second to 3650 days |
 | `abandoned_file_lifetime_seconds`, `orphaned_file_lifetime_seconds` | `86400` | Greater than upload URL lifetime; orphan age also exceeds idle timeout |
 
 `LOREBAY__ROLES=serve,work` sets roles in dotenv or the environment.

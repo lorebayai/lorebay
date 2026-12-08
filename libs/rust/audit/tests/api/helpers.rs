@@ -59,6 +59,7 @@ impl TestDatabase {
 
     pub fn runner_settings(&self) -> RunnerSettings {
         RunnerSettings::builder()
+            .parts(Arc::default())
             .database(self.database.clone())
             .leases(self.leases.clone())
             .roles(vec![ProcessRole::Work])

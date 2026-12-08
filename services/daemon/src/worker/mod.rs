@@ -1,59 +1,27 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::Context;
-use futures_util::FutureExt;
-use lorebay_core::LibraryState;
-use lorebay_database::Database;
-use lorebay_server::{LocalDirectory, ServerConfig, WorkerStart};
+use lorebay_jobs::Job;
+use lorebay_server::ServerConfig;
 
-pub(crate) use abandoned_agent_files::*;
-pub(crate) use expired_credentials::*;
-pub(crate) use local_leftovers::*;
-pub(crate) use orphaned_files::*;
+use abandoned_agent_files::AbandonedAgentFiles;
+use local_leftovers::LocalLeftovers;
+use orphaned_files::OrphanedFiles;
 
-// TODO(#347): replace host worker loops with registered jobs.
-pub(crate) fn starts(config: &ServerConfig) -> Vec<WorkerStart> {
-    let credentials_interval = Duration::from_secs(config.credential_cleanup_interval_seconds);
-    let unused_client_lifetime = Duration::from_secs(config.unused_client_lifetime_seconds);
-    let files_interval = Duration::from_secs(config.file_cleanup_interval_seconds);
-    let orphaned_file_lifetime = Duration::from_secs(config.orphaned_file_lifetime_seconds);
+pub(crate) fn jobs(config: &ServerConfig) -> Vec<Arc<dyn Job>> {
+    let interval = Duration::from_secs(config.file_cleanup_interval_seconds);
     vec![
-        Box::new(move |parts, stopped| {
-            let database = parts.get::<Database>().context("missing Database")?;
-            Ok(remove_expired_credentials(
-                database,
-                credentials_interval,
-                unused_client_lifetime,
-                stopped,
-            )
-            .boxed())
-        }),
-        Box::new(move |parts, stopped| {
-            let library = parts
-                .get::<LibraryState>()
-                .context("missing LibraryState")?;
-            Ok(remove_abandoned_agent_files(library, files_interval, stopped).boxed())
-        }),
-        Box::new(move |parts, stopped| {
-            let library = parts
-                .get::<LibraryState>()
-                .context("missing LibraryState")?;
-            Ok(remove_orphaned_files(library, files_interval, stopped).boxed())
-        }),
-        Box::new(move |parts, stopped| {
-            let storage = parts
-                .get::<Arc<LocalDirectory>>()
-                .context("missing LocalDirectory")?;
-            Ok(
-                remove_local_leftovers(storage, files_interval, orphaned_file_lifetime, stopped)
-                    .boxed(),
-            )
+        Arc::new(AbandonedAgentFiles { interval }),
+        Arc::new(OrphanedFiles { interval }),
+        Arc::new(LocalLeftovers {
+            interval,
+            lifetime: Duration::from_secs(config.orphaned_file_lifetime_seconds),
         }),
     ]
 }
 
+const LEASE_CLASS: i32 = 0x6c62_7964;
+
 mod abandoned_agent_files;
-mod expired_credentials;
 mod local_leftovers;
 mod orphaned_files;

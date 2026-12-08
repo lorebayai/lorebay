@@ -556,6 +556,7 @@ async fn run_job_with(
     leases: Arc<dyn JobLeases>,
 ) -> RunningJobs {
     let settings = RunnerSettings::builder()
+        .parts(Arc::default())
         .database(db.database.clone())
         .leases(leases)
         .roles(vec![ProcessRole::Work])

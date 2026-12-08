@@ -47,6 +47,16 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- Registered jobs run in their configured process roles under the selected
+  `jobs.leases` adapter. Work processes start retention and credential cleanup;
+  the daemon's four cleanups share Postgres advisory leases across processes
+  and run at startup before waiting for their next interval.
+- Core timer configuration accepts whole durations in seconds, minutes, hours
+  or days: `claim_lease` (30m), `quiet` (4h), `quiet_early` (30m),
+  `request_reminder` (4h), `lapse` (24h), `digest` (24h), `sign_in_unused`
+  (45d), `sign_in_disconnect` (90d) and `oauth_client_unused` (7d).
+  `timers.oauth_client_unused` replaces `unused_client_lifetime_seconds`,
+  reducing the default unused OAuth client lifetime from 30 days to 7 days.
 - The 501 `server.feature_unsupported` detail reads
   `This Lorebay server doesn't support <feature>.`, with underscores in the
   feature name written as hyphens.
@@ -222,6 +232,12 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** remove `ServerBuilder::workers`, `WorkerStart`,
+  `ServerBuilder::job_leases`, `ServerConfig::unused_client_lifetime_seconds`
+  and `lorebay_jobs::run_job`.
+  `RunnerSettings` requires assembled `parts`; dropping `RunningJobs` aborts
+  its jobs. `lorebay_auth::jobs` takes the cleanup interval and unused-client
+  timer. Add `Timers`, `ServerConfig::timers` and `JobContext::parts`.
 - **Breaking:** `bases.mcp` with path `/v1/discovery` is refused at startup.
   The path is reserved for discovery on every MCP origin; choose another
   MCP base path.

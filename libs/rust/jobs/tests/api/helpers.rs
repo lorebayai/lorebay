@@ -42,6 +42,7 @@ impl TestDatabase {
 
     pub fn settings(&self, leases: Arc<dyn JobLeases>) -> RunnerSettings {
         RunnerSettings::builder()
+            .parts(Arc::default())
             .database(self.database.clone())
             .leases(leases)
             .roles(vec![ProcessRole::Work])

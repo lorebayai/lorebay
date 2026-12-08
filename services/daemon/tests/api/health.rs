@@ -1007,3 +1007,5 @@ async fn refused_config(config: &Path, settings: &Value) -> Output {
     assert_no_ready_log(&output.stdout);
     output
 }
+
+mod jobs;

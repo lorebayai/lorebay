@@ -20,13 +20,13 @@ Follow these playbook fragments:
   tenancy, spaces, members and content migrations and entities.
 - `lorebay-web-api` owns Web API handlers and file content URLs.
   The source keeps `pages/` for the embedded consent pages and `worker/`
-  for host cleanup loops. `lorebay-server` owns tenant bootstrap, the
+  for host cleanup jobs. `lorebay-server` owns tenant bootstrap, the
   library adapters and the local file store.
 
 ### Layers
 
-Transports and workers call the owning crate's rules. The local-directory
-worker calls `lorebay-server`'s local file store.
+Transports and jobs call the owning crate's rules. The local-directory
+job calls `lorebay-server`'s local file store.
 
 - The server builder assembles the MCP, auth and Web API routes and states.
 - The builder runs tenant bootstrap and `lorebay_auth::sync_people`.
@@ -46,9 +46,9 @@ worker calls `lorebay-server`'s local file store.
 ### Startup
 
 - `run` calls `Server::builder` with `ServerConfig`, embedded consent
-  pages, host cleanup workers and MCP server name `lorebayd`.
+  pages, host cleanup jobs and MCP server name `lorebayd`.
 - The builder migrates, loads identity and storage, syncs tenant and people,
-  starts workers, serves, drains shutdown and closes the database.
+  starts jobs, serves, drains shutdown and closes the database.
 - The daemon registers no host migrations. It maps typed migration refusals
   to operator recovery messages using `ServerConfig`; Postgres messages include
   only the database URL's path, never its credentials or full URL.

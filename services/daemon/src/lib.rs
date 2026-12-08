@@ -26,7 +26,7 @@ pub async fn run(
         .command(command)
         .mcp_server_name("lorebayd")
         .consent_pages(pages)
-        .workers(worker::starts(&config))
+        .jobs(worker::jobs(&config))
         .run()
         .await
         .map_err(|error| migration_failure(&config, error))

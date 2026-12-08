@@ -15,6 +15,7 @@ use tracing_subscriber::EnvFilter;
 use typed_builder::TypedBuilder;
 use url::Url;
 
+use crate::Timers;
 use crate::bases::resolve as resolve_bases;
 
 /// Persistence, public surface bases, upload settings and each crate's config section.
@@ -72,8 +73,6 @@ pub struct ServerConfig {
     pub file_cleanup_interval_seconds: u64,
     #[builder(default = DEFAULT_CREDENTIAL_CLEANUP_INTERVAL_SECONDS)]
     pub credential_cleanup_interval_seconds: u64,
-    #[builder(default = DEFAULT_UNUSED_CLIENT_LIFETIME_SECONDS)]
-    pub unused_client_lifetime_seconds: u64,
     pub audit: bool,
     #[serde(deserialize_with = "release_overrides")]
     pub release: BTreeMap<String, bool>,
@@ -82,6 +81,7 @@ pub struct ServerConfig {
     pub core: lorebay_core::Config,
     pub http: lorebay_http::Config,
     pub jobs: lorebay_jobs::Config,
+    pub timers: Timers,
     pub live: lorebay_live::Config,
     pub notifications: lorebay_notifications::Config,
     pub notifier: lorebay_notifications::NotifierConfig,
@@ -178,6 +178,7 @@ impl ServerConfig {
             ));
         }
         self.validate_durations()?;
+        self.timers.validate()?;
         self.validate_upload()?;
         self.validate_agent_file_cleanup()?;
         self.validate_device()?;
@@ -212,10 +213,6 @@ impl ServerConfig {
             (
                 "credential_cleanup_interval_seconds",
                 self.credential_cleanup_interval_seconds,
-            ),
-            (
-                "unused_client_lifetime_seconds",
-                self.unused_client_lifetime_seconds,
             ),
         ] {
             if !(1..=MAX_DURATION_SECONDS).contains(&value) {
@@ -492,7 +489,6 @@ fn process_roles<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Proce
 
 const DEFAULT_FILE_CLEANUP_INTERVAL_SECONDS: u64 = 3600;
 const DEFAULT_CREDENTIAL_CLEANUP_INTERVAL_SECONDS: u64 = 300;
-const DEFAULT_UNUSED_CLIENT_LIFETIME_SECONDS: u64 = 2_592_000;
 
 fn invalid(key: impl Into<String>, reason: impl Into<String>) -> SectionsError {
     SectionsError::Invalid {

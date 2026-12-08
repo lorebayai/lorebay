@@ -5,7 +5,7 @@
 provider, adds its own routes, MCP tools, jobs, change consumers,
 notification types, purge functions, migrations and surfaces, then calls `run()`
 to bind the role listeners until SIGINT or SIGTERM. It drains connections
-and host workers for at most ten seconds before closing the database. The crate
+and jobs for at most ten seconds before closing the database. The crate
 also holds the org directory port, `OrgDirectory`, its default, Core's release
 table and create migration. `build().await?` opens stores, migrates, loads
 identity and constructs the library, auth and Web API states, returning the
@@ -18,7 +18,7 @@ Org changes commit through Core's `finish_write` with their full records;
 an unchanged org forwards an empty collection in the original transaction.
 It creates users-file accounts and personal namespaces, then syncs org people.
 `consent_pages` gives embedded host pages; `LocalDirectory` stores files by URL.
-`workers` adds host loops given opened parts and a stop signal.
+`jobs` adds host jobs using configured leases and opened parts from the context.
 `mcp_server_name` sets the MCP server name, which defaults to `Lorebay`.
 
 `run()` parses process arguments (`serve` by default); hosts flatten
@@ -49,7 +49,7 @@ moon run libs/rust/server:entities-check
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `roles` | `["serve", "work"]` | Nonempty list: `serve` opens Public and Internal; `work` opens Render and Internal for health |
+| `roles` | `["serve", "work"]` | Nonempty list: `serve` opens Public and Internal; `work` opens Render and Internal for health and runs jobs |
 | `internal_listen_address` | None | Required by `run` for Internal; port 0 selects a free port |
 | `render_listen_address` | None | Required by `run` when roles include `work`; port 0 selects a free port |
 | `listen_address` | `127.0.0.1:8080` | The address the public listener binds |
@@ -73,8 +73,8 @@ moon run libs/rust/server:entities-check
 | `storage` | Local key file under the data directory | Key file, object root and S3 settings |
 | `http`, `jobs`, `telemetry` | Each crate's defaults | HTTP proxies, leases and telemetry |
 | `notifier`, `notifications`, `previews`, `live` | Empty | Owning crate's configuration |
-| `file_cleanup_interval_seconds` | `3600` | File worker interval |
-| `credential_cleanup_interval_seconds`, `unused_client_lifetime_seconds` | `300`, `2592000` | Credential worker interval and unused-client cleanup age |
+| `file_cleanup_interval_seconds`, `credential_cleanup_interval_seconds` | `3600`, `300` | File and credential cleanup job intervals in seconds |
+| `timers.<name>` | `claim_lease=30m`, `quiet=4h`, `quiet_early=30m`, `request_reminder=4h`, `lapse=24h`, `digest=24h`, `sign_in_unused=45d`, `sign_in_disconnect=90d`, `oauth_client_unused=7d` | Whole durations with `s`, `m`, `h` or `d`; 1 second to 3650 days |
 
 `LOREBAY__ROLES=serve,work` sets roles in dotenv or the environment.
 `ServerConfig::load(&SectionSources)` loads and validates the sectioned config.
@@ -86,7 +86,7 @@ refuses loading with the full key.
 
 `.release(&[Surface("host_surface")])` adds host surfaces, on by default.
 Core defaults remain fixed; config overrides apply to both tables.
-Routes and workers read `lorebay_types::Released` from state or `Parts`.
+Routes and jobs read `lorebay_types::Released` from state or `Parts`.
 
 `HostRoute.listener` selects `Public` or `Internal`; optional `surface` gates
 its routes; optional `signature` checks callbacks. Limits default to JSON,

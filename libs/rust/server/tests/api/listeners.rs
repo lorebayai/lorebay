@@ -1,6 +1,9 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use axum::Router;
 use axum::extract::Extension;
@@ -8,7 +11,7 @@ use axum::http::HeaderMap;
 use axum::routing::get;
 use lorebay_config::{SectionSources, SectionsError};
 use lorebay_http::{ClientIp, ListenerKind, internal_only};
-use lorebay_jobs::ProcessRole;
+use lorebay_jobs::{Job, ProcessRole};
 use lorebay_server::{HostRoute, Listener, Server, ServerBuilder, ServerCommand, ServerConfig};
 use lorebay_types::Surface;
 use serde_json::{Value, json};
@@ -19,7 +22,7 @@ use tokio::time::{sleep, timeout};
 
 use tracing::instrument::WithSubscriber;
 
-use crate::helpers::{Fixture, ListenerAddresses, TEST_HASH_KEY, public_listener};
+use crate::helpers::{Fixture, ListenerAddresses, TEST_HASH_KEY, host_job, public_listener};
 use crate::{CONNECT_RETRY_DELAY, REQUEST_TIMEOUT};
 
 #[tokio::test]
@@ -42,6 +45,8 @@ async fn health_answers_on_both_listeners() {
         .router(Router::new().route("/ping", get(|| async { "host route" })))
         .build();
     let builder = Server::builder(config.clone()).routes(vec![route]);
+    let (jobs, ran) = role_jobs();
+    let builder = builder.jobs(jobs);
     let (serving, (public, internal, render)) = serve(builder).await;
     for (address, prefix) in [(public.unwrap(), "/api"), (internal, "")] {
         assert_health_and_application_fallbacks(address, prefix).await;
@@ -67,6 +72,7 @@ async fn health_answers_on_both_listeners() {
         let response = request(address, "GET", "/docs/ping", "").await;
         assert!(response.starts_with("HTTP/1.1 404 Not Found"), "{response}");
     }
+    assert_role_jobs(&ran, 3).await;
     serving.abort();
     let _ = serving.await;
     fixture.close().await;
@@ -99,8 +105,25 @@ async fn empty_roles_refuse_loading_with_their_key() {
 async fn work_only_process_opens_render_and_internal_health() {
     let mut fixture = Fixture::new().await;
     configure(&mut fixture.config);
+    let config = work_only_config(&fixture);
+    let (jobs, ran) = role_jobs();
+    let builder = Server::builder(config.clone())
+        .routes(vec![internal_help_route()])
+        .jobs(jobs);
+    let (serving, (public, internal, render)) = serve(builder).await;
+    assert!(public.is_none());
+    assert_only_health(internal).await;
+    let response = request(render.unwrap(), "GET", "/api/v1/sign-in", "").await;
+    assert!(response.starts_with("HTTP/1.1 404 Not Found"), "{response}");
+    assert_role_jobs(&ran, 2).await;
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+fn work_only_config(fixture: &Fixture) -> ServerConfig {
     let mut sources = configuration_sources(
-        &fixture,
+        fixture,
         json!({
             "roles": ["serve"], "listen_address": fixture.config.listen_address,
             "bases": {
@@ -148,15 +171,7 @@ async fn work_only_process_opens_render_and_internal_health() {
         config.render_listen_address,
         fixture.config.render_listen_address
     );
-    let builder = Server::builder(config.clone()).routes(vec![internal_help_route()]);
-    let (serving, (public, internal, render)) = serve(builder).await;
-    assert!(public.is_none());
-    assert_only_health(internal).await;
-    let response = request(render.unwrap(), "GET", "/api/v1/sign-in", "").await;
-    assert!(response.starts_with("HTTP/1.1 404 Not Found"), "{response}");
-    serving.abort();
-    let _ = serving.await;
-    fixture.close().await;
+    config
 }
 
 #[tokio::test]
@@ -167,13 +182,15 @@ async fn serve_only_process_opens_no_render_listener() {
     let occupied = TcpListener::bind("127.0.0.1:0").await.unwrap();
     fixture.config.render_listen_address = Some(occupied.local_addr().unwrap());
     let config = fixture.config.clone();
-    let builder = Server::builder(config.clone());
+    let (jobs, ran) = role_jobs();
+    let builder = Server::builder(config.clone()).jobs(jobs);
     let (serving, (public, internal, render)) = serve(builder).await;
     assert!(render.is_none());
     let response = request(public.unwrap(), "GET", "/readyz", "").await;
     assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
     let response = request(internal, "GET", "/readyz", "").await;
     assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    assert_role_jobs(&ran, 1).await;
     serving.abort();
     let _ = serving.await;
     drop(occupied);
@@ -263,7 +280,7 @@ async fn missing_listener_address_refuses_startup_naming_it() {
     fixture.close().await;
 }
 
-fn configuration_sources(fixture: &Fixture, mut settings: Value) -> SectionSources {
+pub(super) fn configuration_sources(fixture: &Fixture, mut settings: Value) -> SectionSources {
     settings["identity"]["hash_key"] = json!(TEST_HASH_KEY);
     settings["database_url"] = json!(fixture.config.database_url.as_ref().unwrap().expose());
     settings["data_directory"] = json!(fixture.config.data_directory);
@@ -533,4 +550,34 @@ async fn assert_only_health(address: SocketAddr) {
             "{method} {path}: {response}"
         );
     }
+}
+
+fn role_jobs() -> (Vec<Arc<dyn Job>>, Arc<AtomicUsize>) {
+    let ran = Arc::new(AtomicUsize::new(0));
+    let jobs = [
+        ("host.serve", ProcessRole::Serve, 1),
+        ("host.work", ProcessRole::Work, 2),
+    ]
+    .into_iter()
+    .map(|(key, role, bit)| {
+        let ran = ran.clone();
+        host_job(key, role, bit, move |_| {
+            ran.fetch_or(usize::try_from(bit).unwrap(), Ordering::Release);
+            Ok(())
+        })
+    })
+    .collect();
+    (jobs, ran)
+}
+
+async fn assert_role_jobs(ran: &AtomicUsize, expected: usize) {
+    timeout(Duration::from_secs(5), async {
+        while ran.load(Ordering::Acquire) != expected {
+            sleep(CONNECT_RETRY_DELAY).await;
+        }
+    })
+    .await
+    .expect("configured role jobs must run");
+    sleep(Duration::from_millis(100)).await;
+    assert_eq!(ran.load(Ordering::Acquire), expected);
 }

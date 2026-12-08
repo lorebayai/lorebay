@@ -10,7 +10,6 @@ pub use migration::*;
 pub use periodic::*;
 pub use postgres::*;
 pub use retention::*;
-pub use run::*;
 pub use runner::*;
 
 mod config;
@@ -28,6 +27,5 @@ mod migration;
 mod periodic;
 mod postgres;
 mod retention;
-mod run;
 mod runner;
 mod supervisor;
