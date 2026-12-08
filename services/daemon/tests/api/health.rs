@@ -30,6 +30,7 @@ async fn readiness_command_reports_ready_and_unreachable_servers() {
         &config,
         json!({"database_url":format!("sqlite:{}", server.directory.path().join("probe.sqlite3").display()), "org":{"name":"Team", "slug":"team"}, "listen_address": "127.0.0.1:0",
             "bases":{"web":"https://lorebay.test","api":"https://api.lorebay.test/v2"},
+            "identity": {"hash_key": Server::TEST_HASH_KEY},
             "telemetry":{"otlp_endpoint":"file:///tmp/lorebay-collector"}}).to_string(),
     )
     .unwrap();
@@ -662,6 +663,7 @@ async fn executable_config(directory: &Path, data: &Path, database_url: Option<S
             "data_directory": data,
             "database_url": database_url.unwrap_or_else(|| format!("sqlite:{}", data.join("lorebay.sqlite3").display())),
             "org": {"name":"Team", "slug":"team"},
+            "identity": {"hash_key": Server::TEST_HASH_KEY},
         })
         .to_string(),
     )
@@ -945,6 +947,17 @@ async fn startup_refuses_missing_required_key_naming_it() {
     let output = refused_config(&config, &settings).await;
     assert!(String::from_utf8_lossy(&output.stderr).contains("database_url"));
     assert!(!data.exists());
+    settings["database_url"] = json!(format!("sqlite:{}", data.join("lorebay.sqlite3").display()));
+    for key in [None, Some("not-a-valid-secret-key")] {
+        settings["identity"] = key.map_or_else(|| json!({}), |key| json!({"hash_key": key}));
+        let output = refused_config(&config, &settings).await;
+        let diagnostic = String::from_utf8_lossy(&output.stderr);
+        assert!(diagnostic.contains("identity.hash_key"));
+        if let Some(key) = key {
+            assert!(!diagnostic.contains(key));
+        }
+        assert!(!data.exists());
+    }
 }
 
 #[tokio::test]

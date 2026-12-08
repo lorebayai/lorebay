@@ -88,11 +88,13 @@ async fn request_device_code_fails_when_client_is_not_cli() {
 
 #[tokio::test]
 async fn request_device_code_fails_when_rate_limit_is_exceeded() {
-    let server = Server::configured(|config| {
-        config["identity"]["device_rate_limit"] = json!(1);
-        config["identity"]["device_rate_window_seconds"] = json!(1);
-    })
-    .await;
+    let configure = |seconds| {
+        move |config: &mut Value| {
+            config["identity"]["device_rate_limit"] = json!(1);
+            config["identity"]["device_rate_window_seconds"] = json!(seconds);
+        }
+    };
+    let server = Server::configured(configure(1)).await;
     assert_eq!(
         device_request(&server, CLI_CLIENT).await.status(),
         StatusCode::OK
@@ -104,11 +106,41 @@ async fn request_device_code_fails_when_rate_limit_is_exceeded() {
         response.json::<Value>().await.unwrap()["error"],
         "slow_down"
     );
+    let response = server
+        .internal(Method::POST, "/oauth/device", "192.0.2.1")
+        .form(&[("client_id", CLI_CLIENT)])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(response.json::<Value>().await.unwrap()["device_code"].is_string());
     sleep(Duration::from_millis(1100)).await;
     assert_eq!(
         device_request(&server, CLI_CLIENT).await.status(),
         StatusCode::OK
     );
+    // Retaining the first lease avoids restarting Postgres between phases.
+    let _expired = server.stop().await;
+    let server = Server::configured(configure(60)).await;
+    assert_eq!(
+        device_request(&server, CLI_CLIENT).await.status(),
+        StatusCode::OK
+    );
+    let directory = server.stop().await;
+    let persistent = directory.database_url().is_some();
+    let server = Server::restart_configured(directory, configure(60)).await;
+    let response = device_request(&server, CLI_CLIENT).await;
+    if persistent {
+        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert!(response.headers().contains_key("retry-after"));
+        assert_eq!(
+            response.json::<Value>().await.unwrap()["error"],
+            "slow_down"
+        );
+    } else {
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(response.json::<Value>().await.unwrap()["device_code"].is_string());
+    }
     server.stop().await;
 }
 
@@ -232,6 +264,29 @@ async fn read_device_request_fails_when_user_code_is_unknown() {
         decide(&server, &codes, &person, "approve").await.status(),
         StatusCode::TOO_MANY_REQUESTS
     );
+    for (path, body) in [
+        (
+            "/v1/device-sign-in-request",
+            json!({"user_code": "AAAA-AAAA"}),
+        ),
+        (
+            "/v1/device-sign-in-decision",
+            json!({"user_code": "AAAA-AAAA", "decision": "approve"}),
+        ),
+    ] {
+        let response = server
+            .internal(Method::POST, path, "192.0.2.1")
+            .bearer_auth(person["access_token"].as_str().unwrap())
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            response.json::<Value>().await.unwrap()["errors"][0]["field"],
+            "user_code"
+        );
+    }
     sleep(Duration::from_millis(1100)).await;
     assert_eq!(
         read(&server, codes["user_code"].as_str().unwrap(), &person)

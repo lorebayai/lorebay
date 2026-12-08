@@ -63,7 +63,7 @@ moon run libs/rust/server:entities-check
 | `users_file` | None | Optional YAML or JSON users file |
 | `org.name`, `org.slug` | `Team`, `team` | Name and slug of the bootstrap org |
 | `org.bootstrap` | `true` | Creates or renames the org at start; off refuses a users file |
-| `identity` | 900s access tokens, 2592000s refresh tokens | Token lifetimes, sign-in and registration limits |
+| `identity` | 900s access tokens, 2592000s refresh tokens | Required `hash_key` (64 lowercase hex characters, shared across processes); token lifetimes, sign-in and registration limits |
 | `upload_url_lifetime_seconds` | `900` | Upload and download URL lifetime |
 | `upload_size_limit_bytes` | `5000000000` | Maximum upload size |
 | `upload_concurrency_limit`, `upload_idle_timeout_seconds` | `4`, `30` | Concurrent uploads and upload read timeout |

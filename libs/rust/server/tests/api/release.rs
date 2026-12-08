@@ -25,7 +25,7 @@ use tokio::time::{sleep, timeout};
 use tower::ServiceExt;
 use tracing::instrument::WithSubscriber;
 
-use crate::helpers::{Fixture, sign_in};
+use crate::helpers::{Fixture, TEST_HASH_KEY, sign_in};
 
 #[tokio::test]
 async fn default_release_set_holds_every_surface_but_personal_spaces() {
@@ -202,6 +202,7 @@ fn configuration_values(fixture: &Fixture, values: Value) -> SectionSources {
     let mut config = json!({
         "database_url": fixture.config.database_url,
         "data_directory": fixture.config.data_directory,
+        "identity": {"hash_key": TEST_HASH_KEY},
     });
     config
         .as_object_mut()

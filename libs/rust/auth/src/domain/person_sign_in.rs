@@ -8,7 +8,7 @@ use uuid::Uuid;
 use anyhow::{Context, anyhow};
 use lorebay_core::{TenantError, lock_tenant_for_write};
 use lorebay_database::Database;
-use lorebay_http::RateLimitStore;
+use lorebay_http::{RateLimitStore, address_key};
 use lorebay_types::{Parts, Secret, now_millis, sha256_hex};
 use sea_orm::{DatabaseConnection, DatabaseTransaction, DbErr, Set, TransactionTrait};
 use thiserror::Error;
@@ -28,7 +28,9 @@ use super::{encode_random_id, primary_key, random_id, random_uuid};
 use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::person_sign_in::{ActiveModel, Model};
 use crate::entity::refresh_token_history;
-use crate::rate_limit::{FixedRateLimit, RateLimitError, SIGN_IN_PREFIX, check_rate_limit};
+use crate::rate_limit::{
+    FixedRateLimit, HashKey, RateLimitError, SIGN_IN_PREFIX, check_rate_limit,
+};
 use crate::repository::OAuthClientRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::person_sign_in::PersonSignInRepository;
@@ -59,6 +61,8 @@ pub struct Identity {
     pub(crate) user_store: Arc<dyn UserStore>,
     pub(crate) signer: TokenSigner,
     pub(crate) rate_limits: Arc<dyn RateLimitStore>,
+    pub(crate) hash_key: HashKey,
+    pub(crate) registration_window: FixedRateLimit,
     pub(crate) login_window: FixedRateLimit,
     pub(crate) device_window: FixedRateLimit,
     pub(crate) device_verification_window: FixedRateLimit,
@@ -81,7 +85,9 @@ impl Identity {
         parts: &Parts,
         org_tenant: OrgTenant,
     ) -> anyhow::Result<Self> {
+        let hash_key = HashKey::new(config)?;
         Ok(Self::builder()
+            .hash_key(hash_key)
             .org_tenant(org_tenant)
             .user_store(
                 parts
@@ -94,6 +100,11 @@ impl Identity {
                     .get::<Arc<dyn RateLimitStore>>()
                     .context("missing RateLimitStore")?,
             )
+            .registration_window(rate_window(
+                config.registration_rate_limit,
+                config.registration_rate_window_seconds,
+                "registration_rate_limit",
+            )?)
             .login_window(rate_window(
                 config.login_rate_limit,
                 config.login_rate_window_seconds,
@@ -128,8 +139,8 @@ impl From<RateLimitError> for LoginError {
                     .saturating_add(u64::from(retry_after.subsec_nanos() != 0))
                     .max(1),
             ),
-            RateLimitError::Unavailable => {
-                Self::Internal(anyhow!("sign-in rate limiter is unavailable"))
+            RateLimitError::Unavailable(error) => {
+                Self::Internal(error.context("sign-in rate limiter is unavailable"))
             }
         }
     }
@@ -144,8 +155,10 @@ pub(crate) async fn log_in(
 ) -> Result<Tokens, LoginError> {
     check_rate_limit(
         state.identity.rate_limits.as_ref(),
-        SIGN_IN_PREFIX,
-        address,
+        &state
+            .identity
+            .hash_key
+            .limiter_key(SIGN_IN_PREFIX, &address_key(address)),
         &state.identity.login_window,
     )
     .await?;

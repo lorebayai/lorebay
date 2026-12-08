@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::time::Duration;
 
-use lorebay_auth::hash_password;
+use lorebay_auth::{Config as IdentityConfig, hash_password};
 use lorebay_database::{DatabaseOptions, HostMigrations, MIGRATION_LOCK, MigrateError, migrate};
 use lorebay_server::{
     MigrationRefusal, OSS_TABLES, OrgConfig, OssMigrator, Server, ServerConfig, ServerError,
@@ -20,7 +20,7 @@ use serde_json::json;
 use tempfile::TempDir;
 use tokio::time::{sleep, timeout};
 
-use crate::helpers::Fixture as ServerFixture;
+use crate::helpers::{Fixture as ServerFixture, TEST_HASH_KEY};
 
 const WAIT: Duration = Duration::from_secs(10);
 
@@ -182,6 +182,11 @@ async fn one_migration_lock_one_ordered_run_rolls_back_host_failure() {
 async fn builder_applies_host_migrations_before_serving() {
     let directory = TempDir::new().unwrap();
     let config = ServerConfig::builder()
+        .identity(
+            IdentityConfig::builder()
+                .hash_key(Some(Secret::from(TEST_HASH_KEY.to_owned())))
+                .build(),
+        )
         .data_directory(directory.path())
         .database_url(Some(Secret::from(format!(
             "sqlite:{}",
@@ -720,6 +725,11 @@ async fn host_cross_schema_foreign_key_refuses_startup_and_rolls_back() {
     let fixture = Fixture::open(DbBackend::Postgres).await;
     let directory = TempDir::new().unwrap();
     let config = ServerConfig::builder()
+        .identity(
+            IdentityConfig::builder()
+                .hash_key(Some(Secret::from(TEST_HASH_KEY.to_owned())))
+                .build(),
+        )
         .data_directory(directory.path())
         .database_url(Some(Secret::from(fixture.url.clone())))
         .build();
@@ -752,6 +762,11 @@ async fn host_generated_sqlite_column_refuses_startup_and_rolls_back() {
     let fixture = Fixture::open(DbBackend::Sqlite).await;
     let directory = TempDir::new().unwrap();
     let config = ServerConfig::builder()
+        .identity(
+            IdentityConfig::builder()
+                .hash_key(Some(Secret::from(TEST_HASH_KEY.to_owned())))
+                .build(),
+        )
         .data_directory(directory.path())
         .database_url(Some(Secret::from(fixture.url.clone())))
         .build();

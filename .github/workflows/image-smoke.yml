@@ -35,7 +35,7 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.ref }}
       - name: Setup Moon
-        uses: moonrepo/setup-toolchain@v0.6.4
+        uses: moonrepo/setup-toolchain@v0.6.5
         with:
           moon-version: 2.6.5
           auto-install: false

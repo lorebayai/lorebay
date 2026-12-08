@@ -110,8 +110,8 @@ impl From<RateLimitError> for OAuthError {
                     .saturating_add(u64::from(retry_after.subsec_nanos() > 0))
                     .max(1),
             ),
-            RateLimitError::Unavailable => {
-                Self::internal(&error, "could not check registration rate limit")
+            RateLimitError::Unavailable(error) => {
+                Self::internal(error.as_ref(), "could not check registration rate limit")
             }
         }
     }

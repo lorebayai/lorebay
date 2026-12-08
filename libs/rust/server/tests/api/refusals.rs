@@ -360,6 +360,7 @@ async fn base_that_is_not_https_fails_startup_with_its_key() {
         ] {
             let mut config: ServerConfig =
                 serde_json::from_value(json!({"bases":{key:value}})).unwrap();
+            config.identity.hash_key = fixture.config.identity.hash_key.clone();
             config.database_url = fixture.config.database_url.clone();
             config.data_directory = fixture.directory.path().join("refused");
             let error = Server::builder(config).build().await.unwrap_err();
@@ -382,6 +383,7 @@ async fn base_that_is_not_https_fails_startup_with_its_key() {
     for value in ["http://localhost", "http://127.0.0.2:9", "http://[::1]:9"] {
         let mut config: ServerConfig =
             serde_json::from_value(json!({"bases":{"web":value}})).unwrap();
+        config.identity.hash_key = fixture.config.identity.hash_key.clone();
         config.database_url = fixture.config.database_url.clone();
         config.data_directory = fixture.directory.path().to_owned();
         drop(Server::builder(config).build().await.unwrap());
@@ -399,6 +401,7 @@ async fn base_prefix_outside_reserved_roots_fails_startup_with_its_key() {
         ] {
             let mut config: ServerConfig =
                 serde_json::from_value(json!({"bases":{key:value}})).unwrap();
+            config.identity.hash_key = fixture.config.identity.hash_key.clone();
             config.database_url = fixture.config.database_url.clone();
             config.data_directory = fixture.directory.path().join("refused");
             let error = Server::builder(config).build().await.unwrap_err();
@@ -410,6 +413,7 @@ async fn base_prefix_outside_reserved_roots_fails_startup_with_its_key() {
     }
     let mut config: ServerConfig =
         serde_json::from_value(json!({"bases":{"api":"https://lorebay.test/v2"}})).unwrap();
+    config.identity.hash_key = fixture.config.identity.hash_key.clone();
     config.database_url = fixture.config.database_url.clone();
     config.data_directory = fixture.directory.path().to_owned();
     drop(Server::builder(config).build().await.unwrap());
@@ -454,8 +458,8 @@ async fn overlapping_bases_fail_startup_with_both_keys() {
             "previews",
         ),
     ] {
-        let mut config: ServerConfig = serde_json::from_value(json!({"bases":bases})).unwrap();
-        config.database_url = fixture.config.database_url.clone();
+        let mut config = fixture.config.clone();
+        config.bases = serde_json::from_value(bases).unwrap();
         config.data_directory = fixture.directory.path().join("refused");
         let error = Server::builder(config).build().await.unwrap_err();
         let error = error.downcast_ref::<SectionsError>().unwrap().to_string();
@@ -472,8 +476,8 @@ async fn overlapping_bases_fail_startup_with_both_keys() {
         json!({"api":"http://127.0.0.1:9/api", "mcp":"http://127.0.0.1:10/api"}),
         json!({"api":"https://lorebay.test/account", "mcp":"https://lorebay.test/account-deleted"}),
     ] {
-        let mut config: ServerConfig = serde_json::from_value(json!({"bases":bases})).unwrap();
-        config.database_url = fixture.config.database_url.clone();
+        let mut config = fixture.config.clone();
+        config.bases = serde_json::from_value(bases).unwrap();
         config.data_directory = fixture.directory.path().to_owned();
         drop(Server::builder(config).build().await.unwrap());
     }

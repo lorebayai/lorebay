@@ -5,6 +5,7 @@ services:
     image: ghcr.io/lorebayai/lorebayd:0.1.4
     restart: unless-stopped
     environment:
+      LOREBAY__IDENTITY__HASH_KEY: ${HASH_KEY:?Set HASH_KEY}
       LOREBAY__BASES__WEB: https://${DOMAIN:?Set DOMAIN}${HTTPS_SUFFIX:-}
       LOREBAY__ORG__SLUG: ${ORG_SLUG:-team}
       LOREBAY__ORG__NAME: ${ORG_NAME:-Team}
@@ -102,3 +103,9 @@ services:
         read_only: true
         bind:
           create_host_path: false
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 10.203.47.0/24
