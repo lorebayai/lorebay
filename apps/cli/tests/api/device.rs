@@ -34,7 +34,7 @@ async fn login_device_saves_cli_sign_in_when_person_approves() {
     assert_eq!(body(&output), json!({"data": null, "meta": {}}));
     assert!(!marker.exists());
     let saved = server.credentials();
-    assert_eq!(saved["server_url"], format!("{}/", server.url));
+    assert_eq!(saved["bases"]["api"], format!("{}/api", server.url));
     assert!(saved["access_token"] != previous["access_token"]);
     assert_eq!(
         fs::metadata(server.home()).unwrap().permissions().mode() & 0o777,

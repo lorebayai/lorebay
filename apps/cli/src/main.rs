@@ -6,7 +6,7 @@ use clap::{CommandFactory, Parser};
 
 use crate::constants::JSON_OUTPUT;
 
-use crate::args::{Cli, OutputMode};
+use crate::args::{Cli, Command, OutputMode};
 use crate::error::{Failure, Result};
 
 mod args;
@@ -47,6 +47,10 @@ async fn main() -> ExitCode {
         }
     };
     let result = match cli.command {
+        Some(Command::Unsupported(arguments)) => {
+            // Flags after an unknown group, `--output` among them, reach it unparsed.
+            return finish(fallback, Err(commands::unsupported(&arguments)));
+        }
         Some(command) => commands::run(command, cli.output)
             .await
             .and_then(|outcome| output::success(cli.output, outcome)),

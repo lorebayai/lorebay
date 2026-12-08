@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 use thiserror::Error;
 
 use crate::constants::{
-    CLI_CONNECTION, CLI_CREDENTIALS, CLI_LOGIN_REQUIRED, CLI_TIMEOUT, CLI_USAGE, CODE, LOGIN_HINT,
-    MESSAGE, STATUS, TITLE,
+    CLI_CONNECTION, CLI_CREDENTIALS, CLI_LOGIN_REQUIRED, CLI_TIMEOUT, CLI_USAGE, CODE,
+    FEATURE_UNSUPPORTED, LOGIN_HINT, MESSAGE, STATUS, TITLE,
 };
 
 pub(crate) type Result<T> = StdResult<T, Failure>;
@@ -28,6 +28,8 @@ impl Failure {
     pub fn server(body: Value) -> Self {
         let exit = if body[STATUS] == StatusCode::UNAUTHORIZED.as_u16() {
             LOGIN_REQUIRED_EXIT
+        } else if body[CODE] == FEATURE_UNSUPPORTED {
+            UNSUPPORTED_EXIT
         } else {
             FAILURE_EXIT
         };
@@ -69,6 +71,10 @@ impl Failure {
                 code: CLI_LOGIN_REQUIRED,
                 ..
             } => LOGIN_REQUIRED_EXIT,
+            Self::Local {
+                code: FEATURE_UNSUPPORTED,
+                ..
+            } => UNSUPPORTED_EXIT,
             Self::Server { exit, .. } => *exit,
             _ => FAILURE_EXIT,
         }
@@ -135,4 +141,5 @@ impl Failure {
 
 const FAILURE_EXIT: u8 = 1;
 const LOGIN_REQUIRED_EXIT: u8 = 4;
+const UNSUPPORTED_EXIT: u8 = 7;
 const USAGE_EXIT: u8 = 2;
