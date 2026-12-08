@@ -32,6 +32,14 @@ impl OrgTenant {
     }
 }
 
+/// Where an organization's people come from.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum PeopleSource {
+    #[default]
+    Accounts,
+    UsersFile,
+}
+
 /// What the auth routes' handlers share.
 #[derive(Clone, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -45,6 +53,8 @@ pub struct AuthState {
     pub config: Config,
     /// Canonical surface addresses supplied as [`Bases`] in Parts.
     pub bases: Bases,
+    #[builder(default = PeopleSource::Accounts)]
+    pub people_source: PeopleSource,
 }
 
 impl Debug for AuthState {
@@ -72,6 +82,7 @@ pub fn state(parts: &Parts) -> Result<AuthState> {
         )
         .clock(parts.get::<Arc<dyn Clock>>().context("missing Clock")?)
         .bases(parts.get::<Bases>().context("missing Bases")?)
+        .people_source(parts.get::<PeopleSource>().unwrap_or_default())
         .config(config)
         .build())
 }

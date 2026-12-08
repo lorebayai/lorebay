@@ -62,7 +62,6 @@ impl<S: Send + Sync> OptionalFromRequestParts<S> for IdempotencyItem {
     }
 }
 
-// TODO(#355): each crate applies this to its write routes.
 /// Checks `Idempotency-Key` (and `Idempotency-Item`) on writes and hands them to handlers.
 #[expect(
     clippy::type_complexity,

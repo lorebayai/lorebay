@@ -33,14 +33,23 @@ async fn list_users_returns_every_username() {
     let server = Server::restart_with_users(TempDir::new().unwrap(), &users).await;
     let owner = server.tokens().await;
     names.sort();
+    let list_items = walk(&server, &owner, &namespace_path("/people"), "7", 99).await;
+    assert_eq!(list_items.len(), names.len());
+    let mut ids = BTreeMap::new();
+    for (item, username) in list_items.iter().zip(&names) {
+        let id = item["id"].as_str().unwrap();
+        assert!(
+            Uuid::parse_str(id).is_ok(),
+            "expected UUID id for {username}: {item}"
+        );
+        assert_eq!(item["username"], *username);
+        ids.insert(username.clone(), id.to_owned());
+    }
     let expected: Vec<_> = names
         .iter()
-        .map(|username| json!({"username":username}))
+        .map(|username| json!({"id": ids[username], "username": username}))
         .collect();
-    assert_eq!(
-        walk(&server, &owner, &namespace_path("/people"), "7", 99).await,
-        expected
-    );
+    assert_eq!(list_items, expected);
     assert_eq!(
         list(&server, &owner, &namespace_path("/people"))
             .await
@@ -66,7 +75,7 @@ async fn list_users_returns_every_username() {
     let owner = server.tokens().await;
     assert_eq!(
         walk(&server, &owner, &namespace_path("/people"), "1", 99).await,
-        vec![json!({"username":"alice"})]
+        vec![json!({"id": ids["alice"], "username": "alice"})]
     );
     server.stop().await;
 }
@@ -176,13 +185,24 @@ async fn sync_people_keeps_old_work_when_user_is_removed_and_readded() {
     let users = [("alice", TEST_PASSWORD), ("bob", TEST_PASSWORD)];
     let server = Server::restart_with_users(directory, &users).await;
     let owner = server.tokens().await;
+    let listed = walk(&server, &owner, &people, "1", 99).await;
+    assert_eq!(listed.len(), 2);
+    let alice_id = listed[0]["id"].as_str().unwrap().to_owned();
+    let bob_id = listed[1]["id"].as_str().unwrap().to_owned();
+    assert!(Uuid::parse_str(&alice_id).is_ok());
+    assert!(Uuid::parse_str(&bob_id).is_ok());
     assert_eq!(
-        walk(&server, &owner, &people, "1", 99).await,
-        vec![json!({"username":"alice"}), json!({"username":"bob"})]
+        listed,
+        vec![
+            json!({"id": alice_id, "username": "alice"}),
+            json!({"id": bob_id, "username": "bob"}),
+        ]
     );
     space_member(&server, &owner, Method::POST, "contributor").await;
     let bob = login(&server, "bob").await;
     let agent = authorize_for(&server, &bob, "Bob agent").await;
+    assert_people_write_refusals(&server, (&owner, &bob, &agent), (&people, &bob_id), &listed)
+        .await;
     let task = create(&server, &agent, SPACE, "Historical work").await;
     let result = call(
         &server,
@@ -203,15 +223,20 @@ async fn sync_people_keeps_old_work_when_user_is_removed_and_readded() {
     assert_historical_task(&server, &owner, &task).await;
     let directory = server.stop().await;
     let server = Server::restart_with_users(directory, &users).await;
+    assert_readded_bob_cancels_old_task(&server, &people, &task).await;
+    server.stop().await;
+}
+
+async fn assert_readded_bob_cancels_old_task(server: &Server, people: &str, task: &Value) {
     let owner = server.tokens().await;
-    let bob = login(&server, "bob").await;
+    let bob = login(server, "bob").await;
     assert_eq!(
-        list(&server, &bob, &namespace_path("/spaces")).await,
+        list(server, &bob, &namespace_path("/spaces")).await,
         json!([])
     );
-    space_member(&server, &owner, Method::POST, "contributor").await;
+    space_member(server, &owner, Method::POST, "contributor").await;
     let canceled = request(
-        &server,
+        server,
         &bob,
         Method::POST,
         &format!(
@@ -224,8 +249,88 @@ async fn sync_people_keeps_old_work_when_user_is_removed_and_readded() {
     .await;
     assert_eq!(canceled.status(), StatusCode::OK);
     assert_eq!(canceled.json::<Value>().await.unwrap()["person"], "bob");
-    assert_eq!(walk(&server, &owner, &people, "1", 99).await.len(), 2);
-    server.stop().await;
+    assert_eq!(walk(server, &owner, people, "1", 99).await.len(), 2);
+}
+
+async fn assert_people_write_refusals(
+    server: &Server,
+    callers: (&Value, &Value, &Value),
+    target: (&str, &str),
+    listed: &[Value],
+) {
+    let (owner, bob, agent) = callers;
+    let (people, bob_id) = target;
+    let bob_path = format!("{people}/{bob_id}");
+    for (tokens, method, body, status, code, detail) in [
+        (
+            owner,
+            Method::DELETE,
+            json!({}),
+            StatusCode::FORBIDDEN,
+            "access.role_not_allowed",
+            "Only Team's admins change its people.",
+        ),
+        (
+            bob,
+            Method::DELETE,
+            json!({}),
+            StatusCode::CONFLICT,
+            "person.users_file",
+            "Team's people come from its Users file, so remove them there.",
+        ),
+        (
+            owner,
+            Method::PATCH,
+            json!({"role": "admin"}),
+            StatusCode::FORBIDDEN,
+            "access.role_not_allowed",
+            "Only Team's admins change its people.",
+        ),
+        (
+            agent,
+            Method::PATCH,
+            json!({"name": "Bob"}),
+            StatusCode::FORBIDDEN,
+            "caller.person_only",
+            "A person is required",
+        ),
+    ] {
+        let problem = assert_problem(
+            request(server, tokens, method, &bob_path, body).await,
+            status,
+            code,
+        )
+        .await;
+        assert_eq!(problem["detail"], detail);
+        assert_eq!(walk(server, owner, people, "1", 99).await, listed);
+    }
+    assert_invalid_idempotency_key(server, owner, people, &bob_path, listed).await;
+}
+
+async fn assert_invalid_idempotency_key(
+    server: &Server,
+    owner: &Value,
+    people: &str,
+    bob_path: &str,
+    listed: &[Value],
+) {
+    let response = server
+        .client
+        .patch(format!("{}{bob_path}", server.api_base()))
+        .bearer_auth(owner["access_token"].as_str().unwrap())
+        .header("Idempotency-Key", "not-a-uuid")
+        .json(&json!({"name": "Bob"}))
+        .send()
+        .await
+        .unwrap();
+    let problem = assert_problem(
+        response,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(problem["errors"][0]["field"], "Idempotency-Key");
+    assert_eq!(walk(server, owner, people, "1", 99).await, listed);
 }
 
 #[tokio::test]
@@ -649,10 +754,11 @@ async fn username_held_by_org_slug_refused() {
             Server::restart_configured(directory, |config| config["org"]["slug"] = json!(slug))
                 .await;
         let owner = server.tokens().await;
-        assert_eq!(
-            list(&server, &owner, &namespace_path("/people")).await,
-            json!([{"username":"alice"}])
-        );
+        let listed = list(&server, &owner, &namespace_path("/people")).await;
+        let items = listed.as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert!(Uuid::parse_str(items[0]["id"].as_str().unwrap()).is_ok());
+        assert_eq!(items[0]["username"], "alice");
         directory = server.stop().await;
     }
 }

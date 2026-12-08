@@ -9,9 +9,9 @@ use anyhow::{Context, Error, Result};
 use axum::Router;
 use axum::extract::FromRef;
 use lorebay_auth::{
-    AccountStore, AuthState, ConsentPages, FileUserStore, Identity, OrgTenant, UserStore,
-    default_account_store, default_bot_check, default_consent_pages, default_sign_in_methods,
-    default_sign_up_policy, default_token_verifier, sync_people,
+    AccountStore, AuthState, ConsentPages, FileUserStore, Identity, OrgTenant, PeopleSource,
+    UserStore, default_account_store, default_bot_check, default_consent_pages,
+    default_sign_in_methods, default_sign_up_policy, default_token_verifier, sync_people,
 };
 use lorebay_core::{
     AllowAll, AuditLog, CallerPolicy, ChangeConsumer, Entitlements, EventWake, EventWakeJob,
@@ -92,6 +92,11 @@ impl Server {
         parts.insert(default_sign_in_methods(&config.identity));
         parts.insert(default_sign_up_policy(&config.identity));
         parts.insert(default_token_verifier(&config.identity));
+        parts.insert(if config.users_file.is_some() {
+            PeopleSource::UsersFile
+        } else {
+            PeopleSource::Accounts
+        });
         parts.insert::<Arc<dyn Clock>>(Arc::new(SystemClock));
         parts.insert::<Arc<dyn CallerPolicy>>(Arc::new(AllowAll));
         insert_sections(&mut parts, &config);

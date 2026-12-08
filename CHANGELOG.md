@@ -49,6 +49,11 @@ that depends on a crate under `libs/rust/` can observe.
   member to Owner or Viewer, and deleting an org keep the org's and the
   actor's names, and for a member the space's name, beside their moments.
 - `audit` turns on the audit log for every org.
+- `PATCH` and `DELETE /v1/namespaces/<namespace>/people/<person>` change an
+  organization person's name or role and remove or leave an organization.
+  `GET /v1/namespaces/<namespace>/people` items now carry `id`.
+- `Idempotency-Key` is validated on every Web API and auth write, and a
+  repeated people write answers its first outcome after authorization.
 
 ### Changed
 
@@ -259,6 +264,17 @@ that depends on a crate under `libs/rust/` can observe.
   `device_sign_in_request` add tenant-binding columns (`person_sign_in`
   also adds `person_id`, `device_name` and `last_used_at`); recreate
   existing databases.
+- **Breaking:** `AuthState` adds public field `people_source: PeopleSource`,
+  breaking exhaustive struct literals. `AuthState::builder()` defaults
+  `people_source` to `PeopleSource::Accounts`, and `lorebay_auth::state`
+  defaults to `Accounts` when `PeopleSource` is absent from `Parts`.
+- `lorebay_auth::PeopleSource` (`Accounts`, `UsersFile`) records whether org
+  people come from accounts or a users file.
+- `lorebay_core` adds `Write::ask_caller_policy` (the following
+  `begin_operation` for the same caller, operation and space skips the
+  caller policy and asks only Entitlements), `Eq` and `PartialEq` on
+  `Caller`, `change_person_as`, `remove_person_as`, `PersonChange` and
+  `RoleChange`.
 - **Breaking:** remove `ServerBuilder::workers`, `WorkerStart`,
   `ServerBuilder::job_leases`, `ServerConfig::unused_client_lifetime_seconds`
   and `lorebay_jobs::run_job`.

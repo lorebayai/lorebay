@@ -82,6 +82,19 @@ impl From<space_person::Model> for Person {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RoleChange {
+    Changed,
+    Unchanged,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct PersonChange {
+    pub details: PersonDetails,
+    pub role: RoleChange,
+}
+
 #[derive(Clone, Debug)]
 pub struct PersonDetails {
     username: String,
@@ -186,39 +199,30 @@ pub async fn change_person(
     input: PersonDetails,
 ) -> Result<Person, PersonError> {
     write.begin_server_operation()?;
-    write.check_tenant(tenant)?;
-    lock_tenant_for_person_change(write.transaction(), tenant).await?;
-    let repository = PersonRepository::builder()
-        .connection(write.transaction())
-        .build();
-    let person = repository
-        .lock_by_id(tenant, id)
-        .await?
-        .ok_or(PersonError::NotFound)?;
-    if person.removed_at.is_some() {
-        write.finish_without_record();
-        return Ok(person.into());
-    }
-    if let Some(other) = repository
-        .active_by_username(tenant, &input.username)
-        .await?
-        && Some(other.id) != stored_id(id)
-    {
-        return Err(PersonError::UsernameTaken);
-    }
-    if person.username == input.username && person.name == input.name {
-        write.finish_without_record();
-        return Ok(person.into());
-    }
-    let mut model = person.into_active_model();
-    model.username = Set(input.username);
-    model.name = Set(input.name);
-    let model = repository
-        .update(model)
-        .await
-        .map_err(person_update_error)?;
-    record_person(write, WriteOperation::ChangePerson, &model);
-    Ok(model.into())
+    change_person_in_tenant(
+        write,
+        tenant,
+        id,
+        PersonChange {
+            details: input,
+            role: RoleChange::Unchanged,
+        },
+    )
+    .await
+}
+
+/// Authorizes the caller and changes the person in the caller's tenant.
+pub async fn change_person_as(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    id: &str,
+    change: PersonChange,
+) -> Result<Person, PersonError> {
+    write
+        .begin_operation(caller, WriteOperation::ChangePerson, None)
+        .await??;
+    caller.person()?;
+    change_person_in_tenant(write, &caller.tenant_id, id, change).await
 }
 
 /// Locks the person before any removal effects; the product removes its rows before committing.
@@ -228,25 +232,25 @@ pub async fn remove_person(
     id: &str,
 ) -> Result<Person, PersonError> {
     write.begin_server_operation()?;
-    write.check_tenant(tenant)?;
-    lock_tenant_for_person_change(write.transaction(), tenant).await?;
-    let repository = PersonRepository::builder()
-        .connection(write.transaction())
-        .build();
-    let person = repository
-        .lock_by_id(tenant, id)
-        .await?
-        .ok_or(PersonError::NotFound)?;
-    if person.removed_at.is_some() {
-        write.finish_without_record();
-        return Ok(person.into());
-    }
-    let mut model = person.into_active_model();
-    model.removed_at = Set(Some(stored_time(now_millis()?)?));
-    model.left = Set(false);
-    let model = repository.update(model).await?;
-    record_person(write, WriteOperation::RemovePerson, &model);
-    Ok(model.into())
+    remove_person_in_tenant(write, tenant, id, Departure::Removed).await
+}
+
+/// Authorizes the caller and removes the person in the caller's tenant, marking self-removal as `left`.
+pub async fn remove_person_as(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    id: &str,
+) -> Result<Person, PersonError> {
+    write
+        .begin_operation(caller, WriteOperation::RemovePerson, None)
+        .await??;
+    caller.person()?;
+    let departure = if caller.person_id == id {
+        Departure::Left
+    } else {
+        Departure::Removed
+    };
+    remove_person_in_tenant(write, &caller.tenant_id, id, departure).await
 }
 
 /// Checks stored credential identity without granting tenant access or returning person data.
@@ -394,6 +398,86 @@ pub(super) async fn people_names<C: ConnectionTrait>(
         .into_iter()
         .map(|person| (person.id.to_string(), person.name))
         .collect())
+}
+
+#[derive(Clone, Copy)]
+enum Departure {
+    Left,
+    Removed,
+}
+
+async fn change_person_in_tenant(
+    write: &mut Write<'_>,
+    tenant: &str,
+    id: &str,
+    change: PersonChange,
+) -> Result<Person, PersonError> {
+    write.check_tenant(tenant)?;
+    lock_tenant_for_person_change(write.transaction(), tenant).await?;
+    let repository = PersonRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let person = repository
+        .lock_by_id(tenant, id)
+        .await?
+        .ok_or(PersonError::NotFound)?;
+    if person.removed_at.is_some() {
+        write.finish_without_record();
+        return Ok(person.into());
+    }
+    if let Some(other) = repository
+        .active_by_username(tenant, &change.details.username)
+        .await?
+        && Some(other.id) != stored_id(id)
+    {
+        return Err(PersonError::UsernameTaken);
+    }
+    let details_unchanged =
+        person.username == change.details.username && person.name == change.details.name;
+    let model = if details_unchanged {
+        if change.role == RoleChange::Unchanged {
+            write.finish_without_record();
+            return Ok(person.into());
+        }
+        person
+    } else {
+        let mut model = person.into_active_model();
+        model.username = Set(change.details.username);
+        model.name = Set(change.details.name);
+        repository
+            .update(model)
+            .await
+            .map_err(person_update_error)?
+    };
+    record_person(write, WriteOperation::ChangePerson, &model);
+    Ok(model.into())
+}
+
+async fn remove_person_in_tenant(
+    write: &mut Write<'_>,
+    tenant: &str,
+    id: &str,
+    departure: Departure,
+) -> Result<Person, PersonError> {
+    write.check_tenant(tenant)?;
+    lock_tenant_for_person_change(write.transaction(), tenant).await?;
+    let repository = PersonRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let person = repository
+        .lock_by_id(tenant, id)
+        .await?
+        .ok_or(PersonError::NotFound)?;
+    if person.removed_at.is_some() {
+        write.finish_without_record();
+        return Ok(person.into());
+    }
+    let mut model = person.into_active_model();
+    model.removed_at = Set(Some(stored_time(now_millis()?)?));
+    model.left = Set(matches!(departure, Departure::Left));
+    let model = repository.update(model).await?;
+    record_person(write, WriteOperation::RemovePerson, &model);
+    Ok(model.into())
 }
 
 fn record_person(write: &mut Write<'_>, operation: WriteOperation, model: &space_person::Model) {

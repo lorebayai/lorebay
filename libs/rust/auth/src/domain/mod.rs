@@ -15,6 +15,7 @@ pub(crate) mod metadata;
 mod oauth_client;
 pub(crate) mod oauth_token;
 pub(crate) mod password;
+pub(crate) mod people_admin;
 pub(crate) mod person_sign_in;
 pub(crate) mod stored;
 pub(crate) mod token;

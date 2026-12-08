@@ -1,3 +1,5 @@
+use sea_orm::ActiveValue::{Set, Unchanged};
+use sea_orm::sea_query::LockType;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
     QuerySelect,
@@ -38,16 +40,33 @@ impl<C: ConnectionTrait> AccountPersonRepository<'_, C> {
             .await
     }
 
+    pub async fn by_person(
+        &self,
+        tenant_id: Uuid,
+        person_id: Uuid,
+    ) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::PersonId.eq(person_id))
+            .one(self.connection)
+            .await
+    }
+
     pub async fn lock_share(
         &self,
         account_id: Uuid,
         tenant_id: Uuid,
     ) -> Result<Option<Model>, DbErr> {
-        let mut query = Entity::find_by_id((account_id, tenant_id));
-        if self.connection.get_database_backend() == DbBackend::Postgres {
-            query = query.lock_shared();
-        }
-        query.one(self.connection).await
+        self.lock_link(account_id, tenant_id, LockType::Share).await
+    }
+
+    pub async fn lock_no_key_update(
+        &self,
+        account_id: Uuid,
+        tenant_id: Uuid,
+    ) -> Result<Option<Model>, DbErr> {
+        self.lock_link(account_id, tenant_id, LockType::NoKeyUpdate)
+            .await
     }
 
     pub async fn lock_for_removal(
@@ -55,14 +74,40 @@ impl<C: ConnectionTrait> AccountPersonRepository<'_, C> {
         account_id: Uuid,
         tenant_id: Uuid,
     ) -> Result<Option<Model>, DbErr> {
-        let mut query = Entity::find_by_id((account_id, tenant_id));
-        if self.connection.get_database_backend() == DbBackend::Postgres {
-            query = query.lock_exclusive();
+        self.lock_link(account_id, tenant_id, LockType::Update)
+            .await
+    }
+
+    pub async fn set_role(
+        &self,
+        account_id: Uuid,
+        tenant_id: Uuid,
+        role: &str,
+    ) -> Result<Model, DbErr> {
+        ActiveModel {
+            account_id: Unchanged(account_id),
+            tenant_id: Unchanged(tenant_id),
+            role: Set(Some(role.to_owned())),
+            ..Default::default()
         }
-        query.one(self.connection).await
+        .update(self.connection)
+        .await
     }
 
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.insert(self.connection).await
+    }
+
+    async fn lock_link(
+        &self,
+        account_id: Uuid,
+        tenant_id: Uuid,
+        mode: LockType,
+    ) -> Result<Option<Model>, DbErr> {
+        let mut query = Entity::find_by_id((account_id, tenant_id));
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(mode);
+        }
+        query.one(self.connection).await
     }
 }

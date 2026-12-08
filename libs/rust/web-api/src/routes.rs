@@ -1,4 +1,5 @@
 use axum::Router;
+use lorebay_http::idempotency_layer;
 
 use crate::{
     WebApiState, agent_files, knowledge, namespaces, person_requests, space_members, spaces, tasks,
@@ -14,4 +15,5 @@ pub fn routes<S: WebApiState>() -> Router<S> {
         .merge(knowledge::routes())
         .merge(person_requests::routes())
         .merge(agent_files::routes())
+        .layer(idempotency_layer())
 }

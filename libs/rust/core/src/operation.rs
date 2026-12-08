@@ -19,7 +19,7 @@ use crate::{
     lock_tenant_for_write, require_live_tenant,
 };
 
-#[derive(Clone, Debug, TypedBuilder)]
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct Caller {
     pub person_id: String,
@@ -207,6 +207,7 @@ impl LibraryState {
             created_tenants: HashSet::new(),
             progress: WriteProgress::Empty,
             caller: None,
+            caller_policy_asked: None,
             records: Vec::new(),
             delete: Vec::new(),
         };
@@ -421,6 +422,7 @@ pub struct Write<'a> {
     progress: WriteProgress,
     records: Vec<OperationWriteRecord>,
     caller: Option<Caller>,
+    caller_policy_asked: Option<AskedCall>,
     pub(crate) delete: Vec<String>,
 }
 
@@ -429,14 +431,17 @@ impl Write<'_> {
         self.transaction
     }
 
-    /// Asks the caller policy, then Entitlements for the operations it rules on, before the write's first lock.
-    pub(crate) async fn begin_operation(
+    /// Asks the caller policy alone, before a server-layer write takes its own locks; the next `begin_operation` for the same caller, operation and space then asks only Entitlements.
+    pub async fn ask_caller_policy(
         &mut self,
         caller: &Caller,
         operation: WriteOperation,
         space: Option<&str>,
     ) -> InterfaceResult<Result<(), CallerError>> {
-        self.begin(Some(caller))?;
+        anyhow::ensure!(
+            self.operations == 0 && self.caller_policy_asked.is_none(),
+            "The caller policy must run once before any operation of the write begins"
+        );
         let call = CallContext {
             caller,
             operation: CallOperation::Write(operation),
@@ -444,6 +449,38 @@ impl Write<'_> {
         };
         if let Err(refused) = self.state.allow_call(self.transaction, &call).await? {
             return Ok(Err(refused));
+        }
+        self.caller_policy_asked = Some(AskedCall {
+            caller: caller.clone(),
+            operation,
+            space: space.map(str::to_owned),
+        });
+        Ok(Ok(()))
+    }
+
+    /// Asks the caller policy unless `ask_caller_policy` already asked for this call, then asks Entitlements for the operations it rules on, before the write's first lock.
+    pub(crate) async fn begin_operation(
+        &mut self,
+        caller: &Caller,
+        operation: WriteOperation,
+        space: Option<&str>,
+    ) -> InterfaceResult<Result<(), CallerError>> {
+        let asked = self.caller_policy_asked.take();
+        self.begin(Some(caller))?;
+        let matches_asked = asked.is_some_and(|asked| {
+            asked.caller == *caller
+                && asked.operation == operation
+                && asked.space.as_deref() == space
+        });
+        if !matches_asked {
+            let call = CallContext {
+                caller,
+                operation: CallOperation::Write(operation),
+                space,
+            };
+            if let Err(refused) = self.state.allow_call(self.transaction, &call).await? {
+                return Ok(Err(refused));
+            }
         }
         let ask = WriteAsk {
             operation,
@@ -459,6 +496,7 @@ impl Write<'_> {
     }
 
     fn begin(&mut self, caller: Option<&Caller>) -> InterfaceResult<()> {
+        self.caller_policy_asked = None;
         let can_begin = !matches!(self.progress, WriteProgress::Pending);
         self.progress = WriteProgress::Pending;
         anyhow::ensure!(can_begin, "A write cannot start another library operation");
@@ -597,6 +635,13 @@ pub struct WriteRecord<'a> {
     pub scope: &'a WriteScope,
     pub space_id: Option<String>,
     pub refs: &'a [Refs],
+}
+
+#[derive(Eq, PartialEq)]
+struct AskedCall {
+    caller: Caller,
+    operation: WriteOperation,
+    space: Option<String>,
 }
 
 enum WriteProgress {

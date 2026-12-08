@@ -1,4 +1,4 @@
-use lorebay_core::{LibraryState, Page, PageOptions, PersonError, list_people};
+use lorebay_core::{LibraryState, Page, PageOptions, Person, PersonError, list_people};
 
 use super::caller::VerifiedCaller;
 
@@ -6,14 +6,6 @@ pub(crate) async fn list_users(
     state: &LibraryState,
     caller: &VerifiedCaller,
     options: PageOptions,
-) -> Result<Page<String>, PersonError> {
-    let page = list_people(state, &caller.library_caller(), options).await?;
-    Ok(Page {
-        items: page
-            .items
-            .into_iter()
-            .map(|person| person.username)
-            .collect(),
-        next_cursor: page.next_cursor,
-    })
+) -> Result<Page<Person>, PersonError> {
+    list_people(state, &caller.library_caller(), options).await
 }
