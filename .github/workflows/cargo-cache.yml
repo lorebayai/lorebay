@@ -6,7 +6,7 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -47,4 +47,7 @@ jobs:
         run: moon run :lint :build --query "taskToolchain=rust"
       - name: Build Test Targets
         if: steps.cargo-cache.outputs.cache-hit != 'true'
-        run: moon run :test :integration --query "taskToolchain=rust" -- --no-run
+        run: moon run :test :integration --query "taskToolchain=rust && project!=[libs/rust/renderer,lorebay-renderer]" -- --no-run
+      - name: Build Renderer Tests
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: cargo test --package lorebay-renderer --locked --no-run
