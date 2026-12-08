@@ -26,6 +26,7 @@ where
             TokenKind::AgentSignIn => Ok(Self::Agent(
                 verify_agent(state.database.connection(), claims, &state.org_tenant).await?,
             )),
+            TokenKind::BrowserSession => Err(AuthError::Unauthorized),
             TokenKind::PersonSignIn => Ok(Self::Person(
                 person_sign_in::verify(state.database.connection(), claims, &state.org_tenant)
                     .await?,

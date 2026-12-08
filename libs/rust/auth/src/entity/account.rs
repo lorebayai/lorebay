@@ -32,12 +32,16 @@ pub enum Relation {
     AccountPerson,
     #[sea_orm(has_many = "super::agent_sign_in::Entity")]
     AgentSignIn,
+    #[sea_orm(has_many = "super::device::Entity")]
+    Device,
     #[sea_orm(has_many = "super::device_sign_in_request::Entity")]
     DeviceSignInRequest,
     #[sea_orm(has_many = "super::oauth_code::Entity")]
     OauthCode,
     #[sea_orm(has_many = "super::person_sign_in::Entity")]
     PersonSignIn,
+    #[sea_orm(has_many = "super::session::Entity")]
+    Session,
 }
 
 impl Related<super::account_identity::Entity> for Entity {
@@ -58,6 +62,12 @@ impl Related<super::agent_sign_in::Entity> for Entity {
     }
 }
 
+impl Related<super::device::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::Device.def()
+    }
+}
+
 impl Related<super::device_sign_in_request::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::DeviceSignInRequest.def()
@@ -67,6 +77,12 @@ impl Related<super::device_sign_in_request::Entity> for Entity {
 impl Related<super::oauth_code::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::OauthCode.def()
+    }
+}
+
+impl Related<super::session::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::Session.def()
     }
 }
 

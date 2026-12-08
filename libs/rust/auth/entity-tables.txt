@@ -2,8 +2,10 @@ account
 account_identity
 account_person
 agent_sign_in
+device
 device_sign_in_request
 oauth_client
 oauth_code
 person_sign_in
 refresh_token_history
+session

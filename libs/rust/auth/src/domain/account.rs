@@ -195,7 +195,15 @@ async fn provision_account(
                 Ok::<_, anyhow::Error>(())
             })
             .await?;
-        outcome.records.insert(0, account_record(account_id));
+        outcome.records.insert(
+            0,
+            account_scoped_record(
+                WriteOperation::CreateAccount,
+                account_id,
+                "account",
+                account_id,
+            ),
+        );
         Ok(Some(outcome))
     }
     .await;
@@ -203,15 +211,20 @@ async fn provision_account(
     Ok(account_id)
 }
 
-fn account_record(id: Uuid) -> OperationWriteRecord {
+pub(super) fn account_scoped_record(
+    operation: WriteOperation,
+    account_id: Uuid,
+    kind: &'static str,
+    id: Uuid,
+) -> OperationWriteRecord {
     OperationWriteRecord::builder()
-        .operation(WriteOperation::CreateAccount)
+        .operation(operation)
         .caller(None)
-        .scope(WriteScope::Account(id.to_string()))
+        .scope(WriteScope::Account(account_id.to_string()))
         .space_id(None)
         .refs(vec![
             Refs::builder()
-                .record(Some(RecordRef::builder().kind("account").id(id).build()))
+                .record(Some(RecordRef::builder().kind(kind).id(id).build()))
                 .build(),
         ])
         .build()

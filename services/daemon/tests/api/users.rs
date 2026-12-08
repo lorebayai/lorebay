@@ -473,13 +473,11 @@ async fn schema_has_account_table() {
     }
     assert_account_constraints(&database, &catalog).await;
     assert_credential_constraints(&catalog);
-    for table in ["account_password", "session", "device"] {
-        assert!(
-            schema_columns(&database, table, &mut catalog)
-                .await
-                .is_empty()
-        );
-    }
+    assert!(
+        schema_columns(&database, "account_password", &mut catalog)
+            .await
+            .is_empty()
+    );
     database.close().await.unwrap();
     server.stop().await;
 }

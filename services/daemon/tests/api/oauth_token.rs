@@ -1,13 +1,13 @@
 use std::time::Duration;
 
-use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 use url::Url;
 
-use crate::helpers::{PKCE_VERIFIER, REDIRECT_URI, Server, Settings, api, assert_taken};
+use crate::helpers::{
+    PKCE_VERIFIER, REDIRECT_URI, Server, Settings, api, assert_taken, decode_claims,
+};
 
 mod postgres;
 
@@ -720,13 +720,7 @@ async fn assert_oauth_error(response: Response, expected: &str) {
 }
 
 fn claims(tokens: &Value) -> Value {
-    let payload = tokens["access_token"]
-        .as_str()
-        .unwrap()
-        .split('.')
-        .nth(1)
-        .unwrap();
-    serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).unwrap()).unwrap()
+    decode_claims(tokens["access_token"].as_str().unwrap())
 }
 
 fn exchange_form<'a>(client: &'a str, code: &'a str) -> Vec<(&'a str, &'a str)> {

@@ -25,6 +25,29 @@ impl MigrationTrait for Migration {
             ))
             .await?;
         manager.create_table(device_sign_in_request()).await?;
+        manager.create_table(session()).await?;
+        manager
+            .create_index(index(
+                "session_last_used_at_idx",
+                Session::Table,
+                [Session::LastUsedAt],
+            ))
+            .await?;
+        manager
+            .create_index(index(
+                "session_ended_at_idx",
+                Session::Table,
+                [Session::EndedAt],
+            ))
+            .await?;
+        manager.create_table(device()).await?;
+        manager
+            .create_index(index(
+                "device_last_signed_in_at_idx",
+                Device::Table,
+                [Device::LastSignedInAt],
+            ))
+            .await?;
         Ok(())
     }
 }
@@ -196,4 +219,105 @@ fn account_person() -> TableCreateStatement {
                 .to(SpacePerson::Table, (SpacePerson::TenantId, SpacePerson::Id)),
         )
         .to_owned()
+}
+
+fn session() -> TableCreateStatement {
+    Table::create()
+        .table(Session::Table)
+        .col(uuid(Session::Id))
+        .primary_key(Index::create().name("session_pkey").col(Session::Id))
+        .col(uuid(Session::AccountId))
+        .col(text(Session::Method))
+        .col(text(Session::DeviceHash))
+        .col(timestamp_with_time_zone(Session::SignedInAt))
+        .col(timestamp_with_time_zone(Session::LastUsedAt))
+        .col(timestamp_with_time_zone_null(Session::EndedAt))
+        .col(text_null(Session::EndReason))
+        .col(timestamp_with_time_zone_null(Session::SecondStepPassedAt))
+        .col(text_null(Session::OutsideSession))
+        .col(timestamp_with_time_zone(Session::QualifyingSignedInAt))
+        .col(text(Session::QualifyingMethod))
+        .check((
+            "session_method_check",
+            length(Session::Method).between(1, 64),
+        ))
+        .check((
+            "session_qualifying_method_check",
+            length(Session::QualifyingMethod).between(1, 64),
+        ))
+        .check((
+            "session_ended_at_end_reason_check",
+            Expr::col(Session::EndedAt)
+                .is_null()
+                .eq(Expr::col(Session::EndReason).is_null()),
+        ))
+        .check((
+            "session_end_reason_check",
+            Expr::col(Session::EndReason)
+                .is_null()
+                .or(Expr::col(Session::EndReason).is_in([
+                    "signed_out",
+                    "signed_out_elsewhere",
+                    "refresh_reused",
+                    "account_deleted",
+                    "unused",
+                    "password_changed",
+                    "recovered",
+                    "reset",
+                    "identity_unlinked",
+                    "passkey_removed",
+                    "account_stopped",
+                ])),
+        ))
+        .foreign_key(
+            ForeignKey::create()
+                .name("session_account_id_fkey")
+                .from(Session::Table, Session::AccountId)
+                .to(Account::Table, Account::Id),
+        )
+        .to_owned()
+}
+
+fn device() -> TableCreateStatement {
+    Table::create()
+        .table(Device::Table)
+        .col(uuid(Device::AccountId))
+        .col(text(Device::DeviceHash))
+        .col(text_null(Device::Browser))
+        .col(text_null(Device::System))
+        .col(timestamp_with_time_zone(Device::FirstSignedInAt))
+        .col(timestamp_with_time_zone(Device::LastSignedInAt))
+        .primary_key(
+            Index::create()
+                .name("device_pkey")
+                .col(Device::AccountId)
+                .col(Device::DeviceHash),
+        )
+        .check((
+            "device_browser_check",
+            Expr::col(Device::Browser)
+                .is_null()
+                .or(Expr::col(Device::Browser)
+                    .is_in(["chrome", "edge", "firefox", "safari", "opera"])),
+        ))
+        .check((
+            "device_system_check",
+            Expr::col(Device::System)
+                .is_null()
+                .or(Expr::col(Device::System)
+                    .is_in(["windows", "macos", "linux", "ios", "android", "chromeos"])),
+        ))
+        .foreign_key(
+            ForeignKey::create()
+                .name("device_account_id_fkey")
+                .from(Device::Table, Device::AccountId)
+                .to(Account::Table, Account::Id),
+        )
+        .to_owned()
+}
+
+fn length(column: impl IntoColumnRef) -> Expr {
+    Func::cust(Alias::new("length"))
+        .arg(Expr::col(column))
+        .into()
 }

@@ -16,6 +16,7 @@ use super::random_id;
 #[serde(rename_all = "snake_case")]
 pub(crate) enum TokenKind {
     AgentSignIn,
+    BrowserSession,
     PersonSignIn,
 }
 

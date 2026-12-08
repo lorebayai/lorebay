@@ -1575,6 +1575,14 @@ const CREDENTIAL_REDIRECT: &str = "http://127.0.0.1:49152/callback";
 type CredentialCall<'a> = (Method, &'static str, Value, Option<&'a str>);
 
 async fn credential_request(auth: &AuthState, call: CredentialCall<'_>) -> Result<Response> {
+    credential_request_with_device(auth, call, None).await
+}
+
+async fn credential_request_with_device(
+    auth: &AuthState,
+    call: CredentialCall<'_>,
+    device: Option<&str>,
+) -> Result<Response> {
     let (method, path, body, token) = call;
     let (content_type, body) = if matches!(path, "/oauth/token" | "/oauth/device") {
         let mut encoded = form_urlencoded::Serializer::new(String::new());
@@ -1594,8 +1602,12 @@ async fn credential_request(auth: &AuthState, call: CredentialCall<'_>) -> Resul
     if let Some(token) = token {
         request = request.header("authorization", format!("Bearer {token}"));
     }
+    if let Some(device) = device {
+        request = request.header("Lorebay-Device", device);
+    }
     Ok(lorebay_auth::routes()
         .merge(lorebay_auth::oauth_routes())
+        .merge(lorebay_auth::session_routes())
         .with_state(auth.clone())
         .oneshot(request.body(Body::from(body))?)
         .await?)
@@ -1878,7 +1890,9 @@ async fn credentials_replay_revokes_rotation_committed_between_discovery_reads()
 #[tokio::test]
 async fn credentials_keep_person_rotation_replay_and_logout_under_tenant_lock() {
     let fixture = Fixture::new().await;
-    with_auth(&fixture, async |auth, source_parts| {
+    with_auth(&fixture, async |mut auth, source_parts| {
+        let records = Records::default();
+        auth.library = recording_library(&fixture, &auth.database, records.clone()).await?;
         let observer = credential_observer(&fixture).await?;
         let login = json!({"username":"alice", "password":PASSWORD});
         let original = credential_step(
@@ -1926,12 +1940,141 @@ async fn credentials_keep_person_rotation_replay_and_logout_under_tenant_lock() 
         )
         .await?;
         credential_logout(&auth, &observer).await?;
+        session_step(&fixture, (&auth, &source_parts), &observer, &records).await?;
         observer.close().await?;
         Ok(())
     })
     .await
     .unwrap();
     fixture.close().await;
+}
+
+const SESSION_DEVICE: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+
+async fn session_step(
+    fixture: &Fixture,
+    (auth, source_parts): (&AuthState, &Parts),
+    observer: &DatabaseConnection,
+    records: &Records,
+) -> Result<()> {
+    let (session_auth, account) =
+        setup_session_account(fixture, (auth, source_parts), records).await?;
+    let timed =
+        run_session_under_lock(&session_auth, observer, StatusCode::SERVICE_UNAVAILABLE).await?;
+    assert_eq!(timed["code"], "server.timeout");
+    assert_eq!(
+        timed["detail"],
+        "The server is busy. Try again in a moment."
+    );
+    assert!(records.lock().unwrap().is_empty());
+    let created = run_session_under_lock(&session_auth, observer, StatusCode::CREATED).await?;
+    let session_id = Uuid::parse_str(created["session"]["id"].as_str().unwrap())?;
+    let committed = records.lock().unwrap().clone();
+    assert_eq!(committed.len(), 1);
+    assert_batch(
+        &committed[0],
+        &[expected_record(
+            WriteOperation::CreateSession,
+            WriteScope::Account(account.to_string()),
+            "session",
+            session_id,
+        )],
+    );
+    Ok(())
+}
+
+async fn setup_session_account(
+    fixture: &Fixture,
+    (auth, source_parts): (&AuthState, &Parts),
+    records: &Records,
+) -> Result<(AuthState, Uuid)> {
+    let hash = hash_password(PASSWORD)?.expose().to_owned();
+    fs::write(
+        fixture.directory.path().join("users.json"),
+        json!([
+            {"username": "alice", "password_hash": hash},
+            {"username": "bob", "password_hash": hash},
+        ])
+        .to_string(),
+    )?;
+    let parts = caller_parts(fixture, (auth, source_parts), auth.org_tenant.clone()).await?;
+    let mut session_auth = auth.clone();
+    session_auth.identity = Arc::new(Identity::new(
+        &auth.config,
+        auth.bases.api.as_str(),
+        fixture.directory.path(),
+        &parts,
+        auth.org_tenant.clone(),
+    )?);
+    records.lock().unwrap().clear();
+    let users = parts
+        .get::<Arc<dyn UserStore>>()
+        .context("missing UserStore")?;
+    let tenant = session_auth
+        .org_tenant
+        .get()
+        .context("missing org")?
+        .to_owned();
+    sync_people(&session_auth, users.as_ref(), &tenant).await?;
+    let account = records
+        .lock()
+        .unwrap()
+        .iter()
+        .flatten()
+        .find(|record| record.operation == WriteOperation::CreateAccount)
+        .and_then(|record| match &record.scope {
+            WriteScope::Account(id) => Uuid::parse_str(id).ok(),
+            _ => None,
+        })
+        .context("missing CreateAccount record")?;
+    records.lock().unwrap().clear();
+    Ok((session_auth, account))
+}
+
+async fn run_session_under_lock(
+    auth: &AuthState,
+    observer: &DatabaseConnection,
+    expected: StatusCode,
+) -> Result<Value> {
+    let postgres = observer.get_database_backend() == DbBackend::Postgres;
+    let holder = if postgres {
+        credential_holder(auth, "account").await?
+    } else {
+        credential_tables(observer).await?
+    };
+    let _untraced = Dispatch::new(NoSubscriber::default());
+    let boundary = WriteBoundary::default();
+    let actor = auth.clone();
+    let input = json!({"method":"password","login":"bob","password":PASSWORD});
+    let running = tokio::spawn(
+        async move {
+            credential_request_with_device(
+                &actor,
+                (Method::POST, "/me/sessions", input, None),
+                Some(SESSION_DEVICE),
+            )
+            .await
+        }
+        .with_subscriber(boundary.dispatch()),
+    );
+    if postgres {
+        wait_for_database_lock_waiters(auth.database.connection(), 1, |waiting| {
+            waiting[0].contains("\"account\"")
+                && !waiting[0].contains("account_person")
+                && waiting[0].contains("FOR NO KEY UPDATE")
+        })
+        .await?;
+    } else {
+        boundary.wait(1).await?;
+    }
+    assert!(!running.is_finished());
+    if expected == StatusCode::SERVICE_UNAVAILABLE {
+        let response = running.await??;
+        holder.rollback().await?;
+        return credential_timeout(response, false).await;
+    }
+    holder.commit().await?;
+    credential_body(running.await??, expected).await
 }
 
 async fn credential_logout(auth: &AuthState, observer: &DatabaseConnection) -> Result<()> {

@@ -30,7 +30,7 @@ use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::person_sign_in::{ActiveModel, Model};
 use crate::entity::refresh_token_history;
 use crate::rate_limit::{
-    FixedRateLimit, HashKey, RateLimitError, SIGN_IN_PREFIX, SIGN_IN_USERNAME_PREFIX,
+    FixedRateLimit, HashKey, LimiterKey, RateLimitError, SIGN_IN_PREFIX, SIGN_IN_USERNAME_PREFIX,
     check_two_rate_limits, hit_two_rate_limits, reset_rate_limit,
 };
 use crate::repository::OAuthClientRepository;
@@ -142,13 +142,30 @@ impl From<RateLimitError> for LoginError {
     }
 }
 
-pub(crate) async fn log_in(
+pub(super) enum PasswordAttemptError {
+    CheckedRateLimit(RateLimitError),
+    HitRateLimit(RateLimitError),
+    Internal(anyhow::Error),
+    WrongCredentials,
+}
+
+impl From<PasswordAttemptError> for LoginError {
+    fn from(error: PasswordAttemptError) -> Self {
+        match error {
+            PasswordAttemptError::CheckedRateLimit(error)
+            | PasswordAttemptError::HitRateLimit(error) => error.into(),
+            PasswordAttemptError::Internal(error) => Self::Internal(error),
+            PasswordAttemptError::WrongCredentials => Self::Unauthorized,
+        }
+    }
+}
+
+pub(super) async fn check_password_attempt(
     state: &AuthState,
-    database: &Database,
     address: IpAddr,
-    username: String,
-    password: Secret<String>,
-) -> Result<Tokens, LoginError> {
+    username: &str,
+    password: &Secret<String>,
+) -> Result<LimiterKey, PasswordAttemptError> {
     let address_key = state
         .identity
         .hash_key
@@ -156,27 +173,42 @@ pub(crate) async fn log_in(
     let username_key = state
         .identity
         .hash_key
-        .limiter_key(SIGN_IN_USERNAME_PREFIX, &username);
+        .limiter_key(SIGN_IN_USERNAME_PREFIX, username);
     check_two_rate_limits(
         state.identity.rate_limits.as_ref(),
         &address_key,
         &username_key,
     )
-    .await?;
+    .await
+    .map_err(PasswordAttemptError::CheckedRateLimit)?;
     let store = Arc::clone(&state.identity.user_store);
-    let supplied_username = username.clone();
+    let supplied_username = username.to_owned();
+    let password = password.clone();
     let matches = spawn_blocking(move || store.verify(&supplied_username, password.expose()))
         .await
-        .map_err(|error| anyhow!(error))??;
+        .map_err(|error| PasswordAttemptError::Internal(anyhow!(error)))?
+        .map_err(PasswordAttemptError::Internal)?;
     if !matches {
         hit_two_rate_limits(
             state.identity.rate_limits.as_ref(),
             (&address_key, &password_address_limit()),
             (&username_key, &password_username_limit()),
         )
-        .await?;
-        return Err(LoginError::Unauthorized);
+        .await
+        .map_err(PasswordAttemptError::HitRateLimit)?;
+        return Err(PasswordAttemptError::WrongCredentials);
     }
+    Ok(address_key)
+}
+
+pub(crate) async fn log_in(
+    state: &AuthState,
+    database: &Database,
+    address: IpAddr,
+    username: String,
+    password: Secret<String>,
+) -> Result<Tokens, LoginError> {
+    let address_key = check_password_attempt(state, address, &username, &password).await?;
     let transaction = begin_write(database).await?;
     // TODO(#349): use the namespace resolved from the sign-in address.
     let account = find_account(&transaction, &username)
@@ -465,7 +497,7 @@ pub(crate) fn sign_in_expiry(state: &AuthState, now: i64) -> i64 {
     now + Duration::from_secs(state.config.refresh_token_lifetime_seconds).as_millis() as i64
 }
 
-async fn begin_write(database: &Database) -> Result<DatabaseTransaction, LoginError> {
+pub(super) async fn begin_write(database: &Database) -> Result<DatabaseTransaction, LoginError> {
     Ok(database.begin_write().await?)
 }
 
