@@ -96,7 +96,7 @@ pub(super) async fn check_task(
     let connection = handle.transaction();
     let tasks = TaskRepository::builder().connection(connection).build();
     let path = match check.path_space {
-        Some(key) => Some(tenant_space(connection, caller, key).await?),
+        Some(key) => Some(tenant_space(connection, caller, key).await?.0),
         None => None,
     };
     let task = resolve_task(connection, caller, path.as_ref(), check.task_id)

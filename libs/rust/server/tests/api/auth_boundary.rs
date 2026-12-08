@@ -75,7 +75,7 @@ async fn sync_people_refuses_empty_snapshot_without_removing_people_or_credentia
         let space = create_space_as_owner(
             &auth.library,
             &caller,
-            NewSpace::new("Team".into(), "Shared work".into())?,
+            NewSpace::new("Team".into(), "Shared work".into(), None)?,
         )
         .await?;
         let error = sync_people(&auth, &EmptyUsers, tenant_id)
@@ -87,7 +87,7 @@ async fn sync_people_refuses_empty_snapshot_without_removing_people_or_credentia
         assert_eq!(people.len(), 1);
         assert_eq!(people[0].id, person_id);
         assert_eq!(people[0].removed_at, None);
-        let reference = resolve_space(&transaction, &caller, &space.key).await?;
+        let reference = resolve_space(&transaction, &caller, &space.slug).await?;
         assert_eq!(
             read_role(&transaction, &person_id, &reference.id).await?,
             Some(SpaceRole::Owner)
@@ -427,7 +427,7 @@ async fn sync_people_forwards_add_remove_and_restore_records_with_original_effec
         let space = create_space_as_owner(
             &auth.library,
             &caller,
-            NewSpace::new("Team".into(), "Work".into())?,
+            NewSpace::new("Team".into(), "Work".into(), None)?,
         )
         .await?;
         let records = Records::default();
@@ -450,9 +450,9 @@ async fn sync_people_forwards_add_remove_and_restore_records_with_original_effec
             .unwrap_err();
         assert!(format!("{error:#}").contains("commit refused by host adapter"));
         assert_eq!(records.lock().unwrap().len(), 4);
-        assert_sync_active(&auth, &caller, &space.key, &token).await?;
+        assert_sync_active(&auth, &caller, &space.slug, &token).await?;
         auth.library = library;
-        remove_and_restore(&auth, &caller, &space.key, &token, alice.created_at).await?;
+        remove_and_restore(&auth, &caller, &space.slug, &token, alice.created_at).await?;
         let bob = assert_account_rows(&auth, "bob").await?;
         let carol = assert_account_rows(&auth, "carol").await?;
         assert_sync_records(&records, &tenant, &alice.id, [bob, carol]);
@@ -945,17 +945,17 @@ async fn sync_people_removes_active_duplicate_and_refuses_ambiguous_startup() {
         let space = create_space_as_owner(
             &auth.library,
             &caller,
-            NewSpace::new("Team".into(), "Work".into())?,
+            NewSpace::new("Team".into(), "Work".into(), None)?,
         )
         .await?;
         let records = Records::default();
         auth.library = recording_library(&fixture, &auth.database, records.clone()).await?;
         sync_people(&auth, &WithoutAlice, &tenant).await?;
-        assert_sync_access(&auth, &caller, &space.key, &token, None).await?;
+        assert_sync_access(&auth, &caller, &space.slug, &token, None).await?;
         assert_sync_history(&auth, &original, &removed).await?;
         assert_credentials(&auth, &retained).await?;
         assert_ambiguous_startup(&fixture, &auth, &tenant, &retained).await?;
-        assert_sync_access(&auth, &caller, &space.key, &token, None).await?;
+        assert_sync_access(&auth, &caller, &space.slug, &token, None).await?;
         assert_eq!(
             records
                 .lock()
@@ -1824,7 +1824,7 @@ async fn mounted_callers_and_signed_files_keep_active_outcomes() {
         let address = mounted.public;
         let json_header = "Content-Type: application/json\r\n";
         let space = mounted_body(&mounted_request(address, ("POST", "/api/v1/spaces", Some(&person), json_header, &json!({"name":"Team","summary":"Shared work"}).to_string())).await, 201);
-        let space_path = format!("/api/v1/spaces/{}", space["data"]["key"].as_str().unwrap());
+        let space_path = format!("/api/v1/spaces/{}", space["data"]["slug"].as_str().unwrap());
         let task = mounted_body(&mounted_request(address, ("POST", &format!("{space_path}/tasks"), Some(agent), json_header, &json!({"title":"File work"}).to_string())).await, 201);
         let files = format!("{space_path}/tasks/{}/files", task["data"]["task_id"].as_str().unwrap());
         let registered = mounted_body(&mounted_request(address, ("POST", &files, Some(agent), json_header, &json!({"file_name":"report.txt","summary":"The report"}).to_string())).await, 201);
@@ -1863,7 +1863,7 @@ async fn mounted_callers_and_signed_files_refuse_after_org_deletion() {
         let address = mounted.public;
         let json_header = "Content-Type: application/json\r\n";
         let space = mounted_body(&mounted_request(address, ("POST", "/api/v1/spaces", Some(&person), json_header, &json!({"name":"Team","summary":"Shared work"}).to_string())).await, 201);
-        let space_path = format!("/api/v1/spaces/{}", space["data"]["key"].as_str().unwrap());
+        let space_path = format!("/api/v1/spaces/{}", space["data"]["slug"].as_str().unwrap());
         let task = mounted_body(&mounted_request(address, ("POST", &format!("{space_path}/tasks"), Some(agent), json_header, &json!({"title":"File work"}).to_string())).await, 201);
         let files = format!("{space_path}/tasks/{}/files", task["data"]["task_id"].as_str().unwrap());
         let registered = mounted_body(&mounted_request(address, ("POST", &files, Some(agent), json_header, &json!({"file_name":"report.txt","summary":"The report"}).to_string())).await, 201);

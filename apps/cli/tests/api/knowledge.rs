@@ -779,7 +779,7 @@ async fn knowledge_reads_preserve_server_errors() {
                 vec![
                     "knowledge",
                     "show",
-                    "SPACE-1/../SPACE-1?query#fragment%",
+                    "team/../team?query#fragment%",
                     &knowledge_key(1),
                 ],
                 "space.not_found",

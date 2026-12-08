@@ -7,9 +7,6 @@ use sea_orm::entity::prelude::*;
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
-    #[sea_orm(unique_key = "space_tenant_number")]
-    pub number: i64,
-    #[sea_orm(unique_key = "space_tenant_number")]
     pub tenant_id: Uuid,
     #[sea_orm(column_type = "Text")]
     pub name: String,
@@ -33,6 +30,8 @@ pub enum Relation {
     SpaceKnowledge,
     #[sea_orm(has_many = "super::space_person_request::Entity")]
     SpacePersonRequest,
+    #[sea_orm(has_many = "super::space_slug::Entity")]
+    SpaceSlug,
     #[sea_orm(has_many = "super::space_task::Entity")]
     SpaceTask,
     #[sea_orm(
@@ -69,6 +68,12 @@ impl Related<super::space_person_request::Entity> for Entity {
     }
 }
 
+impl Related<super::space_slug::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceSlug.def()
+    }
+}
+
 impl Related<super::space_task::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceTask.def()
@@ -77,7 +82,10 @@ impl Related<super::space_task::Entity> for Entity {
 
 impl Related<super::space_tenant::Entity> for Entity {
     fn to() -> RelationDef {
-        Relation::SpaceTenant.def()
+        super::space_slug::Relation::SpaceTenant.def()
+    }
+    fn via() -> Option<RelationDef> {
+        Some(super::space_slug::Relation::Space.def().rev())
     }
 }
 

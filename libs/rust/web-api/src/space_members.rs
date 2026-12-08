@@ -159,7 +159,7 @@ fn invalid_path(_error: PathRejection) -> WebApiError {
         FieldError::builder()
             .field("path")
             .code("invalid")
-            .message("Expected a valid UTF-8 space key and username.")
+            .message("Expected a valid UTF-8 space slug and username.")
             .build(),
     ])
 }

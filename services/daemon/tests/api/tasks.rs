@@ -66,7 +66,7 @@ async fn create_task_takes_next_key_in_space() {
     keys.sort_unstable();
     assert_eq!(keys, [task_key(2), task_key(3)]);
     assert_ne!(second["task_id"], third["task_id"]);
-    let other = create(&server, &agent, "SPACE-2", "Other first").await;
+    let other = create(&server, &agent, "other", "Other first").await;
     assert_eq!(other["key"], task_key(1));
     let directory = server.stop().await;
     let server = Server::restart_with_users(
@@ -79,7 +79,7 @@ async fn create_task_takes_next_key_in_space() {
         task_key(4)
     );
     assert_eq!(
-        create(&server, &agent, "SPACE-2", "Other second").await["key"],
+        create(&server, &agent, "other", "Other second").await["key"],
         task_key(2)
     );
     server.stop().await;
@@ -92,7 +92,7 @@ async fn create_task_fails_when_caller_is_person() {
     let task = create(&server, &agent, SPACE, "Original").await;
     let mut expected = None;
     for tokens in [&person, &bob] {
-        for space in [SPACE, "SPACE-999"] {
+        for space in [SPACE, "missing"] {
             let response = request(
                 &server,
                 tokens,
@@ -316,7 +316,7 @@ async fn add_checkpoint_fails_when_task_id_does_not_exist() {
     let mut expected = None;
     for (space, id) in [
         (SPACE, "unknown"),
-        ("SPACE-2", id),
+        ("other", id),
         (SPACE, &id.to_uppercase()),
     ] {
         let error = assert_problem(
@@ -355,7 +355,7 @@ async fn add_checkpoint_fails_when_task_belongs_to_another_party() {
     space_member(&server, &person, Method::DELETE, "").await;
     create_space(&server, &bob, "Bob only", "Bob work").await;
     assert_problem(
-        checkpoint_request(&server, &bob_agent, "SPACE-2", id, "Forbidden").await,
+        checkpoint_request(&server, &bob_agent, "bob-only", id, "Forbidden").await,
         StatusCode::NOT_FOUND,
         "task.not_found",
     )
@@ -541,7 +541,7 @@ async fn read_task_fails_when_task_is_in_another_space() {
     create_space(&server, &person, "Other", "Other work").await;
     let mut expected = None;
     for path in [
-        format!("{}/tasks/{}", space_path("SPACE-2"), task_key(1)),
+        format!("{}/tasks/{}", space_path("other"), task_key(1)),
         format!("{}/{}", tasks_path(), task_key(999)),
         format!("{}/T-01", tasks_path()),
     ] {

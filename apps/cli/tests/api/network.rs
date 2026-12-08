@@ -93,7 +93,7 @@ async fn space_create_repeats_json_body_when_sign_in_refreshes_after_unauthorize
         ])
         .await;
     assert_success(&output);
-    let expected = json!({"data": {"key": "SPACE-1", "name": "Retry team", "summary": "Real body", "role": "owner", "caller_person": proxy.server.username}, "meta": {}});
+    let expected = json!({"data": {"slug": "retry-team", "name": "Retry team", "summary": "Real body", "role": "owner", "caller_person": proxy.server.username}, "meta": {}});
     assert_eq!(body(&output), expected);
     let requests = proxy.requests.lock().await;
     assert_eq!(requests.len(), 2);
@@ -111,7 +111,7 @@ async fn space_create_repeats_json_body_when_sign_in_refreshes_after_unauthorize
     assert!(proxy.server.credentials()["refresh_token"] != previous_refresh);
     let shown = proxy
         .server
-        .run(&["space", "show", "SPACE-1", "--output", "json"])
+        .run(&["space", "show", "retry-team", "--output", "json"])
         .await;
     assert_success(&shown);
     assert_eq!(body(&shown), expected);

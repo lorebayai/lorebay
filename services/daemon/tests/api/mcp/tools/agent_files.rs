@@ -467,7 +467,7 @@ async fn call_get_agent_file_url_fails_when_agent_file_is_not_readable() {
         (SPACE, file_key(1)),
         (SPACE, file_key(999)),
         (SPACE, task_key(1)),
-        ("SPACE-2", file_key(1)),
+        ("other", file_key(1)),
     ] {
         let error = call_error(
             &server,

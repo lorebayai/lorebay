@@ -54,11 +54,11 @@ async fn register_agent_file_returns_key_upload_url_and_headers() {
     assert_eq!(keys, [file_key(2), file_key(3)]);
     assert!(second["upload_url"] != third["upload_url"]);
     create_space(&server, &person, "Other", "Other work").await;
-    let other = create(&server, &agent, "SPACE-2", "Other task").await;
+    let other = create(&server, &agent, "other", "Other task").await;
     let response = registration(
         &server,
         &agent,
-        "SPACE-2",
+        "other",
         other["task_id"].as_str().unwrap(),
         json!({"file_name":"report.txt", "summary":"Other"}),
     )
@@ -460,7 +460,7 @@ async fn register_agent_file_fails_when_caller_is_person() {
     let task = create(&server, &agent, SPACE, "Agent only").await;
     let bob = login(&server, "bob").await;
     for tokens in [&person, &bob] {
-        for space in [SPACE, "SPACE-999"] {
+        for space in [SPACE, "missing"] {
             assert_problem(
                 registration(
                     &server,
@@ -577,7 +577,7 @@ async fn register_agent_file_fails_when_task_belongs_to_another_party() {
     assert_refusals(
         &server,
         &bob_agent,
-        "SPACE-2",
+        "other",
         &task,
         (StatusCode::NOT_FOUND, "task.not_found"),
     )
@@ -585,7 +585,7 @@ async fn register_agent_file_fails_when_task_belongs_to_another_party() {
     assert_refusals(
         &server,
         &bob_agent,
-        "SPACE-2",
+        "other",
         &own,
         (StatusCode::NOT_FOUND, "task.not_found"),
     )
@@ -785,7 +785,7 @@ async fn complete_agent_file_fails_when_file_exceeds_size_limit() {
             &server,
             &person,
             Method::GET,
-            &format!("{}/files/{}/url", space_path("SPACE-1"), file_key(1)),
+            &format!("{}/files/{}/url", space_path("team"), file_key(1)),
             Value::Null,
         )
         .await,

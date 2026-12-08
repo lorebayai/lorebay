@@ -8,7 +8,7 @@ use crate::helpers::{Server, api, list};
 use super::helpers::{Gate, postgres, responses, send, wait};
 
 #[tokio::test]
-async fn create_space_assigns_distinct_numbers_when_requests_contend_in_tenant() {
+async fn create_space_claims_distinct_slugs_when_requests_contend_in_tenant() {
     if !postgres() {
         return;
     }
@@ -40,11 +40,11 @@ async fn create_space_assigns_distinct_numbers_when_requests_contend_in_tenant()
     let mut keys = BTreeSet::new();
     for response in responses {
         let body = response.json::<Value>().await.unwrap();
-        keys.insert(body["data"]["key"].as_str().unwrap().to_owned());
+        keys.insert(body["data"]["slug"].as_str().unwrap().to_owned());
     }
     assert_eq!(
         keys,
-        (1..=4).map(|number| format!("SPACE-{number}")).collect()
+        (0..4).map(|number| format!("team-{number}")).collect()
     );
     assert_eq!(
         list(&server, &person, &api("/spaces"))

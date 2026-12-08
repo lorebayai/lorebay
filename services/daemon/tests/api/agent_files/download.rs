@@ -135,11 +135,11 @@ async fn get_agent_file_download_url_fails_when_agent_file_is_in_another_space()
     let agent_file = uploaded(&server, &agent, &task, "a.txt").await;
     create_space(&server, &person, "Other", "Other space").await;
     for (space, key, code) in [
-        ("SPACE-2", agent_file.as_str(), "agent_file.not_found"),
+        ("other", agent_file.as_str(), "agent_file.not_found"),
         (SPACE, &file_key(999), "agent_file.not_found"),
         (SPACE, "F-01", "agent_file.not_found"),
         (SPACE, &task_key(1), "agent_file.not_found"),
-        ("SPACE-999", agent_file.as_str(), "space.not_found"),
+        ("missing", agent_file.as_str(), "space.not_found"),
     ] {
         assert_problem(
             url_request(&server, &person, space, key).await,

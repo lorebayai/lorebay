@@ -6,7 +6,7 @@ use crate::helpers::{
     list_response, request, space_path, task_key, two_people,
 };
 
-pub const SPACE: &str = "SPACE-1";
+pub const SPACE: &str = "team";
 
 pub fn tasks_path() -> String {
     format!("{}/tasks", space_path(SPACE))
@@ -85,7 +85,7 @@ pub async fn space_member(server: &Server, owner: &Value, method: Method, role: 
         server,
         owner,
         method.clone(),
-        &format!("{}/members/bob", space_path("SPACE-1")),
+        &format!("{}/members/bob", space_path("team")),
         json!({"role":role}),
     )
     .await;
@@ -196,7 +196,7 @@ pub async fn assert_task_cursors(server: &Server, person: &Value, bob: &Value) {
     create_space(server, person, "Other", "Other work").await;
     assert_problem(
         list_response(
-            &format!("{}/tasks", space_path("SPACE-2")),
+            &format!("{}/tasks", space_path("other")),
             server,
             person,
             &[("cursor", cursor)],

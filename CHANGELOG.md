@@ -122,6 +122,14 @@ that depends on a crate under `libs/rust/` can observe.
   workflow instead of on pull requests; releases still smoke both images.
 - The native installer supports x86_64 Debian 12 and Ubuntu 26.04, and
   refuses earlier Ubuntu releases.
+- Existing databases must be recreated: spaces are addressed by slug and
+  carry no number. A space's slug is unique in its namespace; `settings` is
+  refused; a create without one derives it from the name and needs one when
+  the name has no ASCII letters or digits. A renamed space's old slug
+  resolves to it until another space claims it. Creating or renaming onto
+  another space's current slug answers 409 `space.slug_taken` with a free
+  suggestion. Space answers carry `slug` in place of `key`, and
+  `lorebay space` shows it.
 
 ### Fixed
 
@@ -1253,6 +1261,13 @@ Version 0.1.0, the first version, not yet tagged.
   `HiddenRun::overlaps` tells whether a run shares a byte with a range.
   `RendererClient::render` streams an extract's JSON and resolves its facts
   empty.
+- **Breaking:** `Space.slug` replaces `key`; `NewSpace::new` and
+  `SpaceChanges::new` take an optional slug; `SpaceError::SlugTaken` and
+  `SpaceInputError::{InvalidSlug, SlugRequired}` are new; `SpaceReference`
+  has no number; `PersonRequestSpace.slug` replaces `key`.
+  `Membership.joined_at` replaces `space_number`, and `MembershipPage.after`,
+  a `MembershipPosition`, replaces `after_number`; a `SpaceRoles` host pages
+  by join time, then space ID. `OSS_TABLES` lists `space_slug`.
 
 ## 0.1.4
 

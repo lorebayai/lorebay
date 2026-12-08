@@ -81,7 +81,7 @@ cd ~/.local/share/lorebay && cat /etc/ssl/certs/ca-certificates.crt ca.crt > bun
 ```
 
 A person in several spaces names one per project, and the agent writes a line
-such as ``- Lorebay space: `SPACE-1` `` into the project's committed agent
+such as ``- Lorebay space: `team` `` into the project's committed agent
 instructions files. The skill sends the person to `lorebay` commands, such as
 `lorebay space create` and `lorebay task delete`. Get the CLI and sign in with
 `lorebay login <url>`, as the [root README](../README.md#getting-started) shows;
