@@ -1,7 +1,7 @@
 # Docker deployment
 
 Run one Lorebay server with Docker Compose on x86_64 Linux. nginx serves HTTPS;
-`lorebayd` runs as UID/GID 65532 on the private network, without a host port.
+`lorebayd` and its web process share one image, run as UID/GID 65532 and publish no port.
 The aarch64 image passes the readiness smoke but is not deployment-qualified.
 
 ## Usage
@@ -61,8 +61,8 @@ proxy, address-specific publishes (such as loopback), or IPv6 clients without Do
 IPv6 collapse callers to the bridge gateway and share one budget (check whether
 access log lines start with the bridge gateway). Compose therefore sets no per-source
 connection limit; nginx buffers non-upload bodies and bounds clients by its worker
-connections. `up --wait` waits for both services to be healthy (`ps` reports both);
-both restart unless stopped, and nginx follows `lorebayd`'s DNS address. Use the
+connections. `up --wait` waits for all three services to be healthy (`ps` reports
+them); all restart unless stopped, and nginx follows `lorebayd`'s DNS address. Use the
 same env/file flags for `logs`, `restart` and `down` (retains data). Only nginx serves
 HTTPS; access logs omit query strings and loopback `GET /readyz`. Replace certs with:
 
@@ -84,6 +84,7 @@ All supplied paths are absolute. Every bind refuses a missing source.
 | Env key | Value |
 | --- | --- |
 | `ORG_SLUG`, `ORG_NAME` | Org slug and name; default `team` and `Team` |
+| `ACTIONS_KEY` | Web process's Server Actions key; generate with `openssl rand -base64 32` |
 | `DOMAIN` | Public DNS name without scheme or port; also nginx's server name |
 | `DATA_DIRECTORY` | Existing private local directory, writable by UID 65532 |
 | `USERS_FILE` | Existing users file, readable by UID 65532 |
@@ -92,9 +93,8 @@ All supplied paths are absolute. Every bind refuses a missing source.
 | `HTTPS_PORT` | Published nginx port; default `443` |
 | `HTTPS_SUFFIX` | Empty for `443`; otherwise `:<HTTPS_PORT>` for the public origin |
 
-Shared [nginx](../common/nginx.conf.in) sets default-layout caller limits;
-app budgets are raised. Custom API prefixes must update its login,
-registration, device and verification maps; a web prefix moves `/files/`.
-Match its upload limit to `upload_size_limit_bytes`; validate with `nginx -t`
-inside the nginx container, then reload. Run `moon run deploy:check`;
-[all keys](../../services/daemon/README.md#configuration).
+Shared [nginx](../common/nginx.conf.in) sets default-layout caller limits; app budgets are
+raised. Custom API prefixes must update its login, registration, device and verification
+maps; a web prefix moves `/files/`. Match its upload limit to `upload_size_limit_bytes`;
+validate with `nginx -t` inside the nginx container, then reload. Run
+`moon run deploy:check`; [all keys](../../services/daemon/README.md#configuration).

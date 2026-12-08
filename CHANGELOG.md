@@ -165,6 +165,12 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** A path with no route answers 404 `not_found.generic`, and a
   method its path doesn't take answers 405 `validation.method_not_allowed`,
   each with `detail` and `exit_code`.
+- **Breaking:** the `lorebayd` image runs on Node.js 26.13.1 (slim) and
+  carries the web process, `@lorebay/app`'s standalone output. Docker
+  Compose runs it from the same image as a second service, `web`, which
+  `lorebayd` proxies pages to through `web_process_url`; the web process
+  calls `lorebayd`'s Internal listener on the Compose network, which no
+  port publishes. Compose requires `ACTIONS_KEY`.
 
 ### Fixed
 
