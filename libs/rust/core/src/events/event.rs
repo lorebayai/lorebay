@@ -6,7 +6,6 @@ use uuid::Uuid;
 
 use super::Position;
 
-// TODO(#354): the Delete version write records it.
 /// Metadata key of a `file.version_deleted` event: `true` when Core authorized the actor as the space's Owner in that write.
 pub const OWNER_AUTHORIZED: &str = "owner_authorized";
 

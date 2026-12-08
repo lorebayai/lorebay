@@ -46,7 +46,6 @@ pub trait AuditGate: Send + Sync {
     ) -> BoxFuture<'a, Result<bool>>;
 }
 
-// TODO(#354): build from Entitlements and the server key audit, and register it.
 /// Records each eligible event once, starting at the head of the log; a `file.version_deleted` event is eligible only with `OWNER_AUTHORIZED` set to `true`.
 pub struct AuditConsumer {
     bus: Option<Arc<dyn LiveBus>>,
@@ -129,7 +128,10 @@ impl ChangeConsumer for AuditConsumer {
                 let Some(tenant_id) = event.tenant_id else {
                     continue;
                 };
-                if !is_deletion(&event.kind) || !self.reads(event) {
+                if !is_deletion(&event.kind)
+                    || !self.reads(event)
+                    || unrecorded_version_deletion(event)
+                {
                     continue;
                 }
                 // Each deletion excepts its own scope, so its coverage is read on its own.

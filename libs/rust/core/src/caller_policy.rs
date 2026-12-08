@@ -1,7 +1,8 @@
 use anyhow::Result;
+use chrono::{DateTime, Utc};
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
-use sea_orm::DatabaseTransaction;
+use sea_orm::{DatabaseExecutor, DatabaseTransaction};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -58,6 +59,15 @@ impl Entitlements for AllowAll {
         _ask: &'a WriteAsk<'a>,
     ) -> BoxFuture<'a, Result<Allowance>> {
         ready(Ok(Allowance::Allowed)).boxed()
+    }
+
+    fn audit_enabled<'a>(
+        &'a self,
+        _connection: &'a DatabaseExecutor<'a>,
+        _tenant_id: Uuid,
+        _at: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<bool>> {
+        ready(Ok(false)).boxed()
     }
 
     fn capabilities(&self) -> EntitlementsCapabilities {

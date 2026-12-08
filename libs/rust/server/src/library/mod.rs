@@ -3,7 +3,10 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use lorebay_auth::{MCP_SURFACE, OrgTenant, caller_resolver};
-use lorebay_core::{CallerPolicy, Entitlements, LibraryInterfaces, LibrarySettings, LibraryState};
+use lorebay_core::{
+    CallerPolicy, ChangeConsumer, Entitlements, EventLog, EventWake, LibraryInterfaces,
+    LibrarySettings, LibraryState,
+};
 use lorebay_database::Database;
 use lorebay_types::{Bases, Parts};
 
@@ -54,6 +57,12 @@ pub(crate) fn library_state(
                     .get::<Arc<dyn Entitlements>>()
                     .context("missing Entitlements")?,
             )
+            .events(EventLog::new(
+                parts
+                    .get::<Vec<Arc<dyn ChangeConsumer>>>()
+                    .context("missing change consumers")?,
+                parts.get::<EventWake>().context("missing EventWake")?,
+            ))
             .roles(Arc::new(space_roles::Roles { org_tenant }))
             .storage(storage)
             .build(),

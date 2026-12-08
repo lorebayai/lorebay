@@ -14,13 +14,14 @@ use lorebay_auth::{
     default_sign_up_policy, default_token_verifier, sync_people,
 };
 use lorebay_core::{
-    AllowAll, CallerPolicy, ChangeConsumer, Entitlements, LibraryState, default_entitlements,
+    AllowAll, AuditLog, CallerPolicy, ChangeConsumer, Entitlements, EventWake, EventWakeJob,
+    LibraryState, default_entitlements, log_jobs, register_positions,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, MigrateError, migrate};
 use lorebay_http::{DatabaseRateLimitStore, RateLimitStore, default_rate_limit_store};
 use lorebay_jobs::{
-    InProcessLeases, Job, JobLeases, JobRunner, LeaseBackend, PostgresLeases, RunnerSettings,
-    RunningJobs,
+    InProcessLeases, Job, JobLeases, JobRunner, LeaseBackend, PostgresLeases, ProcessRole,
+    RunnerSettings, RunningJobs,
 };
 use lorebay_live::default_live_bus;
 use lorebay_mcp::McpTool;
@@ -81,7 +82,7 @@ impl Server {
         let mut parts = Parts::default();
         parts.insert(default_account_store(&config.identity));
         parts.insert(default_bot_check(&config.identity));
-        parts.insert(default_entitlements(&config.core));
+        parts.insert(default_entitlements(AuditLog::from(config.audit)));
         parts.insert(default_key_provider(&config.storage));
         parts.insert(default_live_bus(&config.live));
         parts.insert(default_notifier(&config.notifier));
@@ -269,7 +270,8 @@ impl ServerBuilder {
         check_routes(&self.routes)?;
         let bases = resolve_bases(&self.config.bases)?;
         check_public_routes(&self.routes, &bases)?;
-        let jobs = [oss_jobs(&self.config), take(&mut self.jobs)].concat();
+        let mut jobs = [oss_jobs(&self.config), take(&mut self.jobs)].concat();
+        jobs.extend(self.register_consumers()?);
         check_server_jobs(&jobs)?;
         let types = TypeRegistry::new([core_types(), take(&mut self.notification_types)].concat())
             .map_err(ServerError::NotificationType)?;
@@ -280,8 +282,6 @@ impl ServerBuilder {
         .map_err(purge_failure)?;
         self.parts.insert(Arc::new(types));
         self.parts.insert(erasure);
-        self.parts
-            .insert([oss_consumers(&self.config), take(&mut self.consumers)].concat());
         self.jobs = jobs;
         self.parts.insert(take(&mut self.mcp_tools));
         let (released, surfaces) = released(&self.config, self.surfaces);
@@ -304,6 +304,31 @@ impl ServerBuilder {
         Ok((routers, ready, database))
     }
 
+    /// Registers every change consumer and the wake they share; returns the log consumers' jobs and the wake's.
+    fn register_consumers(&mut self) -> Result<Vec<Arc<dyn Job>>> {
+        let entitlements = self
+            .parts
+            .get::<Arc<dyn Entitlements>>()
+            .context("missing Entitlements")?;
+        let consumers = [
+            oss_consumers(&self.config, &entitlements),
+            take(&mut self.consumers),
+        ]
+        .concat();
+        let wake = EventWake::default();
+        let mut jobs = log_jobs(&consumers, &wake)?;
+        // Every process sends the bus wakes for its own writes, so the wake takes a role this process runs.
+        let role = if self.config.roles.contains(&ProcessRole::Work) {
+            ProcessRole::Work
+        } else {
+            ProcessRole::Serve
+        };
+        jobs.push(Arc::new(EventWakeJob::new(wake.clone(), role)));
+        self.parts.insert(consumers);
+        self.parts.insert(wake);
+        Ok(jobs)
+    }
+
     async fn open_parts(&mut self) -> Result<(AppState, DatabaseConnection)> {
         create_data_directory(&self.config.data_directory).with_context(|| {
             format!(
@@ -320,16 +345,9 @@ impl ServerBuilder {
         self.parts.insert(database.clone());
         self.parts.insert(database.connection().clone());
         let result = async {
-            if database.connection().get_database_backend() == DbBackend::Postgres {
-                let clock = self
-                    .parts
-                    .get::<Arc<dyn Clock>>()
-                    .context("missing Clock")?;
-                self.parts.insert::<Arc<dyn RateLimitStore>>(Arc::new(
-                    DatabaseRateLimitStore::new(database.clone(), clock),
-                ));
-            }
+            insert_rate_limit_store(&mut self.parts, &database)?;
             server_setting::initialize(&database, &self.parts).await?;
+            register_log_positions(&self.parts, &database).await?;
             let org_tenant = OrgTenant::default();
             self.parts.insert(org_tenant.clone());
             self.open_library(&database).await?;
@@ -564,3 +582,23 @@ fn purge_failure(error: StorageError) -> Error {
 const READINESS_PROPAGATION: Duration = Duration::from_secs(1);
 /// Total shutdown budget, including readiness propagation, measured from the signal.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
+
+fn insert_rate_limit_store(parts: &mut Parts, database: &Database) -> Result<()> {
+    if database.connection().get_database_backend() == DbBackend::Postgres {
+        let clock = parts.get::<Arc<dyn Clock>>().context("missing Clock")?;
+        parts.insert::<Arc<dyn RateLimitStore>>(Arc::new(DatabaseRateLimitStore::new(
+            database.clone(),
+            clock,
+        )));
+    }
+    Ok(())
+}
+
+/// Saves each log consumer's first position before the server's first write and before any job role starts.
+async fn register_log_positions(parts: &Parts, database: &Database) -> Result<()> {
+    let consumers = parts
+        .get::<Vec<Arc<dyn ChangeConsumer>>>()
+        .context("missing change consumers")?;
+    register_positions(database, &consumers).await?;
+    Ok(())
+}

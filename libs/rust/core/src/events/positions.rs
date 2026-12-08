@@ -47,7 +47,6 @@ impl Position {
     pub const START: Self = Self { xid: 0, seq: 0 };
 }
 
-// TODO(#354): call at server start, before the roles start.
 /// Saves each missing log consumer's first position under the retention lock.
 pub async fn register_positions(
     database: &Database,

@@ -1,12 +1,13 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
+use chrono::{DateTime, Utc};
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
 use sea_orm::sea_query::{Expr, ExprTrait, Query};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseTransaction, DeriveIden, EntityTrait, FromQueryResult,
-    PaginatorTrait, QueryFilter,
+    ColumnTrait, ConnectionTrait, DatabaseExecutor, DatabaseTransaction, DeriveIden, EntityTrait,
+    FromQueryResult, PaginatorTrait, QueryFilter,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -16,7 +17,7 @@ use uuid::Uuid;
 use crate::domain::stored::require_stored_id;
 use crate::entity::space;
 use crate::repository::TenantRepository;
-use crate::{Caller, Config, WriteOperation};
+use crate::{Caller, WriteOperation};
 
 /// Allows or refuses each write in its transaction, after the caller policy and before Core's first lock.
 pub trait Entitlements: Send + Sync {
@@ -26,6 +27,15 @@ pub trait Entitlements: Send + Sync {
         transaction: &'a DatabaseTransaction,
         ask: &'a WriteAsk<'a>,
     ) -> BoxFuture<'a, Result<Allowance>>;
+
+    /// Answers whether the audit log records the tenant's events at `at`; false for a Personal namespace.
+    /// It reads rows only through `connection` and makes no outside call.
+    fn audit_enabled<'a>(
+        &'a self,
+        connection: &'a DatabaseExecutor<'a>,
+        tenant_id: Uuid,
+        at: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<bool>>;
 
     fn capabilities(&self) -> EntitlementsCapabilities;
 
@@ -56,6 +66,13 @@ pub trait Entitlements: Send + Sync {
 pub enum Allowance {
     Allowed,
     Refused(Refusal),
+}
+
+/// Whether the OSS default keeps an audit log for orgs; the server key `audit`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AuditLog {
+    Off,
+    On,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -110,8 +127,10 @@ pub enum TenantKind {
     Personal,
 }
 
-/// The OSS default: rules on `CreateSpace` by `server_setting`'s `space_creators` and `max_spaces`, and allows every store.
-pub struct Unlimited;
+/// The OSS default: rules on `CreateSpace` by `server_setting`'s `space_creators` and `max_spaces`, allows every store, and keeps an org's audit log by `AuditLog`.
+pub struct Unlimited {
+    audit: AuditLog,
+}
 
 /// A caller's write as Entitlements sees it. The caller carries the tenant and its kind.
 #[derive(Clone, Copy, Debug, TypedBuilder)]
@@ -121,6 +140,18 @@ pub struct WriteAsk<'a> {
     pub caller: &'a Caller,
     /// The space the write names, by slug or ID, if it names one: the operation's subject.
     pub space: Option<&'a str>,
+}
+
+impl From<bool> for AuditLog {
+    fn from(on: bool) -> Self {
+        if on { Self::On } else { Self::Off }
+    }
+}
+
+impl Unlimited {
+    pub const fn new(audit: AuditLog) -> Self {
+        Self { audit }
+    }
 }
 
 impl Entitlements for Unlimited {
@@ -167,6 +198,17 @@ impl Entitlements for Unlimited {
         }
     }
 
+    fn audit_enabled<'a>(
+        &'a self,
+        connection: &'a DatabaseExecutor<'a>,
+        tenant_id: Uuid,
+        _at: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<bool>> {
+        Box::pin(async move {
+            Ok(self.audit == AuditLog::On && !personal_namespace(connection, tenant_id).await?)
+        })
+    }
+
     fn capabilities(&self) -> EntitlementsCapabilities {
         EntitlementsCapabilities {
             limits_shown: false,
@@ -200,8 +242,14 @@ impl Entitlements for Unlimited {
     }
 }
 
-pub fn default_entitlements(_config: &Config) -> Arc<dyn Entitlements> {
-    Arc::new(Unlimited)
+pub fn default_entitlements(audit: AuditLog) -> Arc<dyn Entitlements> {
+    Arc::new(Unlimited::new(audit))
+}
+
+#[derive(DeriveIden)]
+enum Account {
+    NamespaceTenantId,
+    Table,
 }
 
 #[derive(DeriveIden)]
@@ -290,4 +338,18 @@ async fn space_settings(transaction: &DatabaseTransaction) -> Result<SpaceSettin
         .one(transaction)
         .await?
         .context("server_setting has no row")
+}
+
+// account belongs to the sign-in schema; naming it here keeps Core off lorebay-auth.
+async fn personal_namespace(connection: &DatabaseExecutor<'_>, tenant_id: Uuid) -> Result<bool> {
+    let namespace = connection
+        .query_one(
+            Query::select()
+                .column(Account::NamespaceTenantId)
+                .from(Account::Table)
+                .and_where(Expr::col(Account::NamespaceTenantId).eq(tenant_id))
+                .limit(1),
+        )
+        .await?;
+    Ok(namespace.is_some())
 }

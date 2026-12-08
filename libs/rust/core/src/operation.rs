@@ -14,8 +14,9 @@ use uuid::Uuid;
 
 use crate::{
     AllowAll, Allowance, CallContext, CallOperation, CallerError, CallerPolicy, Entitlements,
-    FileStorage, OperationWriteRecord, PendingFileDeletions, RecordRef, Refs, SpaceRole,
-    TenantError, TenantKind, WriteAsk, WriteOutcome, lock_tenant_for_write, require_live_tenant,
+    EventLog, EventWake, FileStorage, OperationWriteRecord, PendingFileDeletions, RecordRef, Refs,
+    SpaceRole, TenantError, TenantKind, WriteAsk, WriteOutcome, append_write_events,
+    lock_tenant_for_write, require_live_tenant,
 };
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -93,6 +94,7 @@ pub struct LibraryState {
     caller_policy: Arc<dyn CallerPolicy>,
     database: Arc<dyn DatabaseTransactions>,
     entitlements: Arc<dyn Entitlements>,
+    events: EventLog,
     roles: Arc<dyn SpaceRoles>,
     pub(crate) storage: Arc<dyn FileStorage>,
     pub(crate) abandoned_cleanup: Arc<Mutex<()>>,
@@ -112,6 +114,7 @@ impl LibraryState {
             caller_policy: interfaces.caller_policy,
             database: interfaces.database,
             entitlements: interfaces.entitlements,
+            events: interfaces.events,
             roles: interfaces.roles,
             storage: interfaces.storage,
             abandoned_cleanup: Arc::new(Mutex::new(())),
@@ -161,13 +164,19 @@ impl LibraryState {
         Ok(outcome.value)
     }
 
-    /// Commits the host's original transaction, then performs its pending byte deletions.
+    /// Appends the records' events, commits the host's original transaction, then performs its pending byte deletions; a failed append abandons the transaction.
     pub async fn finish_write(
         &self,
         transaction: DatabaseTransaction,
         records: &[OperationWriteRecord],
         pending: Option<PendingFileDeletions>,
     ) -> InterfaceResult<()> {
+        if let Err(error) = append_write_events(self, &transaction, records).await {
+            if let Err(cause) = self.database.abandon_write(transaction).await {
+                tracing::error!(%cause, "could not abandon write");
+            }
+            return Err(error);
+        }
         let records: Vec<_> = records
             .iter()
             .map(OperationWriteRecord::as_record)
@@ -276,6 +285,10 @@ impl LibraryState {
         Ok(allowed(self.entitlements.allow(transaction, ask).await?))
     }
 
+    pub(crate) fn events(&self) -> &EventLog {
+        &self.events
+    }
+
     pub(crate) fn roles(&self) -> &dyn SpaceRoles {
         self.roles.as_ref()
     }
@@ -298,6 +311,8 @@ pub struct LibraryInterfaces {
     pub database: Arc<dyn DatabaseTransactions>,
     #[builder(default = Arc::new(AllowAll))]
     pub entitlements: Arc<dyn Entitlements>,
+    #[builder(default = EventLog::new(Vec::new(), EventWake::default()))]
+    pub events: EventLog,
     pub roles: Arc<dyn SpaceRoles>,
     pub storage: Arc<dyn FileStorage>,
 }

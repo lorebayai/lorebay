@@ -2109,8 +2109,10 @@ async fn assert_authorization_removal(
 }
 
 #[tokio::test]
+#[expect(clippy::too_many_lines, reason = "one bound device sign-in scenario")]
 async fn credentials_keep_bound_device_slowdown_and_exchange_under_tenant_lock() {
-    let fixture = Fixture::new().await;
+    let mut fixture = Fixture::new().await;
+    fixture.config.identity.device_poll_interval_seconds = 60;
     with_auth(&fixture, async |auth, _| {
         let observer = credential_observer(&fixture).await?;
         let bearer = log_in(&auth).await?;

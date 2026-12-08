@@ -14,7 +14,8 @@ use lorebay_core::{
 };
 use lorebay_server::{Capability, HostRoute, Listener, Server};
 use lorebay_types::{Secret, Surface};
-use sea_orm::DatabaseTransaction;
+use sea_orm::prelude::DateTimeUtc;
+use sea_orm::{DatabaseExecutor, DatabaseTransaction};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -182,5 +183,14 @@ impl Entitlements for ShownLimits {
         freed: &'a [FreedBytes],
     ) -> BoxFuture<'a, Result<()>> {
         AllowAll.free_bytes(transaction, freed)
+    }
+
+    fn audit_enabled<'a>(
+        &'a self,
+        connection: &'a DatabaseExecutor<'a>,
+        tenant_id: Uuid,
+        at: DateTimeUtc,
+    ) -> BoxFuture<'a, Result<bool>> {
+        AllowAll.audit_enabled(connection, tenant_id, at)
     }
 }

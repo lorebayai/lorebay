@@ -227,7 +227,7 @@ pub(super) async fn check_space(
     Ok(AuthorizedSpace { space, slug, role })
 }
 
-pub(super) async fn role_in_space(
+pub(crate) async fn role_in_space(
     state: &LibraryState,
     handle: OperationHandle<'_>,
     caller: &Caller,
