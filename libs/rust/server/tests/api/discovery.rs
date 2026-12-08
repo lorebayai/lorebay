@@ -10,12 +10,14 @@ use lorebay_auth::{
     RefusingAccounts,
 };
 use lorebay_core::{
-    Allowance, Entitlements, EntitlementsCapabilities, Limit, TenantKind, Unlimited,
+    AllowAll, Allowance, Entitlements, EntitlementsCapabilities, FreedBytes, StoreAsk, WriteAsk,
 };
 use lorebay_server::{Capability, HostRoute, Listener, Server};
 use lorebay_types::{Secret, Surface};
+use sea_orm::DatabaseTransaction;
 use serde_json::{Value, json};
 use tower::ServiceExt;
+use uuid::Uuid;
 
 use crate::helpers::Fixture;
 
@@ -142,20 +144,43 @@ impl AccountStore for Accounts {
 struct ShownLimits;
 
 impl Entitlements for ShownLimits {
-    fn capabilities(&self) -> EntitlementsCapabilities {
-        EntitlementsCapabilities { limits_shown: true }
-    }
-
     fn allow<'a>(
         &'a self,
-        operation: &'a str,
-        tenant: &'a str,
-        kind: TenantKind,
+        transaction: &'a DatabaseTransaction,
+        ask: &'a WriteAsk<'a>,
     ) -> BoxFuture<'a, Result<Allowance>> {
-        Unlimited.allow(operation, tenant, kind)
+        Entitlements::allow(&AllowAll, transaction, ask)
     }
 
-    fn limits<'a>(&'a self, tenant: &'a str) -> BoxFuture<'a, Result<Vec<Limit>>> {
-        Unlimited.limits(tenant)
+    fn capabilities(&self) -> EntitlementsCapabilities {
+        EntitlementsCapabilities {
+            limits_shown: true,
+            operations: &[],
+        }
+    }
+
+    fn check_store<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        store: &'a StoreAsk<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        AllowAll.check_store(transaction, store)
+    }
+
+    fn settle_store<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        store_id: Uuid,
+        size: Option<u64>,
+    ) -> BoxFuture<'a, Result<()>> {
+        AllowAll.settle_store(transaction, store_id, size)
+    }
+
+    fn free_bytes<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        freed: &'a [FreedBytes],
+    ) -> BoxFuture<'a, Result<()>> {
+        AllowAll.free_bytes(transaction, freed)
     }
 }

@@ -190,7 +190,19 @@ pub async fn create_space(
     creator_role: SpaceRole,
     input: NewSpace,
 ) -> Result<(Space, SpaceReference), SpaceError> {
-    write.begin_operation(Some(caller))?;
+    write
+        .begin_operation(caller, WriteOperation::CreateSpace, None)
+        .await??;
+    create_begun_space(write, caller, creator_role, input).await
+}
+
+/// Creates the space in a write whose `CreateSpace` operation has begun.
+pub(crate) async fn create_begun_space(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    creator_role: SpaceRole,
+    input: NewSpace,
+) -> Result<(Space, SpaceReference), SpaceError> {
     write.check_tenant(&caller.tenant_id)?;
     TenantRepository::builder()
         .connection(write.transaction())
@@ -239,7 +251,7 @@ pub async fn list_spaces(
     options.validate()?;
     let position = space_position(caller, &options)?;
     state
-        .run_read(async |handle| {
+        .run_read(caller, "list_spaces", None, async |handle| {
             handle.check_live_tenant(&caller.tenant_id).await?;
             let caller_person = name_for(handle, caller).await?;
             let request = MembershipPage {
@@ -275,7 +287,7 @@ pub async fn read_space(
     slug: &str,
 ) -> Result<Space, SpaceError> {
     state
-        .run_read(async |handle| {
+        .run_read(caller, "get_space", Some(slug), async |handle| {
             let access = OperationAccess::Read(state, handle);
             let authorized = check_space(access, caller, slug, READ_ROLES).await?;
             let caller_person = name_for(handle, caller).await?;
@@ -290,7 +302,9 @@ pub async fn change_space(
     slug: &str,
     changes: SpaceChanges,
 ) -> Result<Space, SpaceError> {
-    write.begin_operation(Some(caller))?;
+    write
+        .begin_operation(caller, WriteOperation::ChangeSpace, Some(slug))
+        .await??;
     caller.person()?;
     let authorized = check_space(write.access(), caller, slug, CHANGE_ROLES).await?;
     let caller_person = name_for(write.handle(), caller).await?;

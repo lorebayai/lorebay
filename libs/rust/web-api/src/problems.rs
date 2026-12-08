@@ -2,7 +2,8 @@ use std::error::Error as StdError;
 
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
-    CallerError, SpaceAccessError, SpaceError, SpaceInputError, SpaceMemberError, TenantError,
+    CallerError, Refusal, RefusalKind, SpaceAccessError, SpaceError, SpaceInputError,
+    SpaceMemberError, TenantError,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
@@ -109,14 +110,32 @@ impl From<CallerError> for ApiProblem {
         match error {
             CallerError::AgentRequired => Self::new(TASK_AGENT_ONLY, error.to_string()),
             CallerError::PersonRequired => Self::new(CALLER_PERSON_ONLY, error.to_string()),
+            CallerError::Refused(refusal) => refusal.into(),
             error => Self::internal(&error),
         }
+    }
+}
+
+impl From<Refusal> for ApiProblem {
+    fn from(refusal: Refusal) -> Self {
+        let (status, title) = match refusal.kind {
+            RefusalKind::Limit => (402, "Limit reached"),
+            RefusalKind::Rule => (403, "Not allowed"),
+        };
+        let code = ErrorCode {
+            code: refusal.code,
+            status,
+            title,
+            exit_code: 1,
+        };
+        Self::new(code, refusal.sentence)
     }
 }
 
 impl From<TenantError> for ApiProblem {
     fn from(error: TenantError) -> Self {
         match error {
+            TenantError::Caller(error) => error.into(),
             TenantError::NotFound => Self::not_found(),
             TenantError::PersonalNamespace { .. }
             | TenantError::PersonalNamespaceDeletion { .. } => {

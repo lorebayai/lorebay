@@ -97,7 +97,7 @@ pub async fn create_tenant(
     caller: Option<&Caller>,
     input: NewTenant,
 ) -> Result<Tenant, TenantError> {
-    write.begin_operation(caller)?;
+    begin_tenant_write(write, caller, WriteOperation::CreateTenant).await?;
     write.require_first_operation()?;
     if let Some(caller) = caller {
         caller.person()?;
@@ -143,7 +143,7 @@ pub async fn change_tenant(
     tenant_id: &str,
     input: TenantDetails,
 ) -> Result<Tenant, TenantError> {
-    write.begin_operation(caller)?;
+    begin_tenant_write(write, caller, WriteOperation::ChangeTenant).await?;
     if let Some(caller) = caller {
         caller.person()?;
     }
@@ -196,7 +196,7 @@ pub async fn delete_tenant(
     tenant_id: &str,
     kind: TenantKind,
 ) -> Result<(), TenantError> {
-    write.begin_operation(caller)?;
+    begin_tenant_write(write, caller, WriteOperation::DeleteTenant).await?;
     if let Some(caller) = caller {
         caller.person()?;
     }
@@ -418,4 +418,15 @@ pub async fn lock_tenant_for_write(
         .await?
         .ok_or(TenantError::NotFound)?;
     Ok(())
+}
+
+async fn begin_tenant_write(
+    write: &mut Write<'_>,
+    caller: Option<&Caller>,
+    operation: WriteOperation,
+) -> Result<(), TenantError> {
+    match caller {
+        Some(caller) => Ok(write.begin_operation(caller, operation, None).await??),
+        None => Ok(write.begin_server_operation()?),
+    }
 }

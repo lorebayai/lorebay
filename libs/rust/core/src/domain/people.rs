@@ -108,7 +108,7 @@ pub async fn add_person(
     id: &str,
     input: PersonDetails,
 ) -> Result<Person, PersonError> {
-    write.begin_operation(None)?;
+    write.begin_server_operation()?;
     write.check_tenant(tenant)?;
     let target = lock_tenant_for_person_change(write.transaction(), tenant).await?;
     let repository = PersonRepository::builder()
@@ -190,7 +190,7 @@ pub async fn change_person(
     id: &str,
     input: PersonDetails,
 ) -> Result<Person, PersonError> {
-    write.begin_operation(None)?;
+    write.begin_server_operation()?;
     write.check_tenant(tenant)?;
     lock_tenant_for_person_change(write.transaction(), tenant).await?;
     let repository = PersonRepository::builder()
@@ -232,7 +232,7 @@ pub async fn remove_person(
     tenant: &str,
     id: &str,
 ) -> Result<Person, PersonError> {
-    write.begin_operation(None)?;
+    write.begin_server_operation()?;
     write.check_tenant(tenant)?;
     lock_tenant_for_person_change(write.transaction(), tenant).await?;
     let repository = PersonRepository::builder()
@@ -354,7 +354,6 @@ pub async fn list_people(
     caller: &Caller,
     options: PageOptions,
 ) -> Result<Page<Person>, PersonError> {
-    caller.person()?;
     options.validate()?;
     let version = format!("users-v1:{}", caller.tenant_id);
     let after = options
@@ -365,7 +364,8 @@ pub async fn list_people(
         })
         .transpose()?;
     state
-        .run_read(async |handle| {
+        .run_read(caller, "list_people", None, async |handle| {
+            caller.person()?;
             require_live_tenant(handle.transaction(), &caller.tenant_id).await?;
             let mut rows = PersonRepository::builder()
                 .connection(handle.transaction())

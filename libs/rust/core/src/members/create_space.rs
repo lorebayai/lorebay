@@ -6,7 +6,8 @@ use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::member;
 use crate::repository::MemberRepository;
 use crate::{
-    Caller, LibraryState, NewSpace, Space, SpaceError, SpaceRole, create_space as insert_space,
+    Caller, LibraryState, NewSpace, Space, SpaceError, SpaceRole, WriteOperation,
+    create_begun_space,
 };
 
 /// Creates the space and makes the caller its owner.
@@ -15,11 +16,14 @@ pub async fn create_space_as_owner(
     caller: &Caller,
     input: NewSpace,
 ) -> Result<Space, SpaceError> {
-    caller.person()?;
     state
         .run_write(async |write| {
+            write
+                .begin_operation(caller, WriteOperation::CreateSpace, None)
+                .await??;
+            caller.person()?;
             let role = SpaceRole::Owner;
-            let (space, reference) = insert_space(write, caller, role, input).await?;
+            let (space, reference) = create_begun_space(write, caller, role, input).await?;
             let now = now_millis().map_err(anyhow::Error::from)?;
             MemberRepository::builder()
                 .connection(write.transaction())

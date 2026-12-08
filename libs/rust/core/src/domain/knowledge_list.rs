@@ -71,7 +71,7 @@ pub async fn list_knowledge(
         })
         .transpose()?;
     state
-        .run_read(async |handle| {
+        .run_read(caller, "list_knowledge", Some(space), async |handle| {
             let access = OperationAccess::Read(state, handle);
             let space = check_space(access, caller, space, READ_ROLES).await?;
             let mut rows = KnowledgeRepository::builder()

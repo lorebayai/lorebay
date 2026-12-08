@@ -83,7 +83,7 @@ pub async fn list_space_members(
     options: PageOptions,
 ) -> Result<Page<SpaceMember>, SpaceMemberError> {
     state
-        .run_read(async |handle| {
+        .run_read(caller, "list_members", Some(slug), async |handle| {
             let transaction = handle.transaction();
             let authorized = check_space(transaction, caller, slug, READ_ROLES).await?;
             let version = format!("members-v2:{slug}");
@@ -139,10 +139,12 @@ pub async fn add_space_member(
     username: &str,
     role: SpaceRole,
 ) -> Result<MemberAddition, SpaceMemberError> {
-    caller.person()?;
     state
         .run_write(async |write| {
-            write.begin_operation(Some(caller))?;
+            write
+                .begin_operation(caller, WriteOperation::AddMember, Some(slug))
+                .await??;
+            caller.person()?;
             let authorized = check_space_for_write(write.transaction(), caller, slug).await?;
             if !matches!(role, SpaceRole::Contributor | SpaceRole::Viewer) {
                 return Err(SpaceAccessError::PermissionRequired.into());
@@ -162,6 +164,7 @@ pub async fn add_space_member(
                 return existing_member(username, &existing);
             }
             let space_id = require_stored_id(&authorized.space.id)?;
+            let person_id = require_stored_id(&account.id)?;
             let id = Uuid::now_v7();
             let now = now_millis().map_err(anyhow::Error::from)?;
             MemberRepository::builder()
@@ -170,7 +173,7 @@ pub async fn add_space_member(
                 .insert(member::ActiveModel {
                     id: Set(id),
                     space_id: Set(space_id),
-                    account_id: Set(require_stored_id(&account.id)?),
+                    account_id: Set(person_id),
                     role: Set(role.as_str().to_owned()),
                     created_at: Set(stored_time(now)?),
                     updated_at: Set(stored_time(now)?),
@@ -179,7 +182,7 @@ pub async fn add_space_member(
             write.record(
                 WriteOperation::AddMember,
                 &caller.tenant_id,
-                vec![object_refs("member", id, Some(space_id))],
+                vec![object_refs("person", person_id, Some(space_id))],
             );
             Ok(MemberAddition::builder()
                 .member(
@@ -202,13 +205,15 @@ pub async fn change_space_member_role(
     username: &str,
     role: SpaceRole,
 ) -> Result<SpaceMember, SpaceMemberError> {
-    caller.person()?;
     state
         .run_write(async |write| {
-            write.begin_operation(Some(caller))?;
+            write
+                .begin_operation(caller, WriteOperation::ChangeMember, Some(slug))
+                .await??;
+            caller.person()?;
             let target =
                 mutation_target(write.transaction(), caller, slug, username, Some(role)).await?;
-            let refs = object_refs("member", target.id, Some(target.space_id));
+            let refs = object_refs("person", target.account_id, Some(target.space_id));
             let mut model = target.into_active_model();
             model.role = Set(role.as_str().to_owned());
             model.updated_at = Set(stored_time(now_millis().map_err(anyhow::Error::from)?)?);
@@ -233,12 +238,14 @@ pub async fn remove_space_member(
     slug: &str,
     username: &str,
 ) -> Result<(), SpaceMemberError> {
-    caller.person()?;
     state
         .run_write(async |write| {
-            write.begin_operation(Some(caller))?;
+            write
+                .begin_operation(caller, WriteOperation::RemoveMember, Some(slug))
+                .await??;
+            caller.person()?;
             let target = mutation_target(write.transaction(), caller, slug, username, None).await?;
-            let refs = object_refs("member", target.id, Some(target.space_id));
+            let refs = object_refs("person", target.account_id, Some(target.space_id));
             MemberRepository::builder()
                 .connection(write.transaction())
                 .build()

@@ -190,7 +190,7 @@ async fn abandoned_batch(
 ) -> Result<(space_cleanup::Model, Vec<space_cleanup_file::Model>), AgentFileCleanupError> {
     let expected = progress.clone();
     let candidates = state
-        .run_read(async |handle| {
+        .run_server_read(async |handle| {
             AgentFileRepository::builder()
                 .connection(handle.transaction())
                 .build()
@@ -332,7 +332,7 @@ async fn run_write<T>(
 ) -> Result<T, AgentFileCleanupError> {
     state
         .run_write(async |write| {
-            write.begin_operation(None)?;
+            write.begin_server_operation()?;
             write.finish_without_record();
             operation(write).await
         })

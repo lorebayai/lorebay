@@ -10,11 +10,13 @@ use axum::Router;
 use axum::extract::FromRef;
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
-    AccountStore, AuthState, ConsentPages, FileUserStore, Identity, MCP_SURFACE, OrgTenant,
-    UserStore, caller_resolver, default_account_store, default_bot_check, default_consent_pages,
-    default_sign_in_methods, default_sign_up_policy, default_token_verifier, sync_people,
+    AccountStore, AuthState, ConsentPages, FileUserStore, Identity, OrgTenant, UserStore,
+    default_account_store, default_bot_check, default_consent_pages, default_sign_in_methods,
+    default_sign_up_policy, default_token_verifier, sync_people,
 };
-use lorebay_core::{ChangeConsumer, Entitlements, LibraryState, default_entitlements};
+use lorebay_core::{
+    AllowAll, CallerPolicy, ChangeConsumer, Entitlements, LibraryState, default_entitlements,
+};
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, MigrateError, migrate};
 use lorebay_http::default_rate_limit_store;
 use lorebay_jobs::{Job, JobLeases, default_job_leases};
@@ -96,6 +98,7 @@ impl Server {
         parts.insert(default_sign_up_policy(&config.identity));
         parts.insert(default_token_verifier(&config.identity));
         parts.insert::<Arc<dyn Clock>>(Arc::new(SystemClock));
+        parts.insert::<Arc<dyn CallerPolicy>>(Arc::new(AllowAll));
         insert_sections(&mut parts, &config);
         ServerBuilder {
             config,
@@ -129,6 +132,12 @@ impl ServerBuilder {
         let (routers, ready, _) = self.assemble().await?;
         ready.store(true, Ordering::Release);
         Ok(routers.public)
+    }
+
+    /// Replaces `AllowAll`, which allows every call.
+    pub fn caller_policy(mut self, caller_policy: Arc<dyn CallerPolicy>) -> Self {
+        self.parts.insert(caller_policy);
+        self
     }
 
     /// Bypasses process argument parsing in `run` with the host's parsed command.
@@ -446,13 +455,7 @@ impl ServerBuilder {
                     )
                 })?,
         );
-        let library = library_state(
-            settings,
-            database,
-            caller_resolver(&self.parts, MCP_SURFACE)?,
-            storage.clone(),
-            org_tenant,
-        )?;
+        let library = library_state(settings, database, &self.parts, storage.clone(), org_tenant)?;
         self.parts.insert(storage);
         self.parts.insert(library);
         Ok(())

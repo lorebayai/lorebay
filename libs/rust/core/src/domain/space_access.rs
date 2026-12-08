@@ -116,7 +116,7 @@ pub async fn read_namespace(
     slug: &str,
 ) -> Result<Namespace, TenantError> {
     state
-        .run_read(async |handle| {
+        .run_read(caller, "get_namespace", None, async |handle| {
             let transaction = handle.transaction();
             let tenant = resolve_tenant_slug(transaction, slug).await?;
             if tenant.id != caller.tenant_id {

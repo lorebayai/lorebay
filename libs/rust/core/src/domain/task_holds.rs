@@ -16,7 +16,9 @@ pub async fn claim_task(
     caller: &Caller,
     target: TaskTarget<'_>,
 ) -> Result<TaskRead, TaskError> {
-    write.begin_operation(Some(caller))?;
+    write
+        .begin_operation(caller, WriteOperation::ClaimTask, target.path_space)
+        .await??;
     let agent = caller.agent()?.to_owned();
     let task = check_task(write.access(), caller, target.check(TaskAction::Claim)).await?;
     let original = task.clone();
@@ -47,7 +49,9 @@ pub async fn release_task(
     caller: &Caller,
     target: TaskTarget<'_>,
 ) -> Result<TaskRead, TaskError> {
-    write.begin_operation(Some(caller))?;
+    write
+        .begin_operation(caller, WriteOperation::ReleaseTask, target.path_space)
+        .await??;
     caller.agent()?;
     let mut task = check_task(write.access(), caller, target.check(TaskAction::Release)).await?;
     if task.work_recorded != 0 {

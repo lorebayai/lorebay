@@ -25,7 +25,9 @@ pub async fn approve_person_request(
     key: &str,
     revision: i64,
 ) -> Result<PersonRequest, PersonRequestError> {
-    write.begin_operation(Some(caller))?;
+    write
+        .begin_operation(caller, WriteOperation::ApprovePersonRequest, Some(space))
+        .await??;
     let (model, role) = decision_person_request(write, caller, space, key).await?;
     if role == SpaceRole::Contributor && Some(model.requested_by) == stored_id(&caller.person_id) {
         return Err(PersonRequestError::OwnParty);
@@ -74,7 +76,9 @@ pub async fn reject_person_request(
     key: &str,
     rejection: PersonRequestRejection,
 ) -> Result<PersonRequest, PersonRequestError> {
-    write.begin_operation(Some(caller))?;
+    write
+        .begin_operation(caller, WriteOperation::RejectPersonRequest, Some(space))
+        .await??;
     let (model, _) = decision_person_request(write, caller, space, key).await?;
     check_revision(&model, rejection.revision)?;
     let resumed = resume_waiting_task(write.transaction(), caller, &model).await?;
