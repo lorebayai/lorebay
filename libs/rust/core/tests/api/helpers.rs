@@ -45,7 +45,7 @@ pub const SECOND_TENANT_ID: &str = "019b0200-0000-7000-8000-000000000014";
 pub const OTHER_TENANT_ID: &str = "019b0200-0000-7000-8000-000000000015";
 
 pub const TIMEOUT: Duration = Duration::from_secs(20);
-pub const SPACE: &str = "SPACE-1";
+pub const SPACE: &str = "team";
 pub const POSTGRES_CONNECTIONS: usize = 6;
 
 pub struct Fixture {
@@ -65,7 +65,7 @@ impl Fixture {
                     write,
                     &self.person,
                     SpaceRole::Owner,
-                    NewSpace::new("Team".to_owned(), "Shared work".to_owned()).unwrap(),
+                    NewSpace::new("Team".to_owned(), "Shared work".to_owned(), None).unwrap(),
                 )
                 .await
             })
@@ -326,12 +326,18 @@ pub async fn with_sqlite(run: impl AsyncFnOnce(&Fixture, &Fixture)) {
 pub async fn new_space(
     write: &mut Write<'_>,
     caller: &Caller,
+    slug: &str,
 ) -> Result<(Space, SpaceReference), SpaceError> {
     create_space(
         write,
         caller,
         SpaceRole::Owner,
-        NewSpace::new("Team".to_owned(), "Shared work".to_owned()).unwrap(),
+        NewSpace::new(
+            "Team".to_owned(),
+            "Shared work".to_owned(),
+            Some(slug.to_owned()),
+        )
+        .unwrap(),
     )
     .await
 }

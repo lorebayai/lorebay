@@ -64,7 +64,7 @@ async fn call_list_spaces_returns_spaces_with_capped_role() {
         );
         assert_eq!(page["data"][0]["role"], "contributor");
         assert_eq!(page["data"][0]["caller_person"], "alice");
-        rows.push(page["data"][0]["key"].clone());
+        rows.push(page["data"][0]["slug"].clone());
         if let Some(cursor) = page["meta"]["next_cursor"].as_str() {
             assert_ne!(arguments["cursor"], cursor);
             arguments["cursor"] = json!(cursor);
@@ -75,10 +75,7 @@ async fn call_list_spaces_returns_spaces_with_capped_role() {
     }
     assert_eq!(rows.len(), 3);
     rows.sort_by_key(Value::to_string);
-    assert_eq!(
-        rows,
-        vec![json!("SPACE-1"), json!("SPACE-2"), json!("SPACE-3")]
-    );
+    assert_eq!(rows, vec![json!("second"), json!("team"), json!("third")]);
     for arguments in [
         json!({"page_size":0}),
         json!({"page_size":101}),

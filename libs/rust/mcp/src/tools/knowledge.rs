@@ -123,7 +123,7 @@ fn request_result(
 ) -> Result<CallToolResult, ToolError> {
     let mut result = CallToolResult::structured(value(request)?);
     if let Some(content) = &mut result.structured_content {
-        content["space_key"] = json!(space.key);
+        content["space_key"] = json!(space.slug);
         content["space_name"] = json!(space.name);
     }
     Ok(result)

@@ -104,7 +104,7 @@ async fn list_knowledge_versions_succeeds_when_caller_is_viewer() {
             caller,
             &format!(
                 "{}/knowledge/by-key/{}",
-                space_path("SPACE-2"),
+                space_path("private"),
                 knowledge_key(1)
             ),
             StatusCode::NOT_FOUND,
@@ -116,7 +116,7 @@ async fn list_knowledge_versions_succeeds_when_caller_is_viewer() {
                 &server,
                 caller,
                 Method::GET,
-                &format!("{}/knowledge/deleted", space_path("SPACE-2")),
+                &format!("{}/knowledge/deleted", space_path("private")),
                 Value::Null,
             )
             .await,
@@ -301,7 +301,7 @@ async fn list_deleted_knowledge_returns_deleted_entries_only() {
     create_space(&server, &owner, "Second", "Other").await;
     for other in [
         resource(&by_key(&knowledge_key(1)), "versions"),
-        format!("{}/knowledge/deleted", space_path("SPACE-2")),
+        format!("{}/knowledge/deleted", space_path("second")),
     ] {
         assert_problem(
             list_response(&other, &server, &owner, &[("cursor", cursor)]).await,

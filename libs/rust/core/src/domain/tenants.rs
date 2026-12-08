@@ -116,7 +116,6 @@ pub async fn create_tenant(
             .map(require_stored_id)
             .transpose()?,
         created_at: stored_time(now)?,
-        next_space_number: 1,
         deleted_at: None,
     };
     TenantSlugRepository::builder()
@@ -407,7 +406,7 @@ pub async fn require_live_tenant<C: ConnectionTrait>(
     Ok(())
 }
 
-/// Hold through commit, before any child lock; tenant counters require a stronger lock.
+/// Hold through commit, before any child lock; creating a space takes `lock_by_id` instead.
 pub async fn lock_tenant_for_write(
     transaction: &DatabaseTransaction,
     id: &str,

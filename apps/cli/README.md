@@ -25,47 +25,47 @@ cargo run -p lorebay-cli -- agent list --cursor '<cursor>'
 cargo run -p lorebay-cli -- agent revoke 'Claude Code (home)' --yes
 cargo run -p lorebay-cli -- space list --page-size 20 --output json
 cargo run -p lorebay-cli -- space create --name Team --summary 'Team work'
-cargo run -p lorebay-cli -- space show SPACE-1
-cargo run -p lorebay-cli -- space change SPACE-1 --name 'New team' --summary 'New work'
+cargo run -p lorebay-cli -- space show team
+cargo run -p lorebay-cli -- space change team --name 'New team' --summary 'New work'
 cargo run -p lorebay-cli -- user list
-cargo run -p lorebay-cli -- member list SPACE-1 --page-size 20
-cargo run -p lorebay-cli -- member add SPACE-1 alice --role viewer
-cargo run -p lorebay-cli -- member set-role SPACE-1 alice --role contributor
-cargo run -p lorebay-cli -- member remove SPACE-1 alice
-cargo run -p lorebay-cli -- task list SPACE-1 --page-size 20 --output json
-cargo run -p lorebay-cli -- task list SPACE-1 --person alice --agent 'Claude Code' --state working --keyword review
-cargo run -p lorebay-cli -- task list SPACE-1 --own-open
-cargo run -p lorebay-cli -- task show SPACE-1 T-1
-cargo run -p lorebay-cli -- task results SPACE-1 T-1 --page-size 20
-cargo run -p lorebay-cli -- task scratchpad SPACE-1 T-1 --page-size 20
-cargo run -p lorebay-cli -- task plan SPACE-1 --title 'Queued work'
-cargo run -p lorebay-cli -- task cancel SPACE-1 '<task-id>' --reason 'No longer needed'
-cargo run -p lorebay-cli -- task delete SPACE-1 '<task-id>' --yes
-cargo run -p lorebay-cli -- checkpoint delete SPACE-1 '<task-id>' '<checkpoint-time>' --yes
-cargo run -p lorebay-cli -- file url SPACE-1 F-1
-cargo run -p lorebay-cli -- file delete SPACE-1 '<task-id>' F-1 --yes
-cargo run -p lorebay-cli -- knowledge list SPACE-1 --prefix deploy/ --page-size 20
-cargo run -p lorebay-cli -- knowledge list SPACE-1 --keyword staging --output json
-cargo run -p lorebay-cli -- knowledge show SPACE-1 K-1
-cargo run -p lorebay-cli -- knowledge show SPACE-1 deploy/staging.md --version 1
-cargo run -p lorebay-cli -- knowledge history SPACE-1 K-1 --page-size 20
-cargo run -p lorebay-cli -- knowledge deleted SPACE-1 --page-size 20
-cargo run -p lorebay-cli -- knowledge create SPACE-1 deploy/staging.md --summary 'Staging steps' --content '# Staging'
-cargo run -p lorebay-cli -- knowledge create SPACE-1 deploy/production.md --summary 'Production steps' --content-file guide.md
-cargo run -p lorebay-cli -- knowledge change SPACE-1 K-1 --name deploy/test.md --summary 'Test steps' --content '# Test' --version 1
-cargo run -p lorebay-cli -- knowledge change SPACE-1 deploy/test.md --content-file - < guide.md --version 1
-cargo run -p lorebay-cli -- knowledge delete SPACE-1 K-1 --yes --version 1
-cargo run -p lorebay-cli -- knowledge rollback SPACE-1 K-1 1 --version 1
-cargo run -p lorebay-cli -- request list SPACE-1 --status pending --keyword staging --page-size 20
-cargo run -p lorebay-cli -- request show SPACE-1 R-1
-cargo run -p lorebay-cli -- request create SPACE-1 deploy/staging.md --summary 'Staging steps' --content '# Staging'
-cargo run -p lorebay-cli -- request create SPACE-1 deploy/production.md --summary 'Production steps' --content-file guide.md
-cargo run -p lorebay-cli -- request change SPACE-1 K-1 --name deploy/test.md --summary 'Test steps' --content '# Test'
-cargo run -p lorebay-cli -- request change SPACE-1 deploy/test.md --content-file - < guide.md
-cargo run -p lorebay-cli -- request delete SPACE-1 K-1
-cargo run -p lorebay-cli -- request revise SPACE-1 R-1 --summary 'Revised'
-cargo run -p lorebay-cli -- request approve SPACE-1 R-1 --revision 1
-cargo run -p lorebay-cli -- request reject SPACE-1 R-1 --reason 'Superseded' --revision 1
+cargo run -p lorebay-cli -- member list team --page-size 20
+cargo run -p lorebay-cli -- member add team alice --role viewer
+cargo run -p lorebay-cli -- member set-role team alice --role contributor
+cargo run -p lorebay-cli -- member remove team alice
+cargo run -p lorebay-cli -- task list team --page-size 20 --output json
+cargo run -p lorebay-cli -- task list team --person alice --agent 'Claude Code' --state working --keyword review
+cargo run -p lorebay-cli -- task list team --own-open
+cargo run -p lorebay-cli -- task show team T-1
+cargo run -p lorebay-cli -- task results team T-1 --page-size 20
+cargo run -p lorebay-cli -- task scratchpad team T-1 --page-size 20
+cargo run -p lorebay-cli -- task plan team --title 'Queued work'
+cargo run -p lorebay-cli -- task cancel team '<task-id>' --reason 'No longer needed'
+cargo run -p lorebay-cli -- task delete team '<task-id>' --yes
+cargo run -p lorebay-cli -- checkpoint delete team '<task-id>' '<checkpoint-time>' --yes
+cargo run -p lorebay-cli -- file url team F-1
+cargo run -p lorebay-cli -- file delete team '<task-id>' F-1 --yes
+cargo run -p lorebay-cli -- knowledge list team --prefix deploy/ --page-size 20
+cargo run -p lorebay-cli -- knowledge list team --keyword staging --output json
+cargo run -p lorebay-cli -- knowledge show team K-1
+cargo run -p lorebay-cli -- knowledge show team deploy/staging.md --version 1
+cargo run -p lorebay-cli -- knowledge history team K-1 --page-size 20
+cargo run -p lorebay-cli -- knowledge deleted team --page-size 20
+cargo run -p lorebay-cli -- knowledge create team deploy/staging.md --summary 'Staging steps' --content '# Staging'
+cargo run -p lorebay-cli -- knowledge create team deploy/production.md --summary 'Production steps' --content-file guide.md
+cargo run -p lorebay-cli -- knowledge change team K-1 --name deploy/test.md --summary 'Test steps' --content '# Test' --version 1
+cargo run -p lorebay-cli -- knowledge change team deploy/test.md --content-file - < guide.md --version 1
+cargo run -p lorebay-cli -- knowledge delete team K-1 --yes --version 1
+cargo run -p lorebay-cli -- knowledge rollback team K-1 1 --version 1
+cargo run -p lorebay-cli -- request list team --status pending --keyword staging --page-size 20
+cargo run -p lorebay-cli -- request show team R-1
+cargo run -p lorebay-cli -- request create team deploy/staging.md --summary 'Staging steps' --content '# Staging'
+cargo run -p lorebay-cli -- request create team deploy/production.md --summary 'Production steps' --content-file guide.md
+cargo run -p lorebay-cli -- request change team K-1 --name deploy/test.md --summary 'Test steps' --content '# Test'
+cargo run -p lorebay-cli -- request change team deploy/test.md --content-file - < guide.md
+cargo run -p lorebay-cli -- request delete team K-1
+cargo run -p lorebay-cli -- request revise team R-1 --summary 'Revised'
+cargo run -p lorebay-cli -- request approve team R-1 --revision 1
+cargo run -p lorebay-cli -- request reject team R-1 --reason 'Superseded' --revision 1
 cargo run -p lorebay-cli -- logout
 cargo run -p lorebay-cli -- --help
 ```

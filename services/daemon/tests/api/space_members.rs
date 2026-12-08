@@ -35,7 +35,7 @@ async fn add_space_member_lets_person_and_their_agent_enter_space() {
                 &server,
                 tokens,
                 Method::GET,
-                &space_path("SPACE-1"),
+                &space_path("team"),
                 Value::Null,
             )
             .await,
@@ -127,7 +127,7 @@ async fn add_space_member_fails_when_username_is_not_in_users_file() {
     }
     let carol = login(&server, "carol").await;
     assert_hidden_space(&server, &carol).await;
-    for key in ["SPACE-1", "SPACE-999"] {
+    for key in ["team", "missing"] {
         for method in [Method::POST, Method::PATCH, Method::DELETE] {
             let response = request(
                 &server,
@@ -173,7 +173,7 @@ async fn change_space_member_role_makes_admin_when_caller_is_owner() {
         &server,
         &bob,
         Method::PATCH,
-        &space_path("SPACE-1"),
+        &space_path("team"),
         json!({"name":"Renamed", "summary":"Admin summary"}),
     )
     .await;
@@ -181,7 +181,7 @@ async fn change_space_member_role_makes_admin_when_caller_is_owner() {
     let space = response.json::<Value>().await.unwrap()["data"].clone();
     assert_eq!(
         space,
-        json!({"key":"SPACE-1", "name":"Renamed", "summary":"Admin summary", "role":"admin", "caller_person":"bob"})
+        json!({"slug":"team", "name":"Renamed", "summary":"Admin summary", "role":"admin", "caller_person":"bob"})
     );
     assert_role(&server, &bob, "admin").await;
     assert_eq!(list(&server, &bob, &api("/spaces")).await, json!([space]));
@@ -206,7 +206,7 @@ async fn change_space_member_role_makes_admin_when_caller_is_owner() {
             &server,
             &bob,
             Method::PATCH,
-            &space_path("SPACE-1"),
+            &space_path("team"),
             json!({"name":"Denied"}),
         )
         .await,
@@ -270,7 +270,7 @@ async fn change_space_fails_when_caller_is_contributor() {
                 &server,
                 &bob,
                 Method::PATCH,
-                &space_path("SPACE-1"),
+                &space_path("team"),
                 json!({"name":"Denied", "summary":"Denied"}),
             )
             .await,
@@ -282,13 +282,13 @@ async fn change_space_fails_when_caller_is_contributor() {
             &server,
             &owner,
             Method::GET,
-            &space_path("SPACE-1"),
+            &space_path("team"),
             Value::Null,
         )
         .await;
         assert_eq!(
             response.json::<Value>().await.unwrap()["data"],
-            json!({"key":"SPACE-1", "name":"Team", "summary":"Shared work", "role":"owner", "caller_person":"alice"})
+            json!({"slug":"team", "name":"Team", "summary":"Shared work", "role":"owner", "caller_person":"alice"})
         );
     }
     server.stop().await;
@@ -452,12 +452,12 @@ async fn list_space_members_omits_person_when_account_was_removed_from_users_fil
     let bob = login(&server, "bob").await;
     let agent = authorize_for(&server, &bob, "Bob agent").await;
     add(&server, &owner, "bob", "contributor").await;
-    create_space(&server, &owner, "Team", "Shared work").await;
+    create_space(&server, &owner, "Second team", "Shared work").await;
     let response = request(
         &server,
         &owner,
         Method::POST,
-        &format!("{}/members/bob", space_path("SPACE-2")),
+        &format!("{}/members/bob", space_path("second-team")),
         json!({"role":"viewer"}),
     )
     .await;
@@ -465,7 +465,7 @@ async fn list_space_members_omits_person_when_account_was_removed_from_users_fil
     let directory = server.stop().await;
     let server = Server::restart_with_users(directory, &USERS[..1]).await;
     let owner = server.tokens().await;
-    for key in ["SPACE-1", "SPACE-2"] {
+    for key in ["team", "second-team"] {
         let path = format!("{}/members", space_path(key));
         assert_eq!(
             list(&server, &owner, &path).await,
@@ -499,7 +499,7 @@ async fn list_space_members_omits_person_when_account_was_removed_from_users_fil
 
 async fn assert_hidden_space(server: &Server, tokens: &Value) {
     let mut expected = None;
-    for key in ["SPACE-1", "SPACE-999"] {
+    for key in ["team", "missing"] {
         for suffix in ["", "/members"] {
             let path = format!("{}{suffix}", space_path(key));
             let problem = assert_problem(
@@ -528,8 +528,13 @@ async fn assert_roster_cursors(server: &Server, owner: &Value, agent: &Value) {
         "request.invalid_query",
     )
     .await;
-    create_space(server, owner, "Team", "Shared work").await;
-    let second_roster = list(server, owner, &format!("{}/members", space_path("SPACE-2"))).await;
+    create_space(server, owner, "Second team", "Shared work").await;
+    let second_roster = list(
+        server,
+        owner,
+        &format!("{}/members", space_path("second-team")),
+    )
+    .await;
     assert_eq!(second_roster.as_array().unwrap().len(), 3);
     assert!(
         second_roster
@@ -540,7 +545,7 @@ async fn assert_roster_cursors(server: &Server, owner: &Value, agent: &Value) {
     );
     assert_problem(
         list_response(
-            &format!("{}/members", space_path("SPACE-2")),
+            &format!("{}/members", space_path("second-team")),
             server,
             owner,
             &[("cursor", cursor)],

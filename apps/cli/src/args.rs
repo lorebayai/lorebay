@@ -364,7 +364,7 @@ pub(crate) enum Role {
 pub(crate) enum SpaceCommand {
     /// Change a space's name, summary or both.
     Change {
-        #[arg(help = "Space key, such as SPACE-1")]
+        #[arg(help = "Space slug, such as team")]
         space: String,
         #[arg(long, required_unless_present = "summary", help = "New space name")]
         name: Option<String>,
@@ -382,7 +382,7 @@ pub(crate) enum SpaceCommand {
     List(Page),
     /// Show a space's fields.
     Show {
-        #[arg(help = "Space key, such as SPACE-1")]
+        #[arg(help = "Space slug, such as team")]
         space: String,
     },
 }

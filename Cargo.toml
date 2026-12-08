@@ -87,6 +87,7 @@ tracing-opentelemetry = { version = "0.34.0", default-features = false }
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "json"] }
 typed-builder = "0.23.2"
 unicode-general-category = "1.1.0"
+unicode-normalization = "0.1.26"
 url = "2.5.9"
 utoipa = "6.0.0"
 uuid = { version = "1.29.2", features = ["v7"] }

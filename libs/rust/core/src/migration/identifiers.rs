@@ -120,7 +120,6 @@ pub(super) enum Space {
     NextKnowledgeNumber,
     NextPersonRequestNumber,
     NextTaskNumber,
-    Number,
     Summary,
     Table,
     TenantId,
@@ -134,9 +133,19 @@ pub(super) enum SpaceTenant {
     DeletedAt,
     Id,
     Name,
-    NextSpaceNumber,
     Slug,
     Table,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceSlug {
+    CreatedAt,
+    RetainedAt,
+    Slug,
+    SpaceId,
+    Table,
+    TenantId,
+    UpdatedAt,
 }
 
 #[derive(DeriveIden)]
@@ -194,7 +203,6 @@ pub(super) enum Member {
     Id,
     Role,
     SpaceId,
-    SpaceNumber,
     Table,
     UpdatedAt,
 }

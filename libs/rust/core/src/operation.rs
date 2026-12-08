@@ -330,8 +330,16 @@ pub trait SpaceRoles: Send + Sync {
 #[builder(field_defaults(setter(into)))]
 pub struct Membership {
     pub space_id: String,
-    pub space_number: i64,
+    /// When the person joined the space, in milliseconds since the epoch.
+    pub joined_at: i64,
     pub role: SpaceRole,
+}
+
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct MembershipPosition<'a> {
+    pub joined_at: i64,
+    pub space_id: &'a str,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -339,7 +347,8 @@ pub struct Membership {
 pub struct MembershipPage<'a> {
     pub person_id: &'a str,
     pub tenant_id: &'a str,
-    pub after_number: i64,
+    /// Memberships after this one, ordered by `joined_at` then `space_id`.
+    pub after: Option<MembershipPosition<'a>>,
     pub limit: u64,
 }
 

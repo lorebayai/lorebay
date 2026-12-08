@@ -65,6 +65,7 @@ mod person_request_list;
 mod person_request_revise;
 mod person_requests;
 mod space_access;
+mod space_slug;
 mod spaces;
 pub(crate) mod stored;
 mod task_access;
