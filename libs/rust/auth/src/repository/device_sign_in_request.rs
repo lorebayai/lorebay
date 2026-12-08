@@ -1,10 +1,11 @@
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
-    QuerySelect,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
+    QueryFilter, QuerySelect,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::{delete_matching_ids, expired_owner_page};
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::device_sign_in_request::{ActiveModel, Column, Entity, Model};
 
@@ -62,12 +63,36 @@ impl<C: ConnectionTrait> DeviceSignInRequestRepository<'_, C> {
         Ok(())
     }
 
-    pub async fn delete_expired(&self, now: i64) -> Result<u64, DbErr> {
-        Ok(Entity::delete_many()
-            .filter(Column::ExpiresAt.lte(stored_time(now)?))
-            .exec(self.connection)
-            .await?
-            .rows_affected)
+    pub async fn expired_page(
+        &self,
+        now: i64,
+        after: Option<Uuid>,
+        limit: u64,
+    ) -> Result<Vec<(Uuid, Option<Uuid>)>, DbErr> {
+        expired_owner_page::<Entity, Option<Uuid>>(
+            self.connection,
+            (Column::Id, Column::AccountId),
+            Column::ExpiresAt.lte(stored_time(now)?),
+            after,
+            limit,
+        )
+        .await
+    }
+
+    pub async fn delete_expired_scoped(
+        &self,
+        account_id: Option<Uuid>,
+        ids: &[Uuid],
+        now: i64,
+    ) -> Result<Vec<Uuid>, DbErr> {
+        let owner = match account_id {
+            Some(account_id) => Column::AccountId.eq(account_id),
+            None => Column::AccountId.is_null(),
+        };
+        let filter = Condition::all()
+            .add(owner)
+            .add(Column::ExpiresAt.lte(stored_time(now)?));
+        delete_matching_ids::<Entity>(self.connection, Column::Id, ids, filter, |row| row.id).await
     }
 
     pub async fn delete_by_accounts(&self, ids: &[String]) -> Result<(), DbErr> {

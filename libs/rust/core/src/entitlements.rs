@@ -181,9 +181,14 @@ impl Entitlements for Unlimited {
             | WriteOperation::CreateTenant
             | WriteOperation::DeleteAgentFile
             | WriteOperation::DeleteCheckpoint
+            | WriteOperation::DeleteExpiredAuthorizationCodes
+            | WriteOperation::DeleteExpiredDeviceSignInRequests
+            | WriteOperation::DeleteExpiredSignIns
             | WriteOperation::DeleteKnowledgeEntry
+            | WriteOperation::DeleteReplacedRefreshTokens
             | WriteOperation::DeleteTask
             | WriteOperation::DeleteTenant
+            | WriteOperation::DeleteUnusedClients
             | WriteOperation::RefuseAgentFile
             | WriteOperation::RegisterAgentFile
             | WriteOperation::RejectPersonRequest

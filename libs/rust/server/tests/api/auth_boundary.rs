@@ -499,7 +499,7 @@ async fn assert_tenant_held(
     Err(error.into())
 }
 
-async fn hold_row(
+pub(super) async fn hold_row(
     observer: &DatabaseConnection,
     table: &str,
     (column, id): (&str, Uuid),
@@ -1572,9 +1572,9 @@ async fn sync_against_writer(
     Ok(syncing)
 }
 
-const CREDENTIAL_VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
-const CREDENTIAL_CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
-const CREDENTIAL_REDIRECT: &str = "http://127.0.0.1:49152/callback";
+pub(super) const CREDENTIAL_VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+pub(super) const CREDENTIAL_CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+pub(super) const CREDENTIAL_REDIRECT: &str = "http://127.0.0.1:49152/callback";
 
 pub(super) type CredentialCall<'a> = (Method, &'static str, Value, Option<&'a str>);
 
@@ -1750,7 +1750,10 @@ async fn credential_link_waiter(
     Ok(())
 }
 
-async fn credential_holder(auth: &AuthState, table: &str) -> Result<DatabaseTransaction> {
+pub(super) async fn credential_holder(
+    auth: &AuthState,
+    table: &str,
+) -> Result<DatabaseTransaction> {
     let holder = auth
         .database
         .connection()
@@ -1774,7 +1777,9 @@ async fn credential_holder(auth: &AuthState, table: &str) -> Result<DatabaseTran
     clippy::disallowed_methods,
     reason = "SeaQuery has no LOCK TABLE builder"
 )]
-async fn credential_tables(observer: &DatabaseConnection) -> Result<DatabaseTransaction> {
+pub(super) async fn credential_tables(
+    observer: &DatabaseConnection,
+) -> Result<DatabaseTransaction> {
     let holder = observer
         .begin_with_options(TransactionOptions {
             sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
@@ -1822,7 +1827,7 @@ async fn set_person_removed<C: ConnectionTrait>(
     Ok(())
 }
 
-async fn credential_observer(fixture: &Fixture) -> Result<DatabaseConnection> {
+pub(super) async fn credential_observer(fixture: &Fixture) -> Result<DatabaseConnection> {
     Ok(DatabaseOptions::from_url(
         fixture
             .config
@@ -2210,7 +2215,7 @@ async fn credential_logout(auth: &AuthState, observer: &DatabaseConnection) -> R
     Ok(())
 }
 
-fn credential_authorization(client: &str) -> Value {
+pub(super) fn credential_authorization(client: &str) -> Value {
     let mut input = json!({"client_id":client, "redirect_uri":CREDENTIAL_REDIRECT,
         "response_type":"code", "code_challenge":CREDENTIAL_CHALLENGE,
         "code_challenge_method":"S256", "decision":"approve"});

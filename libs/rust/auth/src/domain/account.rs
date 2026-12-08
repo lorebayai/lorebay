@@ -217,10 +217,24 @@ pub(super) fn account_scoped_record(
     kind: &'static str,
     id: Uuid,
 ) -> OperationWriteRecord {
+    scoped_record(
+        operation,
+        WriteScope::Account(account_id.to_string()),
+        kind,
+        id,
+    )
+}
+
+pub(super) fn scoped_record(
+    operation: WriteOperation,
+    scope: WriteScope,
+    kind: &'static str,
+    id: Uuid,
+) -> OperationWriteRecord {
     OperationWriteRecord::builder()
         .operation(operation)
         .caller(None)
-        .scope(WriteScope::Account(account_id.to_string()))
+        .scope(scope)
         .space_id(None)
         .refs(vec![
             Refs::builder()

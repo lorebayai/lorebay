@@ -604,9 +604,14 @@ pub enum WriteOperation {
     CreateTenant,
     DeleteAgentFile,
     DeleteCheckpoint,
+    DeleteExpiredAuthorizationCodes,
+    DeleteExpiredDeviceSignInRequests,
+    DeleteExpiredSignIns,
     DeleteKnowledgeEntry,
+    DeleteReplacedRefreshTokens,
     DeleteTask,
     DeleteTenant,
+    DeleteUnusedClients,
     RefuseAgentFile,
     RegisterAgentFile,
     RejectPersonRequest,
@@ -624,6 +629,7 @@ pub enum WriteOperation {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum WriteScope {
     Account(String),
+    Server,
     SystemCleanup,
     Tenant(String),
 }

@@ -1,9 +1,11 @@
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
-    QuerySelect,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
+    QueryFilter, QuerySelect,
 };
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
+use super::{delete_matching_ids, expired_owner_page};
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::oauth_code::{ActiveModel, Column, Entity, Model};
 
@@ -40,12 +42,32 @@ impl<C: ConnectionTrait> OauthCodeRepository<'_, C> {
         model.insert(self.connection).await
     }
 
-    pub async fn delete_expired(&self, now: i64) -> Result<u64, DbErr> {
-        Ok(Entity::delete_many()
-            .filter(Column::ExpiresAt.lte(stored_time(now)?))
-            .exec(self.connection)
-            .await?
-            .rows_affected)
+    pub async fn expired_page(
+        &self,
+        now: i64,
+        after: Option<Uuid>,
+        limit: u64,
+    ) -> Result<Vec<(Uuid, Uuid)>, DbErr> {
+        expired_owner_page::<Entity, Uuid>(
+            self.connection,
+            (Column::Id, Column::TenantId),
+            Column::ExpiresAt.lte(stored_time(now)?),
+            after,
+            limit,
+        )
+        .await
+    }
+
+    pub async fn delete_expired_in_tenant(
+        &self,
+        tenant_id: Uuid,
+        ids: &[Uuid],
+        now: i64,
+    ) -> Result<Vec<Uuid>, DbErr> {
+        let filter = Condition::all()
+            .add(Column::TenantId.eq(tenant_id))
+            .add(Column::ExpiresAt.lte(stored_time(now)?));
+        delete_matching_ids::<Entity>(self.connection, Column::Id, ids, filter, |row| row.id).await
     }
 
     pub async fn delete_by_accounts(&self, ids: &[String]) -> Result<(), DbErr> {

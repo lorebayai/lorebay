@@ -44,7 +44,11 @@ replay across refresh endpoints, and fail after 400 days unused. CLI sign-ins
 advance hourly `last_used_at` in bounded writes and fail after 90 days unused.
 `retention_rules` deletes sessions unused for 430 days or ended for 30 days
 (with their refresh history) and devices unused for 400 days.
-Auth and OAuth preserve typed tenant
+`remove_expired_credentials` and `SignInCleanupJob` delete expired codes,
+CLI and agent sign-ins, device requests, replaced refresh history and unused
+OAuth clients in batches through Core's `finish_write` using the host's
+`Clock` and `LibraryState`, locking each live tenant or owning account first
+and skipping deleted tenants. Auth and OAuth preserve typed tenant
 refusals as `not_found.generic` with HTTP 404 after validating credentials.
 
 ## Usage
