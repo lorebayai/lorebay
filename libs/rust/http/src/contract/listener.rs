@@ -7,7 +7,8 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use axum::body::{Body, Bytes};
-use axum::extract::{DefaultBodyLimit, FromRequestParts, Request, State};
+use axum::extract::{DefaultBodyLimit, FromRequestParts, RawPathParams, Request, State};
+use axum::http::request::Parts;
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::{Error, Router};
@@ -15,7 +16,6 @@ use http::header::{
     CONNECTION, CONTENT_LENGTH, CONTENT_TYPE, COOKIE, FORWARDED, PROXY_AUTHORIZATION, TE, TRAILER,
     TRANSFER_ENCODING, UPGRADE,
 };
-use http::request::Parts;
 use http::{HeaderMap, HeaderName};
 use http_body::{Body as HttpBody, Frame};
 use ipnet::IpNet;
@@ -54,6 +54,10 @@ pub enum ListenerKind {
     Render,
 }
 
+/// The namespace slug a request's address names, read by caller resolution for browser sessions.
+#[derive(Clone, Debug)]
+pub struct TargetNamespace(pub String);
+
 /// The client's address, for logs and abuse limits, never for authorization.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ClientIp(pub IpAddr);
@@ -84,6 +88,17 @@ impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
             .get::<Self>()
             .copied()
             .ok_or_else(|| server_internal().into())
+    }
+}
+
+/// Stores the matched route's `{namespace}` segment, when it has one, as a [`TargetNamespace`] extension.
+pub async fn mark_target_namespace(parts: &mut Parts) {
+    let Ok(params) = RawPathParams::from_request_parts(parts, &()).await else {
+        return;
+    };
+    if let Some((_, slug)) = params.iter().find(|(name, _)| *name == "namespace") {
+        let target = TargetNamespace(slug.to_owned());
+        parts.extensions.insert(target);
     }
 }
 
