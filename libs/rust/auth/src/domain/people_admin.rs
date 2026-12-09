@@ -302,7 +302,7 @@ async fn replay_authorized(
         .library
         .run_write_in_transaction(&tx, async |write| {
             write
-                .ask_caller_policy(&context.library_caller, mode.operation(), None)
+                .ask_caller_policy(&context.library_caller, mode.operation())
                 .await??;
             let actor_link = AccountPersonRepository {
                 connection: write.transaction(),
@@ -414,7 +414,7 @@ async fn lock_and_authorize(
     mode: WriteMode,
 ) -> Result<(account_person::Model, Person), PeopleError> {
     write
-        .ask_caller_policy(&context.library_caller, mode.operation(), None)
+        .ask_caller_policy(&context.library_caller, mode.operation())
         .await??;
     let pre_link = AccountPersonRepository {
         connection: write.transaction(),

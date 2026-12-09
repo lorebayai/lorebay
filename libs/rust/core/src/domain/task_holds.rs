@@ -17,7 +17,7 @@ pub async fn claim_task(
     target: TaskTarget<'_>,
 ) -> Result<TaskRead, TaskError> {
     write
-        .begin_operation(caller, WriteOperation::ClaimTask, target.path_space)
+        .begin_operation(caller, WriteOperation::ClaimTask, target.into())
         .await??;
     let agent = caller.agent()?.to_owned();
     let task = check_task(write.access(), caller, target.check(TaskAction::Claim)).await?;
@@ -50,7 +50,7 @@ pub async fn release_task(
     target: TaskTarget<'_>,
 ) -> Result<TaskRead, TaskError> {
     write
-        .begin_operation(caller, WriteOperation::ReleaseTask, target.path_space)
+        .begin_operation(caller, WriteOperation::ReleaseTask, target.into())
         .await??;
     caller.agent()?;
     let mut task = check_task(write.access(), caller, target.check(TaskAction::Release)).await?;

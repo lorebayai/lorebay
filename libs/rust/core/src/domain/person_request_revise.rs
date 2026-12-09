@@ -6,7 +6,7 @@ use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::space_person_request;
 use crate::operation::object_refs;
 use crate::repository::{KnowledgeRepository, PersonRequestRepository};
-use crate::{Caller, Write, WriteOperation};
+use crate::{CallTarget, Caller, TargetKind, Write, WriteOperation};
 
 use super::key::{ItemRef, KeyKind};
 use super::person_requests::{person_request_result, unknown_request};
@@ -43,7 +43,11 @@ pub async fn revise_person_request_with_space(
     changes: Option<KnowledgeChanges>,
 ) -> Result<(RevisedPersonRequest, PersonRequestSpace), PersonRequestError> {
     write
-        .begin_operation(caller, WriteOperation::RevisePersonRequest, Some(space))
+        .begin_operation(
+            caller,
+            WriteOperation::RevisePersonRequest,
+            CallTarget::Space(space),
+        )
         .await??;
     let item = ItemRef::parse(KeyKind::Request, key);
     revise_in_space(write, caller, space, item, changes).await
@@ -57,7 +61,11 @@ pub async fn revise_person_request_by_id(
     changes: Option<KnowledgeChanges>,
 ) -> Result<(RevisedPersonRequest, PersonRequestSpace), PersonRequestError> {
     write
-        .begin_operation(caller, WriteOperation::RevisePersonRequest, None)
+        .begin_operation(
+            caller,
+            WriteOperation::RevisePersonRequest,
+            CallTarget::Object(TargetKind::Request, request_id),
+        )
         .await??;
     write
         .handle()

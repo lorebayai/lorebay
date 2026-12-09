@@ -285,6 +285,16 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** `CallContext.space` becomes `CallContext.target`, a
+  `CallTarget`: `Space`, by the slug or ID the call names; `Object`, by its
+  `TargetKind` (`Task`, `Request`, `KnowledgeEntry` or `File`) and ID, for a
+  call that names an object and no space; or `None`. A call that names a
+  space and an object in it targets the space. `Write::ask_caller_policy`
+  takes no space and asks with no target. `WriteAsk.space` becomes
+  `WriteAsk.space_id`, the ID of the space the write acts in when its caller
+  is in that space. `space_of_target` answers a target's space as a
+  `TargetSpace`, its ID and name, without a lock, only to a caller in that
+  space, and `None` otherwise.
 - **Breaking:** `lorebay_auth` removes `UserStore`, `FileUserStore` and
   `sync_people` in favor of `UsersFileAccounts` (password `AccountStore`) and
   Host-injected `UsersFileAccountMap` (`lorebayd_users_file_account` under

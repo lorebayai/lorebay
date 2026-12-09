@@ -7,7 +7,7 @@ use crate::entity::space::Model;
 use crate::operation::OperationAccess;
 use crate::repository::{SpaceRepository, SpaceSlugRepository};
 use crate::{
-    Caller, LibraryState, OperationHandle, TenantError, TenantKind, person_by_id,
+    CallTarget, Caller, LibraryState, OperationHandle, TenantError, TenantKind, person_by_id,
     require_live_tenant, resolve_tenant_slug,
 };
 
@@ -116,7 +116,7 @@ pub async fn read_namespace(
     slug: &str,
 ) -> Result<Namespace, TenantError> {
     state
-        .run_read(caller, "get_namespace", None, async |handle| {
+        .run_read(caller, "get_namespace", CallTarget::None, async |handle| {
             let transaction = handle.transaction();
             let tenant = resolve_tenant_slug(transaction, slug).await?;
             if tenant.id != caller.tenant_id {

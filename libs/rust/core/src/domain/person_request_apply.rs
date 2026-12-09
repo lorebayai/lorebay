@@ -4,7 +4,7 @@ use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::{space_knowledge as entry, space_person_request as person_request};
 use crate::operation::object_refs;
 use crate::repository::{KnowledgeRepository, PersonRequestRepository, TaskRepository};
-use crate::{Caller, Refs, Write, WriteOperation};
+use crate::{CallTarget, Caller, Refs, Write, WriteOperation};
 
 use super::key::{ItemRef, KeyKind};
 use super::knowledge::{
@@ -26,7 +26,11 @@ pub async fn approve_person_request(
     revision: i64,
 ) -> Result<PersonRequest, PersonRequestError> {
     write
-        .begin_operation(caller, WriteOperation::ApprovePersonRequest, Some(space))
+        .begin_operation(
+            caller,
+            WriteOperation::ApprovePersonRequest,
+            CallTarget::Space(space),
+        )
         .await??;
     let (model, role) = decision_person_request(write, caller, space, key).await?;
     if role == SpaceRole::Contributor && Some(model.requested_by) == stored_id(&caller.person_id) {
@@ -77,7 +81,11 @@ pub async fn reject_person_request(
     rejection: PersonRequestRejection,
 ) -> Result<PersonRequest, PersonRequestError> {
     write
-        .begin_operation(caller, WriteOperation::RejectPersonRequest, Some(space))
+        .begin_operation(
+            caller,
+            WriteOperation::RejectPersonRequest,
+            CallTarget::Space(space),
+        )
         .await??;
     let (model, _) = decision_person_request(write, caller, space, key).await?;
     check_revision(&model, rejection.revision)?;

@@ -795,7 +795,7 @@ async fn assert_caller_policy_people_changes(
     state
         .run_write(async |write| {
             write
-                .ask_caller_policy(&fixture.person, WriteOperation::ChangePerson, None)
+                .ask_caller_policy(&fixture.person, WriteOperation::ChangePerson)
                 .await??;
             change_person_as(
                 write,
@@ -829,7 +829,7 @@ async fn assert_caller_policy_people_changes(
     state
         .run_write(async |write| {
             write
-                .ask_caller_policy(&fixture.person, WriteOperation::RemovePerson, None)
+                .ask_caller_policy(&fixture.person, WriteOperation::RemovePerson)
                 .await??;
             change_person_as(
                 write,
@@ -858,7 +858,7 @@ async fn assert_refused_and_late_person_asks(
     let refused = state
         .run_write(async |write| {
             write
-                .ask_caller_policy(&fixture.person, WriteOperation::ChangePerson, None)
+                .ask_caller_policy(&fixture.person, WriteOperation::ChangePerson)
                 .await??;
             change_person_as(
                 write,
@@ -894,7 +894,7 @@ async fn assert_refused_and_late_person_asks(
             )
             .await?;
             write
-                .ask_caller_policy(&fixture.person, WriteOperation::ChangePerson, None)
+                .ask_caller_policy(&fixture.person, WriteOperation::ChangePerson)
                 .await??;
             Ok::<_, PersonError>(())
         })

@@ -10,7 +10,7 @@ use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::space_tenant;
 use crate::operation::object_refs;
 use crate::repository::{TenantRepository, TenantSlugRepository};
-use crate::{Caller, CallerError, TenantKind, Write, WriteOperation};
+use crate::{CallTarget, Caller, CallerError, TenantKind, Write, WriteOperation};
 
 use super::tenant_input::{TENANT_SLUG_MAX_BYTES, TenantDetails, TenantInputError, TenantSlug};
 use super::time::now_millis;
@@ -426,7 +426,9 @@ async fn begin_tenant_write(
     operation: WriteOperation,
 ) -> Result<(), TenantError> {
     match caller {
-        Some(caller) => Ok(write.begin_operation(caller, operation, None).await??),
+        Some(caller) => Ok(write
+            .begin_operation(caller, operation, CallTarget::None)
+            .await??),
         None => Ok(write.begin_server_operation()?),
     }
 }

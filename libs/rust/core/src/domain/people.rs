@@ -10,7 +10,7 @@ use crate::domain::stored::{require_stored_id, stored_id, stored_time, wire_time
 use crate::entity::space_person;
 use crate::operation::object_refs;
 use crate::repository::PersonRepository;
-use crate::{Caller, CallerError, LibraryState, TenantKind, Write, WriteOperation};
+use crate::{CallTarget, Caller, CallerError, LibraryState, TenantKind, Write, WriteOperation};
 
 use super::pagination::{Page, PageOptions, PageSizeError};
 use super::tenants::{TenantError, lock_tenant_for_person_change, require_live_tenant};
@@ -219,7 +219,7 @@ pub async fn change_person_as(
     change: PersonChange,
 ) -> Result<Person, PersonError> {
     write
-        .begin_operation(caller, WriteOperation::ChangePerson, None)
+        .begin_operation(caller, WriteOperation::ChangePerson, CallTarget::None)
         .await??;
     caller.person()?;
     change_person_in_tenant(write, &caller.tenant_id, id, change).await
@@ -242,7 +242,7 @@ pub async fn remove_person_as(
     id: &str,
 ) -> Result<Person, PersonError> {
     write
-        .begin_operation(caller, WriteOperation::RemovePerson, None)
+        .begin_operation(caller, WriteOperation::RemovePerson, CallTarget::None)
         .await??;
     caller.person()?;
     let departure = if caller.person_id == id {
@@ -363,7 +363,7 @@ pub async fn list_people(
         })
         .transpose()?;
     state
-        .run_read(caller, "list_people", None, async |handle| {
+        .run_read(caller, "list_people", CallTarget::None, async |handle| {
             caller.person()?;
             require_live_tenant(handle.transaction(), &caller.tenant_id).await?;
             let mut rows = PersonRepository::builder()

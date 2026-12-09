@@ -138,8 +138,8 @@ pub struct Unlimited {
 pub struct WriteAsk<'a> {
     pub operation: WriteOperation,
     pub caller: &'a Caller,
-    /// The space the write names, by slug or ID, if it names one: the operation's subject.
-    pub space: Option<&'a str>,
+    /// The ID of the space the write acts in, when its caller is in that space.
+    pub space_id: Option<&'a str>,
 }
 
 impl From<bool> for AuditLog {

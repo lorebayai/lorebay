@@ -11,8 +11,8 @@ use crate::entity::member;
 use crate::operation::object_refs;
 use crate::repository::{MemberRecord, MemberRepository, RosterAfter, SpaceRepository};
 use crate::{
-    Caller, CallerError, LibraryState, Page, PageOptions, SpaceAccessError, SpaceReference,
-    SpaceRole, WriteOperation, active_person_by_username, lock_tenant_for_write,
+    CallTarget, Caller, CallerError, LibraryState, Page, PageOptions, SpaceAccessError,
+    SpaceReference, SpaceRole, WriteOperation, active_person_by_username, lock_tenant_for_write,
     require_live_tenant, resolve_space,
 };
 
@@ -84,52 +84,57 @@ pub async fn list_space_members(
     options: PageOptions,
 ) -> Result<Page<SpaceMember>, SpaceMemberError> {
     state
-        .run_read(caller, "list_members", Some(slug), async |handle| {
-            let transaction = handle.transaction();
-            let authorized = check_space(transaction, caller, slug, READ_ROLES).await?;
-            let version = format!("members-v2:{slug}");
-            let after = options
-                .cursor
-                .map(|cursor| {
-                    let value = decode_cursor(&version, caller.person_id(), &cursor)
-                        .ok_or(SpaceMemberError::InvalidCursor)?;
-                    let position: RosterPosition = serde_json::from_str(&value)
-                        .map_err(|_| SpaceMemberError::InvalidCursor)?;
-                    if position.username.is_empty()
-                        || matches!(position.kind, SpaceMemberKind::Person)
-                            && !position.agent_name.is_empty()
-                    {
-                        return Err(SpaceMemberError::InvalidCursor);
-                    }
-                    Ok(RosterAfter::from(&position))
-                })
-                .transpose()?;
-            let mut records = MemberRepository::builder()
-                .connection(transaction)
-                .build()
-                .list(
-                    &caller.tenant_id,
-                    &authorized.space.id,
-                    after.as_ref(),
-                    options.page_size + 1,
-                )
-                .await?;
-            let has_more = records.len() as u64 > options.page_size;
-            records.truncate(options.page_size as usize);
-            let next_cursor = records
-                .last()
-                .filter(|_| has_more)
-                .map(|record| roster_cursor(record, &version, caller.person_id()))
-                .transpose()?;
-            let items = records
-                .into_iter()
-                .map(space_member_from_record)
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok(Page::builder()
-                .items(items)
-                .next_cursor(next_cursor)
-                .build())
-        })
+        .run_read(
+            caller,
+            "list_members",
+            CallTarget::Space(slug),
+            async |handle| {
+                let transaction = handle.transaction();
+                let authorized = check_space(transaction, caller, slug, READ_ROLES).await?;
+                let version = format!("members-v2:{slug}");
+                let after = options
+                    .cursor
+                    .map(|cursor| {
+                        let value = decode_cursor(&version, caller.person_id(), &cursor)
+                            .ok_or(SpaceMemberError::InvalidCursor)?;
+                        let position: RosterPosition = serde_json::from_str(&value)
+                            .map_err(|_| SpaceMemberError::InvalidCursor)?;
+                        if position.username.is_empty()
+                            || matches!(position.kind, SpaceMemberKind::Person)
+                                && !position.agent_name.is_empty()
+                        {
+                            return Err(SpaceMemberError::InvalidCursor);
+                        }
+                        Ok(RosterAfter::from(&position))
+                    })
+                    .transpose()?;
+                let mut records = MemberRepository::builder()
+                    .connection(transaction)
+                    .build()
+                    .list(
+                        &caller.tenant_id,
+                        &authorized.space.id,
+                        after.as_ref(),
+                        options.page_size + 1,
+                    )
+                    .await?;
+                let has_more = records.len() as u64 > options.page_size;
+                records.truncate(options.page_size as usize);
+                let next_cursor = records
+                    .last()
+                    .filter(|_| has_more)
+                    .map(|record| roster_cursor(record, &version, caller.person_id()))
+                    .transpose()?;
+                let items = records
+                    .into_iter()
+                    .map(space_member_from_record)
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(Page::builder()
+                    .items(items)
+                    .next_cursor(next_cursor)
+                    .build())
+            },
+        )
         .await
 }
 
@@ -143,7 +148,7 @@ pub async fn add_space_member(
     state
         .run_write(async |write| {
             write
-                .begin_operation(caller, WriteOperation::AddMember, Some(slug))
+                .begin_operation(caller, WriteOperation::AddMember, CallTarget::Space(slug))
                 .await??;
             caller.person()?;
             let authorized = check_space_for_write(write.transaction(), caller, slug).await?;
@@ -209,7 +214,11 @@ pub async fn change_space_member_role(
     state
         .run_write(async |write| {
             write
-                .begin_operation(caller, WriteOperation::ChangeMember, Some(slug))
+                .begin_operation(
+                    caller,
+                    WriteOperation::ChangeMember,
+                    CallTarget::Space(slug),
+                )
                 .await??;
             caller.person()?;
             let target =
@@ -242,7 +251,11 @@ pub async fn remove_space_member(
     state
         .run_write(async |write| {
             write
-                .begin_operation(caller, WriteOperation::RemoveMember, Some(slug))
+                .begin_operation(
+                    caller,
+                    WriteOperation::RemoveMember,
+                    CallTarget::Space(slug),
+                )
                 .await??;
             caller.person()?;
             let target = mutation_target(write.transaction(), caller, slug, username, None).await?;
