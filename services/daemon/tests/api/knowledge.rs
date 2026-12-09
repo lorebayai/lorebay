@@ -1006,10 +1006,6 @@ async fn read_knowledge_entry_finds_entry_by_key() {
         read(&server, &owner, &by_key(&knowledge_key(2))).await,
         key_named
     );
-    assert_eq!(
-        read(&server, &owner, &by_key(&knowledge_key(2))).await,
-        key_named
-    );
     let target = by_key(&knowledge_key(1));
     for (path, status, code) in [
         (

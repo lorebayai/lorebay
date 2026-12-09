@@ -31,7 +31,7 @@ async fn list_agents_returns_own_agents_only() {
     ] {
         let page = list_page(&server, person, &agents_path(), &[]).await;
         assert_eq!(names(&page), expected);
-        assert_eq!(page["next_cursor"], Value::Null);
+        assert_eq!(page.get("next_cursor"), Some(&Value::Null));
         for agent in page["items"].as_array().unwrap() {
             assert_eq!(agent.as_object().unwrap().len(), 3);
             assert_eq!(agent["client_id"], client);
@@ -72,7 +72,7 @@ async fn list_agents_returns_next_page_when_cursor_is_given() {
     let cursor = largest["next_cursor"].as_str().unwrap();
     let last = list_page(&server, &person, &agents_path(), &[("cursor", cursor)]).await;
     assert_eq!(names(&last), json!(&expected[100..]));
-    assert_eq!(last["next_cursor"], Value::Null);
+    assert_eq!(last.get("next_cursor"), Some(&Value::Null));
     assert_eq!(
         walk(&server, &person, &agents_path(), "17", 101)
             .await
