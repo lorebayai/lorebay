@@ -104,7 +104,7 @@ export const capabilitiesSchema = z.object({
       "social_sign_in",
       "session_token",
     ]),
-    z.enum(["run", "hosted"]),
+    z.enum(["run", "hosted"]).nullable(),
   ),
   account: z.array(
     z.enum([

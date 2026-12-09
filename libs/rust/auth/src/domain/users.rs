@@ -1,10 +1,17 @@
 use std::collections::BTreeMap;
+use std::fmt::{Formatter, Result as FmtResult};
 use std::path::Path;
+use std::result::Result as StdResult;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow};
 use lorebay_config::SectionsError;
+use lorebay_core::{TenantDetails, TenantSlug};
 use lorebay_types::Secret;
 use serde::Deserialize;
+use serde::de::{
+    DeserializeSeed, Deserializer as SerdeDeserializer, Error, IgnoredAny, MapAccess, SeqAccess,
+    Visitor,
+};
 use serde_path_to_error::{Error as PathError, Segment};
 use serde_yaml_ng::{Deserializer, Value};
 use tokio::fs;
@@ -33,36 +40,42 @@ impl UserStore for FileUserStore {
 }
 
 impl FileUserStore {
-    pub async fn load(path: &Path) -> Result<Self> {
+    pub async fn load(path: &Path, org_slug: &str) -> Result<Self> {
         let content = fs::read_to_string(path).await.with_context(|| {
             format!(
                 "could not read users_file {} (entry and username unavailable)",
                 path.display()
             )
         })?;
-        Self::parse(&content).with_context(|| format!("invalid users_file {}", path.display()))
+        Self::parse(&content, org_slug)
+            .with_context(|| format!("invalid users_file {}", path.display()))
     }
 
-    fn parse(content: &str) -> Result<Self> {
+    fn parse(content: &str, org_slug: &str) -> Result<Self> {
         let users: Vec<User> = serde_path_to_error::deserialize(Deserializer::from_str(content))
             .map_err(|error| parse_error(content, error))?;
         let mut hashes = BTreeMap::new();
         let mut parameters = None;
         for (index, user) in users.into_iter().enumerate() {
-            let context = format!("entry {} (username {:?})", index + 1, user.username);
-            validate_username(&user.username).with_context(|| context.clone())?;
-            let current =
-                validate_hash(user.password_hash.expose()).with_context(|| context.clone())?;
+            if let Err(reason) = validate_entry_username(&user.username, org_slug, &hashes) {
+                return Err(validation_error(content, index, &user.username, &reason));
+            }
+            let current = validate_hash(user.password_hash.expose()).map_err(|error| {
+                validation_error(content, index, &user.username, &error.to_string())
+            })?;
             if parameters
                 .as_ref()
                 .is_some_and(|expected| expected != &current)
             {
-                bail!("{context}: Argon2 parameters must match every other entry");
+                return Err(validation_error(
+                    content,
+                    index,
+                    &user.username,
+                    "Argon2 parameters must match every other entry",
+                ));
             }
             parameters = Some(current);
-            if hashes.insert(user.username, user.password_hash).is_some() {
-                bail!("{context}: username repeats in users_file");
-            }
+            hashes.insert(user.username, user.password_hash);
         }
         // A stored hash keeps unknown-user work identical when library defaults change.
         let Some(dummy_hash) = hashes.values().next().cloned() else {
@@ -84,11 +97,104 @@ struct User {
     password_hash: Secret<String>,
 }
 
-fn validate_username(username: &str) -> Result<()> {
-    if username.is_empty() || username.trim() != username {
-        bail!("username must be nonempty without leading or trailing whitespace");
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct EntryLineSeed {
+    target: usize,
+}
+
+impl<'de> DeserializeSeed<'de> for EntryLineSeed {
+    type Value = ();
+
+    fn deserialize<D>(self, deserializer: D) -> StdResult<Self::Value, D::Error>
+    where
+        D: SerdeDeserializer<'de>,
+    {
+        deserializer.deserialize_seq(self)
+    }
+}
+
+impl<'de> Visitor<'de> for EntryLineSeed {
+    type Value = ();
+
+    fn expecting(&self, formatter: &mut Formatter<'_>) -> FmtResult {
+        formatter.write_str("a sequence of user entries")
+    }
+
+    fn visit_seq<A>(self, mut seq: A) -> StdResult<Self::Value, A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        for _ in 0..self.target {
+            if seq.next_element::<IgnoredAny>()?.is_none() {
+                return Ok(());
+            }
+        }
+        let _ = seq.next_element_seed(FailMapSeed)?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug)]
+struct FailMapSeed;
+
+impl<'de> DeserializeSeed<'de> for FailMapSeed {
+    type Value = ();
+
+    fn deserialize<D>(self, deserializer: D) -> StdResult<Self::Value, D::Error>
+    where
+        D: SerdeDeserializer<'de>,
+    {
+        deserializer.deserialize_map(self)
+    }
+}
+
+impl<'de> Visitor<'de> for FailMapSeed {
+    type Value = ();
+
+    fn expecting(&self, formatter: &mut Formatter<'_>) -> FmtResult {
+        formatter.write_str("a user object")
+    }
+
+    fn visit_map<A>(self, _map: A) -> StdResult<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        Err(A::Error::custom("invalid entry"))
+    }
+}
+
+fn validate_entry_username(
+    username: &str,
+    org_slug: &str,
+    seen: &BTreeMap<String, Secret<String>>,
+) -> StdResult<(), String> {
+    let slug = TenantSlug::try_from(username.to_owned()).map_err(|error| error.to_string())?;
+    TenantDetails::new(username.to_owned(), slug).map_err(|error| error.to_string())?;
+    if username == org_slug {
+        return Err("This name is the org's slug.".to_owned());
+    }
+    if seen.contains_key(username) {
+        return Err("This name repeats an earlier entry.".to_owned());
     }
     Ok(())
+}
+
+fn entry_line(content: &str, index: usize) -> Option<usize> {
+    let error = EntryLineSeed::builder()
+        .target(index)
+        .build()
+        .deserialize(Deserializer::from_str(content))
+        .err()?;
+    error.location().map(|value| value.line())
+}
+
+fn validation_error(content: &str, index: usize, username: &str, reason: &str) -> anyhow::Error {
+    let location = entry_line(content, index).map_or_else(
+        || "line unavailable".to_owned(),
+        |value| format!("line {value}"),
+    );
+    anyhow!("{location} (username {username:?}): {reason}")
 }
 
 fn parse_error(content: &str, error: PathError<serde_yaml_ng::Error>) -> anyhow::Error {

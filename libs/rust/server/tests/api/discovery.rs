@@ -7,7 +7,7 @@ use axum::http::Request;
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
     AccountFeature, AccountFlow, AccountStore, AccountStoreCapabilities, FlowMode, NewAccount,
-    RefusingAccounts,
+    NoAccounts, SecondStep,
 };
 use lorebay_core::{
     AllowAll, Allowance, Entitlements, EntitlementsCapabilities, FreedBytes, StoreAsk, WriteAsk,
@@ -72,7 +72,7 @@ async fn get_discovery_publishes_the_wired_adapters_capabilities() {
             serde_json::from_slice::<Value>(&body).unwrap()["capabilities"],
             json!({
                 "sign_up":"closed", "account":["password","recovery","email_change","email_verified","second_step","username_change"],
-                "flow_modes":{"sign_up":"run","recovery":"hosted","email_change":"run","social_sign_in":"run","session_token":"run"},
+                "flow_modes":{"sign_up":"run","recovery":"hosted","email_change":"run","social_sign_in":null,"session_token":"run"},
                 "sign_in_methods":{"password":false,"oidc":[],"email_link":false,"device_code":false},
                 "bot_check":null, "notifier_channels":[], "many_orgs":many_orgs,
                 "create_org":create_org, "org_join_prompt":false, "limits_shown":true,
@@ -89,6 +89,7 @@ impl AccountStore for Accounts {
     fn capabilities(&self) -> AccountStoreCapabilities {
         AccountStoreCapabilities {
             features: vec![
+                AccountFeature::SetupLinks,
                 AccountFeature::UsernameChange,
                 AccountFeature::Recovery,
                 AccountFeature::EmailVerified,
@@ -101,44 +102,72 @@ impl AccountStore for Accounts {
         }
     }
 
-    fn flow_mode(&self, flow: AccountFlow) -> FlowMode {
-        if flow == AccountFlow::Recovery {
-            FlowMode::Hosted
-        } else {
-            FlowMode::Run
+    fn flow_mode(&self, flow: AccountFlow) -> Option<FlowMode> {
+        match flow {
+            AccountFlow::Recovery => Some(FlowMode::Hosted),
+            AccountFlow::SocialSignIn => None,
+            _ => Some(FlowMode::Run),
         }
     }
 
-    fn change_email<'a>(&'a self, account: &'a str, email: &'a str) -> BoxFuture<'a, Result<()>> {
-        RefusingAccounts.change_email(account, email)
+    fn change_email<'a>(
+        &'a self,
+        credential: Option<&'a Secret<String>>,
+        account: &'a str,
+        email: &'a str,
+    ) -> BoxFuture<'a, Result<()>> {
+        NoAccounts.change_email(credential, account, email)
     }
 
     fn check_password<'a>(
         &'a self,
+        credential: Option<&'a Secret<String>>,
         username: &'a str,
         password: &'a Secret<String>,
     ) -> BoxFuture<'a, Result<Option<String>>> {
-        RefusingAccounts.check_password(username, password)
+        NoAccounts.check_password(credential, username, password)
     }
 
-    fn create(&self, account: NewAccount) -> BoxFuture<'_, Result<String>> {
-        RefusingAccounts.create(account)
+    fn create<'a>(
+        &'a self,
+        credential: Option<&'a Secret<String>>,
+        account: NewAccount,
+    ) -> BoxFuture<'a, Result<String>> {
+        NoAccounts.create(credential, account)
     }
 
-    fn delete<'a>(&'a self, account: &'a str) -> BoxFuture<'a, Result<()>> {
-        RefusingAccounts.delete(account)
+    fn delete<'a>(
+        &'a self,
+        credential: Option<&'a Secret<String>>,
+        account: &'a str,
+    ) -> BoxFuture<'a, Result<()>> {
+        NoAccounts.delete(credential, account)
+    }
+
+    fn second_step<'a>(
+        &'a self,
+        credential: Option<&'a Secret<String>>,
+        account: &'a str,
+        session: &'a str,
+    ) -> BoxFuture<'a, Result<SecondStep>> {
+        NoAccounts.second_step(credential, account, session)
     }
 
     fn set_password<'a>(
         &'a self,
+        credential: Option<&'a Secret<String>>,
         account: &'a str,
         password: Secret<String>,
     ) -> BoxFuture<'a, Result<()>> {
-        RefusingAccounts.set_password(account, password)
+        NoAccounts.set_password(credential, account, password)
     }
 
-    fn start_recovery<'a>(&'a self, email: &'a str) -> BoxFuture<'a, Result<()>> {
-        RefusingAccounts.start_recovery(email)
+    fn start_recovery<'a>(
+        &'a self,
+        credential: Option<&'a Secret<String>>,
+        email: &'a str,
+    ) -> BoxFuture<'a, Result<()>> {
+        NoAccounts.start_recovery(credential, email)
     }
 }
 

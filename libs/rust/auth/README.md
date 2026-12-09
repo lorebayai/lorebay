@@ -4,6 +4,13 @@
 `SignUpPolicy`, `BotCheck` and `TokenVerifier`, with their defaults, the
 `AccountInbound` operations, its state, routes, jobs and create migrations.
 It also owns the users-file store, token signing, sign-in rules and OAuth.
+`AccountStore` takes each call's optional request credential, reports
+`Option<FlowMode>` (`None` when a flow is not offered), `SecondStep`
+(`Off`, `Passed`, `Required`), and `AccountFeature::SetupLinks`, and shares
+`AccountStoreError::SetupLinksNotOffered` (`409 setup_link.not_offered`).
+`default_account_store` returns `NoAccounts` (`check_password` answers
+`Ok(None)`, `flow_mode` answers `None`, `second_step` answers `Off`), and
+`default_sign_in_methods` returns password and device-code methods.
 
 A host assembles `AuthState` through `state(&Parts)`, which reports missing
 parts. `routes()` exports API routes without a prefix; `session_routes()`

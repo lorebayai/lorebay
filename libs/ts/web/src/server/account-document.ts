@@ -13,7 +13,7 @@ import { WebApiError } from "./caller";
 const route = z.enum(["sign_in", "sign_up", "setup_link", "forgot_password"]);
 export type AccountDocumentRoute = z.output<typeof route>;
 
-const mode = z.enum(["run", "hosted"]);
+const mode = z.enum(["run", "hosted"]).nullable();
 const authDiscovery = z.object({
   surfaces: z.array(z.enum(surfaces)),
   capabilities: capabilitiesSchema
@@ -135,8 +135,8 @@ export function writeAccountDocument(
   headers.set(context.route, document.route);
   headers.set(context.released, discovery.surfaces.join(" "));
   if (signup) headers.set(context.signup, signup);
-  headers.set(context.signupMode, modes.sign_up);
-  headers.set(context.recoveryMode, modes.recovery);
+  if (modes.sign_up) headers.set(context.signupMode, modes.sign_up);
+  if (modes.recovery) headers.set(context.recoveryMode, modes.recovery);
   headers.set(context.password, flag(methods.password));
   headers.set(context.emailLink, flag(methods.email_link));
   headers.set(

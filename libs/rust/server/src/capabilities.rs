@@ -91,7 +91,7 @@ impl Readers<'_> {
                 AccountFeature::EmailVerified => Some((3, "email_verified")),
                 AccountFeature::SecondStep => Some((4, "second_step")),
                 AccountFeature::UsernameChange => Some((5, "username_change")),
-                AccountFeature::SignUp => None,
+                AccountFeature::SetupLinks | AccountFeature::SignUp => None,
             })
             .collect();
         features.sort_unstable();
@@ -126,8 +126,9 @@ impl Readers<'_> {
                 AccountFlow::SocialSignIn => "social_sign_in",
             };
             let mode = match accounts.flow_mode(flow) {
-                FlowMode::Hosted => "hosted",
-                FlowMode::Run => "run",
+                Some(FlowMode::Hosted) => Some("hosted"),
+                Some(FlowMode::Run) => Some("run"),
+                None => None,
             };
             (name.to_owned(), json!(mode))
         })

@@ -10,7 +10,7 @@ use axum::Router;
 use axum::extract::FromRef;
 use lorebay_auth::{
     AccountStore, AuthState, ConsentPages, FileUserStore, Identity, OrgTenant, PeopleSource,
-    UserStore, default_account_store, default_bot_check, default_consent_pages,
+    SignInMethod, UserStore, default_account_store, default_bot_check, default_consent_pages,
     default_sign_in_methods, default_sign_up_policy, default_token_verifier, sync_people,
 };
 use lorebay_core::{
@@ -89,14 +89,16 @@ impl Server {
         parts.insert(default_org_directory(&config.org));
         parts.insert(default_preview_renderer(&config.previews));
         parts.insert(default_rate_limit_store(&config.http));
-        parts.insert(default_sign_in_methods(&config.identity));
         parts.insert(default_sign_up_policy(&config.identity));
         parts.insert(default_token_verifier(&config.identity));
-        parts.insert(if config.users_file.is_some() {
-            PeopleSource::UsersFile
+        if config.users_file.is_some() {
+            parts.insert(default_sign_in_methods(&config.identity));
+            parts.insert(PeopleSource::UsersFile);
         } else {
-            PeopleSource::Accounts
-        });
+            // TODO(#434): offer default sign-in methods once database accounts are the store.
+            parts.insert(Vec::<Arc<dyn SignInMethod>>::new());
+            parts.insert(PeopleSource::Accounts);
+        }
         parts.insert::<Arc<dyn Clock>>(Arc::new(SystemClock));
         parts.insert::<Arc<dyn CallerPolicy>>(Arc::new(AllowAll));
         insert_sections(&mut parts, &config);
@@ -426,7 +428,7 @@ impl ServerBuilder {
 
     async fn open_library(&mut self, database: &Database) -> Result<()> {
         let users: Arc<dyn UserStore> = if let Some(path) = &self.config.users_file {
-            Arc::new(FileUserStore::load(path).await?)
+            Arc::new(FileUserStore::load(path, self.config.org.slug_or_default()).await?)
         } else {
             Arc::new(EmptyUsers)
         };

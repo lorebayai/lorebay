@@ -16,6 +16,13 @@ use crate::helpers::{
 #[tokio::test]
 async fn log_in_returns_access_and_refresh_tokens_when_password_matches() {
     let server = Server::start().await;
+    let discovery = server.get("/v1/discovery").await;
+    assert_eq!(discovery.status(), StatusCode::OK);
+    let discovery: Value = discovery.json().await.unwrap();
+    assert_eq!(
+        discovery["capabilities"]["sign_in_methods"],
+        json!({"password": true, "oidc": [], "email_link": false, "device_code": true})
+    );
     let response = server.log_in(TEST_USERNAME, TEST_PASSWORD).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()["cache-control"], "no-store");
