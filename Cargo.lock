@@ -3096,6 +3096,7 @@ dependencies = [
  "lorebay-http",
  "lorebay-jobs",
  "lorebay-problem",
+ "lorebay-testkit",
  "lorebay-types",
  "sea-orm",
  "sea-orm-migration",

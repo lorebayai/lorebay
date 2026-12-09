@@ -30,13 +30,15 @@ change and its membership and credential effects commit together through Core's
 `finish_write`, forwarding the complete operation records.
 
 User synchronization joins, restores and removes org people through each
-account's link. A first join links a new person as `member`; rejoining keeps
-the linked person's ID, name and first-added time without restoring space
-roles. Removal keeps the account, personal namespace and link. Selection holds
-the account key-share lock before Core's person-write tenant lock through
-commit. Callers carry the account's linked person in the tenant and a kind
-derived from account ownership. Account-bound request processing takes the
-account's key-share lock, the live tenant's key-share lock and the caller's
+account's link. A first join links a new person as `member` initialized from
+the account's current profile values; rejoining keeps the linked person's ID,
+name and first-added time without restoring space roles. Removal keeps the
+account, personal namespace and link. Join and restoration selection holds
+the account share lock (`FOR SHARE`), and removal holds the account key-share
+lock (`FOR KEY SHARE`), before Core's person-write tenant lock through commit.
+Callers carry the account's linked person in the tenant and a kind derived from
+account ownership. Account-bound request processing takes the account's
+key-share lock, the live tenant's key-share lock and the caller's
 link share lock before credential row locks and mutations, including replay
 revocation.
 Device requests without an account remain global; exchange rechecks their
@@ -56,7 +58,11 @@ advance hourly `last_used_at` in bounded writes and fail after 90 days unused.
 CLI and agent sign-ins, device requests, replaced refresh history and unused
 OAuth clients in batches through Core's `finish_write` using the host's
 `Clock` and `LibraryState`, locking each live tenant or owning account first
-and skipping deleted tenants. Auth and OAuth preserve typed tenant
+and skipping deleted tenants. `change_profile` updates an account's name and
+personal username in one bounded write and records a profile change; the
+leased `account_changes` job applies it to each tenant where the account has an
+active person, one write per tenant, resuming from the last tenant finished,
+and restarts when a newer change commits. Auth and OAuth preserve typed tenant
 refusals as `not_found.generic` with HTTP 404 after validating credentials.
 
 ## Usage
@@ -65,4 +71,6 @@ Run from the repository root:
 
 ```bash
 moon run libs/rust/auth:format libs/rust/auth:lint libs/rust/auth:build
+moon run libs/rust/auth:integration
+moon run libs/rust/auth:integration-postgres  # requires Docker
 ```

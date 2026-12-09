@@ -13,6 +13,29 @@ fileGroups:
     - "/libs/rust/types/src/**/*"
 
 tasks:
+  integration:
+    env:
+      LOREBAY_TEST_DATABASE: sqlite
+    inputs:
+      - "/libs/rust/testkit/src/**/*"
+    options:
+      cache: false
+  integration-postgres:
+    command: "cargo test --test api --locked"
+    env:
+      LOREBAY_TEST_DATABASE: postgres
+    inputs:
+      - "@group(rust)"
+      - "@group(rust-tests)"
+      - "/libs/rust/testkit/src/**/*"
+    options:
+      cache: false
+  lint:
+    inputs:
+      - "/libs/rust/testkit/src/**/*"
+  test:
+    inputs:
+      - "/libs/rust/testkit/src/**/*"
   generate-entities:
     command: "bash ci/generate-entities.sh auth"
     inputs:

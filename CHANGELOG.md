@@ -295,6 +295,14 @@ that depends on a crate under `libs/rust/` can observe.
   is in that space. `space_of_target` answers a target's space as a
   `TargetSpace`, its ID and name, without a lock, only to a caller in that
   space, and `None` otherwise.
+- **Breaking:** `create_accounts` adds `account_change` (in `OSS_TABLES`),
+  adds `account.updated_at` (set on account creation and name changes), and
+  bounds `account.name` to 1–100 characters; recreate existing databases.
+  `WriteOperation` adds `ChangeProfile`. Core adds `TenantSlug::as_str` and
+  `lock_tenant_for_rename`. Auth adds `change_profile` and the leased
+  `account_changes` job, which renames an account's person in each tenant, and
+  updates the users-file first join to take the account's current username and
+  name.
 - **Breaking:** `lorebay_auth` removes `UserStore`, `FileUserStore` and
   `sync_people` in favor of `UsersFileAccounts` (password `AccountStore`) and
   Host-injected `UsersFileAccountMap` (`lorebayd_users_file_account` under

@@ -120,7 +120,20 @@ pub(super) enum Account {
     SignedOutBefore,
     Table,
     TimeZone,
+    UpdatedAt,
     UsernameConfirmedAt,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum AccountChange {
+    AccountId,
+    CreatedAt,
+    FinishedTenantId,
+    Id,
+    Kind,
+    Revision,
+    Table,
+    UpdatedAt,
 }
 
 #[derive(DeriveIden)]

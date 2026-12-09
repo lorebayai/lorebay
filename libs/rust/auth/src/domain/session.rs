@@ -15,12 +15,13 @@ use uuid::Uuid;
 
 use super::account::account_scoped_record;
 use super::person_sign_in::{
-    LoginError, PasswordAttemptError, Tokens, begin_write, check_password_attempt, issue_tokens,
+    LoginError, PasswordAttemptError, Tokens, check_password_attempt, issue_tokens,
     new_refresh_token,
 };
 use super::primary_key;
 use super::stored::{DAY_MILLIS, stored_time, truncate_hour, wire_time};
 use super::token::{TokenKind, TokenSubject};
+use super::write::{PreparedWrite, finish_write};
 use crate::AuthState;
 use crate::entity::{refresh_token_history, session};
 use crate::rate_limit::{RateLimitError, reset_rate_limit};
@@ -107,30 +108,19 @@ pub(crate) async fn create_password_session(
             .await
             .map_err(|error| map_attempt_error(state, error))?;
 
-    let transaction = begin_write(&state.database).await?;
-    let outcome = write_session_and_device(state, &transaction, account_id, &input).await;
-    let created = match outcome {
-        Ok(result) => result,
-        Err(error) => {
-            if let Err(rollback_error) = transaction.rollback().await {
-                tracing::warn!(%rollback_error, "could not roll back failed session creation");
-            }
-            return Err(error);
-        }
-    };
-    state
-        .library
-        .finish_write(
-            transaction,
-            &[account_scoped_record(
+    let transaction = state.database.begin_write().await?;
+    let outcome = write_session_and_device(state, &transaction, account_id, &input)
+        .await
+        .map(|created| {
+            let record = account_scoped_record(
                 WriteOperation::CreateSession,
                 account_id,
                 "session",
                 created.session_id,
-            )],
-            None,
-        )
-        .await?;
+            );
+            PreparedWrite::records(created, vec![record])
+        });
+    let created = finish_write(&state.library, transaction, outcome, "session creation").await?;
     reset_rate_limit(state.identity.rate_limits.as_ref(), &address_key)
         .await
         .map_err(rate_limit_unavailable)?;

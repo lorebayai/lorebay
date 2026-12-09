@@ -17,12 +17,14 @@ use lorebay_core::{
 use lorebay_types::RESERVED_WORDS;
 use sea_orm::{DbBackend, TransactionTrait};
 use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
+use tokio::time::timeout;
 use uuid::Uuid;
 
 use super::helpers::{
     FIRST_TENANT_ID, Fixture, Gates, OTHER_TENANT_ID, PERSON_ID, Pause, Records, SECOND_TENANT_ID,
-    TENANT_ID, new_space, next_pid, now_millis, spawn_tenant, wait_until_after, with_postgres,
-    with_sqlite,
+    TENANT_ID, TIMEOUT, new_space, next_pid, now_millis, spawn_tenant, wait_until_after,
+    with_postgres, with_sqlite,
 };
 
 #[tokio::test]
@@ -1522,11 +1524,14 @@ async fn tenant_lock_races(fixture: &Fixture, other: &Fixture) -> anyhow::Result
             super::helpers::register(&fixture.state, &fixture.agent, &task).await;
             super::helpers::age_files(fixture).await;
         }
-        for (reverse, mode) in [(false, mode), (true, "FOR UPDATE")] {
-            if reverse && matches!(writer, CoreWriter::Cleanup) {
+        for (order, mode) in [
+            (RaceOrder::RenameFirst, mode),
+            (RaceOrder::ChildFirst, "FOR NO KEY UPDATE"),
+        ] {
+            if order == RaceOrder::ChildFirst && matches!(writer, CoreWriter::Cleanup) {
                 continue;
             }
-            active_lock_race(fixture, other, &task, &bob, (writer, reverse, mode)).await?;
+            active_lock_race(fixture, other, &task, &bob, (writer, order, mode)).await?;
         }
     }
     let tx = fixture.database.begin().await?;
@@ -1704,34 +1709,52 @@ fn assert_writer_refuses_deleted_tenant(error: &anyhow::Error) {
     );
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RaceOrder {
+    ChildFirst,
+    RenameFirst,
+}
+
+#[derive(Clone, Copy)]
+enum ActiveActor {
+    Child(CoreWriter),
+    Rename,
+}
+
+impl RaceOrder {
+    fn actors(self, writer: CoreWriter) -> (ActiveActor, ActiveActor) {
+        match self {
+            Self::ChildFirst => (ActiveActor::Child(writer), ActiveActor::Rename),
+            Self::RenameFirst => (ActiveActor::Rename, ActiveActor::Child(writer)),
+        }
+    }
+}
+
 async fn active_lock_race(
     fixture: &Fixture,
     other: &Fixture,
     task: &lorebay_core::CreatedTask,
     bob: &str,
-    (writer, reverse, mode): (CoreWriter, bool, &str),
+    (writer, order, mode): (CoreWriter, RaceOrder, &str),
 ) -> anyhow::Result<()> {
     let pause = Pause::default();
-    let state = fixture.state_with(
-        Gates {
-            before_commit: Some(pause.gate()),
-            ..Gates::default()
-        },
-        false,
-    );
-    let run = |state: LibraryState, child: bool| {
-        let caller = fixture.agent.clone();
-        let task_id = task.task_id.expose().to_owned();
-        let username = format!("person-{bob}");
-        tokio::spawn(async move {
-            if child {
-                active_child_write(&state, &caller, &task_id, &username, writer).await
-            } else {
-                rename_active_tenant(&state).await
-            }
-        })
+    let gates = Gates {
+        before_commit: Some(pause.gate()),
+        ..Gates::default()
     };
-    let first = run(state, reverse);
+    let state = fixture.state_with(gates, false);
+    let username = format!("person-{bob}");
+    let run = |state, actor| {
+        spawn_active_writer(
+            state,
+            &fixture.agent,
+            task.task_id.expose(),
+            &username,
+            actor,
+        )
+    };
+    let (first_actor, second_actor) = order.actors(writer);
+    let first = run(state, first_actor);
     pause.reached().await;
     let postgres = fixture.database.get_database_backend() == DbBackend::Postgres;
     if !postgres {
@@ -1742,8 +1765,15 @@ async fn active_lock_race(
     } else {
         (other.state.clone(), mpsc::unbounded_channel().1)
     };
-    let competing = run(state.clone(), !reverse);
-    let competing = if postgres {
+    let competing = run(state.clone(), second_actor);
+    let competing = if postgres && !matches!(writer, CoreWriter::Counter | CoreWriter::Person) {
+        timeout(TIMEOUT, competing)
+            .await
+            .context("FOR KEY SHARE child must not block rename")???;
+        pause.release();
+        first.await??;
+        return Ok(());
+    } else if postgres {
         fixture
             .wait_for_tenant_lock(waiting_pid(&mut pid, writer).await, mode)
             .await;
@@ -1759,12 +1789,32 @@ async fn active_lock_race(
     };
     pause.release();
     first.await??;
-    match competing {
-        Some(competing) => competing.await??,
-        None => run(state, !reverse).await??,
+    if let Some(competing) = competing {
+        competing.await??;
+    } else {
+        run(state, second_actor).await??;
     }
-
     Ok(())
+}
+
+fn spawn_active_writer(
+    state: LibraryState,
+    caller: &Caller,
+    task_id: &str,
+    username: &str,
+    actor: ActiveActor,
+) -> JoinHandle<anyhow::Result<()>> {
+    let caller = caller.clone();
+    let task_id = task_id.to_owned();
+    let username = username.to_owned();
+    tokio::spawn(async move {
+        match actor {
+            ActiveActor::Child(writer) => {
+                active_child_write(&state, &caller, &task_id, &username, writer).await
+            }
+            ActiveActor::Rename => rename_active_tenant(&state).await,
+        }
+    })
 }
 
 async fn rename_active_tenant(state: &LibraryState) -> anyhow::Result<()> {

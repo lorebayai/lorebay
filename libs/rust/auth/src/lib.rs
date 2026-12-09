@@ -13,6 +13,7 @@ pub use domain::{
     credential_cleanup::{CredentialCleanupError, RemovedCredentials, remove_expired_credentials},
     password::hash_password,
     person_sign_in::Identity,
+    profile::{ProfileChange, ProfileError, change_profile},
     users::{UsersFileAccountMap, UsersFileAccounts},
 };
 

@@ -591,6 +591,7 @@ pub enum WriteOperation {
     ChangeKnowledgeEntry,
     ChangeMember,
     ChangePerson,
+    ChangeProfile,
     ChangeSpace,
     ChangeTask,
     ChangeTenant,

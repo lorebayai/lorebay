@@ -27,22 +27,30 @@ impl<C: ConnectionTrait> AccountRepository<'_, C> {
     }
 
     pub async fn lock_key_share(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
-        let mut query = Entity::find_by_id(id);
-        if self.connection.get_database_backend() == DbBackend::Postgres {
-            query = query.lock(LockType::KeyShare);
-        }
-        query.one(self.connection).await
+        self.lock_with(id, LockType::KeyShare).await
+    }
+
+    pub async fn lock_share(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
+        self.lock_with(id, LockType::Share).await
     }
 
     pub async fn lock_for_no_key_update(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
+        self.lock_with(id, LockType::NoKeyUpdate).await
+    }
+
+    async fn lock_with(&self, id: Uuid, mode: LockType) -> Result<Option<Model>, DbErr> {
         let mut query = Entity::find_by_id(id);
         if self.connection.get_database_backend() == DbBackend::Postgres {
-            query = query.lock(LockType::NoKeyUpdate);
+            query = query.lock(mode);
         }
         query.one(self.connection).await
     }
 
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.insert(self.connection).await
+    }
+
+    pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {
+        model.update(self.connection).await
     }
 }

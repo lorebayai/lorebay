@@ -14,6 +14,7 @@ pub(crate) struct Migration;
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager.create_table(account()).await?;
+        manager.create_table(account_change()).await?;
         manager.create_table(account_identity()).await?;
         manager.create_table(account_person()).await?;
         manager.create_table(person_sign_in()).await?;
@@ -137,6 +138,7 @@ fn account() -> TableCreateStatement {
         .col(uuid_null(Account::PhotoObjectId))
         .col(timestamp_with_time_zone_null(Account::SignedOutBefore))
         .col(timestamp_with_time_zone(Account::CreatedAt))
+        .col(timestamp_with_time_zone(Account::UpdatedAt))
         .index(
             Index::create()
                 .name("account_namespace_tenant_id_key")
@@ -149,10 +151,46 @@ fn account() -> TableCreateStatement {
                 .unique()
                 .col(Account::EmailKey),
         )
+        .check(("account_name_check", length(Account::Name).between(1, 100)))
         .foreign_key(
             ForeignKey::create()
                 .name("account_namespace_tenant_id_fkey")
                 .from(Account::Table, Account::NamespaceTenantId)
+                .to(SpaceTenant::Table, SpaceTenant::Id),
+        )
+        .to_owned()
+}
+
+fn account_change() -> TableCreateStatement {
+    Table::create()
+        .table(AccountChange::Table)
+        .col(uuid(AccountChange::Id))
+        .primary_key(
+            Index::create()
+                .name("account_change_pkey")
+                .col(AccountChange::Id),
+        )
+        .col(uuid(AccountChange::AccountId))
+        .col(text(AccountChange::Kind))
+        .col(big_integer(AccountChange::Revision))
+        .col(uuid_null(AccountChange::FinishedTenantId))
+        .col(timestamp_with_time_zone(AccountChange::CreatedAt))
+        .col(timestamp_with_time_zone(AccountChange::UpdatedAt))
+        .index(
+            Index::create()
+                .name("account_change_account_id_kind_key")
+                .unique()
+                .col(AccountChange::AccountId)
+                .col(AccountChange::Kind),
+        )
+        .check((
+            "account_change_kind_check",
+            Expr::col(AccountChange::Kind).is_in(["deletion", "profile"]),
+        ))
+        .foreign_key(
+            ForeignKey::create()
+                .name("account_change_finished_tenant_id_fkey")
+                .from(AccountChange::Table, AccountChange::FinishedTenantId)
                 .to(SpaceTenant::Table, SpaceTenant::Id),
         )
         .to_owned()

@@ -14,6 +14,7 @@ use lorebay_types::{Clock, Parts, Secret, sha256_hex, unix_millis};
 use sea_orm::sea_query::{Expr, Query, UnionType};
 use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, Set, TransactionTrait};
 use thiserror::Error;
+use tokio::sync::Notify;
 use typed_builder::TypedBuilder;
 
 use super::access::{
@@ -71,6 +72,8 @@ pub struct Identity {
     pub(crate) registration_window: FixedRateLimit,
     pub(crate) device_window: FixedRateLimit,
     pub(crate) device_verification_window: FixedRateLimit,
+    #[builder(default = Arc::new(Notify::new()))]
+    pub(crate) account_changes: Arc<Notify>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -120,6 +123,7 @@ impl Identity {
                 config.device_verification_rate_window_seconds,
                 "device_verification_rate_limit",
             )?)
+            .account_changes(Arc::new(Notify::new()))
             .build())
     }
 
@@ -219,7 +223,7 @@ pub(crate) async fn log_in(
 ) -> Result<Tokens, LoginError> {
     let (address_key, account_id) =
         check_password_attempt(state, address, &username, &password).await?;
-    let transaction = begin_write(database).await?;
+    let transaction = database.begin_write().await?;
     let tenant = state.org_tenant.get().ok_or(LoginError::Unauthorized)?;
     let link = lock_account_link(&transaction, account_id, tenant).await?;
     let person = active_linked_person(&transaction, tenant, link)
@@ -274,7 +278,7 @@ pub(crate) async fn refresh(
     database: &Database,
     token: &str,
 ) -> Result<Tokens, LoginError> {
-    let transaction = begin_write(database).await?;
+    let transaction = database.begin_write().await?;
     let hash = Secret::from(sha256_hex(token));
     let target = prepare_refresh(state, &transaction, &hash, CLI_CLIENT_ID)
         .await?
@@ -432,7 +436,7 @@ pub(crate) async fn rotate_refresh(
 
 pub(crate) async fn log_out(database: &Database, caller: VerifiedCaller) -> Result<(), LoginError> {
     let caller = caller.person()?;
-    let transaction = begin_write(database).await?;
+    let transaction = database.begin_write().await?;
     lock_account_link(
         &transaction,
         require_stored_id(&caller.account_id)?,
@@ -490,7 +494,7 @@ pub(crate) async fn verify(
     transaction.commit().await?;
     let current_hour = truncate_hour(now);
     if truncate_hour(wire_time(sign_in.last_used_at)) != current_hour {
-        let write = begin_write(database).await?;
+        let write = database.begin_write().await?;
         PersonSignInRepository::builder()
             .connection(&write)
             .build()
@@ -571,10 +575,6 @@ pub(crate) fn new_refresh_token() -> anyhow::Result<Secret<String>> {
 
 pub(crate) fn sign_in_expiry(state: &AuthState, now: i64) -> i64 {
     now + Duration::from_secs(state.config.refresh_token_lifetime_seconds).as_millis() as i64
-}
-
-pub(super) async fn begin_write(database: &Database) -> Result<DatabaseTransaction, LoginError> {
-    Ok(database.begin_write().await?)
 }
 
 async fn active_username(

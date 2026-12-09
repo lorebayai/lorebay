@@ -59,6 +59,7 @@ pub enum RunMode {
 /// | 9 | `notifications_retention` | `NOTIFICATIONS_RETENTION_LEASE` | `lorebay-notifications` |
 /// | 10 | `events.notifications_rebuild` (even generations) | `NOTIFICATIONS_REBUILD_LEASE` | `lorebay-notifications` |
 /// | 11 | `sign_in_cleanup` | `SIGN_IN_CLEANUP_LEASE` | `lorebay-auth` |
+/// | 12 | `account_changes` | `ACCOUNT_CHANGES_LEASE` | `lorebay-auth` |
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct LeaseKey {
     class: i32,

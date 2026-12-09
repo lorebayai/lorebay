@@ -40,6 +40,12 @@ impl TenantDetails {
 #[derive(Clone, Debug)]
 pub struct TenantSlug(pub(super) String);
 
+impl TenantSlug {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 impl TryFrom<String> for TenantSlug {
     type Error = TenantInputError;
 

@@ -453,7 +453,12 @@ async fn sync_member_under_locks(
             .with_subscriber(boundary.dispatch()),
     );
     if postgres {
-        assert_account_before_tenant(observer, tenant).await?;
+        let mode = if operation == WriteOperation::AddPerson {
+            "FOR SHARE"
+        } else {
+            "FOR KEY SHARE"
+        };
+        assert_account_before_tenant(observer, tenant, mode).await?;
     } else {
         boundary.wait(1).await?;
     }
@@ -471,11 +476,15 @@ async fn sync_member_under_locks(
     Ok(())
 }
 
-async fn assert_account_before_tenant(observer: &DatabaseConnection, tenant: Uuid) -> Result<()> {
+async fn assert_account_before_tenant(
+    observer: &DatabaseConnection,
+    tenant: Uuid,
+    mode: &str,
+) -> Result<()> {
     wait_for_database_lock_waiters(observer, 1, |waiting| {
         waiting[0].contains("\"account\"")
             && !waiting[0].contains("account_person")
-            && waiting[0].contains("FOR KEY SHARE")
+            && waiting[0].contains(mode)
     })
     .await
     .context("account lock waiter missing")?;
@@ -1758,6 +1767,7 @@ async fn credential_step_removing(
         assert_account_before_tenant(
             auth.database.connection(),
             Uuid::parse_str(auth.org_tenant.get().unwrap())?,
+            "FOR KEY SHARE",
         )
         .await?;
     } else {

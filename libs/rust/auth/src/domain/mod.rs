@@ -5,6 +5,7 @@ pub(crate) use user_directory::*;
 
 pub(crate) mod access;
 pub(crate) mod account;
+pub(crate) mod account_change;
 pub(crate) mod agents;
 pub(crate) mod authorization;
 pub(crate) mod caller;
@@ -17,8 +18,10 @@ pub(crate) mod oauth_token;
 pub(crate) mod password;
 pub(crate) mod people_admin;
 pub(crate) mod person_sign_in;
+pub(crate) mod profile;
 pub(crate) mod session;
 pub(crate) mod stored;
 pub(crate) mod token;
 mod user_directory;
 pub(crate) mod users;
+mod write;
