@@ -789,20 +789,17 @@ async fn assert_mismatched_replay_preserves_cli_sign_in(server: &Server, person:
 
 async fn assert_mismatched_device_poll_preserves_interval() {
     let server = Server::configured(|config| {
-        config["identity"]["device_poll_interval_seconds"] = json!(1);
+        config["identity"]["device_poll_interval_seconds"] = json!(2);
     })
     .await;
     let person = server.tokens().await;
-    let device = server
-        .client
-        .post(format!("http://{}{}", server.address, oauth("/device")))
-        .form(&[("client_id", CLI_CLIENT)])
-        .send()
-        .await
-        .unwrap()
-        .json::<Value>()
-        .await
-        .unwrap();
+    let device = request_device_code(&server).await;
+    let device_code = device["device_code"].as_str().unwrap();
+    assert_oauth_error(
+        poll_device(&server, device_code, None).await,
+        "authorization_pending",
+    )
+    .await;
     let decision = server
         .internal(
             Method::POST,
@@ -818,34 +815,41 @@ async fn assert_mismatched_device_poll_preserves_interval() {
         .await
         .unwrap();
     assert_eq!(decision.status(), StatusCode::OK);
-    let device_code = device["device_code"].as_str().unwrap();
     let personal = format!("{}/alice", server.mcp_resource);
     let team = format!("{}/team", server.mcp_resource);
     assert_oauth_error(
-        server
-            .token_request(&[
-                ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
-                ("client_id", CLI_CLIENT),
-                ("device_code", device_code),
-                ("resource", &personal),
-            ])
-            .await,
+        poll_device(&server, device_code, Some(&personal)).await,
         "invalid_target",
     )
     .await;
-    sleep(Duration::from_millis(1100)).await;
-    assert_tokens(
-        server
-            .token_request(&[
-                ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
-                ("client_id", CLI_CLIENT),
-                ("device_code", device_code),
-                ("resource", &team),
-            ])
-            .await,
-    )
-    .await;
+    sleep(Duration::from_millis(2100)).await;
+    assert_tokens(poll_device(&server, device_code, Some(&team)).await).await;
     server.stop().await;
+}
+
+async fn request_device_code(server: &Server) -> Value {
+    server
+        .client
+        .post(format!("http://{}{}", server.address, oauth("/device")))
+        .form(&[("client_id", CLI_CLIENT)])
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap()
+}
+
+async fn poll_device(server: &Server, device_code: &str, resource: Option<&str>) -> Response {
+    let mut form = vec![
+        ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+        ("client_id", CLI_CLIENT),
+        ("device_code", device_code),
+    ];
+    if let Some(resource) = resource {
+        form.push(("resource", resource));
+    }
+    server.token_request(&form).await
 }
 
 #[tokio::test]
