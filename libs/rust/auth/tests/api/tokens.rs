@@ -15,7 +15,6 @@ use lorebay_auth::{
     token_verifier,
 };
 use lorebay_core::{CallerError, TenantKind, TenantSlug, person_by_id};
-use lorebay_problem::Problem;
 use lorebay_types::{Bases, Parts};
 use sea_orm::TransactionTrait;
 use serde_json::{Value, json};
@@ -416,20 +415,19 @@ async fn assert_bound_org_token(state: &AuthState, jwt: &str, org_a: Uuid) -> Re
     )
     .await?;
     assert_eq!(ok["items"][0]["username"], "alice");
-    let refused = auth_request(
-        state,
-        Method::GET,
-        "/namespaces/org-b/people",
-        json!({}),
-        Some(jwt),
+    let problem = response_json(
+        auth_request(
+            state,
+            Method::GET,
+            "/namespaces/org-b/people",
+            json!({}),
+            Some(jwt),
+        )
+        .await?,
+        StatusCode::NOT_FOUND,
     )
     .await?;
-    assert_eq!(refused.status(), StatusCode::NOT_FOUND);
-    let problem = refused
-        .extensions()
-        .get::<Box<Problem>>()
-        .context("missing Problem extension on 404 response")?;
-    assert_eq!(problem.code.code, "not_found.generic");
+    assert_eq!(problem["code"], "not_found.generic");
     Ok(())
 }
 
