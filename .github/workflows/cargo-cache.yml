@@ -49,10 +49,15 @@ jobs:
         run: moon run :lint :build --query "taskToolchain=rust"
       - name: Build Test Targets
         if: steps.cargo-cache.outputs.cache-hit != 'true'
-        run: moon run :test :integration --query "taskToolchain=rust && project!=[libs/rust/renderer,lorebay-renderer]" -- --no-run
+        run: moon run :test :integration :integration-postgres --query "taskToolchain=rust && project!=[libs/rust/renderer,lorebay-renderer]" -- --no-run
       - name: Build Renderer Tests
         if: steps.cargo-cache.outputs.cache-hit != 'true'
         run: cargo test --package lorebay-renderer --locked --no-run
+      # A batch builds its own dependency variants; this warms each whole-shard batch, which PRs that affect a whole shard run.
+      # --no-run runs no task dependencies; the steps above have built libs/ts/pages, which the daemon embeds.
+      - name: Build Batch Targets
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: moon run root:integration-batch root:integration-postgres-batch -- all --no-run
 
   renderer:
     runs-on: ubuntu-latest
