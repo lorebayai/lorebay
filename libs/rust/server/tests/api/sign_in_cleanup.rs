@@ -9,6 +9,7 @@ use lorebay_core::{
     NewTenant, OperationWriteRecord, TenantDetails, TenantKind, TenantSlug, WriteOperation,
     WriteScope, create_tenant, delete_tenant,
 };
+use lorebay_storage::{ErasureRegistry, purge_functions};
 use lorebay_types::{sha256_hex, unix_millis};
 use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
 use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, LockBehavior, LockType, Query};
@@ -186,8 +187,11 @@ async fn seed_deleted_tenant_rows(auth: &AuthState) -> Result<String> {
         epoch_time()?,
     )
     .await?;
+    let registry = ErasureRegistry::new(purge_functions(), Vec::new())?;
     auth.library
-        .run_write(async |write| delete_tenant(write, None, &deleted_tenant, TenantKind::Org).await)
+        .run_write(async |write| {
+            delete_tenant(write, None, &deleted_tenant, TenantKind::Org, &registry).await
+        })
         .await?;
     Ok(hidden_client)
 }

@@ -66,7 +66,12 @@ pub(crate) async fn list(
     let mut records = AgentSignInRepository::builder()
         .connection(&transaction)
         .build()
-        .list(account_id, after.as_deref(), options.page_size + 1)
+        .list(
+            account_id,
+            &person.tenant_id,
+            after.as_deref(),
+            options.page_size + 1,
+        )
         .await?;
     let has_more = records.len() as u64 > options.page_size;
     records.truncate(options.page_size as usize);
@@ -102,7 +107,7 @@ pub(crate) async fn revoke(
     let deleted = AgentSignInRepository::builder()
         .connection(&transaction)
         .build()
-        .delete_by_name(caller.account_id(), name)
+        .delete_by_name(caller.account_id(), &person.tenant_id, name)
         .await?;
     if deleted == 0 {
         return Err(AgentError::NotFound(name.to_owned()));

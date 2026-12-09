@@ -21,6 +21,7 @@ getrandom.workspace = true
 http.workspace = true
 lorebay-database.workspace = true
 lorebay-jobs.workspace = true
+lorebay-storage.workspace = true
 lorebay-types.workspace = true
 sea-orm = { workspace = true, features = ["with-chrono", "with-json", "with-uuid"] }
 sea-orm-migration = { workspace = true, features = ["with-chrono", "with-uuid"] }

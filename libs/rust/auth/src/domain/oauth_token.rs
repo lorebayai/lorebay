@@ -109,14 +109,14 @@ async fn exchange_code(
     let repository = OauthCodeRepository::builder()
         .connection(&transaction)
         .build();
-    let code = lock_code(state, &transaction, &input).await?;
+    let code = lock_code(&transaction, &input).await?;
     let now = now_millis().map_err(anyhow::Error::from)?;
     if code.exchanged_at.is_some() {
         end_code_sign_in(&transaction, &code).await?;
         database.commit_write(transaction).await?;
         return Err(TokenError::InvalidGrant);
     }
-    let account = active_account(state, &transaction, &code.account_id.to_string()).await?;
+    let account = active_account(&transaction, code.account_id, code.tenant_id).await?;
     let is_cli = code.oauth_client_id.is_none();
     if let Some(id) = &code.replaces_sign_in_id {
         AgentSignInRepository::builder()
@@ -144,7 +144,6 @@ async fn exchange_code(
 }
 
 async fn lock_code(
-    state: &AuthState,
     transaction: &DatabaseTransaction,
     input: &CodeExchange,
 ) -> Result<Code, TokenError> {
@@ -164,8 +163,8 @@ async fn lock_code(
     {
         return Err(TokenError::InvalidGrant);
     }
-    let tenant = state.org_tenant.get().ok_or(TokenError::InvalidGrant)?;
-    if let Err(error) = lock_account_link(transaction, discovered.account_id, tenant).await {
+    let tenant = discovered.tenant_id.to_string();
+    if let Err(error) = lock_account_link(transaction, discovered.account_id, &tenant).await {
         return Err(match error {
             TenantError::NotFound if discovered.exchanged_at.is_some() => TokenError::InvalidGrant,
             error => error.into(),
@@ -175,10 +174,9 @@ async fn lock_code(
     let code = checked_code(
         transaction,
         input,
-        repository
-            .by_hash(&hash)
-            .await?
-            .filter(|code| code.account_id == discovered.account_id),
+        repository.by_hash(&hash).await?.filter(|code| {
+            code.account_id == discovered.account_id && code.tenant_id == discovered.tenant_id
+        }),
         now,
     )
     .await?;
@@ -263,7 +261,14 @@ async fn refresh_agent(
                 && wire_time(row.refresh_expires_at) > now
         })
         .ok_or(TokenError::InvalidGrant)?;
-    let account = active_account(state, transaction, &sign_in.account_id.to_string()).await?;
+    // TODO(#351): read the tenant from the agent sign-in.
+    let tenant_id = state.org_tenant.get().ok_or(TokenError::InvalidGrant)?;
+    let account = active_account(
+        transaction,
+        sign_in.account_id,
+        require_stored_id(tenant_id)?,
+    )
+    .await?;
     let refresh_token = new_refresh_token()?;
     let tokens = issue_tokens(
         state,
@@ -323,13 +328,11 @@ async fn refresh_tokens(
 }
 
 async fn active_account(
-    state: &AuthState,
     connection: &DatabaseTransaction,
-    id: &str,
+    account_id: Uuid,
+    tenant_id: Uuid,
 ) -> Result<Person, TokenError> {
-    // TODO(#351): read the tenant from the agent sign-in.
-    let tenant_id = state.org_tenant.get().ok_or(TokenError::InvalidGrant)?;
-    linked_person(connection, require_stored_id(id)?, tenant_id)
+    linked_person(connection, account_id, &tenant_id.to_string())
         .await?
         .ok_or(TokenError::InvalidGrant)
 }

@@ -5,8 +5,8 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::{delete_matching_ids, expired_owner_page};
-use crate::domain::stored::{stored_id, stored_time};
+use super::{delete_in_tenant, delete_matching_ids, expired_owner_page};
+use crate::domain::stored::stored_time;
 use crate::entity::oauth_code::{ActiveModel, Column, Entity, Model};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -70,11 +70,18 @@ impl<C: ConnectionTrait> OauthCodeRepository<'_, C> {
         delete_matching_ids::<Entity>(self.connection, Column::Id, ids, filter, |row| row.id).await
     }
 
-    pub async fn delete_by_accounts(&self, ids: &[String]) -> Result<(), DbErr> {
-        Entity::delete_many()
-            .filter(Column::AccountId.is_in(ids.iter().filter_map(|id| stored_id(id))))
-            .exec(self.connection)
-            .await?;
-        Ok(())
+    pub async fn delete_in_tenant(
+        &self,
+        tenant_id: Uuid,
+        account_id: Option<Uuid>,
+    ) -> Result<(), DbErr> {
+        delete_in_tenant::<Entity>(
+            self.connection,
+            Column::TenantId,
+            Column::AccountId,
+            tenant_id,
+            account_id,
+        )
+        .await
     }
 }

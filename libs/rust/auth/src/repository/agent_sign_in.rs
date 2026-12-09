@@ -6,7 +6,7 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::{delete_matching_ids, expired_owner_page, no_refresh_history};
+use super::{delete_in_tenant, delete_matching_ids, expired_owner_page, no_refresh_history};
 use crate::domain::id::decode_random_id;
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::agent_sign_in::{ActiveModel, Column, Entity, Model};
@@ -22,10 +22,13 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
     pub async fn list(
         &self,
         account_id: &str,
+        tenant_id: &str,
         after: Option<&str>,
         limit: u64,
     ) -> Result<Vec<(Model, Option<oauth_client::Model>)>, DbErr> {
-        let mut query = Entity::find().filter(Column::AccountId.eq(stored_id(account_id)));
+        let mut query = Entity::find()
+            .filter(Column::AccountId.eq(stored_id(account_id)))
+            .filter(Column::TenantId.eq(stored_id(tenant_id)));
         if let Some(name) = after {
             query = query.filter(Column::Name.gt(name));
         }
@@ -37,9 +40,15 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
             .await
     }
 
-    pub async fn delete_by_name(&self, account_id: &str, name: &str) -> Result<u64, DbErr> {
+    pub async fn delete_by_name(
+        &self,
+        account_id: &str,
+        tenant_id: &str,
+        name: &str,
+    ) -> Result<u64, DbErr> {
         Ok(Entity::delete_many()
             .filter(Column::AccountId.eq(stored_id(account_id)))
+            .filter(Column::TenantId.eq(stored_id(tenant_id)))
             .filter(Column::Name.eq(name))
             .exec(self.connection)
             .await?
@@ -160,12 +169,19 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
         query.into_tuple::<Uuid>().all(self.connection).await
     }
 
-    pub async fn delete_by_accounts(&self, ids: &[String]) -> Result<(), DbErr> {
-        Entity::delete_many()
-            .filter(Column::AccountId.is_in(ids.iter().filter_map(|id| stored_id(id))))
-            .exec(self.connection)
-            .await?;
-        Ok(())
+    pub async fn delete_in_tenant(
+        &self,
+        tenant_id: Uuid,
+        account_id: Option<Uuid>,
+    ) -> Result<(), DbErr> {
+        delete_in_tenant::<Entity>(
+            self.connection,
+            Column::TenantId,
+            Column::AccountId,
+            tenant_id,
+            account_id,
+        )
+        .await
     }
 }
 

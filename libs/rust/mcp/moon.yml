@@ -9,4 +9,5 @@ fileGroups:
     - "/libs/rust/http/src/**/*"
     - "/libs/rust/jobs/src/**/*"
     - "/libs/rust/problem/src/**/*"
+    - "/libs/rust/storage/src/**/*"
     - "/libs/rust/types/src/**/*"

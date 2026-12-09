@@ -14,6 +14,7 @@ pub use domain::{
     password::hash_password,
     person_sign_in::Identity,
     profile::{ProfileChange, ProfileError, change_profile},
+    tenant_deletion::{TenantDeletionError, delete_org_tenant},
     users::{UsersFileAccountMap, UsersFileAccounts},
 };
 

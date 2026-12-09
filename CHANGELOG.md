@@ -295,6 +295,20 @@ that depends on a crate under `libs/rust/` can observe.
   is in that space. `space_of_target` answers a target's space as a
   `TargetSpace`, its ID and name, without a lock, only to a caller in that
   space, and `None` otherwise.
+- **Breaking:** `delete_tenant` takes an `ErasureRegistry` and returns its
+  `ErasureRecord`; a repeat erases again and succeeds. **Breaking:**
+  `AuthState` gains `erasure` and `blobs`, and `lorebay_auth::state(&Parts)`
+  requires an `ErasureRegistry` and an `Arc<dyn BlobStore>` in `Parts` (the
+  server already puts both there). New `lorebay_auth::delete_org_tenant` deletes
+  an org, erases its scope key, ends its sign-ins and journals the erasure.
+  Removing a person from an org ends their sign-ins in that org only.
+- **Breaking:** Agent replacement, listing and revocation stay inside the
+  caller's tenant: `POST /authorization-decision` with `replace_existing` now
+  answers `agent_name: taken` when an active agent with that name belongs to
+  another org, `GET /agents` lists only the caller tenant's agents, and
+  `DELETE /agents/{name}` now answers `agent.not_found` for another org's
+  agent. Exchanging an authorization code at `POST /oauth/token` now guards
+  and checks the code's stored tenant instead of the endpoint's org handle.
 - **Breaking:** `create_accounts` adds `account_change` (in `OSS_TABLES`),
   adds `account.updated_at` (set on account creation and name changes), and
   bounds `account.name` to 1–100 characters; recreate existing databases.

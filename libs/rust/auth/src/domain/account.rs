@@ -16,14 +16,11 @@ use uuid::Uuid;
 
 use super::account_change::read_personal_slug;
 use super::stored::stored_time;
+use super::tenant_deletion::delete_tenant_credentials;
 use super::users::{UsersFileAccountMap, UsersFileAccounts};
 use super::write::{PreparedWrite, finish_write};
 use super::{primary_key, stored::require_stored_id};
 use crate::entity::{account, account_person};
-use crate::repository::agent_sign_in::AgentSignInRepository;
-use crate::repository::device_sign_in_request::DeviceSignInRequestRepository;
-use crate::repository::oauth_code::OauthCodeRepository;
-use crate::repository::person_sign_in::PersonSignInRepository;
 use crate::repository::{account::AccountRepository, account_person::AccountPersonRepository};
 use crate::{AuthState, begin_org_write};
 
@@ -374,28 +371,12 @@ pub(super) async fn remove_credentials(
     person: &Person,
     account: Uuid,
 ) -> Result<()> {
-    let account = account.to_string();
-    let ids = from_ref(&account);
-    DeviceSignInRequestRepository::builder()
-        .connection(transaction)
-        .build()
-        .delete_by_accounts(ids)
-        .await?;
     delete_memberships_by_accounts(transaction, &person.tenant_id, from_ref(&person.id)).await?;
-    OauthCodeRepository::builder()
-        .connection(transaction)
-        .build()
-        .delete_by_accounts(ids)
-        .await?;
-    AgentSignInRepository::builder()
-        .connection(transaction)
-        .build()
-        .delete_by_accounts(ids)
-        .await?;
-    PersonSignInRepository::builder()
-        .connection(transaction)
-        .build()
-        .delete_by_accounts(ids)
-        .await?;
+    delete_tenant_credentials(
+        transaction,
+        require_stored_id(&person.tenant_id)?,
+        Some(account),
+    )
+    .await?;
     Ok(())
 }

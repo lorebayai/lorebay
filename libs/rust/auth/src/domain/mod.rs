@@ -21,6 +21,7 @@ pub(crate) mod person_sign_in;
 pub(crate) mod profile;
 pub(crate) mod session;
 pub(crate) mod stored;
+pub(crate) mod tenant_deletion;
 pub(crate) mod token;
 mod user_directory;
 pub(crate) mod users;

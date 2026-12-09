@@ -7,9 +7,9 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::{delete_matching_ids, expired_owner_page, no_refresh_history};
+use super::{delete_in_tenant, delete_matching_ids, expired_owner_page, no_refresh_history};
 use crate::domain::id::decode_random_id;
-use crate::domain::stored::{stored_id, stored_time};
+use crate::domain::stored::stored_time;
 use crate::entity::person_sign_in::{ActiveModel, Column, Entity, Model};
 use crate::entity::refresh_token_history;
 
@@ -143,12 +143,19 @@ impl<C: ConnectionTrait> PersonSignInRepository<'_, C> {
             .rows_affected)
     }
 
-    pub async fn delete_by_accounts(&self, ids: &[String]) -> Result<(), DbErr> {
-        Entity::delete_many()
-            .filter(Column::AccountId.is_in(ids.iter().filter_map(|id| stored_id(id))))
-            .exec(self.connection)
-            .await?;
-        Ok(())
+    pub async fn delete_in_tenant(
+        &self,
+        tenant_id: Uuid,
+        account_id: Option<Uuid>,
+    ) -> Result<(), DbErr> {
+        delete_in_tenant::<Entity>(
+            self.connection,
+            Column::TenantId,
+            Column::AccountId,
+            tenant_id,
+            account_id,
+        )
+        .await
     }
 }
 

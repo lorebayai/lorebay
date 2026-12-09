@@ -1,19 +1,25 @@
 use std::collections::BTreeMap;
 use std::env;
+use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::fs;
 use std::future::pending;
 use std::mem::take;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::net::SocketAddr;
+use std::ops::Range;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use axum::http::HeaderMap;
+use axum::body::{Body, Bytes, to_bytes};
+use axum::http::{HeaderMap, Method, Request, StatusCode};
+use axum::response::Response;
 use chrono::{DateTime, FixedOffset};
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
-    AuthState, Config, Identity, OrgTenant, UsersFileAccountMap, UsersFileAccounts,
-    default_account_store, default_consent_pages, hash_password, jobs, state as auth_state,
+    AccountStore, AuthState, Config, Identity, OrgTenant, UsersFileAccountMap, UsersFileAccounts,
+    default_account_store, default_consent_pages, hash_password, jobs, oauth_routes, routes,
+    state as auth_state,
 };
 use lorebay_core::{
     Caller, CallerResolver, DatabaseTransactions, DownloadRequest, DownloadSpec, FilePage,
@@ -24,9 +30,14 @@ use lorebay_core::{
     resolve_tenant_slug,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read, migrate};
-use lorebay_http::default_rate_limit_store;
+use lorebay_http::{ClientIp, RateLimitStore, default_rate_limit_store};
 use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunnerSettings, RunningJobs,
+};
+use lorebay_storage::{
+    BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, Config as StorageConfig,
+    ErasureRegistry, JournalEntry, JournalPage, Part, StorageError, Upload, default_blob_store,
+    purge_functions,
 };
 use lorebay_testkit::database::{postgres, sqlite};
 use lorebay_types::{Bases, Clock, Parts, Secret, SystemClock};
@@ -34,18 +45,34 @@ use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, Func, LockBehavior, L
 use sea_orm::{
     AccessMode, ConnectOptions, ConnectionTrait, Database as SeaOrmDatabase, DatabaseConnection,
     DatabaseTransaction, DbBackend, DbErr, IsolationLevel, RuntimeErr, SqliteTransactionMode,
-    TransactionOptions, TransactionTrait,
+    TransactionOptions, TransactionTrait, Value as SeaValue,
 };
 use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
+use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::sync::{Notify, oneshot};
 use tokio::task::yield_now;
 use tokio::time::{sleep, timeout};
+use tower::ServiceExt;
 use typed_builder::TypedBuilder;
-use url::Url;
+use url::{Url, form_urlencoded};
 use uuid::{NoContext, Timestamp, Uuid};
 
+pub(super) const PKCE_VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+pub(super) const PKCE_CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+pub(super) const OAUTH_REDIRECT: &str = "http://127.0.0.1:49152/callback";
+
 pub(super) type Records = Arc<Mutex<Vec<Vec<OperationWriteRecord>>>>;
+
+#[derive(Clone, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct JournalingBlobStore {
+    inner: Arc<dyn BlobStore>,
+    #[builder(default = Arc::new(AtomicBool::new(false)))]
+    fail_journal: Arc<AtomicBool>,
+    #[builder(default = Arc::new(Mutex::new(Vec::new())))]
+    entries: Arc<Mutex<Vec<JournalEntry>>>,
+}
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -53,6 +80,7 @@ pub(super) struct AuthHarness {
     dir: Arc<TempDir>,
     pub state: AuthState,
     pub parts: Arc<Parts>,
+    pub blobs: Arc<JournalingBlobStore>,
     pub records: Records,
     pub hold: Arc<CommitHold>,
     pub map: Arc<InMemoryAccountMap>,
@@ -84,13 +112,138 @@ pub(super) struct TestDatabase {
     leases: Arc<dyn JobLeases>,
 }
 
+impl Debug for JournalingBlobStore {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
+        formatter.write_str("JournalingBlobStore")
+    }
+}
+
+impl JournalingBlobStore {
+    pub fn new(inner: Arc<dyn BlobStore>) -> Self {
+        Self::builder().inner(inner).build()
+    }
+
+    pub fn set_fail_journal(&self, fail: bool) {
+        self.fail_journal.store(fail, Ordering::Release);
+    }
+
+    pub fn journal_entries(&self) -> Vec<JournalEntry> {
+        self.entries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl BlobStore for JournalingBlobStore {
+    fn capabilities(&self) -> BlobStoreCapabilities {
+        BlobStoreCapabilities {
+            conditional_writes: self.inner.capabilities().conditional_writes,
+            erasure_journal: true,
+        }
+    }
+
+    fn abort<'a>(&'a self, upload: &'a Upload) -> BoxFuture<'a, Result<(), StorageError>> {
+        self.inner.abort(upload)
+    }
+
+    fn append_journal<'a>(
+        &'a self,
+        name: &'a str,
+        entry: Bytes,
+    ) -> BoxFuture<'a, Result<(), StorageError>> {
+        Box::pin(async move {
+            if self.fail_journal.load(Ordering::Acquire) {
+                return Err(StorageError::Other(anyhow::anyhow!(
+                    "simulated journal failure"
+                )));
+            }
+            self.entries
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(JournalEntry::builder().name(name).bytes(entry).build());
+            Ok(())
+        })
+    }
+
+    fn complete<'a>(
+        &'a self,
+        upload: &'a Upload,
+        parts: Vec<Part>,
+    ) -> BoxFuture<'a, Result<(), StorageError>> {
+        self.inner.complete(upload, parts)
+    }
+
+    fn create<'a>(
+        &'a self,
+        location: &'a str,
+        bytes: Bytes,
+    ) -> BoxFuture<'a, Result<(), StorageError>> {
+        self.inner.create(location, bytes)
+    }
+
+    fn create_multipart<'a>(
+        &'a self,
+        location: &'a str,
+    ) -> BoxFuture<'a, Result<Upload, StorageError>> {
+        self.inner.create_multipart(location)
+    }
+
+    fn delete<'a>(&'a self, location: &'a str) -> BoxFuture<'a, Result<(), StorageError>> {
+        self.inner.delete(location)
+    }
+
+    fn list<'a>(
+        &'a self,
+        prefix: &'a str,
+        cursor: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<BlobPage, StorageError>> {
+        self.inner.list(prefix, cursor)
+    }
+
+    fn list_journal<'a>(
+        &'a self,
+        after: &'a str,
+        cursor: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<JournalPage, StorageError>> {
+        self.inner.list_journal(after, cursor)
+    }
+
+    fn put_part<'a>(
+        &'a self,
+        upload: &'a Upload,
+        number: u32,
+        bytes: Bytes,
+    ) -> BoxFuture<'a, Result<Part, StorageError>> {
+        self.inner.put_part(upload, number, bytes)
+    }
+
+    fn read<'a>(
+        &'a self,
+        location: &'a str,
+        range: Option<Range<u64>>,
+        max_bytes: u64,
+    ) -> BoxFuture<'a, Result<ByteStream<'static>, StorageError>> {
+        self.inner.read(location, range, max_bytes)
+    }
+}
+
 impl AuthHarness {
-    pub fn new(db: &TestDatabase) -> Result<Self> {
+    pub async fn new(db: &TestDatabase) -> Result<Self> {
         let dir = Arc::new(tempfile::tempdir()?);
         let records = Records::default();
         let hold = Arc::new(CommitHold::default());
         let map = Arc::new(InMemoryAccountMap::default());
         let library = build_library_state(db.database.clone(), records.clone(), hold.clone())?;
+        let erasure = ErasureRegistry::new(purge_functions(), Vec::new())?;
+        let blobs = Arc::new(JournalingBlobStore::new(
+            default_blob_store(
+                &StorageConfig::builder()
+                    .path(dir.path().join("blobs"))
+                    .build(),
+            )
+            .await?,
+        ));
         let config = Config::builder()
             .hash_key(Secret::from("0".repeat(64)))
             .build();
@@ -105,7 +258,10 @@ impl AuthHarness {
         parts.insert(config.clone());
         parts.insert(org_tenant.clone());
         parts.insert(db.database.clone());
+        parts.insert(db.database.connection().clone());
         parts.insert(library);
+        parts.insert(erasure);
+        parts.insert(blobs.clone() as Arc<dyn BlobStore>);
         parts.insert(default_consent_pages());
         parts.insert(Arc::new(SystemClock) as Arc<dyn Clock>);
         parts.insert(bases);
@@ -124,6 +280,7 @@ impl AuthHarness {
             .dir(dir)
             .state(state)
             .parts(Arc::new(parts))
+            .blobs(blobs)
             .records(records)
             .hold(hold)
             .map(map)
@@ -164,26 +321,66 @@ impl AuthHarness {
     }
 
     pub async fn delete_org(&self, id: Uuid) -> Result<()> {
+        let erasure = &self.state.erasure;
         self.state
             .library
             .run_write(async |write| {
-                delete_tenant(write, None, &id.to_string(), TenantKind::Org).await
+                delete_tenant(write, None, &id.to_string(), TenantKind::Org, erasure).await
             })
             .await?;
         Ok(())
     }
 
     pub async fn apply_users(&self, org_id: Uuid, org_slug: &str, names: &[&str]) -> Result<()> {
+        self.apply_org(org_id, org_slug, names).await?;
+        Ok(())
+    }
+
+    pub async fn apply_org(
+        &self,
+        org_id: Uuid,
+        org_slug: &str,
+        names: &[&str],
+    ) -> Result<(AuthState, Parts)> {
         let hash = test_password_hash()?.expose().clone();
         let entries: Vec<_> = names
             .iter()
-            .map(|name| serde_json::json!({ "username": name, "password_hash": hash }))
+            .map(|name| json!({ "username": name, "password_hash": hash }))
             .collect();
         let index = self.files_written.fetch_add(1, Ordering::Relaxed);
         let path = self.dir.path().join(format!("users-{index}.json"));
         fs::write(&path, serde_json::to_string(&entries)?)?;
         let accounts = UsersFileAccounts::load(&path, org_slug, self.map.clone()).await?;
-        accounts.apply(&self.state, &org_id.to_string()).await
+        accounts.apply(&self.state, &org_id.to_string()).await?;
+        let org_tenant = OrgTenant::default();
+        org_tenant.set(org_id.to_string())?;
+        let mut parts = Parts::default();
+        parts.insert(self.state.config.clone());
+        parts.insert(org_tenant.clone());
+        parts.insert(self.state.database.clone());
+        parts.insert(self.state.database.connection().clone());
+        parts.insert(self.state.library.clone());
+        parts.insert(self.state.erasure.clone());
+        parts.insert(self.state.blobs.clone());
+        parts.insert(self.state.consent_pages.clone());
+        parts.insert(self.state.clock.clone());
+        parts.insert(self.state.bases.clone());
+        parts.insert(Arc::new(accounts) as Arc<dyn AccountStore>);
+        parts.insert(
+            self.parts
+                .get::<Arc<dyn RateLimitStore>>()
+                .context("missing RateLimitStore")?,
+        );
+        let identity = Arc::new(Identity::new(
+            &self.state.config,
+            "http://127.0.0.1:8080",
+            self.dir.path(),
+            &parts,
+            org_tenant,
+        )?);
+        parts.insert(identity);
+        let state = auth_state(&parts)?;
+        Ok((state, parts))
     }
 
     pub async fn start_job(&self, db: &TestDatabase) -> Result<RunningJobs> {
@@ -402,10 +599,10 @@ pub(super) async fn hold_row(
     Ok(transaction)
 }
 
-pub(super) async fn probe_nowait(
+pub(super) async fn probe_nowait<V: Into<SeaValue>>(
     observer: &DatabaseConnection,
     table: &str,
-    (column, id): (&str, Uuid),
+    (column, value): (&str, V),
     lock: LockType,
 ) -> Result<bool> {
     let transaction = observer.begin().await?;
@@ -414,7 +611,7 @@ pub(super) async fn probe_nowait(
             Query::select()
                 .column(Asterisk)
                 .from(Alias::new(table))
-                .and_where(Expr::col(Alias::new(column)).eq(id))
+                .and_where(Expr::col(Alias::new(column)).eq(value.into()))
                 .lock_with_behavior(lock, LockBehavior::Nowait),
         )
         .await;
@@ -432,6 +629,176 @@ pub(super) async fn probe_nowait(
         }
         Err(error) => Err(error.into()),
     }
+}
+
+pub(super) async fn auth_request(
+    state: &AuthState,
+    method: Method,
+    path: &str,
+    body: Value,
+    token: Option<&str>,
+) -> Result<Response> {
+    let (content_type, body) = if matches!(path, "/oauth/token" | "/oauth/device") {
+        let mut encoded = form_urlencoded::Serializer::new(String::new());
+        for (key, value) in body.as_object().context("missing form")? {
+            encoded.append_pair(key, value.as_str().context("non-string form value")?);
+        }
+        ("application/x-www-form-urlencoded", encoded.finish())
+    } else {
+        ("application/json", body.to_string())
+    };
+    let mut request = Request::builder()
+        .method(method)
+        .uri(path)
+        .extension(SocketAddr::from(([127, 0, 0, 1], 12345)))
+        .extension(ClientIp([127, 0, 0, 1].into()))
+        .header("content-type", content_type);
+    if let Some(token) = token {
+        request = request.header("authorization", format!("Bearer {token}"));
+    }
+    Ok(routes()
+        .merge(oauth_routes())
+        .with_state(state.clone())
+        .oneshot(request.body(Body::from(body))?)
+        .await?)
+}
+
+pub(super) async fn response_json(response: Response, expected: StatusCode) -> Result<Value> {
+    let status = response.status();
+    let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
+    assert_eq!(status, expected, "{body}");
+    Ok(body.get("data").cloned().unwrap_or(body))
+}
+
+pub(super) async fn cli_sign_in(state: &AuthState, username: &str) -> Result<Value> {
+    let response = auth_request(
+        state,
+        Method::POST,
+        "/sign-in",
+        json!({ "username": username, "password": "test-password" }),
+        None,
+    )
+    .await?;
+    response_json(response, StatusCode::OK).await
+}
+
+pub(super) async fn register_and_authorize(
+    state: &AuthState,
+    bearer: &str,
+    agent_name: &str,
+) -> Result<(String, String)> {
+    let reg = response_json(
+        auth_request(
+            state,
+            Method::POST,
+            "/oauth/register",
+            json!({
+                "client_name": agent_name,
+                "redirect_uris": [OAUTH_REDIRECT],
+                "token_endpoint_auth_method": "none"
+            }),
+            None,
+        )
+        .await?,
+        StatusCode::CREATED,
+    )
+    .await?;
+    let client_id = reg["client_id"]
+        .as_str()
+        .context("missing client_id")?
+        .to_owned();
+    let decision = response_json(
+        auth_request(
+            state,
+            Method::POST,
+            "/authorization-decision",
+            json!({
+                "client_id": client_id,
+                "redirect_uri": OAUTH_REDIRECT,
+                "response_type": "code",
+                "code_challenge": PKCE_CHALLENGE,
+                "code_challenge_method": "S256",
+                "decision": "approve",
+                "agent_name": agent_name
+            }),
+            Some(bearer),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    let redirect = Url::parse(
+        decision["redirect_url"]
+            .as_str()
+            .context("missing redirect_url")?,
+    )?;
+    let code = redirect
+        .query_pairs()
+        .find(|(key, _)| key == "code")
+        .context("missing code")?
+        .1
+        .into_owned();
+    Ok((client_id, code))
+}
+
+pub(super) async fn agent_sign_in(
+    state: &AuthState,
+    bearer: &str,
+    agent_name: &str,
+) -> Result<(String, Value)> {
+    let (client_id, code) = register_and_authorize(state, bearer, agent_name).await?;
+    let tokens = response_json(
+        auth_request(
+            state,
+            Method::POST,
+            "/oauth/token",
+            json!({
+                "grant_type": "authorization_code",
+                "client_id": client_id,
+                "code": code,
+                "redirect_uri": OAUTH_REDIRECT,
+                "code_verifier": PKCE_VERIFIER
+            }),
+            None,
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    Ok((client_id, tokens))
+}
+
+pub(super) async fn approved_device_code(state: &AuthState, bearer: &str) -> Result<String> {
+    let codes = response_json(
+        auth_request(
+            state,
+            Method::POST,
+            "/oauth/device",
+            json!({ "client_id": "lorebay-cli" }),
+            None,
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    let user_code = codes["user_code"].as_str().context("missing user_code")?;
+    let device_code = codes["device_code"]
+        .as_str()
+        .context("missing device_code")?
+        .to_owned();
+    response_json(
+        auth_request(
+            state,
+            Method::POST,
+            "/device-sign-in-decision",
+            json!({ "user_code": user_code, "decision": "approve" }),
+            Some(bearer),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    Ok(device_code)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -465,6 +832,7 @@ impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         let mut list: Vec<_> = [
             lorebay_core::migrations(),
+            lorebay_storage::migrations(),
             lorebay_auth::migrations(),
             lorebay_jobs::migrations(),
         ]

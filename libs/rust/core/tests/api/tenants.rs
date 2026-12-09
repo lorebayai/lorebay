@@ -14,6 +14,7 @@ use lorebay_core::{
     read_role, read_space, remove_person, remove_person_as, resolve_space,
     tenant_slug_availability, tenants_by_id, tenants_by_slug, tenants_without_creator,
 };
+use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
 use lorebay_types::RESERVED_WORDS;
 use sea_orm::{DbBackend, TransactionTrait};
 use tokio::sync::mpsc;
@@ -448,7 +449,9 @@ async fn tenant_operations_refuse_agent_callers_without_changing_tenants() {
         let id = FIRST_TENANT_ID;
         let result = fixture
             .state
-            .run_write(async |write| delete_tenant(write, agent, id, TenantKind::Org).await)
+            .run_write(async |write| {
+                delete_tenant(write, agent, id, TenantKind::Org, &fixture.registry).await
+            })
             .await;
         assert!(matches!(
             result,
@@ -1541,7 +1544,7 @@ async fn tenant_lock_races(fixture: &Fixture, other: &Fixture) -> anyhow::Result
     let recording = fixture.recording_state(&records);
     let delete = async |id, kind| {
         recording
-            .run_write(async |write| delete_tenant(write, None, id, kind).await)
+            .run_write(async |write| delete_tenant(write, None, id, kind, &fixture.registry).await)
             .await
     };
     let assert_missing = async |id| {
@@ -1568,11 +1571,13 @@ async fn tenant_lock_races(fixture: &Fixture, other: &Fixture) -> anyhow::Result
         let result = state
             .run_write_in_transaction(&tx, async |write| {
                 if deletion_first {
-                    delete_tenant(write, None, TENANT_ID, TenantKind::Org).await?;
+                    delete_tenant(write, None, TENANT_ID, TenantKind::Org, &fixture.registry)
+                        .await?;
                     assert!(new_space(write, person, &slug).await.is_err());
                 } else {
                     created_key = Some(new_space(write, person, &slug).await?.0.slug);
-                    delete_tenant(write, None, TENANT_ID, TenantKind::Org).await?;
+                    delete_tenant(write, None, TENANT_ID, TenantKind::Org, &fixture.registry)
+                        .await?;
                 }
                 Ok::<_, anyhow::Error>(())
             })
@@ -1607,10 +1612,11 @@ async fn tenant_lock_races(fixture: &Fixture, other: &Fixture) -> anyhow::Result
     };
     let holder = fixture.state_with(gates, false);
     let caller = person.clone();
+    let registry = fixture.registry.clone();
     let deleting = tokio::spawn(async move {
         holder
             .run_write(async |write| {
-                delete_tenant(write, Some(&caller), TENANT_ID, TenantKind::Org).await
+                delete_tenant(write, Some(&caller), TENANT_ID, TenantKind::Org, &registry).await
             })
             .await
     });
@@ -1655,10 +1661,23 @@ async fn tenant_lock_races(fixture: &Fixture, other: &Fixture) -> anyhow::Result
         assert_writer_refuses_deleted_tenant(&error);
     }
 
-    assert_missing(TENANT_ID).await;
+    let re_erasure = delete(TENANT_ID, TenantKind::Org).await?;
     let committed = records.lock().map_err(|e| anyhow::anyhow!("{e}"))?.clone();
-    assert_eq!(committed.len(), 1);
+    assert_eq!(committed.len(), 2);
     assert_eq!(committed[0].len(), 1);
+    assert!(committed[1].is_empty());
+    let id = Uuid::parse_str(TENANT_ID)?;
+    let tombstones = covering_tombstones(
+        &fixture.database,
+        &[Scope::builder().kind(ScopeKind::Tenant).id(id).build()],
+    )
+    .await?;
+    assert_eq!(tombstones.len(), 1);
+    assert_eq!(tombstones[0].scope.kind, ScopeKind::Tenant);
+    assert_eq!(tombstones[0].scope.id, id);
+    assert_eq!(tombstones[0].cause, ErasureCause::Deletion);
+    assert_eq!(tombstones[0].class, PurgeClass::Day);
+    assert_eq!(re_erasure.tombstone_ids, [tombstones[0].id]);
     let record = &committed[0][0];
     assert_eq!(record.operation, WriteOperation::DeleteTenant);
     assert_eq!(record.scope, WriteScope::Tenant(TENANT_ID.into()));

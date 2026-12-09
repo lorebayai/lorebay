@@ -7,6 +7,7 @@ use anyhow::{Context, Result};
 use lorebay_config::SectionsError;
 use lorebay_core::LibraryState;
 use lorebay_database::Database;
+use lorebay_storage::{BlobStore, ErasureRegistry};
 use lorebay_types::{Bases, Clock, Parts};
 use typed_builder::TypedBuilder;
 
@@ -47,6 +48,8 @@ pub struct AuthState {
     pub org_tenant: OrgTenant,
     pub database: Database,
     pub library: LibraryState,
+    pub erasure: ErasureRegistry,
+    pub blobs: Arc<dyn BlobStore>,
     pub identity: Arc<Identity>,
     pub consent_pages: Arc<dyn ConsentPages>,
     pub clock: Arc<dyn Clock>,
@@ -73,6 +76,16 @@ pub fn state(parts: &Parts) -> Result<AuthState> {
             parts
                 .get::<LibraryState>()
                 .context("missing LibraryState")?,
+        )
+        .erasure(
+            parts
+                .get::<ErasureRegistry>()
+                .context("missing ErasureRegistry")?,
+        )
+        .blobs(
+            parts
+                .get::<Arc<dyn BlobStore>>()
+                .context("missing BlobStore")?,
         )
         .identity(parts.get::<Arc<Identity>>().context("missing Identity")?)
         .consent_pages(

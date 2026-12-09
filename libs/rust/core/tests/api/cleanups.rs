@@ -1,7 +1,7 @@
 use futures_util::poll;
 use lorebay_core::{
-    AgentFileCleanupError, Caller, CleanupResult, LibraryState, TenantKind, WriteOperation,
-    remove_abandoned_agent_files, remove_orphaned_files,
+    AgentFileCleanupError, Caller, CleanupResult, LibraryState, TenantError, TenantKind,
+    WriteOperation, delete_tenant, remove_abandoned_agent_files, remove_orphaned_files,
 };
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend};
@@ -512,7 +512,6 @@ async fn mixed_page(fixture: &Fixture) {
         second_tenant_file(fixture, slug).await;
     }
     use super::helpers::TENANT_ID;
-    use lorebay_core::delete_tenant;
     let mut expected = known_file_refs(fixture).await;
     expected.retain(|(tenant, _)| tenant != TENANT_ID);
     let records = Records::default();
@@ -531,11 +530,7 @@ async fn mixed_page(fixture: &Fixture) {
     selected.reached().await;
     selected.release();
     selected.reached().await;
-    fixture
-        .state
-        .run_write(async |write| delete_tenant(write, None, TENANT_ID, TenantKind::Org).await)
-        .await
-        .unwrap();
+    delete_org(fixture, TENANT_ID).await.unwrap();
     for _ in 0..2 {
         selected.release();
         selected.reached().await;
@@ -589,17 +584,12 @@ async fn mixed_page(fixture: &Fixture) {
     reason = "scenario verifies retained-page progress at the real deadline"
 )]
 async fn retained_prefix(fixture: &Fixture) {
-    use lorebay_core::{WriteScope, delete_tenant};
+    use lorebay_core::WriteScope;
     let retained = rows(&fixture.database, "space_agent_file").await;
     let deleted = fixture.storage.deletes();
     for index in 0..100 {
         let caller = second_tenant_file(fixture, &format!("retained-{index}")).await;
-        let tenant = &caller.tenant_id;
-        fixture
-            .state
-            .run_write(async |write| delete_tenant(write, None, tenant, TenantKind::Org).await)
-            .await
-            .unwrap();
+        delete_org(fixture, &caller.tenant_id).await.unwrap();
     }
     let live = second_tenant_file(fixture, "live-after-retained").await;
     let files = known_file_refs(fixture).await;
@@ -790,4 +780,14 @@ async fn finish_pages(
         WriteOperation::RemoveOrphanedFiles,
         &[],
     );
+}
+
+async fn delete_org(fixture: &Fixture, tenant: &str) -> Result<(), TenantError> {
+    fixture
+        .state
+        .run_write(async |write| {
+            delete_tenant(write, None, tenant, TenantKind::Org, &fixture.registry).await
+        })
+        .await
+        .map(|_| ())
 }
