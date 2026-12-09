@@ -22,6 +22,7 @@ pub struct Model {
     pub photo_object_id: Option<Uuid>,
     pub signed_out_before: Option<DateTimeWithTimeZone>,
     pub created_at: DateTimeWithTimeZone,
+    pub updated_at: DateTimeWithTimeZone,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

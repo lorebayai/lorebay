@@ -9,15 +9,41 @@ use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every_after}
 use lorebay_types::Clock;
 use typed_builder::TypedBuilder;
 
+use crate::domain::account_change::run_job;
+
 pub fn jobs(cleanup_interval: Duration, oauth_client_unused: Duration) -> Vec<Arc<dyn Job>> {
-    // TODO(#348): return the per-org job.
-    vec![Arc::new(SignInCleanupJob {
-        interval: cleanup_interval,
-        unused_client: oauth_client_unused,
-    })]
+    vec![
+        Arc::new(SignInCleanupJob {
+            interval: cleanup_interval,
+            unused_client: oauth_client_unused,
+        }),
+        Arc::new(AccountChangeJob),
+    ]
 }
 
+const ACCOUNT_CHANGES_LEASE: LeaseKey = LeaseKey::new(12);
 const SIGN_IN_CLEANUP_LEASE: LeaseKey = LeaseKey::new(11);
+
+#[derive(Clone, Copy, Debug)]
+struct AccountChangeJob;
+
+impl Job for AccountChangeJob {
+    fn key(&self) -> &str {
+        "account_changes"
+    }
+
+    fn role(&self) -> ProcessRole {
+        ProcessRole::Work
+    }
+
+    fn mode(&self) -> RunMode {
+        RunMode::Leased(ACCOUNT_CHANGES_LEASE)
+    }
+
+    fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
+        Box::pin(run_job(context))
+    }
+}
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]

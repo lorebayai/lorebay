@@ -56,7 +56,11 @@ advance hourly `last_used_at` in bounded writes and fail after 90 days unused.
 CLI and agent sign-ins, device requests, replaced refresh history and unused
 OAuth clients in batches through Core's `finish_write` using the host's
 `Clock` and `LibraryState`, locking each live tenant or owning account first
-and skipping deleted tenants. Auth and OAuth preserve typed tenant
+and skipping deleted tenants. `change_profile` updates an account's name and
+personal username in one bounded write and records a profile change; the
+leased `account_changes` job applies it to each tenant where the account has an
+active person, one write per tenant, resuming from the last tenant finished,
+and restarts when a newer change commits. Auth and OAuth preserve typed tenant
 refusals as `not_found.generic` with HTTP 404 after validating credentials.
 
 ## Usage
@@ -65,4 +69,6 @@ Run from the repository root:
 
 ```bash
 moon run libs/rust/auth:format libs/rust/auth:lint libs/rust/auth:build
+moon run libs/rust/auth:integration
+moon run libs/rust/auth:integration-postgres  # requires Docker
 ```

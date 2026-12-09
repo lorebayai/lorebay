@@ -156,7 +156,7 @@ pub async fn change_tenant(
         .ok_or(TenantError::NotFound)?;
     write.require_first_operation()?;
     let tenant = repository
-        .lock_by_id(tenant_id)
+        .lock_for_person_change(tenant_id)
         .await?
         .ok_or(TenantError::NotFound)?;
     if tenant.name == input.name && tenant.slug == input.slug.0 {
@@ -380,6 +380,20 @@ const SUGGESTION_BATCH: u64 = 32;
 
 /// Hold this lock through identity selection and person mutation, before taking person locks.
 pub async fn lock_tenant_for_person_change(
+    transaction: &DatabaseTransaction,
+    id: &str,
+) -> Result<Tenant, TenantError> {
+    Ok(TenantRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_for_person_change(id)
+        .await?
+        .ok_or(TenantError::NotFound)?
+        .into())
+}
+
+/// Hold through commit when renaming a personal namespace before taking account-change locks.
+pub async fn lock_tenant_for_rename(
     transaction: &DatabaseTransaction,
     id: &str,
 ) -> Result<Tenant, TenantError> {

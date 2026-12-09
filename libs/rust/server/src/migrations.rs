@@ -10,6 +10,7 @@ use thiserror::Error;
 /// Tables the OSS migration set owns, excluding its migration history.
 pub const OSS_TABLES: &[&str] = &[
     "account",
+    "account_change",
     "account_identity",
     "account_person",
     "agent_sign_in",

@@ -206,6 +206,7 @@ const fn wire(operation: WriteOperation) -> (&'static str, Option<EventKind>) {
         WriteOperation::ChangeKnowledgeEntry => ("ChangeKnowledgeEntry", Some(KNOWLEDGE_EDITED)),
         WriteOperation::ChangeMember => ("ChangeMember", Some(MEMBER_CHANGED)),
         WriteOperation::ChangePerson => ("ChangePerson", Some(PERSON_CHANGED)),
+        WriteOperation::ChangeProfile => ("ChangeProfile", None),
         WriteOperation::ChangeSpace => ("ChangeSpace", Some(SPACE_CHANGED)),
         WriteOperation::ChangeTask => ("ChangeTask", Some(TASK_CHANGED)),
         WriteOperation::ChangeTenant => ("ChangeTenant", Some(TENANT_CHANGED)),

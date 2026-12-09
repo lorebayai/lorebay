@@ -5,17 +5,19 @@ use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, FixedOffset};
 use lorebay_core::{
     LibraryState, NewTenant, OperationWriteRecord, Person, PersonDetails, RecordRef, Refs,
-    TenantDetails, TenantKind, TenantSlug, WriteOperation, WriteOutcome, WriteScope, add_person,
-    create_tenant, delete_memberships_by_accounts, lock_tenant_for_person_change, people_in_tenant,
-    person_by_id, remove_person,
+    TenantDetails, TenantKind, TenantSlug, WriteOperation, WriteScope, add_person, create_tenant,
+    delete_memberships_by_accounts, lock_tenant_for_person_change, people_in_tenant, person_by_id,
+    remove_person,
 };
 use lorebay_database::Database;
 use lorebay_types::now_millis;
 use sea_orm::{DatabaseTransaction, IntoActiveModel, TransactionTrait};
 use uuid::Uuid;
 
+use super::account_change::read_personal_slug;
 use super::stored::stored_time;
 use super::users::{UsersFileAccountMap, UsersFileAccounts};
+use super::write::{PreparedWrite, finish_write};
 use super::{primary_key, stored::require_stored_id};
 use crate::entity::{account, account_person};
 use crate::repository::agent_sign_in::AgentSignInRepository;
@@ -61,7 +63,7 @@ impl UsersFileAccounts {
             {
                 continue;
             }
-            join_org(library, database, org_tenant_id, account, username)
+            join_org(library, database, org_tenant_id, account)
                 .await
                 .with_context(|| format!("could not add username {username} to the org"))?;
         }
@@ -133,7 +135,7 @@ async fn provision_account(
         // Another startup may have provisioned this username since the batched read.
         if let Some(existing_id) = map.all(&transaction).await?.get(username).copied() {
             account_id = existing_id;
-            return Ok::<_, anyhow::Error>(None);
+            return Ok::<_, anyhow::Error>(PreparedWrite::empty(()));
         }
         let mut outcome = state
             .run_write_in_transaction(&transaction, async |write| {
@@ -177,10 +179,10 @@ async fn provision_account(
                 account_id,
             ),
         );
-        Ok(Some(outcome))
+        Ok(PreparedWrite::from(outcome))
     }
     .await;
-    finish_change(state, transaction, result).await?;
+    finish_write(state, transaction, result, "account provisioning").await?;
     Ok(account_id)
 }
 
@@ -241,6 +243,7 @@ async fn insert_account(
                 photo_object_id: None,
                 signed_out_before: None,
                 created_at: now,
+                updated_at: now,
             }
             .into_active_model(),
         )
@@ -266,14 +269,14 @@ async fn join_org(
     database: &Database,
     org_tenant_id: &str,
     account_id: Uuid,
-    username: &str,
 ) -> Result<()> {
     let transaction = begin_org_write(database).await?;
     let result = async {
-        AccountRepository::builder()
+        // FOR SHARE conflicts with change_profile's NO KEY UPDATE, so a first join reads committed profile values.
+        let account = AccountRepository::builder()
             .connection(&transaction)
             .build()
-            .lock_key_share(account_id)
+            .lock_share(account_id)
             .await?
             .context("missing account")?;
         lock_tenant_for_person_change(&transaction, org_tenant_id).await?;
@@ -287,17 +290,15 @@ async fn join_org(
                 .await?
                 .context("missing linked org person")?;
             if person.removed_at.is_none() {
-                return Ok::<_, anyhow::Error>(None);
+                return Ok::<_, anyhow::Error>(PreparedWrite::empty(()));
             }
             (
                 link.person_id,
                 PersonDetails::new(person.username, person.name)?,
             )
         } else {
-            (
-                primary_key(),
-                PersonDetails::new(username.to_owned(), username.to_owned())?,
-            )
+            let slug = read_personal_slug(&transaction, account.namespace_tenant_id).await?;
+            (primary_key(), PersonDetails::new(slug, account.name)?)
         };
         let outcome = state
             .run_write_in_transaction(&transaction, async |write| {
@@ -322,10 +323,10 @@ async fn join_org(
                 Ok::<_, anyhow::Error>(())
             })
             .await?;
-        Ok(Some(outcome))
+        Ok(PreparedWrite::from(outcome))
     }
     .await;
-    finish_change(state, transaction, result).await
+    finish_write(state, transaction, result, "org join").await
 }
 
 async fn remove_member(
@@ -359,32 +360,13 @@ async fn remove_member(
             .await
     }
     .await;
-    finish_change(state, transaction, result.map(Some)).await
-}
-
-async fn finish_change(
-    state: &LibraryState,
-    transaction: DatabaseTransaction,
-    result: Result<Option<WriteOutcome<()>>>,
-) -> Result<()> {
-    match result {
-        Ok(Some(outcome)) => {
-            state
-                .finish_write(
-                    transaction,
-                    &outcome.records,
-                    Some(outcome.pending_deletions),
-                )
-                .await
-        }
-        Ok(None) => state.finish_write(transaction, &[], None).await,
-        Err(error) => {
-            transaction.rollback().await.with_context(|| {
-                format!("{error:#}; could not roll back person synchronization")
-            })?;
-            Err(error)
-        }
-    }
+    finish_write(
+        state,
+        transaction,
+        result.map(PreparedWrite::from),
+        "org member removal",
+    )
+    .await
 }
 
 pub(super) async fn remove_credentials(

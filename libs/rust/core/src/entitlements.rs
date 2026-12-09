@@ -169,6 +169,7 @@ impl Entitlements for Unlimited {
             | WriteOperation::ChangeKnowledgeEntry
             | WriteOperation::ChangeMember
             | WriteOperation::ChangePerson
+            | WriteOperation::ChangeProfile
             | WriteOperation::ChangeSpace
             | WriteOperation::ChangeTask
             | WriteOperation::ChangeTenant
