@@ -9,7 +9,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 
 use super::access::{
-    account_matches_identity, active_linked_person, linked_person, lock_account_link,
+    AccessError, account_matches_identity, active_linked_person, linked_person, lock_account_link,
 };
 use super::authorization::CLI_CLIENT_ID;
 use super::caller::{PersonCallerError, VerifiedCaller};
@@ -34,6 +34,8 @@ pub(crate) enum DeviceDecision {
 pub(crate) enum DeviceError {
     #[error("The request was declined")]
     AccessDenied,
+    #[error("This account was deleted.")]
+    AccountDeleted,
     #[error("Authorization is pending")]
     AuthorizationPending,
     #[error(transparent)]
@@ -58,6 +60,18 @@ pub(crate) enum DeviceError {
     SlowDown,
     #[error(transparent)]
     Tenant(#[from] TenantError),
+}
+
+impl From<AccessError> for DeviceError {
+    fn from(error: AccessError) -> Self {
+        match error {
+            AccessError::AccountDeleted => Self::AccountDeleted,
+            AccessError::Database(error) => Self::Database(error),
+            AccessError::Internal(error) => Self::Internal(error),
+            AccessError::Tenant(error) => Self::Tenant(error),
+            AccessError::Unauthorized => Self::InvalidGrant,
+        }
+    }
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -96,7 +110,7 @@ pub(crate) async fn request_device_code(
     )
     .await?;
     require_cli(client_id)?;
-    let transaction = begin_write(database).await?;
+    let transaction = database.begin_write().await?;
     let now = now_millis().map_err(anyhow::Error::from)?;
     for _ in 0..CODE_ALLOCATION_ATTEMPTS {
         let codes = DeviceCodes::builder()
@@ -186,7 +200,7 @@ pub(crate) async fn decide_device_request(
         .identity
         .address_limit_key(DEVICE_VERIFICATION_PREFIX, input.address);
     precheck_rate_limit(state.identity.rate_limits.as_ref(), &key).await?;
-    let transaction = begin_write(database).await?;
+    let transaction = database.begin_write().await?;
     let link = lock_account_link(
         &transaction,
         require_stored_id(&caller.account_id)?,
@@ -239,7 +253,7 @@ pub(crate) async fn exchange_device_code(
     device_code: &Secret<String>,
 ) -> Result<Tokens, DeviceError> {
     require_cli(client_id)?;
-    let transaction = begin_write(database).await?;
+    let transaction = database.begin_write().await?;
     let repository = DeviceSignInRequestRepository::builder()
         .connection(&transaction)
         .build();
@@ -296,10 +310,6 @@ impl TryFrom<&str> for DeviceStatus {
             _ => Err(anyhow!("invalid stored device sign-in status")),
         }
     }
-}
-
-async fn begin_write(database: &Database) -> Result<DatabaseTransaction, DbErr> {
-    database.begin_write().await
 }
 
 async fn complete_device_request(
@@ -391,7 +401,7 @@ async fn lock_device_request(
     };
     let account = account.ok_or(DeviceError::InvalidGrant)?;
     if let Err(error) = lock_account_link(transaction, account, tenant).await {
-        if matches!(error, TenantError::NotFound) {
+        if matches!(error, AccessError::Tenant(TenantError::NotFound)) {
             let row = repository
                 .read_by_device_hash(hash)
                 .await?

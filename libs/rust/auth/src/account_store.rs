@@ -43,10 +43,11 @@ pub trait AccountStore: Send + Sync {
         account: NewAccount,
     ) -> BoxFuture<'a, Result<String>>;
 
+    /// Deletes the identity at its platform; the job may call it again for one already gone, which must succeed.
     fn delete<'a>(
         &'a self,
         credential: Option<&'a Secret<String>>,
-        account_id: &'a str,
+        identity: &'a OutsideIdentity,
     ) -> BoxFuture<'a, Result<()>>;
 
     /// Says whether the server runs the flow, hands it to the identity platform, or does not offer it.
@@ -127,6 +128,13 @@ pub struct NewAccount {
     pub password: Option<Secret<String>>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct OutsideIdentity {
+    pub issuer: String,
+    pub subject: String,
+}
+
 // TODO(#434): replace with the database account store.
 pub struct NoAccounts;
 
@@ -166,7 +174,7 @@ impl AccountStore for NoAccounts {
     fn delete<'a>(
         &'a self,
         _credential: Option<&'a Secret<String>>,
-        _account_id: &'a str,
+        _identity: &'a OutsideIdentity,
     ) -> BoxFuture<'a, Result<()>> {
         refuse()
     }

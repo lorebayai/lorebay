@@ -39,9 +39,10 @@ through its handed-transaction operations; usernames and names come from these
 records. Tenant creation takes a `NewTenant` with an explicit ID and an
 optional creator; creation, changes and deletion take an optional caller.
 Host-only `delete_tenant` takes an `ErasureRegistry`, is its entry's sole
-operation, erases the tenant's root scope key and re-erases deleted tenants.
-Tenant slugs use the shared reserved list; retained slugs belong to their
-original tenant. Names have at most 100 characters. Core's `migrations()`
+operation, erases the tenant's root scope key and re-erases deleted tenants;
+`delete_personal_namespace` also frees the namespace's slugs for account
+deletion. Tenant slugs use the shared reserved list; retained slugs belong to
+their original tenant. Names have at most 100 characters. Core's `migrations()`
 returns its create migrations in order. Hosts get the complete `OssMigrator`
 from `lorebay-server` and register their own migrator through
 `HostMigrations::of::<M>()` on `ServerBuilder::migrations`. A Host assembling
@@ -92,8 +93,6 @@ answers them by event ID to its recipients and audit readers. The job releases
 them once the event is gone and no audit entry holds them.
 
 Run `moon run libs/rust/core:format libs/rust/core:lint libs/rust/core:build`
-from the workspace root; `lint` also runs the crate layer check.
-Run the Postgres and SQLite scenarios with `moon run libs/rust/core:integration`
-(Postgres needs Docker; the test kit keeps one Postgres 18.7 container running
-while any scenario holds a database). Run
-`moon run libs/rust/core:generate-entities` to regenerate entities.
+from the workspace root; `lint` also runs the crate layer check. Run
+`moon run libs/rust/core:integration` (Postgres needs Docker) for scenarios,
+and `moon run libs/rust/core:generate-entities` to regenerate entities.

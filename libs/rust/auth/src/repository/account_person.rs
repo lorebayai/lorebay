@@ -98,6 +98,14 @@ impl<C: ConnectionTrait> AccountPersonRepository<'_, C> {
         model.insert(self.connection).await
     }
 
+    pub async fn delete_by_account(&self, account_id: Uuid) -> Result<(), DbErr> {
+        Entity::delete_many()
+            .filter(Column::AccountId.eq(account_id))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
     async fn lock_link(
         &self,
         account_id: Uuid,

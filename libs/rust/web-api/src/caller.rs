@@ -1,6 +1,6 @@
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
-use lorebay_core::{Caller, TenantError};
+use lorebay_core::{Caller, CallerError, TenantError};
 
 use crate::{WebApiError, WebApiState};
 
@@ -18,7 +18,12 @@ impl<S: WebApiState> FromRequestParts<S> for ApiCaller {
             .await
             .map_err(|error| match error.downcast::<TenantError>() {
                 Ok(error) => WebApiError::from(error),
-                Err(error) => WebApiError::internal(error.as_ref(), "caller verification failed"),
+                Err(error) => match error.downcast::<CallerError>() {
+                    Ok(error) => WebApiError::from(error),
+                    Err(error) => {
+                        WebApiError::internal(error.as_ref(), "caller verification failed")
+                    }
+                },
             })?
             .map(Self)
             .ok_or(WebApiError::Unauthorized)

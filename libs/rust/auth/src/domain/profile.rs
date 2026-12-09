@@ -12,7 +12,9 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::access::AccessError;
 use super::account::account_scoped_record;
+use super::account_deletion::refuse_deleted_account;
 use super::primary_key;
 use super::stored::stored_time;
 use super::write::{PreparedWrite, finish_write};
@@ -32,6 +34,8 @@ pub struct ProfileChange {
 
 #[derive(Debug, Error)]
 pub enum ProfileError {
+    #[error("This account was deleted.")]
+    AccountDeleted,
     #[error("account not found")]
     NotFound,
     #[error(transparent)]
@@ -40,6 +44,18 @@ pub enum ProfileError {
     Tenant(#[from] TenantError),
     #[error(transparent)]
     Unavailable(#[from] anyhow::Error),
+}
+
+impl From<AccessError> for ProfileError {
+    fn from(error: AccessError) -> Self {
+        match error {
+            AccessError::AccountDeleted => Self::AccountDeleted,
+            AccessError::Database(error) => Self::Unavailable(error.into()),
+            AccessError::Tenant(error) => Self::Tenant(error),
+            AccessError::Internal(error) => Self::Unavailable(error),
+            AccessError::Unauthorized => Self::Unavailable(anyhow::anyhow!(error)),
+        }
+    }
 }
 
 impl From<DbErr> for ProfileError {
@@ -77,6 +93,7 @@ async fn write_profile_change(
         .lock_for_no_key_update(account_id)
         .await?
         .ok_or(ProfileError::NotFound)?;
+    refuse_deleted_account(transaction, account.id).await?;
     if let Some(ref name) = change.name {
         validate_name(name)?;
     }

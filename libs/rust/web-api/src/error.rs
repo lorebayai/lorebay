@@ -151,6 +151,9 @@ impl From<TaskAccessError> for WebApiError {
 impl From<LibraryCallerError> for WebApiError {
     fn from(error: LibraryCallerError) -> Self {
         let message = match error {
+            LibraryCallerError::AccountDeleted => {
+                return Self::library(StatusCode::UNAUTHORIZED, error.code(), error);
+            }
             LibraryCallerError::AgentRequired => "An agent sign-in is required",
             LibraryCallerError::PersonRequired => "A person's sign-in is required",
             LibraryCallerError::Refused(refusal) => return refused(refusal),
@@ -331,7 +334,7 @@ impl From<WebApiError> for ProblemDetails {
 
 impl IntoResponse for WebApiError {
     fn into_response(self) -> Response {
-        let unauthorized = matches!(self, Self::Unauthorized);
+        let unauthorized = self.parts().0 == StatusCode::UNAUTHORIZED;
         let wait = match &self {
             Self::Timeout => Some(1),
             _ => None,

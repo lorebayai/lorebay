@@ -9,7 +9,9 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use chrono::SecondsFormat;
 use lorebay_database::is_database_timeout;
-use lorebay_http::{ApiTime, ClientIp, SERVER_INTERNAL, SERVER_TIMEOUT, validation_failed};
+use lorebay_http::{
+    ApiTime, CALLER_ACCOUNT_DELETED, ClientIp, SERVER_INTERNAL, SERVER_TIMEOUT, validation_failed,
+};
 use lorebay_problem::{
     BodyRejection, ErrorCode, ExitCodes, InvalidField, PROBLEM_JSON, Problem, ProblemDocument,
     invalid_json as body_rejection,
@@ -130,6 +132,11 @@ impl From<Problem> for SessionProblem {
 impl From<SessionError> for SessionProblem {
     fn from(error: SessionError) -> Self {
         match error {
+            SessionError::AccountDeleted => Problem::builder()
+                .code(CALLER_ACCOUNT_DELETED)
+                .detail(error.to_string())
+                .build()
+                .into(),
             SessionError::Failed => Problem::builder()
                 .code(SIGN_IN_FAILED)
                 .detail("That username and password don't match.")

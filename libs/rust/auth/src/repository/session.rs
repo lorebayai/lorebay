@@ -1,5 +1,5 @@
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::sea_query::Expr;
+use sea_orm::sea_query::{Expr, SimpleExpr};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
     QuerySelect,
@@ -8,6 +8,12 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::entity::session::{ActiveModel, Column, Entity, Model};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SessionRefreshToken {
+    Clear,
+    Keep,
+}
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -22,6 +28,16 @@ impl<C: ConnectionTrait> SessionRepository<'_, C> {
 
     pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.update(self.connection).await
+    }
+
+    pub async fn ids_by_account(&self, account_id: Uuid) -> Result<Vec<Uuid>, DbErr> {
+        Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::AccountId.eq(account_id))
+            .into_tuple::<Uuid>()
+            .all(self.connection)
+            .await
     }
 
     pub async fn by_refresh_hash(&self, hash: &str) -> Result<Option<Model>, DbErr> {
@@ -52,17 +68,58 @@ impl<C: ConnectionTrait> SessionRepository<'_, C> {
         ended_at: DateTimeWithTimeZone,
         reason: &str,
     ) -> Result<(), DbErr> {
-        Entity::update_many()
-            .col_expr(Column::EndedAt, Expr::value(ended_at))
-            .col_expr(Column::EndReason, Expr::value(reason))
-            .col_expr(
-                Column::RefreshTokenHash,
-                Expr::value(Option::<String>::None),
-            )
-            .filter(Column::Id.eq(id))
-            .filter(Column::EndedAt.is_null())
+        self.end_matching(
+            Column::Id.eq(id),
+            ended_at,
+            reason,
+            SessionRefreshToken::Clear,
+        )
+        .await
+    }
+
+    pub async fn end_open_for_account(
+        &self,
+        account_id: Uuid,
+        ended_at: DateTimeWithTimeZone,
+        reason: &str,
+        refresh_token: SessionRefreshToken,
+    ) -> Result<(), DbErr> {
+        self.end_matching(
+            Column::AccountId.eq(account_id),
+            ended_at,
+            reason,
+            refresh_token,
+        )
+        .await
+    }
+
+    pub async fn delete_by_account(&self, account_id: Uuid) -> Result<(), DbErr> {
+        Entity::delete_many()
+            .filter(Column::AccountId.eq(account_id))
             .exec(self.connection)
             .await?;
+        Ok(())
+    }
+
+    async fn end_matching(
+        &self,
+        filter: SimpleExpr,
+        ended_at: DateTimeWithTimeZone,
+        reason: &str,
+        refresh_token: SessionRefreshToken,
+    ) -> Result<(), DbErr> {
+        let mut query = Entity::update_many()
+            .col_expr(Column::EndedAt, Expr::value(ended_at))
+            .col_expr(Column::EndReason, Expr::value(reason))
+            .filter(filter)
+            .filter(Column::EndedAt.is_null());
+        if matches!(refresh_token, SessionRefreshToken::Clear) {
+            query = query.col_expr(
+                Column::RefreshTokenHash,
+                Expr::value(Option::<String>::None),
+            );
+        }
+        query.exec(self.connection).await?;
         Ok(())
     }
 }

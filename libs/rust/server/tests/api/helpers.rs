@@ -6,7 +6,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime};
 
@@ -45,6 +45,7 @@ use tracing::span::{Attributes, Id};
 use tracing::{Dispatch, Event, Subscriber};
 use tracing_subscriber::Layer;
 use tracing_subscriber::layer::{Context as LayerContext, SubscriberExt};
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 pub type ListenerAddresses = (Option<SocketAddr>, SocketAddr, Option<SocketAddr>);
@@ -184,6 +185,45 @@ pub async fn sign_in(fixture: &mut Fixture) -> String {
 }
 
 pub struct TestUsersFileAccountMap;
+
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct RecordingAccountMap {
+    #[builder(default = Arc::default())]
+    recorded: Arc<Mutex<BTreeMap<String, Uuid>>>,
+}
+
+impl RecordingAccountMap {
+    pub fn accounts(&self) -> BTreeMap<String, Uuid> {
+        self.recorded
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl UsersFileAccountMap for RecordingAccountMap {
+    fn all<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+    ) -> BoxFuture<'a, Result<BTreeMap<String, Uuid>>> {
+        TestUsersFileAccountMap.all(transaction)
+    }
+
+    fn insert<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        name: &'a str,
+        account_id: Uuid,
+        created_at: DateTimeWithTimeZone,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.recorded
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(name.to_owned(), account_id);
+        TestUsersFileAccountMap.insert(transaction, name, account_id, created_at)
+    }
+}
 
 impl UsersFileAccountMap for TestUsersFileAccountMap {
     fn all<'a>(

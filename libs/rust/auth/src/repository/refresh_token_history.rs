@@ -209,9 +209,12 @@ impl<C: ConnectionTrait> RefreshTokenHistoryRepository<'_, C> {
         .await
     }
 
-    pub async fn delete_by_session(&self, session_id: Uuid) -> Result<(), DbErr> {
+    pub async fn delete_by_sessions(&self, session_ids: &[Uuid]) -> Result<(), DbErr> {
+        if session_ids.is_empty() {
+            return Ok(());
+        }
         Entity::delete_many()
-            .filter(Column::SessionId.eq(session_id))
+            .filter(Column::SessionId.is_in(session_ids.iter().copied()))
             .exec(self.connection)
             .await?;
         Ok(())

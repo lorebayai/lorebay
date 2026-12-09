@@ -11,6 +11,7 @@ use thiserror::Error;
 pub const OSS_TABLES: &[&str] = &[
     "account",
     "account_change",
+    "account_deletion",
     "account_identity",
     "account_person",
     "agent_sign_in",

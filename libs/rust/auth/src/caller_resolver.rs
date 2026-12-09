@@ -3,7 +3,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result, ensure};
 use axum::http::HeaderMap;
 use futures_util::future::BoxFuture;
-use lorebay_core::{Caller, CallerResolver};
+use lorebay_core::{Caller, CallerError, CallerResolver};
 use lorebay_database::Database;
 use lorebay_types::{Clock, Parts, Surface};
 use sea_orm::DatabaseConnection;
@@ -72,6 +72,7 @@ impl CallerResolver for SignInResolver {
                             "authenticated agent caller");
                         Ok(Some(VerifiedCaller::Agent(caller).library_caller()))
                     }
+                    Err(AccessError::AccountDeleted) => Err(CallerError::AccountDeleted.into()),
                     Err(AccessError::Tenant(error)) => Err(error.into()),
                     Err(AccessError::Unauthorized) => Ok(None),
                     Err(error) => Err(error.into()),
@@ -86,6 +87,7 @@ impl CallerResolver for SignInResolver {
             .await
             {
                 Ok(caller) => Ok(Some(VerifiedCaller::Person(caller).library_caller())),
+                Err(LoginError::AccountDeleted) => Err(CallerError::AccountDeleted.into()),
                 Err(LoginError::Tenant(error)) => Err(error.into()),
                 Err(LoginError::Unauthorized) => Ok(None),
                 Err(error) => Err(error.into()),

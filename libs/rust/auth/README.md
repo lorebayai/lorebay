@@ -64,10 +64,14 @@ and skipping deleted tenants. `change_profile` updates an account's name and
 personal username in one bounded write and records a profile change; the
 leased `account_changes` job applies it to each tenant where the account has an
 active person, one write per tenant, resuming from the last tenant finished,
-and restarts when a newer change commits. `delete_org_tenant` deletes an org,
-erases its scope key, ends its sign-ins and journals the erasure. Auth and OAuth
-preserve typed tenant refusals as `not_found.generic` with HTTP 404 after
-validating credentials.
+and restarts when a newer change commits. `delete_account` starts a deletion
+that ends the account's sessions and refuses its sign-ins at once; the
+per-org job removes the person from each org, deletes the Personal namespace
+(freeing the username) and then the account, erasing their scope keys and
+journaling each erasure. `delete_org_tenant` deletes an org, erases its scope
+key, ends its sign-ins and journals the erasure. Auth and OAuth preserve typed
+tenant refusals as `not_found.generic` with HTTP 404 after validating
+credentials.
 
 ## Usage
 

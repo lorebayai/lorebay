@@ -4,6 +4,7 @@ use axum::http::header::AUTHORIZATION;
 use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use lorebay_auth::MCP_SURFACE;
+use lorebay_core::CallerError;
 use lorebay_database::is_database_timeout;
 use lorebay_http::{ProblemResponse, feature_unsupported};
 use lorebay_types::{Released, Surface};
@@ -53,6 +54,16 @@ async fn check(
                 };
             }
             Err(error) => {
+                if matches!(
+                    error.downcast_ref::<CallerError>(),
+                    Some(CallerError::AccountDeleted)
+                ) {
+                    return if verifier == MCP_SURFACE {
+                        lorebay_mcp::account_deleted(state.library())
+                    } else {
+                        WebApiError::from(CallerError::AccountDeleted).into_response()
+                    };
+                }
                 tracing::error!(%error, "release gate caller resolution failed");
                 return if is_database_timeout(error.as_ref()) {
                     WebApiError::Timeout

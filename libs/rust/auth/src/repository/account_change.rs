@@ -1,8 +1,8 @@
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::sea_query::{Expr, ExprTrait, OnConflict};
+use sea_orm::sea_query::{Expr, ExprTrait, OnConflict, Order};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DbBackend, DbErr, DeriveActiveEnum, EntityTrait, EnumIter,
-    QueryFilter, QueryOrder, QuerySelect,
+    ActiveEnum as _, ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr,
+    DeriveActiveEnum, EntityTrait, EnumIter, QueryFilter, QueryOrder, QuerySelect,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -12,6 +12,8 @@ use crate::entity::account_change::{ActiveModel, Column, Entity, Model};
 #[derive(Clone, Copy, Debug, DeriveActiveEnum, EnumIter, Eq, PartialEq)]
 #[sea_orm(rs_type = "String", db_type = "Text")]
 pub(crate) enum AccountChangeKind {
+    #[sea_orm(string_value = "deletion")]
+    Deletion,
     #[sea_orm(string_value = "profile")]
     Profile,
 }
@@ -27,12 +29,44 @@ impl<C: ConnectionTrait> AccountChangeRepository<'_, C> {
         Entity::find_by_id(id).one(self.connection).await
     }
 
+    pub async fn deletion_by_account(&self, account_id: Uuid) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::AccountId.eq(account_id))
+            .filter(Column::Kind.eq(AccountChangeKind::Deletion.to_value()))
+            .one(self.connection)
+            .await
+    }
+
+    pub async fn lock_by_account(&self, account_id: Uuid) -> Result<Vec<Model>, DbErr> {
+        let mut query = Entity::find()
+            .filter(Column::AccountId.eq(account_id))
+            .order_by_asc(Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock_exclusive();
+        }
+        query.all(self.connection).await
+    }
+
     pub async fn open_oldest_first(&self) -> Result<Vec<Model>, DbErr> {
         Entity::find()
+            .order_by(
+                Expr::col(Column::Kind).eq(AccountChangeKind::Deletion.to_value()),
+                Order::Desc,
+            )
             .order_by_asc(Column::CreatedAt)
             .order_by_asc(Column::Id)
             .all(self.connection)
             .await
+    }
+
+    pub async fn insert(&self, model: ActiveModel) -> Result<(), DbErr> {
+        model.insert(self.connection).await?;
+        Ok(())
+    }
+
+    pub async fn delete_by_id(&self, id: Uuid) -> Result<(), DbErr> {
+        Entity::delete_by_id(id).exec(self.connection).await?;
+        Ok(())
     }
 
     pub async fn upsert_or_restart(&self, model: ActiveModel) -> Result<(), DbErr> {

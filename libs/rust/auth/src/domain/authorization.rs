@@ -10,7 +10,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use url::{Host, Url};
 
-use super::access::{PersonCaller, active_linked_person, lock_account_link};
+use super::access::{AccessError, PersonCaller, active_linked_person, lock_account_link};
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::{primary_key, random_id};
 use crate::domain::stored::{require_stored_id, stored_time};
@@ -38,6 +38,8 @@ pub(crate) enum AuthorizationDecision {
 
 #[derive(Debug, Error)]
 pub(crate) enum AuthorizationError {
+    #[error("This account was deleted.")]
+    AccountDeleted,
     #[error("Agent name is already taken")]
     AgentNameTaken,
     #[error("Agent name must be at most {AGENT_NAME_MAX_CHARACTERS} characters.")]
@@ -54,6 +56,18 @@ pub(crate) enum AuthorizationError {
     Tenant(#[from] TenantError),
     #[error("Unauthorized")]
     Unauthorized,
+}
+
+impl From<AccessError> for AuthorizationError {
+    fn from(error: AccessError) -> Self {
+        match error {
+            AccessError::AccountDeleted => Self::AccountDeleted,
+            AccessError::Database(error) => Self::Database(error),
+            AccessError::Internal(error) => Self::Internal(error),
+            AccessError::Tenant(error) => Self::Tenant(error),
+            AccessError::Unauthorized => Self::Unauthorized,
+        }
+    }
 }
 
 #[derive(Clone, Debug, TypedBuilder)]

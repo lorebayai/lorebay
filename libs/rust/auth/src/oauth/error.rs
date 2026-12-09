@@ -19,6 +19,8 @@ use crate::rate_limit::RateLimitError;
 
 #[derive(Debug, Error)]
 pub(super) enum OAuthError {
+    #[error("This account was deleted.")]
+    AccountDeleted,
     #[error("device sign-in request failed")]
     Device(&'static str, &'static str),
     #[error("device request rate limit exceeded")]
@@ -54,6 +56,9 @@ pub(super) enum OAuthError {
 impl From<DeviceError> for OAuthError {
     fn from(error: DeviceError) -> Self {
         match error {
+            DeviceError::AccountDeleted | DeviceError::Login(LoginError::AccountDeleted) => {
+                Self::AccountDeleted
+            }
             DeviceError::Tenant(error) | DeviceError::Login(LoginError::Tenant(error)) => {
                 error.into()
             }
@@ -87,6 +92,7 @@ impl From<DeviceError> for OAuthError {
 impl From<TokenError> for OAuthError {
     fn from(error: TokenError) -> Self {
         match error {
+            TokenError::AccountDeleted => Self::AccountDeleted,
             TokenError::Tenant(error) => error.into(),
             TokenError::Device(error) => error.into(),
             TokenError::AgentNameTaken | TokenError::InvalidGrant => Self::InvalidGrant,
@@ -130,6 +136,11 @@ impl OAuthError {
 
     fn details(&self) -> (StatusCode, &'static str, &'static str) {
         match *self {
+            Self::AccountDeleted => (
+                StatusCode::BAD_REQUEST,
+                "invalid_grant",
+                "This account was deleted.",
+            ),
             Self::DeviceRateLimited(_) => device_rate_limit_details(),
             Self::Device(code, description) => (StatusCode::BAD_REQUEST, code, description),
             Self::InvalidDeviceRequest(status) => (
@@ -147,16 +158,8 @@ impl OAuthError {
                 "invalid_client_metadata",
                 "Unsupported or invalid client metadata.",
             ),
-            Self::InvalidRedirectUri => (
-                StatusCode::BAD_REQUEST,
-                "invalid_redirect_uri",
-                "Redirect URIs must use HTTPS or HTTP on loopback, without credentials or fragments.",
-            ),
-            Self::InvalidGrant => (
-                StatusCode::BAD_REQUEST,
-                "invalid_grant",
-                "The authorization grant is invalid, expired or belongs to another client.",
-            ),
+            Self::InvalidRedirectUri => invalid_redirect_uri_details(),
+            Self::InvalidGrant => invalid_grant_details(),
             Self::InvalidRequest(status) => (
                 status,
                 "invalid_client_metadata",
@@ -270,5 +273,21 @@ fn registration_rate_limit_details() -> (StatusCode, &'static str, &'static str)
         StatusCode::TOO_MANY_REQUESTS,
         "slow_down",
         "Too many registration attempts; retry after the indicated wait.",
+    )
+}
+
+fn invalid_redirect_uri_details() -> (StatusCode, &'static str, &'static str) {
+    (
+        StatusCode::BAD_REQUEST,
+        "invalid_redirect_uri",
+        "Redirect URIs must use HTTPS or HTTP on loopback, without credentials or fragments.",
+    )
+}
+
+fn invalid_grant_details() -> (StatusCode, &'static str, &'static str) {
+    (
+        StatusCode::BAD_REQUEST,
+        "invalid_grant",
+        "The authorization grant is invalid, expired or belongs to another client.",
     )
 }

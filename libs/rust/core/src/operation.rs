@@ -574,6 +574,7 @@ pub enum WriteOperation {
     CreateSpace,
     CreateTask,
     CreateTenant,
+    DeleteAccount,
     DeleteAgentFile,
     DeleteCheckpoint,
     DeleteExpiredAuthorizationCodes,

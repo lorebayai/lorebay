@@ -38,6 +38,10 @@ impl<C: ConnectionTrait> AccountRepository<'_, C> {
         self.lock_with(id, LockType::NoKeyUpdate).await
     }
 
+    pub async fn lock_for_update(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
+        self.lock_with(id, LockType::Update).await
+    }
+
     async fn lock_with(&self, id: Uuid, mode: LockType) -> Result<Option<Model>, DbErr> {
         let mut query = Entity::find_by_id(id);
         if self.connection.get_database_backend() == DbBackend::Postgres {
@@ -52,5 +56,10 @@ impl<C: ConnectionTrait> AccountRepository<'_, C> {
 
     pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.update(self.connection).await
+    }
+
+    pub async fn delete(&self, id: Uuid) -> Result<(), DbErr> {
+        Entity::delete_by_id(id).exec(self.connection).await?;
+        Ok(())
     }
 }

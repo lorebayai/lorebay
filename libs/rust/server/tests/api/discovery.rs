@@ -7,7 +7,7 @@ use axum::http::Request;
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
     AccountFeature, AccountFlow, AccountStore, AccountStoreCapabilities, FlowMode, NewAccount,
-    NoAccounts, SecondStep,
+    NoAccounts, OutsideIdentity, SecondStep,
 };
 use lorebay_core::{
     AllowAll, Allowance, Entitlements, EntitlementsCapabilities, FreedBytes, StoreAsk, WriteAsk,
@@ -139,9 +139,9 @@ impl AccountStore for Accounts {
     fn delete<'a>(
         &'a self,
         credential: Option<&'a Secret<String>>,
-        account: &'a str,
+        identity: &'a OutsideIdentity,
     ) -> BoxFuture<'a, Result<()>> {
-        NoAccounts.delete(credential, account)
+        NoAccounts.delete(credential, identity)
     }
 
     fn second_step<'a>(

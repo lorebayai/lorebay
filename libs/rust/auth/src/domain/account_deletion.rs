@@ -1,0 +1,496 @@
+use std::slice::from_ref;
+
+use anyhow::Result;
+use chrono::{DateTime, FixedOffset};
+use lorebay_core::{
+    TenantError, WriteOperation, delete_personal_namespace, lock_tenant_for_deletion,
+};
+use lorebay_jobs::JobContext;
+use lorebay_storage::{
+    Erasure, ErasureCause, ErasureParts, ErasureRecord, PurgeClass, Scope, ScopeKind, erase,
+    journal_entry,
+};
+use lorebay_types::now_millis;
+use sea_orm::{ActiveEnum as _, ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel};
+use thiserror::Error;
+use uuid::Uuid;
+
+use super::access::AccessError;
+use super::account::account_scoped_record;
+use super::account_change::{next_candidate_for, write_tenant};
+use super::primary_key;
+use super::stored::stored_time;
+use super::tenant_deletion::delete_tenant_credentials;
+use super::write::{PreparedWrite, finish_optional_write, finish_write};
+use crate::entity::{account_change, account_deletion};
+use crate::repository::account::AccountRepository;
+use crate::repository::account_change::{AccountChangeKind, AccountChangeRepository};
+use crate::repository::account_deletion::AccountDeletionRepository;
+use crate::repository::account_identity::AccountIdentityRepository;
+use crate::repository::account_person::AccountPersonRepository;
+use crate::repository::device::DeviceRepository;
+use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
+use crate::repository::session::{SessionRefreshToken, SessionRepository};
+use crate::{AuthState, OutsideIdentity};
+
+const ACCOUNT_DELETED_REASON: &str = "account_deleted";
+
+#[derive(Debug, Error)]
+pub enum AccountDeletionError {
+    #[error("account not found")]
+    NotFound,
+    #[error(transparent)]
+    Unavailable(#[from] anyhow::Error),
+}
+
+impl From<DbErr> for AccountDeletionError {
+    fn from(error: DbErr) -> Self {
+        Self::Unavailable(error.into())
+    }
+}
+
+/// Starts deleting an account, ending its sessions and refusing its sign-ins at once.
+pub async fn delete_account(
+    state: &AuthState,
+    account_id: Uuid,
+) -> Result<(), AccountDeletionError> {
+    let transaction = state.database.begin_write().await?;
+    let result = start_deletion(&transaction, account_id).await;
+    let started = finish_write(
+        &state.library,
+        transaction,
+        result,
+        "account deletion start",
+    )
+    .await?;
+    if started {
+        state.identity.account_changes.notify_one();
+    }
+    Ok(())
+}
+
+pub(super) async fn refuse_deleted_account<C: ConnectionTrait>(
+    connection: &C,
+    account_id: Uuid,
+) -> Result<(), AccessError> {
+    if AccountChangeRepository::builder()
+        .connection(connection)
+        .build()
+        .deletion_by_account(account_id)
+        .await?
+        .is_some()
+    {
+        return Err(AccessError::AccountDeleted);
+    }
+    Ok(())
+}
+
+pub(super) async fn run_deletion_step(
+    context: &JobContext,
+    state: &AuthState,
+    change: account_change::Model,
+) -> Result<bool> {
+    let Some(account) = AccountRepository::builder()
+        .connection(state.database.connection())
+        .build()
+        .by_id(change.account_id)
+        .await?
+    else {
+        return context
+            .step(finish_deleted_account_store(state, &change))
+            .await;
+    };
+    if change.finished_tenant_id == Some(account.namespace_tenant_id) {
+        context
+            .step(finalize_account_deletion(state, &change, account.id))
+            .await?;
+        return Ok(false);
+    }
+    if let Some(link) =
+        next_candidate_for(state, &change, Some(account.namespace_tenant_id)).await?
+    {
+        context
+            .step(write_tenant(
+                state,
+                &change,
+                &link,
+                AccountChangeKind::Deletion,
+            ))
+            .await?;
+        return Ok(false);
+    }
+    let Some(record) = context
+        .step(write_personal_deletion(
+            state,
+            &change,
+            account.namespace_tenant_id,
+        ))
+        .await?
+    else {
+        return Ok(false);
+    };
+    journal_entry(&state.database, state.blobs.as_ref(), &record).await?;
+    context
+        .step(save_personal_progress(
+            state,
+            change.id,
+            change.revision,
+            account.namespace_tenant_id,
+        ))
+        .await?;
+    Ok(false)
+}
+
+async fn start_deletion(
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+) -> Result<PreparedWrite<bool>, AccountDeletionError> {
+    // Blocks concurrent KEY SHARE credential writes from issuing new credentials after deletion starts.
+    let Some(_) = AccountRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_for_update(account_id)
+        .await?
+    else {
+        return Err(AccountDeletionError::NotFound);
+    };
+    let changes = AccountChangeRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_by_account(account_id)
+        .await?;
+    if changes
+        .iter()
+        .any(|change| change.kind == AccountChangeKind::Deletion.to_value())
+    {
+        return Ok(PreparedWrite::empty(false));
+    }
+    record_deletion_start(transaction, account_id, &changes).await?;
+    let record = account_scoped_record(
+        WriteOperation::DeleteAccount,
+        account_id,
+        "account",
+        account_id,
+    );
+    Ok(PreparedWrite::records(true, vec![record]))
+}
+
+async fn record_deletion_start(
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+    changes: &[account_change::Model],
+) -> Result<(), AccountDeletionError> {
+    let now = stored_time(now_millis().map_err(anyhow::Error::from)?)?;
+    let change_id = primary_key();
+    let change_repo = AccountChangeRepository::builder()
+        .connection(transaction)
+        .build();
+    change_repo
+        .insert(
+            account_change::Model {
+                id: change_id,
+                account_id,
+                kind: AccountChangeKind::Deletion.to_value(),
+                revision: 1,
+                finished_tenant_id: None,
+                created_at: now,
+                updated_at: now,
+            }
+            .into_active_model(),
+        )
+        .await?;
+    copy_and_delete_identities(transaction, change_id, account_id, now).await?;
+    for profile in changes
+        .iter()
+        .filter(|change| change.kind == AccountChangeKind::Profile.to_value())
+    {
+        change_repo.delete_by_id(profile.id).await?;
+    }
+    SessionRepository::builder()
+        .connection(transaction)
+        .build()
+        .end_open_for_account(
+            account_id,
+            now,
+            ACCOUNT_DELETED_REASON,
+            SessionRefreshToken::Keep,
+        )
+        .await?;
+    Ok(())
+}
+
+async fn copy_and_delete_identities(
+    transaction: &DatabaseTransaction,
+    change_id: Uuid,
+    account_id: Uuid,
+    now: DateTime<FixedOffset>,
+) -> Result<(), DbErr> {
+    let identities = AccountIdentityRepository::builder()
+        .connection(transaction)
+        .build();
+    let pairs: Vec<_> = identities
+        .by_account(account_id)
+        .await?
+        .into_iter()
+        .map(|row| {
+            account_deletion::Model {
+                account_change_id: change_id,
+                issuer: row.issuer,
+                subject: row.subject,
+                created_at: now,
+            }
+            .into_active_model()
+        })
+        .collect();
+    AccountDeletionRepository::builder()
+        .connection(transaction)
+        .build()
+        .insert_many(pairs)
+        .await?;
+    identities.delete_by_account(account_id).await
+}
+
+async fn write_personal_deletion(
+    state: &AuthState,
+    change: &account_change::Model,
+    personal_tenant_id: Uuid,
+) -> Result<Option<ErasureRecord>> {
+    let transaction = state.database.begin_write().await?;
+    let result = prepare_personal_deletion(state, &transaction, change, personal_tenant_id).await;
+    finish_optional_write(
+        &state.library,
+        transaction,
+        result,
+        "personal namespace deletion",
+    )
+    .await
+}
+
+async fn prepare_personal_deletion(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    change: &account_change::Model,
+    personal_tenant_id: Uuid,
+) -> Result<Option<PreparedWrite<ErasureRecord>>> {
+    if AccountRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_key_share(change.account_id)
+        .await?
+        .is_none()
+    {
+        return Ok(None);
+    }
+    let personal_id = personal_tenant_id.to_string();
+    match lock_tenant_for_deletion(transaction, &personal_id).await {
+        Ok(_) => {}
+        Err(TenantError::NotFound) => {}
+        Err(error) => return Err(error.into()),
+    }
+    let Some(locked) = AccountChangeRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_for_update(change.id)
+        .await?
+    else {
+        return Ok(None);
+    };
+    if locked.revision != change.revision
+        || locked.finished_tenant_id != change.finished_tenant_id
+        || locked.kind != AccountChangeKind::Deletion.to_value()
+    {
+        return Ok(None);
+    }
+    let outcome = state
+        .library
+        .run_write_in_transaction(transaction, async |write| {
+            delete_personal_namespace(write, &personal_id, &state.erasure)
+                .await
+                .map_err(anyhow::Error::from)
+        })
+        .await?;
+    delete_tenant_credentials(transaction, personal_tenant_id, None).await?;
+    Ok(Some(PreparedWrite::from(outcome)))
+}
+
+async fn save_personal_progress(
+    state: &AuthState,
+    change_id: Uuid,
+    revision: i64,
+    personal_tenant_id: Uuid,
+) -> Result<()> {
+    let transaction = state.database.begin_write().await?;
+    let result = async {
+        let changes = AccountChangeRepository::builder()
+            .connection(&transaction)
+            .build();
+        let Some(locked) = changes.lock_for_update(change_id).await? else {
+            return Ok::<_, anyhow::Error>(None);
+        };
+        if locked.revision != revision {
+            return Ok(None);
+        }
+        let now = stored_time(now_millis()?)?;
+        let updated = changes
+            .save_progress(change_id, revision, personal_tenant_id, now)
+            .await?;
+        Ok((updated > 0).then(|| PreparedWrite::empty(())))
+    }
+    .await;
+    finish_optional_write(
+        &state.library,
+        transaction,
+        result,
+        "personal deletion progress",
+    )
+    .await?;
+    Ok(())
+}
+
+async fn finalize_account_deletion(
+    state: &AuthState,
+    change: &account_change::Model,
+    account_id: Uuid,
+) -> Result<()> {
+    let transaction = state.database.begin_write().await?;
+    let result = prepare_final_deletion(state, &transaction, change, account_id).await;
+    let Some(record) = finish_optional_write(
+        &state.library,
+        transaction,
+        result,
+        "account deletion final write",
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    journal_entry(&state.database, state.blobs.as_ref(), &record).await?;
+    Ok(())
+}
+
+async fn prepare_final_deletion(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    change: &account_change::Model,
+    account_id: Uuid,
+) -> Result<Option<PreparedWrite<ErasureRecord>>> {
+    let accounts = AccountRepository::builder().connection(transaction).build();
+    if accounts.lock_for_update(account_id).await?.is_none() {
+        return Ok(None);
+    }
+    let Some(locked) = AccountChangeRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_for_update(change.id)
+        .await?
+    else {
+        return Ok(None);
+    };
+    if locked.revision != change.revision
+        || locked.finished_tenant_id != change.finished_tenant_id
+        || locked.kind != AccountChangeKind::Deletion.to_value()
+    {
+        return Ok(None);
+    }
+    delete_account_rows(transaction, &accounts, account_id).await?;
+    let erasure = Erasure::builder()
+        .scope(
+            Scope::builder()
+                .kind(ScopeKind::Account)
+                .id(account_id)
+                .build(),
+        )
+        .tenant_id(None)
+        .space_id(None)
+        .cause(ErasureCause::Deletion)
+        .class(PurgeClass::Hour)
+        .build();
+    let record = erase(
+        transaction,
+        &state.erasure,
+        from_ref(&erasure),
+        &ErasureParts::new(),
+    )
+    .await?;
+    let op_record = account_scoped_record(
+        WriteOperation::DeleteAccount,
+        account_id,
+        "account",
+        account_id,
+    );
+    Ok(Some(PreparedWrite::records(record, vec![op_record])))
+}
+
+async fn delete_account_rows(
+    transaction: &DatabaseTransaction,
+    accounts: &AccountRepository<'_, DatabaseTransaction>,
+    account_id: Uuid,
+) -> Result<(), DbErr> {
+    let sessions = SessionRepository::builder().connection(transaction).build();
+    let session_ids = sessions.ids_by_account(account_id).await?;
+    RefreshTokenHistoryRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_by_sessions(&session_ids)
+        .await?;
+    sessions.delete_by_account(account_id).await?;
+    DeviceRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_by_account(account_id)
+        .await?;
+    AccountPersonRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_by_account(account_id)
+        .await?;
+    accounts.delete(account_id).await
+}
+
+async fn finish_deleted_account_store(
+    state: &AuthState,
+    change: &account_change::Model,
+) -> Result<bool> {
+    let pairs = AccountDeletionRepository::builder()
+        .connection(state.database.connection())
+        .build()
+        .by_change(change.id)
+        .await?;
+    for pair in pairs {
+        let identity = OutsideIdentity::builder()
+            .issuer(pair.issuer)
+            .subject(pair.subject)
+            .build();
+        state.identity.account_store.delete(None, &identity).await?;
+    }
+    let transaction = state.database.begin_write().await?;
+    let result = async {
+        let changes = AccountChangeRepository::builder()
+            .connection(&transaction)
+            .build();
+        let Some(locked) = changes.lock_for_update(change.id).await? else {
+            return Ok::<_, anyhow::Error>(None);
+        };
+        if locked.revision != change.revision {
+            return Ok(None);
+        }
+        AccountDeletionRepository::builder()
+            .connection(&transaction)
+            .build()
+            .delete_by_change(change.id)
+            .await?;
+        let rows = changes
+            .delete_if_revision(change.id, change.revision)
+            .await?;
+        Ok((rows > 0).then(|| PreparedWrite::empty(true)))
+    }
+    .await;
+    Ok(finish_optional_write(
+        &state.library,
+        transaction,
+        result,
+        "account deletion store cleanup",
+    )
+    .await?
+    .unwrap_or(false))
+}

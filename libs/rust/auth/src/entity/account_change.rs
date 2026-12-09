@@ -21,6 +21,15 @@ pub struct Model {
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
-pub enum Relation {}
+pub enum Relation {
+    #[sea_orm(has_many = "super::account_deletion::Entity")]
+    AccountDeletion,
+}
+
+impl Related<super::account_deletion::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::AccountDeletion.def()
+    }
+}
 
 impl ActiveModelBehavior for ActiveModel {}

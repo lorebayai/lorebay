@@ -19,7 +19,7 @@ checks = [
   { id = "C12", fixed_by = 349, state = "pending", run = "cargo test --locked -p lorebay-web-api write_to_a_task_by_key" },
   { id = "C13", fixed_by = 348, state = "pending", run = "absent -F HS256 && cargo test --locked token_outlives_username_rename" },
   { id = "C14", fixed_by = 348, state = "enforced", run = "cargo test --locked start_refuses_reserved_or_malformed_users_file_name" },
-  { id = "C15", fixed_by = 348, state = "pending", run = "cargo test --locked deleted_account_username_claimable" },
+  { id = "C15", fixed_by = 348, state = "enforced", run = "cargo test --locked deleted_account_username_claimable" },
   { id = "C16", fixed_by = 349, state = "pending", run = "absent -i scratchpad" },
   { id = "C17", fixed_by = 350, state = "pending", run = "absent -E 'upload_url|download_url|presign' -- libs/rust services apps contracts && cargo test --locked stored_bytes_unreadable_without_key" },
   { id = "C18", fixed_by = 341, state = "enforced", run = "cargo test --locked postgres_schema_uses_uuid_and_timestamptz" },
