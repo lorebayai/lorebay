@@ -25,6 +25,13 @@ impl<C: ConnectionTrait> TenantRepository<'_, C> {
             .await
     }
 
+    pub async fn by_id_including_deleted(&self, id: &str) -> Result<Option<Model>, DbErr> {
+        let Some(id) = stored_id(id) else {
+            return Ok(None);
+        };
+        Entity::find_by_id(id).one(self.connection).await
+    }
+
     pub async fn by_ids(&self, ids: &[String]) -> Result<Vec<Model>, DbErr> {
         Entity::find()
             .filter(Column::Id.is_in(ids.iter().filter_map(|id| stored_id(id))))

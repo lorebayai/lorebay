@@ -158,6 +158,7 @@ async fn issue_code<C: ConnectionTrait>(
     conflict: AgentNameConflict,
 ) -> Result<Secret<String>, AuthorizationError> {
     let (agent_name, oauth_client_id) = agent;
+    let caller_tenant = require_stored_id(&caller.tenant_id)?;
     let existing = if let Some(name) = &agent_name {
         AgentSignInRepository::builder()
             .connection(connection)
@@ -168,6 +169,9 @@ async fn issue_code<C: ConnectionTrait>(
         None
     };
     let replaces_sign_in_id = match (existing, conflict) {
+        (Some(sign_in), _) if sign_in.tenant_id != caller_tenant => {
+            return Err(AuthorizationError::AgentNameTaken);
+        }
         (Some(_), AgentNameConflict::Reject) => return Err(AuthorizationError::AgentNameTaken),
         (existing, _) => existing.map(|sign_in| sign_in.id),
     };
@@ -177,7 +181,7 @@ async fn issue_code<C: ConnectionTrait>(
         id: Set(primary_key()),
         code_hash: Set(sha256_hex(code.expose())),
         account_id: Set(require_stored_id(&caller.account_id)?),
-        tenant_id: Set(require_stored_id(&caller.tenant_id)?),
+        tenant_id: Set(caller_tenant),
         oauth_client_id: Set(oauth_client_id),
         redirect_uri: Set(input.redirect_uri.clone()),
         code_challenge: Set(input.code_challenge.clone()),

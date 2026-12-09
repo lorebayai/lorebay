@@ -25,6 +25,7 @@ use lorebay_core::{
     delete_agent_file, prepare_agent_file_completion, register_agent_file,
     remove_abandoned_agent_files,
 };
+use lorebay_storage::{ErasureRegistry, purge_functions};
 use lorebay_testkit::database::{postgres, sqlite};
 use lorebay_types::Secret;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, JoinType, Query};
@@ -57,6 +58,7 @@ pub struct Fixture {
     pub state: LibraryState,
     pub storage: Arc<Files>,
     pub roles: Arc<Identity>,
+    pub registry: ErasureRegistry,
     pub agent: Caller,
     pub person: Caller,
 }
@@ -986,6 +988,7 @@ fn fixture(database: DatabaseConnection) -> Fixture {
         state,
         storage,
         roles,
+        registry: ErasureRegistry::new(purge_functions(), Vec::new()).unwrap(),
         agent,
         person,
     }
@@ -1041,7 +1044,12 @@ struct Migrator;
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        lorebay_core::migrations()
+        let mut list: Vec<_> = [lorebay_core::migrations(), lorebay_storage::migrations()]
+            .into_iter()
+            .flatten()
+            .collect();
+        list.sort_by(|left, right| left.name().cmp(right.name()));
+        list
     }
 }
 

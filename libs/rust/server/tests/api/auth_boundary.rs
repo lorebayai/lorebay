@@ -25,6 +25,7 @@ use lorebay_database::{Database, DatabaseOptions, is_database_timeout};
 use lorebay_http::{ClientIp, RateLimitStore};
 use lorebay_jobs::ProcessRole;
 use lorebay_server::{LocalDirectory, ServerCommand};
+use lorebay_storage::{ErasureRegistry, purge_functions};
 use lorebay_types::Parts;
 use lorebay_web_api::LocalFilesError;
 use sea_orm::prelude::DateTimeWithTimeZone;
@@ -2058,9 +2059,9 @@ async fn credentials_keep_oauth_code_rotation_replay_and_revoke_under_tenant_loc
                 assert_eq!(refused["error"], "invalid_grant");
                 observer.execute(&stored_name("Worker")).await?;
             }
-            credential_grant_refusal(&missing, code.clone(), StatusCode::NOT_FOUND, "not_found.generic").await?;
-            let tokens = credential_step(&auth, &observer, (Method::POST, "/oauth/token", code, None), StatusCode::OK).await?;
+            let tokens = credential_body(credential_request(&missing, (Method::POST, "/oauth/token", code, None)).await?, StatusCode::OK).await?;
             let refresh = json!({"grant_type":"refresh_token", "client_id":client, "refresh_token":tokens["refresh_token"]});
+            credential_grant_refusal(&missing, refresh.clone(), StatusCode::NOT_FOUND, "not_found.generic").await?;
             if client == "lorebay-cli" {
                 let timed = credential_step(&auth, &observer, (Method::POST, "/oauth/token", refresh.clone(), None), StatusCode::SERVICE_UNAVAILABLE).await?;
                 assert_eq!(timed["code"], "server.timeout");
@@ -2452,7 +2453,8 @@ async fn mounted_callers_and_signed_files_refuse_after_org_deletion() {
         let revoker = AuthState { database: Database::connect(&DatabaseOptions::from_url(fixture.config.database_url.clone().context("missing database URL")?)?).await?, ..auth.clone() };
         let revoke_database = revoker.database.clone();
         let tx = observer.begin_with_options(TransactionOptions { sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate), ..Default::default() }).await?;
-        auth.library.run_write_in_transaction(&tx, async |write| delete_tenant(write, None, org, TenantKind::Org).await).await?;
+        let registry = ErasureRegistry::new(purge_functions(), Vec::new())?;
+        auth.library.run_write_in_transaction(&tx, async |write| delete_tenant(write, None, org, TenantKind::Org, &registry).await).await?;
         let revoke_boundary = WriteBoundary::default();
         let revoke_bearer = person.clone();
         let mut revoking = tokio::spawn(async move { credential_request(&revoker, (Method::DELETE, "/agents/Worker", json!({}), Some(&revoke_bearer))).await }.with_subscriber(revoke_boundary.dispatch()));
@@ -2535,8 +2537,11 @@ fn assert_mounted_tenant_refusal(response: &str) {
 async fn mark_tenant_deleted(auth: &AuthState) -> Result<()> {
     use lorebay_core::tenants_by_id;
     let tenant = auth.org_tenant.get().context("missing org")?;
+    let registry = ErasureRegistry::new(purge_functions(), Vec::new())?;
     auth.library
-        .run_write(async |write| delete_tenant(write, None, tenant, TenantKind::Org).await)
+        .run_write(async |write| {
+            delete_tenant(write, None, tenant, TenantKind::Org, &registry).await
+        })
         .await?;
     let transaction = auth.database.connection().begin().await?;
     assert!(

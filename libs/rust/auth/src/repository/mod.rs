@@ -90,4 +90,22 @@ where
     Ok(deleted)
 }
 
+pub(super) async fn delete_in_tenant<E>(
+    connection: &impl ConnectionTrait,
+    tenant_col: E::Column,
+    account_col: E::Column,
+    tenant_id: Uuid,
+    account_id: Option<Uuid>,
+) -> Result<(), DbErr>
+where
+    E: EntityTrait,
+{
+    let mut query = E::delete_many().filter(tenant_col.eq(tenant_id));
+    if let Some(account_id) = account_id {
+        query = query.filter(account_col.eq(account_id));
+    }
+    query.exec(connection).await?;
+    Ok(())
+}
+
 mod oauth_client;

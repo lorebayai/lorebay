@@ -7,6 +7,7 @@ use lorebay_core::{
 };
 use lorebay_database::{Database, DatabaseOptions};
 use lorebay_server::default_org_directory;
+use lorebay_storage::{ErasureRegistry, purge_functions};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
@@ -89,14 +90,7 @@ async fn restart_with_a_new_org_slug_renames_and_retains_the_old() {
     assert!(retained_at.is_some());
     transaction.commit().await.unwrap();
     database.close().await.unwrap();
-    let options = DatabaseOptions::from_url(fixture.config.database_url.clone().unwrap()).unwrap();
-    let database = Database::connect(&options).await.unwrap();
-    let library = seed_library(&fixture, &database).await.unwrap();
-    library
-        .run_write(async |write| delete_tenant(write, None, &original.id, TenantKind::Org).await)
-        .await
-        .unwrap();
-    database.connection().clone().close().await.unwrap();
+    delete_org(&fixture, &original.id).await.unwrap();
     assert!(read_orgs(&fixture).await.unwrap().is_empty());
     let error = start_then_stop(fixture.config.clone()).await.unwrap_err();
     assert_slug_conflict(&error);
@@ -472,4 +466,22 @@ async fn bootstrap_forwards_changed_and_empty_records_and_rolls_back_refusal() {
     assert_eq!(orgs[0].slug, "team");
     database.connection().clone().close().await.unwrap();
     fixture.close().await;
+}
+
+async fn delete_org(fixture: &Fixture, id: &str) -> Result<()> {
+    let options = DatabaseOptions::from_url(
+        fixture
+            .config
+            .database_url
+            .clone()
+            .context("missing database URL")?,
+    )?;
+    let database = Database::connect(&options).await?;
+    let library = seed_library(fixture, &database).await?;
+    let registry = ErasureRegistry::new(purge_functions(), Vec::new())?;
+    library
+        .run_write(async |write| delete_tenant(write, None, id, TenantKind::Org, &registry).await)
+        .await?;
+    database.connection().clone().close().await?;
+    Ok(())
 }

@@ -1,6 +1,10 @@
 use std::collections::{HashMap, HashSet};
 use std::slice::from_ref;
 
+use lorebay_storage::{
+    Erasure, ErasureCause, ErasureParts, ErasureRecord, ErasureRegistry, PurgeClass, Scope,
+    ScopeKind, erase,
+};
 use lorebay_types::is_reserved;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use thiserror::Error;
@@ -189,13 +193,14 @@ pub async fn change_tenant(
 }
 
 /// The Host authorizes deletion and resolves the target tenant's `kind`; `caller` supplies attribution only.
-/// The entry's sole operation; refuses personal namespaces and retains deleted tenants' data and slugs.
+/// The entry's sole operation; erases the tenant's root scope key and re-erases if already deleted.
 pub async fn delete_tenant(
     write: &mut Write<'_>,
     caller: Option<&Caller>,
     tenant_id: &str,
     kind: TenantKind,
-) -> Result<(), TenantError> {
+    registry: &ErasureRegistry,
+) -> Result<ErasureRecord, TenantError> {
     begin_tenant_write(write, caller, WriteOperation::DeleteTenant).await?;
     if let Some(caller) = caller {
         caller.person()?;
@@ -203,27 +208,48 @@ pub async fn delete_tenant(
     let repository = TenantRepository::builder()
         .connection(write.transaction())
         .build();
-    repository
-        .by_id(tenant_id)
+    let tenant = repository
+        .by_id_including_deleted(tenant_id)
         .await?
         .ok_or(TenantError::NotFound)?;
     write.require_first_operation()?;
-    let tenant = repository
-        .lock_by_id(tenant_id)
-        .await?
-        .ok_or(TenantError::NotFound)?;
     if kind == TenantKind::Personal {
         return Err(TenantError::PersonalNamespaceDeletion { name: tenant.name });
     }
-    let mut model = tenant.into_active_model();
-    model.deleted_at = Set(Some(stored_time(now_millis()?)?));
-    let tenant = repository.update(model).await?;
-    write.record(
-        WriteOperation::DeleteTenant,
-        tenant_id,
-        vec![object_refs("tenant", tenant.id, None)],
-    );
-    Ok(())
+    if tenant.deleted_at.is_none()
+        && let Some(locked) = repository.lock_by_id(tenant_id).await?
+    {
+        let mut model = locked.into_active_model();
+        model.deleted_at = Set(Some(stored_time(now_millis()?)?));
+        repository.update(model).await?;
+        write.record(
+            WriteOperation::DeleteTenant,
+            tenant_id,
+            vec![object_refs("tenant", tenant.id, None)],
+        );
+    } else {
+        write.finish_without_record();
+    }
+    let erasure = Erasure::builder()
+        .scope(
+            Scope::builder()
+                .kind(ScopeKind::Tenant)
+                .id(tenant.id)
+                .build(),
+        )
+        .tenant_id(Some(tenant.id))
+        .space_id(None)
+        .cause(ErasureCause::Deletion)
+        .class(PurgeClass::Day)
+        .build();
+    erase(
+        write.transaction(),
+        registry,
+        from_ref(&erasure),
+        &ErasureParts::new(),
+    )
+    .await
+    .map_err(|error| TenantError::Internal(error.into()))
 }
 
 /// Missing IDs are omitted; the product controls which tenant metadata the caller may see.

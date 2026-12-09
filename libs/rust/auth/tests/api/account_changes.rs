@@ -33,7 +33,7 @@ struct Subject {
 #[tokio::test]
 async fn change_profile_renames_person_in_every_active_tenant() -> Result<()> {
     with_database(async |db| {
-        let harness = AuthHarness::new(db)?;
+        let harness = AuthHarness::new(db).await?;
         let (org_a, org_b, org_c, org_d) = (
             past_org_id(1),
             past_org_id(2),
@@ -292,7 +292,7 @@ async fn run_lock_order_row(writer: LockedWriter) -> Result<()> {
         let Some(observer) = &db.observer else {
             return Ok(());
         };
-        let harness = AuthHarness::new(db)?;
+        let harness = AuthHarness::new(db).await?;
         let org_a = past_org_id(1);
         harness.create_org(org_a, "org-a").await?;
         harness.apply_users(org_a, "org-a", &["alice"]).await?;
@@ -546,7 +546,7 @@ async fn change_profile_refuses_invalid_name() -> Result<()> {
 async fn users_file_apply_adds_person_with_current_profile_when_rename_is_in_flight() -> Result<()>
 {
     with_database(async |db| {
-        let harness = AuthHarness::new(db)?;
+        let harness = AuthHarness::new(db).await?;
         let (org_b1, org_b2, org_a, org_c) = (
             past_org_id(1),
             past_org_id(2),
@@ -751,7 +751,7 @@ async fn setup_bob_in_org(
     db: &TestDatabase,
     users: &[&str],
 ) -> Result<(AuthHarness, Uuid, Subject)> {
-    let harness = AuthHarness::new(db)?;
+    let harness = AuthHarness::new(db).await?;
     let org_a = past_org_id(1);
     harness.create_org(org_a, "org-a").await?;
     harness.apply_users(org_a, "org-a", users).await?;
@@ -772,7 +772,7 @@ async fn assert_bob_unchanged(harness: &AuthHarness, bob: &Subject, org_a: Uuid)
 }
 
 async fn setup_alice_two_orgs(db: &TestDatabase) -> Result<(AuthHarness, Subject, Uuid, Uuid)> {
-    let harness = AuthHarness::new(db)?;
+    let harness = AuthHarness::new(db).await?;
     let (org_a, org_b) = (past_org_id(1), past_org_id(2));
     harness.create_org(org_a, "org-a").await?;
     harness.create_org(org_b, "org-b").await?;
