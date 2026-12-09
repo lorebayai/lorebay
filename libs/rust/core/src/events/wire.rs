@@ -12,8 +12,7 @@ use crate::domain::role_in_space;
 use crate::domain::stored::require_stored_id;
 use crate::entity::{space, space_person, space_tenant};
 use crate::{
-    Caller, LibraryState, OperationHandle, OperationWriteRecord, SpaceRole, WriteOperation,
-    WriteScope,
+    Caller, LibraryState, OperationWriteRecord, SpaceRole, WriteOperation, WriteScope, read_role,
 };
 
 /// `RefuseAgentFile`: a store that ended with nothing committed.
@@ -263,7 +262,7 @@ pub(crate) async fn append_write_events(
         let Some(mut event) = write_event(record, operation, kind)? else {
             continue;
         };
-        complete(state, transaction, record, kind, &mut event).await?;
+        complete(transaction, record, kind, &mut event).await?;
         events.push(event);
     }
     state.events().append(transaction, &events).await?;
@@ -310,17 +309,16 @@ fn actor(caller: &Caller) -> Result<Actor> {
 }
 
 async fn complete(
-    state: &LibraryState,
     transaction: &DatabaseTransaction,
     record: &OperationWriteRecord,
     kind: EventKind,
     event: &mut Event,
 ) -> Result<()> {
     match kind {
-        FILE_VERSION_DELETED => mark_owner_authorized(state, transaction, record, event).await,
+        FILE_VERSION_DELETED => mark_owner_authorized(transaction, record, event).await,
         MEMBER_ADDED | MEMBER_REMOVED => member_moment(transaction, event).await,
         MEMBER_CHANGED => {
-            if made_owner_or_viewer(state, transaction, event).await? {
+            if made_owner_or_viewer(transaction, event).await? {
                 member_moment(transaction, event).await?;
             }
             Ok(())
@@ -341,20 +339,13 @@ async fn complete(
 
 // The audit log keeps a deleted version's entry only when Core authorized the actor as the space's Owner.
 async fn mark_owner_authorized(
-    state: &LibraryState,
     transaction: &DatabaseTransaction,
     record: &OperationWriteRecord,
     event: &mut Event,
 ) -> Result<()> {
     let mut authorized = false;
     if let (Some(caller), Some(space_id)) = (&record.caller, event.refs.space_id) {
-        let role = role_in_space(
-            state,
-            OperationHandle::Write(transaction),
-            caller,
-            &space_id.to_string(),
-        )
-        .await?;
+        let role = role_in_space(transaction, caller, &space_id.to_string()).await?;
         authorized = role == Some(SpaceRole::Owner);
     }
     event
@@ -364,25 +355,14 @@ async fn mark_owner_authorized(
 }
 
 // A changed member's row still exists, so its role is read after the change.
-async fn made_owner_or_viewer(
-    state: &LibraryState,
-    transaction: &DatabaseTransaction,
-    event: &Event,
-) -> Result<bool> {
+async fn made_owner_or_viewer(transaction: &DatabaseTransaction, event: &Event) -> Result<bool> {
     let (Some(space_id), Some(record)) = (event.refs.space_id, &event.refs.record) else {
         return Ok(false);
     };
     if record.kind != PERSON {
         return Ok(false);
     }
-    let role = state
-        .roles()
-        .role(
-            OperationHandle::Write(transaction),
-            &record.id.to_string(),
-            &space_id.to_string(),
-        )
-        .await?;
+    let role = read_role(transaction, &record.id.to_string(), &space_id.to_string()).await?;
     Ok(matches!(role, Some(SpaceRole::Owner | SpaceRole::Viewer)))
 }
 

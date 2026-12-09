@@ -10,13 +10,13 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::domain::stored::{require_stored_id, stored_id, stored_time, valid_wire_time};
-use crate::entity::space;
+use crate::entity::{member, space};
 use crate::operation::OperationAccess;
 use crate::operation::object_refs;
-use crate::repository::{SpaceRepository, SpaceSlugRepository, TenantRepository};
+use crate::repository::{MemberRepository, SpaceRepository, SpaceSlugRepository, TenantRepository};
 use crate::{
     CallTarget, Caller, LibraryState, Membership, MembershipPage, MembershipPosition,
-    OperationHandle, Write, WriteOperation,
+    OperationHandle, Write, WriteOperation, read_memberships,
 };
 
 use super::CallerError;
@@ -186,23 +186,22 @@ impl SpaceChanges {
     }
 }
 
+/// Creates the space with the caller's person as its Owner.
 pub async fn create_space(
     write: &mut Write<'_>,
     caller: &Caller,
-    creator_role: SpaceRole,
     input: NewSpace,
 ) -> Result<(Space, SpaceReference), SpaceError> {
     write
         .begin_operation(caller, WriteOperation::CreateSpace, CallTarget::None)
         .await??;
-    create_begun_space(write, caller, creator_role, input).await
+    create_begun_space(write, caller, input).await
 }
 
-/// Creates the space in a write whose `CreateSpace` operation has begun.
+/// Creates the space, with the caller's person as its Owner, in a write whose `CreateSpace` operation has begun.
 pub(crate) async fn create_begun_space(
     write: &mut Write<'_>,
     caller: &Caller,
-    creator_role: SpaceRole,
     input: NewSpace,
 ) -> Result<(Space, SpaceReference), SpaceError> {
     write.check_tenant(&caller.tenant_id)?;
@@ -226,6 +225,7 @@ pub(crate) async fn create_begun_space(
         now,
     )
     .await?;
+    insert_owner(write, caller, space.id, now).await?;
     write.record(
         WriteOperation::CreateSpace,
         &space.tenant_id.to_string(),
@@ -236,7 +236,7 @@ pub(crate) async fn create_begun_space(
             AuthorizedSpace {
                 space,
                 slug: input.slug,
-                role: creator_role,
+                role: SpaceRole::Owner.for_caller(caller),
             },
             caller_person,
         )
@@ -267,7 +267,7 @@ pub async fn list_spaces(
                     }),
                 limit: options.page_size + 1,
             };
-            let mut memberships = state.roles().memberships(handle, request).await?;
+            let mut memberships = read_memberships(handle, request).await?;
             let has_more = memberships.len() as u64 > options.page_size;
             memberships.truncate(options.page_size as usize);
             let next_cursor = memberships.last().filter(|_| has_more).map(|membership| {
@@ -294,7 +294,7 @@ pub async fn read_space(
             "get_space",
             CallTarget::Space(slug),
             async |handle| {
-                let access = OperationAccess::Read(state, handle);
+                let access = OperationAccess::Read(handle);
                 let authorized = check_space(access, caller, slug, READ_ROLES).await?;
                 let caller_person = name_for(handle, caller).await?;
                 Ok((authorized, caller_person).into())
@@ -425,6 +425,27 @@ async fn insert_space(
             updated_at: Set(stored_time(now)?),
         })
         .await?)
+}
+
+async fn insert_owner(
+    write: &Write<'_>,
+    caller: &Caller,
+    space_id: Uuid,
+    now: i64,
+) -> Result<(), SpaceError> {
+    MemberRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .insert(member::ActiveModel {
+            id: Set(primary_key()),
+            space_id: Set(space_id),
+            account_id: Set(require_stored_id(caller.person_id())?),
+            role: Set(SpaceRole::Owner.as_str().to_owned()),
+            created_at: Set(stored_time(now)?),
+            updated_at: Set(stored_time(now)?),
+        })
+        .await?;
+    Ok(())
 }
 
 async fn membership_spaces(

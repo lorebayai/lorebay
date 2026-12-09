@@ -177,7 +177,7 @@ pub async fn read_knowledge_entry(
             caller,
             "get_knowledge",
             CallTarget::Space(space),
-            async |handle| entry_in_space(state, handle, caller, space, &target).await,
+            async |handle| entry_in_space(handle, caller, space, &target).await,
         )
         .await
 }
@@ -208,7 +208,7 @@ pub async fn read_knowledge_entry_by_id(
                     name: None,
                     key: Some(entry_id.to_owned()),
                 };
-                entry_in_space(state, handle, caller, &space.to_string(), &target)
+                entry_in_space(handle, caller, &space.to_string(), &target)
                     .await
                     .map_err(unknown_entry)
             },
@@ -488,13 +488,12 @@ async fn latest(
 }
 
 async fn entry_in_space(
-    state: &LibraryState,
     handle: OperationHandle<'_>,
     caller: &Caller,
     space: &str,
     target: &KnowledgeTarget,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
-    let access = OperationAccess::Read(state, handle);
+    let access = OperationAccess::Read(handle);
     let space = check_space(access, caller, space, READ_ROLES).await?;
     let entry = KnowledgeRepository::builder()
         .connection(handle.transaction())

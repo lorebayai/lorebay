@@ -53,7 +53,7 @@ pub async fn list_knowledge_versions(
             "get_knowledge_history",
             CallTarget::Space(space),
             async |handle| {
-                let entry = history_entry(state, handle, caller, space, &target).await?;
+                let entry = history_entry(handle, caller, space, &target).await?;
                 let version = format!(
                     "knowledge-versions-v1:{}",
                     sha256_hex(&entry.id.to_string())
@@ -100,7 +100,7 @@ pub async fn read_knowledge_version(
             "get_knowledge_history",
             CallTarget::Space(space),
             async |handle| {
-                let entry = history_entry(state, handle, caller, space, &target).await?;
+                let entry = history_entry(handle, caller, space, &target).await?;
                 let version = KnowledgeVersionRepository::builder()
                     .connection(handle.transaction())
                     .build()
@@ -126,7 +126,7 @@ pub async fn list_deleted_knowledge(
             "list_knowledge",
             CallTarget::Space(space),
             async |handle| {
-                let space = history_space(state, handle, caller, space).await?;
+                let space = history_space(handle, caller, space).await?;
                 let version = format!("knowledge-deleted-v1:{}", sha256_hex(&space));
                 let after = cursor_number(&options, caller, &version)?;
                 let mut rows = KnowledgeRepository::builder()
@@ -158,25 +158,23 @@ pub async fn list_deleted_knowledge(
 }
 
 async fn history_space(
-    state: &LibraryState,
     handle: OperationHandle<'_>,
     caller: &Caller,
     space: &str,
 ) -> Result<String, KnowledgeError> {
-    let access = OperationAccess::Read(state, handle);
+    let access = OperationAccess::Read(handle);
     let space = check_space(access, caller, space, READ_ROLES).await?;
     caller.person()?;
     Ok(space.space.id.to_string())
 }
 
 async fn history_entry(
-    state: &LibraryState,
     handle: OperationHandle<'_>,
     caller: &Caller,
     space: &str,
     target: &KnowledgeTarget,
 ) -> Result<space_knowledge::Model, KnowledgeError> {
-    let space = history_space(state, handle, caller, space).await?;
+    let space = history_space(handle, caller, space).await?;
     KnowledgeRepository::builder()
         .connection(handle.transaction())
         .build()

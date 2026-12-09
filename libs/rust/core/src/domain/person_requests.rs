@@ -129,7 +129,7 @@ pub async fn read_person_request_with_space(
             CallTarget::Space(space),
             async |handle| {
                 let item = ItemRef::parse(KeyKind::Request, key);
-                request_in_space(state, handle, caller, space, item).await
+                request_in_space(handle, caller, space, item).await
             },
         )
         .await
@@ -157,15 +157,9 @@ pub async fn read_person_request_by_id(
                     .space_of(&caller.tenant_id, request_id)
                     .await?
                     .ok_or(PersonRequestError::NotFound)?;
-                request_in_space(
-                    state,
-                    handle,
-                    caller,
-                    &space.to_string(),
-                    ItemRef::Id(request_id),
-                )
-                .await
-                .map_err(unknown_request)
+                request_in_space(handle, caller, &space.to_string(), ItemRef::Id(request_id))
+                    .await
+                    .map_err(unknown_request)
             },
         )
         .await
@@ -409,13 +403,12 @@ fn call_target(source: PersonRequestSource<'_>) -> CallTarget<'_> {
 }
 
 async fn request_in_space(
-    state: &LibraryState,
     handle: OperationHandle<'_>,
     caller: &Caller,
     space: &str,
     item: ItemRef<'_>,
 ) -> Result<(PersonRequest, PersonRequestSpace), PersonRequestError> {
-    let access = OperationAccess::Read(state, handle);
+    let access = OperationAccess::Read(handle);
     let space = check_space(access, caller, space, READ_ROLES).await?;
     let request =
         person_request_result(&caller.tenant_id, handle, &space.space.id.to_string(), item).await?;

@@ -95,7 +95,6 @@ pub struct LibraryState {
     database: Arc<dyn DatabaseTransactions>,
     entitlements: Arc<dyn Entitlements>,
     events: EventLog,
-    roles: Arc<dyn SpaceRoles>,
     pub(crate) storage: Arc<dyn FileStorage>,
     pub(crate) abandoned_cleanup: Arc<Mutex<()>>,
     pub(crate) orphaned_cleanup: Arc<Mutex<()>>,
@@ -115,7 +114,6 @@ impl LibraryState {
             database: interfaces.database,
             entitlements: interfaces.entitlements,
             events: interfaces.events,
-            roles: interfaces.roles,
             storage: interfaces.storage,
             abandoned_cleanup: Arc::new(Mutex::new(())),
             orphaned_cleanup: Arc::new(Mutex::new(())),
@@ -297,10 +295,6 @@ impl LibraryState {
     pub(crate) fn events(&self) -> &EventLog {
         &self.events
     }
-
-    pub(crate) fn roles(&self) -> &dyn SpaceRoles {
-        self.roles.as_ref()
-    }
 }
 
 impl fmt::Debug for LibraryState {
@@ -322,27 +316,19 @@ pub struct LibraryInterfaces {
     pub entitlements: Arc<dyn Entitlements>,
     #[builder(default = EventLog::new(Vec::new(), EventWake::default()))]
     pub events: EventLog,
-    pub roles: Arc<dyn SpaceRoles>,
     pub storage: Arc<dyn FileStorage>,
 }
 
 #[derive(Clone, Copy)]
 pub(crate) enum OperationAccess<'a> {
-    Read(&'a LibraryState, OperationHandle<'a>),
+    Read(OperationHandle<'a>),
     Write(&'a Write<'a>),
 }
 
 impl<'a> OperationAccess<'a> {
-    pub(crate) fn state(self) -> &'a LibraryState {
-        match self {
-            Self::Read(state, _) => state,
-            Self::Write(write) => write.state(),
-        }
-    }
-
     pub(crate) fn handle(self) -> OperationHandle<'a> {
         match self {
-            Self::Read(_, handle) => handle,
+            Self::Read(handle) => handle,
             Self::Write(write) => write.handle(),
         }
     }
@@ -378,21 +364,6 @@ impl<'a> OperationHandle<'a> {
             Self::Read(transaction) | Self::Write(transaction) => transaction,
         }
     }
-}
-
-pub trait SpaceRoles: Send + Sync {
-    fn role<'a>(
-        &'a self,
-        handle: OperationHandle<'a>,
-        person_id: &'a str,
-        space_id: &'a str,
-    ) -> BoxFuture<'a, InterfaceResult<Option<SpaceRole>>>;
-
-    fn memberships<'a>(
-        &'a self,
-        handle: OperationHandle<'a>,
-        request: MembershipPage<'a>,
-    ) -> BoxFuture<'a, InterfaceResult<Vec<Membership>>>;
 }
 
 #[derive(Clone, Debug, TypedBuilder)]

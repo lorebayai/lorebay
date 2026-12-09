@@ -469,7 +469,7 @@ pub async fn list_tasks(
                 READ_ROLES
             };
             let authorized =
-                check_space(OperationAccess::Read(state, handle), caller, space, roles).await?;
+                check_space(OperationAccess::Read(handle), caller, space, roles).await?;
             let version = filters.cursor_version(space).map_err(anyhow::Error::from)?;
             let after = task_position(&options, &version, caller.person_id())?;
             let person_id = match filters.person.as_deref() {
@@ -530,7 +530,7 @@ pub async fn read_task(
             "get_task",
             CallTarget::Space(space),
             async |handle| {
-                let task = task_in_space(state, handle, caller, space, key).await?;
+                let task = task_in_space(handle, caller, space, key).await?;
                 task_with(handle, caller, task, space, include).await
             },
         )
@@ -559,7 +559,7 @@ pub async fn read_task_by_id(
                     .map_err(unknown_task_access)?
                     .ok_or(TaskError::NotFound)?;
                 let space = task.space_id.to_string();
-                let access = OperationAccess::Read(state, handle);
+                let access = OperationAccess::Read(handle);
                 check_space(access, caller, &space, READ_ROLES)
                     .await
                     .map_err(unknown_task)?;
@@ -582,7 +582,7 @@ pub async fn read_outline(
             "get_task_outline",
             CallTarget::Space(space),
             async |handle| {
-                let task = task_in_space(state, handle, caller, space, key).await?;
+                let task = task_in_space(handle, caller, space, key).await?;
                 checkpoint_page(handle.transaction(), caller, &task, space, options).await
             },
         )
@@ -818,13 +818,12 @@ pub(super) async fn full_task(
 }
 
 pub(super) async fn task_in_space(
-    state: &LibraryState,
     handle: OperationHandle<'_>,
     caller: &Caller,
     space: &str,
     task: &str,
 ) -> Result<task::Model, TaskError> {
-    let access = OperationAccess::Read(state, handle);
+    let access = OperationAccess::Read(handle);
     let authorized = check_space(access, caller, space, READ_ROLES).await?;
     resolve_task(handle.transaction(), caller, Some(&authorized.space), task)
         .await?

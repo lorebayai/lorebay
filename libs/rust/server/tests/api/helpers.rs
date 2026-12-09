@@ -19,8 +19,7 @@ use futures_util::future::BoxFuture;
 use lorebay_auth::{Config as IdentityConfig, UsersFileAccountMap, hash_password};
 use lorebay_core::{
     Caller, CallerResolver, DatabaseTransactions, LibraryInterfaces, LibrarySettings, LibraryState,
-    Membership, MembershipPage, NewTenant, OperationHandle, OperationWriteRecord, SpaceRole,
-    SpaceRoles, WriteRecord, WriteScope, create_tenant,
+    NewTenant, OperationWriteRecord, WriteRecord, WriteScope, create_tenant,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read};
 use lorebay_http::ClientIp;
@@ -390,25 +389,6 @@ impl CallerResolver for NoIdentity {
     }
 }
 
-impl SpaceRoles for NoIdentity {
-    fn role<'a>(
-        &'a self,
-        _handle: OperationHandle<'a>,
-        _person: &'a str,
-        _space: &'a str,
-    ) -> BoxFuture<'a, Result<Option<SpaceRole>>> {
-        Box::pin(async { Ok(None) })
-    }
-
-    fn memberships<'a>(
-        &'a self,
-        _handle: OperationHandle<'a>,
-        _request: MembershipPage<'a>,
-    ) -> BoxFuture<'a, Result<Vec<Membership>>> {
-        Box::pin(async { Ok(Vec::new()) })
-    }
-}
-
 pub type Records = Arc<Mutex<Vec<Vec<OperationWriteRecord>>>>;
 
 pub enum Commit {
@@ -499,7 +479,6 @@ pub async fn observed_library(
     commit: Commit,
     caller: Arc<dyn CallerResolver>,
 ) -> Result<LibraryState> {
-    let identity = Arc::new(NoIdentity);
     LibraryState::new(
         LibrarySettings::builder()
             .public_url("http://127.0.0.1:8080".to_owned())
@@ -516,7 +495,6 @@ pub async fn observed_library(
             .build(),
         LibraryInterfaces::builder()
             .caller(caller)
-            .roles(identity)
             .database(Arc::new(Transactions {
                 commit,
                 database: database.clone(),

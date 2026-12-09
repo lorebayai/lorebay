@@ -78,7 +78,7 @@ pub async fn list_knowledge(
             "list_knowledge",
             CallTarget::Space(space),
             async |handle| {
-                let access = OperationAccess::Read(state, handle);
+                let access = OperationAccess::Read(handle);
                 let space = check_space(access, caller, space, READ_ROLES).await?;
                 let mut rows = KnowledgeRepository::builder()
                     .connection(handle.transaction())

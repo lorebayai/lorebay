@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use lorebay_auth::{MCP_SURFACE, OrgTenant, caller_resolver};
+use lorebay_auth::{MCP_SURFACE, caller_resolver};
 use lorebay_core::{
     CallerPolicy, ChangeConsumer, Entitlements, EventLog, EventWake, LibraryInterfaces,
     LibrarySettings, LibraryState,
@@ -40,7 +40,6 @@ pub(crate) fn library_state(
     database: &Database,
     parts: &Parts,
     storage: Arc<LocalDirectory>,
-    org_tenant: OrgTenant,
 ) -> Result<LibraryState> {
     LibraryState::new(
         settings,
@@ -63,7 +62,6 @@ pub(crate) fn library_state(
                     .context("missing change consumers")?,
                 parts.get::<EventWake>().context("missing EventWake")?,
             ))
-            .roles(Arc::new(space_roles::Roles { org_tenant }))
             .storage(storage)
             .build(),
     )
@@ -78,4 +76,3 @@ const INLINE_CONTENT_TYPES: [&str; 5] = [
 ];
 
 mod database;
-mod space_roles;

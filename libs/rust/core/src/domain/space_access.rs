@@ -7,7 +7,7 @@ use crate::entity::space::Model;
 use crate::operation::OperationAccess;
 use crate::repository::{SpaceRepository, SpaceSlugRepository};
 use crate::{
-    CallTarget, Caller, LibraryState, OperationHandle, TenantError, TenantKind, person_by_id,
+    CallTarget, Caller, LibraryState, TenantError, TenantKind, person_by_id, read_role,
     require_live_tenant, resolve_tenant_slug,
 };
 
@@ -94,7 +94,7 @@ impl SpaceRole {
         }
     }
 
-    pub(super) fn for_caller(self, caller: &Caller) -> Self {
+    pub(crate) fn for_caller(self, caller: &Caller) -> Self {
         if caller.agent_name.is_some() {
             self.for_agent()
         } else {
@@ -218,7 +218,7 @@ pub(super) async fn check_space(
     handle.check_live_tenant(&caller.tenant_id).await?;
     let (space, slug) = tenant_space(handle.transaction(), caller, slug).await?;
     access.check_space(&space.id.to_string())?;
-    let role = role_in_space(access.state(), handle, caller, &space.id.to_string())
+    let role = role_in_space(handle.transaction(), caller, &space.id.to_string())
         .await?
         .ok_or(SpaceAccessError::NotFound)?;
     if !allowed_roles.contains(&role) {
@@ -228,14 +228,11 @@ pub(super) async fn check_space(
 }
 
 pub(crate) async fn role_in_space(
-    state: &LibraryState,
-    handle: OperationHandle<'_>,
+    transaction: &DatabaseTransaction,
     caller: &Caller,
     space_id: &str,
 ) -> anyhow::Result<Option<SpaceRole>> {
-    Ok(state
-        .roles()
-        .role(handle, caller.person_id(), space_id)
+    Ok(read_role(transaction, caller.person_id(), space_id)
         .await?
         .map(|role| role.for_caller(caller)))
 }
