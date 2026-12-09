@@ -15,8 +15,8 @@ use super::device_sign_in::{DeviceError, exchange_device_code};
 use super::person_sign_in::{
     self, LoginError, RefreshTarget, Tokens, issue_tokens, new_refresh_token, sign_in_expiry,
 };
+use super::primary_key;
 use super::token::{TokenKind, TokenSubject};
-use super::{encode_random_id, primary_key, random_uuid};
 use crate::AuthState;
 use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::agent_sign_in::ActiveModel;
@@ -143,7 +143,7 @@ async fn exchange_code(
     let (id, tokens) = if is_cli {
         person_sign_in::create_sign_in(state, &transaction, code.account_id, &account).await?
     } else {
-        create_agent(state, &transaction, code.clone(), &account.username, now).await?
+        create_agent(state, &transaction, code.clone(), now).await?
     };
     let mut model: oauth_code::ActiveModel = code.into();
     model.exchanged_at = Set(Some(stored_time(now)?));
@@ -174,7 +174,7 @@ async fn lock_code(
     )
     .await?;
     if discovered.exchanged_at.is_none()
-        && !account_matches_identity(transaction, discovered.account_id, None).await?
+        && !account_matches_identity(transaction, discovered.account_id).await?
     {
         return Err(TokenError::InvalidGrant);
     }
@@ -212,29 +212,26 @@ async fn create_agent(
     state: &AuthState,
     transaction: &DatabaseTransaction,
     code: Code,
-    username: &str,
     now: i64,
 ) -> Result<(Uuid, Tokens), TokenError> {
-    let random_id = random_uuid().map_err(anyhow::Error::from)?;
+    let id = primary_key();
     let refresh_token = new_refresh_token()?;
     let tokens = issue_tokens(
         state,
         TokenSubject::builder()
-            .username(username)
-            .random_id(encode_random_id(random_id).as_str())
+            .account(code.account_id)
+            .sign_in(id)
             .kind(TokenKind::AgentSignIn)
             .build(),
         refresh_token.clone(),
         now,
     )?;
-    let id = primary_key();
     let model = ActiveModel {
         id: Set(id),
         account_id: Set(code.account_id),
         tenant_id: Set(code.tenant_id),
         oauth_client_id: Set(code.oauth_client_id.ok_or(TokenError::InvalidGrant)?),
         name: Set(code.agent_name.ok_or(TokenError::InvalidGrant)?),
-        random_id: Set(random_id),
         refresh_token_hash: Set(sha256_hex(refresh_token.expose())),
         refresh_expires_at: Set(stored_time(sign_in_expiry(state, now))?),
         created_at: Set(stored_time(now)?),
@@ -280,7 +277,7 @@ async fn refresh_agent(
         .ok_or(TokenError::InvalidGrant)?;
     // TODO(#351): read the tenant from the agent sign-in.
     let tenant_id = state.org_tenant.get().ok_or(TokenError::InvalidGrant)?;
-    let account = active_account(
+    active_account(
         transaction,
         sign_in.account_id,
         require_stored_id(tenant_id)?,
@@ -290,8 +287,8 @@ async fn refresh_agent(
     let tokens = issue_tokens(
         state,
         TokenSubject::builder()
-            .username(account.username.as_str())
-            .random_id(encode_random_id(sign_in.random_id).as_str())
+            .account(sign_in.account_id)
+            .sign_in(sign_in.id)
             .kind(TokenKind::AgentSignIn)
             .build(),
         refresh_token.clone(),

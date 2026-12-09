@@ -12,8 +12,6 @@ pub struct Model {
     pub person_id: Uuid,
     #[sea_orm(column_type = "Text")]
     pub device_name: String,
-    #[sea_orm(unique)]
-    pub random_id: Uuid,
     #[sea_orm(column_type = "Text", unique)]
     pub refresh_token_hash: String,
     pub created_at: DateTimeWithTimeZone,

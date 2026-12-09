@@ -73,12 +73,15 @@ async fn space_create_repeats_json_body_when_sign_in_refreshes_after_unauthorize
     let mut saved = proxy.server.credentials();
     let previous_refresh = saved["refresh_token"].clone();
     saved["expires_at"] = json!(u64::MAX);
+    let access = saved["access_token"].as_str().unwrap();
+    let (claims, signature) = access.rsplit_once('.').unwrap();
+    let first = if signature.starts_with('A') { "B" } else { "A" };
+    saved["access_token"] = json!(format!("{claims}.{first}{}", &signature[1..]));
     fs::write(
         proxy.server.home().join(CREDENTIALS_FILE),
         saved.to_string(),
     )
     .unwrap();
-    sleep(Duration::from_secs(3)).await;
     let output = proxy
         .server
         .run(&[

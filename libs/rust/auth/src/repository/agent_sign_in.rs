@@ -7,7 +7,6 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::{delete_in_tenant, delete_matching_ids, expired_owner_page, no_refresh_history};
-use crate::domain::id::decode_random_id;
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::agent_sign_in::{ActiveModel, Column, Entity, Model};
 use crate::entity::{oauth_client, refresh_token_history};
@@ -57,13 +56,6 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
 
     pub async fn read_by_id(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
         Entity::find_by_id(id).one(self.connection).await
-    }
-
-    pub async fn by_random_id(&self, random_id: &str) -> Result<Option<Model>, DbErr> {
-        Entity::find()
-            .filter(Column::RandomId.eq(decode_random_id(random_id)))
-            .one(self.connection)
-            .await
     }
 
     pub async fn by_account_and_name(

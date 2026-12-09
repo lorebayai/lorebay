@@ -408,7 +408,7 @@ async fn lock_device_request(
                 .ok_or(DeviceError::InvalidGrant)?;
             if device_poll(&row, now_millis().map_err(anyhow::Error::from)?)?.is_none()
                 && let Some(account) = row.account_id
-                && !account_matches_identity(transaction, account, None).await?
+                && !account_matches_identity(transaction, account).await?
             {
                 return Err(DeviceError::InvalidGrant);
             }

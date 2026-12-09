@@ -8,7 +8,6 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::{delete_in_tenant, delete_matching_ids, expired_owner_page, no_refresh_history};
-use crate::domain::id::decode_random_id;
 use crate::domain::stored::stored_time;
 use crate::entity::person_sign_in::{ActiveModel, Column, Entity, Model};
 use crate::entity::refresh_token_history;
@@ -87,13 +86,6 @@ impl<C: ConnectionTrait> PersonSignInRepository<'_, C> {
 
     pub async fn read_by_id(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
         Entity::find_by_id(id).one(self.connection).await
-    }
-
-    pub async fn by_random_id(&self, id: &str) -> Result<Option<Model>, DbErr> {
-        Entity::find()
-            .filter(Column::RandomId.eq(decode_random_id(id)))
-            .one(self.connection)
-            .await
     }
 
     pub async fn by_refresh_hash(&self, hash: &str) -> Result<Option<Model>, DbErr> {

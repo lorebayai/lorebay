@@ -1539,7 +1539,6 @@ async fn sign_in_rows(auth: &AuthState) -> Result<Vec<Value>> {
             Ok(json!({
                 "id": row.try_get::<Uuid>("", "id")?,
                 "account_id": row.try_get::<Uuid>("", "account_id")?,
-                "random_id": row.try_get::<Uuid>("", "random_id")?,
                 "refresh_token_hash": row.try_get::<String>("", "refresh_token_hash")?,
                 "created_at": row.try_get::<DateTimeWithTimeZone>("", "created_at")?,
                 "expires_at": row.try_get::<DateTimeWithTimeZone>("", "expires_at")?
@@ -2076,7 +2075,7 @@ async fn credentials_keep_oauth_code_rotation_replay_and_revoke_under_tenant_loc
             let missing = credential_refusal(&fixture, (&auth, &source_parts), &tokens, client).await?;
             let person = people_in_tenant(auth.database.connection(), auth.org_tenant.get().unwrap()).await?.remove(0);
             auth.library.run_write(async |write| lorebay_core::change_person(write, &person.tenant_id, &person.id, PersonDetails::new("renamed".into(), person.name.clone())?).await).await?;
-            credential_body(credential_request(&missing, (Method::GET, PEOPLE, json!({}), Some(credential_bearer(&tokens)))).await?, StatusCode::UNAUTHORIZED).await?;
+            assert_eq!(credential_body(credential_request(&missing, (Method::GET, PEOPLE, json!({}), Some(credential_bearer(&tokens)))).await?, StatusCode::NOT_FOUND).await?["code"], "not_found.generic");
             auth.library.run_write(async |write| lorebay_core::change_person(write, &person.tenant_id, &person.id, PersonDetails::new(person.username.clone(), person.name.clone())?).await).await?;
             auth.library.run_write(async |write| lorebay_core::remove_person(write, &person.tenant_id, &person.id).await).await?;
             credential_body(credential_request(&missing, (Method::GET, PEOPLE, json!({}), Some(credential_bearer(&tokens)))).await?, StatusCode::UNAUTHORIZED).await?;

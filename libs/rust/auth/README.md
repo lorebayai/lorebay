@@ -1,8 +1,9 @@
 # lorebay-auth
 
 `lorebay-auth` holds the identity ports, `AccountStore`, `SignInMethod`,
-`SignUpPolicy`, `BotCheck` and `TokenVerifier`, with their defaults, the
-`AccountInbound` operations, its state, routes, jobs and create migrations.
+`SignUpPolicy`, `BotCheck` and `TokenVerifier` (with defaults for the first
+four), the `AccountInbound` operations, its state, routes, jobs and create
+migrations.
 It also owns `UsersFileAccounts`, ES256 token signing with the key stored in
 the database and served at `GET <api base>/oauth/jwks`, sign-in rules and
 OAuth.
@@ -20,10 +21,12 @@ exports browser session routes (`POST /me/sessions`) for the Internal
 listener; `oauth_routes()` exports the root OAuth and authorization metadata
 routes. `ConsentPages` lets a host supply its authorization and device
 verification pages. The default returns 501 when no page is provided.
-`caller_resolver(&Parts, Surface)` requires `Database`, `DatabaseConnection`,
-`Arc<Identity>` and `Arc<dyn Clock>` in `Parts`; it accepts agent sign-ins for
-`MCP_SURFACE` and person or agent sign-ins for `WEB_API_SURFACE`, refusing
-browser sessions and unknown surfaces. `UsersFileAccounts` implements
+`caller_resolver(&Parts, Surface)` and `token_verifier(&Parts)` require
+`Database`, `DatabaseConnection`, `Arc<Identity>` and `Arc<dyn Clock>` in
+`Parts`; `caller_resolver` accepts agent sign-ins for `MCP_SURFACE` and person
+or agent sign-ins for `WEB_API_SURFACE` (refusing browser sessions and unknown
+surfaces), while `token_verifier` checks local access tokens of all three
+kinds. `UsersFileAccounts` implements
 `AccountStore` (password verification only) and `apply(&state, org_tenant_id)`
 syncs users through a Host-supplied `UsersFileAccountMap`. Each new name gets
 an account, map row and personal namespace (slug equal to the username), with
