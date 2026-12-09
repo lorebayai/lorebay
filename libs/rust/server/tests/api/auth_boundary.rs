@@ -2106,7 +2106,8 @@ async fn credential_code(
 )]
 async fn credentials_keep_oauth_code_rotation_replay_and_revoke_under_tenant_lock() {
     let fixture = Fixture::new().await;
-    with_auth(&fixture, async |auth, source_parts| {
+    with_mounted_with(&fixture, ProcessRole::Serve, Vec::new(), async |mounted| {
+        let (auth, source_parts) = (mounted.auth, mounted.parts);
         let observer = credential_observer(&fixture).await?;
         let org = auth.org_tenant.get().context("missing org")?.to_owned();
         let deleted_at = Some("2026-01-01T00:00:00+00:00".parse::<DateTimeWithTimeZone>()?);
@@ -2541,7 +2542,7 @@ const MCP_HEADERS: &str = "Content-Type: application/json\r\nAccept: application
 #[tokio::test]
 async fn mounted_callers_and_signed_files_keep_active_outcomes() {
     let fixture = Fixture::new().await;
-    with_mounted(&fixture, async |mounted| {
+    with_mounted_with(&fixture, ProcessRole::Serve, Vec::new(), async |mounted| {
         let auth = &mounted.auth;
         let observer = credential_observer(&fixture).await?;
         let person = log_in(auth).await?;
@@ -2583,7 +2584,7 @@ async fn mounted_callers_and_signed_files_keep_active_outcomes() {
 #[expect(clippy::too_many_lines, reason = "one mounted deletion scenario")]
 async fn mounted_callers_and_signed_files_refuse_after_org_deletion() {
     let fixture = Fixture::new().await;
-    with_mounted(&fixture, async |mounted| {
+    with_mounted_with(&fixture, ProcessRole::Serve, Vec::new(), async |mounted| {
         let auth = mounted.auth;
         let observer = credential_observer(&fixture).await?;
         let person = log_in(&auth).await?;

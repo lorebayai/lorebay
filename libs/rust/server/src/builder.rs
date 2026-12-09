@@ -28,8 +28,8 @@ use lorebay_mcp::McpTool;
 use lorebay_notifications::{NotificationType, TypeRegistry, core_types, default_notifier};
 use lorebay_renderer::default_preview_renderer;
 use lorebay_storage::{
-    ErasureRegistry, KeyProvider, PurgeFunction, StorageError, default_blob_store,
-    default_key_provider, purge_functions,
+    BlobStore, ErasureRegistry, KeyProvider, PurgeFunction, Root, StorageError, default_blob_store,
+    default_key_provider, purge_functions, reapply_journal,
 };
 use lorebay_types::{Bases, Clock, Parts, Surface, SystemClock};
 use sea_orm::{DatabaseConnection, DbBackend};
@@ -135,8 +135,8 @@ impl ServerBuilder {
         self
     }
 
-    /// Creates the data directory, opens stores and returns the Public router;
-    /// starts no jobs and leaves the database open.
+    /// Creates the data directory, opens stores, re-applies the erasure journal and
+    /// returns the Public router; starts no jobs and leaves the database open.
     /// Bootstraps or renames the org and synchronizes users-file people,
     /// removing absent people's credentials and memberships.
     pub async fn build(mut self) -> Result<Router> {
@@ -287,9 +287,8 @@ impl ServerBuilder {
         check_routes(&self.routes)?;
         let bases = resolve_bases(&self.config.bases)?;
         check_public_routes(&self.routes, &bases)?;
-        let mut jobs = [oss_jobs(&self.config), take(&mut self.jobs)].concat();
-        jobs.extend(self.register_consumers()?);
-        check_server_jobs(&jobs)?;
+        let consumer_jobs = self.register_consumers()?;
+        self.jobs.extend(consumer_jobs);
         let types = TypeRegistry::new([core_types(), take(&mut self.notification_types)].concat())
             .map_err(ServerError::NotificationType)?;
         let erasure = ErasureRegistry::new(
@@ -299,7 +298,6 @@ impl ServerBuilder {
         .map_err(purge_failure)?;
         self.parts.insert(Arc::new(types));
         self.parts.insert(erasure);
-        self.jobs = jobs;
         self.parts.insert(take(&mut self.mcp_tools));
         let (released, surfaces) = released(&self.config, self.surfaces);
         self.parts.insert(released);
@@ -308,6 +306,7 @@ impl ServerBuilder {
         }
         self.parts.insert(bases);
         self.check_users_file_wiring()?;
+        let root = Root::new(&self.config.storage.root).context("invalid storage.root")?;
         create_data_directory(&self.config.data_directory).with_context(|| {
             format!(
                 "could not create data_directory {}",
@@ -318,7 +317,7 @@ impl ServerBuilder {
         self.load_users_file_accounts().await?;
         self.parts
             .insert(discovery::build(&self.parts, &self.routes, &surfaces)?);
-        let (state, database) = self.open_parts(options).await?;
+        let (state, database) = self.open_parts(options, root).await?;
         let ready = Arc::new(AtomicBool::new(false));
         let routers = Routers::new(
             state,
@@ -358,15 +357,24 @@ impl ServerBuilder {
     async fn open_parts(
         &mut self,
         options: DatabaseOptions,
+        root: Root,
     ) -> Result<(AppState, DatabaseConnection)> {
         let blobs = default_blob_store(&self.config.storage)
             .await
             .context("could not open the blob store selected by storage.blob_store")?;
-        self.parts.insert(blobs);
+        let erasure = self
+            .parts
+            .get::<ErasureRegistry>()
+            .context("missing ErasureRegistry")?;
+        self.build_jobs(&blobs, &erasure, root)?;
+        self.parts.insert(blobs.clone());
         let database = Database::connect(&options).await?;
         self.parts.insert(database.clone());
         self.parts.insert(database.connection().clone());
         let result = async {
+            reapply_journal(&database, blobs.as_ref(), &erasure)
+                .await
+                .context("could not re-apply the erasure journal")?;
             insert_rate_limit_store(&mut self.parts, &database)?;
             server_setting::initialize(&database, &self.parts).await?;
             register_log_positions(&self.parts, &database).await?;
@@ -403,6 +411,26 @@ impl ServerBuilder {
                 Err(error)
             }
         }
+    }
+
+    fn build_jobs(
+        &mut self,
+        blobs: &Arc<dyn BlobStore>,
+        erasure: &ErasureRegistry,
+        root: Root,
+    ) -> Result<()> {
+        let clock = self
+            .parts
+            .get::<Arc<dyn Clock>>()
+            .context("missing Clock")?;
+        let jobs = [
+            oss_jobs(&self.config, blobs.clone(), erasure.clone(), root, clock),
+            take(&mut self.jobs),
+        ]
+        .concat();
+        check_server_jobs(&jobs)?;
+        self.jobs = jobs;
+        Ok(())
     }
 
     fn check_users_file_wiring(&self) -> Result<()> {
