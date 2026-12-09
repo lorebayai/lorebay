@@ -4,6 +4,7 @@ export {
   type TimelineChartProps,
 } from "./timeline-chart";
 export {
+  agendaWindow,
   calendarDay,
   relativeDue,
   timelineChartLabels,
@@ -11,4 +12,6 @@ export {
   type TimelineChartHealth,
   type TimelineChartItem,
   type TimelineChartLabels,
+  type TimelineChartPeriod,
+  type TimelineChartWindow,
 } from "./timeline-chart-data";

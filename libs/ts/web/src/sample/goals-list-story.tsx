@@ -260,16 +260,24 @@ function GoalsListScenario({
     },
     sort: nearestDeadline ? "Nearest deadline" : "Worst first",
     page: 0,
-    record:
-      addressedGoalKey ??
-      inspect[state] ??
-      (!phone &&
-      (["default", "filtered", "all-health", "worst-case", "offline"].includes(
-        state,
-      ) ||
-        state.startsWith("create"))
-        ? goals[0]?.key
-        : undefined),
+    ...(state === "timeline"
+      ? { mode: "timeline" }
+      : {
+          record:
+            addressedGoalKey ??
+            inspect[state] ??
+            (!phone &&
+            ([
+              "default",
+              "filtered",
+              "all-health",
+              "worst-case",
+              "offline",
+            ].includes(state) ||
+              state.startsWith("create"))
+              ? goals[0]?.key
+              : undefined),
+        }),
   }));
   const [dialog, setDialog] = useState<GoalListDialog | undefined>(() =>
     state.startsWith("create")
@@ -381,7 +389,7 @@ function GoalsListScenario({
     setGoals((records) => [...records, goal]);
     setDialog(undefined);
     setNotice("Goal created.");
-    setAddress((value) => ({ ...value, record: key }));
+    setAddress((value) => ({ ...value, mode: undefined, record: key }));
   }
 
   function recordCheck(goalKey: string, updated: GoalCheck) {
@@ -698,6 +706,7 @@ function GoalsListScenario({
         phone={phone}
         space={space.name}
         reader={reader}
+        today="2026-11-25"
         goals={
           canWrite
             ? goals

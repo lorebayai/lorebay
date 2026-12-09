@@ -9,7 +9,7 @@ import { cx } from "../../../styles/cx";
 import { HarnessLogo } from "../../agents/harness-logo";
 import css from "./space-list.module.css";
 
-export type Tone = "attention" | "risk" | "good" | "quiet";
+export type Tone = "attention" | "risk" | "off" | "good" | "quiet";
 
 export function Header({
   title,

@@ -3,6 +3,22 @@
   flex-direction: column;
   flex: 1;
 }
+.page:not([data-space-phone]) > header[data-title-reflow] {
+  display: flex;
+  flex-wrap: wrap;
+}
+.page:not([data-space-phone]) > header[data-title-reflow] h1 {
+  overflow-wrap: normal;
+}
+.page:not([data-space-phone]) > header[data-title-reflow] > :nth-child(2) {
+  flex-wrap: wrap;
+  max-inline-size: 100%;
+  margin-inline-start: auto;
+}
+.notShown {
+  font: var(--type-body-sm);
+  color: var(--color-on-surface-muted);
+}
 .readOnlyBanner {
   margin-block-end: var(--space-md);
 }

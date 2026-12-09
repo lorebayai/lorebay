@@ -23,6 +23,10 @@ import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import { Notice } from "@lorebay/ui/notice";
 import { ReasonField } from "@lorebay/ui/reason-field";
 import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "@lorebay/ui/segmented-control";
+import {
   Agent,
   Cancel,
   Dock,
@@ -80,6 +84,7 @@ import {
 } from "../confirm-achieved/confirm-achieved-view";
 import { needsStepUp } from "../../requests/request";
 import { SelectedReview } from "../../requests/waiting-on-you/review-evidence";
+import { GoalsTimeline } from "./goals-timeline";
 import { PaymentReview } from "./payment-review";
 import css from "./goals-list-view.module.css";
 
@@ -89,6 +94,7 @@ export type GoalListAddress = {
   sort: string;
   page: number;
   record?: string;
+  mode?: "list" | "timeline";
 };
 
 export type GoalListDialog =
@@ -100,6 +106,8 @@ export interface GoalsListViewProps extends SceneNavigation {
   reader: string;
   readerId: string;
   goals: readonly GoalListGoal[];
+  /** ISO day the Timeline draws as Today. */
+  today?: string;
   address: GoalListAddress;
   state?:
     | "ready"
@@ -379,6 +387,7 @@ function ScopedGoalsList({
   reader,
   readerId,
   goals,
+  today,
   address,
   state = "ready",
   blockedReason,
@@ -499,9 +508,16 @@ function ScopedGoalsList({
     };
   });
   const { query, sort, page, record, filters } = address;
-  const selected = eligible.find(
-    ({ key }) => key === record && sceneRouteHref(webBase, scope, "goal", key),
-  );
+  const timelineReleased = isReleased("goals_timeline", navigation.released);
+  const timelineAvailable =
+    timelineReleased && state !== "error" && goals.length > 0;
+  const timeline = timelineAvailable && address.mode === "timeline";
+  const selected = timeline
+    ? undefined
+    : eligible.find(
+        ({ key }) =>
+          key === record && sceneRouteHref(webBase, scope, "goal", key),
+      );
   const pendingRequest = selected?.request;
   const approvedTarget = pendingRequest?.approval?.target;
   const request =
@@ -515,6 +531,7 @@ function ScopedGoalsList({
       ? pendingRequest
       : undefined;
   const showCreate = !!create && !dialog && !unavailable;
+  const desktopCreate = !phone && goals.length > 0 && showCreate;
   const decisionKey =
     request &&
     viewStateKey(
@@ -653,6 +670,7 @@ function ScopedGoalsList({
   }
 
   function row(goal: GoalListGoal) {
+    const status = goal.finished ?? goal.health;
     return (
       <Row
         key={goal.key}
@@ -660,12 +678,8 @@ function ScopedGoalsList({
         reason={keepTogether(goal.reason)}
         wrapReason
         leading={<Face name={goal.owner} />}
-        status={goal.finished ?? goal.health}
-        tone={
-          goal.request?.mayDecide && !unavailable
-            ? "attention"
-            : healthTone(goal.finished ?? goal.health)
-        }
+        status={status}
+        tone={healthTone(status)}
         figure={<ChecksFigure checks={goal.checks} />}
         selected={selected?.key === goal.key}
         onOpen={
@@ -971,7 +985,33 @@ function ScopedGoalsList({
         ))}
       <Header
         title="Goals"
-        actions={!phone && goals.length > 0 && showCreate ? start : undefined}
+        reflowTitle
+        actions={
+          (timelineAvailable || desktopCreate) && (
+            <>
+              {timelineAvailable && (
+                <SegmentedControl
+                  size="page-action"
+                  aria-label="Goal view"
+                  value={timeline ? "timeline" : "list"}
+                  onValueChange={(value) => {
+                    onAddress({
+                      ...address,
+                      mode: value === "timeline" ? "timeline" : undefined,
+                      record: value === "timeline" ? undefined : address.record,
+                    });
+                  }}
+                >
+                  <SegmentedControlItem value="list">List</SegmentedControlItem>
+                  <SegmentedControlItem value="timeline">
+                    Timeline
+                  </SegmentedControlItem>
+                </SegmentedControl>
+              )}
+              {desktopCreate && start}
+            </>
+          )
+        }
       />
       {state !== "error" && spaceBanner}
       {offline && <OfflineNotice onRetry={onRetry} />}
@@ -980,41 +1020,53 @@ function ScopedGoalsList({
           {notice}
         </Notice>
       )}
-      {(!selected || phone) && toolbar}
-      <RecordLayout
-        list={list}
-        toolbar={selected && !phone ? toolbar : undefined}
-      >
-        {selected && (
-          <RecordPane
-            phone={phone}
-            pinned
-            title={selected.title}
-            onClose={closeRecord}
-            returnFocus={returnFocus}
-            footer={footer}
+      {timeline ? (
+        <GoalsTimeline
+          goals={eligible}
+          today={
+            today ?? create?.today ?? new Date().toISOString().slice(0, 10)
+          }
+          phone={phone}
+        />
+      ) : (
+        <>
+          {(!selected || phone) && toolbar}
+          <RecordLayout
+            list={list}
+            toolbar={selected && !phone ? toolbar : undefined}
           >
-            <GoalListRecord
-              key={selected.key}
-              goal={selected}
-              phone={phone}
-              reader={reader}
-              waiting={waiting}
-              unavailable={unavailable}
-              requester={byline}
-              openCheck={checkId}
-              openUpdates={openUpdates}
-              openWork={openWork}
-              onOpenCheck={(id) => {
-                setOpenedCheck({ goal: selected.key, id });
-              }}
-              onCheck={(id) => {
-                if (canCheckId(id)) onDialog({ kind: "check", id });
-              }}
-            />
-          </RecordPane>
-        )}
-      </RecordLayout>
+            {selected && (
+              <RecordPane
+                phone={phone}
+                pinned
+                title={selected.title}
+                onClose={closeRecord}
+                returnFocus={returnFocus}
+                footer={footer}
+              >
+                <GoalListRecord
+                  key={selected.key}
+                  goal={selected}
+                  phone={phone}
+                  reader={reader}
+                  waiting={waiting}
+                  unavailable={unavailable}
+                  requester={byline}
+                  openCheck={checkId}
+                  openUpdates={openUpdates}
+                  openWork={openWork}
+                  onOpenCheck={(id) => {
+                    setOpenedCheck({ goal: selected.key, id });
+                  }}
+                  onCheck={(id) => {
+                    if (canCheckId(id)) onDialog({ kind: "check", id });
+                  }}
+                />
+              </RecordPane>
+            )}
+          </RecordLayout>
+        </>
+      )}
       {phone && goals.length > 0 && showCreate && !selected && (
         <Dock>{start}</Dock>
       )}
@@ -1040,7 +1092,7 @@ function ScopedGoalsList({
         selectionKey={
           selected && findCheck && viewStateKey(selected.id, findCheck.id)
         }
-        canShow={(shown) => !!readCheck(shown)}
+        canShow={(shown) => !timeline && !!readCheck(shown)}
       >
         {(shown, lifecycle) => {
           const record = readCheck(shown);

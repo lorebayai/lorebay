@@ -59,8 +59,18 @@ export interface GoalListGoal {
   healthWithoutFailedChecks?: { health?: GoalHealth; reason: string };
   finished?: "Achieved" | "Dropped";
   finishedOn?: string;
+  /** ISO day the goal's work began. */
+  started?: string;
   due?: string;
   period?: string;
+  /** A standing goal's periods, oldest first. */
+  periods?: readonly {
+    id: string;
+    label: string;
+    outcome: "held" | "failed" | "missing" | "open";
+  }[];
+  /** ISO end of a standing goal's current period. */
+  periodEnds?: string;
   updated?: string;
   spend?: number;
   budget?: number;

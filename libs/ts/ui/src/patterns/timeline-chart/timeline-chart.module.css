@@ -3,7 +3,8 @@
   min-inline-size: 0;
 }
 
-.lanes {
+.lanes,
+.ongoing {
   --label-width: clamp(
     min(42%, var(--timeline-chart-label-min-width)),
     32%,
@@ -14,6 +15,13 @@
 
   position: relative;
   padding-block-start: var(--timeline-chart-padding);
+}
+
+.group {
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-label);
+  letter-spacing: var(--type-mono-label-tracking);
+  text-transform: uppercase;
 }
 
 .plotBackground {
@@ -105,6 +113,13 @@
   font-weight: 400;
 }
 
+.name > .health,
+.agendaCopy > p > .health {
+  display: inline-block;
+  margin-inline-end: var(--space-2xs);
+  vertical-align: middle;
+}
+
 .meta {
   display: flex;
   flex-wrap: wrap;
@@ -125,6 +140,35 @@
 
 .track:has(.date[data-placement="above"]) {
   margin-block-start: var(--timeline-date-room);
+}
+
+.ongoing .track {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  block-size: auto;
+  min-block-size: var(--space-control-sm);
+}
+
+.strip {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3xs);
+  min-inline-size: 0;
+}
+
+.cadence {
+  flex: none;
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+}
+
+.repeat {
+  display: inline-block;
+  margin-inline: var(--space-3xs);
+  color: var(--color-on-surface-muted);
+  vertical-align: middle;
 }
 
 .bar,
@@ -207,6 +251,12 @@
   border-radius: var(--radius-md);
 }
 
+.end[data-shape="none"] {
+  inline-size: 0;
+  block-size: var(--space-xs);
+  box-shadow: none;
+}
+
 .unowned {
   inline-size: var(--space-icon-md);
   block-size: var(--space-icon-md);
@@ -220,6 +270,11 @@
   block-size: var(--timeline-chart-dot-size);
   border-radius: var(--radius-full);
   background: var(--color-outline-strong);
+}
+
+.name > .health[data-health="neutral"],
+.agendaCopy > p > .health[data-health="neutral"] {
+  background: var(--color-on-surface-muted);
 }
 
 .health[data-health="success"] {
@@ -257,10 +312,22 @@
   white-space: nowrap;
 }
 
+.date > span {
+  /* ResizeObserver needs a box to report font-driven text width changes. */
+  display: inline-block;
+}
+
 .date[data-shape="dot"] {
   --timeline-mark-end: var(--timeline-chart-dot-size);
-  --timeline-date-gap-after: 3px;
-  --timeline-date-gap-before: 3px;
+}
+
+.date[data-shape="none"] {
+  --timeline-mark-end: 0px;
+}
+
+.date:is([data-shape="dot"], [data-shape="none"]) {
+  --timeline-date-gap-after: var(--timeline-chart-date-gap-size);
+  --timeline-date-gap-before: var(--timeline-chart-date-gap-size);
 }
 
 .date[data-placement="before"] {
@@ -289,6 +356,8 @@
 }
 
 .axis {
+  --timeline-axis-gap: var(--space-2xs);
+
   position: relative;
   block-size: var(--space-icon-sm);
   margin: 6px 0 0 var(--plot-start);
@@ -297,10 +366,15 @@
 .axisLabel {
   position: absolute;
   left: var(--timeline-x);
+  visibility: hidden;
   translate: -50% 0;
   color: var(--color-on-surface-muted);
   font: var(--type-mono-xs);
   white-space: nowrap;
+}
+
+.axisLabel[data-visible] {
+  visibility: visible;
 }
 
 .axisLabel[data-align="start"] {
@@ -316,13 +390,13 @@
     font: var(--type-label-button);
   }
 
-  .axisLabel[data-odd]:not([data-today], [data-align="end"]) {
+  .axisLabel[data-odd]:not([data-today], [data-end]) {
     display: none;
   }
 }
 
 @container timeline (width < 340px) {
-  .axisLabel:not([data-today], [data-align="end"]) {
+  .axisLabel:not([data-today], [data-end]) {
     display: none;
   }
 }
@@ -332,6 +406,10 @@
   padding: 0;
   margin: 0;
   list-style: none;
+}
+
+.agenda + .group {
+  margin-block-start: var(--space-lg);
 }
 
 .agendaRow {
@@ -364,6 +442,10 @@
     var(--color-outline-strong);
 }
 
+.dateTile[data-empty] {
+  background: transparent;
+}
+
 .dateTile small {
   font: var(--type-body-xs);
   line-height: 1;
@@ -383,7 +465,7 @@
   overflow-wrap: anywhere;
 }
 
-.agendaCopy span,
+.agendaSuffix,
 .agendaMeta {
   color: var(--color-on-surface-muted);
   font-weight: 400;
@@ -400,17 +482,22 @@
   font: var(--type-body-xs);
 }
 
-.agendaMeta > span {
+.agendaPart {
   min-inline-size: 0;
   padding-inline-start: var(--timeline-chart-meta-dot);
 }
 
-.agendaMeta > span::before {
+.agendaPart::before {
   content: "·" / "";
   display: inline-block;
   inline-size: var(--timeline-chart-meta-dot);
   margin-inline-start: calc(-1 * var(--timeline-chart-meta-dot));
   text-align: center;
+}
+
+.agendaMeta > .strip {
+  align-self: center;
+  margin-inline-start: var(--timeline-chart-meta-dot);
 }
 
 .agendaState {

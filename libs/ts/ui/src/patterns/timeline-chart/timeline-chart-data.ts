@@ -1,7 +1,28 @@
 import type { ReactNode } from "react";
+import type { DotStripAppearance } from "../dot-strip";
 import type { FigureTableData } from "../figure";
 
 export type TimelineChartHealth = "success" | "warning" | "danger" | "neutral";
+
+export interface TimelineChartPeriod {
+  id: string;
+  /** Period name for descriptions, such as "Week 8". */
+  label: string;
+  appearance: DotStripAppearance;
+}
+
+const periodOutcome: Record<DotStripAppearance, string> = {
+  check: "held",
+  cross: "failed",
+  open: "open",
+  missing: "update missing",
+  positive: "on track",
+  caution: "at risk",
+  negative: "off track",
+  empty: "not set yet",
+};
+
+export type TimelineChartWindow = "week" | "month" | "later" | "repeating";
 
 export interface TimelineChartItemBase {
   id: string;
@@ -24,6 +45,19 @@ export type TimelineChartItem = TimelineChartItemBase &
     | { kind: "span"; start?: string; due: string }
     | { kind: "point"; due: string; time: string }
     | { kind: "weekly"; ends: readonly [string, ...string[]] }
+    | {
+        kind: "recurring";
+        /** Short id drawn before the repeat icon, such as "G-5". */
+        keyLabel?: string;
+        /** Short cadence word, such as "weekly". */
+        cadence: string;
+        /** Oldest first. */
+        periods: readonly TimelineChartPeriod[];
+        /** Words for the periods, such as "held 7 of 8 periods". */
+        summary?: string;
+        /** ISO end of the current period, for the Agenda's date tile. */
+        next?: string;
+      }
   );
 
 const millisecondsPerDay = 86400000;
@@ -66,6 +100,8 @@ export interface TimelineChartLabels {
   /** Words for a due day, given whole days from today; negative is past. */
   relative: (days: number) => string;
   today: string;
+  ongoing: string;
+  windows: Record<TimelineChartWindow, string>;
   noOwner: string;
   everyWeek: string;
   periodEnds: string;
@@ -89,6 +125,13 @@ export const timelineChartLabels: TimelineChartLabels = {
           ? `${String(-days)} d past deadline`
           : `in ${String(days)} d`,
   today: "Today",
+  ongoing: "Ongoing",
+  windows: {
+    week: "This week",
+    month: "This month",
+    later: "Later",
+    repeating: "Repeating",
+  },
   noOwner: "No owner",
   everyWeek: "Every week",
   periodEnds: "period ends",
@@ -122,22 +165,58 @@ export function resolveItem(
   const due =
     item.kind === "weekly"
       ? (ends.find((day) => day >= today) ?? ends.at(-1) ?? today)
-      : calendarDay(item.due);
+      : item.kind === "recurring"
+        ? item.next
+          ? calendarDay(item.next)
+          : today
+        : calendarDay(item.due);
   const date =
-    item.kind === "point" ? `${formatDay(due)} ${item.time}` : formatDay(due);
+    item.kind === "point"
+      ? `${formatDay(due)} ${item.time}`
+      : item.kind === "recurring" && !item.next
+        ? ""
+        : formatDay(due);
   const relative = relativeDue(due, today, labels);
+  const periodDescriptions =
+    item.kind === "recurring"
+      ? item.periods
+          .map(
+            ({ label, appearance }) => `${label} ${periodOutcome[appearance]}`,
+          )
+          .join(", ")
+      : "";
   return {
     item,
     due,
     date,
     relative,
     ends,
+    periodDescriptions,
     overdue: item.kind === "span" && due < today,
     owner: item.owner?.label ?? labels.noOwner,
   };
 }
 
 export type ResolvedItem = ReturnType<typeof resolveItem>;
+
+export function itemName(item: TimelineChartItem) {
+  return item.kind === "recurring"
+    ? [item.keyLabel, item.label].filter(Boolean).join(" ")
+    : item.label;
+}
+
+export function agendaWindow(
+  { item, due }: ResolvedItem,
+  today: number,
+): TimelineChartWindow {
+  if (item.kind === "recurring" || item.kind === "weekly") return "repeating";
+  const date = new Date(today * millisecondsPerDay);
+  const weekEnd = today + ((7 - date.getUTCDay()) % 7);
+  if (due <= weekEnd) return "week";
+  const monthEnd =
+    date.setUTCMonth(date.getUTCMonth() + 1, 0) / millisecondsPerDay;
+  return due <= monthEnd ? "month" : "later";
+}
 
 export function timelineChartTable(
   items: readonly TimelineChartItem[],
@@ -163,13 +242,18 @@ export function timelineChartTable(
     rows: items.map((item) => {
       const entry = resolveItem(item, calendarDay(today), text);
       const weekly = item.kind === "weekly";
+      const name = itemName(item);
       return {
         id: item.id,
         cells: {
-          label: weekly ? `${item.label} · ${text.periodEnds}` : item.label,
+          label: weekly ? `${name} · ${text.periodEnds}` : name,
           due: weekly
             ? entry.ends.map(formatDay).join(", ")
-            : `${entry.date} · ${entry.relative}`,
+            : item.kind === "recurring"
+              ? [item.cadence, item.summary, entry.periodDescriptions]
+                  .filter(Boolean)
+                  .join(" · ")
+              : `${entry.date} · ${entry.relative}`,
           state: item.state?.label ?? "",
           owner: entry.owner,
         },
