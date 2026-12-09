@@ -372,12 +372,7 @@ async fn call_web_api_fails_when_agent_access_token_is_invalid() {
     let directory = server.stop().await;
     let server = Server::restart(directory).await;
     sleep(Duration::from_secs(3)).await;
-    assert_problem(
-        list_response(&api("/agents"), &server, &agent.tokens, &[]).await,
-        StatusCode::UNAUTHORIZED,
-        "auth.unauthorized",
-    )
-    .await;
+    assert_person_required(list_response(&api("/agents"), &server, &agent.tokens, &[]).await).await;
     let response = server
         .refresh_oauth(
             &agent.client_id,

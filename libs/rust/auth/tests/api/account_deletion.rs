@@ -3,14 +3,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use axum::http::{HeaderMap, Method, StatusCode};
+use axum::http::{Method, StatusCode};
 use lorebay_auth::{
-    AccountDeletionError, AuthState, MCP_SURFACE, OutsideIdentity, ProfileChange, ProfileError,
-    TenantDeletionError, caller_resolver, change_profile, delete_account, delete_org_tenant,
+    AccountDeletionError, AuthState, OutsideIdentity, ProfileChange, ProfileError,
+    TenantDeletionError, change_profile, delete_account, delete_org_tenant,
 };
 use lorebay_core::{
-    Caller, CallerError, OperationWriteRecord, RecordRef, Refs, TenantError, TenantSlug,
-    WriteOperation, WriteScope, person_by_id, resolve_tenant_slug, tenants_by_id,
+    CallerError, OperationWriteRecord, RecordRef, Refs, TenantError, TenantSlug, WriteOperation,
+    WriteScope, person_by_id, resolve_tenant_slug, tenants_by_id,
 };
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
 use lorebay_types::{Parts, sha256_hex};
@@ -25,8 +25,8 @@ use super::helpers::{
     AuthHarness, OAUTH_REDIRECT, PKCE_CHALLENGE, PKCE_VERIFIER, TestDatabase, agent_sign_in,
     approved_device_code, assert_commits, auth_request, cli_sign_in, create_browser_session,
     delete_account_record, delete_tenant_record, future_org_id, hold_row, past_org_id,
-    person_id_in, probe_nowait, register_and_authorize, remove_person_record, response_json, until,
-    wait_for_database_lock_waiters, with_database,
+    person_id_in, probe_nowait, register_and_authorize, remove_person_record, resolve_agent,
+    response_json, token, until, verify_token, wait_for_database_lock_waiters, with_database,
 };
 
 const LONG_WAIT: Duration = Duration::from_secs(10);
@@ -151,8 +151,8 @@ async fn remove_member_ends_sign_ins_only_in_that_org() -> Result<()> {
         let (org_a, org_b) = (past_org_id(1), past_org_id(2));
         harness.create_org(org_a, "org-a").await?;
         harness.create_org(org_b, "org-b").await?;
-        let (auth_a, _) = harness.apply_org(org_a, "org-a", &["alice", "bob"]).await?;
-        let (auth_b, _) = harness.apply_org(org_b, "org-b", &["alice", "bob"]).await?;
+        let (auth_a, parts_a) = harness.apply_org(org_a, "org-a", &["alice", "bob"]).await?;
+        let (auth_b, parts_b) = harness.apply_org(org_b, "org-b", &["alice", "bob"]).await?;
 
         let bob_a = cli_sign_in(&auth_a, "bob").await?;
         let bob_b = cli_sign_in(&auth_b, "bob").await?;
@@ -172,6 +172,9 @@ async fn remove_member_ends_sign_ins_only_in_that_org() -> Result<()> {
         )
         .await?;
         assert_eq!(a_problem["code"], "auth.unauthorized");
+        assert!(verify_token(&parts_a, token(&bob_a)?).await?.is_none());
+
+        assert!(verify_token(&parts_b, token(&bob_b)?).await?.is_some());
 
         response_json(
             auth_request(
@@ -1066,6 +1069,19 @@ async fn assert_s5_auth_refusals(creds: &OrgCreds, session: &Value) -> Result<()
     assert_eq!(session_err["code"], "caller.account_deleted");
     assert_eq!(session_err["detail"], "This account was deleted.");
     assert_eq!(session_err["exit_code"], 3);
+    assert_deleted_tokens_refused(&creds.parts, &[token(&creds.alice.cli)?, token(session)?]).await
+}
+
+async fn assert_deleted_tokens_refused(parts: &Parts, bearers: &[&str]) -> Result<()> {
+    for bearer in bearers {
+        let Err(error) = verify_token(parts, bearer).await else {
+            anyhow::bail!("expected AccountDeleted refusal");
+        };
+        assert!(matches!(
+            error.downcast_ref::<CallerError>(),
+            Some(CallerError::AccountDeleted)
+        ));
+    }
     Ok(())
 }
 
@@ -1375,18 +1391,6 @@ fn assert_delete_record(commits: &[Vec<OperationWriteRecord>], org_id: Uuid) {
             .record(Some(RecordRef::builder().kind("tenant").id(org_id).build()))
             .build()]
     );
-}
-
-async fn resolve_agent(parts: &Parts, bearer: &str) -> Result<Option<Caller>> {
-    let mut headers = HeaderMap::new();
-    headers.insert("authorization", format!("Bearer {bearer}").parse()?);
-    caller_resolver(parts, MCP_SURFACE)?.resolve(&headers).await
-}
-
-fn token(tokens: &Value) -> Result<&str> {
-    tokens["access_token"]
-        .as_str()
-        .context("missing access_token")
 }
 
 fn refresh(tokens: &Value) -> Result<&str> {

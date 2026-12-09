@@ -9,7 +9,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
 use axum::body::{Body, Bytes, to_bytes};
@@ -21,9 +21,10 @@ use chrono::{DateTime, FixedOffset};
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
     AccountFlow, AccountStore, AccountStoreCapabilities, AuthState, Config, FlowMode, Identity,
-    NewAccount, OrgTenant, OutsideIdentity, SecondStep, UsersFileAccountMap, UsersFileAccounts,
-    default_account_store, default_consent_pages, hash_password, jobs, oauth_routes, routes,
-    session_routes, state as auth_state,
+    MCP_SURFACE, NewAccount, OrgTenant, OutsideIdentity, SecondStep, TokenVerifier,
+    UsersFileAccountMap, UsersFileAccounts, Verified, caller_resolver, default_account_store,
+    default_consent_pages, hash_password, jobs, oauth_routes, routes, session_routes,
+    state as auth_state, token_verifier,
 };
 use lorebay_core::{
     Caller, CallerResolver, DatabaseTransactions, DownloadRequest, DownloadSpec, FilePage,
@@ -43,7 +44,7 @@ use lorebay_storage::{
     Upload, default_blob_store, purge_functions,
 };
 use lorebay_testkit::database::{postgres, sqlite};
-use lorebay_types::{Bases, Clock, Parts, Secret, SystemClock};
+use lorebay_types::{Bases, Clock, Parts, Secret};
 use sea_orm::sea_query::{
     Alias, Asterisk, Cond, Expr, ExprTrait, Func, LockBehavior, LockType, Query,
 };
@@ -97,6 +98,25 @@ pub(super) struct RecordingAccountStore {
     deletes: Arc<Mutex<Vec<(bool, OutsideIdentity)>>>,
 }
 
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct SettableClock {
+    #[builder(default = Arc::default())]
+    now: Arc<Mutex<Option<SystemTime>>>,
+}
+
+impl SettableClock {
+    pub fn set(&self, now: SystemTime) {
+        *self.now.lock().unwrap_or_else(PoisonError::into_inner) = Some(now);
+    }
+}
+
+impl Clock for SettableClock {
+    fn now(&self) -> SystemTime {
+        (*self.now.lock().unwrap_or_else(PoisonError::into_inner)).unwrap_or_else(SystemTime::now)
+    }
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(super) struct AuthHarness {
@@ -104,6 +124,7 @@ pub(super) struct AuthHarness {
     pub key_file: PathBuf,
     pub state: AuthState,
     pub parts: Arc<Parts>,
+    pub clock: Arc<SettableClock>,
     pub blobs: Arc<JournalingBlobStore>,
     pub store: Arc<RecordingAccountStore>,
     pub records: Records,
@@ -402,7 +423,8 @@ impl AuthHarness {
         parts.insert(erasure);
         parts.insert(blobs.clone() as Arc<dyn BlobStore>);
         parts.insert(default_consent_pages());
-        parts.insert(Arc::new(SystemClock) as Arc<dyn Clock>);
+        let clock = Arc::new(SettableClock::default());
+        parts.insert(clock.clone() as Arc<dyn Clock>);
         parts.insert(Arc::new(LocalKeyFile::new(Some(key_file.clone()))) as Arc<dyn KeyProvider>);
         parts.insert(bases.clone());
         parts.insert(store.clone() as Arc<dyn AccountStore>);
@@ -416,6 +438,7 @@ impl AuthHarness {
             .key_file(key_file)
             .state(state)
             .parts(Arc::new(parts))
+            .clock(clock)
             .blobs(blobs)
             .store(store)
             .records(records)
@@ -864,6 +887,23 @@ pub(super) async fn probe_nowait<V: Into<SeaValue>>(
         }
         Err(error) => Err(error.into()),
     }
+}
+
+pub(super) async fn verify_token(parts: &Parts, token: &str) -> Result<Option<Verified>> {
+    let verifier: Arc<dyn TokenVerifier> = token_verifier(parts)?;
+    verifier.verify(&Secret::from(token.to_owned())).await
+}
+
+pub(super) async fn resolve_agent(parts: &Parts, bearer: &str) -> Result<Option<Caller>> {
+    let mut headers = HeaderMap::new();
+    headers.insert("authorization", format!("Bearer {bearer}").parse()?);
+    caller_resolver(parts, MCP_SURFACE)?.resolve(&headers).await
+}
+
+pub(super) fn token(tokens: &Value) -> Result<&str> {
+    tokens["access_token"]
+        .as_str()
+        .context("missing access_token")
 }
 
 pub(super) async fn auth_request(

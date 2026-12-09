@@ -79,7 +79,6 @@ fn agent_sign_in() -> TableCreateStatement {
         .col(uuid(AgentSignIn::TenantId))
         .col(uuid(AgentSignIn::OauthClientId))
         .col(text(AgentSignIn::Name))
-        .col(uuid_uniq(AgentSignIn::RandomId))
         .col(text_uniq(AgentSignIn::RefreshTokenHash))
         .col(timestamp_with_time_zone(AgentSignIn::RefreshExpiresAt))
         .col(timestamp_with_time_zone(AgentSignIn::CreatedAt))

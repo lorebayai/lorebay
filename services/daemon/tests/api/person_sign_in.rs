@@ -526,7 +526,7 @@ async fn assert_rate_limited(response: Response, expected_wait: Option<u64>) {
 }
 
 #[tokio::test]
-async fn call_web_api_fails_when_access_token_has_expired() {
+async fn call_web_api_takes_access_token_within_expiry_leeway() {
     let server =
         Server::start_with_settings(Settings::builder().access_seconds(1_u64).build()).await;
     let tokens = server.tokens().await;
@@ -536,10 +536,15 @@ async fn call_web_api_fails_when_access_token_has_expired() {
     sleep(Duration::from_secs(2)).await;
     assert_eq!(
         server
-            .log_out(tokens["access_token"].as_str())
+            .json(
+                Method::GET,
+                &namespace_path("/people"),
+                Value::Null,
+                tokens["access_token"].as_str(),
+            )
             .await
             .status(),
-        StatusCode::UNAUTHORIZED
+        StatusCode::OK
     );
     let response = server
         .refresh(tokens["refresh_token"].as_str().unwrap())
@@ -770,8 +775,10 @@ async fn assert_first_browser_session(server: &Server) -> Value {
     let claims = decode_claims(body["access_token"].as_str().unwrap());
     assert_eq!(claims["kind"], "browser_session");
     assert_eq!(claims["sid"], session_id.to_string());
-    assert_eq!(claims["sub"], TEST_USERNAME);
+    let sub = claims["sub"].as_str().unwrap();
+    assert_eq!(Uuid::parse_str(sub).unwrap().hyphenated().to_string(), sub);
     assert_eq!(claims["iss"], server.api_issuer);
+    assert_eq!(claims["aud"], server.api_issuer);
     assert_eq!(claims["exp"].as_i64().unwrap() * 1000, expires_at);
     assert_eq!(body["refresh_token"].as_str().unwrap().len(), 44);
     body

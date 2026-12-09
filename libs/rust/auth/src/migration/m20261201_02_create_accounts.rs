@@ -1,7 +1,7 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
     big_integer, text, text_null, text_uniq, timestamp_with_time_zone,
-    timestamp_with_time_zone_null, uuid, uuid_null, uuid_uniq,
+    timestamp_with_time_zone_null, uuid, uuid_null,
 };
 
 use super::identifiers::*;
@@ -62,7 +62,6 @@ fn person_sign_in() -> TableCreateStatement {
         .col(uuid(PersonSignIn::TenantId))
         .col(uuid(PersonSignIn::PersonId))
         .col(text(PersonSignIn::DeviceName))
-        .col(uuid_uniq(PersonSignIn::RandomId))
         .col(text_uniq(PersonSignIn::RefreshTokenHash))
         .col(timestamp_with_time_zone(PersonSignIn::CreatedAt))
         .col(timestamp_with_time_zone(PersonSignIn::LastUsedAt))

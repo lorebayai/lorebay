@@ -69,7 +69,7 @@ pub async fn delete_account(
     Ok(())
 }
 
-pub(super) async fn refuse_deleted_account<C: ConnectionTrait>(
+pub(crate) async fn refuse_deleted_account<C: ConnectionTrait>(
     connection: &C,
     account_id: Uuid,
 ) -> Result<(), AccessError> {

@@ -13,8 +13,6 @@ pub struct Model {
     pub oauth_client_id: Uuid,
     #[sea_orm(column_type = "Text", unique_key = "agent_sign_in_account_name")]
     pub name: String,
-    #[sea_orm(unique)]
-    pub random_id: Uuid,
     #[sea_orm(column_type = "Text", unique)]
     pub refresh_token_hash: String,
     pub refresh_expires_at: DateTimeWithTimeZone,

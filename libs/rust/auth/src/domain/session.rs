@@ -8,6 +8,7 @@ use chrono::DateTime;
 use lorebay_core::WriteOperation;
 use lorebay_http::ApiTime;
 use lorebay_types::{Secret, sha256_hex, unix_millis};
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, DbErr, Set};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -94,6 +95,10 @@ impl From<LoginError> for SessionError {
             other => Self::Internal(anyhow!(other)),
         }
     }
+}
+
+pub(crate) fn session_idle_cutoff(now: i64) -> Result<DateTimeWithTimeZone, DbErr> {
+    stored_time(now - SESSION_IDLE_MILLIS)
 }
 
 pub(crate) fn valid_device_id(value: &str) -> bool {
@@ -183,7 +188,7 @@ async fn write_session_and_device(
                 .build(),
         )
         .await?;
-    let created = build_session_created(state, session_id, &account.name, new_device, now)?;
+    let created = build_session_created(state, session_id, account.id, new_device, now)?;
     SessionRepository::builder()
         .connection(transaction)
         .build()
@@ -210,7 +215,7 @@ pub(crate) async fn rotate_refresh(
     state: &AuthState,
     transaction: &DatabaseTransaction,
     hash: &Secret<String>,
-    (account_id, username): (Uuid, &str),
+    account_id: Uuid,
     now: i64,
 ) -> Result<Tokens, LoginError> {
     let repository = SessionRepository::builder().connection(transaction).build();
@@ -221,7 +226,7 @@ pub(crate) async fn rotate_refresh(
     else {
         return Err(LoginError::Unauthorized);
     };
-    let cutoff = stored_time(now - SESSION_IDLE_MILLIS)?;
+    let cutoff = session_idle_cutoff(now)?;
     let Some(session) = repository.live_session(row.id, cutoff).await? else {
         return Err(LoginError::Unauthorized);
     };
@@ -229,8 +234,8 @@ pub(crate) async fn rotate_refresh(
     let tokens = issue_tokens(
         state,
         TokenSubject::builder()
-            .username(username)
-            .random_id(session.id.to_string().as_str())
+            .account(account_id)
+            .sign_in(session.id)
             .kind(TokenKind::BrowserSession)
             .build(),
         refresh_token.clone(),
@@ -260,7 +265,7 @@ pub(crate) async fn rotate_refresh(
 fn build_session_created(
     state: &AuthState,
     session_id: Uuid,
-    username: &str,
+    account_id: Uuid,
     new_device: bool,
     now: i64,
 ) -> Result<SessionCreated, SessionError> {
@@ -269,8 +274,8 @@ fn build_session_created(
     let tokens = issue_tokens(
         state,
         TokenSubject::builder()
-            .username(username)
-            .random_id(session_id.to_string().as_str())
+            .account(account_id)
+            .sign_in(session_id)
             .kind(TokenKind::BrowserSession)
             .build(),
         refresh_token,

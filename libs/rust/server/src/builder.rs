@@ -11,7 +11,7 @@ use axum::extract::FromRef;
 use lorebay_auth::{
     AccountStore, AuthState, ConsentPages, Identity, OrgTenant, PeopleSource, SignInMethod,
     UsersFileAccountMap, UsersFileAccounts, default_account_store, default_bot_check,
-    default_consent_pages, default_sign_in_methods, default_sign_up_policy, default_token_verifier,
+    default_consent_pages, default_sign_in_methods, default_sign_up_policy, token_verifier,
 };
 use lorebay_core::{
     AllowAll, AuditLog, CallerPolicy, ChangeConsumer, Entitlements, EventWake, EventWakeJob,
@@ -92,7 +92,6 @@ impl Server {
         parts.insert(default_preview_renderer(&config.previews));
         parts.insert(default_rate_limit_store(&config.http));
         parts.insert(default_sign_up_policy(&config.identity));
-        parts.insert(default_token_verifier(&config.identity));
         if config.users_file.is_some() {
             parts.insert(default_sign_in_methods(&config.identity));
             parts.insert(PeopleSource::UsersFile);
@@ -489,6 +488,7 @@ impl ServerBuilder {
             .await?,
         );
         self.parts.insert(identity);
+        self.parts.insert(token_verifier(&self.parts)?);
         if self.parts.get::<Arc<dyn ConsentPages>>().is_none() {
             self.parts.insert(default_consent_pages());
         }

@@ -314,6 +314,11 @@ that depends on a crate under `libs/rust/` can observe.
   `DELETE /agents/{name}` now answers `agent.not_found` for another org's
   agent. Exchanging an authorization code at `POST /oauth/token` now guards
   and checks the code's stored tenant instead of the endpoint's org handle.
+- **Breaking:** access-token `sub` is the account ID and `sid` is the
+  sign-in's or session's ID, and `aud` is the API base; tokens expire with 60
+  seconds of leeway; `person_sign_in` and `agent_sign_in` drop their
+  `random_id` columns (recreate databases); `lorebay_auth::token_verifier`
+  replaces `RefusingVerifier` and `default_token_verifier` for local tokens.
 - **Breaking:** access tokens are ES256 JWTs naming their key by `kid`; the
   signing key is made at first start and stored wrapped by the key provider in
   the new `token_signing_key` table, so `data_directory/signing.key` is no

@@ -1,18 +1,26 @@
 use std::sync::Arc;
 
 use anyhow::Result;
-use futures_util::FutureExt;
-use futures_util::future::{BoxFuture, ready};
-use lorebay_types::{Secret, Unsupported};
+use futures_util::future::BoxFuture;
+use lorebay_types::{Clock, Parts, Secret, unix_millis};
+use sea_orm::{DatabaseConnection, TransactionTrait};
 use typed_builder::TypedBuilder;
 
-use crate::Config;
+use crate::caller_resolver::{VerifierParts, map_verification_refusal};
+use crate::domain::access::{AccessError, verify_agent};
+use crate::domain::account_deletion::refuse_deleted_account;
+use crate::domain::person_sign_in;
+use crate::domain::session::session_idle_cutoff;
+use crate::domain::stored::stored_id;
+use crate::domain::token::{Claims, TokenKind};
+use crate::repository::session::SessionRepository;
 
 /// Checks a bearer token and names its account and session.
 pub trait TokenVerifier: Send + Sync {
     fn capabilities(&self) -> TokenVerifierCapabilities;
 
-    /// Returns `None` for a token this verifier doesn't accept.
+    /// Returns `Ok(Some)` for a live token, `Ok(None)` for any other token, or `Err` carrying
+    /// `CallerError::AccountDeleted`, `TenantError`, or an unavailable database.
     fn verify<'a>(&'a self, bearer: &'a Secret<String>) -> BoxFuture<'a, Result<Option<Verified>>>;
 }
 
@@ -32,24 +40,128 @@ pub struct Verified {
     pub audience: String,
 }
 
-// TODO(#348): replace with the local token verifier.
-pub struct RefusingVerifier;
+/// Requires `Database`, `DatabaseConnection`, `Arc<Identity>` and `Arc<dyn Clock>` in `Parts`.
+pub fn token_verifier(parts: &Parts) -> Result<Arc<dyn TokenVerifier>> {
+    Ok(Arc::new(
+        LocalTokenVerifier::builder()
+            .parts(VerifierParts::from_parts(parts)?)
+            .build(),
+    ))
+}
 
-impl TokenVerifier for RefusingVerifier {
+const AGENT_SIGN_IN_METHOD: &str = "agent_sign_in";
+const CLI_SIGN_IN_METHOD: &str = "cli_sign_in";
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct LocalTokenVerifier {
+    parts: VerifierParts,
+}
+
+impl TokenVerifier for LocalTokenVerifier {
     fn capabilities(&self) -> TokenVerifierCapabilities {
         TokenVerifierCapabilities {
-            issuers: Vec::new(),
+            issuers: vec![self.parts.identity.tokens.issuer().to_owned()],
         }
     }
 
-    fn verify<'a>(
-        &'a self,
-        _bearer: &'a Secret<String>,
-    ) -> BoxFuture<'a, Result<Option<Verified>>> {
-        ready(Err(Unsupported("token verifier").into())).boxed()
+    fn verify<'a>(&'a self, bearer: &'a Secret<String>) -> BoxFuture<'a, Result<Option<Verified>>> {
+        Box::pin(async move {
+            let Ok(claims) = self
+                .parts
+                .identity
+                .tokens
+                .decode(bearer.expose(), self.parts.clock.as_ref())
+            else {
+                return Ok(None);
+            };
+            match claims.kind {
+                TokenKind::PersonSignIn => verify_person_token(&self.parts, claims).await,
+                TokenKind::AgentSignIn => verify_agent_token(&self.parts, claims).await,
+                TokenKind::BrowserSession => {
+                    match verify_browser_session(
+                        &self.parts.connection,
+                        claims,
+                        self.parts.clock.as_ref(),
+                    )
+                    .await
+                    {
+                        Ok(verified) => Ok(Some(verified)),
+                        Err(error) => map_verification_refusal(error),
+                    }
+                }
+            }
+        })
     }
 }
 
-pub fn default_token_verifier(_config: &Config) -> Arc<dyn TokenVerifier> {
-    Arc::new(RefusingVerifier)
+async fn verify_person_token(parts: &VerifierParts, claims: Claims) -> Result<Option<Verified>> {
+    let audience = claims.aud.clone();
+    match person_sign_in::verify(
+        &parts.database,
+        claims,
+        &parts.identity.org_tenant,
+        parts.clock.as_ref(),
+    )
+    .await
+    {
+        Ok(caller) => Ok(Some(
+            Verified::builder()
+                .account(caller.account_id)
+                .session(caller.person_sign_in_id)
+                .method(CLI_SIGN_IN_METHOD)
+                .audience(audience)
+                .build(),
+        )),
+        Err(error) => map_verification_refusal(error),
+    }
+}
+
+async fn verify_agent_token(parts: &VerifierParts, claims: Claims) -> Result<Option<Verified>> {
+    let audience = claims.aud.clone();
+    match verify_agent(
+        &parts.connection,
+        claims,
+        &parts.identity.org_tenant,
+        parts.clock.as_ref(),
+    )
+    .await
+    {
+        Ok(caller) => Ok(Some(
+            Verified::builder()
+                .account(caller.account_id)
+                .session(caller.agent_sign_in_id)
+                .method(AGENT_SIGN_IN_METHOD)
+                .audience(audience)
+                .build(),
+        )),
+        Err(error) => map_verification_refusal(error),
+    }
+}
+
+async fn verify_browser_session(
+    connection: &DatabaseConnection,
+    claims: Claims,
+    clock: &dyn Clock,
+) -> Result<Verified, AccessError> {
+    let account_id = stored_id(&claims.sub).ok_or(AccessError::Unauthorized)?;
+    let session_id = stored_id(&claims.sid).ok_or(AccessError::Unauthorized)?;
+    let now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
+    let cutoff = session_idle_cutoff(now)?;
+    let transaction = connection.begin().await?;
+    refuse_deleted_account(&transaction, account_id).await?;
+    let session = SessionRepository::builder()
+        .connection(&transaction)
+        .build()
+        .live_session(session_id, cutoff)
+        .await?
+        .filter(|session| session.account_id == account_id)
+        .ok_or(AccessError::Unauthorized)?;
+    transaction.commit().await?;
+    Ok(Verified::builder()
+        .account(session.account_id.to_string())
+        .session(session.id.to_string())
+        .method(session.method)
+        .audience(claims.aud)
+        .build())
 }

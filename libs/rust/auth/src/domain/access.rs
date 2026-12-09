@@ -11,7 +11,7 @@ use uuid::Uuid;
 use super::account_deletion::refuse_deleted_account;
 use super::token::{Claims, TokenKind};
 use crate::OrgTenant;
-use crate::domain::stored::{require_stored_id, wire_time};
+use crate::domain::stored::{require_stored_id, stored_id, wire_time};
 use crate::entity::account_person;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::{account::AccountRepository, account_person::AccountPersonRepository};
@@ -63,25 +63,28 @@ pub(crate) async fn verify_agent(
 ) -> Result<AgentCaller, AccessError> {
     // TODO(#351): read the tenant from the verified sign-in.
     let tenant_id = org_tenant.get().ok_or(AccessError::Unauthorized)?;
-    let now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
-    if claims.kind != TokenKind::AgentSignIn || claims.exp <= (now / 1000) as u64 {
+    if claims.kind != TokenKind::AgentSignIn {
         return Err(AccessError::Unauthorized);
     }
+    let account_id = stored_id(&claims.sub).ok_or(AccessError::Unauthorized)?;
+    let sign_in_id = stored_id(&claims.sid).ok_or(AccessError::Unauthorized)?;
+    let now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
     let transaction = database.begin().await?;
     let sign_in = AgentSignInRepository::builder()
         .connection(&transaction)
         .build()
-        .by_random_id(&claims.sid)
+        .read_by_id(sign_in_id)
         .await?
-        .filter(|sign_in| wire_time(sign_in.refresh_expires_at) > now)
+        .filter(|sign_in| {
+            sign_in.account_id == account_id && wire_time(sign_in.refresh_expires_at) > now
+        })
         .ok_or(AccessError::Unauthorized)?;
     refuse_deleted_account(&transaction, sign_in.account_id).await?;
-    if !account_matches_identity(&transaction, sign_in.account_id, Some(&claims.sub)).await? {
+    if !account_matches_identity(&transaction, sign_in.account_id).await? {
         return Err(AccessError::Unauthorized);
     }
     let person = linked_person(&transaction, sign_in.account_id, tenant_id)
         .await?
-        .filter(|person| person.username == claims.sub)
         .ok_or(AccessError::Unauthorized)?;
     let kind = tenant_kind(&transaction, tenant_id).await?;
     transaction.commit().await?;
@@ -168,7 +171,6 @@ pub(super) async fn tenant_kind(
 pub(super) async fn account_matches_identity(
     connection: &DatabaseTransaction,
     account: Uuid,
-    username: Option<&str>,
 ) -> Result<bool, TenantError> {
     let Some(account) = AccountRepository::builder()
         .connection(connection)
@@ -188,7 +190,7 @@ pub(super) async fn account_matches_identity(
         .into_iter()
         .filter(|link| link.tenant_id != account.namespace_tenant_id)
     {
-        if person_matches_identity(connection, &link.person_id.to_string(), username).await? {
+        if person_matches_identity(connection, &link.person_id.to_string(), None).await? {
             return Ok(true);
         }
     }

@@ -9,8 +9,9 @@ use lorebay_types::{Clock, Secret, unix_millis};
 use sea_orm::Set;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
-use super::stored::stored_time;
+use super::stored::{stored_id, stored_time};
 use super::{primary_key, random_id};
 use crate::entity::token_signing_key::{ActiveModel, Model};
 use crate::repository::token_signing_key::TokenSigningKeyRepository;
@@ -38,9 +39,9 @@ pub(crate) struct Claims {
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct TokenSubject<'a> {
-    pub username: &'a str,
-    pub random_id: &'a str,
+pub(crate) struct TokenSubject {
+    pub account: Uuid,
+    pub sign_in: Uuid,
     pub kind: TokenKind,
 }
 
@@ -92,19 +93,19 @@ impl LocalTokens {
 
     pub(crate) fn sign(
         &self,
-        subject: TokenSubject<'_>,
+        subject: TokenSubject,
         expiry: u64,
         now: u64,
     ) -> Result<Secret<String>> {
         let claims = Claims::builder()
-            .sub(subject.username)
-            .sid(subject.random_id)
+            .sub(subject.account.to_string())
+            .sid(subject.sign_in.to_string())
             .kind(subject.kind)
             .exp(expiry)
             .iat(now)
             .jti(random_id()?)
             .iss(self.issuer.clone())
-            .aud(TOKEN_AUDIENCE)
+            .aud(self.issuer.clone())
             .build();
         let mut header = Header::new(Algorithm::ES256);
         header.kid = Some(self.kid.clone());
@@ -116,7 +117,7 @@ impl LocalTokens {
         validation.leeway = 0;
         validation.validate_exp = false;
         validation.validate_nbf = false;
-        validation.set_audience(&[TOKEN_AUDIENCE]);
+        validation.set_audience(&[&self.issuer]);
         validation.set_issuer(&[&self.issuer]);
         let data = decode::<Claims>(bearer, &self.verifying_key, &validation)?;
         ensure!(
@@ -124,16 +125,27 @@ impl LocalTokens {
             "unexpected token key id"
         );
         let now_secs = u64::try_from((unix_millis(clock.now())? / 1000).max(0))?;
-        ensure!(data.claims.exp > now_secs, "token expired");
+        ensure!(
+            data.claims.exp.saturating_add(TOKEN_EXPIRY_LEEWAY_SECONDS) > now_secs,
+            "token expired"
+        );
+        ensure!(
+            stored_id(&data.claims.sub).is_some() && stored_id(&data.claims.sid).is_some(),
+            "invalid token subject or session id"
+        );
         Ok(data.claims)
     }
 
     pub(crate) fn key_set(&self) -> &JwkSet {
         &self.key_set
     }
+
+    pub(crate) fn issuer(&self) -> &str {
+        &self.issuer
+    }
 }
 
-const TOKEN_AUDIENCE: &str = "lorebay-web-api";
+const TOKEN_EXPIRY_LEEWAY_SECONDS: u64 = 60;
 
 async fn read_key_row(database: &Database) -> Result<Option<Model>> {
     TokenSigningKeyRepository::builder()

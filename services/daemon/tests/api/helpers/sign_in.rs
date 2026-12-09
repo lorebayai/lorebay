@@ -103,6 +103,7 @@ impl Server {
     pub async fn assert_token_issuer(&self, tokens: &Value) {
         let claims = decode_claims(tokens["access_token"].as_str().unwrap());
         assert_eq!(claims["iss"], self.api_issuer);
+        assert_eq!(claims["aud"], self.api_issuer);
         let metadata = self
             .get("/.well-known/oauth-authorization-server/api")
             .await;

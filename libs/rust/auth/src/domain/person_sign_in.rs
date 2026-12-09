@@ -26,9 +26,11 @@ use super::account_deletion::refuse_deleted_account;
 use super::authorization::CLI_CLIENT_ID;
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::session;
-use super::stored::{DAY_MILLIS, require_stored_id, stored_time, truncate_hour, wire_time};
+use super::stored::{
+    DAY_MILLIS, require_stored_id, stored_id, stored_time, truncate_hour, wire_time,
+};
 use super::token::{Claims, LocalTokens, TokenKind, TokenSubject};
-use super::{encode_random_id, primary_key, random_id, random_uuid};
+use super::{primary_key, random_id};
 use crate::entity::person_sign_in::{ActiveModel, Model};
 use crate::entity::{refresh_token_history, session as session_entity};
 use crate::rate_limit::{
@@ -290,7 +292,7 @@ fn password_username_limit() -> FixedRateLimit {
 }
 
 pub(crate) enum RefreshTarget {
-    Session { account_id: Uuid, username: String },
+    Session(Uuid),
     SignIn(Uuid),
 }
 
@@ -311,12 +313,8 @@ pub(crate) async fn refresh(
         return Err(LoginError::Unauthorized);
     }
     let tokens = match target {
-        RefreshTarget::Session {
-            account_id,
-            username,
-        } => {
-            session::rotate_refresh(state, &transaction, &hash, (account_id, &username), now)
-                .await?
+        RefreshTarget::Session(account_id) => {
+            session::rotate_refresh(state, &transaction, &hash, account_id, now).await?
         }
         RefreshTarget::SignIn(account) => {
             rotate_refresh(state, &transaction, &hash, account).await?
@@ -332,7 +330,7 @@ pub(crate) async fn lock_discovered_refresh(
     target: &RefreshTarget,
 ) -> Result<(), DbErr> {
     match target {
-        RefreshTarget::Session { .. } => {
+        RefreshTarget::Session(_) => {
             SessionRepository::builder()
                 .connection(transaction)
                 .build()
@@ -413,7 +411,7 @@ pub(crate) async fn rotate_refresh(
         .filter(|row| row.account_id == account)
         .ok_or(LoginError::Unauthorized)?;
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
-    let username = active_username(
+    require_active_sign_in(
         transaction,
         state.org_tenant.get().ok_or(LoginError::Unauthorized)?,
         &sign_in,
@@ -424,8 +422,8 @@ pub(crate) async fn rotate_refresh(
     let tokens = issue_tokens(
         state,
         TokenSubject::builder()
-            .username(username.as_str())
-            .random_id(encode_random_id(sign_in.random_id).as_str())
+            .account(sign_in.account_id)
+            .sign_in(sign_in.id)
             .kind(TokenKind::PersonSignIn)
             .build(),
         refresh_token.clone(),
@@ -488,16 +486,19 @@ pub(crate) async fn verify(
     clock: &dyn Clock,
 ) -> Result<PersonCaller, LoginError> {
     let tenant_id = org_tenant.get().ok_or(LoginError::Unauthorized)?;
-    let now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
-    if claims.kind != TokenKind::PersonSignIn || claims.exp <= (now / 1000) as u64 {
+    if claims.kind != TokenKind::PersonSignIn {
         return Err(LoginError::Unauthorized);
     }
+    let account_id = stored_id(&claims.sub).ok_or(LoginError::Unauthorized)?;
+    let sign_in_id = stored_id(&claims.sid).ok_or(LoginError::Unauthorized)?;
+    let now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
     let transaction = database.connection().begin().await?;
     let sign_in = PersonSignInRepository::builder()
         .connection(&transaction)
         .build()
-        .by_random_id(&claims.sid)
+        .read_by_id(sign_in_id)
         .await?
+        .filter(|row| row.account_id == account_id)
         .ok_or(LoginError::Unauthorized)?;
     if wire_time(sign_in.expires_at) <= now
         || wire_time(sign_in.last_used_at) <= now - CLI_INACTIVITY_MILLIS
@@ -505,15 +506,12 @@ pub(crate) async fn verify(
         return Err(LoginError::Unauthorized);
     }
     refuse_deleted_account(&transaction, sign_in.account_id).await?;
-    if !account_matches_identity(&transaction, sign_in.account_id, Some(&claims.sub)).await? {
+    if !account_matches_identity(&transaction, sign_in.account_id).await? {
         return Err(LoginError::Unauthorized);
     }
     let person = linked_person(&transaction, sign_in.account_id, tenant_id)
         .await?
         .ok_or(LoginError::Unauthorized)?;
-    if person.username != claims.sub {
-        return Err(LoginError::Unauthorized);
-    }
     let kind = tenant_kind(&transaction, tenant_id).await?;
     transaction.commit().await?;
     let current_hour = truncate_hour(now);
@@ -544,19 +542,18 @@ pub(crate) async fn create_sign_in(
     person: &Person,
 ) -> Result<(Uuid, Tokens), LoginError> {
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
-    let random_id = random_uuid().map_err(anyhow::Error::from)?;
+    let id = primary_key();
     let refresh_token = new_refresh_token()?;
     let tokens = issue_tokens(
         state,
         TokenSubject::builder()
-            .username(person.username.as_str())
-            .random_id(encode_random_id(random_id).as_str())
+            .account(account)
+            .sign_in(id)
             .kind(TokenKind::PersonSignIn)
             .build(),
         refresh_token.clone(),
         now,
     )?;
-    let id = primary_key();
     let created_at = stored_time(now)?;
     let model = ActiveModel {
         id: Set(id),
@@ -564,7 +561,6 @@ pub(crate) async fn create_sign_in(
         tenant_id: Set(require_stored_id(&person.tenant_id)?),
         person_id: Set(require_stored_id(&person.id)?),
         device_name: Set(CLI_DEVICE_NAME.to_owned()),
-        random_id: Set(random_id),
         refresh_token_hash: Set(sha256_hex(refresh_token.expose())),
         created_at: Set(created_at),
         last_used_at: Set(created_at),
@@ -580,7 +576,7 @@ pub(crate) async fn create_sign_in(
 
 pub(crate) fn issue_tokens(
     state: &AuthState,
-    subject: TokenSubject<'_>,
+    subject: TokenSubject,
     refresh_token: Secret<String>,
     now: i64,
 ) -> Result<Tokens, LoginError> {
@@ -601,22 +597,22 @@ pub(crate) fn sign_in_expiry(state: &AuthState, now: i64) -> i64 {
     now + Duration::from_secs(state.config.refresh_token_lifetime_seconds).as_millis() as i64
 }
 
-async fn active_username(
+async fn require_active_sign_in(
     connection: &DatabaseTransaction,
     tenant_id: &str,
     sign_in: &Model,
     now: i64,
-) -> Result<String, LoginError> {
+) -> Result<(), LoginError> {
     if wire_time(sign_in.expires_at) <= now
         || wire_time(sign_in.last_used_at) <= now - CLI_INACTIVITY_MILLIS
     {
         return Err(LoginError::Unauthorized);
     }
     // TODO(#351): read the tenant from the CLI sign-in.
-    let account = linked_person(connection, sign_in.account_id, tenant_id)
+    linked_person(connection, sign_in.account_id, tenant_id)
         .await?
         .ok_or(LoginError::Unauthorized)?;
-    Ok(account.username)
+    Ok(())
 }
 
 pub(crate) async fn prepare_refresh(
@@ -646,7 +642,7 @@ pub(crate) async fn prepare_refresh(
         Err(error) => return Err(error.into()),
     }
     let account = missing_tenant_sign_in_account(transaction, hash, client_id, now).await?;
-    if !account_matches_identity(transaction, account, None).await? {
+    if !account_matches_identity(transaction, account).await? {
         return Err(LoginError::Unauthorized);
     }
     Err(TenantError::NotFound.into())
@@ -669,10 +665,7 @@ async fn prepare_session_refresh(
         .await?
         .ok_or(LoginError::Unauthorized)?;
     refuse_deleted_account(transaction, account.id).await?;
-    Ok(Some(RefreshTarget::Session {
-        account_id: account.id,
-        username: account.name,
-    }))
+    Ok(Some(RefreshTarget::Session(account.id)))
 }
 
 /// Reads the owning account across live hashes and unexpired history in one snapshot.

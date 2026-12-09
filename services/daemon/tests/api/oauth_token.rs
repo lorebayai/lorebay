@@ -4,6 +4,7 @@ use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 use url::Url;
+use uuid::Uuid;
 
 use crate::helpers::{
     PKCE_VERIFIER, REDIRECT_URI, Server, Settings, api, assert_taken, decode_claims,
@@ -29,19 +30,25 @@ async fn exchange_code_returns_access_and_refresh_tokens() {
     server.assert_token_issuer(&tokens).await;
     let claims = claims(&tokens);
     assert_eq!(claims["kind"], "agent_sign_in");
-    assert_eq!(claims["sub"], "alice");
-    assert_eq!(claims["sid"].as_str().unwrap().len(), 22);
+    let sub = claims["sub"].as_str().unwrap();
+    let sid = claims["sid"].as_str().unwrap();
+    assert_eq!(Uuid::parse_str(sub).unwrap().hyphenated().to_string(), sub);
+    assert_eq!(Uuid::parse_str(sid).unwrap().hyphenated().to_string(), sid);
     assert_eq!(
         claims["exp"].as_u64().unwrap() - claims["iat"].as_u64().unwrap(),
         900
     );
+    let cli_tokens = server.tokens().await;
+    assert_eq!(claims["sub"], self::claims(&cli_tokens)["sub"]);
     let refreshed = assert_tokens(
         server
             .refresh_oauth(&client, tokens["refresh_token"].as_str().unwrap())
             .await,
     )
     .await;
-    assert_eq!(claims["sid"], self::claims(&refreshed)["sid"]);
+    let refreshed_claims = self::claims(&refreshed);
+    assert_eq!(claims["sid"], refreshed_claims["sid"]);
+    assert_eq!(claims["sub"], refreshed_claims["sub"]);
     server.stop().await;
 }
 
@@ -50,8 +57,10 @@ async fn exchange_code_creates_person_sign_in_when_client_is_cli() {
     let server = Server::start().await;
     let code = server.approve_code(CLI_CLIENT, None).await;
     let tokens = assert_tokens(server.exchange_code(CLI_CLIENT, &code).await).await;
-    assert_eq!(claims(&tokens)["kind"], "person_sign_in");
-    assert_eq!(claims(&tokens)["sub"], "alice");
+    let claims = claims(&tokens);
+    assert_eq!(claims["kind"], "person_sign_in");
+    let sub = claims["sub"].as_str().unwrap();
+    assert_eq!(Uuid::parse_str(sub).unwrap().hyphenated().to_string(), sub);
     assert_person(&server, &tokens).await;
     assert_eq!(
         server

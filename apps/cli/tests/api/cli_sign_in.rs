@@ -56,15 +56,17 @@ async fn agent_list_refreshes_cli_sign_in_when_access_token_is_expired() {
 
 #[tokio::test]
 async fn agent_list_refreshes_cli_sign_in_when_server_returns_unauthorized() {
-    let mut server =
+    let server =
         Server::configured(json!({"identity": {"access_token_lifetime_seconds": 2}})).await;
     server.login().await;
     let mut saved = server.credentials();
     let original = saved["refresh_token"].clone();
     saved["expires_at"] = json!(u64::MAX);
+    let access = saved["access_token"].as_str().unwrap();
+    let (claims, signature) = access.rsplit_once('.').unwrap();
+    let first = if signature.starts_with('A') { "B" } else { "A" };
+    saved["access_token"] = json!(format!("{claims}.{first}{}", &signature[1..]));
     fs::write(server.home().join(CREDENTIALS_FILE), saved.to_string()).unwrap();
-    server.set_access_lifetime(900).await;
-    sleep(Duration::from_secs(3)).await;
     assert_success(&server.run(&["agent", "list"]).await);
     assert!(server.credentials()["refresh_token"] != original);
     assert_success(&server.run(&["agent", "list"]).await);
@@ -288,8 +290,11 @@ async fn agent_list_keeps_cli_sign_in_when_two_commands_retry_unauthorized() {
     server.set_access_lifetime(900).await;
     let mut saved = server.credentials();
     saved["expires_at"] = json!(u64::MAX);
+    let access = saved["access_token"].as_str().unwrap();
+    let (claims, signature) = access.rsplit_once('.').unwrap();
+    let first = if signature.starts_with('A') { "B" } else { "A" };
+    saved["access_token"] = json!(format!("{claims}.{first}{}", &signature[1..]));
     fs::write(server.home().join(CREDENTIALS_FILE), saved.to_string()).unwrap();
-    sleep(Duration::from_secs(3)).await;
     let (first, second) = tokio::join!(
         server.run(&["agent", "list"]),
         server.run(&["agent", "list"])

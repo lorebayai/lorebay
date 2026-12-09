@@ -225,7 +225,7 @@ async fn call_mcp_fails_when_protocol_version_is_not_supported() {
 }
 
 #[tokio::test]
-async fn call_mcp_fails_when_access_token_is_expired() {
+async fn call_mcp_takes_access_token_within_expiry_leeway() {
     let server =
         Server::start_with_settings(Settings::builder().access_seconds(2_u64).build()).await;
     let agent = server.authorize_agent("MCP agent").await;
@@ -239,9 +239,9 @@ async fn call_mcp_fails_when_access_token_is_expired() {
     let directory = server.stop().await;
     let server = Server::restart(directory).await;
     sleep(Duration::from_secs(3)).await;
-    assert_challenge(
+    assert_tools(
+        NEWEST_VERSION,
         mcp_call(&server, "tools/list", NEWEST_VERSION, token).await,
-        &server,
     )
     .await;
     let refreshed = server
