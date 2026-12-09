@@ -19,8 +19,8 @@ where
         let token = bearer(&parts.headers).ok_or(AuthError::Unauthorized)?;
         let claims = state
             .identity
-            .signer
-            .verify(token, state.clock.as_ref())
+            .tokens
+            .decode(token, state.clock.as_ref())
             .map_err(|_| AuthError::Unauthorized)?;
         match claims.kind {
             TokenKind::AgentSignIn => Ok(Self::Agent(

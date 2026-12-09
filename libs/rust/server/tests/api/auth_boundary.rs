@@ -25,7 +25,7 @@ use lorebay_database::{Database, DatabaseOptions, is_database_timeout};
 use lorebay_http::{ClientIp, RateLimitStore};
 use lorebay_jobs::ProcessRole;
 use lorebay_server::{LocalDirectory, ServerCommand};
-use lorebay_storage::{ErasureRegistry, purge_functions};
+use lorebay_storage::{ErasureRegistry, KeyProvider, purge_functions};
 use lorebay_types::Parts;
 use lorebay_web_api::LocalFilesError;
 use sea_orm::prelude::DateTimeWithTimeZone;
@@ -82,19 +82,26 @@ async fn person_bearer_is_unauthorized_without_org_even_when_database_is_closed(
                 .get::<Arc<dyn RateLimitStore>>()
                 .context("missing RateLimitStore")?,
         );
-        let org_tenant = OrgTenant::default();
-        auth.identity = Arc::new(Identity::new(
-            &auth.config,
-            auth.bases.api.as_str(),
-            fixture.directory.path(),
-            &parts,
-            org_tenant.clone(),
-        )?);
-        auth.org_tenant = org_tenant;
-        parts.insert(auth.identity.clone());
+        parts.insert(
+            source_parts
+                .get::<Arc<dyn KeyProvider>>()
+                .context("missing KeyProvider")?,
+        );
         parts.insert(auth.database.clone());
         parts.insert(auth.database.connection().clone());
         parts.insert(auth.clock.clone());
+        let org_tenant = OrgTenant::default();
+        auth.identity = Arc::new(
+            Identity::new(
+                &auth.config,
+                auth.bases.api.as_str(),
+                &parts,
+                org_tenant.clone(),
+            )
+            .await?,
+        );
+        auth.org_tenant = org_tenant;
+        parts.insert(auth.identity.clone());
         let resolver = caller_resolver(&parts, WEB_API_SURFACE)?;
         auth.database.connection().clone().close().await?;
         let response = request(&auth, Method::GET, PEOPLE, Some(&token)).await?;
@@ -134,8 +141,7 @@ async fn apply_users(
     Ok(users)
 }
 
-fn with_account_store(
-    fixture: &Fixture,
+async fn with_account_store(
     auth: &AuthState,
     source_parts: &Parts,
     store: Arc<dyn AccountStore>,
@@ -147,14 +153,23 @@ fn with_account_store(
             .get::<Arc<dyn RateLimitStore>>()
             .context("missing RateLimitStore")?,
     );
+    parts.insert(
+        source_parts
+            .get::<Arc<dyn KeyProvider>>()
+            .context("missing KeyProvider")?,
+    );
+    parts.insert(auth.database.clone());
+    parts.insert(auth.clock.clone());
     let mut rebuilt = auth.clone();
-    rebuilt.identity = Arc::new(Identity::new(
-        &auth.config,
-        auth.bases.api.as_str(),
-        fixture.directory.path(),
-        &parts,
-        auth.org_tenant.clone(),
-    )?);
+    rebuilt.identity = Arc::new(
+        Identity::new(
+            &auth.config,
+            auth.bases.api.as_str(),
+            &parts,
+            auth.org_tenant.clone(),
+        )
+        .await?,
+    );
     Ok(rebuilt)
 }
 
@@ -196,6 +211,11 @@ async fn with_mounted(
                 parts
                     .get::<Arc<dyn RateLimitStore>>()
                     .context("missing RateLimitStore")?,
+            );
+            caller_parts.insert(
+                parts
+                    .get::<Arc<dyn KeyProvider>>()
+                    .context("missing KeyProvider")?,
             );
             send_auth
                 .send((lorebay_auth::state(parts)?, caller_parts))
@@ -320,7 +340,7 @@ async fn overlapping_syncs_keep_one_person_id_per_username() {
         }
         let ids = assert_synced_people(&auth, &alice.to_string()).await?;
         assert_overlap_records(&records, &tenant_id, ids);
-        assert_carol_sign_ins(&fixture, &actors, &source_parts, actor_stores).await?;
+        assert_carol_sign_ins(&actors, &source_parts, actor_stores).await?;
         for database in databases {
             database.connection().clone().close().await?;
         }
@@ -333,13 +353,12 @@ async fn overlapping_syncs_keep_one_person_id_per_username() {
 }
 
 async fn assert_carol_sign_ins(
-    fixture: &Fixture,
     actors: &[AuthState; 2],
     source_parts: &Parts,
     stores: [Arc<UsersFileAccounts>; 2],
 ) -> Result<()> {
     for (actor, store) in actors.iter().zip(stores) {
-        let signed_in = with_account_store(fixture, actor, source_parts, store)?;
+        let signed_in = with_account_store(actor, source_parts, store).await?;
         log_in_as(&signed_in, "carol").await?;
     }
     Ok(())
@@ -1100,7 +1119,7 @@ async fn sync_people_adds_org_person_at_next_start_when_stopped_between_writes()
                 .iter()
                 .any(|row| row.try_get::<Uuid>("", "id").unwrap() == before)
         );
-        assert_bob_added_once(&fixture, &auth, &source_parts, users).await
+        assert_bob_added_once(&auth, &source_parts, users).await
     })
     .await
     .unwrap();
@@ -1108,12 +1127,11 @@ async fn sync_people_adds_org_person_at_next_start_when_stopped_between_writes()
 }
 
 async fn assert_bob_added_once(
-    fixture: &Fixture,
     auth: &AuthState,
     source_parts: &Parts,
     users: Arc<UsersFileAccounts>,
 ) -> Result<()> {
-    let bob_auth = with_account_store(fixture, auth, source_parts, users)?;
+    let bob_auth = with_account_store(auth, source_parts, users).await?;
     let bob_token = log_in_as(&bob_auth, "bob").await?;
     let listed = request(&bob_auth, Method::GET, PEOPLE, Some(&bob_token)).await?;
     assert_eq!(listed.status(), StatusCode::OK);
@@ -2263,16 +2281,17 @@ pub(super) async fn caller_parts(
             .get::<Arc<dyn RateLimitStore>>()
             .context("missing RateLimitStore")?,
     );
-    parts.insert(Arc::new(Identity::new(
-        &auth.config,
-        auth.bases.api.as_str(),
-        fixture.directory.path(),
-        &parts,
-        tenant,
-    )?));
+    parts.insert(
+        source_parts
+            .get::<Arc<dyn KeyProvider>>()
+            .context("missing KeyProvider")?,
+    );
     parts.insert(auth.database.clone());
     parts.insert(auth.database.connection().clone());
     parts.insert(auth.clock.clone());
+    parts.insert(Arc::new(
+        Identity::new(&auth.config, auth.bases.api.as_str(), &parts, tenant).await?,
+    ));
     Ok(parts)
 }
 

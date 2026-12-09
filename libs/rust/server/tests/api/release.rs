@@ -704,6 +704,7 @@ async fn surface_without_a_caller_verifier_answers_501_before_credentials() {
     let router = builder.build().await.unwrap();
     for path in [
         "/api/oauth/token",
+        "/api/oauth/jwks",
         "/api/oauth/register",
         "/.well-known/oauth-authorization-server/api",
     ] {

@@ -10,3 +10,4 @@ oauth_code
 person_sign_in
 refresh_token_history
 session
+token_signing_key

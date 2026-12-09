@@ -18,6 +18,7 @@ pub(super) struct AuthorizationServerResponse {
     token_endpoint: String,
     registration_endpoint: String,
     device_authorization_endpoint: String,
+    jwks_uri: String,
     response_types_supported: [&'static str; 1],
     grant_types_supported: [&'static str; 3],
     code_challenge_methods_supported: [&'static str; 1],
@@ -33,6 +34,7 @@ impl From<AuthorizationServer> for AuthorizationServerResponse {
             .token_endpoint(metadata.token_endpoint)
             .registration_endpoint(metadata.registration_endpoint)
             .device_authorization_endpoint(metadata.device_authorization_endpoint)
+            .jwks_uri(metadata.jwks_uri)
             .response_types_supported([CODE_RESPONSE_TYPE])
             .grant_types_supported([
                 AUTHORIZATION_CODE_GRANT,

@@ -314,6 +314,11 @@ that depends on a crate under `libs/rust/` can observe.
   `DELETE /agents/{name}` now answers `agent.not_found` for another org's
   agent. Exchanging an authorization code at `POST /oauth/token` now guards
   and checks the code's stored tenant instead of the endpoint's org handle.
+- **Breaking:** access tokens are ES256 JWTs naming their key by `kid`; the
+  signing key is made at first start and stored wrapped by the key provider in
+  the new `token_signing_key` table, so `data_directory/signing.key` is no
+  longer read (recreate databases); `GET <api base>/oauth/jwks` and metadata
+  `jwks_uri`; `Identity::new` is async and takes no directory.
 - **Breaking:** `create_accounts` adds `account_change` (in `OSS_TABLES`),
   adds `account.updated_at` (set on account creation and name changes), and
   bounds `account.name` to 1–100 characters; recreate existing databases.

@@ -6,8 +6,8 @@ use error::OAuthError;
 use typed_builder::TypedBuilder;
 
 use crate::domain::{
-    AUTHORIZATION_PATH, DEVICE_AUTHORIZATION_PATH, DEVICE_VERIFICATION_PATH, REGISTRATION_PATH,
-    TOKEN_PATH,
+    AUTHORIZATION_PATH, DEVICE_AUTHORIZATION_PATH, DEVICE_VERIFICATION_PATH, JWKS_PATH,
+    REGISTRATION_PATH, TOKEN_PATH,
 };
 use crate::{AuthState, Config};
 
@@ -36,6 +36,7 @@ where
             AUTHORIZATION_METADATA_PATH,
             get(metadata::authorization_server).fallback(method_not_allowed),
         )
+        .route(JWKS_PATH, get(jwks::jwks).fallback(method_not_allowed))
         .route(
             REGISTRATION_PATH,
             post(register::register)
@@ -46,6 +47,7 @@ where
 
 mod device;
 mod error;
+mod jwks;
 mod metadata;
 mod register;
 mod token;

@@ -63,6 +63,7 @@ pub const OSS_TABLES: &[&str] = &[
     "space_task_result",
     "space_tenant",
     "space_tenant_slug",
+    "token_signing_key",
 ];
 
 /// Reasons startup refuses a schema before applying any migration.

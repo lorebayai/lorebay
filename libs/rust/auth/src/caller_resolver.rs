@@ -52,7 +52,7 @@ impl CallerResolver for SignInResolver {
             let Some(value) = bearer(headers) else {
                 return Ok(None);
             };
-            let Ok(claims) = self.identity.signer.verify(value, self.clock.as_ref()) else {
+            let Ok(claims) = self.identity.tokens.decode(value, self.clock.as_ref()) else {
                 return Ok(None);
             };
             if claims.kind == TokenKind::BrowserSession {

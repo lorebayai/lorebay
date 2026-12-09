@@ -17,6 +17,7 @@ pub(crate) mod oauth_code;
 pub(crate) mod person_sign_in;
 pub(crate) mod refresh_token_history;
 pub(crate) mod session;
+pub(crate) mod token_signing_key;
 
 pub(crate) use oauth_client::*;
 
