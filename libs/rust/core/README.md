@@ -34,7 +34,7 @@ Use `sqlite` for SQLite. Build with Rust 1.100 or later, the release this
 repository pins. Use the releases of the public dependencies that the root
 [Cargo.toml](../../../Cargo.toml) pins under `[workspace.dependencies]`.
 
-Implement the four interfaces and construct a `LibraryState`. Feed tenant people
+Implement the three interfaces and construct a `LibraryState`. Feed tenant people
 through its handed-transaction operations; usernames and names come from these
 records. Tenant creation takes a `NewTenant` with an explicit ID and an
 optional creator; creation, changes and deletion take an optional caller.

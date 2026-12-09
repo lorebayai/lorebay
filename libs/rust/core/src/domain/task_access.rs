@@ -92,7 +92,6 @@ pub(super) async fn check_task(
         .check_live_tenant(&caller.tenant_id)
         .await
         .map_err(SpaceAccessError::from)?;
-    let state = access.state();
     let connection = handle.transaction();
     let tasks = TaskRepository::builder().connection(connection).build();
     let path = match check.path_space {
@@ -110,7 +109,7 @@ pub(super) async fn check_task(
     }
     let path_role = match path.as_ref() {
         Some(space) => Some(
-            role_in_space(state, handle, caller, &space.id.to_string())
+            role_in_space(connection, caller, &space.id.to_string())
                 .await?
                 .ok_or(SpaceAccessError::NotFound)?,
         ),
@@ -119,7 +118,7 @@ pub(super) async fn check_task(
     let task = task.ok_or(TaskAccessError::NotFound)?;
     let role = match path_role {
         Some(role) => role,
-        None => role_in_space(state, handle, caller, &task.space_id.to_string())
+        None => role_in_space(connection, caller, &task.space_id.to_string())
             .await?
             .ok_or(TaskAccessError::NotFound)?,
     };

@@ -17,13 +17,12 @@ use lorebay_core::{
     AgentFileCleanupError, AgentFileCompleted, AgentFileError, AgentFileRegistered,
     AgentFileRegistration, AllowAll, Caller, CallerPolicy, CallerResolver, CheckpointAdded,
     CreatedTask, DatabaseTransactions, DownloadRequest, DownloadSpec, FilePage, FileStorage,
-    LibraryInterfaces, LibrarySettings, LibraryState, Membership, MembershipPage, NewAgentFile,
-    NewSpace, NewTenant, OperationHandle, PageOptions, PersonDetails, Space, SpaceError,
-    SpaceReference, SpaceRole, SpaceRoles, StoredFile, StoredFilePage, TaskFilters, TaskTarget,
-    TaskTitle, Tenant, TenantDetails, TenantError, UploadRequest, UploadSpec, Write, WriteRecord,
-    add_checkpoint, add_person, complete_agent_file, create_space, create_task, create_tenant,
-    delete_agent_file, prepare_agent_file_completion, register_agent_file,
-    remove_abandoned_agent_files,
+    LibraryInterfaces, LibrarySettings, LibraryState, NewAgentFile, NewSpace, NewTenant,
+    PageOptions, PersonDetails, Space, SpaceError, SpaceReference, StoredFile, StoredFilePage,
+    TaskFilters, TaskTarget, TaskTitle, Tenant, TenantDetails, TenantError, UploadRequest,
+    UploadSpec, Write, WriteRecord, add_checkpoint, add_person, complete_agent_file, create_space,
+    create_task, create_tenant, delete_agent_file, prepare_agent_file_completion,
+    register_agent_file, remove_abandoned_agent_files,
 };
 use lorebay_storage::{ErasureRegistry, purge_functions};
 use lorebay_testkit::database::{postgres, sqlite};
@@ -57,7 +56,6 @@ pub struct Fixture {
     pub database: DatabaseConnection,
     pub state: LibraryState,
     pub storage: Arc<Files>,
-    pub roles: Arc<Identity>,
     pub registry: ErasureRegistry,
     pub agent: Caller,
     pub person: Caller,
@@ -70,7 +68,6 @@ impl Fixture {
                 create_space(
                     write,
                     &self.person,
-                    SpaceRole::Owner,
                     NewSpace::new("Team".to_owned(), "Shared work".to_owned(), None).unwrap(),
                 )
                 .await
@@ -103,7 +100,6 @@ impl Fixture {
         state(
             self.database.clone(),
             self.storage.clone(),
-            self.roles.clone(),
             gates,
             short_abandonment,
         )
@@ -120,13 +116,7 @@ impl Fixture {
     }
 
     pub fn state_on(&self, database: &DatabaseConnection, gates: Gates) -> LibraryState {
-        state(
-            database.clone(),
-            self.storage.clone(),
-            self.roles.clone(),
-            gates,
-            false,
-        )
+        state(database.clone(), self.storage.clone(), gates, false)
     }
 
     pub fn state_reporting_pid(&self) -> (LibraryState, mpsc::UnboundedReceiver<i32>) {
@@ -344,7 +334,6 @@ pub async fn new_space(
     create_space(
         write,
         caller,
-        SpaceRole::Owner,
         NewSpace::new(
             "Team".to_owned(),
             "Shared work".to_owned(),
@@ -653,34 +642,11 @@ impl FileStorage for Files {
     }
 }
 
-#[derive(Default)]
-pub struct Identity(pub AtomicUsize);
+struct NoIdentity;
 
-impl CallerResolver for Identity {
+impl CallerResolver for NoIdentity {
     fn resolve<'a>(&'a self, _headers: &'a HeaderMap) -> BoxFuture<'a, Result<Option<Caller>>> {
         Box::pin(async { Ok(None) })
-    }
-}
-
-impl SpaceRoles for Identity {
-    fn role<'a>(
-        &'a self,
-        _handle: OperationHandle<'a>,
-        _person: &'a str,
-        _space: &'a str,
-    ) -> BoxFuture<'a, Result<Option<SpaceRole>>> {
-        Box::pin(async {
-            self.0.fetch_add(1, Ordering::Relaxed);
-            Ok(Some(SpaceRole::Owner))
-        })
-    }
-
-    fn memberships<'a>(
-        &'a self,
-        handle: OperationHandle<'a>,
-        request: MembershipPage<'a>,
-    ) -> BoxFuture<'a, Result<Vec<Membership>>> {
-        Box::pin(async move { lorebay_core::read_memberships(handle, request).await })
     }
 }
 
@@ -965,7 +931,6 @@ async fn connect(url: &str, connections: u32) -> Result<DatabaseConnection> {
 
 fn fixture(database: DatabaseConnection) -> Fixture {
     let storage = Arc::new(Files::default());
-    let roles = Arc::new(Identity::default());
     let person = Caller {
         person_id: PERSON_ID.to_owned(),
         agent_name: None,
@@ -976,18 +941,11 @@ fn fixture(database: DatabaseConnection) -> Fixture {
         agent_name: Some("research".to_owned()),
         ..person.clone()
     };
-    let state = state(
-        database.clone(),
-        storage.clone(),
-        roles.clone(),
-        Gates::default(),
-        false,
-    );
+    let state = state(database.clone(), storage.clone(), Gates::default(), false);
     Fixture {
         database,
         state,
         storage,
-        roles,
         registry: ErasureRegistry::new(purge_functions(), Vec::new()).unwrap(),
         agent,
         person,
@@ -997,7 +955,6 @@ fn fixture(database: DatabaseConnection) -> Fixture {
 fn state(
     database: DatabaseConnection,
     storage: Arc<Files>,
-    roles: Arc<Identity>,
     mut gates: Gates,
     short_abandonment: bool,
 ) -> LibraryState {
@@ -1025,14 +982,13 @@ fn state(
             .orphaned_file_lifetime(lifetime * 2)
             .build(),
         LibraryInterfaces::builder()
-            .caller(roles.clone())
+            .caller(Arc::new(NoIdentity))
             .caller_policy(caller_policy)
             .database(Arc::new(Transactions {
                 database,
                 gates,
                 commits: AtomicUsize::new(0),
             }))
-            .roles(roles)
             .storage(storage)
             .build(),
     )

@@ -75,7 +75,7 @@ pub async fn list_person_requests(
     let target = CallTarget::Space(space);
     state
         .run_read(caller, "list_requests", target, async |handle| {
-            let access = OperationAccess::Read(state, handle);
+            let access = OperationAccess::Read(handle);
             let space = check_space(access, caller, space, READ_ROLES).await?;
             let mut rows = PersonRequestRepository::builder()
                 .connection(handle.transaction())

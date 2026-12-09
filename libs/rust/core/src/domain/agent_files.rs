@@ -231,7 +231,7 @@ pub async fn get_agent_file_download_url(
             CallTarget::Space(space),
             async |handle| {
                 let item = ItemRef::parse(KeyKind::File, key);
-                completed_file(state, handle, caller, space, item).await
+                completed_file(handle, caller, space, item).await
             },
         )
         .await?;
@@ -261,15 +261,9 @@ pub async fn get_agent_file_download_url_by_id(
                     .space_of(&caller.tenant_id, file_id)
                     .await?
                     .ok_or(AgentFileError::NotFound)?;
-                completed_file(
-                    state,
-                    handle,
-                    caller,
-                    &space.to_string(),
-                    ItemRef::Id(file_id),
-                )
-                .await
-                .map_err(unknown_file)
+                completed_file(handle, caller, &space.to_string(), ItemRef::Id(file_id))
+                    .await
+                    .map_err(unknown_file)
             },
         )
         .await?;
@@ -309,7 +303,7 @@ pub async fn prepare_agent_file_completion(
             target.into(),
             async |handle| {
                 caller.agent()?;
-                checked_agent_file(OperationAccess::Read(state, handle), caller, target, key).await
+                checked_agent_file(OperationAccess::Read(handle), caller, target, key).await
             },
         )
         .await?;
@@ -555,13 +549,12 @@ async fn require_live_owner(
 }
 
 async fn completed_file(
-    state: &LibraryState,
     handle: OperationHandle<'_>,
     caller: &Caller,
     space: &str,
     item: ItemRef<'_>,
 ) -> Result<agent_file::Model, AgentFileError> {
-    let access = OperationAccess::Read(state, handle);
+    let access = OperationAccess::Read(handle);
     let space = check_space(access, caller, space, READ_ROLES).await?;
     AgentFileRepository::builder()
         .connection(handle.transaction())

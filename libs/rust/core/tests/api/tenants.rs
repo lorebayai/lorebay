@@ -1090,8 +1090,8 @@ async fn person_history(fixture: &Fixture) -> anyhow::Result<()> {
         person_id: id.clone(),
         ..fixture.agent.clone()
     };
-    let second = super::helpers::new_task(&state, &caller, "Replacement identity").await;
     assert_person_membership(&state, fixture, &id).await?;
+    let second = super::helpers::new_task(&state, &caller, "Replacement identity").await;
     assert_person_tasks(fixture, &[(&second.key, "Replacement Alice")]).await?;
     assert_preserved_history(&state, fixture, &original, &removed, &replacement).await?;
     restore_explicit_history(&state, fixture, &original, &replacement).await?;

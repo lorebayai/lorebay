@@ -400,12 +400,8 @@ async fn check_role(
 ) -> Result<AuthorizedSpace, SpaceAccessError> {
     let role = read_role(transaction, caller.person_id(), &space.id)
         .await?
-        .ok_or(SpaceAccessError::NotFound)?;
-    let role = if caller.agent_name.is_some() {
-        role.for_agent()
-    } else {
-        role
-    };
+        .ok_or(SpaceAccessError::NotFound)?
+        .for_caller(caller);
     if !allowed.contains(&role) {
         return Err(SpaceAccessError::PermissionRequired);
     }

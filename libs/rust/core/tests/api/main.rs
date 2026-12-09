@@ -1,5 +1,4 @@
 use std::collections::BTreeSet;
-use std::sync::atomic::Ordering;
 
 use futures_util::future::join_all;
 use lorebay_core::{
@@ -494,7 +493,6 @@ async fn get_task_fails_as_not_found_when_space_has_another_tenant() {
             tenant_id: helpers::OTHER_TENANT_ID.to_owned(),
             ..fixture.agent.clone()
         };
-        let roles_before = fixture.roles.0.load(Ordering::Relaxed);
         let read = read_task(&fixture.state, &outside, SPACE, &task.key, None)
             .await
             .unwrap_err();
@@ -505,7 +503,6 @@ async fn get_task_fails_as_not_found_when_space_has_another_tenant() {
             .await
             .unwrap_err();
         assert_eq!(write.code(), "task.not_found");
-        assert_eq!(fixture.roles.0.load(Ordering::Relaxed), roles_before);
         let read = read_task(&fixture.state, &fixture.person, SPACE, &task.key, None)
             .await
             .unwrap();

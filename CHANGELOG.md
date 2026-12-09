@@ -285,6 +285,11 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** Core reads every Space role and membership from its
+  `member` table: `SpaceRoles` and `LibraryInterfaces.roles` are removed.
+  `create_space` no longer takes the creator's role; like
+  `create_space_as_owner`, it makes the caller's person the space's Owner
+  in the same write.
 - **Breaking:** `CallContext.space` becomes `CallContext.target`, a
   `CallTarget`: `Space`, by the slug or ID the call names; `Object`, by its
   `TargetKind` (`Task`, `Request`, `KnowledgeEntry` or `File`) and ID, for a

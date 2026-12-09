@@ -23,11 +23,10 @@ use lorebay_auth::{
 };
 use lorebay_core::{
     Caller, CallerResolver, DatabaseTransactions, DownloadRequest, DownloadSpec, FilePage,
-    FileStorage, LibraryInterfaces, LibrarySettings, LibraryState, Membership, MembershipPage,
-    NewTenant, OperationHandle, OperationWriteRecord, Person, SpaceRole, SpaceRoles,
-    StoredFilePage, Tenant, TenantDetails, TenantKind, TenantSlug, UploadRequest, UploadSpec,
-    WriteOperation, WriteRecord, WriteScope, create_tenant, delete_tenant, people_in_tenant,
-    resolve_tenant_slug,
+    FileStorage, LibraryInterfaces, LibrarySettings, LibraryState, NewTenant, OperationWriteRecord,
+    Person, StoredFilePage, Tenant, TenantDetails, TenantKind, TenantSlug, UploadRequest,
+    UploadSpec, WriteOperation, WriteRecord, WriteScope, create_tenant, delete_tenant,
+    people_in_tenant, resolve_tenant_slug,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read, migrate};
 use lorebay_http::{ClientIp, RateLimitStore, default_rate_limit_store};
@@ -914,25 +913,6 @@ impl CallerResolver for NoIdentity {
     }
 }
 
-impl SpaceRoles for NoIdentity {
-    fn role<'a>(
-        &'a self,
-        _handle: OperationHandle<'a>,
-        _person: &'a str,
-        _space: &'a str,
-    ) -> BoxFuture<'a, Result<Option<SpaceRole>>> {
-        Box::pin(async { Ok(None) })
-    }
-
-    fn memberships<'a>(
-        &'a self,
-        _handle: OperationHandle<'a>,
-        _request: MembershipPage<'a>,
-    ) -> BoxFuture<'a, Result<Vec<Membership>>> {
-        Box::pin(async { Ok(Vec::new()) })
-    }
-}
-
 impl FileStorage for NoStorage {
     fn upload_url<'a>(&'a self, _upload: UploadSpec<'a>) -> BoxFuture<'a, Result<UploadRequest>> {
         Box::pin(async { anyhow::bail!("storage unused in auth tests") })
@@ -1010,7 +990,6 @@ fn build_library_state(
             .build(),
         LibraryInterfaces::builder()
             .caller(Arc::new(NoIdentity))
-            .roles(Arc::new(NoIdentity))
             .database(Arc::new(
                 RecordingTransactions::builder()
                     .database(database)

@@ -36,7 +36,7 @@ pub async fn read_task_results(
             "get_task",
             CallTarget::Space(space),
             async |handle| {
-                let task = task_in_space(state, handle, caller, space, key).await?;
+                let task = task_in_space(handle, caller, space, key).await?;
                 result_page(handle, caller, &task, options).await
             },
         )

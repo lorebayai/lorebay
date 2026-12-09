@@ -484,7 +484,7 @@ impl ServerBuilder {
                 .as_str(),
             &self.config.data_directory,
             &self.parts,
-            org_tenant.clone(),
+            org_tenant,
         )?);
         self.parts.insert(identity);
         if self.parts.get::<Arc<dyn ConsentPages>>().is_none() {
@@ -502,7 +502,7 @@ impl ServerBuilder {
                     )
                 })?,
         );
-        let library = library_state(settings, database, &self.parts, storage.clone(), org_tenant)?;
+        let library = library_state(settings, database, &self.parts, storage.clone())?;
         self.parts.insert(storage);
         self.parts.insert(library);
         Ok(())
