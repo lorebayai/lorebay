@@ -135,7 +135,9 @@ async fn browser_tenant(
             Err(error) => return Err(error.into()),
         };
         if let Some(tenant) = tenant
-            && linked_person(transaction, account, &tenant.id).await?.is_some()
+            && linked_person(transaction, account, &tenant.id)
+                .await?
+                .is_some()
         {
             return Ok(tenant.id);
         }
