@@ -10,6 +10,14 @@ pub fn namespace_path(path: &str) -> String {
     api(&format!("/namespaces/{NAMESPACE}{path}"))
 }
 
+pub fn agents_path() -> String {
+    namespace_path("/agents")
+}
+
+pub fn agent_path(name: &str) -> String {
+    namespace_path(&format!("/agents/{name}"))
+}
+
 pub fn namespace_space_path(space: impl Display) -> String {
     namespace_path(&format!("/spaces/{space}"))
 }

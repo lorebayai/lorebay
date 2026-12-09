@@ -2,7 +2,7 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    Server, api, assert_problem, authorize_for, call as call_tool, create_space, list_page,
+    Server, agent_path, assert_problem, authorize_for, call as call_tool, create_space, list_page,
     list_response, login, millis, request, task_key,
 };
 
@@ -220,12 +220,12 @@ async fn list_tasks_filters_revoked_agent_tasks_by_copied_name() {
     let response = request(
         &server,
         &person,
-        Method::DELETE,
-        &api("/agents/Shared"),
+        Method::POST,
+        &format!("{}/disconnect", agent_path("Shared")),
         Value::Null,
     )
     .await;
-    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
     assert_keys(&server, &person, &[("agent", "Shared")], &[1]).await;
     let second = authorize_for(&server, &person, "Shared").await;
     create(&server, &second, SPACE, "After revocation").await;

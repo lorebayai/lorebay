@@ -9,8 +9,8 @@ use url::Url;
 
 use crate::helpers::{
     NEWEST_VERSION, PKCE_VERIFIER, REDIRECT_URI as TOKEN_REDIRECT_URI, Server, TEST_PASSWORD,
-    TEST_USERNAME, api, assert_problem, assert_taken, decode_claims, login, mcp_call, mcp_path,
-    oauth, request, two_people,
+    TEST_USERNAME, agent_path, api, assert_problem, assert_taken, decode_claims, login, mcp_call,
+    mcp_path, oauth, request, two_people,
 };
 
 const AGENT_NAME: &str = "Build agent";
@@ -149,13 +149,13 @@ async fn read_authorization_request_fails_when_unused_client_was_removed() {
         .await;
     let response = server
         .json(
-            Method::DELETE,
-            &api("/agents/Revoked"),
+            Method::POST,
+            &format!("{}/disconnect", agent_path("Revoked")),
             Value::Null,
             person["access_token"].as_str(),
         )
         .await;
-    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
     let input = authorization_request(&unused, TOKEN_REDIRECT_URI, &server);
     assert_eq!(
         operation(&server, &read_path(), input.clone(), Some(&person))

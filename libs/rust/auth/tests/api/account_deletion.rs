@@ -164,7 +164,7 @@ async fn remove_member_ends_sign_ins_only_in_that_org() -> Result<()> {
             auth_request(
                 &auth_a,
                 Method::GET,
-                "/agents",
+                "/namespaces/org-a/agents",
                 json!({}),
                 Some(token(&bob_a)?),
             )
@@ -181,7 +181,7 @@ async fn remove_member_ends_sign_ins_only_in_that_org() -> Result<()> {
             auth_request(
                 &auth_b,
                 Method::GET,
-                "/agents",
+                "/namespaces/org-b/agents",
                 json!({}),
                 Some(token(&bob_b)?),
             )
@@ -267,8 +267,8 @@ async fn agent_revoke_answers_not_found_when_agent_in_other_org() -> Result<()> 
         let err = response_json(
             auth_request(
                 &creds_b.state,
-                Method::DELETE,
-                "/agents/alice-org-a",
+                Method::POST,
+                "/namespaces/org-b/agents/alice-org-a/disconnect",
                 json!({}),
                 Some(token(&creds_b.alice.cli)?),
             )
@@ -276,13 +276,13 @@ async fn agent_revoke_answers_not_found_when_agent_in_other_org() -> Result<()> 
             StatusCode::NOT_FOUND,
         )
         .await?;
-        assert_eq!(err["code"], "agent.not_found");
+        assert_eq!(err["code"], "not_found.generic");
 
         let org_b_agents = response_json(
             auth_request(
                 &creds_b.state,
                 Method::GET,
-                "/agents",
+                "/namespaces/org-b/agents",
                 json!({}),
                 Some(token(&creds_b.alice.cli)?),
             )
@@ -290,7 +290,9 @@ async fn agent_revoke_answers_not_found_when_agent_in_other_org() -> Result<()> 
             StatusCode::OK,
         )
         .await?;
-        let items = org_b_agents.as_array().context("missing agents array")?;
+        let items = org_b_agents["items"]
+            .as_array()
+            .context("missing agents array")?;
         assert_eq!(items.len(), 1);
         assert_eq!(items[0]["name"], "alice-org-b");
 
@@ -298,7 +300,7 @@ async fn agent_revoke_answers_not_found_when_agent_in_other_org() -> Result<()> 
             auth_request(
                 &creds_a.state,
                 Method::GET,
-                "/agents",
+                "/namespaces/org-a/agents",
                 json!({}),
                 Some(token(&creds_a.alice.cli)?),
             )
@@ -306,7 +308,9 @@ async fn agent_revoke_answers_not_found_when_agent_in_other_org() -> Result<()> 
             StatusCode::OK,
         )
         .await?;
-        let items_a = org_a_agents.as_array().context("missing agents array")?;
+        let items_a = org_a_agents["items"]
+            .as_array()
+            .context("missing agents array")?;
         assert_eq!(items_a.len(), 1);
         assert_eq!(items_a[0]["name"], "alice-org-a");
         assert_agent_refresh_ok(&creds_a.state, &creds_a.alice).await?;
@@ -325,11 +329,11 @@ async fn assert_cross_org_code_exchange(
         register_and_authorize(&creds_a.state, token(&creds_a.alice.cli)?, "alice-cross").await?;
     let cross_tokens = exchange_auth_code(&creds_b.state, &client_id, &code).await?;
     assert_eq!(
-        listed_agent_names(&creds_a.state, token(&creds_a.alice.cli)?).await?,
+        listed_agent_names(&creds_a.state, "org-a", token(&creds_a.alice.cli)?).await?,
         ["alice-cross", "alice-org-a"]
     );
     assert_eq!(
-        listed_agent_names(&creds_b.state, token(&creds_b.alice.cli)?).await?,
+        listed_agent_names(&creds_b.state, "org-b", token(&creds_b.alice.cli)?).await?,
         ["alice-org-b"]
     );
     let refreshed = response_json(
@@ -361,7 +365,7 @@ async fn assert_cross_org_code_exchange(
         register_and_authorize(&creds_a.state, token(&creds_a.bob.cli)?, "bob-cross").await?;
     exchange_auth_code(&creds_b.state, &bob_client, &bob_code).await?;
     assert_eq!(
-        listed_agent_names(&creds_a.state, token(&creds_a.bob.cli)?).await?,
+        listed_agent_names(&creds_a.state, "org-a", token(&creds_a.bob.cli)?).await?,
         ["bob-cross", "bob-org-a"]
     );
     Ok(())
@@ -415,11 +419,11 @@ async fn assert_cross_org_exchange_lock_order(
     held_a.rollback().await?;
     response_json(exchange_task.await??, StatusCode::OK).await?;
     assert_eq!(
-        listed_agent_names(&creds_a.state, token(&creds_a.alice.cli)?).await?,
+        listed_agent_names(&creds_a.state, "org-a", token(&creds_a.alice.cli)?).await?,
         ["alice-cross", "alice-lock", "alice-org-a"]
     );
     assert_eq!(
-        listed_agent_names(&creds_b.state, token(&creds_b.alice.cli)?).await?,
+        listed_agent_names(&creds_b.state, "org-b", token(&creds_b.alice.cli)?).await?,
         ["alice-org-b"]
     );
     Ok(())
@@ -446,13 +450,24 @@ async fn exchange_auth_code(state: &AuthState, client_id: &str, code: &str) -> R
     .await
 }
 
-async fn listed_agent_names(state: &AuthState, bearer: &str) -> Result<Vec<String>> {
+async fn listed_agent_names(
+    state: &AuthState,
+    namespace: &str,
+    bearer: &str,
+) -> Result<Vec<String>> {
     let response = response_json(
-        auth_request(state, Method::GET, "/agents", json!({}), Some(bearer)).await?,
+        auth_request(
+            state,
+            Method::GET,
+            &format!("/namespaces/{namespace}/agents"),
+            json!({}),
+            Some(bearer),
+        )
+        .await?,
         StatusCode::OK,
     )
     .await?;
-    response
+    response["items"]
         .as_array()
         .context("missing agents array")?
         .iter()
@@ -874,7 +889,7 @@ async fn assert_s1_post_deletion_api(
         auth_request(
             auth_a,
             Method::GET,
-            "/agents",
+            "/namespaces/org-a/agents",
             json!({}),
             Some(&setup.alice_cli_token),
         )
@@ -964,7 +979,7 @@ async fn assert_s1_mid_state(
         auth_request(
             auth_a,
             Method::GET,
-            "/agents",
+            "/namespaces/org-a/agents",
             json!({}),
             Some(&setup.bob_cli_token),
         )
@@ -1020,7 +1035,7 @@ async fn assert_s5_auth_refusals(creds: &OrgCreds, session: &Value) -> Result<()
     assert_auth_deleted(
         &creds.state,
         Method::GET,
-        "/agents",
+        "/namespaces/org-a/agents",
         json!({}),
         Some(token(&creds.alice.cli)?),
     )
@@ -1165,7 +1180,7 @@ async fn assert_s5_oauth_and_bob(creds: &OrgCreds, device_code: &str) -> Result<
         auth_request(
             &creds.state,
             Method::GET,
-            "/agents",
+            "/namespaces/org-a/agents",
             json!({}),
             Some(token(&creds.bob.cli)?),
         )
@@ -1233,7 +1248,7 @@ async fn assert_org_a_users_ended(creds: &OrgCreds) -> Result<()> {
             auth_request(
                 &creds.state,
                 Method::GET,
-                "/agents",
+                "/namespaces/org-a/agents",
                 json!({}),
                 Some(token(&user.cli)?),
             )
@@ -1332,7 +1347,7 @@ async fn assert_org_b_live(creds: &OrgCreds) -> Result<()> {
             auth_request(
                 &creds.state,
                 Method::GET,
-                "/agents",
+                "/namespaces/org-b/agents",
                 json!({}),
                 Some(token(&user.cli)?),
             )

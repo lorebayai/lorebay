@@ -2,8 +2,8 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use super::helpers::{
-    Server, api, assert_problem, authorize_for, create_space, list, list_response, login,
-    namespace_path, namespace_space_path, request, walk,
+    Server, agent_path, agents_path, assert_problem, authorize_for, create_space, list,
+    list_response, login, namespace_path, namespace_space_path, request, walk,
 };
 use helpers::*;
 
@@ -412,12 +412,12 @@ async fn list_space_members_includes_agents_with_capped_roles() {
     let response = request(
         &server,
         &owner,
-        Method::DELETE,
-        &api("/agents/Second%20agent"),
+        Method::POST,
+        &format!("{}/disconnect", agent_path("Second%20agent")),
         Value::Null,
     )
     .await;
-    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
     expected.remove(1);
     assert_eq!(
         walk(&server, &agent, &members_path(), "2", 99).await,
@@ -482,7 +482,7 @@ async fn list_space_members_omits_person_when_account_was_removed_from_users_fil
         list(&server, &bob, &namespace_path("/spaces")).await,
         json!([])
     );
-    assert_eq!(list(&server, &bob, &api("/agents")).await, json!([]));
+    assert_eq!(list(&server, &bob, &agents_path()).await, json!([]));
     let owner = server.tokens().await;
     assert_target_role(&server, &owner, "alice", "owner").await;
     assert_hidden_space(&server, &bob).await;

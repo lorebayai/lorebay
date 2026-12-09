@@ -34,10 +34,14 @@ use lorebay_core::{
     delete_tenant, people_in_tenant, resolve_tenant_slug,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read, migrate};
-use lorebay_http::{ClientIp, ListenerKind, RateLimitStore, default_rate_limit_store};
+use lorebay_http::{
+    ClientIp, ListenerKind, ProblemSettings, RateLimitStore, apply_problems,
+    default_rate_limit_store,
+};
 use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunnerSettings, RunningJobs,
 };
+use lorebay_problem::ExitCodes;
 use lorebay_storage::{
     BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, Config as StorageConfig,
     ErasureRegistry, JournalEntry, JournalPage, KeyProvider, LocalKeyFile, Part, StorageError,
@@ -939,13 +943,19 @@ pub(super) async fn auth_request(
     if let Some(token) = token {
         request = request.header("authorization", format!("Bearer {token}"));
     }
-    Ok(routes()
-        .merge(oauth_routes())
-        .merge(session_routes())
-        .merge(cli_sign_in_routes())
-        .with_state(state.clone())
-        .oneshot(request.body(Body::from(body))?)
-        .await?)
+    Ok(apply_problems(
+        routes()
+            .merge(oauth_routes())
+            .merge(session_routes())
+            .merge(cli_sign_in_routes())
+            .with_state(state.clone()),
+        ProblemSettings::builder()
+            .host("Lorebay")
+            .exit_codes(ExitCodes::Include)
+            .build(),
+    )
+    .oneshot(request.body(Body::from(body))?)
+    .await?)
 }
 
 pub(super) async fn create_browser_session(state: &AuthState, username: &str) -> Result<Value> {

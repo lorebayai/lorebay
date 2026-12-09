@@ -7,7 +7,7 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::helpers::{
-    PKCE_VERIFIER, REDIRECT_URI, Server, Settings, api, assert_problem, assert_taken,
+    PKCE_VERIFIER, REDIRECT_URI, Server, Settings, agents_path, api, assert_problem, assert_taken,
     decode_claims, oauth,
 };
 
@@ -1213,7 +1213,7 @@ async fn assert_ended(server: &Server, client: &str, tokens: &Value) {
         server
             .json(
                 Method::GET,
-                &api("/agents"),
+                &agents_path(),
                 Value::Null,
                 tokens["access_token"].as_str()
             )
@@ -1249,7 +1249,7 @@ async fn assert_live(server: &Server, client: &str, tokens: &Value) {
         server
             .json(
                 Method::GET,
-                &api("/agents"),
+                &agents_path(),
                 Value::Null,
                 tokens["access_token"].as_str()
             )

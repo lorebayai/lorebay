@@ -67,6 +67,7 @@ use crate::helpers::{
 };
 
 const COMMIT_REFUSED: &str = "commit refused by host adapter";
+pub(super) const AGENTS: &str = "/namespaces/team/agents";
 pub(super) const PASSWORD: &str = "test-password";
 pub(super) const PEOPLE: &str = "/namespaces/team/people";
 const SNAPSHOT: &[&str] = &["alice", "bob", "carol"];
@@ -1746,8 +1747,12 @@ pub(super) async fn credential_request_with_device(
 
 pub(super) async fn credential_body(response: Response, expected: StatusCode) -> Result<Value> {
     let status = response.status();
-    let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
-    assert_eq!(status, expected, "{body}");
+    let body: Value = if expected == StatusCode::NO_CONTENT {
+        Value::Null
+    } else {
+        serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?
+    };
+    assert_eq!(status, expected);
     Ok(body.get("data").cloned().unwrap_or(body))
 }
 
@@ -2196,9 +2201,9 @@ async fn credentials_keep_oauth_code_rotation_replay_and_revoke_under_tenant_loc
 
         let code = credential_code(&auth, &observer, client, &bearer).await?;
         credential_step(&auth, &observer, (Method::POST, "/oauth/token", code, None), StatusCode::OK).await?;
-        let listed = credential_body(credential_request(&auth, (Method::GET, "/agents", json!({}), Some(&bearer))).await?, StatusCode::OK).await?;
-        assert_eq!(listed[0]["name"], "Worker");
-        credential_step(&auth, &observer, (Method::DELETE, "/agents/Worker", json!({}), Some(&bearer)), StatusCode::OK).await?;
+        let listed = credential_body(credential_request(&auth, (Method::GET, AGENTS, json!({}), Some(&bearer))).await?, StatusCode::OK).await?;
+        assert_eq!(listed["items"][0]["name"], "Worker");
+        credential_step(&auth, &observer, (Method::POST, "/namespaces/team/agents/Worker/disconnect", json!({}), Some(&bearer)), StatusCode::NO_CONTENT).await?;
         observer.close().await?;
         Ok(())
     }).await.unwrap();
@@ -2627,16 +2632,17 @@ async fn mounted_callers_and_signed_files_refuse_after_org_deletion() {
         let agents_before = credentials().await?;
         assert_eq!(agents_before.len(), 1);
         assert_eq!(agents_before[0]["name"], "Worker");
-        // SQLite refresh must not occupy the revoke extractor's only pool connection.
+        // SQLite revocation must resolve the caller and namespace while refresh holds its connection.
         let mut revoker = AuthState { database: Database::connect(&DatabaseOptions::from_url(fixture.config.database_url.clone().context("missing database URL")?)?).await?, ..auth.clone() };
         revoker.token_verifier = verifier_for(&revoker)?;
+        revoker.library = recording_library(&fixture, &revoker.database, Records::default()).await?;
         let revoke_database = revoker.database.clone();
         let tx = observer.begin_with_options(TransactionOptions { sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate), ..Default::default() }).await?;
         let registry = ErasureRegistry::new(purge_functions(), Vec::new())?;
         auth.library.run_write_in_transaction(&tx, async |write| delete_tenant(write, None, org, TenantKind::Org, &registry).await).await?;
         let revoke_boundary = WriteBoundary::default();
         let revoke_bearer = person.clone();
-        let mut revoking = tokio::spawn(async move { credential_request(&revoker, (Method::DELETE, "/agents/Worker", json!({}), Some(&revoke_bearer))).await }.with_subscriber(revoke_boundary.dispatch()));
+        let mut revoking = tokio::spawn(async move { credential_request(&revoker, (Method::POST, "/namespaces/team/agents/Worker/disconnect", json!({}), Some(&revoke_bearer))).await }.with_subscriber(revoke_boundary.dispatch()));
         let boundary = WriteBoundary::default();
         let actor = auth.clone();
         let refresh = json!({"refresh_token":login["refresh_token"]});
@@ -2673,7 +2679,7 @@ async fn mounted_callers_and_signed_files_refuse_after_org_deletion() {
         }
         assert_eq!(fs::read_dir(fixture.config.data_directory.join("agent_files"))?.count(), 1);
         assert_eq!(fs::read_dir(fixture.config.data_directory.join("uploads"))?.count(), 0);
-        for (method, path) in [(Method::GET, "/agents"), (Method::DELETE, "/agents/Worker")] {
+        for (method, path) in [(Method::GET, AGENTS), (Method::POST, "/namespaces/team/agents/Worker/disconnect")] {
             let response = credential_request(&auth, (method, path, json!({}), Some(&person))).await?;
             assert_eq!(response.headers()["content-type"], "application/problem+json");
             assert_eq!(credential_body(response, StatusCode::NOT_FOUND).await?["code"], "not_found.generic");

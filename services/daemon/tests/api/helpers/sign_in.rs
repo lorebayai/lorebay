@@ -15,7 +15,7 @@ use typed_builder::TypedBuilder;
 use url::Url;
 use uuid::Uuid;
 
-use super::{Server, TEST_PASSWORD, TEST_USERNAME, api, oauth};
+use super::{Server, TEST_PASSWORD, TEST_USERNAME, agents_path, api, oauth};
 
 pub const REDIRECT_URI: &str = "http://127.0.0.1:46137/callback";
 pub const PKCE_VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
@@ -234,13 +234,13 @@ impl Server {
         let response = self
             .json(
                 Method::GET,
-                &api("/agents"),
+                &agents_path(),
                 Value::Null,
                 tokens["access_token"].as_str(),
             )
             .await;
         assert_eq!(response.status(), StatusCode::OK);
-        response.json::<Value>().await.unwrap()["data"]
+        response.json::<Value>().await.unwrap()["items"]
             .as_array()
             .unwrap()
             .iter()

@@ -3,13 +3,12 @@ use serde_json::{Value, json};
 
 use crate::helpers::{
     Server, create_space, knowledge_key, list_page, namespace_space_path, request, request_key,
-    space_path,
 };
 
 pub const BODY_LIMIT: usize = 6 * 1024 * 1024 + 12 * (200 + 500 + 200) + 6 + 1024;
 
 pub fn knowledge_path() -> String {
-    format!("{}/knowledge", space_path("team"))
+    format!("{}/knowledge", namespace_space_path("team"))
 }
 
 pub fn requests_path() -> String {
@@ -31,17 +30,10 @@ pub async fn setup() -> (Server, Value) {
     (server, owner)
 }
 
-pub async fn data(response: Response, status: StatusCode) -> Value {
-    let observed = response.status();
-    let body = response.json::<Value>().await.unwrap();
-    assert_eq!(observed, status, "{body}");
-    body["data"].clone()
-}
-
 pub async fn body(response: Response, status: StatusCode) -> Value {
     let observed = response.status();
     let body = response.json::<Value>().await.unwrap();
-    assert_eq!(observed, status, "{body}");
+    assert_eq!(observed, status);
     body
 }
 
@@ -96,24 +88,17 @@ pub async fn reject(server: &Server, caller: &Value, key: &str) -> Value {
 }
 
 pub async fn seed(server: &Server, owner: &Value, name: &str) -> Value {
-    let mut body = creation(name);
-    body.as_object_mut().unwrap().remove("action");
-    data(
-        request(server, owner, Method::POST, &knowledge_path(), body).await,
+    let mut input = creation(name);
+    input.as_object_mut().unwrap().remove("action");
+    body(
+        request(server, owner, Method::POST, &knowledge_path(), input).await,
         StatusCode::CREATED,
     )
     .await
 }
 
 pub async fn entry(server: &Server, caller: &Value, key: &str) -> Value {
-    list_page(
-        server,
-        caller,
-        &format!("{}/by-key/{key}", knowledge_path()),
-        &[],
-    )
-    .await["data"]
-        .clone()
+    list_page(server, caller, &format!("{}/{key}", knowledge_path()), &[]).await
 }
 
 pub fn with_task(mut body: Value, task: &Value) -> Value {
@@ -150,12 +135,12 @@ pub async fn raw(server: &Server, caller: &Value, path: &str, body: String) -> R
 
 pub async fn submit_deleted_targets(server: &Server, owner: &Value, agent: &Value, task: &Value) {
     let seeded = seed(server, owner, "Deleted guide").await;
-    data(
+    body(
         request(
             server,
             owner,
             Method::DELETE,
-            &format!("{}/by-key/{}?version=1", knowledge_path(), knowledge_key(1)),
+            &format!("{}/{}?version=1", knowledge_path(), knowledge_key(1)),
             Value::Null,
         )
         .await,
@@ -202,10 +187,10 @@ pub async fn versions(server: &Server, caller: &Value, key: &str) -> Value {
     list_page(
         server,
         caller,
-        &format!("{}/by-key/{key}/versions", knowledge_path()),
-        &[("page_size", "100")],
+        &format!("{}/{key}/history", knowledge_path()),
+        &[("limit", "100")],
     )
-    .await["data"]
+    .await["items"]
         .clone()
 }
 
@@ -213,21 +198,20 @@ pub async fn old_entry(server: &Server, caller: &Value, key: &str, version: i64)
     list_page(
         server,
         caller,
-        &format!("{}/by-key/{key}/versions/{version}", knowledge_path()),
-        &[],
+        &format!("{}/{key}", knowledge_path()),
+        &[("r", &version.to_string())],
     )
-    .await["data"]
-        .clone()
+    .await
 }
 
 pub async fn change_entry(server: &Server, owner: &Value, key: &str, mut changes: Value) -> Value {
     changes["version"] = entry(server, owner, key).await["version"].clone();
-    data(
+    body(
         request(
             server,
             owner,
             Method::PATCH,
-            &format!("{}/by-key/{key}", knowledge_path()),
+            &format!("{}/{key}", knowledge_path()),
             changes,
         )
         .await,
@@ -238,12 +222,12 @@ pub async fn change_entry(server: &Server, owner: &Value, key: &str, mut changes
 
 pub async fn delete_entry(server: &Server, owner: &Value, key: &str) -> Value {
     let version = entry(server, owner, key).await["version"].as_i64().unwrap();
-    data(
+    body(
         request(
             server,
             owner,
             Method::DELETE,
-            &format!("{}/by-key/{key}?version={version}", knowledge_path()),
+            &format!("{}/{key}?version={version}", knowledge_path()),
             Value::Null,
         )
         .await,
@@ -262,7 +246,7 @@ pub fn assert_version(
     assert_eq!(version["version"], number);
     assert_eq!(version["kind"], kind);
     assert_eq!(version["applied_by"], person);
-    assert!(version["applied_at"].as_i64().unwrap() > 0);
+    assert!(version["applied_at"].is_string());
     assert_eq!(version["request_key"], json!(person_request));
 }
 

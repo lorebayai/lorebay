@@ -274,7 +274,7 @@ async fn direct_knowledge_writes_refuse_old_version_and_apply_nothing() {
         json!({"content":"Current"}),
     )
     .await;
-    let path = format!("{}/by-key/{}", knowledge_path(), knowledge_key(1));
+    let path = format!("{}/{}", knowledge_path(), knowledge_key(1));
     for (method, suffix, body) in [
         (
             Method::PATCH,
@@ -282,11 +282,7 @@ async fn direct_knowledge_writes_refuse_old_version_and_apply_nothing() {
             json!({"version":1,"name":"Must not apply","content":"Lost"}),
         ),
         (Method::DELETE, "?version=1", Value::Null),
-        (
-            Method::POST,
-            "/rollback",
-            json!({"version":1,"replaced_version":1}),
-        ),
+        (Method::POST, "/restore", json!({"from":1,"version":1})),
     ] {
         assert_problem(
             request(&server, &person, method, &format!("{path}{suffix}"), body).await,
@@ -305,13 +301,13 @@ async fn direct_knowledge_writes_refuse_old_version_and_apply_nothing() {
         );
     }
     refuse_missing_versions(&server, &person, &path).await;
-    let restored = data(
+    let restored = body(
         request(
             &server,
             &person,
             Method::POST,
-            &format!("{path}/rollback"),
-            json!({"version":1,"replaced_version":2}),
+            &format!("{path}/restore"),
+            json!({"from":1,"version":2}),
         )
         .await,
         StatusCode::OK,
@@ -344,7 +340,7 @@ async fn refuse_other_decisions(server: &Server, person: &Value, third: &Value) 
     }
     assert_eq!(read(server, person, &request_key(1)).await, *third);
     assert_eq!(
-        list_page(server, person, &knowledge_path(), &[]).await["data"],
+        list_page(server, person, &knowledge_path(), &[]).await["items"],
         json!([])
     );
     space_member(server, person, Method::POST, "contributor").await;
@@ -379,17 +375,12 @@ async fn refuse_missing_versions(server: &Server, person: &Value, path: &str) {
     for (method, suffix, body) in [
         (Method::PATCH, "", json!({"content":"Missing version"})),
         (Method::DELETE, "", Value::Null),
-        (Method::POST, "/rollback", json!({"version":1})),
+        (Method::POST, "/restore", json!({"version":1})),
     ] {
-        let empty_body = body.is_null();
         assert_problem(
             request(server, person, method, &format!("{path}{suffix}"), body).await,
             StatusCode::BAD_REQUEST,
-            if suffix.is_empty() && empty_body {
-                "request.invalid_query"
-            } else {
-                "request.invalid_body"
-            },
+            "validation.malformed",
         )
         .await;
     }
