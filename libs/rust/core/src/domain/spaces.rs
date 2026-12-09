@@ -13,7 +13,9 @@ use crate::domain::stored::{require_stored_id, stored_id, stored_time, valid_wir
 use crate::entity::{member, space};
 use crate::operation::OperationAccess;
 use crate::operation::object_refs;
-use crate::repository::{MemberRepository, SpaceRepository, SpaceSlugRepository, TenantRepository};
+use crate::repository::{
+    MemberRepository, PersonRepository, SpaceRepository, SpaceSlugRepository, TenantRepository,
+};
 use crate::{
     CallTarget, Caller, LibraryState, Membership, MembershipPage, MembershipPosition,
     OperationHandle, Write, WriteOperation, read_memberships,
@@ -211,7 +213,13 @@ pub(crate) async fn create_begun_space(
         .lock_by_id(&caller.tenant_id)
         .await?
         .ok_or(TenantError::NotFound)?;
-    let caller_person = name_for(write.handle(), caller).await?;
+    let caller_person = PersonRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .lock_active_by_id(&caller.tenant_id, caller.person_id())
+        .await?
+        .ok_or(TenantError::NotFound)?
+        .name;
     let now = now_millis()?;
     let space = insert_space(write, caller, &input, now).await?;
     let reference = SpaceReference {

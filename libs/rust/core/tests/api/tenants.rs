@@ -7,12 +7,14 @@ use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
 use lorebay_core::{
     Allowance, CallContext, CallOperation, Caller, CallerError, CallerPolicy, LibraryState,
-    NewTenant, Person, PersonChange, PersonDetails, PersonError, Refusal, RefusalKind, RoleChange,
-    SpaceChanges, Tenant, TenantDetails, TenantError, TenantInputError, TenantKind, TenantSlug,
-    Write, WriteOperation, WriteScope, add_person, change_person, change_person_as, change_space,
-    change_tenant, create_tenant, delete_tenant, list_spaces, people_in_tenant, person_by_id,
-    read_role, read_space, remove_person, remove_person_as, resolve_space,
-    tenant_slug_availability, tenants_by_id, tenants_by_slug, tenants_without_creator,
+    MemberAddition, NewSpace, NewTenant, Person, PersonChange, PersonDetails, PersonError, Refusal,
+    RefusalKind, RoleChange, SpaceChanges, SpaceError, SpaceRole, Tenant, TenantDetails,
+    TenantError, TenantInputError, TenantKind, TenantSlug, Write, WriteOperation, WriteScope,
+    add_person, add_space_member, change_person, change_person_as, change_space, change_tenant,
+    create_space_as_owner, create_tenant, delete_memberships_by_accounts, delete_tenant,
+    list_spaces, people_in_tenant, person_by_id, read_namespace, read_role, read_space,
+    remove_person, remove_person_as, resolve_space, tenant_slug_availability, tenants_by_id,
+    tenants_by_slug, tenants_without_creator,
 };
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
 use lorebay_types::RESERVED_WORDS;
@@ -24,8 +26,8 @@ use uuid::Uuid;
 
 use super::helpers::{
     FIRST_TENANT_ID, Fixture, Gates, OTHER_TENANT_ID, PERSON_ID, Pause, Records, SECOND_TENANT_ID,
-    TENANT_ID, TIMEOUT, new_space, next_pid, now_millis, spawn_tenant, wait_until_after,
-    with_postgres, with_sqlite,
+    SPACE, TENANT_ID, TIMEOUT, new_space, next_pid, now_millis, page, spawn_tenant,
+    wait_until_after, with_postgres, with_sqlite,
 };
 
 #[tokio::test]
@@ -1049,10 +1051,10 @@ async fn person_history_keeps_identity_when_active_username_is_reused() {
 async fn person_history(fixture: &Fixture) -> anyhow::Result<()> {
     let records = Records::default();
     let state = fixture.recording_state(&records);
-    lorebay_core::create_space_as_owner(
+    create_space_as_owner(
         &state,
         &fixture.person,
-        lorebay_core::NewSpace::new("Team".into(), "History".into(), None)?,
+        NewSpace::new("Team".into(), "History".into(), None)?,
     )
     .await?;
     let original = state
@@ -1067,10 +1069,15 @@ async fn person_history(fixture: &Fixture) -> anyhow::Result<()> {
         })
         .await?;
     let first = fixture.task("Original identity").await;
+    assert_eq!(
+        read_namespace(&state, &fixture.person, SPACE).await?.id,
+        TENANT_ID
+    );
     let removed = state
         .run_write(async |write| remove_person(write, TENANT_ID, PERSON_ID).await)
         .await?;
     assert!(!removed.left);
+    assert_removed_space_refused(&state, &fixture.person, &records).await?;
     assert_repeated_removal(&state, fixture, &removed).await?;
     assert_person_tasks(fixture, &[(&first.key, "Original Alice")]).await?;
     let id = Uuid::now_v7().to_string();
@@ -1190,6 +1197,8 @@ async fn restore_explicit_history(
     assert_eq!(restored.created_at, original.created_at);
     assert_eq!(restored.removed_at, None);
     assert!(!restored.left);
+    let spaces = list_spaces(state, &fixture.person, page()).await?;
+    assert!(spaces.items.iter().all(|space| space.slug != "late"));
     Ok(())
 }
 
@@ -1248,6 +1257,27 @@ fn alice_filter() -> lorebay_core::TaskFilters {
         person: Some("alice".into()),
         ..super::helpers::filters(None)
     }
+}
+
+async fn assert_removed_space_refused(
+    state: &LibraryState,
+    caller: &Caller,
+    records: &Records,
+) -> anyhow::Result<()> {
+    let before = records.lock().map_err(|e| anyhow::anyhow!("{e}"))?.len();
+    let error = create_space_as_owner(
+        state,
+        caller,
+        NewSpace::new("Late".into(), "After removal".into(), None)?,
+    )
+    .await
+    .err()
+    .context("removed caller must not create a space")?;
+    assert!(matches!(error, SpaceError::Tenant(TenantError::NotFound)));
+    assert_eq!(error.code(), "not_found.generic");
+    let committed = records.lock().map_err(|e| anyhow::anyhow!("{e}"))?;
+    assert_eq!(committed.len(), before);
+    Ok(())
 }
 
 async fn assert_repeated_removal(
@@ -1942,4 +1972,157 @@ async fn waiting_pid(pid: &mut mpsc::UnboundedReceiver<i32>, writer: CoreWriter)
         next_pid(pid).await;
     }
     next_pid(pid).await
+}
+
+#[tokio::test]
+async fn add_space_member_leaves_no_membership_when_person_removal_overlaps() {
+    with_postgres(async |fixture| add_member_removal_race(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| add_member_removal_race(fixture).await.unwrap()).await;
+}
+
+async fn add_member_removal_race(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = Uuid::now_v7().to_string();
+    add_identity(&fixture.state, TENANT_ID, TenantKind::Org, &bob).await?;
+    let username = format!("person-{bob}");
+    let postgres = fixture.database.get_database_backend() == DbBackend::Postgres;
+    let records = Records::default();
+    let (addition, removed, waited) = if postgres {
+        postgres_add_removal_race(fixture, &bob, &username, &records).await?
+    } else {
+        let state = fixture.recording_state(&records);
+        let addition = add_space_member(
+            &state,
+            &fixture.person,
+            SPACE,
+            &username,
+            SpaceRole::Contributor,
+        )
+        .await?;
+        let removed = state
+            .run_write(async |write| {
+                let person = remove_person(write, TENANT_ID, &bob).await?;
+                delete_memberships_by_accounts(write.transaction(), TENANT_ID, from_ref(&bob))
+                    .await?;
+                Ok::<_, anyhow::Error>(person)
+            })
+            .await?;
+        (addition, removed, false)
+    };
+    assert!(addition.added);
+    assert_eq!(removed.id, bob);
+    assert!(removed.removed_at.is_some());
+    assert_restored_person_has_no_membership(fixture, &bob).await?;
+    assert_membership_race_records(&records, &bob)?;
+    if postgres {
+        assert!(waited, "removal should wait on the person lock");
+    }
+    Ok(())
+}
+
+async fn postgres_add_removal_race(
+    fixture: &Fixture,
+    bob: &str,
+    username: &str,
+    records: &Records,
+) -> anyhow::Result<(MemberAddition, Person, bool)> {
+    let held = Pause::default();
+    let first = fixture.state_with(
+        Gates {
+            before_commit: Some(held.gate()),
+            records: Some(records.clone()),
+            ..Gates::default()
+        },
+        false,
+    );
+    let owner = fixture.person.clone();
+    let target = username.to_owned();
+    let adding = tokio::spawn(async move {
+        add_space_member(&first, &owner, SPACE, &target, SpaceRole::Contributor).await
+    });
+    held.reached().await;
+    let (report_pid, mut pid) = mpsc::unbounded_channel();
+    let second = fixture.state_with(
+        Gates {
+            report_pid: Some(report_pid),
+            records: Some(records.clone()),
+            ..Gates::default()
+        },
+        false,
+    );
+    let removing_id = bob.to_owned();
+    let mut removing = tokio::spawn(async move {
+        second
+            .run_write(async |write| {
+                let person = remove_person(write, TENANT_ID, &removing_id).await?;
+                delete_memberships_by_accounts(
+                    write.transaction(),
+                    TENANT_ID,
+                    from_ref(&removing_id),
+                )
+                .await?;
+                Ok::<_, anyhow::Error>(person)
+            })
+            .await
+    });
+    let pid = next_pid(&mut pid).await;
+    let (waited, mut removed) = tokio::select! {
+        result = &mut removing => (false, Some(result??)),
+        () = fixture.wait_for_lock(pid) => (true, None),
+    };
+    held.release();
+    let addition = adding.await??;
+    let removed = match removed.take() {
+        Some(person) => person,
+        None => removing.await??,
+    };
+    Ok((addition, removed, waited))
+}
+
+fn assert_membership_race_records(records: &Records, bob: &str) -> anyhow::Result<()> {
+    let bob = Uuid::parse_str(bob)?;
+    let committed = records.lock().map_err(|e| anyhow::anyhow!("{e}"))?;
+    assert_eq!(committed.len(), 2);
+    assert!(committed.iter().all(|batch| batch.len() == 1));
+    let entries: Vec<_> = committed.iter().flatten().collect();
+    let add = entries
+        .iter()
+        .find(|record| record.operation == WriteOperation::AddMember)
+        .context("expected AddMember record")?;
+    assert_eq!(add.refs[0].record.as_ref().map(|r| r.id), Some(bob));
+    assert!(add.refs[0].space_id.is_some());
+    let remove = entries
+        .iter()
+        .find(|record| record.operation == WriteOperation::RemovePerson)
+        .context("expected RemovePerson record")?;
+    assert_eq!(remove.refs[0].record.as_ref().map(|r| r.id), Some(bob));
+    assert!(remove.refs[0].space_id.is_none());
+    Ok(())
+}
+
+async fn assert_restored_person_has_no_membership(
+    fixture: &Fixture,
+    bob: &str,
+) -> anyhow::Result<()> {
+    add_identity(&fixture.state, TENANT_ID, TenantKind::Org, bob).await?;
+    let caller = Caller {
+        person_id: bob.to_owned(),
+        ..fixture.person.clone()
+    };
+    assert!(
+        list_spaces(&fixture.state, &caller, page())
+            .await?
+            .items
+            .is_empty()
+    );
+    let error = read_space(&fixture.state, &caller, SPACE)
+        .await
+        .err()
+        .context("restored person must not read space")?;
+    assert_eq!(error.code(), "space.not_found");
+    let transaction = fixture.database.begin().await?;
+    let space = resolve_space(&transaction, &fixture.person, SPACE).await?;
+    assert_eq!(read_role(&transaction, bob, &space.id).await?, None);
+    transaction.commit().await?;
+    Ok(())
 }
