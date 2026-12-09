@@ -1,6 +1,6 @@
 use axum::Router;
 use axum::extract::FromRef;
-use axum::routing::{delete, get, patch, post};
+use axum::routing::{get, patch, post};
 use lorebay_http::idempotency_layer;
 
 use crate::AuthState;
@@ -11,8 +11,11 @@ where
     S: Clone + Send + Sync + 'static,
 {
     Router::new()
-        .route("/agents", get(agents::list))
-        .route("/agents/{name}", delete(agents::revoke))
+        .route("/namespaces/{namespace}/agents", get(agents::list))
+        .route(
+            "/namespaces/{namespace}/agents/{agent}/disconnect",
+            post(agents::disconnect),
+        )
         .route("/namespaces/{namespace}/people", get(users::list))
         .route(
             "/namespaces/{namespace}/people/{person}",
