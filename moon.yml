@@ -19,3 +19,13 @@ tasks:
       cache: false
       # The task declares no inputs, so only `always` runs it on every pull request.
       runInCI: "always"
+  integration-batch:
+    toolchains: ["system"]
+    command: "python3 -B .moon/integration-batch.py integration"
+    options:
+      cache: false
+  integration-postgres-batch:
+    toolchains: ["system"]
+    command: "python3 -B .moon/integration-batch.py integration-postgres"
+    options:
+      cache: false

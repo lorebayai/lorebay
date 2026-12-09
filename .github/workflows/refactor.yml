@@ -11,6 +11,11 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # Backtraces keep file and line; rust-cache hashes CARGO* variables, so every workflow sharing its key sets the same values.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+
 jobs:
   # TODO(#359): delete this workflow with ci/refactor/ once every row is enforced and passing.
   refactor:
@@ -30,7 +35,7 @@ jobs:
       - name: Restore Cargo Cache
         uses: Swatinem/rust-cache@v2.9.3
         with:
-          shared-key: ci-linux-tests-lib-v4
+          shared-key: ci-linux-tests-lib-v5
           cache-directories: |
             ~/.cache/lorebay/entity-tools-postgres
             ~/.cache/lorebay/entity-tools-postgres-build

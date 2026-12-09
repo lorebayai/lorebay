@@ -11,6 +11,11 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # Backtraces keep file and line; rust-cache hashes CARGO* variables, so every workflow sharing its key sets the same values.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+
 jobs:
   warmup:
     runs-on: ubuntu-latest
@@ -30,14 +35,11 @@ jobs:
         id: cargo-cache
         uses: Swatinem/rust-cache@v2.9.3
         with:
-          shared-key: ci-linux-tests-lib-v4
+          shared-key: ci-linux-tests-lib-v5
           cache-directories: |
             ~/.cache/lorebay/entity-tools-postgres
             ~/.cache/lorebay/entity-tools-postgres-build
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Clean Cargo Targets
-        if: steps.cargo-cache.outputs.cache-hit != 'true'
-        run: rm -rf target/
       - name: Cache Entity Generator
         env:
           CI: ""
@@ -47,10 +49,15 @@ jobs:
         run: moon run :lint :build --query "taskToolchain=rust"
       - name: Build Test Targets
         if: steps.cargo-cache.outputs.cache-hit != 'true'
-        run: moon run :test :integration --query "taskToolchain=rust && project!=[libs/rust/renderer,lorebay-renderer]" -- --no-run
+        run: moon run :test :integration :integration-postgres --query "taskToolchain=rust && project!=[libs/rust/renderer,lorebay-renderer]" -- --no-run
       - name: Build Renderer Tests
         if: steps.cargo-cache.outputs.cache-hit != 'true'
         run: cargo test --package lorebay-renderer --locked --no-run
+      # A batch builds its own dependency variants; this warms each whole-shard batch, which PRs that affect a whole shard run.
+      # --no-run runs no task dependencies; the steps above have built libs/ts/pages, which the daemon embeds.
+      - name: Build Batch Targets
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: moon run root:integration-batch root:integration-postgres-batch -- all --no-run
 
   renderer:
     runs-on: ubuntu-latest
