@@ -82,14 +82,8 @@ pub(super) async fn token(
     State(state): State<AuthState>,
     body: Result<Form<TokenRequest>, FormRejection>,
 ) -> Result<Response, OAuthError> {
-    let Form(request) = body.map_err(|error| {
-        let status = match error.status() {
-            StatusCode::PAYLOAD_TOO_LARGE => StatusCode::PAYLOAD_TOO_LARGE,
-            StatusCode::UNSUPPORTED_MEDIA_TYPE => StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            _ => StatusCode::BAD_REQUEST,
-        };
-        OAuthError::InvalidTokenRequest(status)
-    })?;
+    let Form(request) =
+        body.map_err(|_| OAuthError::InvalidTokenRequest(StatusCode::BAD_REQUEST))?;
     let resource = request.resource.clone();
     let mut grant = request.validate(&state.bases)?;
     if let Some(resource) = resource.as_deref()

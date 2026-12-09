@@ -212,6 +212,7 @@ const fn wire(operation: WriteOperation) -> (&'static str, Option<EventKind>) {
         WriteOperation::ClaimTask => ("ClaimTask", Some(TASK_CLAIMED)),
         WriteOperation::CompleteAgentFile => ("CompleteAgentFile", Some(FILE_UPLOADED)),
         WriteOperation::CreateAccount => ("CreateAccount", None),
+        WriteOperation::CreateCliSignIn => ("CreateCliSignIn", None),
         WriteOperation::CreateKnowledgeEntry => ("CreateKnowledgeEntry", Some(KNOWLEDGE_WRITTEN)),
         WriteOperation::CreateSession => ("CreateSession", None),
         WriteOperation::CreateSpace => ("CreateSpace", Some(SPACE_CREATED)),

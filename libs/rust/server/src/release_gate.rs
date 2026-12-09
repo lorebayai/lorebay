@@ -60,16 +60,23 @@ async fn check(
                 };
             }
             Err(error) => {
-                if matches!(
-                    error.downcast_ref::<CallerError>(),
-                    Some(CallerError::AccountDeleted)
-                ) {
-                    return if verifier == MCP_SURFACE {
-                        lorebay_mcp::account_deleted(state.library())
-                    } else {
-                        WebApiError::from(CallerError::AccountDeleted).into_response()
-                    };
-                }
+                let error = match error.downcast::<CallerError>() {
+                    Ok(CallerError::AccountDeleted) => {
+                        return if verifier == MCP_SURFACE {
+                            lorebay_mcp::account_deleted(state.library())
+                        } else {
+                            WebApiError::from(CallerError::AccountDeleted).into_response()
+                        };
+                    }
+                    Ok(
+                        caller_error @ (CallerError::CliSignInEnded { .. }
+                        | CallerError::SessionEnded),
+                    ) => {
+                        return WebApiError::from(caller_error).into_response();
+                    }
+                    Ok(other) => anyhow::Error::from(other),
+                    Err(error) => error,
+                };
                 tracing::error!(%error, "release gate caller resolution failed");
                 return if is_database_timeout(error.as_ref()) {
                     WebApiError::Timeout

@@ -40,8 +40,9 @@ async fn read_authorization_request_returns_client_and_default_agent_name() {
         assert_eq!(
             response.json::<Value>().await.unwrap(),
             json!({
-                "data": {"client_name": "Example client", "redirect_host": "127.0.0.1",
-                    "default_agent_name": "Example client"}, "meta": {}
+                "client_name": "Example client",
+                "redirect_host": "127.0.0.1",
+                "default_agent_name": "Example client"
             })
         );
     }
@@ -556,7 +557,7 @@ async fn decide_authorization_compares_agent_names_exactly_for_each_person() {
     }
     let response = server.log_in("bob", TEST_PASSWORD).await;
     assert_eq!(response.status(), StatusCode::OK);
-    let bob = response.json::<Value>().await.unwrap()["data"].clone();
+    let bob = response.json::<Value>().await.unwrap();
     let mut input = authorization_request(&client, TOKEN_REDIRECT_URI, &server);
     input["decision"] = json!("approve");
     input["replace_existing"] = json!(true);
@@ -664,10 +665,11 @@ async fn assert_too_long(response: Response) {
 }
 
 async fn assert_invalid_code(response: Response, field: &str, code: Option<&str>) {
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert!(!response.headers().contains_key("location"));
     let problem = response.json::<Value>().await.unwrap();
-    assert_eq!(problem["code"], "request.invalid_body");
+    assert_eq!(problem["code"], "validation.failed");
+    assert_eq!(problem["exit_code"], 2);
     assert_eq!(problem["errors"][0]["field"], field);
     if let Some(code) = code {
         assert_eq!(problem["errors"][0]["code"], code);
@@ -681,7 +683,7 @@ async fn decide(server: &Server, input: Value, tokens: &Value) -> HashMap<String
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()["cache-control"], "no-store");
     let body = response.json::<Value>().await.unwrap();
-    let redirect = Url::parse(body["data"]["redirect_url"].as_str().unwrap()).unwrap();
+    let redirect = Url::parse(body["redirect_url"].as_str().unwrap()).unwrap();
     assert_eq!(redirect.origin(), expected.origin());
     assert_eq!(redirect.path(), expected.path());
     let query: HashMap<_, _> = redirect

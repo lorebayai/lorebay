@@ -102,8 +102,7 @@
         .catch(() => ({}))) as ProblemDetails;
       throw new HttpError(response.status, problem);
     }
-    const envelope = (await response.json()) as { data: T };
-    return envelope.data;
+    return (await response.json()) as T;
   }
 
   async function logout(): Promise<void> {

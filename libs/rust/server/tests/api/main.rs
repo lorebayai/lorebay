@@ -60,10 +60,11 @@ async fn bare_builder_serves_a_working_server() {
         serde_json::from_str::<Value>(body).unwrap(),
         json!({
             "type": "about:blank",
-            "title": "Unauthorized",
+            "title": "Sign-in failed",
             "status": 401,
-            "code": "auth.unauthorized",
-            "errors": []
+            "code": "sign_in.failed",
+            "detail": "That username and password don't match.",
+            "exit_code": 3
         })
     );
 }

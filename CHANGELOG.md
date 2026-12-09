@@ -65,6 +65,30 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- **Breaking:** auth routes (`/v1/sign-in`, `/v1/sign-in/refresh`,
+  `/v1/authorization-request`, `/v1/authorization-decision`, `/v1/me/sessions`
+  and device request approval) and `VerifiedCaller` answer contract
+  `application/problem+json` errors (`validation.malformed`,
+  `validation.payload_too_large`, `validation.unsupported_media_type`,
+  `validation.failed`, `auth.unauthorized` with `WWW-Authenticate: Bearer`)
+  and plain JSON bodies without the `data` envelope.
+- **Breaking:** device sign-in approval moves from
+  `POST /v1/device-sign-in-request` and `POST /v1/device-sign-in-decision`
+  to `GET`/`POST /v1/me/device-requests/{user_code}` on the Internal listener
+  only behind `cli_sign_in`, taking `confirm` or `decline` and recording
+  `CreateCliSignIn`.
+- **Breaking:** wrong passwords and unknown or inactive accounts on
+  `POST /v1/sign-in` answer 401 `sign_in.failed` with `exit_code: 3` and
+  `WWW-Authenticate: Bearer`; rate limits answer 429 `sign_in.locked` with
+  `retry_at`; `POST /v1/me/sessions` aligns `sign_in.failed` (`exit_code: 3`)
+  and body errors (`validation.*`).
+- **Breaking:** an ended browser session whose row still exists answers 401
+  `session.ended` on Internal and `/v1/sign-in/refresh`, and a CLI sign-in
+  unused for 90 days answers 401 `cli_sign_in.ended` with `device` and
+  `host`.
+- **Breaking:** `POST /oauth/token` limits request bodies to 64 KB and 10
+  seconds; OAuth protocol timeouts answer 503 `server.timeout` in the
+  contract problem shape with `no-store` cache headers.
 - **Breaking:** an agent's authorization request requires `resource` naming a
   namespace's MCP address (`invalid_target` when missing, malformed, unknown, or
   outside the caller's namespaces) and binds the issued code and agent sign-in
@@ -281,6 +305,11 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Fixed
 
+- Host routes with `:` or `*` path segments fail startup with
+  `InvalidRoutePath` before any store or data directory opens.
+- Serving processes mount only their assigned surfaces on the Internal
+  listener (`/v1`, discovery, `sign_in`, `cli_sign_in`, host routes and
+  health), returning 404 `not_found.generic` for OAuth, MCP and pages.
 - Overlapping starts on one database create or find one bootstrap org.
   Concurrent user synchronizations reuse each new username's person ID.
 - IDs are accepted only in the canonical lowercase, hyphenated form.
@@ -297,6 +326,19 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- `lorebay_core::Write::begin_operation` and `Write::record` are public so
+  callers outside `lorebay-core` can run caller-owned library operations
+  through Core's `CallerPolicy` and `Entitlements` checks and record them.
+- **Breaking:** `lorebay_auth::routes()` drops the device approval routes and
+  `cli_sign_in_routes()` exports `GET`/`POST /me/device-requests/{user_code}`;
+  `VerifiedCaller`'s rejection is `AuthProblem`; `AuthError` drops
+  `InvalidBody`, `PayloadTooLarge`, `RateLimited` and `Unauthorized`.
+- **Breaking:** `CallerError` adds `CliSignInEnded { device, host }` and
+  `SessionEnded`; `WriteOperation` adds `CreateCliSignIn`;
+  `TokenVerifier::verify` may return `CallerError::CliSignInEnded` or
+  `CallerError::SessionEnded`; `lorebay_types` and `lorebay_http` add
+  `SESSION_ENDED_CODE`/`SESSION_ENDED` and
+  `CLI_SIGN_IN_ENDED_CODE`/`CLI_SIGN_IN_ENDED`.
 - **Breaking:** `Verified.audience` is replaced by `audiences: Vec<String>` and
   `Verified` gains `tenant: Option<String>`; `AuthState` gains `token_verifier:
   Arc<dyn TokenVerifier>`, which `lorebay_auth::state(&Parts)` reads from

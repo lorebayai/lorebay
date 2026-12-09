@@ -151,7 +151,9 @@ impl From<TaskAccessError> for WebApiError {
 impl From<LibraryCallerError> for WebApiError {
     fn from(error: LibraryCallerError) -> Self {
         let message = match error {
-            LibraryCallerError::AccountDeleted => {
+            LibraryCallerError::AccountDeleted
+            | LibraryCallerError::CliSignInEnded { .. }
+            | LibraryCallerError::SessionEnded => {
                 return Self::library(StatusCode::UNAUTHORIZED, error.code(), error);
             }
             LibraryCallerError::AgentRequired => "An agent sign-in is required",

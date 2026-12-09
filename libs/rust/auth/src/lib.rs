@@ -6,7 +6,6 @@ pub use caller_resolver::*;
 pub use config::*;
 pub use consent_pages::*;
 
-// TODO(#348): replace these sign-in contracts with the identity ports.
 pub use domain::{
     access::{AgentCaller, PersonCaller, PersonSignIn},
     account_deletion::{AccountDeletionError, delete_account},
@@ -26,6 +25,7 @@ pub use migration::*;
 pub use oauth::{no_store_headers, oauth_routes};
 pub use org_write::*;
 pub use pagination::list_options;
+pub use problem::AuthProblem;
 pub use retention::*;
 pub use routes::*;
 pub use sign_in::*;
@@ -56,6 +56,7 @@ mod migration;
 mod oauth;
 mod org_write;
 mod pagination;
+mod problem;
 mod rate_limit;
 mod repository;
 mod retention;

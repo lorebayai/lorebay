@@ -29,7 +29,7 @@ async fn login_device_saves_cli_sign_in_when_person_approves() {
         .spawn()
         .unwrap();
     let login = DeviceSigningIn::start(child).await;
-    server.decide_device(&login, "approve").await;
+    server.decide_device(&login, "confirm").await;
     let output = login.finish().await;
     assert_success(&output);
     assert_eq!(body(&output), json!({"data": null, "meta": {}}));
@@ -128,7 +128,7 @@ async fn login_uses_home_directory_when_override_is_absent() {
         .spawn()
         .unwrap();
     let login = DeviceSigningIn::start(child).await;
-    server.decide_device(&login, "approve").await;
+    server.decide_device(&login, "confirm").await;
     assert_success(&login.finish().await);
     let path = server
         .directory

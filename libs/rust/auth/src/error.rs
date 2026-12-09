@@ -1,19 +1,14 @@
 use std::error::Error as StdError;
 
-use axum::extract::rejection::JsonRejection;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{CallerError as LibraryCallerError, Refusal, RefusalKind, TenantError};
 use lorebay_database::is_database_timeout;
 use lorebay_http::{CALLER_ACCOUNT_DELETED, SERVER_TIMEOUT};
-use lorebay_problem::{
-    ABOUT_BLANK, BodyRejection, FieldError, ProblemDetails, invalid_json as body_rejection,
-};
+use lorebay_problem::{ABOUT_BLANK, FieldError, ProblemDetails};
 use thiserror::Error;
 
-use crate::domain::access::AccessError;
 use crate::domain::caller::PersonCallerError;
-use crate::domain::person_sign_in::LoginError;
 
 #[derive(Debug, Error)]
 pub enum AuthError {
@@ -24,8 +19,6 @@ pub enum AuthError {
     #[error("Internal Server Error")]
     Internal,
     #[error("Bad Request")]
-    InvalidBody(Vec<FieldError>),
-    #[error("Bad Request")]
     InvalidPath(Vec<FieldError>),
     #[error("Bad Request")]
     InvalidQuery(Vec<FieldError>),
@@ -35,16 +28,10 @@ pub enum AuthError {
         message: String,
         status: StatusCode,
     },
-    #[error("Payload Too Large")]
-    PayloadTooLarge,
     #[error("A person's sign-in is required")]
     PersonRequired,
-    #[error("Too Many Requests")]
-    RateLimited(u64),
     #[error("{}", SERVER_TIMEOUT.title)]
     Timeout,
-    #[error("Unauthorized")]
-    Unauthorized,
 }
 
 impl AuthError {
@@ -67,30 +54,15 @@ impl AuthError {
             ),
             Self::AgentNotFound(_) => (StatusCode::NOT_FOUND, "agent.not_found"),
             Self::Internal => (StatusCode::INTERNAL_SERVER_ERROR, "server.internal"),
-            Self::InvalidBody(_) => (StatusCode::BAD_REQUEST, "request.invalid_body"),
             Self::InvalidPath(_) => (StatusCode::BAD_REQUEST, "request.invalid_path"),
             Self::InvalidQuery(_) => (StatusCode::BAD_REQUEST, "request.invalid_query"),
             Self::Library { status, code, .. } => (*status, code),
-            Self::PayloadTooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "request.body_too_large"),
             Self::PersonRequired => (StatusCode::FORBIDDEN, "caller.person_only"),
-            Self::RateLimited(_) => (StatusCode::TOO_MANY_REQUESTS, "auth.rate_limited"),
             Self::Timeout => (
                 StatusCode::from_u16(SERVER_TIMEOUT.status)
                     .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
                 SERVER_TIMEOUT.code,
             ),
-            Self::Unauthorized => (StatusCode::UNAUTHORIZED, "auth.unauthorized"),
-        }
-    }
-}
-
-impl From<AccessError> for AuthError {
-    fn from(error: AccessError) -> Self {
-        match error {
-            AccessError::AccountDeleted => Self::AccountDeleted,
-            AccessError::Tenant(error) => error.into(),
-            AccessError::Unauthorized => Self::Unauthorized,
-            error => Self::internal(&error, "caller verification failed"),
         }
     }
 }
@@ -99,19 +71,6 @@ impl From<PersonCallerError> for AuthError {
     fn from(error: PersonCallerError) -> Self {
         match error {
             PersonCallerError::PersonRequired => Self::PersonRequired,
-        }
-    }
-}
-
-impl From<LoginError> for AuthError {
-    fn from(error: LoginError) -> Self {
-        match error {
-            LoginError::AccountDeleted => Self::AccountDeleted,
-            LoginError::Caller(error) => error.into(),
-            LoginError::RateLimited(wait) => Self::RateLimited(wait),
-            LoginError::Tenant(error) => error.into(),
-            LoginError::Unauthorized => Self::Unauthorized,
-            error => Self::internal(&error, "sign-in operation failed"),
         }
     }
 }
@@ -138,7 +97,6 @@ impl From<AuthError> for ProblemDetails {
         let title = error.to_string();
         let errors = match error {
             AuthError::AgentNotFound(errors)
-            | AuthError::InvalidBody(errors)
             | AuthError::InvalidPath(errors)
             | AuthError::InvalidQuery(errors) => errors,
             _ => Vec::new(),
@@ -157,7 +115,6 @@ impl IntoResponse for AuthError {
     fn into_response(self) -> Response {
         let (status, _) = self.parts();
         let wait = match &self {
-            Self::RateLimited(wait) => Some(*wait),
             Self::Timeout => Some(1),
             _ => None,
         };
@@ -174,13 +131,6 @@ impl IntoResponse for AuthError {
                 .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
         }
         response
-    }
-}
-
-pub(crate) fn invalid_json(error: JsonRejection) -> AuthError {
-    match body_rejection(error) {
-        BodyRejection::InvalidBody(errors) => AuthError::InvalidBody(errors),
-        BodyRejection::PayloadTooLarge => AuthError::PayloadTooLarge,
     }
 }
 

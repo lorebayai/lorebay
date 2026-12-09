@@ -262,7 +262,7 @@ async fn list_agents_fails_when_caller_is_agent() {
         &api("/authorization-request"),
         &api("/authorization-decision"),
     ] {
-        assert_person_required(
+        assert_contract_person_required(
             server
                 .json(
                     Method::POST,
@@ -274,7 +274,8 @@ async fn list_agents_fails_when_caller_is_agent() {
         )
         .await;
     }
-    assert_person_required(server.log_out(agent.tokens["access_token"].as_str()).await).await;
+    assert_contract_person_required(server.log_out(agent.tokens["access_token"].as_str()).await)
+        .await;
     assert_eq!(
         names(&list_page(&server, &person, &api("/agents"), &[]).await),
         json!(["Build agent"])
@@ -472,6 +473,21 @@ async fn assert_person_required(response: Response) {
         body,
         json!({"type": "about:blank", "title": "A person's sign-in is required",
         "status": 403, "code": "caller.person_only", "errors": []})
+    );
+}
+
+async fn assert_contract_person_required(response: Response) {
+    let body = assert_problem(response, StatusCode::FORBIDDEN, "caller.person_only").await;
+    assert_eq!(
+        body,
+        json!({
+            "type": "about:blank",
+            "title": "People only",
+            "status": 403,
+            "code": "caller.person_only",
+            "detail": "A person is required",
+            "exit_code": 1
+        })
     );
 }
 

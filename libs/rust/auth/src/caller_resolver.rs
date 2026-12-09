@@ -117,6 +117,10 @@ pub fn caller_resolver(parts: &Parts, surface: Surface) -> Result<Arc<dyn Caller
 pub(crate) fn map_verification_refusal<T>(error: impl Into<LoginError>) -> Result<Option<T>> {
     match error.into() {
         LoginError::AccountDeleted => Err(CallerError::AccountDeleted.into()),
+        LoginError::CliSignInEnded { device, host } => {
+            Err(CallerError::CliSignInEnded { device, host }.into())
+        }
+        LoginError::SessionEnded => Err(CallerError::SessionEnded.into()),
         LoginError::Tenant(error) => Err(error.into()),
         LoginError::Unauthorized => Ok(None),
         error => Err(error.into()),
@@ -132,8 +136,24 @@ pub(crate) async fn authenticate(
     let Some(token) = bearer(headers) else {
         return Ok(None);
     };
-    let Some(verified) = access.token_verifier.verify(&token).await? else {
-        return Ok(None);
+    let verified = match access.token_verifier.verify(&token).await {
+        Ok(Some(verified)) => verified,
+        Ok(None) => return Ok(None),
+        Err(error) => {
+            if let Some(caller_error) = error.downcast_ref::<CallerError>() {
+                let hide_on_mcp = surface == MCP_SURFACE
+                    && matches!(
+                        caller_error,
+                        CallerError::CliSignInEnded { .. } | CallerError::SessionEnded
+                    );
+                let hide_off_internal = matches!(caller_error, CallerError::SessionEnded)
+                    && extensions.get::<ListenerKind>() != Some(&ListenerKind::Internal);
+                if hide_on_mcp || hide_off_internal {
+                    return Ok(None);
+                }
+            }
+            return Err(error);
+        }
     };
     let Some(expected_base) = surface_base(surface, access.bases) else {
         return Ok(None);

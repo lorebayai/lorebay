@@ -7,9 +7,9 @@ use sea_orm::{DatabaseConnection, TransactionTrait};
 use typed_builder::TypedBuilder;
 
 use crate::caller_resolver::{VerifierParts, map_verification_refusal};
-use crate::domain::access::{AccessError, PersonSignIn, verify_agent};
+use crate::domain::access::{PersonSignIn, verify_agent};
 use crate::domain::account_deletion::refuse_deleted_account;
-use crate::domain::person_sign_in;
+use crate::domain::person_sign_in::{self, LoginError};
 use crate::domain::session::session_idle_cutoff;
 use crate::domain::stored::stored_id;
 use crate::domain::token::{Claims, TokenKind};
@@ -19,7 +19,7 @@ use crate::repository::session::SessionRepository;
 pub trait TokenVerifier: Send + Sync {
     fn capabilities(&self) -> TokenVerifierCapabilities;
 
-    /// Returns `Ok(Some)` with the verified account, session, method, audiences and bound tenant for a live token, `Ok(None)` for any other token, or `Err` carrying `CallerError::AccountDeleted`, `TenantError`, or an unavailable database.
+    /// Returns `Ok(Some)` with the verified account, session, method, audiences and bound tenant for a live token, `Ok(None)` for any other token, or `Err` carrying `CallerError::AccountDeleted`, `CallerError::CliSignInEnded`, `CallerError::SessionEnded`, `TenantError`, or an unavailable database.
     fn verify<'a>(&'a self, bearer: &'a Secret<String>) -> BoxFuture<'a, Result<Option<Verified>>>;
 }
 
@@ -146,23 +146,38 @@ async fn verify_browser_session(
     connection: &DatabaseConnection,
     claims: Claims,
     clock: &dyn Clock,
-) -> Result<Verified, AccessError> {
+) -> Result<Verified, LoginError> {
     if claims.tenant_id.is_some() {
-        return Err(AccessError::Unauthorized);
+        return Err(LoginError::Unauthorized);
     }
-    let account_id = stored_id(&claims.sub).ok_or(AccessError::Unauthorized)?;
-    let session_id = stored_id(&claims.sid).ok_or(AccessError::Unauthorized)?;
+    let account_id = stored_id(&claims.sub).ok_or(LoginError::Unauthorized)?;
+    let session_id = stored_id(&claims.sid).ok_or(LoginError::Unauthorized)?;
     let now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
     let cutoff = session_idle_cutoff(now)?;
     let transaction = connection.begin().await?;
     refuse_deleted_account(&transaction, account_id).await?;
-    let session = SessionRepository::builder()
+    let repository = SessionRepository::builder()
         .connection(&transaction)
-        .build()
+        .build();
+    let session = match repository
         .live_session(session_id, cutoff)
         .await?
         .filter(|session| session.account_id == account_id)
-        .ok_or(AccessError::Unauthorized)?;
+    {
+        Some(session) => session,
+        None => {
+            let ended = repository
+                .by_id(session_id)
+                .await?
+                .is_some_and(|row| row.account_id == account_id);
+            transaction.commit().await?;
+            return Err(if ended {
+                LoginError::SessionEnded
+            } else {
+                LoginError::Unauthorized
+            });
+        }
+    };
     transaction.commit().await?;
     Ok(Verified::builder()
         .account(session.account_id.to_string())

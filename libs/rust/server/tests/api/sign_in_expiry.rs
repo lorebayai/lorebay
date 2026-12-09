@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::Result;
 use axum::http::{Extensions, HeaderMap, Method, StatusCode};
 use lorebay_auth::{AuthState, WEB_API_SURFACE, caller_resolver, remove_expired_credentials};
-use lorebay_core::{CallerResolver, WriteOperation};
+use lorebay_core::{CallerError, CallerResolver, WriteOperation};
 use lorebay_database::{Database, DatabaseOptions};
 use lorebay_types::{Clock, unix_millis};
 use serde_json::{Value, json};
@@ -105,13 +105,12 @@ pub(super) async fn refresh_session(
     .await
 }
 
-async fn auth_people(auth: &AuthState, token: &str, expected: StatusCode) -> Result<()> {
+async fn auth_people(auth: &AuthState, token: &str, expected: StatusCode) -> Result<Value> {
     credential_body(
         credential_request(auth, (Method::GET, PEOPLE, json!({}), Some(token))).await?,
         expected,
     )
-    .await?;
-    Ok(())
+    .await
 }
 
 async fn resolve_bearer(resolver: &dyn CallerResolver, token: &str) -> Result<bool> {
@@ -121,6 +120,22 @@ async fn resolve_bearer(resolver: &dyn CallerResolver, token: &str) -> Result<bo
         .resolve(&headers, &Extensions::default())
         .await?
         .is_some())
+}
+
+async fn assert_cli_ended(resolver: &dyn CallerResolver, token: &str, host: &str) -> Result<()> {
+    let mut headers = HeaderMap::new();
+    headers.insert("authorization", format!("Bearer {token}").parse()?);
+    let error = resolver
+        .resolve(&headers, &Extensions::default())
+        .await
+        .err()
+        .ok_or_else(|| anyhow::anyhow!("expected CliSignInEnded refusal"))?;
+    assert!(matches!(
+        error.downcast_ref::<CallerError>(),
+        Some(CallerError::CliSignInEnded { device, host: actual })
+            if device == "Lorebay CLI" && actual == host
+    ));
+    Ok(())
 }
 
 fn forge_signature(token: &str) -> String {
@@ -338,16 +353,26 @@ async fn assert_cli_expiry_legs(
     base: SystemTime,
     (a1, a2, b, c, d, h): (&str, &str, &str, &str, &str, &str),
 ) -> Result<()> {
+    let host = auth.bases.api.origin().ascii_serialization();
     clock.set(base + 90 * DAY - MILLIS);
     auth_people(auth, a1, StatusCode::OK).await?;
 
     clock.set(base + 90 * DAY);
-    auth_people(auth, a2, StatusCode::UNAUTHORIZED).await?;
-    assert!(!resolve_bearer(resolver, a2).await?);
+    let body = auth_people(auth, a2, StatusCode::UNAUTHORIZED).await?;
+    assert_eq!(body["code"], "cli_sign_in.ended");
+    assert_eq!(
+        body["detail"],
+        format!(
+            "This CLI's sign-in ended: Lorebay CLI ended after 90 days unused. Run lorebay login {host} (add --device for a device code)."
+        )
+    );
+    assert_eq!(body["exit_code"], 3);
+    assert_cli_ended(resolver, a2, &host).await?;
 
     clock.set(base + 120 * DAY);
-    auth_people(auth, d, StatusCode::UNAUTHORIZED).await?;
-    assert!(!resolve_bearer(resolver, d).await?);
+    let body = auth_people(auth, d, StatusCode::UNAUTHORIZED).await?;
+    assert_eq!(body["code"], "cli_sign_in.ended");
+    assert_cli_ended(resolver, d, &host).await?;
 
     clock.set(base + 178 * DAY);
     assert!(resolve_bearer(resolver, b).await?);
@@ -376,12 +401,13 @@ async fn assert_session_expiry_legs(
     .await?;
 
     clock.set(base + 400 * DAY);
-    refresh_session(
+    let ended = refresh_session(
         auth,
         s2["refresh_token"].as_str().unwrap(),
         StatusCode::UNAUTHORIZED,
     )
     .await?;
+    assert_eq!(ended["code"], "session.ended");
     refresh_session(auth, g_replaced, StatusCode::UNAUTHORIZED).await?;
     refresh_session(
         auth,

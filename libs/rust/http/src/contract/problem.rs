@@ -8,7 +8,7 @@ use axum::{Json, Router};
 use http::header::{CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER};
 use http::{HeaderValue, Method, StatusCode};
 use lorebay_problem::{ErrorCode, ExitCodes, InvalidField, PROBLEM_JSON, Problem};
-use lorebay_types::CALLER_ACCOUNT_DELETED_CODE;
+use lorebay_types::{CALLER_ACCOUNT_DELETED_CODE, CLI_SIGN_IN_ENDED_CODE, SESSION_ENDED_CODE};
 use typed_builder::TypedBuilder;
 
 /// The caller's account was deleted.
@@ -16,6 +16,20 @@ pub const CALLER_ACCOUNT_DELETED: ErrorCode = ErrorCode {
     code: CALLER_ACCOUNT_DELETED_CODE,
     status: 401,
     title: "Account deleted",
+    exit_code: 3,
+};
+/// The CLI sign-in ended from inactivity.
+pub const CLI_SIGN_IN_ENDED: ErrorCode = ErrorCode {
+    code: CLI_SIGN_IN_ENDED_CODE,
+    status: 401,
+    title: "Sign-in ended",
+    exit_code: 3,
+};
+/// The browser session ended.
+pub const SESSION_ENDED: ErrorCode = ErrorCode {
+    code: SESSION_ENDED_CODE,
+    status: 401,
+    title: "Sign-in ended",
     exit_code: 3,
 };
 /// The request could not be read as a valid call.

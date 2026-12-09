@@ -129,7 +129,12 @@ async fn split_roles_cleanup(serve: &mut Server, url: &str) {
     )
     .await;
     assert!(!response.headers().contains_key("location"));
-    let problem = assert_problem(response, StatusCode::BAD_REQUEST, "request.invalid_body").await;
+    let problem = assert_problem(
+        response,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
     assert_eq!(problem["errors"][0]["field"], "client_id");
     assert!(problem.get("redirect_url").is_none());
     work.stop().await;
@@ -155,7 +160,9 @@ async fn unused_client_request(serve: &Server) -> (Value, Value) {
     assert_eq!(
         response.json::<Value>().await.unwrap(),
         json!({
-            "data":{"client_name":"Split roles", "redirect_host":"127.0.0.1", "default_agent_name":"Split roles"}, "meta":{}
+            "client_name": "Split roles",
+            "redirect_host": "127.0.0.1",
+            "default_agent_name": "Split roles"
         })
     );
     (person, input)

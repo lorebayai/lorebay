@@ -1,10 +1,9 @@
-use axum::extract::State;
-use axum::extract::rejection::JsonRejection;
+use axum::extract::rejection::PathRejection;
+use axum::extract::{Path, Request, State};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
-use lorebay_core::TenantError;
-use lorebay_http::{ClientIp, Envelope};
-use lorebay_types::Secret;
+use lorebay_http::{ApiTime, ClientIp};
+use lorebay_types::{Clock, Secret};
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 
@@ -13,67 +12,49 @@ use crate::domain::caller::VerifiedCaller;
 use crate::domain::device_sign_in::{
     self, DeviceDecision, DeviceDetails, DeviceError, DeviceVerification,
 };
-use crate::domain::person_sign_in::LoginError;
-use crate::error::{AuthError, invalid_json};
+use crate::domain::session::retry_at;
 use crate::oauth::no_store_headers;
-
-#[derive(Clone, Debug, Deserialize, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub(crate) struct ReadRequest {
-    user_code: Secret<String>,
-}
+use crate::problem::{AuthProblem, internal_problem, not_found_problem, read_json};
+use crate::rate_limit::RateLimitError;
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct DecisionRequest {
-    user_code: Secret<String>,
     decision: Decision,
-}
-
-impl From<DeviceError> for AuthError {
-    fn from(error: DeviceError) -> Self {
-        match error {
-            DeviceError::AccountDeleted => Self::AccountDeleted,
-            DeviceError::Tenant(error) => error.into(),
-            DeviceError::Login(error) => error.into(),
-            DeviceError::Caller(error) => error.into(),
-            DeviceError::InvalidUserCode => TenantError::NotFound.into(),
-            DeviceError::RateLimit(error) => LoginError::from(error).into(),
-            error => Self::internal(&error, "device verification operation failed"),
-        }
-    }
 }
 
 pub(crate) async fn read(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
     Extension(ClientIp(address)): Extension<ClientIp>,
-    body: Result<Json<ReadRequest>, JsonRejection>,
-) -> Result<Response, AuthError> {
-    let Json(input) = body.map_err(invalid_json)?;
+    path: Result<Path<Secret<String>>, PathRejection>,
+) -> Result<Response, AuthProblem> {
+    let Path(user_code) = path.map_err(|_| not_found_problem())?;
     let details = device_sign_in::read_device_request(
         &state,
         state.database.connection(),
         &caller,
         DeviceVerification::builder()
-            .user_code(input.user_code)
+            .user_code(user_code)
             .address(address)
             .build(),
     )
-    .await?;
-    let body = Envelope::<DeviceResponse>::builder().data(details).build();
-    Ok((no_store_headers(), body).into_response())
+    .await
+    .map_err(|error| device_problem(state.clock.as_ref(), error))?;
+    Ok((no_store_headers(), Json(DeviceResponse::from(details))).into_response())
 }
 
 pub(crate) async fn decide(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
     Extension(ClientIp(address)): Extension<ClientIp>,
-    body: Result<Json<DecisionRequest>, JsonRejection>,
-) -> Result<Response, AuthError> {
-    let Json(input) = body.map_err(invalid_json)?;
+    path: Result<Path<Secret<String>>, PathRejection>,
+    request: Request,
+) -> Result<Response, AuthProblem> {
+    let Path(user_code) = path.map_err(|_| not_found_problem())?;
+    let input: DecisionRequest = read_json(request, &state).await?;
     let decision = match input.decision {
-        Decision::Approve => DeviceDecision::Approve,
+        Decision::Confirm => DeviceDecision::Approve,
         Decision::Decline => DeviceDecision::Decline,
     };
     device_sign_in::decide_device_request(
@@ -81,23 +62,29 @@ pub(crate) async fn decide(
         &state.database,
         &caller,
         DeviceVerification::builder()
-            .user_code(input.user_code)
+            .user_code(user_code)
             .address(address)
             .build(),
         decision,
     )
-    .await?;
+    .await
+    .map_err(|error| device_problem(state.clock.as_ref(), error))?;
     Ok((
         no_store_headers(),
-        Envelope::<()>::builder().data(()).build(),
+        Json(
+            DeviceDecisionResponse::builder()
+                .outcome("done")
+                .decision(input.decision)
+                .build(),
+        ),
     )
         .into_response())
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Decision {
-    Approve,
+    Confirm,
     Decline,
 }
 
@@ -105,14 +92,35 @@ enum Decision {
 #[builder(field_defaults(setter(into)))]
 struct DeviceResponse {
     user_code: Secret<String>,
-    created_at: i64,
+    expires_at: ApiTime,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct DeviceDecisionResponse {
+    outcome: &'static str,
+    decision: Decision,
 }
 
 impl From<DeviceDetails> for DeviceResponse {
     fn from(details: DeviceDetails) -> Self {
         Self::builder()
             .user_code(details.user_code)
-            .created_at(details.created_at)
+            .expires_at(details.expires_at)
             .build()
+    }
+}
+
+fn device_problem(clock: &dyn Clock, error: DeviceError) -> AuthProblem {
+    match error {
+        DeviceError::RateLimit(RateLimitError::Exceeded { retry_after }) => {
+            match retry_at(clock, retry_after) {
+                Ok(retry_at) => AuthProblem::locked(retry_after, retry_at),
+                Err(error) => {
+                    internal_problem(error.as_ref(), "device verification rate limit").into()
+                }
+            }
+        }
+        other => AuthProblem::from(other),
     }
 }

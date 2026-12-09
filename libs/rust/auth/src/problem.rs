@@ -1,0 +1,451 @@
+use std::error::Error as StdError;
+use std::time::Duration;
+
+use axum::Json;
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{DefaultBodyLimit, FromRequest, Request};
+use axum::http::header::CONTENT_TYPE;
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use chrono::SecondsFormat;
+use lorebay_core::{CallerError, PersonError, Refusal, RefusalKind, TenantError};
+use lorebay_database::is_database_timeout;
+use lorebay_http::{
+    ApiTime, CALLER_ACCOUNT_DELETED, CLI_SIGN_IN_ENDED, DEFAULT_BODY_LIMIT, NOT_FOUND_GENERIC,
+    ProblemResponse, SESSION_ENDED, invalid_cursor, invalid_limit, malformed, payload_too_large,
+    server_internal, server_timeout, unsupported_media_type, validation_failed,
+};
+use lorebay_problem::{ErrorCode, ExitCodes, InvalidField, PROBLEM_JSON, Problem, ProblemDocument};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use typed_builder::TypedBuilder;
+
+use crate::AuthState;
+use crate::domain::access::AccessError;
+use crate::domain::authorization::AuthorizationError;
+use crate::domain::caller::PersonCallerError;
+use crate::domain::device_sign_in::DeviceError;
+use crate::domain::person_sign_in::LoginError;
+use crate::domain::session::SessionError;
+
+/// Problem response rendered by the converted auth routes and caller extractor.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AuthProblem {
+    inner: Box<AuthProblemInner>,
+}
+
+impl AuthProblem {
+    pub(crate) fn unauthorized() -> Self {
+        Problem::builder()
+            .code(AUTH_UNAUTHORIZED)
+            .detail("Sign in to continue.")
+            .build()
+            .into()
+    }
+
+    pub(crate) fn sign_in_failed() -> Self {
+        Problem::builder()
+            .code(SIGN_IN_FAILED)
+            .detail("That username and password don't match.")
+            .build()
+            .into()
+    }
+
+    pub(crate) fn locked(retry_after: Duration, retry_at: ApiTime) -> Self {
+        let formatted_retry_at = retry_at.0.to_rfc3339_opts(SecondsFormat::Millis, true);
+        Self::builder()
+            .inner(
+                AuthProblemInner::builder()
+                    .problem(
+                        Problem::builder()
+                            .code(SIGN_IN_LOCKED)
+                            .detail(format!(
+                                "Too many tries. Try again at {formatted_retry_at}."
+                            ))
+                            .retry_after(Some(retry_after))
+                            .build(),
+                    )
+                    .retry_at(Some(retry_at))
+                    .build(),
+            )
+            .build()
+    }
+}
+
+impl From<Problem> for AuthProblem {
+    fn from(problem: Problem) -> Self {
+        Self::builder()
+            .inner(
+                AuthProblemInner::builder()
+                    .problem(problem)
+                    .retry_at(None)
+                    .build(),
+            )
+            .build()
+    }
+}
+
+impl From<AccessError> for AuthProblem {
+    fn from(error: AccessError) -> Self {
+        match error {
+            AccessError::AccountDeleted => account_deleted().into(),
+            AccessError::Tenant(error) => error.into(),
+            AccessError::Unauthorized => Self::unauthorized(),
+            error => internal_problem(&error, "caller verification failed").into(),
+        }
+    }
+}
+
+impl From<PersonCallerError> for AuthProblem {
+    fn from(error: PersonCallerError) -> Self {
+        match error {
+            PersonCallerError::PersonRequired => person_only_problem().into(),
+        }
+    }
+}
+
+impl From<LoginError> for AuthProblem {
+    fn from(error: LoginError) -> Self {
+        match error {
+            LoginError::AccountDeleted => account_deleted().into(),
+            LoginError::Caller(error) => error.into(),
+            LoginError::CliSignInEnded { .. } => Problem::builder()
+                .code(CLI_SIGN_IN_ENDED)
+                .detail(error.to_string())
+                .build()
+                .into(),
+            LoginError::InvalidTarget => field_problem(
+                "resource",
+                "invalid_target",
+                "The resource must name a namespace MCP address.",
+            )
+            .into(),
+            LoginError::RateLimited {
+                retry_after,
+                retry_at,
+            } => Self::locked(retry_after, retry_at),
+            LoginError::SessionEnded => Problem::builder()
+                .code(SESSION_ENDED)
+                .detail(error.to_string())
+                .build()
+                .into(),
+            LoginError::Tenant(error) => error.into(),
+            LoginError::Unauthorized => Self::unauthorized(),
+            error => internal_problem(&error, "sign-in operation failed").into(),
+        }
+    }
+}
+
+impl From<DeviceError> for AuthProblem {
+    fn from(error: DeviceError) -> Self {
+        match error {
+            DeviceError::AccountDeleted => account_deleted().into(),
+            DeviceError::Tenant(error) => error.into(),
+            DeviceError::Login(error) => error.into(),
+            DeviceError::Caller(error) => error.into(),
+            DeviceError::InvalidTarget => field_problem(
+                "resource",
+                "invalid_target",
+                "The resource must name a namespace MCP address.",
+            )
+            .into(),
+            DeviceError::InvalidUserCode => not_found_problem().into(),
+            error => internal_problem(&error, "device verification operation failed").into(),
+        }
+    }
+}
+
+impl From<AuthorizationError> for AuthProblem {
+    fn from(error: AuthorizationError) -> Self {
+        match error {
+            AuthorizationError::AccountDeleted => account_deleted().into(),
+            AuthorizationError::Tenant(error) => error.into(),
+            AuthorizationError::Unauthorized => Self::unauthorized(),
+            AuthorizationError::Caller(error) => error.into(),
+            AuthorizationError::AgentNameTaken => field_problem(
+                "agent_name",
+                "taken",
+                "You already have an agent with this name.",
+            )
+            .into(),
+            AuthorizationError::AgentNameTooLong => {
+                field_problem("agent_name", "too_long", error.to_string()).into()
+            }
+            AuthorizationError::InvalidParameter(field) => {
+                field_problem(field, "invalid", "Invalid authorization parameter.").into()
+            }
+            AuthorizationError::InvalidTarget => field_problem(
+                "resource",
+                "invalid_target",
+                "The resource must name a namespace MCP address.",
+            )
+            .into(),
+            error => internal_problem(&error, "authorization operation failed").into(),
+        }
+    }
+}
+
+impl From<TenantError> for AuthProblem {
+    fn from(error: TenantError) -> Self {
+        tenant_problem_inner(error, "tenant check failed").into()
+    }
+}
+
+impl From<CallerError> for AuthProblem {
+    fn from(error: CallerError) -> Self {
+        match error {
+            CallerError::AccountDeleted => account_deleted().into(),
+            CallerError::CliSignInEnded { .. } => Problem::builder()
+                .code(CLI_SIGN_IN_ENDED)
+                .detail(error.to_string())
+                .build()
+                .into(),
+            CallerError::PersonRequired => person_only_problem().into(),
+            CallerError::Refused(refusal) => refused_problem(refusal).into(),
+            CallerError::SessionEnded => Problem::builder()
+                .code(SESSION_ENDED)
+                .detail(error.to_string())
+                .build()
+                .into(),
+            error => internal_problem(&error, "caller verification failed").into(),
+        }
+    }
+}
+
+impl From<SessionError> for AuthProblem {
+    fn from(error: SessionError) -> Self {
+        match error {
+            SessionError::AccountDeleted => account_deleted().into(),
+            SessionError::Failed => Self::sign_in_failed(),
+            SessionError::Locked {
+                retry_after,
+                retry_at,
+            } => Self::locked(retry_after, retry_at),
+            SessionError::Database(error) => {
+                internal_problem(&error, "session operation failed").into()
+            }
+            SessionError::Internal(error) => {
+                internal_problem(error.as_ref(), "session operation failed").into()
+            }
+        }
+    }
+}
+
+impl IntoResponse for AuthProblem {
+    fn into_response(self) -> Response {
+        let AuthProblemInner { problem, retry_at } = *self.inner;
+        let status =
+            StatusCode::from_u16(problem.code.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        let delay = problem
+            .retry_after
+            .or((status == StatusCode::SERVICE_UNAVAILABLE).then_some(SECOND));
+        let body = AuthProblemBody::builder()
+            .document(problem.document(ExitCodes::Include))
+            .retry_at(retry_at)
+            .build();
+        let mut response =
+            (status, [(header::CONTENT_TYPE, PROBLEM_JSON)], Json(body)).into_response();
+        if let Some(delay) = delay {
+            let seconds = delay.as_nanos().div_ceil(SECOND.as_nanos()).max(1);
+            if let Ok(value) = seconds.to_string().parse() {
+                response.headers_mut().insert(header::RETRY_AFTER, value);
+            }
+        }
+        if status == StatusCode::UNAUTHORIZED {
+            response
+                .headers_mut()
+                .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+        }
+        if retry_at.is_none() {
+            response.extensions_mut().insert(Box::new(problem));
+        }
+        response
+    }
+}
+
+pub(crate) fn field_problem(
+    field: impl Into<String>,
+    code: impl Into<String>,
+    detail: impl Into<String>,
+) -> Problem {
+    validation_failed(vec![
+        InvalidField::builder()
+            .field(field)
+            .code(code)
+            .detail(detail)
+            .build(),
+    ])
+}
+
+pub(crate) fn require_non_empty(field: &str, value: &str) -> Result<(), Problem> {
+    if value.is_empty() {
+        return Err(field_problem(field, "required", "Must not be empty."));
+    }
+    Ok(())
+}
+
+pub(crate) async fn read_json<T: DeserializeOwned>(
+    mut request: Request,
+    state: &AuthState,
+) -> Result<T, Problem> {
+    let content_type = request
+        .headers()
+        .get(CONTENT_TYPE)
+        .map(|value| {
+            String::from_utf8_lossy(value.as_bytes())
+                .split(';')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase()
+        })
+        .filter(|value| !value.is_empty());
+    DefaultBodyLimit::max(DEFAULT_BODY_LIMIT).apply(&mut request);
+    match Json::<T>::from_request(request, state).await {
+        Ok(Json(value)) => Ok(value),
+        Err(JsonRejection::MissingJsonContentType(_)) => Err(unsupported_media_type(
+            content_type
+                .as_deref()
+                .unwrap_or("a body without a Content-Type"),
+        )),
+        Err(rejection) if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE => {
+            Err(payload_too_large(DEFAULT_BODY_LIMIT))
+        }
+        Err(_) => Err(malformed()),
+    }
+}
+
+pub(crate) fn not_found_problem() -> Problem {
+    Problem::builder()
+        .code(NOT_FOUND_GENERIC)
+        .detail("It doesn't exist or you don't have access.")
+        .build()
+}
+
+pub(crate) fn not_found() -> ProblemResponse {
+    not_found_problem().into()
+}
+
+pub(crate) fn tenant_problem(error: TenantError) -> ProblemResponse {
+    tenant_problem_inner(error, "people namespace lookup").into()
+}
+
+pub(crate) fn person_only() -> ProblemResponse {
+    person_only_problem().into()
+}
+
+pub(crate) fn person_problem(error: PersonError) -> ProblemResponse {
+    match error {
+        PersonError::Caller(CallerError::PersonRequired) => person_only(),
+        PersonError::Caller(CallerError::Refused(refusal)) => refused(refusal),
+        PersonError::Tenant(TenantError::NotFound) => not_found(),
+        PersonError::InvalidCursor => invalid_cursor(),
+        PersonError::InvalidPageSize(_) => invalid_limit(),
+        error => internal(&error, "people list"),
+    }
+}
+
+pub(crate) fn internal_problem(
+    error: &(dyn StdError + 'static),
+    operation: &'static str,
+) -> Problem {
+    if is_database_timeout(error) {
+        tracing::warn!(%error, "{operation} timed out");
+        server_timeout()
+    } else {
+        tracing::error!(%error, "{operation} failed");
+        server_internal()
+    }
+}
+
+pub(crate) fn internal(
+    error: &(dyn StdError + 'static),
+    operation: &'static str,
+) -> ProblemResponse {
+    internal_problem(error, operation).into()
+}
+
+pub(crate) fn refused(refusal: Refusal) -> ProblemResponse {
+    refused_problem(refusal).into()
+}
+
+const AUTH_UNAUTHORIZED: ErrorCode = ErrorCode {
+    code: "auth.unauthorized",
+    status: 401,
+    title: "Unauthorized",
+    exit_code: 3,
+};
+const CALLER_PERSON_ONLY: ErrorCode = ErrorCode {
+    code: "caller.person_only",
+    status: 403,
+    title: "People only",
+    exit_code: 1,
+};
+const SECOND: Duration = Duration::from_secs(1);
+const SIGN_IN_FAILED: ErrorCode = ErrorCode {
+    code: "sign_in.failed",
+    status: 401,
+    title: "Sign-in failed",
+    exit_code: 3,
+};
+const SIGN_IN_LOCKED: ErrorCode = ErrorCode {
+    code: "sign_in.locked",
+    status: 429,
+    title: "Too many tries",
+    exit_code: 1,
+};
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct AuthProblemInner {
+    problem: Problem,
+    retry_at: Option<ApiTime>,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct AuthProblemBody {
+    #[serde(flatten)]
+    document: ProblemDocument,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    retry_at: Option<ApiTime>,
+}
+
+fn account_deleted() -> Problem {
+    Problem::builder()
+        .code(CALLER_ACCOUNT_DELETED)
+        .detail(CallerError::AccountDeleted.to_string())
+        .build()
+}
+
+fn person_only_problem() -> Problem {
+    Problem::builder()
+        .code(CALLER_PERSON_ONLY)
+        .detail(CallerError::PersonRequired.to_string())
+        .build()
+}
+
+fn tenant_problem_inner(error: TenantError, operation: &'static str) -> Problem {
+    match error {
+        TenantError::NotFound => not_found_problem(),
+        TenantError::Caller(CallerError::Refused(refusal)) => refused_problem(refusal),
+        error => internal_problem(&error, operation),
+    }
+}
+
+fn refused_problem(refusal: Refusal) -> Problem {
+    let (status, title) = match refusal.kind {
+        RefusalKind::Limit => (402, "Limit reached"),
+        RefusalKind::Rule => (403, "Not allowed"),
+    };
+    Problem::builder()
+        .code(ErrorCode {
+            code: refusal.code,
+            status,
+            title,
+            exit_code: 1,
+        })
+        .detail(refusal.sentence)
+        .build()
+}

@@ -1,4 +1,5 @@
 use std::fs::{self, File};
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::{Child as ServerChild, Command as ServerCommand, Output, Stdio};
 use std::time::Duration;
@@ -56,6 +57,7 @@ pub struct Server {
     pub client: Client,
     pub directory: TempDir,
     pub url: String,
+    pub internal_url: String,
     pub username: String,
 }
 
@@ -98,12 +100,12 @@ impl Server {
             .build()
             .unwrap();
         for _ in 0..10 {
-            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let address = listener.local_addr().unwrap();
-            drop(listener);
+            let address = free_address().await;
+            let internal_address = free_address().await;
             let url = format!("http://{address}");
+            let internal_url = format!("http://{internal_address}");
             let mut config = json!({"listen_address": address.to_string(), "bases":{"web":url},
-                "internal_listen_address": "127.0.0.1:0",
+                "internal_listen_address": internal_address.to_string(),
                 "render_listen_address": "127.0.0.1:0",
                 "users_file": users, "data_directory": directory.path().join("data"),
                 "database_url": format!("sqlite:{}", directory.path().join("data/lorebay.sqlite3").display()),
@@ -128,6 +130,7 @@ impl Server {
                     client,
                     directory,
                     url,
+                    internal_url,
                     username,
                     process,
                 };
@@ -173,7 +176,7 @@ impl Server {
 
     pub async fn login_as(&self, username: &str) -> Output {
         let login = self.device_signing_in_as(username).await;
-        self.decide_device_as(&login, "approve", username).await;
+        self.decide_device_as(&login, "confirm", username).await;
         let output = login.finish().await;
         assert_success(&output);
         output
@@ -221,18 +224,18 @@ impl Server {
         );
         let person = self.person_as(username).await;
         let read = self
-            .json(
-                Method::POST,
-                &api("/device-sign-in-request"),
-                json!({"user_code": login.code}),
+            .internal_json(
+                Method::GET,
+                &format!("/v1/me/device-requests/{}", login.code),
+                Value::Null,
                 person["access_token"].as_str(),
             )
             .await;
-        assert_eq!(read["data"]["user_code"], login.code);
-        self.json(
+        assert_eq!(read["user_code"], login.code);
+        self.internal_json(
             Method::POST,
-            &api("/device-sign-in-decision"),
-            json!({"user_code": login.code, "decision": decision}),
+            &format!("/v1/me/device-requests/{}", login.code),
+            json!({"decision": decision}),
             person["access_token"].as_str(),
         )
         .await;
@@ -247,10 +250,21 @@ impl Server {
 
     pub async fn login(&self) -> Output {
         let login = self.device_signing_in().await;
-        self.decide_device(&login, "approve").await;
+        self.decide_device(&login, "confirm").await;
         let output = login.finish().await;
         assert_success(&output);
         output
+    }
+
+    pub async fn internal_json(
+        &self,
+        method: Method,
+        path: &str,
+        body: Value,
+        token: Option<&str>,
+    ) -> Value {
+        self.request_json(method, &format!("{}{path}", self.internal_url), body, token)
+            .await
     }
 
     pub async fn json(
@@ -261,10 +275,21 @@ impl Server {
         token: Option<&str>,
     ) -> Value {
         let prefix = if path.starts_with("/v1/") { "/api" } else { "" };
-        let mut request = self
-            .client
-            .request(method, format!("{}{prefix}{path}", self.url))
-            .json(&body);
+        self.request_json(method, &format!("{}{prefix}{path}", self.url), body, token)
+            .await
+    }
+
+    async fn request_json(
+        &self,
+        method: Method,
+        url: &str,
+        body: Value,
+        token: Option<&str>,
+    ) -> Value {
+        let mut request = self.client.request(method.clone(), url);
+        if method != Method::GET && body != Value::Null {
+            request = request.json(&body);
+        }
         if let Some(token) = token {
             request = request.bearer_auth(token);
         }
@@ -284,8 +309,7 @@ impl Server {
             json!({"username": username, "password": PASSWORD}),
             None,
         )
-        .await["data"]
-            .clone()
+        .await
     }
 
     pub async fn decide(&self, link: &Url, decision: &str) {
@@ -322,7 +346,7 @@ impl Server {
             person["access_token"].as_str(),
         )
         .await;
-        let redirect = body["data"]["redirect_url"].as_str().unwrap();
+        let redirect = body["redirect_url"].as_str().unwrap();
         assert_eq!(
             self.client.get(redirect).send().await.unwrap().status(),
             StatusCode::OK
@@ -355,7 +379,7 @@ impl Server {
                 person["access_token"].as_str(),
             )
             .await;
-        let redirect = Url::parse(body["data"]["redirect_url"].as_str().unwrap()).unwrap();
+        let redirect = Url::parse(body["redirect_url"].as_str().unwrap()).unwrap();
         let code = query(&redirect, "code");
         self.token(&[
             ("grant_type", "authorization_code"),
@@ -595,7 +619,7 @@ async fn owns_server(client: &Client, url: &str, username: &str) -> bool {
     let Ok(body) = response.json::<Value>().await else {
         return false;
     };
-    let Some(token) = body["data"]["access_token"].as_str() else {
+    let Some(token) = body["access_token"].as_str() else {
         return false;
     };
     client
@@ -608,6 +632,13 @@ async fn owns_server(client: &Client, url: &str, username: &str) -> bool {
 
 fn server_binary() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_lorebay")).with_file_name("lorebayd")
+}
+
+async fn free_address() -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    drop(listener);
+    address
 }
 
 struct Daemon(ServerChild);

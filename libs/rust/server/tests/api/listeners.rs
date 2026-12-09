@@ -61,8 +61,9 @@ async fn health_answers_on_both_listeners() {
             response.starts_with("HTTP/1.1 401 Unauthorized"),
             "{response}"
         );
-        assert!(response.contains("auth.unauthorized"), "{response}");
+        assert!(response.contains("sign_in.failed"), "{response}");
     }
+    assert_unassigned_missing(internal).await;
     let response = request(render.unwrap(), "GET", "/readyz", "").await;
     assert!(response.starts_with("HTTP/1.1 404 Not Found"), "{response}");
     let host = request(public.unwrap(), "GET", "/docs/ping", "").await;
@@ -190,6 +191,7 @@ async fn serve_only_process_opens_no_render_listener() {
     assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
     let response = request(internal, "GET", "/readyz", "").await;
     assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    assert_unassigned_missing(internal).await;
     assert_role_jobs(&ran, 1).await;
     serving.abort();
     let _ = serving.await;
@@ -531,25 +533,37 @@ fn internal_help_route() -> HostRoute {
 
 async fn assert_only_health(address: SocketAddr) {
     assert_health(address).await;
+    assert_unassigned_missing(address).await;
     for (method, path) in [
+        ("GET", "/.well-known/oauth-protected-resource/mcp"),
         ("POST", "/v1/sign-in"),
         ("GET", "/v1/namespaces/team/spaces"),
+        ("GET", "/files/x"),
+        ("GET", "/help/plain"),
+    ] {
+        assert_not_found(address, method, path).await;
+    }
+}
+
+async fn assert_unassigned_missing(address: SocketAddr) {
+    for (method, path) in [
         ("POST", "/oauth/token"),
         ("GET", "/.well-known/oauth-authorization-server"),
-        ("GET", "/.well-known/oauth-protected-resource/mcp"),
-        ("GET", "/files/x"),
         ("POST", "/mcp"),
-        ("GET", "/help/plain"),
         ("GET", "/oauth/authorize"),
         ("GET", "/oauth/device/verify"),
     ] {
-        let response = request(address, method, path, "").await;
-        assert!(
-            response.starts_with("HTTP/1.1 404 Not Found")
-                && response.contains("\"code\":\"not_found.generic\""),
-            "{method} {path}: {response}"
-        );
+        assert_not_found(address, method, path).await;
     }
+}
+
+async fn assert_not_found(address: SocketAddr, method: &str, path: &str) {
+    let response = request(address, method, path, "").await;
+    assert!(
+        response.starts_with("HTTP/1.1 404 Not Found")
+            && response.contains("\"code\":\"not_found.generic\""),
+        "{method} {path}: {response}"
+    );
 }
 
 fn role_jobs() -> (Vec<Arc<dyn Job>>, Arc<AtomicUsize>) {

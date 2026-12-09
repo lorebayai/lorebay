@@ -14,7 +14,7 @@ use lorebay_auth::{
     AuthState, ProfileChange, UsersFileAccounts, WEB_API_SURFACE, caller_resolver, change_profile,
     token_verifier,
 };
-use lorebay_core::{TenantKind, TenantSlug, person_by_id};
+use lorebay_core::{CallerError, TenantKind, TenantSlug, person_by_id};
 use lorebay_problem::Problem;
 use lorebay_types::Bases;
 use sea_orm::TransactionTrait;
@@ -135,7 +135,7 @@ async fn token_outlives_username_rename() -> Result<()> {
 }
 
 #[tokio::test]
-async fn verify_token_returns_none_when_browser_refresh_replayed() -> Result<()> {
+async fn verify_token_fails_when_browser_session_ended() -> Result<()> {
     with_database(async |db| {
         let org_a = past_org_id(1);
         let harness = AuthHarness::new(db).await?;
@@ -181,7 +181,14 @@ async fn verify_token_returns_none_when_browser_refresh_replayed() -> Result<()>
         )
         .await?;
         assert_eq!(replay.status(), StatusCode::UNAUTHORIZED);
-        assert!(verify_token(&parts_a, browser_token).await?.is_none());
+        let error = verify_token(&parts_a, browser_token)
+            .await
+            .err()
+            .context("expected SessionEnded refusal")?;
+        assert!(matches!(
+            error.downcast_ref::<CallerError>(),
+            Some(CallerError::SessionEnded)
+        ));
         Ok(())
     })
     .await

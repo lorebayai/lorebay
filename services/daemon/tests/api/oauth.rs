@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tokio::time::sleep;
 use uuid::Uuid;
 
-use crate::helpers::{Server, mcp_path, oauth};
+use crate::helpers::{SECOND_LOOPBACK, Server, mcp_path, oauth};
 
 #[tokio::test]
 async fn get_authorization_server_metadata_returns_endpoints_under_bases() {
@@ -277,7 +277,7 @@ async fn register_client_fails_when_rate_limit_is_exceeded() {
     )
     .await;
     let response = server
-        .internal(Method::POST, "/oauth/register", "192.0.2.1")
+        .public_from(Method::POST, &oauth("/register"), SECOND_LOOPBACK)
         .json(&body)
         .send()
         .await

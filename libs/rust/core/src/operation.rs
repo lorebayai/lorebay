@@ -441,7 +441,7 @@ impl Write<'_> {
     }
 
     /// Asks the caller policy unless `ask_caller_policy` already asked for this call, then asks Entitlements, given the target's space ID, for the operations it rules on, before the write's first lock.
-    pub(crate) async fn begin_operation(
+    pub async fn begin_operation(
         &mut self,
         caller: &Caller,
         operation: WriteOperation,
@@ -481,7 +481,7 @@ impl Write<'_> {
         Ok(())
     }
 
-    pub(crate) fn record(&mut self, operation: WriteOperation, tenant: &str, refs: Vec<Refs>) {
+    pub fn record(&mut self, operation: WriteOperation, tenant: &str, refs: Vec<Refs>) {
         self.record_scoped(operation, WriteScope::Tenant(tenant.to_owned()), refs);
     }
 
@@ -574,6 +574,7 @@ pub enum WriteOperation {
     ClaimTask,
     CompleteAgentFile,
     CreateAccount,
+    CreateCliSignIn,
     CreateKnowledgeEntry,
     CreateSession,
     CreateSpace,

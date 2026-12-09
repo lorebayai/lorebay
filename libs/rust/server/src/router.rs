@@ -44,7 +44,6 @@ impl Routers {
         let (api, web) = branches(&state, host_routes, Listener::Internal);
         let internal = api
             .merge(web)
-            .merge(oauth(&state))
             .merge(Router::new().nest(
                 "/v1",
                 gate(
@@ -54,14 +53,15 @@ impl Routers {
                     None,
                 ),
             ))
-            .merge(gate(
-                lorebay_mcp::metadata_routes(),
-                &state,
-                MCP_SURFACE,
-                None,
+            .merge(Router::new().nest(
+                "/v1",
+                gate(
+                    lorebay_auth::cli_sign_in_routes(),
+                    &state,
+                    Surface("cli_sign_in"),
+                    Some(WEB_API_SURFACE),
+                ),
             ))
-            .merge(transport(&state))
-            .merge(preview(&state))
             .with_state(state.clone());
         Self {
             public: finish(problems(public, &state), ready.clone()),
@@ -103,8 +103,7 @@ pub(crate) const OSS_ROUTES: &[&str] = &[
     "/v1/agents",
     "/v1/namespaces",
     "/v1/me/sessions",
-    "/v1/device-sign-in-request",
-    "/v1/device-sign-in-decision",
+    "/v1/me/device-requests",
     "/v1/authorization-request",
     "/v1/authorization-decision",
     "/v1/sign-in",

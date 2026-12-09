@@ -22,9 +22,9 @@ use futures_util::future::BoxFuture;
 use lorebay_auth::{
     AccountFlow, AccountStore, AccountStoreCapabilities, AuthState, Config, FlowMode, Identity,
     MCP_SURFACE, NewAccount, OrgTenant, OutsideIdentity, SecondStep, TokenVerifier,
-    UsersFileAccountMap, UsersFileAccounts, Verified, caller_resolver, default_account_store,
-    default_consent_pages, hash_password, jobs, oauth_routes, routes, session_routes,
-    state as auth_state, token_verifier,
+    UsersFileAccountMap, UsersFileAccounts, Verified, caller_resolver, cli_sign_in_routes,
+    default_account_store, default_consent_pages, hash_password, jobs, oauth_routes, routes,
+    session_routes, state as auth_state, token_verifier,
 };
 use lorebay_core::{
     Caller, CallerResolver, DatabaseTransactions, DownloadRequest, DownloadSpec, FilePage,
@@ -942,6 +942,7 @@ pub(super) async fn auth_request(
     Ok(routes()
         .merge(oauth_routes())
         .merge(session_routes())
+        .merge(cli_sign_in_routes())
         .with_state(state.clone())
         .oneshot(request.body(Body::from(body))?)
         .await?)
@@ -1178,8 +1179,8 @@ pub(super) async fn approved_device_code(state: &AuthState, bearer: &str) -> Res
         auth_request(
             state,
             Method::POST,
-            "/device-sign-in-decision",
-            json!({ "user_code": user_code, "decision": "approve" }),
+            &format!("/me/device-requests/{user_code}"),
+            json!({ "decision": "confirm" }),
             Some(bearer),
         )
         .await?,
