@@ -1,4 +1,4 @@
-export { DotStrip, dotStripTable } from "./dot-strip";
+export { DotStrip, DotStripGlyph, dotStripTable } from "./dot-strip";
 export type {
   DotStripAppearance,
   DotStripCell,

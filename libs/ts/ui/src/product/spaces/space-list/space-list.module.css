@@ -307,6 +307,9 @@ button.rowButton:focus-visible {
 .mark[data-tone="risk"] i {
   background: var(--color-dot-warning);
 }
+.mark[data-tone="off"] i {
+  background: var(--color-dot-danger);
+}
 .rowFigure {
   grid-column: 4;
   min-inline-size: 0;

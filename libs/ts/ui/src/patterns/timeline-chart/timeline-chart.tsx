@@ -5,19 +5,33 @@ import {
   renderElement,
   type PartProps,
 } from "@ui-sdk/react/primitive";
-import { useLayoutEffect, useRef, type CSSProperties } from "react";
+import { Repeat } from "lucide-react";
+import {
+  Fragment,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
+import { Icon } from "../../icon";
+import { VisuallyHidden } from "../../primitives/visually-hidden";
 import { cx } from "../../styles/cx";
+import { DotStripGlyph } from "../dot-strip";
 import { FigureMark, FigureMarks } from "../figure";
 import {
   agendaDate,
+  agendaWindow,
   calendarDay,
   formatDay,
   isoDay,
+  itemName,
   resolveItem,
   timelineChartLabels,
   type ResolvedItem,
   type TimelineChartItem,
   type TimelineChartLabels,
+  type TimelineChartWindow,
 } from "./timeline-chart-data";
 import styles from "./timeline-chart.module.css";
 
@@ -33,9 +47,11 @@ export type TimelineChartProps = Omit<
   from?: string;
   to?: string;
   variant?: "lanes" | "agenda";
-  markers?: "owners" | "health";
+  markers?: "owners" | "health" | "leading";
   /** Number of rows shown in the Agenda, in order of deadline. */
   agendaLimit?: number;
+  /** Group Agenda rows by calendar week (ending Sunday), month, later and repeating. Ignores `agendaLimit`. */
+  agendaGroups?: boolean;
   labels?: Partial<TimelineChartLabels>;
 };
 
@@ -68,6 +84,72 @@ function segment(start: number, end: number): CSSProperties {
   } as CSSProperties;
 }
 
+function dateLabelWidth(style: CSSStyleDeclaration, text: HTMLElement) {
+  const padding = Number.parseFloat(
+    style.getPropertyValue("--timeline-date-padding"),
+  );
+  return text.getBoundingClientRect().width + padding * 2;
+}
+
+function usePlotEnd(
+  items: readonly ResolvedItem[],
+  from: number,
+  lastDay: number,
+) {
+  const lanes = useRef<HTMLDivElement>(null);
+  const [measuredEnd, setMeasuredEnd] = useState(lastDay);
+
+  useLayoutEffect(() => {
+    const element = lanes.current;
+    const dateClass = styles.date;
+    const endClass = styles.end;
+    if (!element || !dateClass || !endClass) return;
+    const dates = Array.from(
+      element.querySelectorAll<HTMLSpanElement>(`.${dateClass}`),
+    ).flatMap((label) => {
+      const track = label.parentElement;
+      const mark = track?.querySelector(`.${endClass}`);
+      const text = label.firstElementChild;
+      if (!track || !mark || !(text instanceof HTMLElement)) return [];
+      return [{ track, mark, label, text, due: Number(label.dataset.due) }];
+    });
+
+    const measure = () => {
+      let end = lastDay;
+      for (const { track, mark, label, text, due } of dates) {
+        const width = track.getBoundingClientRect().width;
+        const style = getComputedStyle(label);
+        const reserve =
+          mark.getBoundingClientRect().width / 2 +
+          dateLabelWidth(style, text) +
+          Number.parseFloat(
+            style.getPropertyValue("--timeline-date-gap-after"),
+          ) +
+          Number.parseFloat(style.getPropertyValue("--space-border"));
+        if (width > reserve && due > from) {
+          // Keep the remaining fraction of the plot wide enough for the label.
+          const span = (due - from) / (1 - reserve / width);
+          end = Math.max(end, from + Math.ceil(span));
+        }
+      }
+      setMeasuredEnd(end);
+    };
+
+    const observer = new ResizeObserver(measure);
+    for (const { track, mark, text } of dates) {
+      observer.observe(track);
+      observer.observe(mark);
+      observer.observe(text);
+    }
+    measure();
+    return () => {
+      observer.disconnect();
+    };
+  }, [items, from, lastDay]);
+
+  return { lanes, plotEnd: Math.max(lastDay, measuredEnd) };
+}
+
 function fitDateLabel(
   track: HTMLDivElement,
   mark: HTMLSpanElement,
@@ -80,13 +162,11 @@ function fitDateLabel(
   const length = (property: string) =>
     Number.parseFloat(computed.getPropertyValue(property));
   const padding = length("--timeline-date-padding");
-  const width = text.getBoundingClientRect().width + padding * 2;
+  const width = dateLabelWidth(computed, text);
   const beforeWidth =
     width + length("--timeline-date-padding-before") - padding;
-  // A date may overhang the plot by 1px, so subpixel widths don't flip it.
   const afterFits =
-    plot.right + 1 - endpoint.right >=
-    width + length("--timeline-date-gap-after");
+    plot.right - endpoint.right >= width + length("--timeline-date-gap-after");
   const beforeFits =
     endpoint.left - plot.left >=
     beforeWidth + length("--timeline-date-gap-before");
@@ -140,8 +220,13 @@ function TimelineLane({
     item.kind === "span" && item.start ? calendarDay(item.start) : from;
   const isPoint = item.kind === "point";
   const isWeekly = item.kind === "weekly";
+  const leading = markers === "leading";
   const showHealth = markers === "health" && !isPoint;
-  const markShape = showHealth ? "dot" : (item.owner?.shape ?? "round");
+  const markShape = showHealth
+    ? "dot"
+    : leading
+      ? "none"
+      : (item.owner?.shape ?? "round");
 
   useLayoutEffect(() => {
     const trackElement = track.current;
@@ -157,14 +242,15 @@ function TimelineLane({
     const observer = new ResizeObserver(fitDate);
     observer.observe(trackElement);
     observer.observe(markElement);
-    observer.observe(labelElement);
+    observer.observe(textElement);
     fitDate();
     return () => {
       observer.disconnect();
     };
   }, [anchor, date, overdue]);
 
-  const context = item.context ? `${item.label} · ${item.context}` : item.label;
+  const name = itemName(item);
+  const context = item.context ? `${name} · ${item.context}` : name;
   const upcoming = ends.filter((day) => day >= today);
   const tooltipLabel = isWeekly
     ? upcoming.length
@@ -177,27 +263,35 @@ function TimelineLane({
       : `${text.lastPeriodEnded} `
     : "";
   const detail = `${period}${date} · ${relative}`;
+  const state = item.state?.label;
 
   return (
     <FigureMark
       className={styles.lane}
       value={item.id}
       label={tooltipLabel}
-      detail={detail}
+      detail={leading && state ? `${detail} · ${state}` : detail}
+      aria-label={leading && state ? `${tooltipLabel}: ${detail}` : undefined}
       aria-description={
-        [item.state?.label, isWeekly ? owner : undefined]
-          .filter(Boolean)
-          .join(", ") || undefined
+        [state, isWeekly ? owner : undefined].filter(Boolean).join(", ") ||
+        undefined
       }
     >
       <div className={styles.label}>
         <p className={styles.name}>
+          {leading && (
+            <span
+              className={styles.health}
+              data-health={item.state?.health ?? "neutral"}
+              aria-hidden="true"
+            />
+          )}
           {item.label}
           {item.context && <span> · {item.context}</span>}
         </p>
-        {(item.state || isWeekly) && (
+        {((!leading && item.state) || isWeekly) && (
           <div className={styles.meta}>
-            {item.state?.content}
+            {!leading && item.state?.content}
             {isWeekly && (
               <span className={styles.repeats}>{text.everyWeek}</span>
             )}
@@ -243,22 +337,25 @@ function TimelineLane({
           data-shape={markShape}
           ref={mark}
           data-figure-anchor=""
+          data-zero={leading || undefined}
           style={position(anchor)}
         >
-          {showHealth ? (
-            <span
-              className={styles.health}
-              data-health={item.state?.health ?? "neutral"}
-            />
-          ) : (
-            (item.owner?.mark ?? <span className={styles.unowned} />)
-          )}
+          {!leading &&
+            (showHealth ? (
+              <span
+                className={styles.health}
+                data-health={item.state?.health ?? "neutral"}
+              />
+            ) : (
+              (item.owner?.mark ?? <span className={styles.unowned} />)
+            ))}
         </span>
         {!overdue && (
           <span
             className={styles.date}
             ref={label}
             style={position(anchor)}
+            data-due={due}
             data-shape={markShape}
           >
             <span ref={labelText}>{date}</span>
@@ -268,6 +365,153 @@ function TimelineLane({
     </FigureMark>
   );
 }
+
+function RecurringMark({
+  entry,
+  leading,
+}: {
+  entry: ResolvedItem;
+  leading: boolean;
+}) {
+  const { item, periodDescriptions } = entry;
+  if (item.kind !== "recurring") return null;
+
+  const name = itemName(item);
+  const label = item.context ? `${name} · ${item.context}` : name;
+  const detail = [item.cadence, item.summary].filter(Boolean).join(" · ");
+  const state = item.state?.label;
+
+  return (
+    <FigureMark
+      className={styles.lane}
+      value={item.id}
+      label={label}
+      detail={leading && state ? `${detail} · ${state}` : detail}
+      aria-label={leading && state ? `${label}: ${detail}` : undefined}
+      aria-description={
+        [state, periodDescriptions].filter(Boolean).join(" · ") || undefined
+      }
+    >
+      <div className={styles.label}>
+        <p className={styles.name}>
+          {leading && (
+            <span
+              className={styles.health}
+              data-health={item.state?.health ?? "neutral"}
+              aria-hidden="true"
+            />
+          )}
+          {item.keyLabel && `${item.keyLabel} `}
+          <Icon icon={Repeat} className={styles.repeat} />
+          {item.label}
+          {item.context && <span> · {item.context}</span>}
+        </p>
+        {!leading && item.state && (
+          <div className={styles.meta}>{item.state.content}</div>
+        )}
+      </div>
+      <div className={styles.track} aria-hidden="true">
+        {item.periods.length > 0 && (
+          <span className={styles.strip} data-figure-anchor="">
+            {item.periods.map(({ id, appearance }) => (
+              <DotStripGlyph key={id} appearance={appearance} />
+            ))}
+          </span>
+        )}
+        <span
+          className={styles.cadence}
+          data-figure-anchor={item.periods.length === 0 ? "" : undefined}
+        >
+          {item.cadence}
+        </span>
+      </div>
+    </FigureMark>
+  );
+}
+
+function fitAxisLabels(axis: HTMLDivElement) {
+  const plot = axis.getBoundingClientRect();
+  const gap = Number.parseFloat(
+    getComputedStyle(axis).getPropertyValue("--timeline-axis-gap"),
+  );
+  const labels = Array.from(axis.children).flatMap((label) => {
+    if (!(label instanceof HTMLElement)) return [];
+    const { left, right, width } = label.getBoundingClientRect();
+    const priority = label.hasAttribute("data-today")
+      ? 0
+      : label.hasAttribute("data-end")
+        ? 1
+        : 2;
+    return [{ label, left, right, width, priority }];
+  });
+  labels.sort((a, b) => a.priority - b.priority);
+
+  const visible: { left: number; right: number }[] = [];
+  for (const { label, left, right, width } of labels) {
+    const fits =
+      width > 0 &&
+      left >= plot.left &&
+      right <= plot.right &&
+      visible.every(
+        (other) => right + gap <= other.left || left >= other.right + gap,
+      );
+    label.toggleAttribute("data-visible", fits);
+    if (fits) visible.push({ left, right });
+  }
+}
+
+function TimelineAxis({
+  weeks,
+  today,
+  endTickAfter,
+  at,
+}: {
+  weeks: readonly number[];
+  today: number;
+  endTickAfter: number;
+  at: (day: number) => number;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const axis = ref.current;
+    if (!axis) return;
+    const fit = () => {
+      fitAxisLabels(axis);
+    };
+    const observer = new ResizeObserver(fit);
+    observer.observe(axis);
+    for (const label of axis.children) observer.observe(label);
+    fit();
+    return () => {
+      observer.disconnect();
+    };
+  }, [weeks, at]);
+
+  return (
+    <div className={styles.axis} aria-hidden="true" ref={ref}>
+      {weeks.map((week, index) => {
+        const x = at(week);
+        return (
+          <span
+            key={week}
+            className={styles.axisLabel}
+            data-align={
+              x < 0.04 ? "start" : x > axisEndThreshold ? "end" : undefined
+            }
+            data-today={week === today || undefined}
+            data-end={week > endTickAfter || undefined}
+            data-odd={index % 2 === 1 || undefined}
+            style={position(x)}
+          >
+            {formatDay(week)}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
+const axisEndThreshold = 0.96;
 
 function TimelineLanes({
   items,
@@ -286,74 +530,89 @@ function TimelineLanes({
   to: number;
   markers: NonNullable<TimelineChartProps["markers"]>;
 }) {
-  const span = Math.max(1, to - from);
+  const dated = items.filter(({ item }) => item.kind !== "recurring");
+  const recurring = items.filter(({ item }) => item.kind === "recurring");
+  const lastDay = dated.reduce((end, { due }) => Math.max(end, due), to);
+  const { lanes, plotEnd } = usePlotEnd(items, from, lastDay);
+  const span = Math.max(1, plotEnd - from);
   const at = (day: number) => Math.min(1, Math.max(0, (day - from) / span));
   const now = at(today);
   const first = today + Math.ceil((from - today) / 7) * 7;
   const weeks = Array.from(
-    { length: Math.max(0, Math.floor((to - first) / 7) + 1) },
+    { length: Math.max(0, Math.floor((lastDay - first) / 7) + 1) },
     (_, index) => first + index * 7,
   );
-  const todayInWindow = today >= from && today <= to;
+  const endTickAfter = from + Math.max(1, lastDay - from) * axisEndThreshold;
+  const todayInWindow = today >= from && today <= lastDay;
 
   return (
-    <div className={styles.lanes}>
-      <div className={styles.plotBackground} aria-hidden="true">
-        <span className={styles.past} style={position(now)} />
-        {weeks
-          .filter((week) => week !== today)
-          .map((week) => (
-            <span
-              key={week}
-              className={styles.gridline}
-              style={position(at(week))}
-            />
-          ))}
-        {todayInWindow && (
-          <>
-            <span className={styles.todayLine} style={position(now)} />
-            <span
-              className={styles.todayLabel}
-              data-before={now > 0.8 || undefined}
-              style={position(now)}
-            >
-              {text.today}
-            </span>
-          </>
-        )}
-      </div>
-      <FigureMarks name={name} className={styles.marks}>
-        {items.map((entry) => (
-          <TimelineLane
-            key={entry.item.id}
-            entry={entry}
+    <>
+      {dated.length > 0 && (
+        <div className={styles.lanes} ref={lanes}>
+          <div className={styles.plotBackground} aria-hidden="true">
+            <span className={styles.past} style={position(now)} />
+            {weeks
+              .filter((week) => week !== today)
+              .map((week) => (
+                <span
+                  key={week}
+                  className={styles.gridline}
+                  style={position(at(week))}
+                />
+              ))}
+            {todayInWindow && (
+              <>
+                <span className={styles.todayLine} style={position(now)} />
+                <span
+                  className={styles.todayLabel}
+                  data-before={now > 0.8 || undefined}
+                  style={position(now)}
+                >
+                  {text.today}
+                </span>
+              </>
+            )}
+          </div>
+          <FigureMarks name={name} className={styles.marks}>
+            {dated.map((entry) => (
+              <TimelineLane
+                key={entry.item.id}
+                entry={entry}
+                today={today}
+                from={from}
+                to={lastDay}
+                at={at}
+                markers={markers}
+                text={text}
+              />
+            ))}
+          </FigureMarks>
+          <TimelineAxis
+            weeks={weeks}
             today={today}
-            from={from}
-            to={to}
+            endTickAfter={endTickAfter}
             at={at}
-            markers={markers}
-            text={text}
           />
-        ))}
-      </FigureMarks>
-      <div className={styles.axis} aria-hidden="true">
-        {weeks.map((week, index) => {
-          const x = at(week);
-          return (
-            <span
-              key={week}
-              className={styles.axisLabel}
-              data-align={x < 0.04 ? "start" : x > 0.96 ? "end" : undefined}
-              data-today={week === today || undefined}
-              data-odd={index % 2 === 1 || undefined}
-              style={position(x)}
-            >
-              {formatDay(week)}
-            </span>
-          );
-        })}
-      </div>
-    </div>
+        </div>
+      )}
+      {recurring.length > 0 && (
+        <div className={styles.ongoing}>
+          <p className={styles.group}>{text.ongoing}</p>
+          <FigureMarks
+            name={`${name}, ${text.ongoing}`}
+            className={styles.marks}
+          >
+            {recurring.map((entry) => (
+              <RecurringMark
+                key={entry.item.id}
+                entry={entry}
+                leading={markers === "leading"}
+              />
+            ))}
+          </FigureMarks>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -362,63 +621,160 @@ function TimelineAgenda({
   name,
   today,
   limit,
+  markers,
+  agendaGroups,
   text,
 }: {
   items: readonly ResolvedItem[];
   name: string;
   today: number;
   limit?: number;
+  markers: NonNullable<TimelineChartProps["markers"]>;
+  agendaGroups?: boolean;
   text: TimelineChartLabels;
 }) {
+  const groupId = useId();
+  const leading = markers === "leading";
   const timeOf = ({ item }: ResolvedItem) =>
     item.kind === "point" ? item.time : "24:00";
   const ordered = [...items].sort(
     (a, b) => a.due - b.due || timeOf(a).localeCompare(timeOf(b)),
   );
-  const rows =
-    limit === undefined ? ordered : ordered.slice(0, Math.max(0, limit));
+  const windows: readonly TimelineChartWindow[] = [
+    "week",
+    "month",
+    "later",
+    "repeating",
+  ];
+  const groups = agendaGroups
+    ? windows
+        .map((window) => ({
+          window,
+          rows: ordered.filter(
+            (entry) => agendaWindow(entry, today) === window,
+          ),
+        }))
+        .filter(({ rows }) => rows.length > 0)
+    : [
+        {
+          window: undefined,
+          rows:
+            limit === undefined
+              ? ordered
+              : ordered.slice(0, Math.max(0, limit)),
+        },
+      ];
 
-  return (
-    <ul className={styles.agenda} aria-label={name} role="list">
-      {rows.map(({ item, due, relative, owner }) => {
-        const tile = agendaDate(due, today);
-        const isWeekly = item.kind === "weekly";
-        const when =
-          item.kind === "point"
-            ? text.by(due === today ? relative : formatDay(due), item.time)
-            : `${relative}${isWeekly ? `, ${text.thenWeekly}` : ""}`;
-        return (
-          <li className={styles.agendaRow} key={item.id}>
-            <time
-              dateTime={isoDay(due)}
-              className={styles.dateTile}
-              data-overdue={(due < today && !isWeekly) || undefined}
-              aria-label={formatDay(due)}
-            >
-              <small>{tile.top}</small>
-              <b>{tile.bottom}</b>
-            </time>
-            <div className={styles.agendaCopy}>
-              <p>
-                {item.label}
-                {isWeekly && <span> · {text.periodEnds}</span>}
-              </p>
-              <p className={styles.agendaMeta}>
-                {[item.context, item.owner?.agendaLabel ?? owner, when]
-                  .filter(Boolean)
-                  .map((part) => (
-                    <span key={part}>{part}</span>
-                  ))}
-              </p>
-            </div>
-            {item.state && (
-              <div className={styles.agendaState}>{item.state.content}</div>
-            )}
-          </li>
-        );
-      })}
-    </ul>
-  );
+  return groups.map(({ window, rows }) => {
+    const headingId = window ? `${groupId}-${window}` : undefined;
+    return (
+      <Fragment key={window ?? name}>
+        {window && (
+          <p className={styles.group} id={headingId}>
+            {text.windows[window]}
+          </p>
+        )}
+        <ul
+          className={styles.agenda}
+          aria-label={window ? undefined : name}
+          aria-labelledby={headingId}
+          role="list"
+        >
+          {rows.map(({ item, due, relative, owner, periodDescriptions }) => {
+            const tile = agendaDate(due, today);
+            const isWeekly = item.kind === "weekly";
+            const isRecurring = item.kind === "recurring";
+            const when = isRecurring
+              ? item.cadence
+              : item.kind === "point"
+                ? text.by(due === today ? relative : formatDay(due), item.time)
+                : `${relative}${isWeekly ? `, ${text.thenWeekly}` : ""}`;
+            return (
+              <li className={styles.agendaRow} key={item.id}>
+                {isRecurring && !item.next ? (
+                  <span
+                    className={styles.dateTile}
+                    data-empty=""
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <time
+                    dateTime={isoDay(due)}
+                    className={styles.dateTile}
+                    data-overdue={
+                      (due < today && !isWeekly && !isRecurring) || undefined
+                    }
+                    aria-label={formatDay(due)}
+                  >
+                    <small>{tile.top}</small>
+                    <b>{tile.bottom}</b>
+                  </time>
+                )}
+                <div className={styles.agendaCopy}>
+                  <p>
+                    {leading && (
+                      <span
+                        className={styles.health}
+                        data-health={item.state?.health ?? "neutral"}
+                        aria-hidden="true"
+                      />
+                    )}
+                    {isRecurring && (
+                      <>
+                        {item.keyLabel && `${item.keyLabel} `}
+                        <Icon icon={Repeat} className={styles.repeat} />
+                      </>
+                    )}
+                    {item.label}
+                    {leading && item.state && (
+                      <VisuallyHidden>, {item.state.label}</VisuallyHidden>
+                    )}
+                    {isWeekly && (
+                      <span className={styles.agendaSuffix}>
+                        {" · "}
+                        {text.periodEnds}
+                      </span>
+                    )}
+                  </p>
+                  <p className={styles.agendaMeta}>
+                    {Object.entries({
+                      context: item.context,
+                      owner: item.owner?.agendaLabel ?? owner,
+                      when,
+                    }).map(([field, part]) =>
+                      part ? (
+                        <span className={styles.agendaPart} key={field}>
+                          {part}
+                        </span>
+                      ) : null,
+                    )}
+                    {isRecurring && item.periods.length > 0 && (
+                      <span className={styles.strip} aria-hidden="true">
+                        {item.periods.map(({ id, appearance }) => (
+                          <DotStripGlyph key={id} appearance={appearance} />
+                        ))}
+                      </span>
+                    )}
+                    {isRecurring && (item.summary || periodDescriptions) && (
+                      <VisuallyHidden>
+                        {" · "}
+                        {[item.summary, periodDescriptions]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </VisuallyHidden>
+                    )}
+                  </p>
+                </div>
+                {!leading && item.state && (
+                  <div className={styles.agendaState}>{item.state.content}</div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </Fragment>
+    );
+  });
 }
 
 export function TimelineChart({
@@ -430,6 +786,7 @@ export function TimelineChart({
   variant = "lanes",
   markers = "owners",
   agendaLimit,
+  agendaGroups,
   labels,
   className,
   render,
@@ -454,6 +811,8 @@ export function TimelineChart({
             items={entries}
             today={day}
             limit={agendaLimit}
+            markers={markers}
+            agendaGroups={agendaGroups}
             text={text}
           />
         ) : (

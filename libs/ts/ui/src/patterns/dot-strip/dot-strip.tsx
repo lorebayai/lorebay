@@ -65,7 +65,11 @@ export type DotStripProps = Omit<PartProps<"div">, "children"> & {
   variant?: "auto" | "cells" | "words";
 };
 
-function CellGlyph({ appearance }: { appearance: DotStripAppearance }) {
+export function DotStripGlyph({
+  appearance,
+}: {
+  appearance: DotStripAppearance;
+}) {
   const icon = glyphs[appearance];
   return (
     <span
@@ -180,7 +184,7 @@ export function DotStrip({
                           aria-hidden="true"
                         >
                           {indicator ?? (
-                            <CellGlyph appearance={appearance ?? "empty"} />
+                            <DotStripGlyph appearance={appearance ?? "empty"} />
                           )}
                         </span>
                       </FigureMark>
@@ -199,7 +203,7 @@ export function DotStrip({
               <ul className={styles.legend} aria-label="Legend" role="list">
                 {legend.map(({ id, label, appearance }) => (
                   <li key={id}>
-                    <CellGlyph appearance={appearance} />
+                    <DotStripGlyph appearance={appearance} />
                     {label}
                   </li>
                 ))}

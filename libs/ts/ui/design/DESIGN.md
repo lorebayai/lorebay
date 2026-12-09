@@ -613,6 +613,10 @@ Only progress indicators loop. Marketing pages add their own rules in
 - Icons are `icon-sm` in dense UI and `icon-md` in navigation.
 - Icons are `on-surface-muted` by default, `primary` when current or
   selected, and their status color in notices.
+- Lucide `repeat` marks a repeating or standing goal, between its key and its
+  name. Lucide `arrow-up` starts a line saying work waits on a person. Both
+  stand beside their words, in `on-surface-muted`, and are hidden from screen
+  readers.
 - Sign-in buttons, sign-in method rows, read-only provider chips and the
   fresh sign-in dialog use each provider's official mark. Pair each mark with
   its readable name. Lorebay, harness and provider logos are the exceptions
@@ -1453,6 +1457,11 @@ here.
   overdue spans to Today with a dashed outline and the elapsed time in
   words. The Agenda form for small widgets and phones orders date tiles
   and rows by deadline and puts state under the words on narrow cards.
+  A view may lead each label with its health dot instead of marking the
+  endpoint. Recurring items sit in an Ongoing group below the dated rows, with
+  the `repeat` icon before their label and a strip of period outcomes and
+  their cadence, with no date grid behind them. The phone Agenda can group
+  rows into This week, This month, Later and Repeating.
 - **MapGraph.** Connect the root, checks and tasks in three levels of cards.
   Stack the levels on narrow graph canvases. The outline and phone forms use
   indented rows with elbow connectors and place status below the task on
@@ -3026,6 +3035,7 @@ components:
   timeline-chart-period: {height: 14px}
   timeline-chart-dot: {size: 10px}
   timeline-chart-date: {typography: "{typography.mono-md}", size: 14px}
+  timeline-chart-date-gap: {size: 3px}
   dot-strip-word: {size: 15px}
   dot-strip-pitch: {width: 26px}
   dot-strip-compact: {width: 19px}

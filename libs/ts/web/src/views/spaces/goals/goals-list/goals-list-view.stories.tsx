@@ -278,6 +278,17 @@ export const WorstCasePhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const Timeline: Story = {
+  name: "Goals timeline",
+  args: { state: "timeline" },
+};
+
+export const TimelinePhone: Story = {
+  name: "Goals timeline on a phone",
+  args: { state: "timeline", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const GoalPromptCopyRefused: Story = {
   name: "Selected goal prompt copy refused",
   args: { state: "new-unpursued" },

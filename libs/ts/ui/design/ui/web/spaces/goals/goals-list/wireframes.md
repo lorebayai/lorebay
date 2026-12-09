@@ -40,21 +40,14 @@ Stories in Storybook
 
 ## Goals timeline
 
-Finite goals as bars from start to deadline, with a current-day line through
-all of them; standing goals sit in the Ongoing lane with their period
-strips (■ held, ╳ failed). The view says which goals it leaves out.
+Crew launch's goals as bars from start to deadline, each led by its health
+dot, with a Today line through them. A goal past its deadline ends at the
+deadline with the days past it. Standing goals sit in the Ongoing group,
+marked as repeating, with their period strips and cadence. The line below
+says which goals the view leaves out. On a phone the goals list by deadline
+window: This week, This month, Later and Repeating.
 
-```text
-┌ Goals · Annual plans ─────────────────────────────────────────────────────────── List | Timeline ┐
-│                           Nov 3        today ┊             Dec 15                                │
-│ ! G-1 Launch plan         ▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬┊▬▬▬▬▬▬▬▬▬ Dec 5                                    │
-│ ‖ G-2 Partner launch                ▬▬▬▬▬▬▬▬▬┊▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬ Dec 15                       │
-│ ✕ G-4 Partner onboarding  ▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬   ┊ 3 d past deadline                                 │
-│ ? G-3 Vendor payments     ▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬┊▬▬▬▬▬▬ Dec 1                                       │
-│ ! G-6 Help center refresh           ▬▬▬▬▬▬▬▬▬┊▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬ Dec 12                           │
-│ ✓ G-8 Partner FAQ               ▬▬▬▬▬▬▬▬▬▬▬▬▬┊▬▬▬▬ Nov 29                                        │
-│ ONGOING                                                                                          │
-│ ✓ G-5 ↻ Keep refunds under 48 h   ■■■■■■╳■ weekly                                                │
-│ Not shown: 1 proposed goal · 2 finished goals                                                    │
-└──────────────────────────────────────────────────────────────────────────────────────────────────┘
-```
+Stories in Storybook
+
+- Goals timeline
+- Goals timeline on a phone

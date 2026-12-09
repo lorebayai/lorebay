@@ -43,6 +43,7 @@ const marks = {
   Dropped: Circle,
 };
 export function healthTone(health?: string): Tone {
+  if (health === "Off track") return "off";
   if (health === "At risk") return "risk";
   if (health === "On track" || health === "Achieved") return "good";
   return "quiet";

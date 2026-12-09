@@ -192,6 +192,24 @@ const passedTo = fixture(
     agent: "Quill",
   },
 );
+const standing = fixture(
+  "G-9",
+  "Answer crew questions within a day",
+  "Held 7 of 8 weeks",
+  "Miles Carter",
+  3,
+  {
+    health: "On track",
+    agent: "Lark",
+    period: "week",
+    periodEnds: "2026-11-29",
+    periods: [1, 2, 3, 4, 5, 6, 7, 8, 9].map((week) => ({
+      id: `G-9-week-${String(week)}`,
+      label: `Week ${String(week)}`,
+      outcome: week === 9 ? "open" : week === 6 ? "failed" : "held",
+    })),
+  },
+);
 const healthExamples = [
   fixture(
     "G-8",
@@ -409,6 +427,29 @@ function listFixtures(worst: boolean, state: string, spaceId: string) {
       });
   }
   const sample = (["G-1", "G-4", "G-5"] as const).map((key) => goalRecord(key));
+  if (state === "timeline") {
+    const starts: Record<string, string> = {
+      "G-1": "2026-11-02",
+      "G-4": "2026-11-09",
+      "G-5": "2026-11-16",
+      "G-8": "2026-10-27",
+      "G-10": "2026-11-10",
+      "G-16": "2026-11-18",
+      "G-301": "2026-11-24",
+    };
+    return [
+      ...sample,
+      ...healthExamples,
+      passedTo,
+      standing,
+      ...finished,
+      ...proposalGoals.slice(0, 1),
+    ].map((goal) => ({
+      ...goal,
+      started: starts[goal.key],
+      due: goal.key === "G-301" ? "2027-01-08" : goal.due,
+    }));
+  }
   if (state === "waiting-group")
     return [
       ...sample.slice(0, 2),
