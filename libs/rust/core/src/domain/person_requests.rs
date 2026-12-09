@@ -12,7 +12,9 @@ use crate::operation::object_refs;
 use crate::repository::{
     KnowledgeRepository, PersonRequestRepository, SpaceRepository, SpaceSlugRepository,
 };
-use crate::{Caller, LibraryState, OperationHandle, Refs, Write, WriteOperation};
+use crate::{
+    CallTarget, Caller, LibraryState, OperationHandle, Refs, TargetKind, Write, WriteOperation,
+};
 
 use super::id::primary_key;
 use super::key::{ItemRef, KeyKind, format_key};
@@ -121,10 +123,15 @@ pub async fn read_person_request_with_space(
     key: &str,
 ) -> Result<(PersonRequest, PersonRequestSpace), PersonRequestError> {
     state
-        .run_read(caller, "get_request", Some(space), async |handle| {
-            let item = ItemRef::parse(KeyKind::Request, key);
-            request_in_space(state, handle, caller, space, item).await
-        })
+        .run_read(
+            caller,
+            "get_request",
+            CallTarget::Space(space),
+            async |handle| {
+                let item = ItemRef::parse(KeyKind::Request, key);
+                request_in_space(state, handle, caller, space, item).await
+            },
+        )
         .await
 }
 
@@ -135,27 +142,32 @@ pub async fn read_person_request_by_id(
     request_id: &str,
 ) -> Result<(PersonRequest, PersonRequestSpace), PersonRequestError> {
     state
-        .run_read(caller, "get_request", None, async |handle| {
-            handle
-                .check_live_tenant(&caller.tenant_id)
+        .run_read(
+            caller,
+            "get_request",
+            CallTarget::Object(TargetKind::Request, request_id),
+            async |handle| {
+                handle
+                    .check_live_tenant(&caller.tenant_id)
+                    .await
+                    .map_err(SpaceAccessError::from)?;
+                let space = PersonRequestRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .space_of(&caller.tenant_id, request_id)
+                    .await?
+                    .ok_or(PersonRequestError::NotFound)?;
+                request_in_space(
+                    state,
+                    handle,
+                    caller,
+                    &space.to_string(),
+                    ItemRef::Id(request_id),
+                )
                 .await
-                .map_err(SpaceAccessError::from)?;
-            let space = PersonRequestRepository::builder()
-                .connection(handle.transaction())
-                .build()
-                .space_of(&caller.tenant_id, request_id)
-                .await?
-                .ok_or(PersonRequestError::NotFound)?;
-            request_in_space(
-                state,
-                handle,
-                caller,
-                &space.to_string(),
-                ItemRef::Id(request_id),
-            )
-            .await
-            .map_err(unknown_request)
-        })
+                .map_err(unknown_request)
+            },
+        )
         .await
 }
 
@@ -169,7 +181,7 @@ async fn submit_request(
         .begin_operation(
             caller,
             WriteOperation::SubmitPersonRequest,
-            named_space(source),
+            call_target(source),
         )
         .await??;
     let wait = matches!(source, PersonRequestSource::WaitingTask(_));
@@ -387,11 +399,11 @@ async fn wait_for_request(
     Ok(refs)
 }
 
-fn named_space<'a>(source: PersonRequestSource<'a>) -> Option<&'a str> {
+fn call_target(source: PersonRequestSource<'_>) -> CallTarget<'_> {
     match source {
-        PersonRequestSource::Space(space) => Some(space),
+        PersonRequestSource::Space(space) => CallTarget::Space(space),
         PersonRequestSource::Task(target) | PersonRequestSource::WaitingTask(target) => {
-            target.path_space
+            target.into()
         }
     }
 }

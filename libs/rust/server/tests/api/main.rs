@@ -20,7 +20,6 @@ mod blob_store;
 mod commands;
 mod discovery;
 mod helpers;
-mod jobs;
 mod org_directory;
 mod refusals;
 mod release;

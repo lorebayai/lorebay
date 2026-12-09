@@ -13,10 +13,10 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::{
-    AllowAll, Allowance, CallContext, CallOperation, CallerError, CallerPolicy, Entitlements,
-    EventLog, EventWake, FileStorage, OperationWriteRecord, PendingFileDeletions, RecordRef, Refs,
-    SpaceRole, TenantError, TenantKind, WriteAsk, WriteOutcome, append_write_events,
-    lock_tenant_for_write, require_live_tenant,
+    AllowAll, Allowance, CallContext, CallOperation, CallTarget, CallerError, CallerPolicy,
+    Entitlements, EventLog, EventWake, FileStorage, OperationWriteRecord, PendingFileDeletions,
+    RecordRef, Refs, SpaceRole, TenantError, TenantKind, WriteAsk, WriteOutcome,
+    append_write_events, lock_tenant_for_write, require_live_tenant, space_of_target,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
@@ -230,13 +230,13 @@ impl LibraryState {
         &self,
         caller: &Caller,
         operation: impl Into<CallOperation>,
-        space: Option<&str>,
+        target: CallTarget<'_>,
         read: impl AsyncFnOnce(OperationHandle<'_>) -> Result<T, E>,
     ) -> Result<T, E> {
         let call = CallContext {
             caller,
             operation: operation.into(),
-            space,
+            target,
         };
         self.run_server_read(async |handle| {
             self.allow_call(handle.transaction(), &call).await??;
@@ -273,17 +273,25 @@ impl LibraryState {
     async fn allow_write(
         &self,
         transaction: &DatabaseTransaction,
-        ask: &WriteAsk<'_>,
+        caller: &Caller,
+        operation: WriteOperation,
+        target: CallTarget<'_>,
     ) -> InterfaceResult<Result<(), CallerError>> {
         if !self
             .entitlements
             .capabilities()
             .operations
-            .contains(&ask.operation)
+            .contains(&operation)
         {
             return Ok(Ok(()));
         }
-        Ok(allowed(self.entitlements.allow(transaction, ask).await?))
+        let space = space_of_target(transaction, caller, target).await?;
+        let ask = WriteAsk {
+            operation,
+            caller,
+            space_id: space.as_ref().map(|space| space.id.as_str()),
+        };
+        Ok(allowed(self.entitlements.allow(transaction, &ask).await?))
     }
 
     pub(crate) fn events(&self) -> &EventLog {
@@ -431,12 +439,11 @@ impl Write<'_> {
         self.transaction
     }
 
-    /// Asks the caller policy alone, before a server-layer write takes its own locks; the next `begin_operation` for the same caller, operation and space then asks only Entitlements.
+    /// Asks the caller policy alone, with no call target, before a server-layer write takes its own locks; the next `begin_operation` for the same caller and operation, with no target, then asks only Entitlements.
     pub async fn ask_caller_policy(
         &mut self,
         caller: &Caller,
         operation: WriteOperation,
-        space: Option<&str>,
     ) -> InterfaceResult<Result<(), CallerError>> {
         anyhow::ensure!(
             self.operations == 0 && self.caller_policy_asked.is_none(),
@@ -445,7 +452,7 @@ impl Write<'_> {
         let call = CallContext {
             caller,
             operation: CallOperation::Write(operation),
-            space,
+            target: CallTarget::None,
         };
         if let Err(refused) = self.state.allow_call(self.transaction, &call).await? {
             return Ok(Err(refused));
@@ -453,41 +460,34 @@ impl Write<'_> {
         self.caller_policy_asked = Some(AskedCall {
             caller: caller.clone(),
             operation,
-            space: space.map(str::to_owned),
         });
         Ok(Ok(()))
     }
 
-    /// Asks the caller policy unless `ask_caller_policy` already asked for this call, then asks Entitlements for the operations it rules on, before the write's first lock.
+    /// Asks the caller policy unless `ask_caller_policy` already asked for this call, then asks Entitlements, given the target's space ID, for the operations it rules on, before the write's first lock.
     pub(crate) async fn begin_operation(
         &mut self,
         caller: &Caller,
         operation: WriteOperation,
-        space: Option<&str>,
+        target: CallTarget<'_>,
     ) -> InterfaceResult<Result<(), CallerError>> {
         let asked = self.caller_policy_asked.take();
         self.begin(Some(caller))?;
-        let matches_asked = asked.is_some_and(|asked| {
-            asked.caller == *caller
-                && asked.operation == operation
-                && asked.space.as_deref() == space
-        });
+        let matches_asked = target == CallTarget::None
+            && asked.is_some_and(|asked| asked.caller == *caller && asked.operation == operation);
         if !matches_asked {
             let call = CallContext {
                 caller,
                 operation: CallOperation::Write(operation),
-                space,
+                target,
             };
             if let Err(refused) = self.state.allow_call(self.transaction, &call).await? {
                 return Ok(Err(refused));
             }
         }
-        let ask = WriteAsk {
-            operation,
-            caller,
-            space,
-        };
-        self.state.allow_write(self.transaction, &ask).await
+        self.state
+            .allow_write(self.transaction, caller, operation, target)
+            .await
     }
 
     /// Begins a write no caller makes, such as the users file's or a cleanup's; it asks nothing.
@@ -648,7 +648,6 @@ pub struct WriteRecord<'a> {
 struct AskedCall {
     caller: Caller,
     operation: WriteOperation,
-    space: Option<String>,
 }
 
 enum WriteProgress {

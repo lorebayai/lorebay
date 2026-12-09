@@ -20,7 +20,7 @@ use crate::repository::{
     AgentFileRepository, CheckpointRepository, SpaceRepository, TaskAfter, TaskListFilter,
     TaskRepository,
 };
-use crate::{Caller, LibraryState, OperationHandle, Write, WriteOperation};
+use crate::{CallTarget, Caller, LibraryState, OperationHandle, TargetKind, Write, WriteOperation};
 
 use super::id::{encode_task_id, primary_key, random_task_id};
 use super::key::{KeyKind, format_key};
@@ -287,7 +287,7 @@ pub async fn add_checkpoint(
     content: CheckpointContent,
 ) -> Result<CheckpointAdded, TaskError> {
     write
-        .begin_operation(caller, WriteOperation::AddCheckpoint, target.path_space)
+        .begin_operation(caller, WriteOperation::AddCheckpoint, target.into())
         .await??;
     caller.agent()?;
     let task = check_task(
@@ -345,7 +345,7 @@ pub async fn change_task(
     changes: TaskChanges,
 ) -> Result<TaskRead, TaskError> {
     write
-        .begin_operation(caller, WriteOperation::ChangeTask, target.path_space)
+        .begin_operation(caller, WriteOperation::ChangeTask, target.into())
         .await??;
     changes.validate()?;
     let action = if changes.title.is_none()
@@ -387,7 +387,7 @@ pub async fn delete_task(
     target: TaskTarget<'_>,
 ) -> Result<(), TaskError> {
     write
-        .begin_operation(caller, WriteOperation::DeleteTask, target.path_space)
+        .begin_operation(caller, WriteOperation::DeleteTask, target.into())
         .await??;
     caller.person()?;
     let task = check_task(write.access(), caller, target.check(TaskAction::Delete)).await?;
@@ -423,7 +423,7 @@ pub async fn delete_checkpoint(
     time: i64,
 ) -> Result<(), TaskError> {
     write
-        .begin_operation(caller, WriteOperation::DeleteCheckpoint, target.path_space)
+        .begin_operation(caller, WriteOperation::DeleteCheckpoint, target.into())
         .await??;
     caller.person()?;
     let task = check_task(
@@ -460,8 +460,9 @@ pub async fn list_tasks(
 ) -> Result<Page<TaskSummary>, TaskError> {
     filters.validate()?;
     options.validate()?;
+    let target = CallTarget::Space(space);
     state
-        .run_read(caller, "list_tasks", Some(space), async |handle| {
+        .run_read(caller, "list_tasks", target, async |handle| {
             let roles = if filters.claimable {
                 WRITE_ROLES
             } else {
@@ -524,10 +525,15 @@ pub async fn read_task(
     include: Option<TaskInclude>,
 ) -> Result<TaskRead, TaskError> {
     state
-        .run_read(caller, "get_task", Some(space), async |handle| {
-            let task = task_in_space(state, handle, caller, space, key).await?;
-            task_with(handle, caller, task, space, include).await
-        })
+        .run_read(
+            caller,
+            "get_task",
+            CallTarget::Space(space),
+            async |handle| {
+                let task = task_in_space(state, handle, caller, space, key).await?;
+                task_with(handle, caller, task, space, include).await
+            },
+        )
         .await
 }
 
@@ -539,22 +545,27 @@ pub async fn read_task_by_id(
     include: Option<TaskInclude>,
 ) -> Result<TaskRead, TaskError> {
     state
-        .run_read(caller, "get_task", None, async |handle| {
-            handle
-                .check_live_tenant(&caller.tenant_id)
-                .await
-                .map_err(SpaceAccessError::from)?;
-            let task = resolve_task(handle.transaction(), caller, None, task_id)
-                .await
-                .map_err(unknown_task_access)?
-                .ok_or(TaskError::NotFound)?;
-            let space = task.space_id.to_string();
-            let access = OperationAccess::Read(state, handle);
-            check_space(access, caller, &space, READ_ROLES)
-                .await
-                .map_err(unknown_task)?;
-            task_with(handle, caller, task, &space, include).await
-        })
+        .run_read(
+            caller,
+            "get_task",
+            CallTarget::Object(TargetKind::Task, task_id),
+            async |handle| {
+                handle
+                    .check_live_tenant(&caller.tenant_id)
+                    .await
+                    .map_err(SpaceAccessError::from)?;
+                let task = resolve_task(handle.transaction(), caller, None, task_id)
+                    .await
+                    .map_err(unknown_task_access)?
+                    .ok_or(TaskError::NotFound)?;
+                let space = task.space_id.to_string();
+                let access = OperationAccess::Read(state, handle);
+                check_space(access, caller, &space, READ_ROLES)
+                    .await
+                    .map_err(unknown_task)?;
+                task_with(handle, caller, task, &space, include).await
+            },
+        )
         .await
 }
 
@@ -566,10 +577,15 @@ pub async fn read_outline(
     options: PageOptions,
 ) -> Result<Page<Checkpoint>, TaskError> {
     state
-        .run_read(caller, "get_task_outline", Some(space), async |handle| {
-            let task = task_in_space(state, handle, caller, space, key).await?;
-            checkpoint_page(handle.transaction(), caller, &task, space, options).await
-        })
+        .run_read(
+            caller,
+            "get_task_outline",
+            CallTarget::Space(space),
+            async |handle| {
+                let task = task_in_space(state, handle, caller, space, key).await?;
+                checkpoint_page(handle.transaction(), caller, &task, space, options).await
+            },
+        )
         .await
 }
 
@@ -588,6 +604,15 @@ impl<'a> TaskTarget<'a> {
             task_id: self.task_id,
             action,
         }
+    }
+}
+
+impl<'a> From<TaskTarget<'a>> for CallTarget<'a> {
+    fn from(target: TaskTarget<'a>) -> Self {
+        target.path_space.map_or(
+            CallTarget::Object(TargetKind::Task, target.task_id),
+            CallTarget::Space,
+        )
     }
 }
 
@@ -614,7 +639,7 @@ async fn create_new_task(
     creation: TaskCreation,
 ) -> Result<CreatedTask, TaskError> {
     write
-        .begin_operation(caller, creation.operation(), Some(space))
+        .begin_operation(caller, creation.operation(), CallTarget::Space(space))
         .await??;
     let planned = matches!(creation, TaskCreation::Planned);
     let agent = if planned {

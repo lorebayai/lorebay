@@ -10,8 +10,9 @@ use crate::operation::OperationAccess;
 use crate::operation::{object_ref, object_refs};
 use crate::repository::{AgentFileRepository, SpaceRepository, TaskRepository};
 use crate::{
-    Caller, DownloadPresentation, DownloadRequest, DownloadSpec, LibraryState, OperationHandle,
-    TenantError, UploadRequest, UploadSpec, Write, WriteOperation, require_live_tenant,
+    CallTarget, Caller, DownloadPresentation, DownloadRequest, DownloadSpec, LibraryState,
+    OperationHandle, TargetKind, TenantError, UploadRequest, UploadSpec, Write, WriteOperation,
+    require_live_tenant,
 };
 
 use super::id::primary_key;
@@ -224,10 +225,15 @@ pub async fn get_agent_file_download_url(
     key: &str,
 ) -> Result<DownloadRequest, AgentFileError> {
     let agent_file = state
-        .run_read(caller, "get_file_url", Some(space), async |handle| {
-            let item = ItemRef::parse(KeyKind::File, key);
-            completed_file(state, handle, caller, space, item).await
-        })
+        .run_read(
+            caller,
+            "get_file_url",
+            CallTarget::Space(space),
+            async |handle| {
+                let item = ItemRef::parse(KeyKind::File, key);
+                completed_file(state, handle, caller, space, item).await
+            },
+        )
         .await?;
     signed_download(state, agent_file).await
 }
@@ -240,27 +246,32 @@ pub async fn get_agent_file_download_url_by_id(
     file_id: &str,
 ) -> Result<DownloadRequest, AgentFileError> {
     let agent_file = state
-        .run_read(caller, "get_file_url", None, async |handle| {
-            handle
-                .check_live_tenant(&caller.tenant_id)
+        .run_read(
+            caller,
+            "get_file_url",
+            CallTarget::Object(TargetKind::File, file_id),
+            async |handle| {
+                handle
+                    .check_live_tenant(&caller.tenant_id)
+                    .await
+                    .map_err(SpaceAccessError::from)?;
+                let space = AgentFileRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .space_of(&caller.tenant_id, file_id)
+                    .await?
+                    .ok_or(AgentFileError::NotFound)?;
+                completed_file(
+                    state,
+                    handle,
+                    caller,
+                    &space.to_string(),
+                    ItemRef::Id(file_id),
+                )
                 .await
-                .map_err(SpaceAccessError::from)?;
-            let space = AgentFileRepository::builder()
-                .connection(handle.transaction())
-                .build()
-                .space_of(&caller.tenant_id, file_id)
-                .await?
-                .ok_or(AgentFileError::NotFound)?;
-            completed_file(
-                state,
-                handle,
-                caller,
-                &space.to_string(),
-                ItemRef::Id(file_id),
-            )
-            .await
-            .map_err(unknown_file)
-        })
+                .map_err(unknown_file)
+            },
+        )
         .await?;
     signed_download(state, agent_file).await
 }
@@ -272,7 +283,7 @@ pub async fn register_agent_file(
     input: NewAgentFile,
 ) -> Result<AgentFileRegistration, AgentFileError> {
     write
-        .begin_operation(caller, WriteOperation::RegisterAgentFile, target.path_space)
+        .begin_operation(caller, WriteOperation::RegisterAgentFile, target.into())
         .await??;
     caller.agent()?;
     let (file, task_title) = insert_registration(write, caller, target, input).await?;
@@ -295,7 +306,7 @@ pub async fn prepare_agent_file_completion(
         .run_read(
             caller,
             WriteOperation::CompleteAgentFile,
-            target.path_space,
+            target.into(),
             async |handle| {
                 caller.agent()?;
                 checked_agent_file(OperationAccess::Read(state, handle), caller, target, key).await
@@ -325,7 +336,7 @@ pub async fn delete_agent_file(
     key: &str,
 ) -> Result<(), AgentFileError> {
     write
-        .begin_operation(caller, WriteOperation::DeleteAgentFile, target.path_space)
+        .begin_operation(caller, WriteOperation::DeleteAgentFile, target.into())
         .await??;
     caller.person()?;
     let task = check_task(
@@ -357,7 +368,7 @@ pub async fn complete_agent_file(
     completion: PreparedAgentFileCompletion,
 ) -> Result<AgentFileCompletion, AgentFileError> {
     write
-        .begin_operation(caller, WriteOperation::CompleteAgentFile, target.path_space)
+        .begin_operation(caller, WriteOperation::CompleteAgentFile, target.into())
         .await??;
     caller.agent()?;
     let (task, current) =

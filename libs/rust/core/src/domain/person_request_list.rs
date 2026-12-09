@@ -12,7 +12,7 @@ use crate::repository::{
     KnowledgeRepository, PersonRequestAfter, PersonRequestListRequest, PersonRequestRepository,
     PersonRequestRow,
 };
-use crate::{Caller, LibraryState};
+use crate::{CallTarget, Caller, LibraryState};
 
 use super::key::{KeyKind, format_key};
 use super::space_access::{READ_ROLES, check_space};
@@ -58,12 +58,9 @@ pub async fn list_person_requests(
     filters: PersonRequestFilters,
 ) -> Result<Page<PersonRequestListItem>, PersonRequestError> {
     options.validate()?;
-    let scope = serde_json::to_string(&(
-        space,
-        filters.status,
-        filters.keyword.as_ref().map(TaskKeyword::as_str),
-    ))
-    .map_err(anyhow::Error::from)?;
+    let keyword = filters.keyword.as_ref().map(TaskKeyword::as_str);
+    let scope =
+        serde_json::to_string(&(space, filters.status, keyword)).map_err(anyhow::Error::from)?;
     let version = format!("requests-v1:{}", sha256_hex(&scope));
     let after = options
         .cursor
@@ -75,8 +72,9 @@ pub async fn list_person_requests(
                 .ok_or(PersonRequestError::InvalidCursor)
         })
         .transpose()?;
+    let target = CallTarget::Space(space);
     state
-        .run_read(caller, "list_requests", Some(space), async |handle| {
+        .run_read(caller, "list_requests", target, async |handle| {
             let access = OperationAccess::Read(state, handle);
             let space = check_space(access, caller, space, READ_ROLES).await?;
             let mut rows = PersonRequestRepository::builder()

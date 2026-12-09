@@ -4,7 +4,7 @@ use typed_builder::TypedBuilder;
 
 use crate::operation::OperationAccess;
 use crate::repository::{KnowledgeListRequest, KnowledgeListRow, KnowledgeRepository};
-use crate::{Caller, LibraryState};
+use crate::{CallTarget, Caller, LibraryState};
 
 use super::key::{KeyKind, format_key};
 use super::knowledge_input::validate_knowledge_name;
@@ -73,38 +73,43 @@ pub async fn list_knowledge(
         })
         .transpose()?;
     state
-        .run_read(caller, "list_knowledge", Some(space), async |handle| {
-            let access = OperationAccess::Read(state, handle);
-            let space = check_space(access, caller, space, READ_ROLES).await?;
-            let mut rows = KnowledgeRepository::builder()
-                .connection(handle.transaction())
-                .build()
-                .list(KnowledgeListRequest {
-                    space: &space.space.id.to_string(),
-                    prefix: filters.prefix.as_deref(),
-                    keyword: filters.keyword.as_ref().map(TaskKeyword::as_str),
-                    after: after.as_deref(),
-                    limit: options.page_size + 1,
+        .run_read(
+            caller,
+            "list_knowledge",
+            CallTarget::Space(space),
+            async |handle| {
+                let access = OperationAccess::Read(state, handle);
+                let space = check_space(access, caller, space, READ_ROLES).await?;
+                let mut rows = KnowledgeRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .list(KnowledgeListRequest {
+                        space: &space.space.id.to_string(),
+                        prefix: filters.prefix.as_deref(),
+                        keyword: filters.keyword.as_ref().map(TaskKeyword::as_str),
+                        after: after.as_deref(),
+                        limit: options.page_size + 1,
+                    })
+                    .await?;
+                let has_more = rows.len() > options.page_size as usize;
+                rows.truncate(options.page_size as usize);
+                let next_cursor = rows
+                    .last()
+                    .filter(|_| has_more)
+                    .map(|row| encode_cursor(&version, caller.person_id(), &row.position));
+                let level = filters
+                    .prefix
+                    .as_ref()
+                    .map_or(0, |prefix| prefix.split('/').count());
+                Ok(Page {
+                    items: rows
+                        .into_iter()
+                        .map(|row| listed_item(row, level, filters.keyword.is_some()))
+                        .collect(),
+                    next_cursor,
                 })
-                .await?;
-            let has_more = rows.len() > options.page_size as usize;
-            rows.truncate(options.page_size as usize);
-            let next_cursor = rows
-                .last()
-                .filter(|_| has_more)
-                .map(|row| encode_cursor(&version, caller.person_id(), &row.position));
-            let level = filters
-                .prefix
-                .as_ref()
-                .map_or(0, |prefix| prefix.split('/').count());
-            Ok(Page {
-                items: rows
-                    .into_iter()
-                    .map(|row| listed_item(row, level, filters.keyword.is_some()))
-                    .collect(),
-                next_cursor,
-            })
-        })
+            },
+        )
         .await
 }
 

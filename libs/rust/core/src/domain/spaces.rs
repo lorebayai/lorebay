@@ -15,8 +15,8 @@ use crate::operation::OperationAccess;
 use crate::operation::object_refs;
 use crate::repository::{SpaceRepository, SpaceSlugRepository, TenantRepository};
 use crate::{
-    Caller, LibraryState, Membership, MembershipPage, MembershipPosition, OperationHandle, Write,
-    WriteOperation,
+    CallTarget, Caller, LibraryState, Membership, MembershipPage, MembershipPosition,
+    OperationHandle, Write, WriteOperation,
 };
 
 use super::CallerError;
@@ -193,7 +193,7 @@ pub async fn create_space(
     input: NewSpace,
 ) -> Result<(Space, SpaceReference), SpaceError> {
     write
-        .begin_operation(caller, WriteOperation::CreateSpace, None)
+        .begin_operation(caller, WriteOperation::CreateSpace, CallTarget::None)
         .await??;
     create_begun_space(write, caller, creator_role, input).await
 }
@@ -253,7 +253,7 @@ pub async fn list_spaces(
     options.validate()?;
     let position = space_position(caller, &options)?;
     state
-        .run_read(caller, "list_spaces", None, async |handle| {
+        .run_read(caller, "list_spaces", CallTarget::None, async |handle| {
             handle.check_live_tenant(&caller.tenant_id).await?;
             let caller_person = name_for(handle, caller).await?;
             let request = MembershipPage {
@@ -289,12 +289,17 @@ pub async fn read_space(
     slug: &str,
 ) -> Result<Space, SpaceError> {
     state
-        .run_read(caller, "get_space", Some(slug), async |handle| {
-            let access = OperationAccess::Read(state, handle);
-            let authorized = check_space(access, caller, slug, READ_ROLES).await?;
-            let caller_person = name_for(handle, caller).await?;
-            Ok((authorized, caller_person).into())
-        })
+        .run_read(
+            caller,
+            "get_space",
+            CallTarget::Space(slug),
+            async |handle| {
+                let access = OperationAccess::Read(state, handle);
+                let authorized = check_space(access, caller, slug, READ_ROLES).await?;
+                let caller_person = name_for(handle, caller).await?;
+                Ok((authorized, caller_person).into())
+            },
+        )
         .await
 }
 
@@ -305,7 +310,7 @@ pub async fn change_space(
     changes: SpaceChanges,
 ) -> Result<Space, SpaceError> {
     write
-        .begin_operation(caller, WriteOperation::ChangeSpace, Some(slug))
+        .begin_operation(caller, WriteOperation::ChangeSpace, CallTarget::Space(slug))
         .await??;
     caller.person()?;
     let authorized = check_space(write.access(), caller, slug, CHANGE_ROLES).await?;

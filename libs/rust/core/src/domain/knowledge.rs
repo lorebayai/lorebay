@@ -10,7 +10,7 @@ use crate::entity::{space, space_knowledge as entry, space_knowledge_version as 
 use crate::operation::OperationAccess;
 use crate::operation::object_refs;
 use crate::repository::{KnowledgeRepository, KnowledgeVersionRepository, SpaceRepository};
-use crate::{Caller, LibraryState, OperationHandle, Write, WriteOperation};
+use crate::{CallTarget, Caller, LibraryState, OperationHandle, TargetKind, Write, WriteOperation};
 
 use super::id::primary_key;
 use super::key::{KeyKind, format_key};
@@ -61,7 +61,11 @@ pub async fn create_knowledge_entry(
     input: NewKnowledgeEntry,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
     write
-        .begin_operation(caller, WriteOperation::CreateKnowledgeEntry, Some(space))
+        .begin_operation(
+            caller,
+            WriteOperation::CreateKnowledgeEntry,
+            CallTarget::Space(space),
+        )
         .await??;
     let space_id = direct_space(write, caller, space).await?;
     ensure_name_available(write.transaction(), &space_id, &input.name, None).await?;
@@ -93,7 +97,11 @@ pub async fn change_knowledge_entry(
     changes: KnowledgeChanges,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
     write
-        .begin_operation(caller, WriteOperation::ChangeKnowledgeEntry, Some(space))
+        .begin_operation(
+            caller,
+            WriteOperation::ChangeKnowledgeEntry,
+            CallTarget::Space(space),
+        )
         .await??;
     let space_id = direct_space(write, caller, space).await?;
     let entry = locked_entry(write.transaction(), &space_id, &target.target).await?;
@@ -127,7 +135,11 @@ pub async fn delete_knowledge_entry(
     target: VersionedKnowledgeTarget,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
     write
-        .begin_operation(caller, WriteOperation::DeleteKnowledgeEntry, Some(space))
+        .begin_operation(
+            caller,
+            WriteOperation::DeleteKnowledgeEntry,
+            CallTarget::Space(space),
+        )
         .await??;
     let space_id = direct_space(write, caller, space).await?;
     let entry = locked_entry(write.transaction(), &space_id, &target.target).await?;
@@ -161,9 +173,12 @@ pub async fn read_knowledge_entry(
     target: KnowledgeTarget,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
     state
-        .run_read(caller, "get_knowledge", Some(space), async |handle| {
-            entry_in_space(state, handle, caller, space, &target).await
-        })
+        .run_read(
+            caller,
+            "get_knowledge",
+            CallTarget::Space(space),
+            async |handle| entry_in_space(state, handle, caller, space, &target).await,
+        )
         .await
 }
 
@@ -174,25 +189,30 @@ pub async fn read_knowledge_entry_by_id(
     entry_id: &str,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
     state
-        .run_read(caller, "get_knowledge", None, async |handle| {
-            handle
-                .check_live_tenant(&caller.tenant_id)
-                .await
-                .map_err(SpaceAccessError::from)?;
-            let space = KnowledgeRepository::builder()
-                .connection(handle.transaction())
-                .build()
-                .space_of(&caller.tenant_id, entry_id)
-                .await?
-                .ok_or(KnowledgeError::NotFound)?;
-            let target = KnowledgeTarget {
-                name: None,
-                key: Some(entry_id.to_owned()),
-            };
-            entry_in_space(state, handle, caller, &space.to_string(), &target)
-                .await
-                .map_err(unknown_entry)
-        })
+        .run_read(
+            caller,
+            "get_knowledge",
+            CallTarget::Object(TargetKind::KnowledgeEntry, entry_id),
+            async |handle| {
+                handle
+                    .check_live_tenant(&caller.tenant_id)
+                    .await
+                    .map_err(SpaceAccessError::from)?;
+                let space = KnowledgeRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .space_of(&caller.tenant_id, entry_id)
+                    .await?
+                    .ok_or(KnowledgeError::NotFound)?;
+                let target = KnowledgeTarget {
+                    name: None,
+                    key: Some(entry_id.to_owned()),
+                };
+                entry_in_space(state, handle, caller, &space.to_string(), &target)
+                    .await
+                    .map_err(unknown_entry)
+            },
+        )
         .await
 }
 
@@ -204,7 +224,11 @@ pub async fn roll_back_knowledge_entry(
     version: i64,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
     write
-        .begin_operation(caller, WriteOperation::RollBackKnowledgeEntry, Some(space))
+        .begin_operation(
+            caller,
+            WriteOperation::RollBackKnowledgeEntry,
+            CallTarget::Space(space),
+        )
         .await??;
     let space_id = direct_space(write, caller, space).await?;
     let entry = KnowledgeRepository::builder()

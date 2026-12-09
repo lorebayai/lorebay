@@ -6,9 +6,16 @@ use sea_orm::{DatabaseExecutor, DatabaseTransaction};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use crate::domain::stored::stored_id;
+use crate::domain::tenant_space;
+use crate::entity::space;
+use crate::repository::{
+    AgentFileRepository, KnowledgeRepository, MemberRepository, PersonRequestRepository,
+    SpaceRepository, TaskRepository, TenantRepository,
+};
 use crate::{
-    Allowance, Caller, Entitlements, EntitlementsCapabilities, FreedBytes, StoreAsk, WriteAsk,
-    WriteOperation,
+    Allowance, Caller, Entitlements, EntitlementsCapabilities, FreedBytes, SpaceAccessError,
+    StoreAsk, WriteAsk, WriteOperation,
 };
 
 /// Allows or refuses each call before Core locks a row.
@@ -24,15 +31,14 @@ pub trait CallerPolicy: Send + Sync {
 /// Allows every call; as Entitlements it rules on no operation and allows every store.
 pub struct AllowAll;
 
-/// A call as Core resolves it. The caller's tenant is the call's tenant.
+/// A call as its caller makes it, before Core reads anything of it. The caller's tenant is the call's tenant.
 #[derive(Clone, Copy, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct CallContext<'a> {
     pub caller: &'a Caller,
     pub operation: CallOperation,
-    // TODO(#531): carry the call's target, so a Host finds the space of a call that names only an item.
-    /// The space the call names, by slug or ID, if it names one.
-    pub space: Option<&'a str>,
+    /// Find its space with `space_of_target`.
+    pub target: CallTarget<'a>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -40,6 +46,34 @@ pub enum CallOperation {
     /// A read's catalog name, such as `list_tasks`.
     Read(&'static str),
     Write(WriteOperation),
+}
+
+/// What a call names, as it names it, before Core reads anything of the call.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CallTarget<'a> {
+    /// The call names no space or object, such as `list_spaces`, `create_space` or a tenant's write.
+    None,
+    /// An object a space holds, by its kind and ID, where the call names no space.
+    Object(TargetKind, &'a str),
+    /// A space by its slug or ID, as the call names it; a call that names a space and an object in it targets the space.
+    Space(&'a str),
+}
+
+/// The kind of object a call target names.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TargetKind {
+    File,
+    KnowledgeEntry,
+    Request,
+    Task,
+}
+
+/// A call target's space, as `space_of_target` answers it.
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TargetSpace {
+    pub id: String,
+    pub name: String,
 }
 
 impl CallerPolicy for AllowAll {
@@ -113,4 +147,93 @@ impl From<WriteOperation> for CallOperation {
     fn from(operation: WriteOperation) -> Self {
         Self::Write(operation)
     }
+}
+
+/// The space a target names or holds, with its name, when the caller is in it at any role; an agent is in its sponsor's spaces.
+/// `None` for no target, an unknown, malformed or foreign target, a key, or a deleted tenant; it locks and writes nothing.
+pub async fn space_of_target(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    target: CallTarget<'_>,
+) -> Result<Option<TargetSpace>> {
+    if target == CallTarget::None {
+        return Ok(None);
+    }
+    // The policy asks before Core checks that the tenant is live, so a deleted tenant answers none here.
+    let tenants = TenantRepository::builder().connection(transaction).build();
+    if tenants.by_id(&caller.tenant_id).await?.is_none() {
+        return Ok(None);
+    }
+    let Some(space) = target_space_row(transaction, caller, target).await? else {
+        return Ok(None);
+    };
+    let id = space.id.to_string();
+    // An agent acts through its sponsor's member row; capping its role never removes membership.
+    let member = MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_space_and_account(&id, caller.person_id())
+        .await?;
+    Ok(member.map(|_| TargetSpace {
+        id,
+        name: space.name,
+    }))
+}
+
+async fn target_space_row(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    target: CallTarget<'_>,
+) -> Result<Option<space::Model>> {
+    let tenant = caller.tenant_id.as_str();
+    let space_id = match target {
+        CallTarget::None => None,
+        CallTarget::Space(space) => {
+            // Postgres rejects NUL in text parameters; a malformed space target answers none.
+            if space.contains('\0') {
+                return Ok(None);
+            }
+            return match tenant_space(transaction, caller, space).await {
+                Ok((found, _)) => Ok(Some(found)),
+                Err(SpaceAccessError::NotFound) => Ok(None),
+                Err(error) => Err(error.into()),
+            };
+        }
+        CallTarget::Object(TargetKind::File, id) => {
+            AgentFileRepository::builder()
+                .connection(transaction)
+                .build()
+                .space_of(tenant, id)
+                .await?
+        }
+        CallTarget::Object(TargetKind::KnowledgeEntry, id) => {
+            KnowledgeRepository::builder()
+                .connection(transaction)
+                .build()
+                .space_of(tenant, id)
+                .await?
+        }
+        CallTarget::Object(TargetKind::Request, id) => {
+            PersonRequestRepository::builder()
+                .connection(transaction)
+                .build()
+                .space_of(tenant, id)
+                .await?
+        }
+        CallTarget::Object(TargetKind::Task, id) => TaskRepository::builder()
+            .connection(transaction)
+            .build()
+            .by_random_id(id)
+            .await?
+            .map(|task| task.space_id),
+    };
+    let Some(space_id) = space_id else {
+        return Ok(None);
+    };
+    Ok(SpaceRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_id(&space_id.to_string())
+        .await?
+        .filter(|found| Some(found.tenant_id) == stored_id(&caller.tenant_id)))
 }

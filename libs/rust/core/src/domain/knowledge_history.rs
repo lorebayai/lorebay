@@ -11,7 +11,7 @@ use crate::operation::OperationAccess;
 use crate::repository::{
     DeletedKnowledgeRow, KnowledgeRepository, KnowledgeVersionRepository, KnowledgeVersionRow,
 };
-use crate::{Caller, LibraryState, OperationHandle};
+use crate::{CallTarget, Caller, LibraryState, OperationHandle};
 
 use super::key::{KeyKind, format_key};
 use super::knowledge::named_entry;
@@ -51,7 +51,7 @@ pub async fn list_knowledge_versions(
         .run_read(
             caller,
             "get_knowledge_history",
-            Some(space),
+            CallTarget::Space(space),
             async |handle| {
                 let entry = history_entry(state, handle, caller, space, &target).await?;
                 let version = format!(
@@ -98,7 +98,7 @@ pub async fn read_knowledge_version(
         .run_read(
             caller,
             "get_knowledge_history",
-            Some(space),
+            CallTarget::Space(space),
             async |handle| {
                 let entry = history_entry(state, handle, caller, space, &target).await?;
                 let version = KnowledgeVersionRepository::builder()
@@ -121,35 +121,39 @@ pub async fn list_deleted_knowledge(
 ) -> Result<Page<DeletedKnowledgeEntry>, KnowledgeError> {
     options.validate()?;
     state
-        .run_read(caller, "list_knowledge", Some(space), async |handle| {
-            let space = history_space(state, handle, caller, space).await?;
-            let version = format!("knowledge-deleted-v1:{}", sha256_hex(&space));
-            let after = cursor_number(&options, caller, &version)?;
-            let mut rows = KnowledgeRepository::builder()
-                .connection(handle.transaction())
-                .build()
-                .list_deleted(&space, after, options.page_size + 1)
+        .run_read(
+            caller,
+            "list_knowledge",
+            CallTarget::Space(space),
+            async |handle| {
+                let space = history_space(state, handle, caller, space).await?;
+                let version = format!("knowledge-deleted-v1:{}", sha256_hex(&space));
+                let after = cursor_number(&options, caller, &version)?;
+                let mut rows = KnowledgeRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .list_deleted(&space, after, options.page_size + 1)
+                    .await?;
+                let has_more = rows.len() > options.page_size as usize;
+                rows.truncate(options.page_size as usize);
+                let next_cursor = rows.last().filter(|_| has_more).map(|row| {
+                    encode_cursor(&version, caller.person_id(), &row.number.to_string())
+                });
+                let names = person_names(
+                    &caller.tenant_id,
+                    handle,
+                    rows.iter().map(|row| row.applied_by.to_string()).collect(),
+                )
                 .await?;
-            let has_more = rows.len() > options.page_size as usize;
-            rows.truncate(options.page_size as usize);
-            let next_cursor = rows
-                .last()
-                .filter(|_| has_more)
-                .map(|row| encode_cursor(&version, caller.person_id(), &row.number.to_string()));
-            let names = person_names(
-                &caller.tenant_id,
-                handle,
-                rows.iter().map(|row| row.applied_by.to_string()).collect(),
-            )
-            .await?;
-            Ok(Page {
-                items: rows
-                    .into_iter()
-                    .map(|row| deleted_entry(row, &names))
-                    .collect::<Result<_, _>>()?,
-                next_cursor,
-            })
-        })
+                Ok(Page {
+                    items: rows
+                        .into_iter()
+                        .map(|row| deleted_entry(row, &names))
+                        .collect::<Result<_, _>>()?,
+                    next_cursor,
+                })
+            },
+        )
         .await
 }
 
