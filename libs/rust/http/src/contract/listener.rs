@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::future::{Future, pending};
 use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
@@ -7,7 +8,10 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use axum::body::{Body, Bytes};
-use axum::extract::{DefaultBodyLimit, FromRequestParts, RawPathParams, Request, State};
+use axum::extract::rejection::RawPathParamsRejection;
+use axum::extract::{
+    DefaultBodyLimit, FromRequestParts, MatchedPath, OriginalUri, RawPathParams, Request, State,
+};
 use axum::http::request::Parts;
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
@@ -20,6 +24,7 @@ use http::{HeaderMap, HeaderName};
 use http_body::{Body as HttpBody, Frame};
 use ipnet::IpNet;
 use lorebay_problem::Problem;
+use percent_encoding::percent_decode_str;
 use pin_project_lite::pin_project;
 use tokio::sync::watch;
 use tokio::time::{Instant, Sleep, sleep, sleep_until, timeout};
@@ -93,12 +98,30 @@ impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
 
 /// Stores the matched route's `{namespace}` segment, when it has one, as a [`TargetNamespace`] extension.
 pub async fn mark_target_namespace(parts: &mut Parts) {
-    let Ok(params) = RawPathParams::from_request_parts(parts, &()).await else {
-        return;
+    let slug = match RawPathParams::from_request_parts(parts, &()).await {
+        Ok(params) => params
+            .iter()
+            .find_map(|(name, slug)| (name == "namespace").then(|| slug.to_owned())),
+        Err(RawPathParamsRejection::InvalidUtf8InPathParam(_)) => {
+            // Axum discards all captures when any capture contains invalid UTF-8.
+            let (Some(route), Some(uri)) = (
+                parts.extensions.get::<MatchedPath>(),
+                parts.extensions.get::<OriginalUri>(),
+            ) else {
+                return;
+            };
+            route
+                .as_str()
+                .split('/')
+                .zip(uri.0.path().split('/'))
+                .find_map(|(segment, value)| (segment == "{namespace}").then_some(value))
+                .and_then(|value| percent_decode_str(value).decode_utf8().ok())
+                .map(Cow::into_owned)
+        }
+        Err(_) => None,
     };
-    if let Some((_, slug)) = params.iter().find(|(name, _)| *name == "namespace") {
-        let target = TargetNamespace(slug.to_owned());
-        parts.extensions.insert(target);
+    if let Some(slug) = slug {
+        parts.extensions.insert(TargetNamespace(slug));
     }
 }
 
