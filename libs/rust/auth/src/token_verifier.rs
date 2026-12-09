@@ -7,7 +7,7 @@ use sea_orm::{DatabaseConnection, TransactionTrait};
 use typed_builder::TypedBuilder;
 
 use crate::caller_resolver::{VerifierParts, map_verification_refusal};
-use crate::domain::access::{AccessError, verify_agent};
+use crate::domain::access::{AccessError, PersonSignIn, verify_agent};
 use crate::domain::account_deletion::refuse_deleted_account;
 use crate::domain::person_sign_in;
 use crate::domain::session::session_idle_cutoff;
@@ -19,8 +19,7 @@ use crate::repository::session::SessionRepository;
 pub trait TokenVerifier: Send + Sync {
     fn capabilities(&self) -> TokenVerifierCapabilities;
 
-    /// Returns `Ok(Some)` for a live token, `Ok(None)` for any other token, or `Err` carrying
-    /// `CallerError::AccountDeleted`, `TenantError`, or an unavailable database.
+    /// Returns `Ok(Some)` with the verified account, session, method, audiences and bound tenant for a live token, `Ok(None)` for any other token, or `Err` carrying `CallerError::AccountDeleted`, `TenantError`, or an unavailable database.
     fn verify<'a>(&'a self, bearer: &'a Secret<String>) -> BoxFuture<'a, Result<Option<Verified>>>;
 }
 
@@ -37,7 +36,10 @@ pub struct Verified {
     pub session: String,
     /// How the session was signed in.
     pub method: String,
-    pub audience: String,
+    /// The bases the token was issued for.
+    pub audiences: Vec<String>,
+    /// The tenant the sign-in is bound to; none for a browser session.
+    pub tenant: Option<String>,
 }
 
 /// Requires `Database`, `DatabaseConnection`, `Arc<Identity>` and `Arc<dyn Clock>` in `Parts`.
@@ -49,8 +51,8 @@ pub fn token_verifier(parts: &Parts) -> Result<Arc<dyn TokenVerifier>> {
     ))
 }
 
-const AGENT_SIGN_IN_METHOD: &str = "agent_sign_in";
-const CLI_SIGN_IN_METHOD: &str = "cli_sign_in";
+pub(crate) const AGENT_SIGN_IN_METHOD: &str = "agent_sign_in";
+pub(crate) const CLI_SIGN_IN_METHOD: &str = "cli_sign_in";
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -96,45 +98,46 @@ impl TokenVerifier for LocalTokenVerifier {
 }
 
 async fn verify_person_token(parts: &VerifierParts, claims: Claims) -> Result<Option<Verified>> {
-    let audience = claims.aud.clone();
-    match person_sign_in::verify(
-        &parts.database,
-        claims,
-        &parts.identity.org_tenant,
-        parts.clock.as_ref(),
-    )
-    .await
-    {
-        Ok(caller) => Ok(Some(
-            Verified::builder()
-                .account(caller.account_id)
-                .session(caller.person_sign_in_id)
-                .method(CLI_SIGN_IN_METHOD)
-                .audience(audience)
-                .build(),
-        )),
+    let audiences = claims.aud.clone();
+    let claim_tenant = claims.tenant_id.clone();
+    match person_sign_in::verify(&parts.database, claims, parts.clock.as_ref()).await {
+        Ok(caller) => {
+            if claim_tenant.as_deref() != Some(caller.tenant_id.as_str()) {
+                return Ok(None);
+            }
+            let (PersonSignIn::Cli(session) | PersonSignIn::Session(session)) = caller.sign_in;
+            Ok(Some(
+                Verified::builder()
+                    .account(caller.account_id)
+                    .session(session)
+                    .method(CLI_SIGN_IN_METHOD)
+                    .audiences(audiences)
+                    .tenant(Some(caller.tenant_id))
+                    .build(),
+            ))
+        }
         Err(error) => map_verification_refusal(error),
     }
 }
 
 async fn verify_agent_token(parts: &VerifierParts, claims: Claims) -> Result<Option<Verified>> {
-    let audience = claims.aud.clone();
-    match verify_agent(
-        &parts.connection,
-        claims,
-        &parts.identity.org_tenant,
-        parts.clock.as_ref(),
-    )
-    .await
-    {
-        Ok(caller) => Ok(Some(
-            Verified::builder()
-                .account(caller.account_id)
-                .session(caller.agent_sign_in_id)
-                .method(AGENT_SIGN_IN_METHOD)
-                .audience(audience)
-                .build(),
-        )),
+    let audiences = claims.aud.clone();
+    let claim_tenant = claims.tenant_id.clone();
+    match verify_agent(&parts.connection, claims, parts.clock.as_ref()).await {
+        Ok(caller) => {
+            if claim_tenant.as_deref() != Some(caller.tenant_id.as_str()) {
+                return Ok(None);
+            }
+            Ok(Some(
+                Verified::builder()
+                    .account(caller.account_id)
+                    .session(caller.agent_sign_in_id)
+                    .method(AGENT_SIGN_IN_METHOD)
+                    .audiences(audiences)
+                    .tenant(Some(caller.tenant_id))
+                    .build(),
+            ))
+        }
         Err(error) => map_verification_refusal(error),
     }
 }
@@ -144,6 +147,9 @@ async fn verify_browser_session(
     claims: Claims,
     clock: &dyn Clock,
 ) -> Result<Verified, AccessError> {
+    if claims.tenant_id.is_some() {
+        return Err(AccessError::Unauthorized);
+    }
     let account_id = stored_id(&claims.sub).ok_or(AccessError::Unauthorized)?;
     let session_id = stored_id(&claims.sid).ok_or(AccessError::Unauthorized)?;
     let now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
@@ -162,6 +168,7 @@ async fn verify_browser_session(
         .account(session.account_id.to_string())
         .session(session.id.to_string())
         .method(session.method)
-        .audience(claims.aud)
+        .audiences(claims.aud)
+        .tenant(None)
         .build())
 }

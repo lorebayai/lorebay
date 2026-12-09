@@ -144,7 +144,7 @@ async fn list_knowledge_versions_fails_when_caller_is_agent() {
                 )
                 .await,
                 StatusCode::FORBIDDEN,
-                "auth.person_required",
+                "caller.person_only",
             )
             .await;
         }
@@ -158,7 +158,7 @@ async fn list_knowledge_versions_fails_when_caller_is_agent() {
             )
             .await,
             StatusCode::FORBIDDEN,
-            "auth.person_required",
+            "caller.person_only",
         )
         .await;
     }
@@ -177,7 +177,7 @@ async fn list_knowledge_versions_fails_when_caller_is_agent() {
         )
         .await,
         StatusCode::FORBIDDEN,
-        "auth.person_required",
+        "caller.person_only",
     )
     .await;
 }
@@ -320,7 +320,7 @@ async fn list_deleted_knowledge_fails_when_caller_is_agent() {
     assert_problem(
         request(&server, &agent, Method::GET, &path, Value::Null).await,
         StatusCode::FORBIDDEN,
-        "auth.person_required",
+        "caller.person_only",
     )
     .await;
     seed(&server, &owner, "Guide").await;
@@ -328,7 +328,7 @@ async fn list_deleted_knowledge_fails_when_caller_is_agent() {
     assert_problem(
         request(&server, &agent, Method::GET, &path, Value::Null).await,
         StatusCode::FORBIDDEN,
-        "auth.person_required",
+        "caller.person_only",
     )
     .await;
     assert_eq!(list(&server, &agent, &knowledge_path()).await, json!([]));
@@ -628,7 +628,7 @@ async fn create_knowledge_entry_fails_when_caller_is_agent() {
         )
         .await,
         StatusCode::FORBIDDEN,
-        "auth.person_required",
+        "caller.person_only",
     )
     .await;
     seed(&server, &owner, "Guide").await;
@@ -648,7 +648,7 @@ async fn create_knowledge_entry_fails_when_caller_is_agent() {
             )
             .await,
             StatusCode::FORBIDDEN,
-            "auth.person_required",
+            "caller.person_only",
         )
         .await;
     }

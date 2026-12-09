@@ -2,23 +2,25 @@ use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
-use axum::http::HeaderMap;
+use axum::http::{Extensions, HeaderMap};
 use futures_util::future::BoxFuture;
 use lorebay_core::{Caller, CallerError, CallerResolver};
 use lorebay_database::Database;
-use lorebay_types::{Clock, Parts, Surface};
+use lorebay_http::ListenerKind;
+use lorebay_types::{Bases, Clock, Parts, Surface};
 use sea_orm::DatabaseConnection;
 use typed_builder::TypedBuilder;
 
 use crate::caller::bearer;
-use crate::domain::access::verify_agent;
-use crate::domain::person_sign_in::{self, LoginError};
-use crate::domain::token::TokenKind;
-use crate::{Identity, VerifiedCaller};
+use crate::domain::caller::load_verified_caller;
+use crate::domain::person_sign_in::LoginError;
+use crate::domain::{authorization_server_metadata, mcp_resource};
+use crate::token_verifier::{AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD, TokenVerifier};
+use crate::{Identity, OrgTenant, VerifiedCaller};
 
-/// Agent sign-ins alone may call this surface.
+/// Tokens whose audiences include the MCP base may call this surface.
 pub const MCP_SURFACE: Surface = Surface("mcp");
-/// Person and agent sign-ins may call this surface.
+/// Tokens whose audiences include the API base may call this surface; browser sessions require the Internal listener.
 pub const WEB_API_SURFACE: Surface = Surface("web_api");
 
 #[derive(Clone, TypedBuilder)]
@@ -57,18 +59,59 @@ impl Debug for VerifierParts {
     }
 }
 
-// TODO(#348): replace the per-surface sign-in rule with the token audience check.
-/// MCP_SURFACE accepts agents; WEB_API_SURFACE accepts either sign-in kind; other surfaces fail.
+#[derive(Clone, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct CallerAccess<'a> {
+    pub token_verifier: &'a dyn TokenVerifier,
+    pub bases: &'a Bases,
+    pub org_tenant: &'a OrgTenant,
+    pub connection: &'a DatabaseConnection,
+}
+
+impl Debug for CallerAccess<'_> {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
+        formatter
+            .debug_struct("CallerAccess")
+            .field("token_verifier", &"<TokenVerifier>")
+            .field("bases", &self.bases)
+            .field("org_tenant", &self.org_tenant)
+            .field("connection", &self.connection)
+            .finish()
+    }
+}
+
+/// Accepts tokens whose audiences include the surface's base (refusing browser sessions off Internal and unknown surfaces); requires `Arc<dyn TokenVerifier>`, `Bases`, `DatabaseConnection`, and `OrgTenant` (or `Arc<Identity>`) in `Parts`.
 pub fn caller_resolver(parts: &Parts, surface: Surface) -> Result<Arc<dyn CallerResolver>> {
     ensure!(
         matches!(surface, MCP_SURFACE | WEB_API_SURFACE),
         "unsupported caller surface: {}",
         surface.0
     );
-    Ok(Arc::new(SignInResolver {
-        parts: VerifierParts::from_parts(parts)?,
-        surface,
-    }))
+    let org_tenant = parts
+        .get::<OrgTenant>()
+        .or_else(|| {
+            parts
+                .get::<Arc<Identity>>()
+                .map(|identity| identity.org_tenant.clone())
+        })
+        .context("missing OrgTenant")?;
+    Ok(Arc::new(
+        SignInResolver::builder()
+            .token_verifier(
+                parts
+                    .get::<Arc<dyn TokenVerifier>>()
+                    .context("missing TokenVerifier")?,
+            )
+            .bases(parts.get::<Bases>().context("missing Bases")?)
+            .org_tenant(org_tenant)
+            .connection(
+                parts
+                    .get::<DatabaseConnection>()
+                    .context("missing DatabaseConnection")?,
+            )
+            .surface(surface)
+            .build(),
+    ))
 }
 
 pub(crate) fn map_verification_refusal<T>(error: impl Into<LoginError>) -> Result<Option<T>> {
@@ -80,56 +123,101 @@ pub(crate) fn map_verification_refusal<T>(error: impl Into<LoginError>) -> Resul
     }
 }
 
+pub(crate) async fn authenticate(
+    access: &CallerAccess<'_>,
+    headers: &HeaderMap,
+    extensions: &Extensions,
+    surface: Surface,
+) -> Result<Option<VerifiedCaller>> {
+    let Some(token) = bearer(headers) else {
+        return Ok(None);
+    };
+    let Some(verified) = access.token_verifier.verify(&token).await? else {
+        return Ok(None);
+    };
+    let Some(expected_base) = surface_base(surface, access.bases) else {
+        return Ok(None);
+    };
+    if !verified.audiences.iter().any(|aud| aud == &expected_base) {
+        return Ok(None);
+    }
+    let is_browser = !matches!(
+        verified.method.as_str(),
+        AGENT_SIGN_IN_METHOD | CLI_SIGN_IN_METHOD
+    );
+    if is_browser && extensions.get::<ListenerKind>() != Some(&ListenerKind::Internal) {
+        return Ok(None);
+    }
+    // TODO(#351): serve MCP at each namespace's address instead of checking the bootstrap org.
+    if surface == MCP_SURFACE
+        && (verified.tenant.is_none() || verified.tenant.as_deref() != access.org_tenant.get())
+    {
+        return Ok(None);
+    }
+    match load_verified_caller(access.connection, access.org_tenant, verified).await {
+        Ok(caller) => Ok(Some(caller)),
+        Err(error) => map_verification_refusal(error),
+    }
+}
+
+fn surface_base(surface: Surface, bases: &Bases) -> Option<String> {
+    if surface == WEB_API_SURFACE {
+        Some(authorization_server_metadata(bases).issuer)
+    } else if surface == MCP_SURFACE {
+        Some(mcp_resource(bases))
+    } else {
+        None
+    }
+}
+
+#[derive(Clone, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct SignInResolver {
-    parts: VerifierParts,
+    token_verifier: Arc<dyn TokenVerifier>,
+    bases: Bases,
+    org_tenant: OrgTenant,
+    connection: DatabaseConnection,
     surface: Surface,
 }
 
+impl Debug for SignInResolver {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
+        formatter
+            .debug_struct("SignInResolver")
+            .field("token_verifier", &"<TokenVerifier>")
+            .field("bases", &self.bases)
+            .field("org_tenant", &self.org_tenant)
+            .field("connection", &self.connection)
+            .field("surface", &self.surface)
+            .finish()
+    }
+}
+
 impl CallerResolver for SignInResolver {
-    fn resolve<'a>(&'a self, headers: &'a HeaderMap) -> BoxFuture<'a, Result<Option<Caller>>> {
+    fn resolve<'a>(
+        &'a self,
+        headers: &'a HeaderMap,
+        extensions: &'a Extensions,
+    ) -> BoxFuture<'a, Result<Option<Caller>>> {
         Box::pin(async move {
-            let Some(value) = bearer(headers) else {
-                return Ok(None);
-            };
-            let Ok(claims) = self
-                .parts
-                .identity
-                .tokens
-                .decode(value, self.parts.clock.as_ref())
+            let access = CallerAccess::builder()
+                .token_verifier(self.token_verifier.as_ref())
+                .bases(&self.bases)
+                .org_tenant(&self.org_tenant)
+                .connection(&self.connection)
+                .build();
+            let Some(caller) = authenticate(&access, headers, extensions, self.surface).await?
             else {
                 return Ok(None);
             };
-            if claims.kind == TokenKind::BrowserSession {
-                return Ok(None);
+            if let VerifiedCaller::Agent(agent) = &caller {
+                tracing::debug!(
+                    account_id = %agent.account_id,
+                    agent_sign_in_id = %agent.agent_sign_in_id,
+                    "authenticated agent caller"
+                );
             }
-            if self.surface == MCP_SURFACE || claims.kind == TokenKind::AgentSignIn {
-                return match verify_agent(
-                    &self.parts.connection,
-                    claims,
-                    &self.parts.identity.org_tenant,
-                    self.parts.clock.as_ref(),
-                )
-                .await
-                {
-                    Ok(caller) => {
-                        tracing::debug!(account_id = %caller.account_id, agent_sign_in_id = %caller.agent_sign_in_id,
-                            "authenticated agent caller");
-                        Ok(Some(VerifiedCaller::Agent(caller).library_caller()))
-                    }
-                    Err(error) => map_verification_refusal(error),
-                };
-            }
-            match person_sign_in::verify(
-                &self.parts.database,
-                claims,
-                &self.parts.identity.org_tenant,
-                self.parts.clock.as_ref(),
-            )
-            .await
-            {
-                Ok(caller) => Ok(Some(VerifiedCaller::Person(caller).library_caller())),
-                Err(error) => map_verification_refusal(error),
-            }
+            Ok(Some(caller.library_caller()))
         })
     }
 }

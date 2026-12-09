@@ -114,7 +114,6 @@ fn unused_condition(created_before: i64) -> Result<Condition, DbErr> {
     let referenced_clients = Query::select()
         .column(oauth_code::Column::OauthClientId)
         .from(oauth_code::Entity)
-        .and_where(oauth_code::Column::OauthClientId.is_not_null())
         .to_owned();
     Ok(Condition::all()
         .add(Column::FirstAuthorizedAt.is_null())

@@ -172,10 +172,8 @@ impl Server {
     }
 
     pub async fn login_as(&self, username: &str) -> Output {
-        let mut command = self.cli(&["login", &self.url, "--no-browser", "--output", "json"]);
-        command.env("LOREBAY_HOME", self.directory.path().join(username));
-        let login = SigningIn::start(command.spawn().unwrap()).await;
-        self.decide_as(&login.link, "approve", username).await;
+        let login = self.device_signing_in_as(username).await;
+        self.decide_device_as(&login, "approve", username).await;
         let output = login.finish().await;
         assert_success(&output);
         output
@@ -201,7 +199,17 @@ impl Server {
         DeviceSigningIn::start(child).await
     }
 
+    async fn device_signing_in_as(&self, username: &str) -> DeviceSigningIn {
+        let mut command = self.cli(&["login", &self.url, "--device", "--output", "json"]);
+        command.env("LOREBAY_HOME", self.directory.path().join(username));
+        DeviceSigningIn::start(command.spawn().unwrap()).await
+    }
+
     pub async fn decide_device(&self, login: &DeviceSigningIn, decision: &str) {
+        self.decide_device_as(login, decision, &self.username).await;
+    }
+
+    async fn decide_device_as(&self, login: &DeviceSigningIn, decision: &str, username: &str) {
         assert_eq!(
             self.client
                 .get(login.link.clone())
@@ -211,7 +219,7 @@ impl Server {
                 .status(),
             StatusCode::OK
         );
-        let person = self.person().await;
+        let person = self.person_as(username).await;
         let read = self
             .json(
                 Method::POST,
@@ -238,10 +246,8 @@ impl Server {
     }
 
     pub async fn login(&self) -> Output {
-        let login = self
-            .signing_in(&["login", &self.url, "--no-browser", "--output", "json"])
-            .await;
-        self.decide(&login.link, "approve").await;
+        let login = self.device_signing_in().await;
+        self.decide_device(&login, "approve").await;
         let output = login.finish().await;
         assert_success(&output);
         output
@@ -345,7 +351,7 @@ impl Server {
                 json!({
             "client_id": client["client_id"], "redirect_uri": REDIRECT, "response_type": "code",
             "code_challenge": CHALLENGE, "code_challenge_method": "S256", "decision": "approve",
-            "agent_name": name}),
+            "agent_name": name, "resource": format!("{}/mcp", self.url)}),
                 person["access_token"].as_str(),
             )
             .await;

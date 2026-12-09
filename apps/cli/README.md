@@ -17,8 +17,6 @@ The installed `lorebay` takes the arguments below in place of
 
 ```bash
 moon run apps/cli:format apps/cli:lint apps/cli:build apps/cli:integration
-cargo run -p lorebay-cli -- login lorebay.example.com
-cargo run -p lorebay-cli -- login https://lorebay.example.com --no-browser
 cargo run -p lorebay-cli -- login https://lorebay.example.com/api --device
 cargo run -p lorebay-cli -- agent list --page-size 20 --output json
 cargo run -p lorebay-cli -- agent list --cursor '<cursor>'

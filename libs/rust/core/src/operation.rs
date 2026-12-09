@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use anyhow::Result as InterfaceResult;
 use futures_util::future::BoxFuture;
-use http::HeaderMap;
+use http::{Extensions, HeaderMap};
 use sea_orm::DatabaseTransaction;
 use tokio::sync::Mutex;
 use typed_builder::TypedBuilder;
@@ -50,6 +50,7 @@ pub trait CallerResolver: Send + Sync {
     fn resolve<'a>(
         &'a self,
         headers: &'a HeaderMap,
+        extensions: &'a Extensions,
     ) -> BoxFuture<'a, InterfaceResult<Option<Caller>>>;
 }
 
@@ -124,8 +125,12 @@ impl LibraryState {
         &self.settings
     }
 
-    pub async fn resolve_caller(&self, headers: &HeaderMap) -> InterfaceResult<Option<Caller>> {
-        self.caller.resolve(headers).await
+    pub async fn resolve_caller(
+        &self,
+        headers: &HeaderMap,
+        extensions: &Extensions,
+    ) -> InterfaceResult<Option<Caller>> {
+        self.caller.resolve(headers, extensions).await
     }
 
     pub async fn run_write<T, E: From<anyhow::Error>>(

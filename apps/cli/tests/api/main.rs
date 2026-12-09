@@ -13,4 +13,3 @@ mod device;
     reason = "Parked scenario modules are the only callers of some helpers."
 )]
 mod helpers;
-mod login;

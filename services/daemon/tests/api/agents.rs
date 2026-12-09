@@ -467,11 +467,11 @@ async fn assert_agent_not_found(response: Response, name: &str) -> Value {
 }
 
 async fn assert_person_required(response: Response) {
-    let body = assert_problem(response, StatusCode::FORBIDDEN, "auth.person_required").await;
+    let body = assert_problem(response, StatusCode::FORBIDDEN, "caller.person_only").await;
     assert_eq!(
         body,
         json!({"type": "about:blank", "title": "A person's sign-in is required",
-        "status": 403, "code": "auth.person_required", "errors": []})
+        "status": 403, "code": "caller.person_only", "errors": []})
     );
 }
 

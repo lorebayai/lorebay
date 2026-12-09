@@ -65,6 +65,18 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- **Breaking:** an agent's authorization request requires `resource` naming a
+  namespace's MCP address (`invalid_target` when missing, malformed, unknown, or
+  outside the caller's namespaces) and binds the issued code and agent sign-in
+  to that tenant; `lorebay-cli` is refused at the authorization endpoint
+  (`unauthorized_client`) and signs in with `lorebay login --device`;
+  person-only refusals answer `caller.person_only`.
+- **Breaking:** access tokens carry `aud` as a JSON array (`[MCP base, API
+  base]` for agents, `[API base]` for CLI and browser sessions) and `tenant_id`
+  on CLI and agent tokens; browser session tokens and session refreshes are
+  accepted on the Internal listener only; `oauth_code` drops
+  `person_sign_in_id` and makes `oauth_client_id` and `agent_name` required
+  (recreate existing databases).
 - `users_file` entries (one entry per sequence item) are checked against the
   tenant slug rules, repeats and the effective org slug, naming the file path,
   line number, username and reason on failure.
@@ -285,6 +297,17 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** `Verified.audience` is replaced by `audiences: Vec<String>` and
+  `Verified` gains `tenant: Option<String>`; `AuthState` gains `token_verifier:
+  Arc<dyn TokenVerifier>`, which `lorebay_auth::state(&Parts)` reads from
+  `Parts`; `caller_resolver(&Parts, Surface)` reads `Arc<dyn TokenVerifier>`,
+  `Bases`, `DatabaseConnection`, and `OrgTenant` (or `Arc<Identity>`) from
+  `Parts` and checks the surface's base in `audiences` plus
+  `ListenerKind::Internal` for browser sessions;
+  `PersonCaller.person_sign_in_id` is replaced by `sign_in: PersonSignIn`
+  (`Cli` or `Session`); `CallerResolver::resolve` takes `&Extensions` beside
+  `&HeaderMap`; `CallerError::PersonRequired` and `AuthError::PersonRequired`
+  return `caller.person_only`.
 - **Breaking:** Core reads every Space role and membership from its
   `member` table: `SpaceRoles` and `LibraryInterfaces.roles` are removed.
   `create_space` no longer takes the creator's role; like

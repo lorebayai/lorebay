@@ -11,19 +11,18 @@ pub struct Model {
     pub code_hash: String,
     pub account_id: Uuid,
     pub tenant_id: Uuid,
-    pub oauth_client_id: Option<Uuid>,
+    pub oauth_client_id: Uuid,
     #[sea_orm(column_type = "Text")]
     pub redirect_uri: String,
     #[sea_orm(column_type = "Text")]
     pub code_challenge: String,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub agent_name: Option<String>,
+    #[sea_orm(column_type = "Text")]
+    pub agent_name: String,
     pub replaces_sign_in_id: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
     pub expires_at: DateTimeWithTimeZone,
     pub exchanged_at: Option<DateTimeWithTimeZone>,
     pub agent_sign_in_id: Option<Uuid>,
-    pub person_sign_in_id: Option<Uuid>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -60,14 +59,6 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     OauthClient,
-    #[sea_orm(
-        belongs_to = "super::person_sign_in::Entity",
-        from = "Column::PersonSignInId",
-        to = "super::person_sign_in::Column::Id",
-        on_update = "NoAction",
-        on_delete = "SetNull"
-    )]
-    PersonSignIn,
 }
 
 impl Related<super::account::Entity> for Entity {
@@ -79,12 +70,6 @@ impl Related<super::account::Entity> for Entity {
 impl Related<super::oauth_client::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::OauthClient.def()
-    }
-}
-
-impl Related<super::person_sign_in::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::PersonSignIn.def()
     }
 }
 

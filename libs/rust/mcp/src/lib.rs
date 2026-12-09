@@ -258,7 +258,10 @@ async fn authenticated(
     mut request: Request,
     handle: impl AsyncFnOnce(Request) -> Response,
 ) -> Response {
-    let caller = match state.resolve_caller(request.headers()).await {
+    let caller = match state
+        .resolve_caller(request.headers(), request.extensions())
+        .await
+    {
         Ok(Some(caller)) => caller,
         Ok(None) => return challenge(state),
         Err(error) => {

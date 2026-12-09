@@ -37,8 +37,6 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     AccountPerson,
-    #[sea_orm(has_many = "super::oauth_code::Entity")]
-    OauthCode,
     #[sea_orm(has_many = "super::refresh_token_history::Entity")]
     RefreshTokenHistory,
 }
@@ -46,12 +44,6 @@ pub enum Relation {
 impl Related<super::account_person::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::AccountPerson.def()
-    }
-}
-
-impl Related<super::oauth_code::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::OauthCode.def()
     }
 }
 

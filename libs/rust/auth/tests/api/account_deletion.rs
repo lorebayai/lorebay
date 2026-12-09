@@ -241,7 +241,8 @@ async fn authorization_answers_name_taken_when_agent_name_in_other_org() -> Resu
                     "code_challenge_method": "S256",
                     "decision": "approve",
                     "agent_name": "alice-org-a",
-                    "replace_existing": true
+                    "replace_existing": true,
+                    "resource": creds_b.state.bases.mcp.as_str().trim_end_matches('/')
                 }),
                 Some(token(&creds_b.alice.cli)?),
             )
@@ -1040,6 +1041,14 @@ async fn assert_s5_auth_refusals(creds: &OrgCreds, session: &Value) -> Result<()
     .await?;
     assert_auth_deleted(
         &creds.state,
+        Method::DELETE,
+        "/sign-in",
+        json!({}),
+        Some(token(session)?),
+    )
+    .await?;
+    assert_auth_deleted(
+        &creds.state,
         Method::POST,
         "/sign-in/refresh",
         json!({ "refresh_token": refresh(session)? }),
@@ -1054,9 +1063,14 @@ async fn assert_s5_auth_refusals(creds: &OrgCreds, session: &Value) -> Result<()
         None,
     )
     .await?;
+    assert_s5_session_creation_refused(&creds.state).await?;
+    assert_deleted_tokens_refused(&creds.parts, &[token(&creds.alice.cli)?, token(session)?]).await
+}
+
+async fn assert_s5_session_creation_refused(state: &AuthState) -> Result<()> {
     let session_err = response_json(
         auth_request(
-            &creds.state,
+            state,
             Method::POST,
             "/me/sessions",
             json!({ "method": "password", "login": "alice", "password": "test-password" }),
@@ -1069,7 +1083,7 @@ async fn assert_s5_auth_refusals(creds: &OrgCreds, session: &Value) -> Result<()
     assert_eq!(session_err["code"], "caller.account_deleted");
     assert_eq!(session_err["detail"], "This account was deleted.");
     assert_eq!(session_err["exit_code"], 3);
-    assert_deleted_tokens_refused(&creds.parts, &[token(&creds.alice.cli)?, token(session)?]).await
+    Ok(())
 }
 
 async fn assert_deleted_tokens_refused(parts: &Parts, bearers: &[&str]) -> Result<()> {

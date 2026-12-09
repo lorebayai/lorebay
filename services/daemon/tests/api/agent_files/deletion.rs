@@ -50,7 +50,7 @@ async fn delete_agent_file_fails_when_caller_is_agent() {
         assert_problem(
             remove(&server, &agent, space, &task, &file_key(1)).await,
             StatusCode::FORBIDDEN,
-            "auth.person_required",
+            "caller.person_only",
         )
         .await;
     }

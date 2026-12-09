@@ -2,7 +2,7 @@ use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
-use lorebay_http::{ClientIp, Envelope};
+use lorebay_http::{ClientIp, Envelope, ListenerKind};
 use lorebay_problem::FieldError;
 use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
@@ -10,7 +10,7 @@ use typed_builder::TypedBuilder;
 
 use crate::AuthState;
 use crate::domain::caller::VerifiedCaller;
-use crate::domain::person_sign_in::{self, Tokens};
+use crate::domain::person_sign_in::{self, RefreshListener, Tokens};
 use crate::error::{AuthError, invalid_json};
 use crate::oauth::no_store_headers;
 
@@ -80,12 +80,22 @@ pub(crate) async fn log_in(
 
 pub(crate) async fn refresh(
     State(state): State<AuthState>,
+    listener: Option<Extension<ListenerKind>>,
     request: Result<Json<RefreshRequest>, JsonRejection>,
 ) -> Result<Response, AuthError> {
     let Json(request) = request.map_err(invalid_json)?;
     validate_field("refresh_token", request.refresh_token.expose())?;
-    let tokens =
-        person_sign_in::refresh(&state, &state.database, request.refresh_token.expose()).await?;
+    let listener = match listener {
+        Some(Extension(ListenerKind::Internal)) => RefreshListener::Internal,
+        _ => RefreshListener::External,
+    };
+    let tokens = person_sign_in::refresh(
+        &state,
+        &state.database,
+        request.refresh_token.expose(),
+        listener,
+    )
+    .await?;
     Ok((
         no_store_headers(),
         Envelope::<TokenResponse>::builder().data(tokens).build(),
@@ -97,7 +107,7 @@ pub(crate) async fn log_out(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
 ) -> Result<Envelope<()>, AuthError> {
-    person_sign_in::log_out(&state.database, caller).await?;
+    person_sign_in::log_out(&state, &state.database, caller).await?;
     Ok(Envelope::builder().data(()).build())
 }
 

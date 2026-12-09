@@ -21,12 +21,15 @@ exports browser session routes (`POST /me/sessions`) for the Internal
 listener; `oauth_routes()` exports the root OAuth and authorization metadata
 routes. `ConsentPages` lets a host supply its authorization and device
 verification pages. The default returns 501 when no page is provided.
-`caller_resolver(&Parts, Surface)` and `token_verifier(&Parts)` require
-`Database`, `DatabaseConnection`, `Arc<Identity>` and `Arc<dyn Clock>` in
-`Parts`; `caller_resolver` accepts agent sign-ins for `MCP_SURFACE` and person
-or agent sign-ins for `WEB_API_SURFACE` (refusing browser sessions and unknown
-surfaces), while `token_verifier` checks local access tokens of all three
-kinds. `UsersFileAccounts` implements
+`token_verifier(&Parts)` requires `Database`, `DatabaseConnection`,
+`Arc<Identity>` and `Arc<dyn Clock>` in `Parts` and checks local access tokens
+of all three kinds, reporting each token's audiences and bound tenant.
+`state(&Parts)` requires `Arc<dyn TokenVerifier>` in `Parts`.
+`caller_resolver(&Parts, Surface)` requires `Arc<dyn TokenVerifier>`, `Bases`,
+`DatabaseConnection` and `OrgTenant` (or `Arc<Identity>`) in `Parts`; it takes
+a token only when its audiences hold the surface's base (the API base for
+`WEB_API_SURFACE`, the MCP base for `MCP_SURFACE`), and takes a browser
+session's token on the Internal listener only. `UsersFileAccounts` implements
 `AccountStore` (password verification only) and `apply(&state, org_tenant_id)`
 syncs users through a Host-supplied `UsersFileAccountMap`. Each new name gets
 an account, map row and personal namespace (slug equal to the username), with
@@ -48,9 +51,9 @@ link share lock before credential row locks and mutations, including replay
 revocation.
 Device requests without an account remain global; exchange rechecks their
 binding under the request lock. CLI sign-ins bind their tenant, linked person,
-`Lorebay CLI` device name and `last_used_at` across password, code and device
-flows; OAuth codes, approved device requests and agent sign-ins also bind their
-tenant, and refresh keeps those bindings. Browser session creation locks the
+`Lorebay CLI` device name and `last_used_at` across password and device flows;
+agent authorization codes and agent sign-ins also bind their tenant, and refresh
+keeps those bindings. Browser session creation locks the
 account `FOR NO KEY UPDATE`, inserts a `session` row and upserts the `device`
 row under `CreateSession` with `WriteScope::Account`, leaving existing
 sessions live and resetting only the source address rate limit on commit.

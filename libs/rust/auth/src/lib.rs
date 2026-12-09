@@ -8,7 +8,7 @@ pub use consent_pages::*;
 
 // TODO(#348): replace these sign-in contracts with the identity ports.
 pub use domain::{
-    access::{AgentCaller, PersonCaller},
+    access::{AgentCaller, PersonCaller, PersonSignIn},
     account_deletion::{AccountDeletionError, delete_account},
     caller::{PersonCallerError, VerifiedCaller},
     credential_cleanup::{CredentialCleanupError, RemovedCredentials, remove_expired_credentials},

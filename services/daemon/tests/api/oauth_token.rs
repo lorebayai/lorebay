@@ -7,7 +7,7 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::helpers::{
-    PKCE_VERIFIER, REDIRECT_URI, Server, Settings, api, assert_taken, decode_claims,
+    PKCE_VERIFIER, REDIRECT_URI, Server, Settings, api, assert_taken, decode_claims, oauth,
 };
 
 mod postgres;
@@ -49,33 +49,6 @@ async fn exchange_code_returns_access_and_refresh_tokens() {
     let refreshed_claims = self::claims(&refreshed);
     assert_eq!(claims["sid"], refreshed_claims["sid"]);
     assert_eq!(claims["sub"], refreshed_claims["sub"]);
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn exchange_code_creates_person_sign_in_when_client_is_cli() {
-    let server = Server::start().await;
-    let code = server.approve_code(CLI_CLIENT, None).await;
-    let tokens = assert_tokens(server.exchange_code(CLI_CLIENT, &code).await).await;
-    let claims = claims(&tokens);
-    assert_eq!(claims["kind"], "person_sign_in");
-    let sub = claims["sub"].as_str().unwrap();
-    assert_eq!(Uuid::parse_str(sub).unwrap().hyphenated().to_string(), sub);
-    assert_person(&server, &tokens).await;
-    assert_eq!(
-        server
-            .log_out(tokens["access_token"].as_str())
-            .await
-            .status(),
-        StatusCode::OK
-    );
-    assert_oauth_error(
-        server
-            .refresh_oauth(CLI_CLIENT, tokens["refresh_token"].as_str().unwrap())
-            .await,
-        "invalid_grant",
-    )
-    .await;
     server.stop().await;
 }
 
@@ -170,6 +143,7 @@ async fn exchange_code_fails_when_persisted_agent_name_is_too_long() {
             &client,
             Some("Pending"),
             person["access_token"].as_str().unwrap(),
+            None,
         )
         .await;
     server
@@ -253,7 +227,7 @@ async fn exchange_code_replaces_old_agent_sign_in_when_person_chose_to_replace()
             .await,
     )
     .await;
-    assert_taken(submit(&server, decision(&client), &person).await).await;
+    assert_taken(submit(&server, decision(&server, &client), &person).await).await;
     server.stop().await;
 }
 
@@ -328,7 +302,7 @@ async fn exchange_code_succeeds_when_replaced_agent_sign_in_was_removed() {
         .await;
     timeout(Duration::from_secs(5), async {
         loop {
-            let response = submit(&server, decision(&client), &person).await;
+            let response = submit(&server, decision(&server, &client), &person).await;
             if response.status() == StatusCode::OK {
                 approved_code(response).await;
                 break;
@@ -356,7 +330,7 @@ async fn exchange_code_succeeds_when_replaced_agent_sign_in_was_removed() {
             .await,
     )
     .await;
-    assert_taken(submit(&server, decision(&client), &person).await).await;
+    assert_taken(submit(&server, decision(&server, &client), &person).await).await;
     server.stop().await;
 }
 
@@ -446,8 +420,7 @@ async fn refresh_token_ends_agent_sign_in_when_refresh_token_was_already_exchang
 async fn refresh_token_renews_person_sign_in_when_client_is_cli() {
     let server =
         Server::start_with_settings(Settings::builder().refresh_seconds(3_u64).build()).await;
-    let code = server.approve_code(CLI_CLIENT, None).await;
-    let mut tokens = assert_tokens(server.exchange_code(CLI_CLIENT, &code).await).await;
+    let mut tokens = server.tokens().await;
     let oldest_refresh = tokens["refresh_token"].as_str().unwrap().to_owned();
     for _ in 0..2 {
         sleep(RENEWAL_WAIT).await;
@@ -484,8 +457,7 @@ async fn refresh_token_ends_person_sign_in_when_cli_refresh_token_was_already_ex
     let other = server.register_client("Other client").await;
     let independent = server.tokens().await;
     for client in [CLI_CLIENT, other.as_str(), "unknown-client"] {
-        let code = server.approve_code(CLI_CLIENT, None).await;
-        let tokens = assert_tokens(server.exchange_code(CLI_CLIENT, &code).await).await;
+        let tokens = server.tokens().await;
         let refreshed = assert_tokens(
             server
                 .refresh_oauth(CLI_CLIENT, tokens["refresh_token"].as_str().unwrap())
@@ -522,8 +494,7 @@ async fn refresh_token_ends_person_sign_in_when_cli_refresh_token_was_already_ex
 #[tokio::test]
 async fn refresh_token_ends_person_sign_in_when_refreshes_race_across_endpoints() {
     let server = Server::start().await;
-    let code = server.approve_code(CLI_CLIENT, None).await;
-    let tokens = assert_tokens(server.exchange_code(CLI_CLIENT, &code).await).await;
+    let tokens = server.tokens().await;
     let refresh = tokens["refresh_token"].as_str().unwrap();
     let (web, oauth) = tokio::join!(
         server.refresh(refresh),
@@ -594,8 +565,7 @@ async fn refresh_token_fails_when_client_differs() {
         assert_oauth_error(server.refresh_oauth(client, refresh).await, "invalid_grant").await;
     }
     assert_tokens(server.refresh_oauth(&agent.client_id, refresh).await).await;
-    let code = server.approve_code(CLI_CLIENT, None).await;
-    let tokens = assert_tokens(server.exchange_code(CLI_CLIENT, &code).await).await;
+    let tokens = server.tokens().await;
     let refresh = tokens["refresh_token"].as_str().unwrap();
     assert_oauth_error(
         server.refresh_oauth(&agent.client_id, refresh).await,
@@ -610,8 +580,7 @@ async fn refresh_token_fails_when_client_differs() {
 #[tokio::test]
 async fn refresh_token_fails_when_person_sign_in_is_expired() {
     let server = Server::start().await;
-    let code = server.approve_code(CLI_CLIENT, None).await;
-    let tokens = assert_tokens(server.exchange_code(CLI_CLIENT, &code).await).await;
+    let tokens = server.tokens().await;
     server.expire_person_sign_ins().await;
     assert_oauth_error(
         server
@@ -628,22 +597,30 @@ async fn token_grants_fail_when_resource_is_not_lorebay() {
     let server = Server::start().await;
     let client = server.register_client("Example client").await;
     let code = server.approve_code(&client, None).await;
+    let nobody = format!("{}/nobody", server.mcp_resource);
+    let team = format!("{}/team", server.mcp_resource);
     let mut form = exchange_form(&client, &code);
-    form.push(("resource", "https://untrusted.invalid/mcp"));
-    assert_oauth_error(server.token_request(&form).await, "invalid_target").await;
-    form.pop();
-    form.push(("resource", ""));
-    assert_oauth_error(server.token_request(&form).await, "invalid_target").await;
+    for bad in ["https://untrusted.invalid/mcp", "", nobody.as_str()] {
+        form.push(("resource", bad));
+        assert_oauth_error(server.token_request(&form).await, "invalid_target").await;
+        form.pop();
+    }
     let issuer = format!("http://{}/api", server.address);
-    form.pop();
     form.push(("resource", &issuer));
     let tokens = assert_tokens(server.token_request(&form).await).await;
+    let team_code = server.approve_code(&client, Some("Team resource")).await;
+    let mut team_form = exchange_form(&client, &team_code);
+    team_form.push(("resource", &team));
+    let team_tokens = assert_tokens(server.token_request(&team_form).await).await;
     let mut refresh = vec![
         ("grant_type", "refresh_token"),
         ("client_id", client.as_str()),
         ("refresh_token", tokens["refresh_token"].as_str().unwrap()),
         ("resource", "https://untrusted.invalid/mcp"),
     ];
+    assert_oauth_error(server.token_request(&refresh).await, "invalid_target").await;
+    refresh.pop();
+    refresh.push(("resource", &nobody));
     assert_oauth_error(server.token_request(&refresh).await, "invalid_target").await;
     refresh.pop();
     refresh.push(("resource", &issuer));
@@ -654,6 +631,189 @@ async fn token_grants_fail_when_resource_is_not_lorebay() {
                 ("grant_type", "refresh_token"),
                 ("client_id", &client),
                 ("refresh_token", renewed["refresh_token"].as_str().unwrap()),
+            ])
+            .await,
+    )
+    .await;
+    assert_tokens(
+        server
+            .token_request(&[
+                ("grant_type", "refresh_token"),
+                ("client_id", &client),
+                (
+                    "refresh_token",
+                    team_tokens["refresh_token"].as_str().unwrap(),
+                ),
+                ("resource", &team),
+            ])
+            .await,
+    )
+    .await;
+    assert_mismatched_namespace_token_grant(&server, &client).await;
+    server.stop().await;
+}
+
+async fn assert_mismatched_namespace_token_grant(server: &Server, client: &str) {
+    let person = server.tokens().await;
+    let person_token = person["access_token"].as_str().unwrap();
+    let team = format!("{}/team", server.mcp_resource);
+    let personal = format!("{}/alice", server.mcp_resource);
+    let code = server
+        .approve_code_for(client, Some("Scoped"), person_token, Some(&team))
+        .await;
+    let mut mismatch_code = exchange_form(client, &code);
+    mismatch_code.push(("resource", &personal));
+    assert_oauth_error(server.token_request(&mismatch_code).await, "invalid_target").await;
+    let mut matching_code = exchange_form(client, &code);
+    matching_code.push(("resource", &team));
+    let tokens = assert_tokens(server.token_request(&matching_code).await).await;
+    let refresh = tokens["refresh_token"].as_str().unwrap();
+    assert_oauth_error(
+        server
+            .token_request(&[
+                ("grant_type", "refresh_token"),
+                ("client_id", client),
+                ("refresh_token", refresh),
+                ("resource", &personal),
+            ])
+            .await,
+        "invalid_target",
+    )
+    .await;
+    let rotated = assert_tokens(
+        server
+            .token_request(&[
+                ("grant_type", "refresh_token"),
+                ("client_id", client),
+                ("refresh_token", refresh),
+                ("resource", &team),
+            ])
+            .await,
+    )
+    .await;
+    assert_mismatched_replay_preserves_sign_in(
+        server,
+        client,
+        refresh,
+        rotated["refresh_token"].as_str().unwrap(),
+    )
+    .await;
+    assert_mismatched_replay_preserves_cli_sign_in(server, &person).await;
+    assert_mismatched_device_poll_preserves_interval().await;
+}
+
+async fn assert_mismatched_replay_preserves_sign_in(
+    server: &Server,
+    client: &str,
+    old_refresh: &str,
+    current_refresh: &str,
+) {
+    let team = format!("{}/team", server.mcp_resource);
+    let personal = format!("{}/alice", server.mcp_resource);
+    assert_oauth_error(
+        server
+            .token_request(&[
+                ("grant_type", "refresh_token"),
+                ("client_id", client),
+                ("refresh_token", old_refresh),
+                ("resource", &personal),
+            ])
+            .await,
+        "invalid_target",
+    )
+    .await;
+    assert_tokens(
+        server
+            .token_request(&[
+                ("grant_type", "refresh_token"),
+                ("client_id", client),
+                ("refresh_token", current_refresh),
+                ("resource", &team),
+            ])
+            .await,
+    )
+    .await;
+}
+
+async fn assert_mismatched_replay_preserves_cli_sign_in(server: &Server, person: &Value) {
+    let team = format!("{}/team", server.mcp_resource);
+    let personal = format!("{}/alice", server.mcp_resource);
+    let old_refresh = person["refresh_token"].as_str().unwrap();
+    let rotated = assert_tokens(server.refresh_oauth(CLI_CLIENT, old_refresh).await).await;
+    let current_refresh = rotated["refresh_token"].as_str().unwrap();
+    assert_oauth_error(
+        server
+            .token_request(&[
+                ("grant_type", "refresh_token"),
+                ("client_id", CLI_CLIENT),
+                ("refresh_token", old_refresh),
+                ("resource", &personal),
+            ])
+            .await,
+        "invalid_target",
+    )
+    .await;
+    assert_tokens(
+        server
+            .token_request(&[
+                ("grant_type", "refresh_token"),
+                ("client_id", CLI_CLIENT),
+                ("refresh_token", current_refresh),
+                ("resource", &team),
+            ])
+            .await,
+    )
+    .await;
+}
+
+async fn assert_mismatched_device_poll_preserves_interval() {
+    let server = Server::configured(|config| {
+        config["identity"]["device_poll_interval_seconds"] = json!(1);
+    })
+    .await;
+    let person = server.tokens().await;
+    let device = server
+        .client
+        .post(format!("http://{}{}", server.address, oauth("/device")))
+        .form(&[("client_id", CLI_CLIENT)])
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let decision = server
+        .json(
+            Method::POST,
+            &api("/device-sign-in-decision"),
+            json!({"user_code": device["user_code"], "decision": "approve"}),
+            person["access_token"].as_str(),
+        )
+        .await;
+    assert_eq!(decision.status(), StatusCode::OK);
+    let device_code = device["device_code"].as_str().unwrap();
+    let personal = format!("{}/alice", server.mcp_resource);
+    let team = format!("{}/team", server.mcp_resource);
+    assert_oauth_error(
+        server
+            .token_request(&[
+                ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+                ("client_id", CLI_CLIENT),
+                ("device_code", device_code),
+                ("resource", &personal),
+            ])
+            .await,
+        "invalid_target",
+    )
+    .await;
+    sleep(Duration::from_millis(1100)).await;
+    assert_tokens(
+        server
+            .token_request(&[
+                ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+                ("client_id", CLI_CLIENT),
+                ("device_code", device_code),
+                ("resource", &team),
             ])
             .await,
     )
@@ -743,25 +903,22 @@ fn exchange_form<'a>(client: &'a str, code: &'a str) -> Vec<(&'a str, &'a str)> 
 }
 
 async fn assert_person(server: &Server, tokens: &Value) {
-    let response = server.json(
-        Method::POST,
-        &api("/authorization-request"),
-        json!({"client_id": CLI_CLIENT, "redirect_uri": REDIRECT_URI,
-            "response_type": "code", "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
-            "code_challenge_method": "S256"}),
-        tokens["access_token"].as_str(),
-    ).await;
+    let response = server
+        .json(
+            Method::GET,
+            &api("/namespaces/team/people"),
+            Value::Null,
+            tokens["access_token"].as_str(),
+        )
+        .await;
     assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(
-        response.json::<Value>().await.unwrap()["data"]["default_agent_name"],
-        Value::Null
-    );
 }
 
-fn decision(client_id: &str) -> Value {
+fn decision(server: &Server, client_id: &str) -> Value {
     json!({"client_id": client_id, "redirect_uri": REDIRECT_URI,
         "response_type": "code", "code_challenge": PKCE_CHALLENGE,
-        "code_challenge_method": "S256", "decision": "approve"})
+        "code_challenge_method": "S256", "decision": "approve",
+        "resource": server.mcp_resource})
 }
 
 async fn submit(server: &Server, input: Value, person: &Value) -> Response {
@@ -788,7 +945,7 @@ async fn approved_code(response: Response) -> String {
 }
 
 async fn replacement_code(server: &Server, client: &str, person: &Value) -> String {
-    let mut input = decision(client);
+    let mut input = decision(server, client);
     input["replace_existing"] = json!(true);
     approved_code(submit(server, input, person).await).await
 }
@@ -821,8 +978,7 @@ async fn refresh_token_ends_agent_sign_in_when_older_replaced_refresh_token_is_p
 #[tokio::test]
 async fn refresh_token_ends_person_sign_in_when_older_replaced_cli_refresh_token_is_presented() {
     let server = Server::start().await;
-    let code = server.approve_code(CLI_CLIENT, None).await;
-    let original = assert_tokens(server.exchange_code(CLI_CLIENT, &code).await).await;
+    let original = server.tokens().await;
     let response = server
         .refresh(original["refresh_token"].as_str().unwrap())
         .await;
@@ -845,8 +1001,7 @@ async fn refresh_token_ends_person_sign_in_when_older_replaced_cli_refresh_token
     )
     .await;
     assert_ended(&server, CLI_CLIENT, &newest).await;
-    let code = server.approve_code(CLI_CLIENT, None).await;
-    let fresh = assert_tokens(server.exchange_code(CLI_CLIENT, &code).await).await;
+    let fresh = server.tokens().await;
     assert_person(&server, &fresh).await;
     server.stop().await;
 }
@@ -963,40 +1118,15 @@ async fn exchange_code_ends_agent_sign_in_when_code_was_already_exchanged() {
 }
 
 #[tokio::test]
-async fn exchange_code_ends_person_sign_in_when_cli_code_was_already_exchanged() {
-    let server = Server::start().await;
-    let code = server.approve_code(CLI_CLIENT, None).await;
-    let original = assert_tokens(server.exchange_code(CLI_CLIENT, &code).await).await;
-    let newest = refresh_twice(&server, CLI_CLIENT, &original).await;
-    let independent = server.tokens().await;
-    assert_oauth_error(
-        server.exchange_code(CLI_CLIENT, &code).await,
-        "invalid_grant",
-    )
-    .await;
-    assert_ended(&server, CLI_CLIENT, &original).await;
-    assert_ended(&server, CLI_CLIENT, &newest).await;
-    assert_oauth_error(
-        server.exchange_code(CLI_CLIENT, &code).await,
-        "invalid_grant",
-    )
-    .await;
-    assert_live(&server, CLI_CLIENT, &independent).await;
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn exchange_code_keeps_agent_sign_in_when_replay_verifier_is_wrong() {
     let server = Server::start().await;
     let client = server.register_client(AGENT_NAME).await;
-    for client in [client.as_str(), CLI_CLIENT] {
-        let code = server.approve_code(client, None).await;
-        let tokens = assert_tokens(server.exchange_code(client, &code).await).await;
-        let mut form = exchange_form(client, &code);
-        form[4].1 = "wrong-verifier-that-is-still-valid-and-long-enough";
-        assert_oauth_error(server.token_request(&form).await, "invalid_grant").await;
-        assert_live(&server, client, &tokens).await;
-    }
+    let code = server.approve_code(&client, None).await;
+    let tokens = assert_tokens(server.exchange_code(&client, &code).await).await;
+    let mut form = exchange_form(&client, &code);
+    form[4].1 = "wrong-verifier-that-is-still-valid-and-long-enough";
+    assert_oauth_error(server.token_request(&form).await, "invalid_grant").await;
+    assert_live(&server, &client, &tokens).await;
     server.stop().await;
 }
 
@@ -1005,20 +1135,18 @@ async fn exchange_code_keeps_agent_sign_in_when_replay_binding_differs() {
     let server = Server::start().await;
     let client = server.register_client(AGENT_NAME).await;
     let other = server.register_client("Other client").await;
-    for client in [client.as_str(), CLI_CLIENT] {
-        let code = server.approve_code(client, None).await;
-        let tokens = assert_tokens(server.exchange_code(client, &code).await).await;
-        for (field, value) in [
-            (1, other.as_str()),
-            (1, "unknown-client"),
-            (3, "http://127.0.0.1:46138/callback"),
-        ] {
-            let mut form = exchange_form(client, &code);
-            form[field].1 = value;
-            assert_oauth_error(server.token_request(&form).await, "invalid_grant").await;
-        }
-        assert_live(&server, client, &tokens).await;
+    let code = server.approve_code(&client, None).await;
+    let tokens = assert_tokens(server.exchange_code(&client, &code).await).await;
+    for (field, value) in [
+        (1, other.as_str()),
+        (1, "unknown-client"),
+        (3, "http://127.0.0.1:46138/callback"),
+    ] {
+        let mut form = exchange_form(&client, &code);
+        form[field].1 = value;
+        assert_oauth_error(server.token_request(&form).await, "invalid_grant").await;
     }
+    assert_live(&server, &client, &tokens).await;
     server.stop().await;
 }
 
@@ -1026,15 +1154,13 @@ async fn exchange_code_keeps_agent_sign_in_when_replay_binding_differs() {
 async fn exchange_code_keeps_agent_sign_in_when_exchanged_code_has_expired() {
     let server = Server::start().await;
     let client = server.register_client(AGENT_NAME).await;
-    for client in [client.as_str(), CLI_CLIENT] {
-        let code = server.approve_code(client, None).await;
-        let tokens = assert_tokens(server.exchange_code(client, &code).await).await;
-        server
-            .expire_oauth_credential("oauth_code", "expires_at")
-            .await;
-        assert_oauth_error(server.exchange_code(client, &code).await, "invalid_grant").await;
-        assert_live(&server, client, &tokens).await;
-    }
+    let code = server.approve_code(&client, None).await;
+    let tokens = assert_tokens(server.exchange_code(&client, &code).await).await;
+    server
+        .expire_oauth_credential("oauth_code", "expires_at")
+        .await;
+    assert_oauth_error(server.exchange_code(&client, &code).await, "invalid_grant").await;
+    assert_live(&server, &client, &tokens).await;
     server.stop().await;
 }
 

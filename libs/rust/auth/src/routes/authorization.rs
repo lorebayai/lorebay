@@ -6,7 +6,6 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_http::Envelope;
 use lorebay_problem::FieldError;
-use lorebay_types::Bases;
 use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
@@ -15,10 +14,9 @@ use url::Url;
 use crate::AuthState;
 use crate::domain::authorization::{
     self, AgentNameConflict, AuthorizationDecision, AuthorizationDetails, AuthorizationError,
-    AuthorizationInput,
+    AuthorizationInput, CLI_CLIENT_ID,
 };
 use crate::domain::caller::VerifiedCaller;
-use crate::domain::{authorization_server_metadata, mcp_resource};
 use crate::error::{AuthError, invalid_json};
 use crate::oauth::no_store_headers;
 
@@ -46,9 +44,18 @@ pub(crate) struct DecisionRequest {
 }
 
 impl AuthorizationRequest {
-    fn validate(self, bases: &Bases) -> Result<AuthorizationInput, AuthError> {
+    fn validate(self) -> Result<AuthorizationInput, AuthError> {
         if self.client_id.is_empty() {
             return Err(invalid_parameter("client_id"));
+        }
+        if self.client_id == CLI_CLIENT_ID {
+            return Err(AuthError::InvalidBody(vec![
+                FieldError::builder()
+                    .field("client_id")
+                    .code("unauthorized_client")
+                    .message("This client signs in with a device code.")
+                    .build(),
+            ]));
         }
         if Url::parse(&self.redirect_uri).is_err() || self.redirect_uri.trim() != self.redirect_uri
         {
@@ -69,17 +76,12 @@ impl AuthorizationRequest {
         if self.code_challenge_method.as_deref() != Some("S256") {
             return Err(invalid_parameter("code_challenge_method"));
         }
-        if self.resource.as_deref().is_some_and(|resource| {
-            resource != authorization_server_metadata(bases).issuer
-                && resource != mcp_resource(bases)
-        }) {
-            return Err(invalid_parameter("resource"));
-        }
         Ok(AuthorizationInput::builder()
             .client_id(self.client_id)
             .redirect_uri(self.redirect_uri)
             .code_challenge(challenge)
             .state(self.state)
+            .resource(self.resource)
             .build())
     }
 }
@@ -106,6 +108,13 @@ impl From<AuthorizationError> for AuthError {
                     .build(),
             ]),
             AuthorizationError::InvalidParameter(field) => invalid_parameter(field),
+            AuthorizationError::InvalidTarget => Self::InvalidBody(vec![
+                FieldError::builder()
+                    .field("resource")
+                    .code("invalid_target")
+                    .message("The resource must name a namespace MCP address.")
+                    .build(),
+            ]),
             error => Self::internal(&error, "authorization operation failed"),
         }
     }
@@ -117,10 +126,8 @@ pub(crate) async fn read(
     body: Result<Json<AuthorizationRequest>, JsonRejection>,
 ) -> Result<Response, AuthError> {
     let Json(request) = body.map_err(invalid_json)?;
-    let input = request.validate(&state.bases)?;
-    let details =
-        authorization::read_authorization_request(state.database.connection(), &caller, &input)
-            .await?;
+    let input = request.validate()?;
+    let details = authorization::read_authorization_request(&state, &caller, &input).await?;
     let body = Envelope::<AuthorizationResponse>::builder()
         .data(details)
         .build();
@@ -133,8 +140,7 @@ pub(crate) async fn decide(
     body: Result<Json<DecisionRequest>, JsonRejection>,
 ) -> Result<Response, AuthError> {
     let Json(request) = body.map_err(invalid_json)?;
-    let bases = &state.bases;
-    let input = request.authorization.validate(bases)?;
+    let input = request.authorization.validate()?;
     let decision = match request.decision {
         Decision::Approve => AuthorizationDecision::Approve {
             agent_name: request.agent_name,
@@ -146,14 +152,7 @@ pub(crate) async fn decide(
         },
         Decision::Decline => AuthorizationDecision::Decline,
     };
-    let redirect = authorization::decide_authorization(
-        &state.database,
-        &caller,
-        input,
-        decision,
-        bases.api.as_str(),
-    )
-    .await?;
+    let redirect = authorization::decide_authorization(&state, &caller, input, decision).await?;
     let body = Envelope::<DecisionResponse>::builder()
         .data(DecisionResponse::builder().redirect_url(redirect).build())
         .build();
@@ -172,7 +171,7 @@ enum Decision {
 struct AuthorizationResponse {
     client_name: String,
     redirect_host: String,
-    default_agent_name: Option<String>,
+    default_agent_name: String,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]

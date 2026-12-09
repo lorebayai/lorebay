@@ -1,7 +1,7 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    blob, boolean, text, text_null, text_uniq, timestamp_with_time_zone,
-    timestamp_with_time_zone_null, uuid, uuid_null, uuid_uniq,
+    blob, boolean, text, text_uniq, timestamp_with_time_zone, timestamp_with_time_zone_null, uuid,
+    uuid_null, uuid_uniq,
 };
 
 use super::identifiers::*;
@@ -116,31 +116,19 @@ fn oauth_code() -> TableCreateStatement {
         .col(text_uniq(OauthCode::CodeHash))
         .col(uuid(OauthCode::AccountId))
         .col(uuid(OauthCode::TenantId))
-        .col(uuid_null(OauthCode::OauthClientId))
+        .col(uuid(OauthCode::OauthClientId))
         .col(text(OauthCode::RedirectUri))
         .col(text(OauthCode::CodeChallenge))
-        .col(text_null(OauthCode::AgentName))
+        .col(text(OauthCode::AgentName))
         .col(uuid_null(OauthCode::ReplacesSignInId))
         .col(timestamp_with_time_zone(OauthCode::CreatedAt))
         .col(timestamp_with_time_zone(OauthCode::ExpiresAt))
         .col(timestamp_with_time_zone_null(OauthCode::ExchangedAt))
         .col(uuid_null(OauthCode::AgentSignInId))
-        .col(uuid_null(OauthCode::PersonSignInId))
-        .check(
-            Expr::col(OauthCode::AgentSignInId)
-                .is_null()
-                .or(Expr::col(OauthCode::PersonSignInId).is_null()),
-        )
         .foreign_key(
             ForeignKey::create()
                 .from(OauthCode::Table, OauthCode::AgentSignInId)
                 .to(AgentSignIn::Table, AgentSignIn::Id)
-                .on_delete(ForeignKeyAction::SetNull),
-        )
-        .foreign_key(
-            ForeignKey::create()
-                .from(OauthCode::Table, OauthCode::PersonSignInId)
-                .to(PersonSignIn::Table, PersonSignIn::Id)
                 .on_delete(ForeignKeyAction::SetNull),
         )
         .foreign_key(

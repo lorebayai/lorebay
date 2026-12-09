@@ -57,7 +57,6 @@ pub(super) enum OauthCode {
     ExpiresAt,
     Id,
     OauthClientId,
-    PersonSignInId,
     RedirectUri,
     ReplacesSignInId,
     Table,

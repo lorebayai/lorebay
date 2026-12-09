@@ -7,6 +7,7 @@ use lorebay_core::TenantError;
 use lorebay_database::is_database_timeout;
 use lorebay_http::SERVER_TIMEOUT;
 use lorebay_problem::{ABOUT_BLANK, ProblemDetails};
+use sea_orm::DbErr;
 use serde::Serialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -15,6 +16,7 @@ use crate::domain::OAuthClientError;
 use crate::domain::device_sign_in::DeviceError;
 use crate::domain::oauth_token::TokenError;
 use crate::domain::person_sign_in::LoginError;
+use crate::domain::resource::ResourceError;
 use crate::rate_limit::RateLimitError;
 
 #[derive(Debug, Error)]
@@ -76,6 +78,7 @@ impl From<DeviceError> for OAuthError {
                 "Only the built-in CLI client may use device sign-in.",
             ),
             DeviceError::InvalidGrant => Self::InvalidGrant,
+            DeviceError::InvalidTarget => Self::InvalidTarget,
             DeviceError::RateLimit(error) => match Self::from(error) {
                 Self::RateLimited(seconds) => Self::DeviceRateLimited(seconds),
                 error => error,
@@ -96,8 +99,27 @@ impl From<TokenError> for OAuthError {
             TokenError::Tenant(error) => error.into(),
             TokenError::Device(error) => error.into(),
             TokenError::AgentNameTaken | TokenError::InvalidGrant => Self::InvalidGrant,
+            TokenError::InvalidTarget => Self::InvalidTarget,
             error => Self::internal(&error, "OAuth token operation failed"),
         }
+    }
+}
+
+impl From<ResourceError> for OAuthError {
+    fn from(error: ResourceError) -> Self {
+        match error {
+            ResourceError::Database(error) => Self::internal(&error, "OAuth resource check failed"),
+            ResourceError::Internal(error) => {
+                Self::internal(error.as_ref(), "OAuth resource check failed")
+            }
+            ResourceError::InvalidTarget => Self::InvalidTarget,
+        }
+    }
+}
+
+impl From<DbErr> for OAuthError {
+    fn from(error: DbErr) -> Self {
+        Self::internal(&error, "OAuth database operation failed")
     }
 }
 
@@ -168,7 +190,7 @@ impl OAuthError {
             Self::InvalidTarget => (
                 StatusCode::BAD_REQUEST,
                 "invalid_target",
-                "The resource must be the MCP endpoint URL or the public URL.",
+                "The resource must be a namespace MCP URL, the MCP endpoint URL, or the public URL.",
             ),
             Self::InvalidTokenRequest(status) => (
                 status,
