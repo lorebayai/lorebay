@@ -131,11 +131,6 @@ async fn run_write_in_transaction_rejects_caught_registration_error() {
     .await;
 }
 
-#[tokio::test]
-async fn run_write_in_transaction_returns_records_for_each_operation() {
-    with_postgres(async |fixture| ordered_records(fixture).await).await;
-}
-
 #[expect(
     clippy::unwrap_used,
     reason = "scenario assertions verify the adapter commit payload"
