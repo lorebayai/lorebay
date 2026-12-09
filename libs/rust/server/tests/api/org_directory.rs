@@ -323,6 +323,7 @@ async fn assert_overlapping_starts(slugs: [&str; 2]) {
         let mut config = fixture.config.clone();
         config.org.slug = Some(slug.to_owned());
         config.data_directory = fixture.directory.path().join(Uuid::now_v7().to_string());
+        config.storage.key_file = Some(fixture.directory.path().join("keys"));
         tokio::spawn(start_then_stop(config))
     });
     wait_for_database_lock_waiters(&observer, 2, |_| true)

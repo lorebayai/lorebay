@@ -1,7 +1,6 @@
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::net::IpAddr;
 use std::num::NonZeroU32;
-use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use uuid::Uuid;
@@ -10,6 +9,7 @@ use anyhow::Context;
 use lorebay_core::{Person, TenantError, lock_tenant_for_write};
 use lorebay_database::Database;
 use lorebay_http::{RateLimitStore, address_key};
+use lorebay_storage::KeyProvider;
 use lorebay_types::{Clock, Parts, Secret, sha256_hex, unix_millis};
 use sea_orm::sea_query::{Expr, Query, UnionType};
 use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, Set, TransactionTrait};
@@ -25,7 +25,7 @@ use super::authorization::CLI_CLIENT_ID;
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::session;
 use super::stored::{DAY_MILLIS, require_stored_id, stored_time, truncate_hour, wire_time};
-use super::token::{Claims, TokenKind, TokenSigner, TokenSubject};
+use super::token::{Claims, LocalTokens, TokenKind, TokenSubject};
 use super::{encode_random_id, primary_key, random_id, random_uuid};
 use crate::entity::person_sign_in::{ActiveModel, Model};
 use crate::entity::{refresh_token_history, session as session_entity};
@@ -66,7 +66,7 @@ pub(crate) enum LoginError {
 pub struct Identity {
     pub(crate) org_tenant: OrgTenant,
     pub(crate) account_store: Arc<dyn AccountStore>,
-    pub(crate) signer: TokenSigner,
+    pub(crate) tokens: LocalTokens,
     pub(crate) rate_limits: Arc<dyn RateLimitStore>,
     pub(crate) hash_key: HashKey,
     pub(crate) registration_window: FixedRateLimit,
@@ -85,15 +85,20 @@ pub(crate) struct Tokens {
 }
 
 impl Identity {
-    /// Loads or creates the signing key in directory and validates the sign-in rate limits.
-    pub fn new(
+    /// Opens or creates the wrapped token-signing key and validates the sign-in rate limits.
+    pub async fn new(
         config: &Config,
         issuer: &str,
-        directory: &Path,
         parts: &Parts,
         org_tenant: OrgTenant,
     ) -> anyhow::Result<Self> {
         let hash_key = HashKey::new(config)?;
+        let database = parts.get::<Database>().context("missing Database")?;
+        let keys = parts
+            .get::<Arc<dyn KeyProvider>>()
+            .context("missing KeyProvider")?;
+        let clock = parts.get::<Arc<dyn Clock>>().context("missing Clock")?;
+        let tokens = LocalTokens::open(&database, keys.as_ref(), issuer, clock.as_ref()).await?;
         Ok(Self::builder()
             .hash_key(hash_key)
             .org_tenant(org_tenant)
@@ -102,7 +107,7 @@ impl Identity {
                     .get::<Arc<dyn AccountStore>>()
                     .context("missing AccountStore")?,
             )
-            .signer(TokenSigner::load(directory, issuer)?)
+            .tokens(tokens)
             .rate_limits(
                 parts
                     .get::<Arc<dyn RateLimitStore>>()
@@ -563,7 +568,7 @@ pub(crate) fn issue_tokens(
     let now = (now / 1000) as u64;
     let expires_in = state.config.access_token_lifetime_seconds;
     Ok(Tokens::builder()
-        .access_token(state.identity.signer.sign(subject, now + expires_in, now)?)
+        .access_token(state.identity.tokens.sign(subject, now + expires_in, now)?)
         .refresh_token(refresh_token)
         .expires_in(expires_in)
         .build())

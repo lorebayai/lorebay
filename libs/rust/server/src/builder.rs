@@ -475,17 +475,19 @@ impl ServerBuilder {
 
     async fn open_library(&mut self, database: &Database) -> Result<()> {
         let org_tenant = self.parts.get::<OrgTenant>().context("missing OrgTenant")?;
-        let identity = Arc::new(Identity::new(
-            &self.config.identity,
-            self.parts
-                .get::<Bases>()
-                .context("missing Bases")?
-                .api
-                .as_str(),
-            &self.config.data_directory,
-            &self.parts,
-            org_tenant,
-        )?);
+        let identity = Arc::new(
+            Identity::new(
+                &self.config.identity,
+                self.parts
+                    .get::<Bases>()
+                    .context("missing Bases")?
+                    .api
+                    .as_str(),
+                &self.parts,
+                org_tenant,
+            )
+            .await?,
+        );
         self.parts.insert(identity);
         if self.parts.get::<Arc<dyn ConsentPages>>().is_none() {
             self.parts.insert(default_consent_pages());

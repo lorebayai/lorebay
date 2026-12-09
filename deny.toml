@@ -19,15 +19,21 @@ multiple-versions = "allow"
 wildcards = "deny"
 allow-wildcard-paths = true
 deny = [
+    "aes-gcm",
     "aws-sdk-kms",
     "azure_security_keyvault",
     "azure_security_keyvault_keys",
+    "chacha20poly1305",
     "gcloud-kms",
     "google-cloud-kms",
     "google-cloud-kms-v1",
     "ring",
     "vaultrs",
 ]
+
+[[bans.features]]
+crate = "jsonwebtoken"
+deny = ["rust_crypto"]
 
 [sources]
 unknown-registry = "deny"

@@ -223,7 +223,7 @@ async fn bind_failure_names_the_listener_key() {
         .expect("occupied listener must refuse startup promptly")
         .unwrap_err();
         assert_eq!(error.to_string(), format!("cannot bind {key} to {address}"));
-        assert!(!fixture.directory.path().join("signing.key").exists());
+        assert!(!fixture.directory.path().join("keys").exists());
     }
     fixture.close().await;
 }

@@ -120,6 +120,7 @@ async fn concurrent_starts_insert_one_settings_row_after_migration() -> Result<(
         let mut config = fixture.config.clone();
         config.org.bootstrap = false;
         config.data_directory = fixture.directory.path().join(index.to_string());
+        config.storage.key_file = Some(fixture.directory.path().join("keys"));
         (
             release,
             settings_starter(config, events.clone(), released, boundary.clone()),

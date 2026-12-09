@@ -87,14 +87,14 @@ changes no process environment. Relative paths use the working directory.
 | `timers.<name>` | `claim_lease=30m`, `quiet=4h`, `quiet_early=30m`, `request_reminder=4h`, `lapse=24h`, `digest=24h`, `sign_in_unused=45d`, `sign_in_disconnect=90d`, `oauth_client_unused=7d` | Whole durations with `s`, `m`, `h` or `d`; 1 second to 3650 days |
 | `abandoned_file_lifetime_seconds`, `orphaned_file_lifetime_seconds` | `86400` | Greater than upload URL lifetime; orphan age also exceeds idle timeout |
 
-`LOREBAY__ROLES=serve,work` sets roles in dotenv or the environment.
-Each process on a shared host needs distinct listener addresses.
-A changed org name or slug renames the same org at the next start. Set
-`bases` to the addresses clients reach. Use HTTPS beyond loopback. Use reserved
-first segments; only root web may overlap. Rate limits group IPv4 peers and IPv6
-/64s; untrusted proxies share one budget. Logs omit configuration and
-credentials. Startup creates the data directory, `uploads/` and `agent_files/`
-as `0700`. Local storage adds `blobs/` as `0700` only at its default path. New
-SQLite files use `0600`; existing modes do not change. `signing.key` signs
-tokens; loss ends sign-ins. `file-url-signing.key` signs file URLs; loss ends
+`LOREBAY__ROLES=serve,work` sets roles in dotenv or the environment. Each
+process on a shared host needs distinct listener addresses. A changed org name
+or slug renames the org at next start. Set `bases` to the addresses clients
+reach. Use HTTPS beyond loopback. Use reserved first segments; only root web may
+overlap. Rate limits group IPv4 peers and IPv6 /64s; untrusted proxies share one
+budget. Logs omit config and credentials. Startup creates the data directory,
+`uploads/` and `agent_files/` as `0700`. Local storage adds `blobs/` as `0700`
+only at its default path. New SQLite files use `0600`; existing modes don't
+change. `keys` unwraps the database token-signing key (loss refuses start until
+that key's row is deleted). `file-url-signing.key` signs file URLs; loss ends
 them. Keys are `0600`; readers can forge. Stop and back up the data directory.

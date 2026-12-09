@@ -134,7 +134,10 @@ fn public_families(bases: &Bases) -> Vec<(&Url, String)> {
         .iter()
         .filter(|path| {
             path.starts_with("/v1/")
-                || matches!(**path, "/oauth/token" | "/oauth/device" | "/oauth/register")
+                || matches!(
+                    **path,
+                    "/oauth/token" | "/oauth/device" | "/oauth/jwks" | "/oauth/register"
+                )
         })
         .map(|path| (&bases.api, join(&bases.api, path)))
         .chain(

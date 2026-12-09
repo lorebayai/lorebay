@@ -29,6 +29,7 @@ const MOUNTED_PATHS: &[&str] = &[
     "/oauth/token",
     "/oauth/device",
     "/oauth/device/verify",
+    "/oauth/jwks",
     "/oauth/register",
     "/.well-known/oauth-authorization-server",
     "/mcp",
@@ -161,15 +162,7 @@ async fn host_route_colliding_with_an_oss_route_fails_startup_with_its_path() {
     let server = Server::builder(fixture.config.clone());
     let router = server.build().await.unwrap();
     for &path in MOUNTED_PATHS {
-        let public_path = if path.starts_with("/v1/")
-            || matches!(path, "/oauth/token" | "/oauth/device" | "/oauth/register")
-        {
-            format!("/api{path}")
-        } else if path == "/.well-known/oauth-authorization-server" {
-            format!("{path}/api")
-        } else {
-            path.to_owned()
-        };
+        let public_path = public_mount_path(path);
         let response = router
             .clone()
             .oneshot(Request::options(public_path).body(Body::empty()).unwrap())
@@ -216,6 +209,21 @@ async fn host_route_colliding_with_an_oss_route_fails_startup_with_its_path() {
     }
     drop(router);
     fixture.close().await;
+}
+
+fn public_mount_path(path: &str) -> String {
+    if path.starts_with("/v1/")
+        || matches!(
+            path,
+            "/oauth/token" | "/oauth/device" | "/oauth/jwks" | "/oauth/register"
+        )
+    {
+        format!("/api{path}")
+    } else if path == "/.well-known/oauth-authorization-server" {
+        format!("{path}/api")
+    } else {
+        path.to_owned()
+    }
 }
 
 async fn assert_collision(fixture: &Fixture, mut host: HostRoute, expected: Option<&str>) {

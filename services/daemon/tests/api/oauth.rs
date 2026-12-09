@@ -1,9 +1,12 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use tokio::time::sleep;
+use uuid::Uuid;
 
 use crate::helpers::{Server, mcp_path, oauth};
 
@@ -34,6 +37,7 @@ async fn get_authorization_server_metadata_returns_endpoints_under_bases() {
             "token_endpoint": format!("https://lorebay.test:8443{}", oauth("/token")),
             "registration_endpoint": format!("https://lorebay.test:8443{}", oauth("/register")),
             "device_authorization_endpoint": format!("https://lorebay.test:8443{}", oauth("/device")),
+            "jwks_uri": "https://lorebay.test:8443/api/oauth/jwks",
             "response_types_supported": ["code"],
             "grant_types_supported": ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code"],
             "code_challenge_methods_supported": ["S256"],
@@ -48,7 +52,41 @@ async fn get_authorization_server_metadata_returns_endpoints_under_bases() {
             .status(),
         StatusCode::NOT_FOUND
     );
+    assert_jwks_and_signed_token(&server).await;
     server.stop().await;
+}
+
+async fn assert_jwks_and_signed_token(server: &Server) {
+    let jwks = server.get(&oauth("/jwks")).await;
+    assert_eq!(jwks.status(), StatusCode::OK);
+    assert_eq!(jwks.headers()["content-type"], "application/json");
+    let jwks: Value = jwks.json().await.unwrap();
+    let keys = jwks["keys"].as_array().unwrap();
+    assert_eq!(keys.len(), 1);
+    let key = &keys[0];
+    assert_eq!(key["kty"], "EC");
+    assert_eq!(key["crv"], "P-256");
+    assert_eq!(key["alg"], "ES256");
+    assert_eq!(key["use"], "sig");
+    assert!(key.get("d").is_none());
+    let kid = key["kid"].as_str().unwrap();
+    assert!(Uuid::parse_str(kid).is_ok());
+    let tokens = server.tokens().await;
+    let header: Value = serde_json::from_slice(
+        &URL_SAFE_NO_PAD
+            .decode(
+                tokens["access_token"]
+                    .as_str()
+                    .unwrap()
+                    .split('.')
+                    .next()
+                    .unwrap(),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(header["alg"], "ES256");
+    assert_eq!(header["kid"], kid);
 }
 
 #[tokio::test]

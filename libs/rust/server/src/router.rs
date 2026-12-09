@@ -113,6 +113,7 @@ pub(crate) const OSS_ROUTES: &[&str] = &[
     "/oauth/token",
     "/oauth/device",
     "/oauth/device/verify",
+    "/oauth/jwks",
     "/oauth/register",
     "/.well-known/oauth-authorization-server",
     "/mcp",
@@ -177,11 +178,16 @@ fn public_routes(state: &AppState, host_routes: Vec<HostRoute>, http: &Config) -
 
 fn origin_routes(state: &AppState, host_routes: Vec<HostRoute>) -> Vec<(Url, Router<AppState>)> {
     let (api, web) = branches(state, host_routes, Listener::Public);
-    let protocol = ["/oauth/token", "/oauth/device", "/oauth/register"]
-        .into_iter()
-        .fold(Router::new(), |routes, path| {
-            routes.merge(endpoint(path, path, oauth(state), state))
-        });
+    let protocol = [
+        "/oauth/token",
+        "/oauth/device",
+        "/oauth/jwks",
+        "/oauth/register",
+    ]
+    .into_iter()
+    .fold(Router::new(), |routes, path| {
+        routes.merge(endpoint(path, path, oauth(state), state))
+    });
     let pages = ["/oauth/authorize", "/oauth/device/verify"]
         .into_iter()
         .fold(Router::new(), |routes, path| {

@@ -3,7 +3,9 @@
 `lorebay-auth` holds the identity ports, `AccountStore`, `SignInMethod`,
 `SignUpPolicy`, `BotCheck` and `TokenVerifier`, with their defaults, the
 `AccountInbound` operations, its state, routes, jobs and create migrations.
-It also owns `UsersFileAccounts`, token signing, sign-in rules and OAuth.
+It also owns `UsersFileAccounts`, ES256 token signing with the key stored in
+the database and served at `GET <api base>/oauth/jwks`, sign-in rules and
+OAuth.
 `AccountStore` takes each call's optional request credential, reports
 `Option<FlowMode>` (`None` when a flow is not offered), `SecondStep`
 (`Off`, `Passed`, `Required`), and `AccountFeature::SetupLinks`, and shares

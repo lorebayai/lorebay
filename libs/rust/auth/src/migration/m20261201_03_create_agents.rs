@@ -1,7 +1,7 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    text, text_null, text_uniq, timestamp_with_time_zone, timestamp_with_time_zone_null, uuid,
-    uuid_null, uuid_uniq,
+    blob, boolean, text, text_null, text_uniq, timestamp_with_time_zone,
+    timestamp_with_time_zone_null, uuid, uuid_null, uuid_uniq,
 };
 
 use super::identifiers::*;
@@ -17,6 +17,7 @@ impl MigrationTrait for Migration {
         manager.create_table(agent_sign_in()).await?;
         manager.create_table(oauth_code()).await?;
         manager.create_table(refresh_token_history()).await?;
+        manager.create_table(token_signing_key()).await?;
         manager
             .create_index(index(
                 "oauth_code_oauth_client_id_idx",
@@ -233,4 +234,30 @@ fn only_one_owner(
         .is_not_null()
         .and(Expr::col(first_absent).is_null())
         .and(Expr::col(second_absent).is_null())
+}
+
+fn token_signing_key() -> TableCreateStatement {
+    Table::create()
+        .table(TokenSigningKey::Table)
+        .col(uuid(TokenSigningKey::Id))
+        .col(boolean(TokenSigningKey::Singleton))
+        .col(uuid(TokenSigningKey::MasterKeyId))
+        .col(blob(TokenSigningKey::WrappedKey))
+        .col(timestamp_with_time_zone(TokenSigningKey::CreatedAt))
+        .primary_key(
+            Index::create()
+                .name("token_signing_key_pkey")
+                .col(TokenSigningKey::Id),
+        )
+        .index(
+            Index::create()
+                .name("token_signing_key_singleton_key")
+                .col(TokenSigningKey::Singleton)
+                .unique(),
+        )
+        .check((
+            "token_signing_key_singleton_check",
+            Expr::col(TokenSigningKey::Singleton).eq(true),
+        ))
+        .to_owned()
 }

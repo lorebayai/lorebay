@@ -6,6 +6,7 @@ use std::future::pending;
 use std::mem::take;
 use std::net::SocketAddr;
 use std::ops::Range;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
@@ -35,8 +36,8 @@ use lorebay_jobs::{
 };
 use lorebay_storage::{
     BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, Config as StorageConfig,
-    ErasureRegistry, JournalEntry, JournalPage, Part, StorageError, Upload, default_blob_store,
-    purge_functions,
+    ErasureRegistry, JournalEntry, JournalPage, KeyProvider, LocalKeyFile, Part, StorageError,
+    Upload, default_blob_store, purge_functions,
 };
 use lorebay_testkit::database::{postgres, sqlite};
 use lorebay_types::{Bases, Clock, Parts, Secret, SystemClock};
@@ -60,6 +61,7 @@ use uuid::{NoContext, Timestamp, Uuid};
 pub(super) const PKCE_VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 pub(super) const PKCE_CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 pub(super) const OAUTH_REDIRECT: &str = "http://127.0.0.1:49152/callback";
+pub(super) const MAX_RESPONSE_BODY_BYTES: usize = 65_536;
 
 pub(super) type Records = Arc<Mutex<Vec<Vec<OperationWriteRecord>>>>;
 
@@ -77,6 +79,7 @@ pub(super) struct JournalingBlobStore {
 #[builder(field_defaults(setter(into)))]
 pub(super) struct AuthHarness {
     dir: Arc<TempDir>,
+    pub key_file: PathBuf,
     pub state: AuthState,
     pub parts: Arc<Parts>,
     pub blobs: Arc<JournalingBlobStore>,
@@ -229,7 +232,18 @@ impl BlobStore for JournalingBlobStore {
 
 impl AuthHarness {
     pub async fn new(db: &TestDatabase) -> Result<Self> {
+        Self::open_with(db, None, default_bases()?, None, None).await
+    }
+
+    pub async fn open_with(
+        db: &TestDatabase,
+        key_file: Option<PathBuf>,
+        bases: Bases,
+        account_store: Option<Arc<dyn AccountStore>>,
+        org_id: Option<Uuid>,
+    ) -> Result<Self> {
         let dir = Arc::new(tempfile::tempdir()?);
+        let key_file = key_file.unwrap_or_else(|| dir.path().join("keys"));
         let records = Records::default();
         let hold = Arc::new(CommitHold::default());
         let map = Arc::new(InMemoryAccountMap::default());
@@ -247,12 +261,9 @@ impl AuthHarness {
             .hash_key(Secret::from("0".repeat(64)))
             .build();
         let org_tenant = OrgTenant::default();
-        let bases = Bases::builder()
-            .web(Url::parse("http://127.0.0.1:8080/")?)
-            .api(Url::parse("http://127.0.0.1:8080/api/")?)
-            .mcp(Url::parse("http://127.0.0.1:8080/mcp/")?)
-            .previews(None)
-            .build();
+        if let Some(org_id) = org_id {
+            org_tenant.set(org_id.to_string())?;
+        }
         let mut parts = Parts::default();
         parts.insert(config.clone());
         parts.insert(org_tenant.clone());
@@ -263,20 +274,17 @@ impl AuthHarness {
         parts.insert(blobs.clone() as Arc<dyn BlobStore>);
         parts.insert(default_consent_pages());
         parts.insert(Arc::new(SystemClock) as Arc<dyn Clock>);
-        parts.insert(bases);
-        parts.insert(default_account_store(&config));
+        parts.insert(Arc::new(LocalKeyFile::new(Some(key_file.clone()))) as Arc<dyn KeyProvider>);
+        parts.insert(bases.clone());
+        parts.insert(account_store.unwrap_or_else(|| default_account_store(&config)));
         parts.insert(default_rate_limit_store(&lorebay_http::Config::default()));
-        let identity = Arc::new(Identity::new(
-            &config,
-            "http://127.0.0.1:8080",
-            dir.path(),
-            &parts,
-            org_tenant,
-        )?);
+        let identity =
+            Arc::new(Identity::new(&config, bases.api.as_str(), &parts, org_tenant).await?);
         parts.insert(identity);
         let state = auth_state(&parts)?;
         Ok(Self::builder()
             .dir(dir)
+            .key_file(key_file)
             .state(state)
             .parts(Arc::new(parts))
             .blobs(blobs)
@@ -331,8 +339,15 @@ impl AuthHarness {
     }
 
     pub async fn apply_users(&self, org_id: Uuid, org_slug: &str, names: &[&str]) -> Result<()> {
-        self.apply_org(org_id, org_slug, names).await?;
-        Ok(())
+        let accounts = load_users_into(
+            self.dir.path(),
+            &self.files_written,
+            self.map.clone(),
+            org_slug,
+            names,
+        )
+        .await?;
+        accounts.apply(&self.state, &org_id.to_string()).await
     }
 
     pub async fn apply_org(
@@ -341,15 +356,14 @@ impl AuthHarness {
         org_slug: &str,
         names: &[&str],
     ) -> Result<(AuthState, Parts)> {
-        let hash = test_password_hash()?.expose().clone();
-        let entries: Vec<_> = names
-            .iter()
-            .map(|name| json!({ "username": name, "password_hash": hash }))
-            .collect();
-        let index = self.files_written.fetch_add(1, Ordering::Relaxed);
-        let path = self.dir.path().join(format!("users-{index}.json"));
-        fs::write(&path, serde_json::to_string(&entries)?)?;
-        let accounts = UsersFileAccounts::load(&path, org_slug, self.map.clone()).await?;
+        let accounts = load_users_into(
+            self.dir.path(),
+            &self.files_written,
+            self.map.clone(),
+            org_slug,
+            names,
+        )
+        .await?;
         accounts.apply(&self.state, &org_id.to_string()).await?;
         let org_tenant = OrgTenant::default();
         org_tenant.set(org_id.to_string())?;
@@ -363,20 +377,27 @@ impl AuthHarness {
         parts.insert(self.state.blobs.clone());
         parts.insert(self.state.consent_pages.clone());
         parts.insert(self.state.clock.clone());
+        parts.insert(
+            self.parts
+                .get::<Arc<dyn KeyProvider>>()
+                .context("missing KeyProvider")?,
+        );
         parts.insert(self.state.bases.clone());
-        parts.insert(Arc::new(accounts) as Arc<dyn AccountStore>);
+        parts.insert(accounts as Arc<dyn AccountStore>);
         parts.insert(
             self.parts
                 .get::<Arc<dyn RateLimitStore>>()
                 .context("missing RateLimitStore")?,
         );
-        let identity = Arc::new(Identity::new(
-            &self.state.config,
-            "http://127.0.0.1:8080",
-            self.dir.path(),
-            &parts,
-            org_tenant,
-        )?);
+        let identity = Arc::new(
+            Identity::new(
+                &self.state.config,
+                self.state.bases.api.as_str(),
+                &parts,
+                org_tenant,
+            )
+            .await?,
+        );
         parts.insert(identity);
         let state = auth_state(&parts)?;
         Ok((state, parts))
@@ -664,7 +685,8 @@ pub(super) async fn auth_request(
 
 pub(super) async fn response_json(response: Response, expected: StatusCode) -> Result<Value> {
     let status = response.status();
-    let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
+    let body: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), MAX_RESPONSE_BODY_BYTES).await?)?;
     assert_eq!(status, expected, "{body}");
     Ok(body.get("data").cloned().unwrap_or(body))
 }
@@ -798,6 +820,35 @@ pub(super) async fn approved_device_code(state: &AuthState, bearer: &str) -> Res
     )
     .await?;
     Ok(device_code)
+}
+
+pub(super) fn default_bases() -> Result<Bases> {
+    Ok(Bases::builder()
+        .web(Url::parse("http://127.0.0.1:8080/")?)
+        .api(Url::parse("http://127.0.0.1:8080/api/")?)
+        .mcp(Url::parse("http://127.0.0.1:8080/mcp/")?)
+        .previews(None)
+        .build())
+}
+
+pub(super) async fn load_users_into(
+    dir: &Path,
+    counter: &AtomicUsize,
+    map: Arc<InMemoryAccountMap>,
+    org_slug: &str,
+    names: &[&str],
+) -> Result<Arc<UsersFileAccounts>> {
+    let hash = test_password_hash()?.expose().clone();
+    let entries: Vec<_> = names
+        .iter()
+        .map(|name| json!({ "username": name, "password_hash": hash }))
+        .collect();
+    let index = counter.fetch_add(1, Ordering::Relaxed);
+    let path = dir.join(format!("users-{index}.json"));
+    fs::write(&path, serde_json::to_string(&entries)?)?;
+    Ok(Arc::new(
+        UsersFileAccounts::load(&path, org_slug, map).await?,
+    ))
 }
 
 #[derive(Clone, Copy, Debug)]

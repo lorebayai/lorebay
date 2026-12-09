@@ -51,11 +51,7 @@ async fn two_daemons_run_each_cleanup_once() {
         );
     }
     database.close().await.unwrap();
-    let mut second = Server::configured(|config| {
-        configure(config);
-        config["database_url"] = json!(url);
-    })
-    .await;
+    let mut second = start_peer(&first, &url, None).await;
     first.worker_events_so_far();
     for _ in 0..3 {
         for message in MESSAGES {
@@ -86,17 +82,25 @@ fn configure(config: &mut Value) {
     config["telemetry"]["log_filter"] = json!("debug");
 }
 
+async fn start_peer(first: &Server, url: &str, role: Option<&str>) -> Server {
+    let key_file = first.directory.path().join("data/keys");
+    Server::configured(|config| {
+        configure(config);
+        if let Some(role) = role {
+            config["roles"] = json!([role]);
+        }
+        config["database_url"] = json!(url);
+        config["storage"]["key_file"] = json!(key_file);
+    })
+    .await
+}
+
 async fn split_roles_cleanup(serve: &mut Server, url: &str) {
     let (person, input) = unused_client_request(serve).await;
     serve
         .expire_oauth_credential("oauth_client", "created_at")
         .await;
-    let mut work = Server::configured(|config| {
-        configure(config);
-        config["roles"] = json!(["work"]);
-        config["database_url"] = json!(url);
-    })
-    .await;
+    let mut work = start_peer(serve, url, Some("work")).await;
     let event = work
         .wait_for_worker_event("expired credential cleanup finished")
         .await;

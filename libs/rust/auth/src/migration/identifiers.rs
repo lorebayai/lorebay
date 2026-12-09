@@ -181,3 +181,13 @@ pub(super) enum SpaceTenant {
     Id,
     Table,
 }
+
+#[derive(DeriveIden)]
+pub(super) enum TokenSigningKey {
+    CreatedAt,
+    Id,
+    MasterKeyId,
+    Singleton,
+    Table,
+    WrappedKey,
+}
