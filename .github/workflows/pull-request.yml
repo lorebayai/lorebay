@@ -51,7 +51,7 @@ jobs:
       - name: Check Formatting
         run: moon ci :format --downstream none
 
-  lint:
+  lint-crates:
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -90,12 +90,41 @@ jobs:
             ~/.cache/lorebay/entity-tools-postgres
             ~/.cache/lorebay/entity-tools-postgres-build
           save-if: "false"
-      - name: Install Lychee
-        run: bash ci/install-lychee.sh
+      # moon ci takes no --query; these flags reproduce it, and lint-root runs root:lint.
       - name: Run Lint Checks
         env:
           DATABASE_URL: postgres://lorebay_test:lorebay_test@127.0.0.1:55432/postgres
-        run: moon ci :lint :card :check :entities-check :plugin --downstream none
+        run: moon exec :lint :card :check :entities-check :plugin --query "project!=[root,lorebay]" --ci --affected --on-failure continue --summary detailed --downstream none
+
+  lint-root:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repo
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - name: Setup Moon
+        uses: moonrepo/setup-toolchain@v0.6.5
+        with:
+          moon-version: 2.6.5
+      - name: Install Lychee
+        run: bash ci/install-lychee.sh
+      - name: Run Root Lint
+        run: moon ci root:lint --downstream none
+
+  # The require-ci ruleset requires this check by name, and a skipped job counts as passing,
+  # so it always runs and passes only when both lint jobs passed.
+  lint:
+    if: always()
+    needs: [lint-crates, lint-root]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Lint Results
+        env:
+          CRATES_RESULT: ${{ needs.lint-crates.result }}
+          ROOT_RESULT: ${{ needs.lint-root.result }}
+        run: test "$CRATES_RESULT" = success && test "$ROOT_RESULT" = success
 
   typecheck:
     runs-on: ubuntu-latest

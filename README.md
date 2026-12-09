@@ -43,7 +43,7 @@ To change Lorebay, set up the tools as
 Every pull request must pass these jobs:
 
 - `format` `:format`; `typecheck` `:typecheck`; `build` `:build`, plus the action lockfile check; `unit` `:test`.
-- `lint` `:lint :card :check :entities-check :plugin`: linters, `root:lint` (Prettier, ESLint and Markdown links across the whole repo) and repo checks.
+- `lint`: passes when `lint-crates` (`:lint :card :check :entities-check :plugin` outside the root project: linters and repo checks) and `lint-root` (`root:lint`: Prettier, ESLint and Markdown links across the whole repo) pass.
 - `integration` and `integration-postgres`: the scenario suites on SQLite and on Postgres 18, each in three shards: `daemon` (`services/daemon`, `apps/cli`), `server` (`libs/rust/renderer`, `libs/rust/server`) and `rest` (every other project). `daemon` and `rest` run `root:integration-batch` or `root:integration-postgres-batch`, which tests the shard's affected projects in as few `cargo test` runs as their features allow; `server` runs its affected projects' own tasks. The job passes when all three shards pass.
 - `deny`: `moon run services/daemon:deny apps/cli:deny` with `CI` empty; checks dependency advisories, bans, licenses and sources for both executables.
 
