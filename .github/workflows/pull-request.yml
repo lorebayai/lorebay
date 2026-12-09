@@ -170,9 +170,14 @@ jobs:
       - name: Run Unit Tests
         run: moon ci :test --downstream none
 
-  integration:
+  integration-shard:
+    name: integration (${{ matrix.shard }})
     runs-on: ubuntu-latest
     cache-mode: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [daemon, server, rest]
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
@@ -194,15 +199,41 @@ jobs:
             ~/.cache/lorebay/entity-tools-postgres-build
           save-if: "false"
       - name: Setup Docker Buildx
+        if: matrix.shard == 'server'
         uses: docker/setup-buildx-action@v4.4.1
       - name: Expose Cache Runtime
+        if: matrix.shard == 'server'
         uses: crazy-max/ghaction-github-runtime@v4.1.0
       - name: Run Integration Tests
-        run: moon ci :integration --downstream none
+        if: matrix.shard != 'server'
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: moon run root:integration-batch -- "$SHARD" --affected
+      # The server shard runs its per-project tasks, so the renderer image builds while the server suite compiles and runs.
+      - name: Run Server Tests
+        if: matrix.shard == 'server'
+        run: moon exec :integration --query "project=[libs/rust/renderer,libs/rust/server]" --ci --affected --on-failure continue --summary detailed --downstream none
 
-  integration-postgres:
+  # The require-ci ruleset requires this check by name, and a skipped job counts as passing,
+  # so it always runs and passes only when every shard passed.
+  integration:
+    if: always()
+    needs: integration-shard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Shard Results
+        env:
+          SHARD_RESULT: ${{ needs.integration-shard.result }}
+        run: test "$SHARD_RESULT" = success
+
+  integration-postgres-shard:
+    name: integration-postgres (${{ matrix.shard }})
     runs-on: ubuntu-latest
     cache-mode: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [daemon, server, rest]
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
@@ -224,8 +255,29 @@ jobs:
             ~/.cache/lorebay/entity-tools-postgres-build
           save-if: "false"
       - name: Setup Docker Buildx
+        if: matrix.shard == 'server'
         uses: docker/setup-buildx-action@v4.4.1
       - name: Expose Cache Runtime
+        if: matrix.shard == 'server'
         uses: crazy-max/ghaction-github-runtime@v4.1.0
       - name: Run Postgres Tests
-        run: moon ci :integration-postgres --downstream none
+        if: matrix.shard != 'server'
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: moon run root:integration-postgres-batch -- "$SHARD" --affected
+      # The server shard runs its per-project tasks, so the renderer image builds while the server suite compiles and runs.
+      - name: Run Server Tests
+        if: matrix.shard == 'server'
+        run: moon exec :integration-postgres --query "project=[libs/rust/renderer,libs/rust/server]" --ci --affected --on-failure continue --summary detailed --downstream none
+
+  # The require-ci ruleset requires this check by name, and a skipped job counts as passing,
+  # so it always runs and passes only when every shard passed.
+  integration-postgres:
+    if: always()
+    needs: integration-postgres-shard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Shard Results
+        env:
+          SHARD_RESULT: ${{ needs.integration-postgres-shard.result }}
+        run: test "$SHARD_RESULT" = success
