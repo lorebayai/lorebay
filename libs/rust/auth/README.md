@@ -30,12 +30,14 @@ change and its membership and credential effects commit together through Core's
 `finish_write`, forwarding the complete operation records.
 
 User synchronization joins, restores and removes org people through each
-account's link. A first join links a new person as `member`; rejoining keeps
-the linked person's ID, name and first-added time without restoring space
-roles. Removal keeps the account, personal namespace and link. Selection holds
-the account key-share lock before Core's person-write tenant lock through
-commit. Callers carry the account's linked person in the tenant and a kind
-derived from account ownership. Account-bound request processing takes the
+account's link. A first join links a new person as `member` initialized from
+the account's current profile values; rejoining keeps the linked person's ID,
+name and first-added time without restoring space roles. Removal keeps the
+account, personal namespace and link. Join and restoration selection holds
+the account share lock (`FOR SHARE`), and removal holds the account key-share
+lock (`FOR KEY SHARE`), before Core's person-write tenant lock through commit.
+Callers carry the account's linked person in the tenant and a kind derived from
+account ownership. Account-bound request processing takes the account's
 account's key-share lock, the live tenant's key-share lock and the caller's
 link share lock before credential row locks and mutations, including replay
 revocation.
