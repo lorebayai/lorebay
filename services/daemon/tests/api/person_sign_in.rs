@@ -930,19 +930,14 @@ async fn assert_browser_refresh_s2(server: &Server, first: &Value) -> Value {
     let second_id = second["session"]["id"].as_str().unwrap();
     let s2_r1 = second["refresh_token"].as_str().unwrap();
     let s2_t1 = refresh_session_ok(server, s2_r1, second_id).await;
-    let s2_r2 = s2_t1["refresh_token"].as_str().unwrap();
-    let oauth_replay = server.refresh_oauth("lorebay-cli", s2_r1).await;
-    assert_eq!(oauth_replay.status(), StatusCode::BAD_REQUEST);
-    assert_eq!(
-        oauth_replay.json::<Value>().await.unwrap()["error"],
-        "invalid_grant"
-    );
-    assert_problem(
-        internal_refresh(server, s2_r2).await,
-        StatusCode::UNAUTHORIZED,
-        "auth.unauthorized",
+    let s2_t2 = assert_namespaced_browser_replay_preserves_session(
+        server,
+        s2_r1,
+        s2_t1["refresh_token"].as_str().unwrap(),
+        second_id,
     )
     .await;
+    assert_oauth_replay_ends_session(server, s2_r1, s2_t2["refresh_token"].as_str().unwrap()).await;
 
     let third = create_password_session_ok(server, DEVICE_A).await;
     let third_id = third["session"]["id"].as_str().unwrap();
@@ -954,6 +949,48 @@ async fn assert_browser_refresh_s2(server: &Server, first: &Value) -> Value {
         "invalid_grant"
     );
     refresh_session_ok(server, s3_r1, third_id).await
+}
+
+async fn assert_oauth_replay_ends_session(
+    server: &Server,
+    old_refresh: &str,
+    current_refresh: &str,
+) {
+    let oauth_replay = server.refresh_oauth("lorebay-cli", old_refresh).await;
+    assert_eq!(oauth_replay.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        oauth_replay.json::<Value>().await.unwrap()["error"],
+        "invalid_grant"
+    );
+    assert_problem(
+        internal_refresh(server, current_refresh).await,
+        StatusCode::UNAUTHORIZED,
+        "auth.unauthorized",
+    )
+    .await;
+}
+
+async fn assert_namespaced_browser_replay_preserves_session(
+    server: &Server,
+    old_refresh: &str,
+    current_refresh: &str,
+    session_id: &str,
+) -> Value {
+    let team = format!("{}/team", server.mcp_resource);
+    let replay = server
+        .token_request(&[
+            ("grant_type", "refresh_token"),
+            ("client_id", "lorebay-cli"),
+            ("refresh_token", old_refresh),
+            ("resource", &team),
+        ])
+        .await;
+    assert_eq!(replay.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        replay.json::<Value>().await.unwrap()["error"],
+        "invalid_target"
+    );
+    refresh_session_ok(server, current_refresh, session_id).await
 }
 
 async fn assert_browser_sign_out(server: &Server, session: &Value) {

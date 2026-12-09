@@ -16,7 +16,7 @@ use lorebay_auth::{
 };
 use lorebay_core::{CallerError, TenantKind, TenantSlug, person_by_id};
 use lorebay_problem::Problem;
-use lorebay_types::Bases;
+use lorebay_types::{Bases, Parts};
 use sea_orm::TransactionTrait;
 use serde_json::{Value, json};
 use url::Url;
@@ -569,7 +569,7 @@ async fn assert_bound_device_exchange_and_refresh(
 
 async fn assert_bound_after_removal_from_b(
     auth_b: &AuthState,
-    parts_b: &lorebay_types::Parts,
+    parts_b: &Parts,
     tokens_a: &Value,
     org_a: Uuid,
 ) -> Result<()> {
