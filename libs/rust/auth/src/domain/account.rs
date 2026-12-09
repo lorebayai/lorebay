@@ -1,20 +1,21 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::slice::from_ref;
 
 use anyhow::{Context, Result, ensure};
+use chrono::{DateTime, FixedOffset};
 use lorebay_core::{
     LibraryState, NewTenant, OperationWriteRecord, Person, PersonDetails, RecordRef, Refs,
     TenantDetails, TenantKind, TenantSlug, WriteOperation, WriteOutcome, WriteScope, add_person,
     create_tenant, delete_memberships_by_accounts, lock_tenant_for_person_change, people_in_tenant,
-    person_by_id, remove_person, tenants_by_slug,
+    person_by_id, remove_person,
 };
 use lorebay_database::Database;
 use lorebay_types::now_millis;
-use sea_orm::{ConnectionTrait, DatabaseTransaction, IntoActiveModel, TransactionTrait};
+use sea_orm::{DatabaseTransaction, IntoActiveModel, TransactionTrait};
 use uuid::Uuid;
 
 use super::stored::stored_time;
-use super::user_store::UserStore;
+use super::users::{UsersFileAccountMap, UsersFileAccounts};
 use super::{primary_key, stored::require_stored_id};
 use crate::entity::{account, account_person};
 use crate::repository::agent_sign_in::AgentSignInRepository;
@@ -24,17 +25,78 @@ use crate::repository::person_sign_in::PersonSignInRepository;
 use crate::repository::{account::AccountRepository, account_person::AccountPersonRepository};
 use crate::{AuthState, begin_org_write};
 
-const ACCOUNT_LOOKUP_BATCH_SIZE: usize = 500;
+impl UsersFileAccounts {
+    /// Synchronizes accounts, mapping rows and org people, then populates the in-memory ID map.
+    pub async fn apply(&self, state: &AuthState, org_tenant_id: &str) -> Result<()> {
+        ensure!(
+            !self.hashes.is_empty(),
+            "users_file accounts cannot be empty"
+        );
+        let database = &state.database;
+        let library = &state.library;
+        let (people, linked, mapped) =
+            read_sync_state(database, org_tenant_id, self.map.as_ref()).await?;
+        let mut resolved = BTreeMap::new();
+        // Each person change and its product effects require their own handed transaction.
+        for username in self.hashes.keys() {
+            let account = match mapped.get(username) {
+                Some(id) => *id,
+                None => {
+                    let details = TenantSlug::try_from(username.clone())
+                        .and_then(|slug| TenantDetails::new(username.clone(), slug))
+                        .with_context(|| {
+                            format!("could not provision account for username {username}")
+                        })?;
+                    provision_account(library, database, username, details, self.map.as_ref())
+                        .await
+                        .with_context(|| {
+                            format!("could not provision account for username {username}")
+                        })?
+                }
+            };
+            resolved.insert(username.clone(), account);
+            if linked
+                .get(&account)
+                .is_some_and(|id| people.contains_key(&id.to_string()))
+            {
+                continue;
+            }
+            join_org(library, database, org_tenant_id, account, username)
+                .await
+                .with_context(|| format!("could not add username {username} to the org"))?;
+        }
+        for (username, account_id) in &mapped {
+            if resolved.contains_key(username) {
+                continue;
+            }
+            if let Some(person_id) = linked.get(account_id)
+                && people.contains_key(&person_id.to_string())
+            {
+                remove_member(library, database, org_tenant_id, *account_id)
+                    .await
+                    .with_context(|| {
+                        format!("could not remove username {username} from the org")
+                    })?;
+            }
+        }
+        self.account_ids
+            .set(resolved)
+            .map_err(|_| anyhow::anyhow!("users_file accounts are already applied"))?;
+        Ok(())
+    }
+}
 
-/// Provisions personal accounts and synchronizes the users snapshot in the org's tenant.
-pub async fn sync_people(
-    state: &AuthState,
-    users: &dyn UserStore,
+type SyncSnapshot = (
+    BTreeMap<String, Person>,
+    BTreeMap<Uuid, Uuid>,
+    BTreeMap<String, Uuid>,
+);
+
+async fn read_sync_state(
+    database: &Database,
     org_tenant_id: &str,
-) -> Result<()> {
-    let database = &state.database;
-    let state = &state.library;
-    let usernames = validated_users(users)?;
+    map: &dyn UsersFileAccountMap,
+) -> Result<SyncSnapshot> {
     let transaction = database.connection().begin().await?;
     let people: BTreeMap<_, _> = people_in_tenant(&transaction, org_tenant_id)
         .await?
@@ -51,101 +113,9 @@ pub async fn sync_people(
         .iter()
         .map(|link| (link.account_id, link.person_id))
         .collect();
-    let existing = existing_accounts(&transaction, usernames.keys().cloned().collect()).await?;
+    let mapped = map.all(&transaction).await?;
     transaction.commit().await?;
-    let mut file_accounts = BTreeSet::new();
-    // Each person change and its product effects require their own handed transaction.
-    for (username, details) in usernames {
-        let account = match existing.get(&username) {
-            Some(id) => *id,
-            None => provision_account(state, database, &username, details)
-                .await
-                .with_context(|| format!("could not provision account for username {username}"))?,
-        };
-        file_accounts.insert(account);
-        if linked
-            .get(&account)
-            .is_some_and(|id| people.contains_key(&id.to_string()))
-        {
-            continue;
-        }
-        join_org(state, database, org_tenant_id, account, &username)
-            .await
-            .with_context(|| format!("could not add username {username} to the org"))?;
-    }
-    for link in links {
-        if file_accounts.contains(&link.account_id) {
-            continue;
-        }
-        if let Some(person) = people.get(&link.person_id.to_string()) {
-            remove_member(state, database, org_tenant_id, link.account_id)
-                .await
-                .with_context(|| {
-                    format!("could not remove username {} from the org", person.username)
-                })?;
-        }
-    }
-    Ok(())
-}
-
-fn validated_users(users: &dyn UserStore) -> Result<BTreeMap<String, TenantDetails>> {
-    let usernames: BTreeSet<_> = users.usernames()?.into_iter().collect();
-    ensure!(!usernames.is_empty(), "user store returned no usernames");
-    usernames
-        .into_iter()
-        .map(|username| {
-            let details = TenantSlug::try_from(username.clone())
-                .and_then(|slug| TenantDetails::new(username.clone(), slug))
-                .with_context(|| format!("could not provision account for username {username}"))?;
-            Ok((username, details))
-        })
-        .collect()
-}
-
-async fn existing_accounts(
-    transaction: &DatabaseTransaction,
-    usernames: Vec<String>,
-) -> Result<BTreeMap<String, Uuid>> {
-    let mut existing = BTreeMap::new();
-    // Bound parameters for both slug and namespace lookups on every backend.
-    for batch in usernames.chunks(ACCOUNT_LOOKUP_BATCH_SIZE) {
-        let tenants = tenants_by_slug(transaction, batch).await?;
-        let current: Vec<_> = tenants
-            .iter()
-            .filter(|(username, tenant)| **username == tenant.slug)
-            .map(|(username, tenant)| Ok((username, require_stored_id(&tenant.id)?)))
-            .collect::<Result<_>>()?;
-        let ids: Vec<_> = current.iter().map(|(_, id)| *id).collect();
-        let namespaces = AccountRepository::builder()
-            .connection(transaction)
-            .build()
-            .namespace_ids(&ids)
-            .await?;
-        existing.extend(current.into_iter().filter_map(|(username, id)| {
-            namespaces
-                .get(&id)
-                .map(|account| (username.clone(), *account))
-        }));
-    }
-    Ok(existing)
-}
-
-pub(super) async fn find_account(
-    transaction: &DatabaseTransaction,
-    username: &str,
-) -> Result<Option<account::Model>> {
-    let tenants = tenants_by_slug(transaction, &[username.to_owned()]).await?;
-    let Some(tenant) = tenants
-        .get(username)
-        .filter(|tenant| tenant.slug == username)
-    else {
-        return Ok(None);
-    };
-    Ok(AccountRepository::builder()
-        .connection(transaction)
-        .build()
-        .by_namespace(require_stored_id(&tenant.id)?)
-        .await?)
+    Ok((people, linked, mapped))
 }
 
 async fn provision_account(
@@ -153,15 +123,16 @@ async fn provision_account(
     database: &Database,
     username: &str,
     details: TenantDetails,
+    map: &dyn UsersFileAccountMap,
 ) -> Result<Uuid> {
     let mut account_id = primary_key();
     let tenant_id = primary_key();
     let person_id = primary_key();
     let transaction = begin_org_write(database).await?;
     let result = async {
-        // Another startup may have provisioned this miss since the batched read.
-        if let Some(account) = find_account(&transaction, username).await? {
-            account_id = account.id;
+        // Another startup may have provisioned this username since the batched read.
+        if let Some(existing_id) = map.all(&transaction).await?.get(username).copied() {
+            account_id = existing_id;
             return Ok::<_, anyhow::Error>(None);
         }
         let mut outcome = state
@@ -184,7 +155,7 @@ async fn provision_account(
                     PersonDetails::new(username.to_owned(), username.to_owned())?,
                 )
                 .await?;
-                insert_account(
+                let now = insert_account(
                     write.transaction(),
                     account_id,
                     tenant_id,
@@ -192,6 +163,8 @@ async fn provision_account(
                     username,
                 )
                 .await?;
+                map.insert(write.transaction(), username, account_id, now)
+                    .await?;
                 Ok::<_, anyhow::Error>(())
             })
             .await?;
@@ -244,13 +217,13 @@ pub(super) fn scoped_record(
         .build()
 }
 
-async fn insert_account<C: ConnectionTrait>(
-    transaction: &C,
+async fn insert_account(
+    transaction: &DatabaseTransaction,
     account_id: Uuid,
     tenant_id: Uuid,
     person_id: Uuid,
     username: &str,
-) -> Result<()> {
+) -> Result<DateTime<FixedOffset>> {
     let now = stored_time(now_millis()?)?;
     AccountRepository::builder()
         .connection(transaction)
@@ -285,7 +258,7 @@ async fn insert_account<C: ConnectionTrait>(
             .into_active_model(),
         )
         .await?;
-    Ok(())
+    Ok(now)
 }
 
 async fn join_org(
@@ -361,7 +334,7 @@ async fn remove_member(
     org_tenant_id: &str,
     account_id: Uuid,
 ) -> Result<()> {
-    let transaction = begin_change(database).await?;
+    let transaction = database.begin_write().await?;
     let result = async {
         AccountRepository::builder()
             .connection(&transaction)
@@ -387,10 +360,6 @@ async fn remove_member(
     }
     .await;
     finish_change(state, transaction, result.map(Some)).await
-}
-
-async fn begin_change(database: &Database) -> Result<DatabaseTransaction> {
-    Ok(database.begin_write().await?)
 }
 
 async fn finish_change(

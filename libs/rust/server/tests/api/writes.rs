@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 use std::convert::Infallible;
-use std::fs;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
@@ -12,7 +11,6 @@ use axum::body::{Body, Bytes, to_bytes};
 use axum::http::{Method, Request, StatusCode};
 use futures_util::future::{BoxFuture, ready};
 use futures_util::{FutureExt, StreamExt, stream};
-use lorebay_auth::hash_password;
 use lorebay_core::{
     Allowance, CallContext, CallOperation, CallerPolicy, Refusal, RefusalKind, WriteOperation,
     tenants_without_creator,
@@ -30,7 +28,7 @@ use tokio::time::{Instant, timeout};
 use tower::ServiceExt;
 use uuid::Uuid;
 
-use crate::helpers::Fixture;
+use crate::helpers::{Fixture, sign_in_with, users_file_builder, write_users_file};
 
 const POLICY_REFUSED_DETAIL: &str = "Policy refused this write.";
 
@@ -73,9 +71,15 @@ async fn writes_succeed_through_the_server_on_both_backends() {
     let mut fixture = Fixture::new().await;
     let router = signed_in_server(&mut fixture).await;
     let users_file = fixture.config.users_file.clone().unwrap();
-    let alice = sign_in(&router, "alice").await;
-    let bob = sign_in(&router, "bob").await;
-    let carol = sign_in(&router, "carol").await;
+    let alice = sign_in_with(&router, "/api/v1/sign-in", "alice")
+        .await
+        .unwrap();
+    let bob = sign_in_with(&router, "/api/v1/sign-in", "bob")
+        .await
+        .unwrap();
+    let carol = sign_in_with(&router, "/api/v1/sign-in", "carol")
+        .await
+        .unwrap();
     let space = expect_json(
         &router,
         (Method::POST, "/api/v1/namespaces/team/spaces"),
@@ -517,14 +521,16 @@ async fn assert_restored_cleanup_replay_and_stale_actor(
 ) {
     let (callers, ids, space_slug, key_k5) = state;
     fixture.config.users_file = Some(users_file.to_path_buf());
-    let users_router = Server::builder(fixture.config.clone())
+    let users_router = users_file_builder(fixture.config.clone())
         .build()
         .await
         .unwrap();
     assert_eq!(list_people_ids(&users_router, callers.alice).await, *ids);
     let members_path = format!("/api/v1/namespaces/team/spaces/{space_slug}/members");
     assert_bob_cleaned_up(&users_router, callers.alice, callers.bob, &members_path).await;
-    let fresh_bob = sign_in(&users_router, "bob").await;
+    let fresh_bob = sign_in_with(&users_router, "/api/v1/sign-in", "bob")
+        .await
+        .unwrap();
     drop(users_router);
 
     let router = rebuild_accounts_server(fixture, policy).await;
@@ -677,7 +683,9 @@ async fn assert_self_leave(router: &Router, carol: &str, carol_id: &str) {
 async fn write_held_past_the_bound_answers_timeout() {
     let mut fixture = Fixture::new().await;
     let router = signed_in_server(&mut fixture).await;
-    let token = sign_in(&router, "alice").await;
+    let token = sign_in_with(&router, "/api/v1/sign-in", "alice")
+        .await
+        .unwrap();
     let options = DatabaseOptions::from_url(fixture.config.database_url.clone().unwrap()).unwrap();
     let holder = options.connect_for_migrations().await.unwrap();
     let transaction = holder
@@ -715,35 +723,15 @@ async fn write_held_past_the_bound_answers_timeout() {
 }
 
 async fn signed_in_server(fixture: &mut Fixture) -> Router {
-    let users = fixture.directory.path().join("users.json");
-    let password_hash = hash_password("test-password").unwrap();
-    fs::write(
-        &users,
-        json!([
-            {"username":"alice", "password_hash": password_hash.expose()},
-            {"username":"bob", "password_hash": password_hash.expose()},
-            {"username":"carol", "password_hash": password_hash.expose()},
-        ])
-        .to_string(),
-    )
-    .unwrap();
-    fixture.config.users_file = Some(users);
-    Server::builder(fixture.config.clone())
+    fixture.config.users_file = Some(write_users_file(
+        fixture.directory.path(),
+        "users.json",
+        &["alice", "bob", "carol"],
+    ));
+    users_file_builder(fixture.config.clone())
         .build()
         .await
         .unwrap()
-}
-
-async fn sign_in(router: &Router, username: &str) -> String {
-    let (status, body) = request(
-        router,
-        "/api/v1/sign-in",
-        json!({"username": username, "password":"test-password"}),
-        None,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    body["data"]["access_token"].as_str().unwrap().to_owned()
 }
 
 async fn list_people_ids(router: &Router, token: &str) -> BTreeMap<String, String> {

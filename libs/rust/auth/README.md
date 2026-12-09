@@ -3,7 +3,7 @@
 `lorebay-auth` holds the identity ports, `AccountStore`, `SignInMethod`,
 `SignUpPolicy`, `BotCheck` and `TokenVerifier`, with their defaults, the
 `AccountInbound` operations, its state, routes, jobs and create migrations.
-It also owns the users-file store, token signing, sign-in rules and OAuth.
+It also owns `UsersFileAccounts`, token signing, sign-in rules and OAuth.
 `AccountStore` takes each call's optional request credential, reports
 `Option<FlowMode>` (`None` when a flow is not offered), `SecondStep`
 (`Off`, `Passed`, `Required`), and `AccountFeature::SetupLinks`, and shares
@@ -21,11 +21,12 @@ verification pages. The default returns 501 when no page is provided.
 `caller_resolver(&Parts, Surface)` requires `Database`, `DatabaseConnection`,
 `Arc<Identity>` and `Arc<dyn Clock>` in `Parts`; it accepts agent sign-ins for
 `MCP_SURFACE` and person or agent sign-ins for `WEB_API_SURFACE`, refusing
-browser sessions and unknown surfaces. `sync_people` takes the
-org's tenant ID and synchronizes its users snapshot. Each new name gets an
-account and a personal namespace whose slug is the username, with its person
-and account link, in one write before the org join. Each person change
-and its membership and credential effects commit together through Core's
+browser sessions and unknown surfaces. `UsersFileAccounts` implements
+`AccountStore` (password verification only) and `apply(&state, org_tenant_id)`
+syncs users through a Host-supplied `UsersFileAccountMap`. Each new name gets
+an account, map row and personal namespace (slug equal to the username), with
+its person and account link, in one write before the org join. Each person
+change and its membership and credential effects commit together through Core's
 `finish_write`, forwarding the complete operation records.
 
 User synchronization joins, restores and removes org people through each

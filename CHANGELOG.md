@@ -167,7 +167,9 @@ that depends on a crate under `libs/rust/` can observe.
   the Docker deployment optional `ORG_SLUG` and `ORG_NAME`.
 - **Breaking:** `lorebayd` writes logs to stdout instead of stderr.
 - Unknown keys inside known config sections refuse startup naming the key.
-  `users_file` is optional; without it accounts stay in the database.
+  `users_file` is optional; without it, no password account provider is
+  configured, password sign-in is refused and discovery lists no sign-in
+  methods, while previously stored accounts remain.
 - Startup refuses duplicate routes, jobs, lease keys or purge functions,
   invalid notification declarations, host routes outside reserved roots or
   colliding with server routes, and host migrations changing server table
@@ -191,10 +193,10 @@ that depends on a crate under `libs/rust/` can observe.
   accounts. This refusal takes precedence over users-file errors.
   `lorebayd` also refuses databases written by a newer build, naming a
   migration this build does not know.
-- `lorebayd` feeds people into the library instead of keeping an account
-  table. Username remains the name; removal retains historical attribution,
-  and a re-added username retains its person ID without old credentials or
-  memberships. Existing databases must be recreated; there is no upgrade step.
+- `lorebayd` maps users-file usernames in `lorebayd_users_file_account` under
+  its `lorebayd_migration` Host table; removal retains historical attribution
+  and a re-added username keeps its account and person ID without prior
+  memberships or CLI and device sign-ins. Existing databases must be recreated.
 - **Breaking:** `tenant_slug` becomes `org.slug`, beside `org.name`; they
   default to `team` and `Team`, and a start that uses a default says so in
   its output. A tenant slug has 1 to 63 lowercase ASCII letters, digits or
@@ -283,6 +285,12 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** `lorebay_auth` removes `UserStore`, `FileUserStore` and
+  `sync_people` in favor of `UsersFileAccounts` (password `AccountStore`) and
+  Host-injected `UsersFileAccountMap` (`lorebayd_users_file_account` under
+  `lorebayd_migration` in `lorebayd`); `ServerBuilder::users_file_accounts`
+  refuses `users_file` when paired with a custom `account_store` or missing
+  the map.
 - **Breaking:** `AccountStore` takes `Option<&Secret<String>>` credentials on
   account and sign-in operations, returns `Option<FlowMode>` from `flow_mode`,
   adds `second_step`, `SecondStep`, `AccountFeature::SetupLinks`,

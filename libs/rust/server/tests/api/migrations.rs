@@ -1,8 +1,7 @@
 use std::collections::BTreeSet;
-use std::fs;
 use std::time::Duration;
 
-use lorebay_auth::{Config as IdentityConfig, hash_password};
+use lorebay_auth::Config as IdentityConfig;
 use lorebay_database::{DatabaseOptions, HostMigrations, MIGRATION_LOCK, MigrateError, migrate};
 use lorebay_server::{
     MigrationRefusal, OSS_TABLES, OrgConfig, OssMigrator, Server, ServerConfig, ServerError,
@@ -16,11 +15,12 @@ use sea_orm::{
     Statement, TransactionTrait,
 };
 use sea_orm_migration::{MigrationName, MigrationTrait, MigratorTrait, SchemaManager, async_trait};
-use serde_json::json;
 use tempfile::TempDir;
 use tokio::time::{sleep, timeout};
 
-use crate::helpers::{Fixture as ServerFixture, TEST_HASH_KEY};
+use crate::helpers::{
+    Fixture as ServerFixture, TEST_HASH_KEY, users_file_builder, write_users_file,
+};
 
 const WAIT: Duration = Duration::from_secs(10);
 
@@ -672,11 +672,13 @@ impl MigrationTrait for ForeignKey {
 #[tokio::test]
 async fn host_table_replacement_refuses_startup_and_preserves_rows_and_history() {
     let mut fixture = ServerFixture::new().await;
-    let users = fixture.directory.path().join("users.json");
-    fs::write(&users, json!([{"username":"alice","password_hash":hash_password("test-password").unwrap().expose()}]).to_string()).unwrap();
-    fixture.config.users_file = Some(users);
+    fixture.config.users_file = Some(write_users_file(
+        fixture.directory.path(),
+        "users.json",
+        &["alice"],
+    ));
     drop(
-        Server::builder(fixture.config.clone())
+        users_file_builder(fixture.config.clone())
             .build()
             .await
             .unwrap(),
@@ -687,7 +689,9 @@ async fn host_table_replacement_refuses_startup_and_preserves_rows_and_history()
     assert_eq!(before, vec!["Team", "alice"]);
     let history = versions(&database, "lorebay_migration").await;
     database.close().await.unwrap();
-    let error = Server::builder(fixture.config.clone())
+    let mut config = fixture.config.clone();
+    config.users_file = None;
+    let error = Server::builder(config)
         .migrations(HostMigrations::of::<ReplacingHost>())
         .build()
         .await

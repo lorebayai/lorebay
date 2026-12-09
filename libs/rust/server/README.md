@@ -1,9 +1,9 @@
 # lorebay-server
 
 `lorebay-server` builds a server from the OSS crates. A host calls
-`Server::builder(config)`, sets its account store, caller policy, entitlements and key
-provider, adds its own routes, MCP tools, jobs, change consumers,
-notification types, purge functions, migrations and surfaces, then calls `run()`
+`Server::builder(config)`, sets `users_file_accounts`, account store, caller
+policy, entitlements and key provider, adds routes, MCP tools, jobs, change
+consumers, notifications, purges, migrations and surfaces, then calls `run()`
 to bind the role listeners until SIGINT or SIGTERM. It drains connections
 and jobs for at most ten seconds before closing the database. The crate
 also holds the org directory port, `OrgDirectory`, its default, Core's release
@@ -14,9 +14,9 @@ Public router without binding listeners. Both entry points insert absent
 as ownerless takers; existing values and timestamps survive restarts. It adds
 health, readiness, discovery and problem fallback routes. With `org.bootstrap`
 on, it creates or renames the org at start, with or without a users file.
-Org changes commit through Core's `finish_write` with their full records;
-an unchanged org forwards an empty collection in the original transaction.
-It creates users-file accounts and personal namespaces, then syncs org people.
+Org changes commit through Core's `finish_write` with their full records; an
+unchanged org forwards an empty batch. A `users_file` requires
+`users_file_accounts` (and no custom `account_store`) to provision and sync.
 `consent_pages` gives embedded host pages; `LocalDirectory` stores files by URL.
 `jobs` adds host jobs using configured leases and opened parts from the context.
 `mcp_server_name` sets the MCP server name, which defaults to `Lorebay`.

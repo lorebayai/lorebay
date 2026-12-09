@@ -1,12 +1,17 @@
 use std::collections::BTreeMap;
-use std::fmt::{Formatter, Result as FmtResult};
+use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::path::Path;
 use std::result::Result as StdResult;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context, Result, anyhow};
+use chrono::{DateTime, FixedOffset};
+use futures_util::FutureExt;
+use futures_util::future::{BoxFuture, ready};
 use lorebay_config::SectionsError;
 use lorebay_core::{TenantDetails, TenantSlug};
 use lorebay_types::Secret;
+use sea_orm::DatabaseTransaction;
 use serde::Deserialize;
 use serde::de::{
     DeserializeSeed, Deserializer as SerdeDeserializer, Error, IgnoredAny, MapAccess, SeqAccess,
@@ -15,43 +20,166 @@ use serde::de::{
 use serde_path_to_error::{Error as PathError, Segment};
 use serde_yaml_ng::{Deserializer, Value};
 use tokio::fs;
+use tokio::task::spawn_blocking;
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use super::password::{validate_hash, verify_password};
-use super::user_store::UserStore;
+use crate::account_store::refuse;
+use crate::{
+    AccountFeature, AccountFlow, AccountStore, AccountStoreCapabilities, FlowMode, NewAccount,
+    SecondStep,
+};
 
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub struct FileUserStore {
-    hashes: BTreeMap<String, Secret<String>>,
+/// Persists and reads the host's mapping from users-file usernames to account IDs.
+pub trait UsersFileAccountMap: Send + Sync {
+    fn all<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+    ) -> BoxFuture<'a, Result<BTreeMap<String, Uuid>>>;
+
+    fn insert<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        name: &'a str,
+        account_id: Uuid,
+        created_at: DateTime<FixedOffset>,
+    ) -> BoxFuture<'a, Result<()>>;
+}
+
+#[derive(Clone)]
+pub struct UsersFileAccounts {
+    pub(super) hashes: BTreeMap<String, Secret<String>>,
     dummy_hash: Secret<String>,
+    pub(super) map: Arc<dyn UsersFileAccountMap>,
+    pub(super) account_ids: Arc<OnceLock<BTreeMap<String, Uuid>>>,
 }
 
-impl UserStore for FileUserStore {
-    fn usernames(&self) -> Result<Vec<String>> {
-        Ok(self.hashes.keys().cloned().collect())
-    }
-
-    fn verify(&self, username: &str, password: &str) -> Result<bool> {
-        let hash = self.hashes.get(username).unwrap_or(&self.dummy_hash);
-        let matches = verify_password(password, hash.expose())?;
-        Ok(matches && self.hashes.contains_key(username))
+impl Debug for UsersFileAccounts {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
+        formatter
+            .debug_struct("UsersFileAccounts")
+            .field("users", &self.hashes.len())
+            .field("applied", &self.account_ids.get().is_some())
+            .finish_non_exhaustive()
     }
 }
 
-impl FileUserStore {
-    pub async fn load(path: &Path, org_slug: &str) -> Result<Self> {
+impl AccountStore for UsersFileAccounts {
+    fn capabilities(&self) -> AccountStoreCapabilities {
+        AccountStoreCapabilities {
+            features: vec![AccountFeature::Password],
+        }
+    }
+
+    fn change_email<'a>(
+        &'a self,
+        _credential: Option<&'a Secret<String>>,
+        _account_id: &'a str,
+        _email: &'a str,
+    ) -> BoxFuture<'a, Result<()>> {
+        refuse()
+    }
+
+    fn check_password<'a>(
+        &'a self,
+        _credential: Option<&'a Secret<String>>,
+        username: &'a str,
+        password: &'a Secret<String>,
+    ) -> BoxFuture<'a, Result<Option<String>>> {
+        let hash = self
+            .hashes
+            .get(username)
+            .unwrap_or(&self.dummy_hash)
+            .clone();
+        let known_id = self
+            .hashes
+            .contains_key(username)
+            .then(|| {
+                self.account_ids
+                    .get()
+                    .and_then(|ids| ids.get(username).copied())
+            })
+            .flatten();
+        let applied = self.account_ids.get().is_some();
+        let password = password.clone();
+        async move {
+            anyhow::ensure!(applied, "users_file accounts have not been applied");
+            let matches = spawn_blocking(move || verify_password(password.expose(), hash.expose()))
+                .await
+                .map_err(|error| anyhow!(error))??;
+            Ok(matches
+                .then_some(known_id)
+                .flatten()
+                .map(|id| id.to_string()))
+        }
+        .boxed()
+    }
+
+    fn create<'a>(
+        &'a self,
+        _credential: Option<&'a Secret<String>>,
+        _account: NewAccount,
+    ) -> BoxFuture<'a, Result<String>> {
+        refuse()
+    }
+
+    fn delete<'a>(
+        &'a self,
+        _credential: Option<&'a Secret<String>>,
+        _account_id: &'a str,
+    ) -> BoxFuture<'a, Result<()>> {
+        refuse()
+    }
+
+    fn flow_mode(&self, _flow: AccountFlow) -> Option<FlowMode> {
+        None
+    }
+
+    fn second_step<'a>(
+        &'a self,
+        _credential: Option<&'a Secret<String>>,
+        _account_id: &'a str,
+        _session_id: &'a str,
+    ) -> BoxFuture<'a, Result<SecondStep>> {
+        ready(Ok(SecondStep::Off)).boxed()
+    }
+
+    fn set_password<'a>(
+        &'a self,
+        _credential: Option<&'a Secret<String>>,
+        _account_id: &'a str,
+        _password: Secret<String>,
+    ) -> BoxFuture<'a, Result<()>> {
+        refuse()
+    }
+
+    fn start_recovery<'a>(
+        &'a self,
+        _credential: Option<&'a Secret<String>>,
+        _email: &'a str,
+    ) -> BoxFuture<'a, Result<()>> {
+        refuse()
+    }
+}
+
+impl UsersFileAccounts {
+    pub async fn load(
+        path: &Path,
+        org_slug: &str,
+        map: Arc<dyn UsersFileAccountMap>,
+    ) -> Result<Self> {
         let content = fs::read_to_string(path).await.with_context(|| {
             format!(
                 "could not read users_file {} (entry and username unavailable)",
                 path.display()
             )
         })?;
-        Self::parse(&content, org_slug)
+        Self::parse(&content, org_slug, map)
             .with_context(|| format!("invalid users_file {}", path.display()))
     }
 
-    fn parse(content: &str, org_slug: &str) -> Result<Self> {
+    fn parse(content: &str, org_slug: &str, map: Arc<dyn UsersFileAccountMap>) -> Result<Self> {
         let users: Vec<User> = serde_path_to_error::deserialize(Deserializer::from_str(content))
             .map_err(|error| parse_error(content, error))?;
         let mut hashes = BTreeMap::new();
@@ -85,7 +213,12 @@ impl FileUserStore {
             }
             .into());
         };
-        Ok(Self { hashes, dummy_hash })
+        Ok(Self {
+            hashes,
+            dummy_hash,
+            map,
+            account_ids: Arc::new(OnceLock::new()),
+        })
     }
 }
 

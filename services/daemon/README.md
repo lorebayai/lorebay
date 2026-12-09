@@ -1,38 +1,38 @@
 # lorebayd
 
-The Lorebay server: one executable that serves the web pages, the Web API and
-the MCP server. Product identity and delivery live in this crate. The embedded
-library owns space content and serves the MCP tools.
+The Lorebay server serving web pages, Web API, and MCP tools; product identity
+lives here, while the embedded library owns spaces and MCP tools.
 
 ## Usage
 
-Run moon and Cargo from the repo root. Cargo needs the web files that
-`moon run libs/ts/pages:build` builds; the moon tasks run it first. Release usage:
+Run from repo root (`libs/ts/pages:build` is required by Cargo/moon):
 
 ```bash
-moon run services/daemon:format services/daemon:lint services/daemon:build services/daemon:test \
-  services/daemon:integration services/daemon:integration-postgres
-moon run libs/rust/auth:generate-entities
-cargo run -p lorebay-daemon -- hash-password < /path/to/password.txt
-cargo run -p lorebay-daemon -- --config /path/to/lorebayd.json --dotenv /path/to/lorebayd.env
+moon run services/daemon:format services/daemon:lint services/daemon:build services/daemon:test services/daemon:integration services/daemon:integration-postgres
 lorebayd hash-password < /path/to/password.txt
 lorebayd --config /path/to/lorebayd.json --dotenv /path/to/lorebayd.env
-lorebayd serve --config /path/to/lorebayd.json --dotenv /path/to/lorebayd.env
-lorebayd readiness --config /path/to/lorebayd.json \
-  --dotenv /path/to/lorebayd.env
+lorebayd readiness --config /path/to/lorebayd.json --dotenv /path/to/lorebayd.env
 ```
 
-`serve` is the default when no subcommand is given. The second command
-regenerates auth's entities. Startup applies the ordered
-OSS migrations under one lock in `lorebay_migration`; this Host registers no
-additional migrations. Earlier schemas refuse startup. An empty database and
-the users file recreate accounts. Absent `server_setting` rows start with
-unlimited quotas, everyone as space creators and admins as ownerless takers;
-existing settings survive restarts. These persisted defaults have no editor.
-`readiness` loads and validates the same configuration, then probes HTTP
-`/readyz` on `internal_listen_address` (loopback for wildcard addresses),
-exiting 0 if ready, 1 otherwise. For password hashing and the users-file format,
-see [the deployment guide](../../deploy/README.md#usage). Flags are optional.
+`serve` is default (`cargo run -p lorebay-daemon --` from source); flags are
+optional. Startup runs OSS (`lorebay_migration`) and Host (`lorebayd_migration`)
+migrations under one lock; earlier schemas refuse, and an empty database with
+the users file recreates accounts. Absent `server_setting` rows start with
+unlimited quotas, everyone as creator and admins as ownerless takers (persisted;
+no editor). `readiness` probes `/readyz` on `internal_listen_address` (0/1).
+See [the deployment guide](../../deploy/README.md#usage) for hashing/users-file.
+
+Regenerate `lorebayd_users_file_account` from disposable Postgres 18:
+
+```bash
+docker run -d --rm --name lorebayd-pg -e POSTGRES_USER=entity_generator -e POSTGRES_PASSWORD=entity_generator -e POSTGRES_DB=entities -p 127.0.0.1::5432 postgres:18
+export DATABASE_URL="postgres://entity_generator:entity_generator@127.0.0.1:$(docker port lorebayd-pg 5432/tcp | awk -F: '{print $NF}')/entities"
+until docker exec lorebayd-pg pg_isready -q -U entity_generator -d entities; do sleep 1; done
+d=$(mktemp -d); LOREBAY__DATABASE_URL="$DATABASE_URL" LOREBAY__DATA_DIRECTORY="$d" LOREBAY__IDENTITY__HASH_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef LOREBAY__ROLES=serve LOREBAY__LISTEN_ADDRESS=127.0.0.1:0 LOREBAY__INTERNAL_LISTEN_ADDRESS=127.0.0.1:0 cargo run -p lorebay-daemon & p=$!
+while kill -0 "$p" 2>/dev/null && ! docker exec lorebayd-pg psql -U entity_generator -d entities -tAc "SELECT 1 FROM lorebayd_migration LIMIT 1" 2>/dev/null | grep -q 1; do sleep 1; done
+kill "$p" && wait "$p" 2>/dev/null || true; rm -rf "$d"
+sea-orm-cli generate entity --compact-format --with-prelude none --tables lorebayd_users_file_account -o services/daemon/src/entity && cargo fmt -p lorebay-daemon && docker stop lorebayd-pg
+```
 
 ## Configuration
 

@@ -10,7 +10,7 @@ use tokio::task::JoinHandle;
 use tower::ServiceExt;
 use url::Url;
 
-use crate::helpers::{Fixture, sign_in};
+use crate::helpers::{Fixture, users_file_builder, write_users_file};
 use crate::release::CORE_SURFACES;
 use crate::web_proxy::serve;
 
@@ -28,7 +28,11 @@ async fn same_paths_under_one_two_and_three_hosts() {
         json!({"web":"http://127.0.0.1/web"}),
     ] {
         let mut fixture = Fixture::new().await;
-        let _ = sign_in(&mut fixture).await;
+        fixture.config.users_file = Some(write_users_file(
+            fixture.directory.path(),
+            "release-users.json",
+            &["alice"],
+        ));
         let (upstream_url, upstream, mut calls) = recording_upstream().await;
         let config = origin_config(&fixture, &bases, &upstream_url);
         let web = Url::parse(bases["web"].as_str().unwrap()).unwrap();
@@ -49,7 +53,7 @@ async fn same_paths_under_one_two_and_three_hosts() {
         let previews = bases["previews"]
             .as_str()
             .map(|base| Url::parse(base).unwrap());
-        let router = Server::builder(config).build().await.unwrap();
+        let router = users_file_builder(config).build().await.unwrap();
         assert_host_dispatch(&router, &[web.clone(), api.clone(), mcp.clone()]).await;
         assert!(calls.try_recv().is_err());
         assert_topology(router, &[web, api, mcp], previews.as_ref(), &mut calls).await;

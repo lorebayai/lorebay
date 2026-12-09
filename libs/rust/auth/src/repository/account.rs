@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use sea_orm::sea_query::LockType;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
@@ -26,22 +24,6 @@ impl<C: ConnectionTrait> AccountRepository<'_, C> {
             .filter(Column::NamespaceTenantId.eq(tenant_id))
             .one(self.connection)
             .await
-    }
-
-    pub async fn namespace_ids(&self, tenant_ids: &[Uuid]) -> Result<BTreeMap<Uuid, Uuid>, DbErr> {
-        if tenant_ids.is_empty() {
-            return Ok(BTreeMap::new());
-        }
-        Ok(Entity::find()
-            .select_only()
-            .column(Column::NamespaceTenantId)
-            .column(Column::Id)
-            .filter(Column::NamespaceTenantId.is_in(tenant_ids.iter().copied()))
-            .into_tuple::<(Uuid, Uuid)>()
-            .all(self.connection)
-            .await?
-            .into_iter()
-            .collect())
     }
 
     pub async fn lock_key_share(&self, id: Uuid) -> Result<Option<Model>, DbErr> {

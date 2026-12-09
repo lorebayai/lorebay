@@ -3199,6 +3199,7 @@ dependencies = [
  "lorebay-types",
  "reqwest",
  "sea-orm",
+ "sea-orm-migration",
  "serde_json",
  "sqlx",
  "tempfile",
