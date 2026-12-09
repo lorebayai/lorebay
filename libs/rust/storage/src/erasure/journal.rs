@@ -113,7 +113,6 @@ pub async fn journal_entry(
         .map_err(StorageError::from)
 }
 
-// TODO(#350): call at server start, before any role runs.
 /// Re-applies missing entries in bounded writes, then moves the mark; returns the applied count.
 /// `JournalMarkTooOld` past 41 days; `InvalidScope` for unregistered parts or pairs;
 /// `Corrupt` for bad entries. Without `erasure_journal` it does nothing and returns 0.

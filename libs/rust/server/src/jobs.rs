@@ -3,14 +3,22 @@ use std::time::Duration;
 
 use lorebay_database::RetentionRule;
 use lorebay_jobs::Job;
+use lorebay_storage::{BlobStore, ErasureRegistry, Root};
+use lorebay_types::Clock;
 
 use crate::ServerConfig;
 use crate::previews;
 
-pub(crate) fn oss_jobs(config: &ServerConfig) -> Vec<Arc<dyn Job>> {
+pub(crate) fn oss_jobs(
+    config: &ServerConfig,
+    blobs: Arc<dyn BlobStore>,
+    erasure: ErasureRegistry,
+    root: Root,
+    clock: Arc<dyn Clock>,
+) -> Vec<Arc<dyn Job>> {
     [
         lorebay_core::jobs(),
-        lorebay_storage::jobs(),
+        lorebay_storage::jobs(blobs, erasure, root, clock),
         lorebay_jobs::jobs(oss_retention_rules(config)),
         lorebay_notifications::jobs(),
         lorebay_auth::jobs(

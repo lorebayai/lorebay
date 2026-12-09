@@ -101,6 +101,13 @@ that depends on a crate under `libs/rust/` can observe.
   accepted on the Internal listener only; `oauth_code` drops
   `person_sign_in_id` and makes `oauth_client_id` and `agent_name` required
   (recreate existing databases).
+- Work processes run the storage purge job every second and the orphan scan at
+  startup and daily over `storage.root`, so key and bytes purges written by
+  erasures (an org tenant's or an account's deletion) now run when due; with
+  an S3 journal bucket every process re-applies the erasure journal at start,
+  before its roles, and refuses to start when the journal's mark is more than
+  41 days old; an invalid `storage.root` refuses start on S3, as on local
+  disk, and the refusal names `storage.root`.
 - `users_file` entries (one entry per sequence item) are checked against the
   tenant slug rules, repeats and the effective org slug, naming the file path,
   line number, username and reason on failure.
@@ -350,6 +357,10 @@ that depends on a crate under `libs/rust/` can observe.
   (`Cli` or `Session`); `CallerResolver::resolve` takes `&Extensions` beside
   `&HeaderMap`; `CallerError::PersonRequired` and `AuthError::PersonRequired`
   return `caller.person_only`.
+- **Breaking:** `lorebay_storage::jobs` takes the blob store, the erasure
+  registry, the root and a clock, and returns the purge job and the orphan
+  scan. `ServerBuilder::build` re-applies the erasure journal before it
+  returns.
 - **Breaking:** Core reads every Space role and membership from its
   `member` table: `SpaceRoles` and `LibraryInterfaces.roles` are removed.
   `create_space` no longer takes the creator's role; like
