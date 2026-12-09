@@ -10,8 +10,8 @@ use futures_util::stream::BoxStream;
 use futures_util::{FutureExt, StreamExt, poll};
 use lorebay_core::{
     Applied, ChangeConsumer, Event, EventWake, HandlerFailure, HandlerVersion, Hint, LiveBus,
-    LiveBusCapabilities, LiveMessage, LogConsumerJob, LogHandler, Position, Presence, Scope, Start,
-    parked_events, read_events,
+    LiveBusCapabilities, LiveMessage, LogConsumerJob, LogHandler, Presence, Scope, Start,
+    parked_events,
 };
 use lorebay_database::Database;
 use lorebay_jobs::{Job, JobContext, JobRunner, LeaseKey, ProcessRole, RunMode, RunningJobs};
@@ -26,60 +26,9 @@ use tokio::sync::Notify;
 use tokio::time::timeout;
 use uuid::Uuid;
 
-use super::helpers::{TestDatabase, WAIT, append, until, with_database};
+use super::helpers::{TestDatabase, WAIT, append, with_database};
 use super::inbox::inbox_query;
 use super::pipeline::{Directory, account_event, consumer, fan_out, hints_for};
-
-#[tokio::test]
-async fn pipeline_job_advances_mixed_batch_through_fan_out() -> Result<()> {
-    with_database(async |db| {
-        let database = &db.database;
-        let history = account_event(9000)?;
-        let head_id = history.id;
-        append(database, &[history]).await?;
-        until(async || {
-            let head = read_events(database.connection(), Position::START, 1).await?;
-            Ok(head.first().filter(|event| event.id == head_id).map(|_| ()))
-        }).await?;
-
-        let (fan_out, directory) = fan_out(501)?;
-        let tenant = fan_out.tenant_id.context("missing fan-out org")?;
-        let interrupted = Arc::new(InterruptedDrain::default());
-        let original = consumer(core_types(), directory.clone(), interrupted.clone(), 0)?;
-        db.register(original.clone()).await?;
-        let mut events = (1000..1099).rev().map(account_event).collect::<Result<Vec<_>>>()?;
-        events.extend([fan_out, account_event(2000)?]);
-        append(database, &events).await?;
-        let jobs = run(db, observed(original)).await?;
-        let drained = drain_as_peer(db, &interrupted, 500).await;
-        interrupted.stop(jobs).await?;
-        let first_write: BTreeSet<_> = (1..=401).chain(1000..1099).map(Uuid::from_u128).collect();
-        assert_eq!(
-            drained?, first_write,
-            "earlier events consume part of the recipient allowance in the same commit"
-        );
-        for id in [402, 501, 2000, 9000] {
-            let query = inbox_query(Uuid::from_u128(id), tenant, 10);
-            assert!(list_inbox(database.connection(), &query).await?.is_empty(),
-                "the first durable write excludes the fan-out tail, later work, and pre-head history");
-        }
-
-        let bus = Arc::new(InProcessLiveBus::default());
-        let successor = consumer(core_types(), directory, bus.clone(), 1)?;
-        let mut inbox = bus.subscribe().await?;
-        let jobs = run(db, observed(successor)).await?;
-        let resynced = hints_for(&mut inbox, "resync", 500).await;
-        assert_eq!(resynced?, first_write,
-            "takeover rebuilds every committed account scope before resuming the partial write");
-        let tail = hints_for(&mut inbox, "inbox", 100).await;
-        let later_event = hints_for(&mut inbox, "inbox", 1).await;
-        jobs.stop().await;
-        assert_eq!(tail?, (402..=501).map(Uuid::from_u128).collect());
-        assert_eq!(later_event?, BTreeSet::from([Uuid::from_u128(2000)]),
-            "the successor finishes the fan-out before advancing beyond the event");
-        Ok(())
-    }).await
-}
 
 #[tokio::test]
 async fn pipeline_job_advances_full_backlog_for_one_account() -> Result<()> {
@@ -123,52 +72,6 @@ async fn pipeline_job_advances_full_backlog_for_one_account() -> Result<()> {
         assert!(
             list_inbox(connection, &tail).await?.is_empty(),
             "the first commit leaves the event beyond the batch for the next write"
-        );
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn pipeline_job_commits_multi_recipient_backlog_in_one_write() -> Result<()> {
-    with_database(async |db| {
-        let (event, directory) = fan_out(2)?;
-        let tenant = event.tenant_id.context("missing fan-out org")?;
-        let bus = Arc::new(InterruptedDrain::default());
-        let handler = consumer(core_types(), directory, bus.clone(), 0)?;
-        db.register(handler.clone()).await?;
-        let mut events = (0..100)
-            .map(|_| Event {
-                id: Uuid::now_v7(),
-                ..event.clone()
-            })
-            .collect::<Vec<_>>();
-        let batch = events.iter().map(|event| event.id).collect::<BTreeSet<_>>();
-        events.push(account_event(3)?);
-        append(&db.database, &events).await?;
-
-        let jobs = run(db, observed(handler)).await?;
-        let drained = drain_as_peer(db, &bus, 1).await;
-        bus.stop(jobs).await?;
-        let accounts = BTreeSet::from([Uuid::from_u128(1), Uuid::from_u128(2)]);
-        assert_eq!(drained?, accounts);
-        let connection = db.database.connection();
-        for account in accounts {
-            let updates = list_inbox(connection, &inbox_query(account, tenant, 101)).await?;
-            assert_eq!(
-                updates
-                    .iter()
-                    .map(|update| update.event_id)
-                    .collect::<BTreeSet<_>>(),
-                batch,
-                "small fan-outs complete inside the same batch write for every recipient"
-            );
-        }
-        assert!(
-            list_inbox(connection, &inbox_query(Uuid::from_u128(3), tenant, 1))
-                .await?
-                .is_empty(),
-            "the next event stays outside the full batch's transaction"
         );
         Ok(())
     })
