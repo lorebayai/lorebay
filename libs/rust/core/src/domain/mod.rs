@@ -29,6 +29,7 @@ pub use tasks::*;
 pub use tenant_input::*;
 pub use tenants::*;
 
+use lorebay_types::CALLER_ACCOUNT_DELETED_CODE;
 use thiserror::Error;
 
 use crate::Refusal;
@@ -36,6 +37,8 @@ use crate::Refusal;
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum CallerError {
+    #[error("This account was deleted.")]
+    AccountDeleted,
     #[error("An agent is required")]
     AgentRequired,
     #[error("A person is required")]
@@ -48,6 +51,7 @@ pub enum CallerError {
 impl CallerError {
     pub const fn code(&self) -> &'static str {
         match self {
+            Self::AccountDeleted => CALLER_ACCOUNT_DELETED_CODE,
             Self::AgentRequired => "auth.agent_required",
             Self::PersonRequired => "auth.person_required",
             Self::Refused(refusal) => refusal.code,

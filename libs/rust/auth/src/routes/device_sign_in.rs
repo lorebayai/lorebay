@@ -33,6 +33,7 @@ pub(crate) struct DecisionRequest {
 impl From<DeviceError> for AuthError {
     fn from(error: DeviceError) -> Self {
         match error {
+            DeviceError::AccountDeleted => Self::AccountDeleted,
             DeviceError::Tenant(error) => error.into(),
             DeviceError::Login(error) => error.into(),
             DeviceError::Caller(error) => error.into(),

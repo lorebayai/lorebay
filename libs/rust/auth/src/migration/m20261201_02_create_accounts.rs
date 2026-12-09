@@ -15,6 +15,7 @@ impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager.create_table(account()).await?;
         manager.create_table(account_change()).await?;
+        manager.create_table(account_deletion()).await?;
         manager.create_table(account_identity()).await?;
         manager.create_table(account_person()).await?;
         manager.create_table(person_sign_in()).await?;
@@ -192,6 +193,29 @@ fn account_change() -> TableCreateStatement {
                 .name("account_change_finished_tenant_id_fkey")
                 .from(AccountChange::Table, AccountChange::FinishedTenantId)
                 .to(SpaceTenant::Table, SpaceTenant::Id),
+        )
+        .to_owned()
+}
+
+fn account_deletion() -> TableCreateStatement {
+    Table::create()
+        .table(AccountDeletion::Table)
+        .col(uuid(AccountDeletion::AccountChangeId))
+        .col(text(AccountDeletion::Issuer))
+        .col(text(AccountDeletion::Subject))
+        .col(timestamp_with_time_zone(AccountDeletion::CreatedAt))
+        .primary_key(
+            Index::create()
+                .name("account_deletion_pkey")
+                .col(AccountDeletion::AccountChangeId)
+                .col(AccountDeletion::Issuer)
+                .col(AccountDeletion::Subject),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("account_deletion_account_change_id_fkey")
+                .from(AccountDeletion::Table, AccountDeletion::AccountChangeId)
+                .to(AccountChange::Table, AccountChange::Id),
         )
         .to_owned()
 }

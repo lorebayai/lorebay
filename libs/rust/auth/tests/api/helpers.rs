@@ -15,19 +15,22 @@ use anyhow::{Context, Result};
 use axum::body::{Body, Bytes, to_bytes};
 use axum::http::{HeaderMap, Method, Request, StatusCode};
 use axum::response::Response;
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, FixedOffset};
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
-    AccountStore, AuthState, Config, Identity, OrgTenant, UsersFileAccountMap, UsersFileAccounts,
+    AccountFlow, AccountStore, AccountStoreCapabilities, AuthState, Config, FlowMode, Identity,
+    NewAccount, OrgTenant, OutsideIdentity, SecondStep, UsersFileAccountMap, UsersFileAccounts,
     default_account_store, default_consent_pages, hash_password, jobs, oauth_routes, routes,
-    state as auth_state,
+    session_routes, state as auth_state,
 };
 use lorebay_core::{
     Caller, CallerResolver, DatabaseTransactions, DownloadRequest, DownloadSpec, FilePage,
     FileStorage, LibraryInterfaces, LibrarySettings, LibraryState, NewTenant, OperationWriteRecord,
-    Person, StoredFilePage, Tenant, TenantDetails, TenantKind, TenantSlug, UploadRequest,
-    UploadSpec, WriteOperation, WriteRecord, WriteScope, create_tenant, delete_tenant,
-    people_in_tenant, resolve_tenant_slug,
+    Person, RecordRef, Refs, StoredFilePage, Tenant, TenantDetails, TenantKind, TenantSlug,
+    UploadRequest, UploadSpec, WriteOperation, WriteRecord, WriteScope, create_tenant,
+    delete_tenant, people_in_tenant, resolve_tenant_slug,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read, migrate};
 use lorebay_http::{ClientIp, RateLimitStore, default_rate_limit_store};
@@ -41,7 +44,9 @@ use lorebay_storage::{
 };
 use lorebay_testkit::database::{postgres, sqlite};
 use lorebay_types::{Bases, Clock, Parts, Secret, SystemClock};
-use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, Func, LockBehavior, LockType, Query};
+use sea_orm::sea_query::{
+    Alias, Asterisk, Cond, Expr, ExprTrait, Func, LockBehavior, LockType, Query,
+};
 use sea_orm::{
     AccessMode, ConnectOptions, ConnectionTrait, Database as SeaOrmDatabase, DatabaseConnection,
     DatabaseTransaction, DbBackend, DbErr, IsolationLevel, RuntimeErr, SqliteTransactionMode,
@@ -64,6 +69,13 @@ pub(super) const OAUTH_REDIRECT: &str = "http://127.0.0.1:49152/callback";
 pub(super) const MAX_RESPONSE_BODY_BYTES: usize = 65_536;
 
 pub(super) type Records = Arc<Mutex<Vec<Vec<OperationWriteRecord>>>>;
+pub(super) type RecordFields = (
+    WriteOperation,
+    Option<Caller>,
+    WriteScope,
+    Option<String>,
+    Vec<Refs>,
+);
 
 #[derive(Clone, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -75,6 +87,16 @@ pub(super) struct JournalingBlobStore {
     entries: Arc<Mutex<Vec<JournalEntry>>>,
 }
 
+#[derive(Clone, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct RecordingAccountStore {
+    inner: Arc<dyn AccountStore>,
+    #[builder(default = Arc::new(AtomicBool::new(false)))]
+    fail_delete: Arc<AtomicBool>,
+    #[builder(default = Arc::new(Mutex::new(Vec::new())))]
+    deletes: Arc<Mutex<Vec<(bool, OutsideIdentity)>>>,
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(super) struct AuthHarness {
@@ -83,6 +105,7 @@ pub(super) struct AuthHarness {
     pub state: AuthState,
     pub parts: Arc<Parts>,
     pub blobs: Arc<JournalingBlobStore>,
+    pub store: Arc<RecordingAccountStore>,
     pub records: Records,
     pub hold: Arc<CommitHold>,
     pub map: Arc<InMemoryAccountMap>,
@@ -230,6 +253,109 @@ impl BlobStore for JournalingBlobStore {
     }
 }
 
+impl Debug for RecordingAccountStore {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
+        formatter.write_str("RecordingAccountStore")
+    }
+}
+
+impl RecordingAccountStore {
+    pub fn new(inner: Arc<dyn AccountStore>) -> Self {
+        Self::builder().inner(inner).build()
+    }
+
+    pub fn set_fail_delete(&self, fail: bool) {
+        self.fail_delete.store(fail, Ordering::Release);
+    }
+
+    pub fn deleted_identities(&self) -> Vec<(bool, OutsideIdentity)> {
+        self.deletes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl AccountStore for RecordingAccountStore {
+    fn capabilities(&self) -> AccountStoreCapabilities {
+        self.inner.capabilities()
+    }
+
+    fn change_email<'a>(
+        &'a self,
+        credential: Option<&'a Secret<String>>,
+        account_id: &'a str,
+        email: &'a str,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.inner.change_email(credential, account_id, email)
+    }
+
+    fn check_password<'a>(
+        &'a self,
+        credential: Option<&'a Secret<String>>,
+        username: &'a str,
+        password: &'a Secret<String>,
+    ) -> BoxFuture<'a, Result<Option<String>>> {
+        self.inner.check_password(credential, username, password)
+    }
+
+    fn create<'a>(
+        &'a self,
+        credential: Option<&'a Secret<String>>,
+        account: NewAccount,
+    ) -> BoxFuture<'a, Result<String>> {
+        self.inner.create(credential, account)
+    }
+
+    fn delete<'a>(
+        &'a self,
+        credential: Option<&'a Secret<String>>,
+        identity: &'a OutsideIdentity,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.deletes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((credential.is_some(), identity.clone()));
+        let fail = self.fail_delete.load(Ordering::Acquire);
+        Box::pin(async move {
+            if fail {
+                anyhow::bail!("simulated account store delete failure");
+            }
+            Ok(())
+        })
+    }
+
+    fn flow_mode(&self, flow: AccountFlow) -> Option<FlowMode> {
+        self.inner.flow_mode(flow)
+    }
+
+    fn second_step<'a>(
+        &'a self,
+        credential: Option<&'a Secret<String>>,
+        account_id: &'a str,
+        session_id: &'a str,
+    ) -> BoxFuture<'a, Result<SecondStep>> {
+        self.inner.second_step(credential, account_id, session_id)
+    }
+
+    fn set_password<'a>(
+        &'a self,
+        credential: Option<&'a Secret<String>>,
+        account_id: &'a str,
+        password: Secret<String>,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.inner.set_password(credential, account_id, password)
+    }
+
+    fn start_recovery<'a>(
+        &'a self,
+        credential: Option<&'a Secret<String>>,
+        email: &'a str,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.inner.start_recovery(credential, email)
+    }
+}
+
 impl AuthHarness {
     pub async fn new(db: &TestDatabase) -> Result<Self> {
         Self::open_with(db, None, default_bases()?, None, None).await
@@ -264,6 +390,9 @@ impl AuthHarness {
         if let Some(org_id) = org_id {
             org_tenant.set(org_id.to_string())?;
         }
+        let store = Arc::new(RecordingAccountStore::new(
+            account_store.unwrap_or_else(|| default_account_store(&config)),
+        ));
         let mut parts = Parts::default();
         parts.insert(config.clone());
         parts.insert(org_tenant.clone());
@@ -276,7 +405,7 @@ impl AuthHarness {
         parts.insert(Arc::new(SystemClock) as Arc<dyn Clock>);
         parts.insert(Arc::new(LocalKeyFile::new(Some(key_file.clone()))) as Arc<dyn KeyProvider>);
         parts.insert(bases.clone());
-        parts.insert(account_store.unwrap_or_else(|| default_account_store(&config)));
+        parts.insert(store.clone() as Arc<dyn AccountStore>);
         parts.insert(default_rate_limit_store(&lorebay_http::Config::default()));
         let identity =
             Arc::new(Identity::new(&config, bases.api.as_str(), &parts, org_tenant).await?);
@@ -288,6 +417,7 @@ impl AuthHarness {
             .state(state)
             .parts(Arc::new(parts))
             .blobs(blobs)
+            .store(store)
             .records(records)
             .hold(hold)
             .map(map)
@@ -443,6 +573,87 @@ impl AuthHarness {
         }
         anyhow::bail!("missing CreateAccount record for personal tenant {personal_tenant_id}")
     }
+
+    pub async fn seed_identity(&self, account_id: Uuid, issuer: &str, subject: &str) -> Result<()> {
+        let now = chrono::Utc::now().fixed_offset();
+        let query = Query::insert()
+            .into_table(Alias::new("account_identity"))
+            .columns([
+                Alias::new("account_id"),
+                Alias::new("issuer"),
+                Alias::new("subject"),
+                Alias::new("linked_at"),
+            ])
+            .values_panic([account_id.into(), issuer.into(), subject.into(), now.into()])
+            .to_owned();
+        let tx = self.state.database.begin_write().await?;
+        tx.execute(&query).await?;
+        self.state.database.commit_write(tx).await?;
+        Ok(())
+    }
+
+    pub async fn count_account_rows(
+        &self,
+        account_id: Uuid,
+        session_id: Uuid,
+        (issuer, subject): (&str, &str),
+    ) -> Result<i64> {
+        let conn = self.state.database.connection();
+        let mut total = 0_i64;
+        for (table, column) in [
+            ("account", "id"),
+            ("account_identity", "account_id"),
+            ("account_person", "account_id"),
+            ("account_change", "account_id"),
+            ("session", "account_id"),
+            ("device", "account_id"),
+            ("person_sign_in", "account_id"),
+            ("agent_sign_in", "account_id"),
+            ("oauth_code", "account_id"),
+            ("device_sign_in_request", "account_id"),
+        ] {
+            total += count_where(
+                conn,
+                table,
+                Cond::all().add(Expr::col(Alias::new(column)).eq(account_id)),
+            )
+            .await?;
+        }
+        total += count_where(
+            conn,
+            "account_deletion",
+            Cond::all()
+                .add(Expr::col(Alias::new("issuer")).eq(issuer))
+                .add(Expr::col(Alias::new("subject")).eq(subject)),
+        )
+        .await?;
+        total += count_where(
+            conn,
+            "refresh_token_history",
+            Cond::any()
+                .add(Expr::col(Alias::new("session_id")).eq(session_id))
+                .add(
+                    Expr::col(Alias::new("person_sign_in_id")).in_subquery(
+                        Query::select()
+                            .column(Alias::new("id"))
+                            .from(Alias::new("person_sign_in"))
+                            .and_where(Expr::col(Alias::new("account_id")).eq(account_id))
+                            .to_owned(),
+                    ),
+                )
+                .add(
+                    Expr::col(Alias::new("agent_sign_in_id")).in_subquery(
+                        Query::select()
+                            .column(Alias::new("id"))
+                            .from(Alias::new("agent_sign_in"))
+                            .and_where(Expr::col(Alias::new("account_id")).eq(account_id))
+                            .to_owned(),
+                    ),
+                ),
+        )
+        .await?;
+        Ok(total)
+    }
 }
 
 impl CommitHold {
@@ -534,6 +745,10 @@ pub(super) async fn with_database(
 
 pub(super) fn past_org_id(index: u64) -> Uuid {
     Uuid::new_v7(Timestamp::from_unix(NoContext, 1_700_000_000 + index, 0))
+}
+
+pub(super) fn future_org_id(index: u64) -> Uuid {
+    Uuid::new_v7(Timestamp::from_unix(NoContext, 2_000_000_000 + index, 0))
 }
 
 pub(super) async fn until<T, Fut>(wait: Duration, mut observe: impl FnMut() -> Fut) -> Result<T>
@@ -673,14 +888,120 @@ pub(super) async fn auth_request(
         .extension(SocketAddr::from(([127, 0, 0, 1], 12345)))
         .extension(ClientIp([127, 0, 0, 1].into()))
         .header("content-type", content_type);
+    if path == "/me/sessions" {
+        request = request.header("lorebay-device", URL_SAFE_NO_PAD.encode([1_u8; 32]));
+    }
     if let Some(token) = token {
         request = request.header("authorization", format!("Bearer {token}"));
     }
     Ok(routes()
         .merge(oauth_routes())
+        .merge(session_routes())
         .with_state(state.clone())
         .oneshot(request.body(Body::from(body))?)
         .await?)
+}
+
+pub(super) async fn create_browser_session(state: &AuthState, username: &str) -> Result<Value> {
+    let response = auth_request(
+        state,
+        Method::POST,
+        "/me/sessions",
+        json!({ "method": "password", "login": username, "password": "test-password" }),
+        None,
+    )
+    .await?;
+    response_json(response, StatusCode::CREATED).await
+}
+
+pub(super) async fn person_id_in(
+    harness: &AuthHarness,
+    tenant: Uuid,
+    username: &str,
+) -> Result<Uuid> {
+    let people = harness.people_in(&tenant.to_string()).await?;
+    let person = people
+        .into_iter()
+        .find(|person| person.username == username)
+        .with_context(|| format!("missing person {username} in tenant {tenant}"))?;
+    Ok(Uuid::parse_str(&person.id)?)
+}
+
+pub(super) fn remove_person_record(org_id: Uuid, person_id: Uuid) -> OperationWriteRecord {
+    expected_record(
+        WriteOperation::RemovePerson,
+        WriteScope::Tenant(org_id.to_string()),
+        "person",
+        person_id,
+    )
+}
+
+pub(super) fn delete_tenant_record(tenant_id: Uuid) -> OperationWriteRecord {
+    expected_record(
+        WriteOperation::DeleteTenant,
+        WriteScope::Tenant(tenant_id.to_string()),
+        "tenant",
+        tenant_id,
+    )
+}
+
+pub(super) fn delete_account_record(account_id: Uuid) -> OperationWriteRecord {
+    expected_record(
+        WriteOperation::DeleteAccount,
+        WriteScope::Account(account_id.to_string()),
+        "account",
+        account_id,
+    )
+}
+
+pub(super) fn expected_record(
+    operation: WriteOperation,
+    scope: WriteScope,
+    kind: &'static str,
+    id: Uuid,
+) -> OperationWriteRecord {
+    OperationWriteRecord::builder()
+        .operation(operation)
+        .caller(None)
+        .scope(scope)
+        .space_id(None)
+        .refs(vec![
+            Refs::builder()
+                .record(Some(RecordRef::builder().kind(kind).id(id).build()))
+                .build(),
+        ])
+        .build()
+}
+
+pub(super) fn commit_fields(commits: &[Vec<OperationWriteRecord>]) -> Vec<Vec<RecordFields>> {
+    commits
+        .iter()
+        .map(|commit| {
+            commit
+                .iter()
+                .map(|record| {
+                    (
+                        record.operation,
+                        record.caller.clone(),
+                        record.scope.clone(),
+                        record.space_id.clone(),
+                        record.refs.clone(),
+                    )
+                })
+                .collect()
+        })
+        .collect()
+}
+
+pub(super) fn assert_commits(
+    actual: &[Vec<OperationWriteRecord>],
+    expected: &[Vec<OperationWriteRecord>],
+) {
+    assert_eq!(
+        commit_fields(actual),
+        commit_fields(expected),
+        "actual: {actual:?}"
+    );
 }
 
 pub(super) async fn response_json(response: Response, expected: StatusCode) -> Result<Value> {
@@ -1061,4 +1382,17 @@ fn test_password_hash() -> Result<&'static Secret<String>> {
     let computed = hash_password("test-password")?;
     let _ = HASH.set(computed);
     HASH.get().context("password hash not initialized")
+}
+
+async fn count_where(connection: &DatabaseConnection, table: &str, condition: Cond) -> Result<i64> {
+    let query = Query::select()
+        .expr(Func::count(Expr::col(Asterisk)))
+        .from(Alias::new(table))
+        .cond_where(condition)
+        .to_owned();
+    let row = connection
+        .query_one(&query)
+        .await?
+        .context("missing count row")?;
+    Ok(row.try_get_by_index(0)?)
 }

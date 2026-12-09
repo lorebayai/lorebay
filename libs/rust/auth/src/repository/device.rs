@@ -1,9 +1,12 @@
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::{ActiveModelTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QuerySelect, Set};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
+    QuerySelect, Set,
+};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::entity::device::{ActiveModel, Entity};
+use crate::entity::device::{ActiveModel, Column, Entity};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -58,5 +61,13 @@ impl<C: ConnectionTrait> DeviceRepository<'_, C> {
                 Ok(false)
             }
         }
+    }
+
+    pub async fn delete_by_account(&self, account_id: Uuid) -> Result<(), DbErr> {
+        Entity::delete_many()
+            .filter(Column::AccountId.eq(account_id))
+            .exec(self.connection)
+            .await?;
+        Ok(())
     }
 }

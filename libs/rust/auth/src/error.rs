@@ -5,7 +5,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{CallerError as LibraryCallerError, Refusal, RefusalKind, TenantError};
 use lorebay_database::is_database_timeout;
-use lorebay_http::SERVER_TIMEOUT;
+use lorebay_http::{CALLER_ACCOUNT_DELETED, SERVER_TIMEOUT};
 use lorebay_problem::{
     ABOUT_BLANK, BodyRejection, FieldError, ProblemDetails, invalid_json as body_rejection,
 };
@@ -17,6 +17,8 @@ use crate::domain::person_sign_in::LoginError;
 
 #[derive(Debug, Error)]
 pub enum AuthError {
+    #[error("This account was deleted.")]
+    AccountDeleted,
     #[error("Agent not found")]
     AgentNotFound(Vec<FieldError>),
     #[error("Internal Server Error")]
@@ -58,6 +60,11 @@ impl AuthError {
 
     fn parts(&self) -> (StatusCode, &'static str) {
         match self {
+            Self::AccountDeleted => (
+                StatusCode::from_u16(CALLER_ACCOUNT_DELETED.status)
+                    .unwrap_or(StatusCode::UNAUTHORIZED),
+                CALLER_ACCOUNT_DELETED.code,
+            ),
             Self::AgentNotFound(_) => (StatusCode::NOT_FOUND, "agent.not_found"),
             Self::Internal => (StatusCode::INTERNAL_SERVER_ERROR, "server.internal"),
             Self::InvalidBody(_) => (StatusCode::BAD_REQUEST, "request.invalid_body"),
@@ -80,6 +87,7 @@ impl AuthError {
 impl From<AccessError> for AuthError {
     fn from(error: AccessError) -> Self {
         match error {
+            AccessError::AccountDeleted => Self::AccountDeleted,
             AccessError::Tenant(error) => error.into(),
             AccessError::Unauthorized => Self::Unauthorized,
             error => Self::internal(&error, "caller verification failed"),
@@ -98,6 +106,7 @@ impl From<PersonCallerError> for AuthError {
 impl From<LoginError> for AuthError {
     fn from(error: LoginError) -> Self {
         match error {
+            LoginError::AccountDeleted => Self::AccountDeleted,
             LoginError::Caller(error) => error.into(),
             LoginError::RateLimited(wait) => Self::RateLimited(wait),
             LoginError::Tenant(error) => error.into(),

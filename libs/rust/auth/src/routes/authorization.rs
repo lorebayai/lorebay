@@ -87,6 +87,7 @@ impl AuthorizationRequest {
 impl From<AuthorizationError> for AuthError {
     fn from(error: AuthorizationError) -> Self {
         match error {
+            AuthorizationError::AccountDeleted => Self::AccountDeleted,
             AuthorizationError::Tenant(error) => error.into(),
             AuthorizationError::Unauthorized => Self::Unauthorized,
             AuthorizationError::Caller(error) => error.into(),

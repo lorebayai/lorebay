@@ -9,6 +9,7 @@ use lorebay_types::is_reserved;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::space_tenant;
@@ -194,11 +195,52 @@ pub async fn change_tenant(
 
 /// The Host authorizes deletion and resolves the target tenant's `kind`; `caller` supplies attribution only.
 /// The entry's sole operation; erases the tenant's root scope key and re-erases if already deleted.
+/// A Host that uses Auth accounts must delete an org through `lorebay_auth::delete_org_tenant`, or
+/// end the org's sign-ins in the same transaction and journal after commit; otherwise a later account deletion cannot finish.
 pub async fn delete_tenant(
     write: &mut Write<'_>,
     caller: Option<&Caller>,
     tenant_id: &str,
     kind: TenantKind,
+    registry: &ErasureRegistry,
+) -> Result<ErasureRecord, TenantError> {
+    delete_tenant_with_target(
+        write,
+        caller,
+        tenant_id,
+        DeletionTarget::Guarded(kind),
+        registry,
+    )
+    .await
+}
+
+/// Deletes an account's personal namespace and releases its slugs; called only as the account deletion's last tenant write after holding its deletion change.
+pub async fn delete_personal_namespace(
+    write: &mut Write<'_>,
+    tenant_id: &str,
+    registry: &ErasureRegistry,
+) -> Result<ErasureRecord, TenantError> {
+    delete_tenant_with_target(
+        write,
+        None,
+        tenant_id,
+        DeletionTarget::PersonalNamespace,
+        registry,
+    )
+    .await
+}
+
+#[derive(Clone, Copy)]
+enum DeletionTarget {
+    Guarded(TenantKind),
+    PersonalNamespace,
+}
+
+async fn delete_tenant_with_target(
+    write: &mut Write<'_>,
+    caller: Option<&Caller>,
+    tenant_id: &str,
+    target: DeletionTarget,
     registry: &ErasureRegistry,
 ) -> Result<ErasureRecord, TenantError> {
     begin_tenant_write(write, caller, WriteOperation::DeleteTenant).await?;
@@ -213,7 +255,7 @@ pub async fn delete_tenant(
         .await?
         .ok_or(TenantError::NotFound)?;
     write.require_first_operation()?;
-    if kind == TenantKind::Personal {
+    if matches!(target, DeletionTarget::Guarded(TenantKind::Personal)) {
         return Err(TenantError::PersonalNamespaceDeletion { name: tenant.name });
     }
     if tenant.deleted_at.is_none()
@@ -222,6 +264,13 @@ pub async fn delete_tenant(
         let mut model = locked.into_active_model();
         model.deleted_at = Set(Some(stored_time(now_millis()?)?));
         repository.update(model).await?;
+        if matches!(target, DeletionTarget::PersonalNamespace) {
+            TenantSlugRepository::builder()
+                .connection(write.transaction())
+                .build()
+                .delete_for_tenant(tenant_id)
+                .await?;
+        }
         write.record(
             WriteOperation::DeleteTenant,
             tenant_id,
@@ -230,20 +279,33 @@ pub async fn delete_tenant(
     } else {
         write.finish_without_record();
     }
+    let class = match target {
+        DeletionTarget::Guarded(_) => PurgeClass::Day,
+        DeletionTarget::PersonalNamespace => PurgeClass::Hour,
+    };
+    erase_deleted_tenant(write.transaction(), tenant.id, class, registry).await
+}
+
+async fn erase_deleted_tenant(
+    transaction: &DatabaseTransaction,
+    tenant_id: Uuid,
+    class: PurgeClass,
+    registry: &ErasureRegistry,
+) -> Result<ErasureRecord, TenantError> {
     let erasure = Erasure::builder()
         .scope(
             Scope::builder()
                 .kind(ScopeKind::Tenant)
-                .id(tenant.id)
+                .id(tenant_id)
                 .build(),
         )
-        .tenant_id(Some(tenant.id))
+        .tenant_id(Some(tenant_id))
         .space_id(None)
         .cause(ErasureCause::Deletion)
-        .class(PurgeClass::Day)
+        .class(class)
         .build();
     erase(
-        write.transaction(),
+        transaction,
         registry,
         from_ref(&erasure),
         &ErasureParts::new(),
@@ -427,6 +489,20 @@ pub async fn lock_tenant_for_rename(
         .connection(transaction)
         .build()
         .lock_for_person_change(id)
+        .await?
+        .ok_or(TenantError::NotFound)?
+        .into())
+}
+
+/// Hold through commit when deleting a live tenant before taking account-change locks.
+pub async fn lock_tenant_for_deletion(
+    transaction: &DatabaseTransaction,
+    id: &str,
+) -> Result<Tenant, TenantError> {
+    Ok(TenantRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_by_id(id)
         .await?
         .ok_or(TenantError::NotFound)?
         .into())

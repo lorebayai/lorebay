@@ -8,12 +8,14 @@ use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Method, Request, StatusCode};
 use axum::response::Response;
+use axum::routing::get;
 use lorebay_auth::{
     AccountStore, AuthState, Identity, OrgTenant, UsersFileAccounts, WEB_API_SURFACE,
-    begin_org_write, caller_resolver,
+    begin_org_write, caller_resolver, delete_account,
 };
 use lorebay_core::{
     Caller, FileStorage, NewSpace, OperationWriteRecord, PersonDetails, RecordRef, Refs, SpaceRole,
@@ -24,9 +26,9 @@ use lorebay_core::{
 use lorebay_database::{Database, DatabaseOptions, is_database_timeout};
 use lorebay_http::{ClientIp, RateLimitStore};
 use lorebay_jobs::ProcessRole;
-use lorebay_server::{LocalDirectory, ServerCommand};
+use lorebay_server::{HostRoute, Listener, LocalDirectory, ServerCommand};
 use lorebay_storage::{ErasureRegistry, KeyProvider, purge_functions};
-use lorebay_types::Parts;
+use lorebay_types::{Parts, Surface};
 use lorebay_web_api::LocalFilesError;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, Func, LockBehavior, LockType, Query};
@@ -53,9 +55,9 @@ use url::{Position, Url, form_urlencoded};
 use uuid::Uuid;
 
 use crate::helpers::{
-    Commit, Fixture, Records, TestUsersFileAccountMap, WriteBoundary, assert_sqlite_busy, host_job,
-    observed_library, public_listener, recording_library, rollback_library,
-    set_sqlite_busy_timeout, sign_in_with, start_then_stop, users_file_builder,
+    Commit, Fixture, RecordingAccountMap, Records, TestUsersFileAccountMap, WriteBoundary,
+    assert_sqlite_busy, host_job, observed_library, public_listener, recording_library,
+    rollback_library, set_sqlite_busy_timeout, sign_in_with, start_then_stop, users_file_builder,
     wait_for_database_lock_waiters, wait_for_person_tenant_lock, write_users_file,
 };
 
@@ -187,10 +189,20 @@ struct Mounted {
     auth: AuthState,
     public: SocketAddr,
     parts: Parts,
+    accounts: BTreeMap<String, Uuid>,
 }
 
 async fn with_mounted(
     fixture: &Fixture,
+    run: impl AsyncFnOnce(Mounted) -> Result<()>,
+) -> Result<()> {
+    with_mounted_with(fixture, ProcessRole::Work, Vec::new(), run).await
+}
+
+async fn with_mounted_with(
+    fixture: &Fixture,
+    role: ProcessRole,
+    routes: Vec<HostRoute>,
     run: impl AsyncFnOnce(Mounted) -> Result<()>,
 ) -> Result<()> {
     let path = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
@@ -199,30 +211,22 @@ async fn with_mounted(
     config.listen_address = "127.0.0.1:0".parse()?;
     config.internal_listen_address = Some("127.0.0.1:0".parse()?);
     config.render_listen_address = Some("127.0.0.1:0".parse()?);
+    if role == ProcessRole::Serve {
+        config.roles = vec![ProcessRole::Serve];
+    }
+    let map = RecordingAccountMap::builder().build();
     let (send_auth, receive_auth) = oneshot::channel();
-    let builder = users_file_builder(config).jobs(vec![host_job(
-        "host.auth",
-        ProcessRole::Work,
-        4,
-        move |context| {
+    let builder = users_file_builder(config)
+        .users_file_accounts(Arc::new(map.clone()))
+        .routes(routes)
+        .jobs(vec![host_job("host.auth", role, 4, move |context| {
             let parts = context.parts();
-            let mut caller_parts = Parts::default();
-            caller_parts.insert(
-                parts
-                    .get::<Arc<dyn RateLimitStore>>()
-                    .context("missing RateLimitStore")?,
-            );
-            caller_parts.insert(
-                parts
-                    .get::<Arc<dyn KeyProvider>>()
-                    .context("missing KeyProvider")?,
-            );
+            let caller_parts = mounted_caller_parts(parts)?;
             send_auth
                 .send((lorebay_auth::state(parts)?, caller_parts))
                 .map_err(|_| anyhow::anyhow!("auth receiver closed"))?;
             Ok(())
-        },
-    )]);
+        })]);
     let (dispatch, listening) = public_listener();
     let serving = tokio::spawn(
         builder
@@ -240,6 +244,7 @@ async fn with_mounted(
             auth,
             public,
             parts,
+            accounts: map.accounts(),
         })
         .await
     }
@@ -251,6 +256,21 @@ async fn with_mounted(
         Err(error) => return Err(error.into()),
     }
     result
+}
+
+fn mounted_caller_parts(parts: &Parts) -> Result<Parts> {
+    let mut caller_parts = Parts::default();
+    caller_parts.insert(
+        parts
+            .get::<Arc<dyn RateLimitStore>>()
+            .context("missing RateLimitStore")?,
+    );
+    caller_parts.insert(
+        parts
+            .get::<Arc<dyn KeyProvider>>()
+            .context("missing KeyProvider")?,
+    );
+    Ok(caller_parts)
 }
 
 pub(super) async fn log_in(auth: &AuthState) -> Result<String> {
@@ -2656,4 +2676,113 @@ async fn mounted_callers_refuse_deleted_tenant(mounted: &Mounted, person: &str, 
     )
     .await;
     assert_mounted_tenant_refusal(&response);
+}
+
+#[tokio::test]
+async fn delete_account_refuses_mounted_callers_with_account_deleted() {
+    let fixture = Fixture::new().await;
+    let gated = HostRoute::builder()
+        .listener(Listener::Public)
+        .path("/v1/personal-gate")
+        .surface(Some(Surface("personal_spaces")))
+        .router(Router::new().route("/ping", get(|| async { "ok" })))
+        .build();
+    with_mounted_with(&fixture, ProcessRole::Serve, vec![gated], async |mounted| {
+        let auth = &mounted.auth;
+        let observer = credential_observer(&fixture).await?;
+        let person = log_in(auth).await?;
+        let registered = credential_body(
+            credential_request(
+                auth,
+                (
+                    Method::POST,
+                    "/oauth/register",
+                    json!({"client_name":"Worker", "redirect_uris":[CREDENTIAL_REDIRECT], "token_endpoint_auth_method":"none"}),
+                    None,
+                ),
+            )
+            .await?,
+            StatusCode::CREATED,
+        )
+        .await?;
+        let code = credential_code(
+            auth,
+            &observer,
+            registered["client_id"].as_str().unwrap(),
+            &person,
+        )
+        .await?;
+        let tokens = credential_step(
+            auth,
+            &observer,
+            (Method::POST, "/oauth/token", code, None),
+            StatusCode::OK,
+        )
+        .await?;
+        let agent = credential_bearer(&tokens);
+        let alice_account = *mounted
+            .accounts
+            .get("alice")
+            .context("missing alice account")?;
+        delete_account(auth, alice_account).await?;
+        assert_mounted_account_deleted_calls(mounted.public, &person, agent).await;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    fixture.close().await;
+}
+
+async fn assert_mounted_account_deleted_calls(public: SocketAddr, person: &str, agent: &str) {
+    assert_mounted_account_deleted(
+        &mounted_request(
+            public,
+            (
+                "GET",
+                "/api/v1/namespaces/team/spaces",
+                Some(person),
+                "",
+                "",
+            ),
+        )
+        .await,
+        "Bearer",
+    );
+    let mcp_response = mounted_request(
+        public,
+        ("POST", "/mcp", Some(agent), MCP_HEADERS, MCP_TOOLS),
+    )
+    .await;
+    assert_mounted_account_deleted(&mcp_response, "Bearer resource_metadata=");
+    assert_mounted_account_deleted(
+        &mounted_request(
+            public,
+            ("GET", "/api/v1/personal-gate/ping", Some(person), "", ""),
+        )
+        .await,
+        "Bearer",
+    );
+}
+
+fn assert_mounted_account_deleted(response: &str, expected_challenge: &str) {
+    let problem = mounted_body(response, 401);
+    let headers = response.split_once("\r\n\r\n").unwrap().0;
+    let header_value = |target: &str| {
+        headers
+            .lines()
+            .filter_map(|line| line.split_once(':'))
+            .find(|(name, _)| name.eq_ignore_ascii_case(target))
+            .map(|(_, value)| value.trim())
+    };
+    assert_eq!(
+        header_value("content-type"),
+        Some("application/problem+json")
+    );
+    let www_auth = header_value("www-authenticate").unwrap();
+    if expected_challenge == "Bearer" {
+        assert_eq!(www_auth, "Bearer");
+    } else {
+        assert!(www_auth.starts_with(expected_challenge), "{www_auth}");
+    }
+    assert_eq!(problem["code"], "caller.account_deleted");
 }

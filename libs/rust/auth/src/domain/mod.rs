@@ -6,6 +6,7 @@ pub(crate) use user_directory::*;
 pub(crate) mod access;
 pub(crate) mod account;
 pub(crate) mod account_change;
+pub(crate) mod account_deletion;
 pub(crate) mod agents;
 pub(crate) mod authorization;
 pub(crate) mod caller;

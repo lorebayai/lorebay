@@ -2,10 +2,10 @@ use std::slice::from_ref;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use lorebay_auth::{AuthState, ProfileChange, ProfileError, change_profile};
+use lorebay_auth::{AuthState, ProfileChange, ProfileError, change_profile, delete_account};
 use lorebay_core::{
-    OperationWriteRecord, Person, PersonError, RecordRef, Refs, TenantError, TenantSlug,
-    WriteOperation, WriteScope, person_by_id, tenant_slug_availability, tenants_by_id,
+    OperationWriteRecord, Person, PersonError, TenantError, TenantSlug, WriteOperation, WriteScope,
+    person_by_id, tenant_slug_availability, tenants_by_id,
 };
 use sea_orm::sea_query::LockType;
 use sea_orm::{DatabaseConnection, TransactionTrait};
@@ -15,8 +15,9 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::helpers::{
-    AuthHarness, Records, TestDatabase, hold_row, past_org_id, probe_nowait, until,
-    wait_for_database_lock_waiters, with_database,
+    AuthHarness, Records, TestDatabase, assert_commits, commit_fields, delete_account_record,
+    delete_tenant_record, expected_record, hold_row, past_org_id, person_id_in, probe_nowait,
+    remove_person_record, until, wait_for_database_lock_waiters, with_database,
 };
 
 const LONG_WAIT: Duration = Duration::from_secs(10);
@@ -276,36 +277,69 @@ async fn account_change_job_resumes_from_last_finished_tenant_when_stopped_betwe
 #[derive(Clone, Copy)]
 enum LockedWriter {
     ChangeProfile,
+    DeleteStart,
+    DeletionFinalWrite,
+    DeletionOrgWrite,
+    DeletionPersonalWrite,
     JobTenantWrite,
 }
 
 #[tokio::test]
 async fn account_change_writes_lock_account_then_tenant_then_change() -> Result<()> {
-    for writer in [LockedWriter::ChangeProfile, LockedWriter::JobTenantWrite] {
+    for writer in [
+        LockedWriter::ChangeProfile,
+        LockedWriter::JobTenantWrite,
+        LockedWriter::DeleteStart,
+        LockedWriter::DeletionOrgWrite,
+        LockedWriter::DeletionPersonalWrite,
+        LockedWriter::DeletionFinalWrite,
+    ] {
         run_lock_order_row(writer).await?;
     }
-    Ok(())
+    run_concurrent_delete_starts().await
 }
 
 async fn run_lock_order_row(writer: LockedWriter) -> Result<()> {
     with_database(async |db| {
-        let Some(observer) = &db.observer else {
-            return Ok(());
-        };
         let harness = AuthHarness::new(db).await?;
         let org_a = past_org_id(1);
         harness.create_org(org_a, "org-a").await?;
-        harness.apply_users(org_a, "org-a", &["alice"]).await?;
+        let only_personal = matches!(
+            writer,
+            LockedWriter::DeletionPersonalWrite | LockedWriter::DeletionFinalWrite
+        );
+        let users = if only_personal {
+            &["alice", "bob"][..]
+        } else {
+            &["alice"][..]
+        };
+        harness.apply_users(org_a, "org-a", users).await?;
         let alice = subject(&harness, "alice", &[org_a]).await?;
-        change_profile(
-            &harness.state,
-            alice.account,
-            ProfileChange::builder()
-                .name("Alice Pending".to_owned())
-                .build(),
-        )
-        .await?;
+        if only_personal {
+            harness.apply_users(org_a, "org-a", &["bob"]).await?;
+        }
+        if matches!(
+            writer,
+            LockedWriter::ChangeProfile | LockedWriter::JobTenantWrite | LockedWriter::DeleteStart
+        ) {
+            change_profile(
+                &harness.state,
+                alice.account,
+                ProfileChange::builder()
+                    .name("Alice Pending".to_owned())
+                    .build(),
+            )
+            .await?;
+        } else {
+            delete_account(&harness.state, alice.account).await?;
+        }
         harness.take_records();
+        let Some(observer) = &db.observer else {
+            return verify_sqlite_lock_row(db, &harness, &alice, writer).await;
+        };
+        if matches!(writer, LockedWriter::DeletionFinalWrite) {
+            return verify_final_deletion_lock_order(db, &harness, observer, &alice).await;
+        }
         verify_lock_order(db, &harness, observer, &alice, writer).await
     })
     .await
@@ -330,7 +364,13 @@ async fn verify_lock_order(
 
     let (target_tenant, account_mode) = match writer {
         LockedWriter::ChangeProfile => (alice.personal, "FOR NO KEY UPDATE"),
-        LockedWriter::JobTenantWrite => (alice.persons[0].0, "FOR KEY SHARE"),
+        LockedWriter::DeleteStart => (alice.personal, "FOR UPDATE"),
+        LockedWriter::JobTenantWrite | LockedWriter::DeletionOrgWrite => {
+            (alice.persons[0].0, "FOR KEY SHARE")
+        }
+        LockedWriter::DeletionPersonalWrite | LockedWriter::DeletionFinalWrite => {
+            (alice.personal, "FOR KEY SHARE")
+        }
     };
     let task = start_locked_writer(db, harness, alice, writer).await?;
 
@@ -362,19 +402,10 @@ async fn verify_lock_order(
 
     held_change.rollback().await?;
     task.await??;
-    let commits = harness.take_records();
-    let expected = match writer {
-        LockedWriter::ChangeProfile => vec![vec![
-            profile_record(alice.account),
-            tenant_record(alice.personal),
-        ]],
-        LockedWriter::JobTenantWrite => vec![
-            vec![person_record(alice.persons[0].0, alice.persons[0].1)],
-            vec![person_record(alice.persons[1].0, alice.persons[1].1)],
-            vec![],
-        ],
-    };
-    assert_commits(&commits, &expected);
+    assert_commits(
+        &harness.take_records(),
+        &expected_writer_commits(alice, writer),
+    );
     Ok(())
 }
 
@@ -399,6 +430,9 @@ async fn start_locked_writer(
                 .map_err(Into::into)
             }))
         }
+        LockedWriter::DeleteStart => Ok(spawn(async move {
+            delete_account(&state, account).await.map_err(Into::into)
+        })),
         LockedWriter::JobTenantWrite => {
             let alice = alice.clone();
             let records = harness.records.clone();
@@ -416,6 +450,18 @@ async fn start_locked_writer(
                 Ok(())
             }))
         }
+        LockedWriter::DeletionOrgWrite
+        | LockedWriter::DeletionPersonalWrite
+        | LockedWriter::DeletionFinalWrite => {
+            let expected_len = expected_writer_commits(alice, writer).len();
+            let records = harness.records.clone();
+            let runner = harness.start_job(db).await?;
+            Ok(spawn(async move {
+                wait_for_commit_count(&records, expected_len).await?;
+                runner.stop().await;
+                Ok(())
+            }))
+        }
     }
 }
 
@@ -427,57 +473,196 @@ async fn assert_tenant_and_link_modes(
 ) -> Result<()> {
     match writer {
         LockedWriter::ChangeProfile => {
+            assert_tenant_no_key_update(observer, tenant).await?;
+            let free = probe_nowait(
+                observer,
+                "space_tenant",
+                ("id", tenant),
+                LockType::NoKeyUpdate,
+            )
+            .await?;
             assert!(
-                !probe_nowait(
-                    observer,
-                    "space_tenant",
-                    ("id", tenant),
-                    LockType::NoKeyUpdate,
-                )
-                .await?,
+                !free,
                 "personal tenant must block FOR NO KEY UPDATE NOWAIT (at least FOR SHARE)"
             );
-            assert!(
-                !probe_nowait(observer, "space_tenant", ("id", tenant), LockType::Share).await?,
-                "personal tenant must be locked FOR NO KEY UPDATE (blocking FOR SHARE NOWAIT with 55P03, not FOR SHARE)"
-            );
-            assert!(
-                probe_nowait(observer, "space_tenant", ("id", tenant), LockType::KeyShare).await?,
-                "personal tenant must permit FOR KEY SHARE NOWAIT (not FOR UPDATE)"
-            );
+        }
+        LockedWriter::DeletionOrgWrite => {
+            assert_tenant_no_key_update(observer, tenant).await?;
+            let free = probe_nowait(
+                observer,
+                "account_person",
+                ("person_id", person_a),
+                LockType::KeyShare,
+            )
+            .await?;
+            assert!(!free, "deletion link must be locked FOR UPDATE");
+        }
+        LockedWriter::DeletionPersonalWrite => {
+            let free =
+                probe_nowait(observer, "space_tenant", ("id", tenant), LockType::KeyShare).await?;
+            assert!(!free, "personal tenant must be locked FOR UPDATE");
         }
         LockedWriter::JobTenantWrite => {
+            assert_tenant_no_key_update(observer, tenant).await?;
+            let link = ("person_id", person_a);
             assert!(
-                !probe_nowait(observer, "space_tenant", ("id", tenant), LockType::Share).await?,
-                "tenant must be locked at least FOR NO KEY UPDATE"
+                !probe_nowait(observer, "account_person", link, LockType::NoKeyUpdate).await?,
+                "link must be locked at least FOR SHARE",
             );
             assert!(
-                probe_nowait(observer, "space_tenant", ("id", tenant), LockType::KeyShare).await?,
-                "tenant must not be locked FOR UPDATE"
-            );
-            assert!(
-                !probe_nowait(
-                    observer,
-                    "account_person",
-                    ("person_id", person_a),
-                    LockType::NoKeyUpdate,
-                )
-                .await?,
-                "link must be locked at least FOR SHARE"
-            );
-            assert!(
-                probe_nowait(
-                    observer,
-                    "account_person",
-                    ("person_id", person_a),
-                    LockType::Share,
-                )
-                .await?,
-                "link must be locked FOR SHARE"
+                probe_nowait(observer, "account_person", link, LockType::Share).await?,
+                "link must be locked FOR SHARE",
             );
         }
+        LockedWriter::DeleteStart | LockedWriter::DeletionFinalWrite => {}
     }
     Ok(())
+}
+
+async fn assert_tenant_no_key_update(observer: &DatabaseConnection, tenant: Uuid) -> Result<()> {
+    assert!(
+        !probe_nowait(observer, "space_tenant", ("id", tenant), LockType::Share).await?,
+        "tenant must be locked at least FOR NO KEY UPDATE"
+    );
+    assert!(
+        probe_nowait(observer, "space_tenant", ("id", tenant), LockType::KeyShare).await?,
+        "tenant must not be locked FOR UPDATE"
+    );
+    Ok(())
+}
+
+async fn verify_final_deletion_lock_order(
+    db: &TestDatabase,
+    harness: &AuthHarness,
+    observer: &DatabaseConnection,
+    alice: &Subject,
+) -> Result<()> {
+    let held_account = hold_row(
+        observer,
+        "account",
+        ("id", alice.account),
+        LockType::NoKeyUpdate,
+    )
+    .await?;
+    let expected_len = expected_writer_commits(alice, LockedWriter::DeletionFinalWrite).len();
+    let runner = harness.start_job(db).await?;
+    wait_for_database_lock_waiters(db.database.connection(), 1, |waiting| {
+        waiting[0].contains("\"account\"")
+            && !waiting[0].contains("account_change")
+            && waiting[0].contains("FOR UPDATE")
+    })
+    .await?;
+    let held_change = hold_row(
+        observer,
+        "account_change",
+        ("account_id", alice.account),
+        LockType::Update,
+    )
+    .await?;
+    held_account.rollback().await?;
+    wait_for_database_lock_waiters(db.database.connection(), 1, |waiting| {
+        waiting[0].contains("\"account_change\"") && waiting[0].contains("FOR UPDATE")
+    })
+    .await?;
+    held_change.rollback().await?;
+    wait_for_commit_count(&harness.records, expected_len).await?;
+    runner.stop().await;
+    assert_commits(
+        &harness.take_records(),
+        &expected_writer_commits(alice, LockedWriter::DeletionFinalWrite),
+    );
+    Ok(())
+}
+
+async fn verify_sqlite_lock_row(
+    db: &TestDatabase,
+    harness: &AuthHarness,
+    alice: &Subject,
+    writer: LockedWriter,
+) -> Result<()> {
+    if matches!(
+        writer,
+        LockedWriter::ChangeProfile | LockedWriter::JobTenantWrite
+    ) {
+        return Ok(());
+    }
+    start_locked_writer(db, harness, alice, writer)
+        .await?
+        .await??;
+    assert_commits(
+        &harness.take_records(),
+        &expected_writer_commits(alice, writer),
+    );
+    Ok(())
+}
+
+async fn run_concurrent_delete_starts() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let org_a = past_org_id(1);
+        harness.create_org(org_a, "org-a").await?;
+        harness.apply_users(org_a, "org-a", &["alice"]).await?;
+        let alice = subject(&harness, "alice", &[org_a]).await?;
+        harness.take_records();
+        let (first, second) = tokio::join!(
+            delete_account(&harness.state, alice.account),
+            delete_account(&harness.state, alice.account),
+        );
+        first?;
+        second?;
+        let commits = harness.take_records();
+        assert_eq!(commits.len(), 2);
+        let expected = delete_account_record(alice.account);
+        assert!(
+            commit_fields(&commits) == commit_fields(&[vec![expected.clone()], vec![]])
+                || commit_fields(&commits) == commit_fields(&[vec![], vec![expected]]),
+            "expected one DeleteAccount commit and one empty commit: {commits:?}"
+        );
+        Ok(())
+    })
+    .await
+}
+
+fn expected_writer_commits(
+    alice: &Subject,
+    writer: LockedWriter,
+) -> Vec<Vec<OperationWriteRecord>> {
+    match writer {
+        LockedWriter::ChangeProfile => vec![vec![
+            profile_record(alice.account),
+            tenant_record(alice.personal),
+        ]],
+        LockedWriter::JobTenantWrite => vec![
+            vec![person_record(alice.persons[0].0, alice.persons[0].1)],
+            vec![person_record(alice.persons[1].0, alice.persons[1].1)],
+            vec![],
+        ],
+        LockedWriter::DeleteStart => vec![vec![delete_account_record(alice.account)]],
+        LockedWriter::DeletionOrgWrite => vec![
+            vec![remove_person_record(alice.persons[0].0, alice.persons[0].1)],
+            vec![delete_tenant_record(alice.personal)],
+            vec![],
+            vec![delete_account_record(alice.account)],
+            vec![],
+        ],
+        LockedWriter::DeletionPersonalWrite | LockedWriter::DeletionFinalWrite => vec![
+            vec![delete_tenant_record(alice.personal)],
+            vec![],
+            vec![delete_account_record(alice.account)],
+            vec![],
+        ],
+    }
+}
+
+async fn wait_for_commit_count(records: &Records, expected: usize) -> Result<()> {
+    until(LONG_WAIT, async || {
+        let len = records
+            .lock()
+            .map_err(|error| anyhow::anyhow!("{error}"))?
+            .len();
+        Ok((len >= expected).then_some(()))
+    })
+    .await
 }
 
 #[tokio::test]
@@ -798,15 +983,6 @@ async fn subject(harness: &AuthHarness, username: &str, orgs: &[Uuid]) -> Result
         .build())
 }
 
-async fn person_id_in(harness: &AuthHarness, tenant: Uuid, username: &str) -> Result<Uuid> {
-    let people = harness.people_in(&tenant.to_string()).await?;
-    let person = people
-        .into_iter()
-        .find(|person| person.username == username)
-        .with_context(|| format!("missing person {username} in tenant {tenant}"))?;
-    Ok(Uuid::parse_str(&person.id)?)
-}
-
 async fn read_person(harness: &AuthHarness, tenant: Uuid, person: Uuid) -> Result<Option<Person>> {
     read_person_on(&harness.state, tenant, person).await
 }
@@ -883,25 +1059,6 @@ async fn people_match(
     Ok(true)
 }
 
-fn expected_record(
-    operation: WriteOperation,
-    scope: WriteScope,
-    kind: &'static str,
-    id: Uuid,
-) -> OperationWriteRecord {
-    OperationWriteRecord::builder()
-        .operation(operation)
-        .caller(None)
-        .scope(scope)
-        .space_id(None)
-        .refs(vec![
-            Refs::builder()
-                .record(Some(RecordRef::builder().kind(kind).id(id).build()))
-                .build(),
-        ])
-        .build()
-}
-
 fn profile_record(account: Uuid) -> OperationWriteRecord {
     expected_record(
         WriteOperation::ChangeProfile,
@@ -940,27 +1097,4 @@ fn expected_propagation_commits(
     }
     commits.push(vec![]);
     commits
-}
-
-fn assert_commits(actual: &[Vec<OperationWriteRecord>], expected: &[Vec<OperationWriteRecord>]) {
-    let fields = |commits: &[Vec<OperationWriteRecord>]| {
-        commits
-            .iter()
-            .map(|commit| {
-                commit
-                    .iter()
-                    .map(|record| {
-                        (
-                            record.operation,
-                            record.caller.clone(),
-                            record.scope.clone(),
-                            record.space_id.clone(),
-                            record.refs.clone(),
-                        )
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(fields(actual), fields(expected), "actual: {actual:?}");
 }

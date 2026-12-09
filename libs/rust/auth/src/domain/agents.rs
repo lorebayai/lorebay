@@ -5,7 +5,7 @@ use sea_orm::{DatabaseConnection, DbErr, TransactionTrait};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
-use super::access::lock_account_link;
+use super::access::{AccessError, lock_account_link};
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::encode_random_id;
 use crate::domain::stored::{require_stored_id, wire_time};
@@ -15,6 +15,8 @@ use crate::repository::agent_sign_in::AgentSignInRepository;
 
 #[derive(Debug, Error)]
 pub(crate) enum AgentError {
+    #[error("This account was deleted.")]
+    AccountDeleted,
     #[error(transparent)]
     Caller(#[from] PersonCallerError),
     #[error(transparent)]
@@ -25,6 +27,18 @@ pub(crate) enum AgentError {
     NotFound(String),
     #[error(transparent)]
     Tenant(#[from] TenantError),
+}
+
+impl From<AccessError> for AgentError {
+    fn from(error: AccessError) -> Self {
+        match error {
+            AccessError::AccountDeleted => Self::AccountDeleted,
+            AccessError::Database(error) => Self::Database(error),
+            AccessError::Tenant(error) => Self::Tenant(error),
+            AccessError::Internal(error) => Self::Database(DbErr::Custom(error.to_string())),
+            AccessError::Unauthorized => Self::Database(DbErr::Custom(error.to_string())),
+        }
+    }
 }
 
 #[derive(Clone, Debug, TypedBuilder)]

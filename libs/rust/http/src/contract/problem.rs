@@ -8,8 +8,16 @@ use axum::{Json, Router};
 use http::header::{CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER};
 use http::{HeaderValue, Method, StatusCode};
 use lorebay_problem::{ErrorCode, ExitCodes, InvalidField, PROBLEM_JSON, Problem};
+use lorebay_types::CALLER_ACCOUNT_DELETED_CODE;
 use typed_builder::TypedBuilder;
 
+/// The caller's account was deleted.
+pub const CALLER_ACCOUNT_DELETED: ErrorCode = ErrorCode {
+    code: CALLER_ACCOUNT_DELETED_CODE,
+    status: 401,
+    title: "Account deleted",
+    exit_code: 3,
+};
 /// The request could not be read as a valid call.
 pub const VALIDATION_MALFORMED: ErrorCode = ErrorCode {
     code: "validation.malformed",

@@ -137,6 +137,15 @@ pub(super) enum AccountChange {
 }
 
 #[derive(DeriveIden)]
+pub(super) enum AccountDeletion {
+    AccountChangeId,
+    CreatedAt,
+    Issuer,
+    Subject,
+    Table,
+}
+
+#[derive(DeriveIden)]
 pub(super) enum AccountIdentity {
     AccountId,
     Issuer,

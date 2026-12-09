@@ -217,6 +217,7 @@ const fn wire(operation: WriteOperation) -> (&'static str, Option<EventKind>) {
         WriteOperation::CreateSpace => ("CreateSpace", Some(SPACE_CREATED)),
         WriteOperation::CreateTask => ("CreateTask", Some(TASK_PLANNED)),
         WriteOperation::CreateTenant => ("CreateTenant", Some(TENANT_CREATED)),
+        WriteOperation::DeleteAccount => ("DeleteAccount", None),
         WriteOperation::DeleteAgentFile => ("DeleteAgentFile", Some(FILE_VERSION_DELETED)),
         WriteOperation::DeleteCheckpoint => ("DeleteCheckpoint", None),
         WriteOperation::DeleteExpiredAuthorizationCodes => {

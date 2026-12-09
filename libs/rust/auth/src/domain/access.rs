@@ -8,6 +8,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::account_deletion::refuse_deleted_account;
 use super::token::{Claims, TokenKind};
 use crate::OrgTenant;
 use crate::domain::stored::{require_stored_id, wire_time};
@@ -17,6 +18,8 @@ use crate::repository::{account::AccountRepository, account_person::AccountPerso
 
 #[derive(Debug, Error)]
 pub(crate) enum AccessError {
+    #[error("This account was deleted.")]
+    AccountDeleted,
     #[error(transparent)]
     Database(#[from] DbErr),
     #[error(transparent)]
@@ -72,6 +75,7 @@ pub(crate) async fn verify_agent(
         .await?
         .filter(|sign_in| wire_time(sign_in.refresh_expires_at) > now)
         .ok_or(AccessError::Unauthorized)?;
+    refuse_deleted_account(&transaction, sign_in.account_id).await?;
     if !account_matches_identity(&transaction, sign_in.account_id, Some(&claims.sub)).await? {
         return Err(AccessError::Unauthorized);
     }
@@ -95,7 +99,7 @@ pub(super) async fn lock_account_link(
     transaction: &DatabaseTransaction,
     account: Uuid,
     tenant: &str,
-) -> Result<Option<account_person::Model>, TenantError> {
+) -> Result<Option<account_person::Model>, AccessError> {
     if AccountRepository::builder()
         .connection(transaction)
         .build()
@@ -105,6 +109,7 @@ pub(super) async fn lock_account_link(
     {
         return Ok(None);
     }
+    refuse_deleted_account(transaction, account).await?;
     lock_tenant_for_write(transaction, tenant).await?;
     Ok(AccountPersonRepository::builder()
         .connection(transaction)

@@ -9,7 +9,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::access::{account_matches_identity, linked_person, lock_account_link};
+use super::access::{AccessError, account_matches_identity, linked_person, lock_account_link};
 use super::authorization::{CLI_CLIENT_ID, validate_agent_name};
 use super::device_sign_in::{DeviceError, exchange_device_code};
 use super::person_sign_in::{
@@ -40,6 +40,8 @@ pub(crate) enum TokenGrant {
 
 #[derive(Debug, Error)]
 pub(crate) enum TokenError {
+    #[error("This account was deleted.")]
+    AccountDeleted,
     #[error("Agent name is already taken")]
     AgentNameTaken,
     #[error(transparent)]
@@ -70,9 +72,22 @@ pub(crate) struct TokenRefresh {
     pub refresh_token: Secret<String>,
 }
 
+impl From<AccessError> for TokenError {
+    fn from(error: AccessError) -> Self {
+        match error {
+            AccessError::AccountDeleted => Self::AccountDeleted,
+            AccessError::Database(error) => Self::Database(error),
+            AccessError::Internal(error) => Self::Internal(error),
+            AccessError::Tenant(error) => Self::Tenant(error),
+            AccessError::Unauthorized => Self::InvalidGrant,
+        }
+    }
+}
+
 impl From<LoginError> for TokenError {
     fn from(error: LoginError) -> Self {
         match error {
+            LoginError::AccountDeleted => Self::AccountDeleted,
             LoginError::Caller(error) => Self::Internal(error.into()),
             LoginError::Database(error) => Self::Database(error),
             LoginError::Internal(error) => Self::Internal(error),
@@ -105,7 +120,7 @@ async fn exchange_code(
     database: &Database,
     input: CodeExchange,
 ) -> Result<Tokens, TokenError> {
-    let transaction = begin_write(database).await?;
+    let transaction = database.begin_write().await?;
     let repository = OauthCodeRepository::builder()
         .connection(&transaction)
         .build();
@@ -166,7 +181,9 @@ async fn lock_code(
     let tenant = discovered.tenant_id.to_string();
     if let Err(error) = lock_account_link(transaction, discovered.account_id, &tenant).await {
         return Err(match error {
-            TenantError::NotFound if discovered.exchanged_at.is_some() => TokenError::InvalidGrant,
+            AccessError::Tenant(TenantError::NotFound) if discovered.exchanged_at.is_some() => {
+                TokenError::InvalidGrant
+            }
             error => error.into(),
         });
     }
@@ -304,7 +321,7 @@ async fn refresh_tokens(
     database: &Database,
     input: TokenRefresh,
 ) -> Result<Tokens, TokenError> {
-    let transaction = begin_write(database).await?;
+    let transaction = database.begin_write().await?;
     let hash = Secret::from(sha256_hex(input.refresh_token.expose()));
     let target = person_sign_in::prepare_refresh(state, &transaction, &hash, &input.client_id)
         .await?
@@ -335,10 +352,6 @@ async fn active_account(
     linked_person(connection, account_id, &tenant_id.to_string())
         .await?
         .ok_or(TokenError::InvalidGrant)
-}
-
-async fn begin_write(database: &Database) -> Result<DatabaseTransaction, TokenError> {
-    Ok(database.begin_write().await?)
 }
 
 async fn end_code_sign_in(

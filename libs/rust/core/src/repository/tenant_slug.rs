@@ -60,4 +60,15 @@ impl<C: ConnectionTrait> TenantSlugRepository<'_, C> {
             .await?;
         Ok(())
     }
+
+    pub async fn delete_for_tenant(&self, tenant: &str) -> Result<(), DbErr> {
+        let Some(tenant) = stored_id(tenant) else {
+            return Ok(());
+        };
+        Entity::delete_many()
+            .filter(Column::TenantId.eq(tenant))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
 }

@@ -180,6 +180,7 @@ impl Entitlements for Unlimited {
             | WriteOperation::CreateSession
             | WriteOperation::CreateTask
             | WriteOperation::CreateTenant
+            | WriteOperation::DeleteAccount
             | WriteOperation::DeleteAgentFile
             | WriteOperation::DeleteCheckpoint
             | WriteOperation::DeleteExpiredAuthorizationCodes

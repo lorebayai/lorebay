@@ -319,6 +319,19 @@ that depends on a crate under `libs/rust/` can observe.
   the new `token_signing_key` table, so `data_directory/signing.key` is no
   longer read (recreate databases); `GET <api base>/oauth/jwks` and metadata
   `jwks_uri`; `Identity::new` is async and takes no directory.
+- **Breaking:** `create_accounts` adds `account_deletion` (in `OSS_TABLES`);
+  recreate existing databases. **Breaking:** `AccountStore::delete` takes
+  `&OutsideIdentity` instead of an account ID and must succeed for an identity
+  already gone. **Breaking:** `WriteOperation` adds `DeleteAccount`;
+  `CallerError` adds `AccountDeleted`; `AuthError` and `ProfileError` add
+  `AccountDeleted`. New `lorebay_auth::delete_account` and
+  `lorebay_core::delete_personal_namespace` delete accounts, personal namespaces
+  and scope keys and journal each erasure, while refusing deleted accounts'
+  credentials with `caller.account_deleted` (401);
+  `lorebay_core::lock_tenant_for_deletion` locks a live tenant `FOR UPDATE`, and
+  `lorebay_mcp::account_deleted(&LibraryState) -> Response` answers 401
+  `caller.account_deleted` with the server's protected-resource metadata
+  challenge.
 - **Breaking:** `create_accounts` adds `account_change` (in `OSS_TABLES`),
   adds `account.updated_at` (set on account creation and name changes), and
   bounds `account.name` to 1–100 characters; recreate existing databases.

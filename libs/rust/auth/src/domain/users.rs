@@ -28,7 +28,7 @@ use super::password::{validate_hash, verify_password};
 use crate::account_store::refuse;
 use crate::{
     AccountFeature, AccountFlow, AccountStore, AccountStoreCapabilities, FlowMode, NewAccount,
-    SecondStep,
+    OutsideIdentity, SecondStep,
 };
 
 /// Persists and reads the host's mapping from users-file usernames to account IDs.
@@ -127,7 +127,7 @@ impl AccountStore for UsersFileAccounts {
     fn delete<'a>(
         &'a self,
         _credential: Option<&'a Secret<String>>,
-        _account_id: &'a str,
+        _identity: &'a OutsideIdentity,
     ) -> BoxFuture<'a, Result<()>> {
         refuse()
     }

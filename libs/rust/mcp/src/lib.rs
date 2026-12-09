@@ -23,10 +23,12 @@ use typed_builder::TypedBuilder;
 use url::Url;
 
 use lorebay_core::{
-    Caller, KNOWLEDGE_FIELDS_MAX_JSON_BYTES, KNOWLEDGE_NAME_MAX_CHARACTERS, LibraryState,
-    TenantError,
+    Caller, CallerError, KNOWLEDGE_FIELDS_MAX_JSON_BYTES, KNOWLEDGE_NAME_MAX_CHARACTERS,
+    LibraryState, TenantError,
 };
 use lorebay_database::is_database_timeout;
+use lorebay_http::{CALLER_ACCOUNT_DELETED, ProblemResponse};
+use lorebay_problem::Problem;
 use lorebay_types::Released;
 
 use arguments::Arguments;
@@ -265,6 +267,12 @@ async fn authenticated(
                 return timeout_response();
             }
             if matches!(
+                error.downcast_ref::<CallerError>(),
+                Some(CallerError::AccountDeleted)
+            ) {
+                return account_deleted(state);
+            }
+            if matches!(
                 error.downcast_ref::<TenantError>(),
                 Some(TenantError::NotFound)
             ) {
@@ -299,18 +307,32 @@ async fn authenticated(
 #[derive(Clone)]
 struct PoolTimeout(Arc<AtomicBool>);
 
-/// Answers 401 with this server's protected-resource metadata challenge.
-pub fn challenge(state: &LibraryState) -> Response {
-    let origin = state.settings().public_url.trim_end_matches('/');
-    let metadata = metadata_path(&state.settings().mcp_path);
+/// Answers 401 with a `caller.account_deleted` problem and this server's protected-resource metadata challenge.
+pub fn account_deleted(state: &LibraryState) -> Response {
+    let problem = Problem::builder()
+        .code(CALLER_ACCOUNT_DELETED)
+        .detail(CallerError::AccountDeleted.to_string())
+        .build();
     (
-        StatusCode::UNAUTHORIZED,
-        [(
-            header::WWW_AUTHENTICATE,
-            format!("Bearer resource_metadata=\"{origin}{metadata}\""),
-        )],
+        [(header::WWW_AUTHENTICATE, resource_challenge(state))],
+        ProblemResponse::from(problem),
     )
         .into_response()
+}
+
+/// Answers 401 with this server's protected-resource metadata challenge.
+pub fn challenge(state: &LibraryState) -> Response {
+    (
+        StatusCode::UNAUTHORIZED,
+        [(header::WWW_AUTHENTICATE, resource_challenge(state))],
+    )
+        .into_response()
+}
+
+fn resource_challenge(state: &LibraryState) -> String {
+    let origin = state.settings().public_url.trim_end_matches('/');
+    let metadata = metadata_path(&state.settings().mcp_path);
+    format!("Bearer resource_metadata=\"{origin}{metadata}\"")
 }
 
 mod arguments;

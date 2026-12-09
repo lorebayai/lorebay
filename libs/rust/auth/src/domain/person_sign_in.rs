@@ -1,6 +1,7 @@
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::net::IpAddr;
 use std::num::NonZeroU32;
+use std::slice::from_ref;
 use std::sync::Arc;
 use std::time::Duration;
 use uuid::Uuid;
@@ -18,9 +19,10 @@ use tokio::sync::Notify;
 use typed_builder::TypedBuilder;
 
 use super::access::{
-    PersonCaller, account_matches_identity, active_linked_person, linked_person, lock_account_link,
-    tenant_kind,
+    AccessError, PersonCaller, account_matches_identity, active_linked_person, linked_person,
+    lock_account_link, tenant_kind,
 };
+use super::account_deletion::refuse_deleted_account;
 use super::authorization::CLI_CLIENT_ID;
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::session;
@@ -47,6 +49,8 @@ const REFRESH_REUSED_REASON: &str = "refresh_reused";
 
 #[derive(Debug, Error)]
 pub(crate) enum LoginError {
+    #[error("This account was deleted.")]
+    AccountDeleted,
     #[error(transparent)]
     Caller(#[from] PersonCallerError),
     #[error(transparent)]
@@ -59,6 +63,18 @@ pub(crate) enum LoginError {
     Tenant(#[from] TenantError),
     #[error("Unauthorized")]
     Unauthorized,
+}
+
+impl From<AccessError> for LoginError {
+    fn from(error: AccessError) -> Self {
+        match error {
+            AccessError::AccountDeleted => Self::AccountDeleted,
+            AccessError::Database(error) => Self::Database(error),
+            AccessError::Internal(error) => Self::Internal(error),
+            AccessError::Tenant(error) => Self::Tenant(error),
+            AccessError::Unauthorized => Self::Unauthorized,
+        }
+    }
 }
 
 #[derive(Clone, TypedBuilder)]
@@ -359,7 +375,7 @@ pub(crate) async fn revoke_replayed_refresh(
             .build()
             .end(id, stored_time(now)?, REFRESH_REUSED_REASON)
             .await?;
-        history_repo.delete_by_session(id).await?;
+        history_repo.delete_by_sessions(from_ref(&id)).await?;
     }
     Ok(true)
 }
@@ -485,8 +501,11 @@ pub(crate) async fn verify(
         .ok_or(LoginError::Unauthorized)?;
     if wire_time(sign_in.expires_at) <= now
         || wire_time(sign_in.last_used_at) <= now - CLI_INACTIVITY_MILLIS
-        || !account_matches_identity(&transaction, sign_in.account_id, Some(&claims.sub)).await?
     {
+        return Err(LoginError::Unauthorized);
+    }
+    refuse_deleted_account(&transaction, sign_in.account_id).await?;
+    if !account_matches_identity(&transaction, sign_in.account_id, Some(&claims.sub)).await? {
         return Err(LoginError::Unauthorized);
     }
     let person = linked_person(&transaction, sign_in.account_id, tenant_id)
@@ -617,11 +636,13 @@ pub(crate) async fn prepare_refresh(
             .await
             .map(|_| ())
     } else {
-        lock_tenant_for_write(transaction, tenant).await
+        lock_tenant_for_write(transaction, tenant)
+            .await
+            .map_err(AccessError::from)
     };
     match locked {
         Ok(()) => return Ok(discovered.map(RefreshTarget::SignIn)),
-        Err(TenantError::NotFound) => {}
+        Err(AccessError::Tenant(TenantError::NotFound)) => {}
         Err(error) => return Err(error.into()),
     }
     let account = missing_tenant_sign_in_account(transaction, hash, client_id, now).await?;
@@ -647,6 +668,7 @@ async fn prepare_session_refresh(
         .lock_for_no_key_update(account_id)
         .await?
         .ok_or(LoginError::Unauthorized)?;
+    refuse_deleted_account(transaction, account.id).await?;
     Ok(Some(RefreshTarget::Session {
         account_id: account.id,
         username: account.name,

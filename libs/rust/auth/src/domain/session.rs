@@ -13,7 +13,9 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::access::AccessError;
 use super::account::account_scoped_record;
+use super::account_deletion::refuse_deleted_account;
 use super::person_sign_in::{
     LoginError, PasswordAttemptError, Tokens, check_password_attempt, issue_tokens,
     new_refresh_token,
@@ -37,6 +39,8 @@ const SESSION_IDLE_MILLIS: i64 = 400 * DAY_MILLIS;
 
 #[derive(Debug, Error)]
 pub(crate) enum SessionError {
+    #[error("This account was deleted.")]
+    AccountDeleted,
     #[error(transparent)]
     Database(#[from] DbErr),
     #[error("Sign-in failed")]
@@ -48,6 +52,17 @@ pub(crate) enum SessionError {
         retry_after: Duration,
         retry_at: ApiTime,
     },
+}
+
+impl From<AccessError> for SessionError {
+    fn from(error: AccessError) -> Self {
+        match error {
+            AccessError::AccountDeleted => Self::AccountDeleted,
+            AccessError::Database(error) => Self::Database(error),
+            AccessError::Internal(error) => Self::Internal(error),
+            other => Self::Internal(other.into()),
+        }
+    }
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -148,6 +163,7 @@ async fn write_session_and_device(
         .lock_for_no_key_update(account_id)
         .await?
         .ok_or(SessionError::Failed)?;
+    refuse_deleted_account(transaction, account.id).await?;
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     let signed_in_at = stored_time(now)?;
     let last_used_at = stored_time(truncate_hour(now))?;
