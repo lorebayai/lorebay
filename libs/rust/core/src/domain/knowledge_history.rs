@@ -8,9 +8,7 @@ use typed_builder::TypedBuilder;
 use crate::domain::stored::wire_time;
 use crate::entity::space_knowledge;
 use crate::operation::OperationAccess;
-use crate::repository::{
-    DeletedKnowledgeRow, KnowledgeRepository, KnowledgeVersionRepository, KnowledgeVersionRow,
-};
+use crate::repository::{KnowledgeRepository, KnowledgeVersionRepository, KnowledgeVersionRow};
 use crate::{CallTarget, Caller, LibraryState, OperationHandle};
 
 use super::key::{KeyKind, format_key};
@@ -28,15 +26,6 @@ pub struct KnowledgeVersion {
     pub applied_by: String,
     pub applied_at: i64,
     pub request_key: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub struct DeletedKnowledgeEntry {
-    pub key: String,
-    pub name: String,
-    pub deleted_by: String,
-    pub deleted_at: i64,
 }
 
 pub async fn list_knowledge_versions(
@@ -113,50 +102,6 @@ pub async fn read_knowledge_version(
         .await
 }
 
-pub async fn list_deleted_knowledge(
-    state: &LibraryState,
-    caller: &Caller,
-    space: &str,
-    options: PageOptions,
-) -> Result<Page<DeletedKnowledgeEntry>, KnowledgeError> {
-    options.validate()?;
-    state
-        .run_read(
-            caller,
-            "list_knowledge",
-            CallTarget::Space(space),
-            async |handle| {
-                let space = history_space(handle, caller, space).await?;
-                let version = format!("knowledge-deleted-v1:{}", sha256_hex(&space));
-                let after = cursor_number(&options, caller, &version)?;
-                let mut rows = KnowledgeRepository::builder()
-                    .connection(handle.transaction())
-                    .build()
-                    .list_deleted(&space, after, options.page_size + 1)
-                    .await?;
-                let has_more = rows.len() > options.page_size as usize;
-                rows.truncate(options.page_size as usize);
-                let next_cursor = rows.last().filter(|_| has_more).map(|row| {
-                    encode_cursor(&version, caller.person_id(), &row.number.to_string())
-                });
-                let names = person_names(
-                    &caller.tenant_id,
-                    handle,
-                    rows.iter().map(|row| row.applied_by.to_string()).collect(),
-                )
-                .await?;
-                Ok(Page {
-                    items: rows
-                        .into_iter()
-                        .map(|row| deleted_entry(row, &names))
-                        .collect::<Result<_, _>>()?,
-                    next_cursor,
-                })
-            },
-        )
-        .await
-}
-
 async fn history_space(
     handle: OperationHandle<'_>,
     caller: &Caller,
@@ -222,18 +167,6 @@ fn named_version(
         request_key: row
             .person_request_number
             .map(|number| format_key(KeyKind::Request, number)),
-    })
-}
-
-fn deleted_entry(
-    row: DeletedKnowledgeRow,
-    names: &HashMap<String, String>,
-) -> Result<DeletedKnowledgeEntry, KnowledgeError> {
-    Ok(DeletedKnowledgeEntry {
-        key: format_key(KeyKind::Knowledge, row.number),
-        name: row.name,
-        deleted_by: person_name(names, &row.applied_by.to_string())?,
-        deleted_at: wire_time(row.deleted_at),
     })
 }
 
