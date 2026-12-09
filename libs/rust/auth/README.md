@@ -38,7 +38,7 @@ the account share lock (`FOR SHARE`), and removal holds the account key-share
 lock (`FOR KEY SHARE`), before Core's person-write tenant lock through commit.
 Callers carry the account's linked person in the tenant and a kind derived from
 account ownership. Account-bound request processing takes the account's
-account's key-share lock, the live tenant's key-share lock and the caller's
+key-share lock, the live tenant's key-share lock and the caller's
 link share lock before credential row locks and mutations, including replay
 revocation.
 Device requests without an account remain global; exchange rechecks their
