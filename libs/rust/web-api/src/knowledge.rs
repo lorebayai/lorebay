@@ -1,22 +1,24 @@
-use axum::extract::DefaultBodyLimit;
-use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
 use axum::http::StatusCode;
-use axum::routing::{get, patch, post};
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use lorebay_core::{
-    DeletedKnowledgeEntry, KNOWLEDGE_FIELDS_MAX_JSON_BYTES, KNOWLEDGE_NAME_MAX_CHARACTERS,
-    KnowledgeChanges, KnowledgeEntry, KnowledgeFilters, KnowledgeInputError, KnowledgeListItem,
-    KnowledgeTarget, KnowledgeVersion, NewKnowledgeEntry, PageOptions, VersionedKnowledgeTarget,
-    change_knowledge_entry, create_knowledge_entry, delete_knowledge_entry, list_deleted_knowledge,
-    list_knowledge, list_knowledge_versions, read_knowledge_entry, read_knowledge_version,
-    roll_back_knowledge_entry,
+    KNOWLEDGE_FIELDS_MAX_JSON_BYTES, KNOWLEDGE_NAME_MAX_CHARACTERS, KnowledgeChanges,
+    KnowledgeEntry, KnowledgeFilters, KnowledgeListItem, KnowledgeTarget, KnowledgeVersion,
+    KnowledgeVersionKind, NewKnowledgeEntry, VersionedKnowledgeTarget, change_knowledge_entry,
+    create_knowledge_entry, delete_knowledge_entry, list_knowledge, list_knowledge_versions,
+    read_knowledge_entry, read_knowledge_version, roll_back_knowledge_entry,
 };
-use lorebay_http::{Envelope, Meta};
-use serde::{Deserialize, Deserializer};
+use lorebay_http::{ApiTime, Page, PageQuery};
+use serde::{Deserialize, Deserializer, Serialize};
 use typed_builder::TypedBuilder;
 
-use crate::{ApiCaller, WebApiError, WebApiState, invalid_json, invalid_query};
+use crate::WebApiState;
+use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
+use crate::pagination::{api_page, page_options};
+use crate::problems::ApiProblem;
+use crate::spaces::SpacePath;
+use crate::times::api_time;
 
 // Requests also name a target entry; the envelope allowance covers field names and metadata.
 pub(crate) const KNOWLEDGE_BODY_MAX_BYTES: usize =
@@ -46,83 +48,72 @@ pub(crate) struct ChangeRequest {
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RestoreRequest {
+    from: i64,
+    version: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct EntryPath {
     space: String,
-    key: Option<String>,
+    entry: String,
 }
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-#[serde(deny_unknown_fields)]
-pub(crate) struct TargetQuery {
-    name: Option<String>,
-    key: Option<String>,
-}
-
-#[derive(Clone, Debug, Deserialize, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-#[serde(deny_unknown_fields)]
-pub(crate) struct DeleteQuery {
-    name: Option<String>,
-    key: Option<String>,
-    version: i64,
-}
-
-#[derive(Clone, Debug, Deserialize, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-#[serde(deny_unknown_fields)]
-pub(crate) struct KnowledgeQuery {
+pub(crate) struct KnowledgeListQuery {
     prefix: Option<String>,
     keyword: Option<String>,
-    page_size: Option<String>,
-    cursor: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
-pub(crate) struct VersionsQuery {
-    name: Option<String>,
-    key: Option<String>,
-    page_size: Option<String>,
-    cursor: Option<String>,
+pub(crate) struct ReadQuery {
+    r: Option<i64>,
 }
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct VersionPath {
-    space: String,
-    key: Option<String>,
+#[serde(deny_unknown_fields)]
+pub(crate) struct RemoveQuery {
     version: i64,
 }
 
-#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-#[serde(deny_unknown_fields)]
-pub(crate) struct RollbackRequest {
+pub(crate) struct KnowledgeEntryResponse {
+    id: String,
+    key: String,
+    name: String,
     version: i64,
-    replaced_version: i64,
+    kind: KnowledgeVersionKind,
+    summary: Option<String>,
+    content: Option<String>,
+    applied_by: String,
+    applied_at: ApiTime,
 }
 
-#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-#[serde(deny_unknown_fields)]
-pub(crate) struct DeletedQuery {
-    page_size: Option<String>,
-    cursor: Option<String>,
+pub(crate) struct KnowledgeVersionResponse {
+    version: i64,
+    kind: KnowledgeVersionKind,
+    applied_by: String,
+    applied_at: ApiTime,
+    request_key: Option<String>,
 }
 
 impl EntryPath {
-    fn target(&self, query: TargetQuery) -> Result<KnowledgeTarget, WebApiError> {
-        if self.key.is_some() && query.key.is_some() {
-            return Err(KnowledgeInputError::InvalidTarget.into());
-        }
-        KnowledgeTarget::new(query.name, self.key.clone().or(query.key)).map_err(Into::into)
+    fn target(&self) -> Result<KnowledgeTarget, ApiProblem> {
+        KnowledgeTarget::new(None, Some(self.entry.clone())).map_err(Into::into)
     }
 }
 
 impl TryFrom<CreateRequest> for NewKnowledgeEntry {
-    type Error = WebApiError;
+    type Error = ApiProblem;
 
     fn try_from(request: CreateRequest) -> Result<Self, Self::Error> {
         Self::new(request.name, request.summary, request.content).map_err(Into::into)
@@ -130,186 +121,161 @@ impl TryFrom<CreateRequest> for NewKnowledgeEntry {
 }
 
 impl TryFrom<ChangeRequest> for KnowledgeChanges {
-    type Error = WebApiError;
+    type Error = ApiProblem;
 
     fn try_from(request: ChangeRequest) -> Result<Self, Self::Error> {
         Self::new(request.name, request.summary, request.content).map_err(Into::into)
     }
 }
 
+impl TryFrom<KnowledgeEntry> for KnowledgeEntryResponse {
+    type Error = ApiProblem;
+
+    fn try_from(entry: KnowledgeEntry) -> Result<Self, Self::Error> {
+        Ok(Self::builder()
+            .id(entry.id)
+            .key(entry.key)
+            .name(entry.name)
+            .version(entry.version)
+            .kind(entry.kind)
+            .summary(entry.summary)
+            .content(entry.content)
+            .applied_by(entry.applied_by)
+            .applied_at(api_time(entry.applied_at)?)
+            .build())
+    }
+}
+
+impl TryFrom<KnowledgeVersion> for KnowledgeVersionResponse {
+    type Error = ApiProblem;
+
+    fn try_from(version: KnowledgeVersion) -> Result<Self, Self::Error> {
+        Ok(Self::builder()
+            .version(version.version)
+            .kind(version.kind)
+            .applied_by(version.applied_by)
+            .applied_at(api_time(version.applied_at)?)
+            .request_key(version.request_key)
+            .build())
+    }
+}
+
+pub(crate) async fn list<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<SpacePath>,
+    page: PageQuery,
+    ApiQuery(query): ApiQuery<KnowledgeListQuery>,
+) -> Result<Json<Page<KnowledgeListItem>>, ApiProblem> {
+    let filters = KnowledgeFilters::new(query.prefix, query.keyword)?;
+    let page = list_knowledge(
+        state.library(),
+        &caller,
+        &path.space,
+        page_options(&page),
+        filters,
+    )
+    .await?;
+    Ok(Json(
+        Page::builder()
+            .items(page.items)
+            .next_cursor(page.next_cursor)
+            .build(),
+    ))
+}
+
 pub(crate) async fn create<S: WebApiState>(
     State(state): State<S>,
-    ApiCaller(caller): ApiCaller,
-    path: Result<Path<String>, PathRejection>,
-    request: Result<Json<CreateRequest>, JsonRejection>,
-) -> Result<(StatusCode, Envelope<KnowledgeEntry>), WebApiError> {
-    let Path(space) = path.map_err(|_| invalid_query("space"))?;
-    let Json(request) = request.map_err(invalid_json)?;
-    let input = request.try_into()?;
-    let result = state
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<SpacePath>,
+    ApiJson(request): ApiJson<CreateRequest, KNOWLEDGE_BODY_MAX_BYTES>,
+) -> Result<(StatusCode, Json<KnowledgeEntryResponse>), ApiProblem> {
+    let input = NewKnowledgeEntry::try_from(request)?;
+    let entry = state
         .library()
-        .run_write(async |write| create_knowledge_entry(write, &caller, &space, input).await)
+        .run_write(async |write| create_knowledge_entry(write, &caller, &path.space, input).await)
         .await?;
-    Ok((
-        StatusCode::CREATED,
-        Envelope::builder().data(result).build(),
-    ))
+    Ok((StatusCode::CREATED, Json(entry.try_into()?)))
+}
+
+pub(crate) async fn read<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<EntryPath>,
+    ApiQuery(query): ApiQuery<ReadQuery>,
+) -> Result<Json<KnowledgeEntryResponse>, ApiProblem> {
+    let target = path.target()?;
+    let entry = match query.r {
+        Some(version) => {
+            read_knowledge_version(state.library(), &caller, &path.space, target, version).await?
+        }
+        None => read_knowledge_entry(state.library(), &caller, &path.space, target).await?,
+    };
+    Ok(Json(entry.try_into()?))
 }
 
 pub(crate) async fn change<S: WebApiState>(
     State(state): State<S>,
-    ApiCaller(caller): ApiCaller,
-    path: Result<Path<EntryPath>, PathRejection>,
-    query: Result<Query<TargetQuery>, QueryRejection>,
-    request: Result<Json<ChangeRequest>, JsonRejection>,
-) -> Result<Envelope<KnowledgeEntry>, WebApiError> {
-    let Path(path) = path.map_err(|_| invalid_query("path"))?;
-    let Query(query) = query.map_err(|_| invalid_query("query"))?;
-    let Json(request) = request.map_err(invalid_json)?;
-    let target = VersionedKnowledgeTarget::new(path.target(query)?, request.version)?;
-    let changes = request.try_into()?;
-    let result = state
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<EntryPath>,
+    ApiJson(request): ApiJson<ChangeRequest, KNOWLEDGE_BODY_MAX_BYTES>,
+) -> Result<Json<KnowledgeEntryResponse>, ApiProblem> {
+    let target = VersionedKnowledgeTarget::new(path.target()?, request.version)?;
+    let changes = KnowledgeChanges::try_from(request)?;
+    let entry = state
         .library()
         .run_write(async |write| {
             change_knowledge_entry(write, &caller, &path.space, target, changes).await
         })
         .await?;
-    Ok(Envelope::builder().data(result).build())
+    Ok(Json(entry.try_into()?))
 }
 
-pub(crate) async fn delete<S: WebApiState>(
+pub(crate) async fn remove<S: WebApiState>(
     State(state): State<S>,
-    ApiCaller(caller): ApiCaller,
-    path: Result<Path<EntryPath>, PathRejection>,
-    query: Result<Query<DeleteQuery>, QueryRejection>,
-) -> Result<Envelope<KnowledgeEntry>, WebApiError> {
-    let Path(path) = path.map_err(|_| invalid_query("path"))?;
-    let Query(query) = query.map_err(|_| invalid_query("query"))?;
-    let target = VersionedKnowledgeTarget::new(
-        path.target(TargetQuery {
-            name: query.name,
-            key: query.key,
-        })?,
-        query.version,
-    )?;
-    let result = state
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<EntryPath>,
+    ApiQuery(query): ApiQuery<RemoveQuery>,
+) -> Result<Json<KnowledgeEntryResponse>, ApiProblem> {
+    let target = VersionedKnowledgeTarget::new(path.target()?, query.version)?;
+    let entry = state
         .library()
         .run_write(async |write| delete_knowledge_entry(write, &caller, &path.space, target).await)
         .await?;
-    Ok(Envelope::builder().data(result).build())
+    Ok(Json(entry.try_into()?))
 }
 
-pub(crate) async fn read<S: WebApiState>(
+pub(crate) async fn history<S: WebApiState>(
     State(state): State<S>,
-    ApiCaller(caller): ApiCaller,
-    path: Result<Path<EntryPath>, PathRejection>,
-    query: Result<Query<TargetQuery>, QueryRejection>,
-) -> Result<Envelope<KnowledgeEntry>, WebApiError> {
-    let Path(path) = path.map_err(|_| invalid_query("path"))?;
-    let Query(query) = query.map_err(|_| invalid_query("query"))?;
-    let result =
-        read_knowledge_entry(state.library(), &caller, &path.space, path.target(query)?).await?;
-    Ok(Envelope::builder().data(result).build())
-}
-
-pub(crate) async fn list<S: WebApiState>(
-    State(state): State<S>,
-    ApiCaller(caller): ApiCaller,
-    path: Result<Path<String>, PathRejection>,
-    query: Result<Query<KnowledgeQuery>, QueryRejection>,
-) -> Result<Envelope<Vec<KnowledgeListItem>>, WebApiError> {
-    let Path(space) = path.map_err(|_| invalid_query("space"))?;
-    let Query(query) = query.map_err(|_| invalid_query("query"))?;
-    let options = PageOptions::from_text(query.page_size.as_deref(), query.cursor)
-        .map_err(|_| invalid_query("page_size"))?;
-    let filters = KnowledgeFilters::new(query.prefix, query.keyword)?;
-    let page = list_knowledge(state.library(), &caller, &space, options, filters).await?;
-    Ok(Envelope::builder()
-        .data(page.items)
-        .meta(Meta::builder().next_cursor(page.next_cursor).build())
-        .build())
-}
-
-pub(crate) async fn versions<S: WebApiState>(
-    State(state): State<S>,
-    ApiCaller(caller): ApiCaller,
-    path: Result<Path<EntryPath>, PathRejection>,
-    query: Result<Query<VersionsQuery>, QueryRejection>,
-) -> Result<Envelope<Vec<KnowledgeVersion>>, WebApiError> {
-    let Path(path) = path.map_err(|_| invalid_query("path"))?;
-    let Query(query) = query.map_err(|_| invalid_query("query"))?;
-    let target = path.target(TargetQuery {
-        name: query.name,
-        key: query.key,
-    })?;
-    let options = PageOptions::from_text(query.page_size.as_deref(), query.cursor)
-        .map_err(|_| invalid_query("page_size"))?;
-    let page =
-        list_knowledge_versions(state.library(), &caller, &path.space, target, options).await?;
-    Ok(Envelope::builder()
-        .data(page.items)
-        .meta(Meta::builder().next_cursor(page.next_cursor).build())
-        .build())
-}
-
-pub(crate) async fn read_version<S: WebApiState>(
-    State(state): State<S>,
-    ApiCaller(caller): ApiCaller,
-    path: Result<Path<VersionPath>, PathRejection>,
-    query: Result<Query<TargetQuery>, QueryRejection>,
-) -> Result<Envelope<KnowledgeEntry>, WebApiError> {
-    let Path(path) = path.map_err(|_| invalid_query("path"))?;
-    let Query(query) = query.map_err(|_| invalid_query("query"))?;
-    let entry = EntryPath {
-        space: path.space,
-        key: path.key,
-    };
-    let result = read_knowledge_version(
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<EntryPath>,
+    page: PageQuery,
+) -> Result<Json<Page<KnowledgeVersionResponse>>, ApiProblem> {
+    let page = list_knowledge_versions(
         state.library(),
         &caller,
-        &entry.space,
-        entry.target(query)?,
-        path.version,
+        &path.space,
+        path.target()?,
+        page_options(&page),
     )
     .await?;
-    Ok(Envelope::builder().data(result).build())
+    Ok(Json(api_page(page)?))
 }
 
-pub(crate) async fn deleted<S: WebApiState>(
+pub(crate) async fn restore<S: WebApiState>(
     State(state): State<S>,
-    ApiCaller(caller): ApiCaller,
-    path: Result<Path<String>, PathRejection>,
-    query: Result<Query<DeletedQuery>, QueryRejection>,
-) -> Result<Envelope<Vec<DeletedKnowledgeEntry>>, WebApiError> {
-    let Path(space) = path.map_err(|_| invalid_query("space"))?;
-    let Query(query) = query.map_err(|_| invalid_query("query"))?;
-    let options = PageOptions::from_text(query.page_size.as_deref(), query.cursor)
-        .map_err(|_| invalid_query("page_size"))?;
-    let page = list_deleted_knowledge(state.library(), &caller, &space, options).await?;
-    Ok(Envelope::builder()
-        .data(page.items)
-        .meta(Meta::builder().next_cursor(page.next_cursor).build())
-        .build())
-}
-
-pub(crate) async fn roll_back<S: WebApiState>(
-    State(state): State<S>,
-    ApiCaller(caller): ApiCaller,
-    path: Result<Path<EntryPath>, PathRejection>,
-    query: Result<Query<TargetQuery>, QueryRejection>,
-    request: Result<Json<RollbackRequest>, JsonRejection>,
-) -> Result<Envelope<KnowledgeEntry>, WebApiError> {
-    let Path(path) = path.map_err(|_| invalid_query("path"))?;
-    let Query(query) = query.map_err(|_| invalid_query("query"))?;
-    let Json(request) = request.map_err(invalid_json)?;
-    let target = VersionedKnowledgeTarget::new(path.target(query)?, request.replaced_version)?;
-    let result = state
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<EntryPath>,
+    ApiJson(request): ApiJson<RestoreRequest>,
+) -> Result<Json<KnowledgeEntryResponse>, ApiProblem> {
+    let target = VersionedKnowledgeTarget::new(path.target()?, request.version)?;
+    let entry = state
         .library()
         .run_write(async |write| {
-            roll_back_knowledge_entry(write, &caller, &path.space, target, request.version).await
+            roll_back_knowledge_entry(write, &caller, &path.space, target, request.from).await
         })
         .await?;
-    Ok(Envelope::builder().data(result).build())
+    Ok(Json(entry.try_into()?))
 }
 
 pub(super) fn present_string<'de, D: Deserializer<'de>>(
@@ -319,40 +285,21 @@ pub(super) fn present_string<'de, D: Deserializer<'de>>(
 }
 
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {
-    let by_entry = get(read::<S>)
-        .delete(delete::<S>)
-        .merge(patch(change::<S>).layer(DefaultBodyLimit::max(KNOWLEDGE_BODY_MAX_BYTES)));
     Router::new()
         .route(
-            "/spaces/{space}/knowledge",
-            get(list::<S>)
-                .merge(post(create::<S>).layer(DefaultBodyLimit::max(KNOWLEDGE_BODY_MAX_BYTES))),
-        )
-        .route("/spaces/{space}/knowledge/entry", by_entry.clone())
-        .route("/spaces/{space}/knowledge/by-key/{key}", by_entry)
-        .route("/spaces/{space}/knowledge/deleted", get(deleted::<S>))
-        .route(
-            "/spaces/{space}/knowledge/by-key/{key}/versions",
-            get(versions::<S>),
+            "/namespaces/{namespace}/spaces/{space}/knowledge",
+            get(list::<S>).post(create::<S>),
         )
         .route(
-            "/spaces/{space}/knowledge/entry/versions",
-            get(versions::<S>),
+            "/namespaces/{namespace}/spaces/{space}/knowledge/{entry}",
+            get(read::<S>).patch(change::<S>).delete(remove::<S>),
         )
         .route(
-            "/spaces/{space}/knowledge/by-key/{key}/versions/{version}",
-            get(read_version::<S>),
+            "/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/history",
+            get(history::<S>),
         )
         .route(
-            "/spaces/{space}/knowledge/entry/versions/{version}",
-            get(read_version::<S>),
-        )
-        .route(
-            "/spaces/{space}/knowledge/by-key/{key}/rollback",
-            post(roll_back::<S>),
-        )
-        .route(
-            "/spaces/{space}/knowledge/entry/rollback",
-            post(roll_back::<S>),
+            "/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/restore",
+            post(restore::<S>),
         )
 }
