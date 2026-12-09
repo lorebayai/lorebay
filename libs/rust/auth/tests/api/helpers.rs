@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
 use axum::body::{Body, Bytes, to_bytes};
-use axum::http::{HeaderMap, Method, Request, StatusCode};
+use axum::http::{Extensions, HeaderMap, Method, Request, StatusCode};
 use axum::response::Response;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -34,7 +34,7 @@ use lorebay_core::{
     delete_tenant, people_in_tenant, resolve_tenant_slug,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read, migrate};
-use lorebay_http::{ClientIp, RateLimitStore, default_rate_limit_store};
+use lorebay_http::{ClientIp, ListenerKind, RateLimitStore, default_rate_limit_store};
 use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunnerSettings, RunningJobs,
 };
@@ -432,6 +432,7 @@ impl AuthHarness {
         let identity =
             Arc::new(Identity::new(&config, bases.api.as_str(), &parts, org_tenant).await?);
         parts.insert(identity);
+        parts.insert(token_verifier(&parts)?);
         let state = auth_state(&parts)?;
         Ok(Self::builder()
             .dir(dir)
@@ -552,6 +553,7 @@ impl AuthHarness {
             .await?,
         );
         parts.insert(identity);
+        parts.insert(token_verifier(&parts)?);
         let state = auth_state(&parts)?;
         Ok((state, parts))
     }
@@ -897,7 +899,9 @@ pub(super) async fn verify_token(parts: &Parts, token: &str) -> Result<Option<Ve
 pub(super) async fn resolve_agent(parts: &Parts, bearer: &str) -> Result<Option<Caller>> {
     let mut headers = HeaderMap::new();
     headers.insert("authorization", format!("Bearer {bearer}").parse()?);
-    caller_resolver(parts, MCP_SURFACE)?.resolve(&headers).await
+    caller_resolver(parts, MCP_SURFACE)?
+        .resolve(&headers, &Extensions::default())
+        .await
 }
 
 pub(super) fn token(tokens: &Value) -> Result<&str> {
@@ -925,6 +929,7 @@ pub(super) async fn auth_request(
     let mut request = Request::builder()
         .method(method)
         .uri(path)
+        .extension(ListenerKind::Internal)
         .extension(SocketAddr::from(([127, 0, 0, 1], 12345)))
         .extension(ClientIp([127, 0, 0, 1].into()))
         .header("content-type", content_type);
@@ -1101,7 +1106,8 @@ pub(super) async fn register_and_authorize(
                 "code_challenge": PKCE_CHALLENGE,
                 "code_challenge_method": "S256",
                 "decision": "approve",
-                "agent_name": agent_name
+                "agent_name": agent_name,
+                "resource": state.bases.mcp.as_str().trim_end_matches('/')
             }),
             Some(bearer),
         )
@@ -1320,7 +1326,11 @@ impl DatabaseTransactions for RecordingTransactions {
 }
 
 impl CallerResolver for NoIdentity {
-    fn resolve<'a>(&'a self, _headers: &'a HeaderMap) -> BoxFuture<'a, Result<Option<Caller>>> {
+    fn resolve<'a>(
+        &'a self,
+        _headers: &'a HeaderMap,
+        _extensions: &'a Extensions,
+    ) -> BoxFuture<'a, Result<Option<Caller>>> {
         Box::pin(async { Ok(None) })
     }
 }

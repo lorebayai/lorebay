@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime};
 use anyhow::{Context, Result};
 use axum::Router;
 use axum::body::{Body, to_bytes};
-use axum::http::{HeaderMap, Method, Request, StatusCode};
+use axum::http::{Extensions, HeaderMap, Method, Request, StatusCode};
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use lorebay_auth::{Config as IdentityConfig, UsersFileAccountMap, hash_password};
@@ -424,7 +424,11 @@ pub async fn seed_tenants(fixture: &Fixture, tenants: Vec<NewTenant>) -> Result<
 struct NoIdentity;
 
 impl CallerResolver for NoIdentity {
-    fn resolve<'a>(&'a self, _headers: &'a HeaderMap) -> BoxFuture<'a, Result<Option<Caller>>> {
+    fn resolve<'a>(
+        &'a self,
+        _headers: &'a HeaderMap,
+        _extensions: &'a Extensions,
+    ) -> BoxFuture<'a, Result<Option<Caller>>> {
         Box::pin(async { Ok(None) })
     }
 }

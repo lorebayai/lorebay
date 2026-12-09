@@ -67,7 +67,7 @@ impl<C: ConnectionTrait> SessionRepository<'_, C> {
         id: Uuid,
         ended_at: DateTimeWithTimeZone,
         reason: &str,
-    ) -> Result<(), DbErr> {
+    ) -> Result<u64, DbErr> {
         self.end_matching(
             Column::Id.eq(id),
             ended_at,
@@ -90,7 +90,8 @@ impl<C: ConnectionTrait> SessionRepository<'_, C> {
             reason,
             refresh_token,
         )
-        .await
+        .await?;
+        Ok(())
     }
 
     pub async fn delete_by_account(&self, account_id: Uuid) -> Result<(), DbErr> {
@@ -107,7 +108,7 @@ impl<C: ConnectionTrait> SessionRepository<'_, C> {
         ended_at: DateTimeWithTimeZone,
         reason: &str,
         refresh_token: SessionRefreshToken,
-    ) -> Result<(), DbErr> {
+    ) -> Result<u64, DbErr> {
         let mut query = Entity::update_many()
             .col_expr(Column::EndedAt, Expr::value(ended_at))
             .col_expr(Column::EndReason, Expr::value(reason))
@@ -119,7 +120,7 @@ impl<C: ConnectionTrait> SessionRepository<'_, C> {
                 Expr::value(Option::<String>::None),
             );
         }
-        query.exec(self.connection).await?;
-        Ok(())
+        let result = query.exec(self.connection).await?;
+        Ok(result.rows_affected)
     }
 }

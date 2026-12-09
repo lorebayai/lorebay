@@ -40,9 +40,15 @@ async fn check(
         .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("Bearer"));
     if bearer && let Some(verifier) = verifier {
         let result = if verifier == MCP_SURFACE {
-            state.library().resolve_caller(request.headers()).await
+            state
+                .library()
+                .resolve_caller(request.headers(), request.extensions())
+                .await
         } else {
-            state.caller_resolver().resolve(request.headers()).await
+            state
+                .caller_resolver()
+                .resolve(request.headers(), request.extensions())
+                .await
         };
         match result {
             Ok(Some(_)) => {}

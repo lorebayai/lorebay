@@ -20,6 +20,7 @@ pub(crate) mod password;
 pub(crate) mod people_admin;
 pub(crate) mod person_sign_in;
 pub(crate) mod profile;
+pub(crate) mod resource;
 pub(crate) mod session;
 pub(crate) mod stored;
 pub(crate) mod tenant_deletion;

@@ -12,10 +12,10 @@ use lorebay_types::{Bases, Clock, Parts};
 use typed_builder::TypedBuilder;
 
 use crate::rate_limit::FixedRateLimit;
-use crate::{Config, ConsentPages, Identity};
+use crate::{Config, ConsentPages, Identity, TokenVerifier};
 
 // TODO(#349): remove this handle when addresses resolve the namespace.
-// TODO(#351): remove this handle when sign-ins bind their tenant.
+// TODO(#351): remove this handle when MCP routes resolve each namespace address.
 /// Holds the bootstrap org's ID once startup has made or found it.
 #[derive(Clone, Debug, Default)]
 pub struct OrgTenant(Arc<OnceLock<String>>);
@@ -51,6 +51,7 @@ pub struct AuthState {
     pub erasure: ErasureRegistry,
     pub blobs: Arc<dyn BlobStore>,
     pub identity: Arc<Identity>,
+    pub token_verifier: Arc<dyn TokenVerifier>,
     pub consent_pages: Arc<dyn ConsentPages>,
     pub clock: Arc<dyn Clock>,
     pub config: Config,
@@ -88,6 +89,11 @@ pub fn state(parts: &Parts) -> Result<AuthState> {
                 .context("missing BlobStore")?,
         )
         .identity(parts.get::<Arc<Identity>>().context("missing Identity")?)
+        .token_verifier(
+            parts
+                .get::<Arc<dyn TokenVerifier>>()
+                .context("missing TokenVerifier")?,
+        )
         .consent_pages(
             parts
                 .get::<Arc<dyn ConsentPages>>()

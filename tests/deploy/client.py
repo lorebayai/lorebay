@@ -31,11 +31,11 @@ api = CLIENTS.api
 cli = CLIENTS.cli
 
 
-def login(person, device=False, wrong=False, origin=None, home=None, refused=False):
+def login(person, wrong=False, origin=None, home=None, refused=False):
     print(
-        "BEGIN cli_sign_in " + ("device" if device else "authorization") + (" refusal" if refused else ""), flush=True
+        "BEGIN cli_sign_in device" + (" refusal" if refused else ""), flush=True
     )
-    return CLIENTS.login(person, device, wrong, origin, home, refused)
+    return CLIENTS.login(person, wrong, origin, home, refused)
 
 
 def download(space, key):

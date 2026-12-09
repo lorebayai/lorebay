@@ -14,7 +14,7 @@ impl<S: WebApiState> FromRequestParts<S> for ApiCaller {
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         state
             .caller_resolver()
-            .resolve(&parts.headers)
+            .resolve(&parts.headers, &parts.extensions)
             .await
             .map_err(|error| match error.downcast::<TenantError>() {
                 Ok(error) => WebApiError::from(error),

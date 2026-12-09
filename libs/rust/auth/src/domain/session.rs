@@ -19,7 +19,7 @@ use super::account::account_scoped_record;
 use super::account_deletion::refuse_deleted_account;
 use super::person_sign_in::{
     LoginError, PasswordAttemptError, Tokens, check_password_attempt, issue_tokens,
-    new_refresh_token,
+    new_refresh_token, token_audiences,
 };
 use super::primary_key;
 use super::stored::{DAY_MILLIS, stored_time, truncate_hour, wire_time};
@@ -237,6 +237,8 @@ pub(crate) async fn rotate_refresh(
             .account(account_id)
             .sign_in(session.id)
             .kind(TokenKind::BrowserSession)
+            .tenant(None)
+            .audiences(token_audiences(state, TokenKind::BrowserSession))
             .build(),
         refresh_token.clone(),
         now,
@@ -277,6 +279,8 @@ fn build_session_created(
             .account(account_id)
             .sign_in(session_id)
             .kind(TokenKind::BrowserSession)
+            .tenant(None)
+            .audiences(token_audiences(state, TokenKind::BrowserSession))
             .build(),
         refresh_token,
         now,

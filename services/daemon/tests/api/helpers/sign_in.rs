@@ -103,7 +103,17 @@ impl Server {
     pub async fn assert_token_issuer(&self, tokens: &Value) {
         let claims = decode_claims(tokens["access_token"].as_str().unwrap());
         assert_eq!(claims["iss"], self.api_issuer);
-        assert_eq!(claims["aud"], self.api_issuer);
+        let expected_aud = if claims["kind"] == "agent_sign_in" {
+            json!([self.mcp_resource, self.api_issuer])
+        } else {
+            json!([self.api_issuer])
+        };
+        assert_eq!(claims["aud"], expected_aud);
+        let tenant = claims["tenant_id"].as_str().unwrap();
+        assert_eq!(
+            Uuid::parse_str(tenant).unwrap().hyphenated().to_string(),
+            tenant
+        );
         let metadata = self
             .get("/.well-known/oauth-authorization-server/api")
             .await;
@@ -132,8 +142,13 @@ impl Server {
 
     pub async fn approve_code(&self, client_id: &str, name: Option<&str>) -> String {
         let tokens = self.tokens().await;
-        self.approve_code_for(client_id, name, tokens["access_token"].as_str().unwrap())
-            .await
+        self.approve_code_for(
+            client_id,
+            name,
+            tokens["access_token"].as_str().unwrap(),
+            None,
+        )
+        .await
     }
 
     pub async fn approve_code_for(
@@ -141,6 +156,7 @@ impl Server {
         client_id: &str,
         name: Option<&str>,
         person_token: &str,
+        resource: Option<&str>,
     ) -> String {
         let response = self
             .json(
@@ -149,7 +165,7 @@ impl Server {
                 json!({"client_id": client_id, "redirect_uri": REDIRECT_URI,
                     "response_type": "code", "code_challenge": PKCE_CHALLENGE,
                     "code_challenge_method": "S256", "decision": "approve",
-                    "agent_name": name}),
+                    "agent_name": name, "resource": resource.unwrap_or(&self.mcp_resource)}),
                 Some(person_token),
             )
             .await;
@@ -327,7 +343,12 @@ pub async fn authorize_for_client(
     person: &Value,
 ) -> AuthorizedAgent {
     let code = server
-        .approve_code_for(client, Some(name), person["access_token"].as_str().unwrap())
+        .approve_code_for(
+            client,
+            Some(name),
+            person["access_token"].as_str().unwrap(),
+            None,
+        )
         .await;
     let response = server.exchange_code(client, &code).await;
     assert_eq!(response.status(), StatusCode::OK);

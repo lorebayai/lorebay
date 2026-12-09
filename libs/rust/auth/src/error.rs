@@ -72,7 +72,7 @@ impl AuthError {
             Self::InvalidQuery(_) => (StatusCode::BAD_REQUEST, "request.invalid_query"),
             Self::Library { status, code, .. } => (*status, code),
             Self::PayloadTooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "request.body_too_large"),
-            Self::PersonRequired => (StatusCode::FORBIDDEN, "auth.person_required"),
+            Self::PersonRequired => (StatusCode::FORBIDDEN, "caller.person_only"),
             Self::RateLimited(_) => (StatusCode::TOO_MANY_REQUESTS, "auth.rate_limited"),
             Self::Timeout => (
                 StatusCode::from_u16(SERVER_TIMEOUT.status)

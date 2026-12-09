@@ -53,7 +53,7 @@ impl CallerError {
         match self {
             Self::AccountDeleted => CALLER_ACCOUNT_DELETED_CODE,
             Self::AgentRequired => "auth.agent_required",
-            Self::PersonRequired => "auth.person_required",
+            Self::PersonRequired => "caller.person_only",
             Self::Refused(refusal) => refusal.code,
         }
     }

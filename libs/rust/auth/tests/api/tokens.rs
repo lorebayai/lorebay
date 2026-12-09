@@ -4,12 +4,18 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use axum::body::to_bytes;
-use axum::http::{Method, StatusCode};
+use axum::http::{Extensions, HeaderMap, Method, StatusCode};
 use axum::response::Response;
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jsonwebtoken::jwk::JwkSet;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
-use lorebay_auth::{AuthState, ProfileChange, UsersFileAccounts, change_profile, token_verifier};
-use lorebay_core::{TenantSlug, person_by_id};
+use lorebay_auth::{
+    AuthState, ProfileChange, UsersFileAccounts, WEB_API_SURFACE, caller_resolver, change_profile,
+    token_verifier,
+};
+use lorebay_core::{TenantKind, TenantSlug, person_by_id};
+use lorebay_problem::Problem;
 use lorebay_types::Bases;
 use sea_orm::TransactionTrait;
 use serde_json::{Value, json};
@@ -18,11 +24,13 @@ use uuid::Uuid;
 
 use super::helpers::{
     AuthHarness, InMemoryAccountMap, MAX_RESPONSE_BODY_BYTES, TestDatabase, agent_sign_in,
-    auth_request, cli_sign_in, create_browser_session, default_bases, load_users_into, past_org_id,
-    resolve_agent, response_json, token, until, verify_token, with_database,
+    approved_device_code, auth_request, cli_sign_in, create_browser_session, default_bases,
+    load_users_into, past_org_id, resolve_agent, response_json, token, until, verify_token,
+    with_database,
 };
 
 const API_BASE: &str = "http://127.0.0.1:8080/api";
+const MCP_BASE: &str = "http://127.0.0.1:8080/mcp";
 
 #[tokio::test]
 async fn identity_new_reuses_signing_key_stored_in_database() -> Result<()> {
@@ -86,12 +94,14 @@ async fn token_outlives_username_rename() -> Result<()> {
             .await?
             .context("missing cli verified before rename")?;
         assert_eq!(cli_before.account, alice_account.to_string());
-        assert_eq!(cli_before.audience, API_BASE);
+        assert_eq!(cli_before.audiences, vec![API_BASE]);
+        assert_eq!(cli_before.tenant, Some(org_a.to_string()));
         let agent_before = verify_token(&parts_a, agent_token)
             .await?
             .context("missing agent verified before rename")?;
         assert_eq!(agent_before.account, alice_account.to_string());
-        assert_eq!(agent_before.audience, API_BASE);
+        assert_eq!(agent_before.audiences, vec![MCP_BASE, API_BASE]);
+        assert_eq!(agent_before.tenant, Some(org_a.to_string()));
 
         rename_and_wait(db, &harness, alice_account, (org_a, &person_id), "alicia").await?;
 
@@ -147,7 +157,8 @@ async fn verify_token_returns_none_when_browser_refresh_replayed() -> Result<()>
         assert_eq!(verified.account, alice_account.to_string());
         assert_eq!(verified.session, session_id);
         assert_eq!(verified.method, "password");
-        assert_eq!(verified.audience, API_BASE);
+        assert_eq!(verified.audiences, vec![API_BASE]);
+        assert_eq!(verified.tenant, None);
 
         response_json(
             auth_request(
@@ -277,7 +288,7 @@ async fn verify_shared_key(a: &AuthHarness, b: &AuthState, token: &str) -> Resul
     let verified = verify_token(&a.parts, token)
         .await?
         .context("missing verified token from local verifier")?;
-    assert_eq!(verified.audience, API_BASE);
+    assert_eq!(verified.audiences, vec![API_BASE]);
 
     let response = auth_request(
         b,
@@ -374,4 +385,220 @@ async fn read_jwks(state: &AuthState) -> Result<JwkSet> {
     Ok(serde_json::from_slice(
         &to_bytes(response.into_body(), MAX_RESPONSE_BODY_BYTES).await?,
     )?)
+}
+
+fn decode_claims_payload(jwt: &str) -> Result<Value> {
+    let payload = jwt.split('.').nth(1).context("missing jwt payload")?;
+    Ok(serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload)?)?)
+}
+
+async fn assert_bound_org_token(state: &AuthState, jwt: &str, org_a: Uuid) -> Result<()> {
+    let claims = decode_claims_payload(jwt)?;
+    assert_eq!(claims["aud"], json!([API_BASE]));
+    assert_eq!(claims["tenant_id"], org_a.to_string());
+    let ok = response_json(
+        auth_request(
+            state,
+            Method::GET,
+            "/namespaces/org-a/people",
+            json!({}),
+            Some(jwt),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(ok["items"][0]["username"], "alice");
+    let refused = auth_request(
+        state,
+        Method::GET,
+        "/namespaces/org-b/people",
+        json!({}),
+        Some(jwt),
+    )
+    .await?;
+    assert_eq!(refused.status(), StatusCode::NOT_FOUND);
+    let problem = refused
+        .extensions()
+        .get::<Box<Problem>>()
+        .context("missing Problem extension on 404 response")?;
+    assert_eq!(problem.code.code, "not_found.generic");
+    Ok(())
+}
+
+#[tokio::test]
+async fn cli_and_device_sign_ins_preserve_bound_org() -> Result<()> {
+    with_database(async |db| {
+        let org_a = past_org_id(1);
+        let org_b = past_org_id(2);
+        let harness = AuthHarness::new(db).await?;
+        harness.create_org(org_a, "org-a").await?;
+        harness.create_org(org_b, "org-b").await?;
+        let (_auth_a, parts_a) = harness.apply_org(org_a, "org-a", &["alice"]).await?;
+        let (auth_b, parts_b) = harness.apply_org(org_b, "org-b", &["alice"]).await?;
+        let cli = cli_sign_in(&_auth_a, "alice").await?;
+        let cli_token = token(&cli)?;
+        let cli_refresh = cli["refresh_token"]
+            .as_str()
+            .context("missing cli refresh_token")?;
+        let device_code = approved_device_code(&_auth_a, cli_token).await?;
+
+        assert_bound_org_token(&auth_b, cli_token, org_a).await?;
+        let verified = verify_token(&parts_b, cli_token)
+            .await?
+            .context("expected verified cli token on B")?;
+        assert_eq!(verified.tenant, Some(org_a.to_string()));
+
+        let mut headers = HeaderMap::new();
+        headers.insert("authorization", format!("Bearer {cli_token}").parse()?);
+        let caller_a = caller_resolver(&parts_a, WEB_API_SURFACE)?
+            .resolve(&headers, &Extensions::default())
+            .await?
+            .context("expected caller on A")?;
+        let caller_b = caller_resolver(&parts_b, WEB_API_SURFACE)?
+            .resolve(&headers, &Extensions::default())
+            .await?
+            .context("expected caller on B")?;
+        assert_eq!(caller_b.tenant_id, org_a.to_string());
+        assert_eq!(caller_b.tenant_kind, TenantKind::Org);
+        assert_eq!(caller_b.person_id, caller_a.person_id);
+
+        let refreshed_end =
+            assert_bound_cli_and_device_refreshes(&auth_b, cli_refresh, &device_code, org_a)
+                .await?;
+        let (auth_b_without_alice, parts_b_without_alice) =
+            harness.apply_org(org_b, "org-b", &["bob"]).await?;
+        assert_bound_after_removal_from_b(
+            &auth_b_without_alice,
+            &parts_b_without_alice,
+            &refreshed_end,
+            org_a,
+        )
+        .await
+    })
+    .await
+}
+
+async fn assert_bound_cli_and_device_refreshes(
+    auth_b: &AuthState,
+    cli_refresh: &str,
+    device_code: &str,
+    org_a: Uuid,
+) -> Result<Value> {
+    let refreshed_1 = response_json(
+        auth_request(
+            auth_b,
+            Method::POST,
+            "/sign-in/refresh",
+            json!({ "refresh_token": cli_refresh }),
+            None,
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_bound_org_token(auth_b, token(&refreshed_1)?, org_a).await?;
+    let refreshed_2 = response_json(
+        auth_request(
+            auth_b,
+            Method::POST,
+            "/oauth/token",
+            json!({
+                "grant_type": "refresh_token",
+                "client_id": "lorebay-cli",
+                "refresh_token": refreshed_1["refresh_token"]
+            }),
+            None,
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_bound_org_token(auth_b, token(&refreshed_2)?, org_a).await?;
+    assert_bound_device_exchange_and_refresh(auth_b, device_code, org_a).await
+}
+
+async fn assert_bound_device_exchange_and_refresh(
+    auth_b: &AuthState,
+    device_code: &str,
+    org_a: Uuid,
+) -> Result<Value> {
+    let device_tokens = response_json(
+        auth_request(
+            auth_b,
+            Method::POST,
+            "/oauth/token",
+            json!({
+                "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+                "client_id": "lorebay-cli",
+                "device_code": device_code
+            }),
+            None,
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_bound_org_token(auth_b, token(&device_tokens)?, org_a).await?;
+    let device_refreshed = response_json(
+        auth_request(
+            auth_b,
+            Method::POST,
+            "/oauth/token",
+            json!({
+                "grant_type": "refresh_token",
+                "client_id": "lorebay-cli",
+                "refresh_token": device_tokens["refresh_token"]
+            }),
+            None,
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_bound_org_token(auth_b, token(&device_refreshed)?, org_a).await?;
+    Ok(device_refreshed)
+}
+
+async fn assert_bound_after_removal_from_b(
+    auth_b: &AuthState,
+    parts_b: &lorebay_types::Parts,
+    tokens_a: &Value,
+    org_a: Uuid,
+) -> Result<()> {
+    assert_bound_org_token(auth_b, token(tokens_a)?, org_a).await?;
+    let verified = verify_token(parts_b, token(tokens_a)?)
+        .await?
+        .context("expected verified token when absent from B")?;
+    assert_eq!(verified.tenant, Some(org_a.to_string()));
+    let refreshed_web = response_json(
+        auth_request(
+            auth_b,
+            Method::POST,
+            "/sign-in/refresh",
+            json!({ "refresh_token": tokens_a["refresh_token"] }),
+            None,
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_bound_org_token(auth_b, token(&refreshed_web)?, org_a).await?;
+    let refreshed_oauth = response_json(
+        auth_request(
+            auth_b,
+            Method::POST,
+            "/oauth/token",
+            json!({
+                "grant_type": "refresh_token",
+                "client_id": "lorebay-cli",
+                "refresh_token": refreshed_web["refresh_token"]
+            }),
+            None,
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_bound_org_token(auth_b, token(&refreshed_oauth)?, org_a).await
 }

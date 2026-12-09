@@ -24,13 +24,13 @@ On each person's machine, get `lorebay` from the same release on Linux, using
 unpack it, and install it with the first command below; elsewhere, use the
 second, which needs Rust. A server
 whose certificate comes from a private authority needs `SSL_CERT_FILE`, as
-[skill/README.md](skill/README.md#usage) describes. Then sign in, with
-`--device` on a machine without a browser, and create a space:
+[skill/README.md](skill/README.md#usage) describes. Then sign in with `--device`
+and create a space:
 
 ```bash
 install -m 0755 lorebay /usr/local/bin/
 cargo install --locked --git https://github.com/lorebayai/lorebay --tag v0.1.4 lorebay-cli
-lorebay login https://lorebay.example.com
+lorebay login --device https://lorebay.example.com
 lorebay space create --name Team --summary 'Team work'
 ```
 

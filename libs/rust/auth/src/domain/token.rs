@@ -34,7 +34,9 @@ pub(crate) struct Claims {
     pub iat: u64,
     pub jti: String,
     pub iss: String,
-    pub aud: String,
+    pub aud: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tenant_id: Option<String>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -43,6 +45,8 @@ pub(crate) struct TokenSubject {
     pub account: Uuid,
     pub sign_in: Uuid,
     pub kind: TokenKind,
+    pub tenant: Option<Uuid>,
+    pub audiences: Vec<String>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -105,7 +109,8 @@ impl LocalTokens {
             .iat(now)
             .jti(random_id()?)
             .iss(self.issuer.clone())
-            .aud(self.issuer.clone())
+            .aud(subject.audiences)
+            .tenant_id(subject.tenant.map(|id| id.to_string()))
             .build();
         let mut header = Header::new(Algorithm::ES256);
         header.kid = Some(self.kid.clone());
@@ -130,8 +135,14 @@ impl LocalTokens {
             "token expired"
         );
         ensure!(
-            stored_id(&data.claims.sub).is_some() && stored_id(&data.claims.sid).is_some(),
-            "invalid token subject or session id"
+            stored_id(&data.claims.sub).is_some()
+                && stored_id(&data.claims.sid).is_some()
+                && data
+                    .claims
+                    .tenant_id
+                    .as_deref()
+                    .is_none_or(|id| stored_id(id).is_some()),
+            "invalid token subject, session, or tenant id"
         );
         Ok(data.claims)
     }

@@ -112,7 +112,8 @@ async fn deleted_tenant_skips_cleanup_and_keeps_referenced_client() {
         auth.library = recording_library(&fixture, &auth.database, records.clone()).await?;
         let hidden_client = seed_deleted_tenant_rows(&auth).await?;
         let live_bearer = log_in(&auth).await?;
-        let live_code = approve_code(&auth, "lorebay-cli", &live_bearer, None).await?;
+        let live_client = register_client(&auth, "Live Cleanup Client").await?;
+        let live_code = approve_code(&auth, &live_client, &live_bearer, Some("Live Agent")).await?;
         set_time_by_hash(
             &auth,
             ("oauth_code", "code_hash", "expires_at"),
@@ -261,11 +262,11 @@ async fn seed_code_rows(
     agent_client: &str,
     bearer: &str,
 ) -> Result<(String, String, String)> {
-    let code_expired = approve_code(auth, "lorebay-cli", bearer, None).await?;
+    let code_expired = approve_code(auth, agent_client, bearer, Some("CodeExpired")).await?;
     let code_expired_exchanged =
         approve_code(auth, agent_client, bearer, Some("AgentExchanged")).await?;
     exchange_code(auth, agent_client, &code_expired_exchanged).await?;
-    let code_future = approve_code(auth, "lorebay-cli", bearer, None).await?;
+    let code_future = approve_code(auth, agent_client, bearer, Some("CodeFuture")).await?;
     let exchanged_code = approve_code(auth, agent_client, bearer, Some("AgentCodeReplay")).await?;
     let exchanged_agent = exchange_code(auth, agent_client, &exchanged_code).await?;
     for code in [&code_expired, &code_expired_exchanged] {
@@ -513,7 +514,7 @@ fn assert_member_records(
 }
 
 async fn assert_future_rows_work(auth: &AuthState, future: &FutureRows) -> Result<()> {
-    exchange_code(auth, "lorebay-cli", &future.code).await?;
+    exchange_code(auth, &future.agent_client, &future.code).await?;
     refresh_cli(auth, &future.cli_refresh).await?;
     refresh_oauth(auth, &future.agent_client, &future.agent_refresh).await?;
 
@@ -609,7 +610,8 @@ async fn assert_tenant_cleanup_lock(
 ) -> Result<()> {
     let postgres = observer.get_database_backend() == DbBackend::Postgres;
     let org = Uuid::parse_str(auth.org_tenant.get().context("missing org")?)?;
-    let code = approve_code(auth, "lorebay-cli", bearer, None).await?;
+    let lock_client = register_client(auth, "Lock Client").await?;
+    let code = approve_code(auth, &lock_client, bearer, Some("Lock Agent")).await?;
     set_time_by_hash(
         auth,
         ("oauth_code", "code_hash", "expires_at"),
@@ -885,7 +887,7 @@ async fn create_secondary_org(auth: &AuthState, slug: &str) -> Result<String> {
     Ok(tenant_id)
 }
 
-async fn register_client(auth: &AuthState, name: &str) -> Result<String> {
+pub(super) async fn register_client(auth: &AuthState, name: &str) -> Result<String> {
     let body = credential_body(
         credential_request(
             auth,
@@ -918,7 +920,8 @@ async fn read_auth_request(auth: &AuthState, client: &str, bearer: &str) -> Resu
                 "redirect_uri": CREDENTIAL_REDIRECT,
                 "response_type": "code",
                 "code_challenge": CREDENTIAL_CHALLENGE,
-                "code_challenge_method": "S256"
+                "code_challenge_method": "S256",
+                "resource": auth.bases.mcp.as_str().trim_end_matches('/')
             }),
             Some(bearer),
         ),
@@ -933,7 +936,7 @@ pub(super) async fn approve_code(
     bearer: &str,
     agent_name: Option<&str>,
 ) -> Result<String> {
-    let mut input = credential_authorization(client);
+    let mut input = credential_authorization(auth, client);
     if let Some(name) = agent_name {
         input["agent_name"] = json!(name);
     }

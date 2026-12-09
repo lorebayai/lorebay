@@ -745,7 +745,8 @@ async fn create_session_returns_browser_session() {
     assert_unknown_agent_device(&server).await;
     assert_device_reuse_s3(&server, &first).await;
     assert_browser_token_refused(&server, &first).await;
-    assert_browser_refresh_s2(&server, &first).await;
+    let third = assert_browser_refresh_s2(&server, &first).await;
+    assert_browser_sign_out(&server, &third).await;
     assert_session_input_refusals(&server).await;
     assert_public_refusal_s5(&server).await;
     server.stop().await;
@@ -778,7 +779,8 @@ async fn assert_first_browser_session(server: &Server) -> Value {
     let sub = claims["sub"].as_str().unwrap();
     assert_eq!(Uuid::parse_str(sub).unwrap().hyphenated().to_string(), sub);
     assert_eq!(claims["iss"], server.api_issuer);
-    assert_eq!(claims["aud"], server.api_issuer);
+    assert_eq!(claims["aud"], json!([server.api_issuer]));
+    assert!(claims.get("tenant_id").is_none());
     assert_eq!(claims["exp"].as_i64().unwrap() * 1000, expires_at);
     assert_eq!(body["refresh_token"].as_str().unwrap().len(), 44);
     body
@@ -826,7 +828,34 @@ async fn assert_device_reuse_s3(server: &Server, first: &Value) {
 
 async fn assert_browser_token_refused(server: &Server, session_body: &Value) {
     let access = session_body["access_token"].as_str().unwrap();
-    for path in [namespace_path("/spaces"), "/v1/agents".to_owned()] {
+    let people = server
+        .internal(Method::GET, "/v1/namespaces/team/people", "127.0.0.1")
+        .bearer_auth(access)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(people.status(), StatusCode::OK);
+    let people_body = people.json::<Value>().await.unwrap();
+    assert!(
+        people_body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|person| person["username"] == TEST_USERNAME)
+    );
+    let org = server
+        .internal(Method::GET, "/v1/namespaces/team", "127.0.0.1")
+        .bearer_auth(access)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(org.status(), StatusCode::OK);
+    assert_eq!(org.json::<Value>().await.unwrap()["kind"], "org");
+    for path in [
+        "/api/v1/namespaces/team/people".to_owned(),
+        "/api/v1/namespaces/team".to_owned(),
+        namespace_path("/spaces"),
+    ] {
         let response = server
             .json(Method::GET, &path, Value::Null, Some(access))
             .await;
@@ -860,9 +889,22 @@ async fn refresh_session_ok(server: &Server, refresh_token: &str, session_id: &s
     data
 }
 
-async fn assert_browser_refresh_s2(server: &Server, first: &Value) {
+async fn assert_browser_refresh_s2(server: &Server, first: &Value) -> Value {
     let first_id = first["session"]["id"].as_str().unwrap();
     let r1 = first["refresh_token"].as_str().unwrap();
+    assert_problem(
+        server
+            .json(
+                Method::POST,
+                "/api/v1/sign-in/refresh",
+                json!({"refresh_token": r1}),
+                None,
+            )
+            .await,
+        StatusCode::UNAUTHORIZED,
+        "auth.unauthorized",
+    )
+    .await;
     let t1 = refresh_session_ok(server, r1, first_id).await;
     let r2 = t1["refresh_token"].as_str().unwrap();
     let t2 = refresh_session_ok(server, r2, first_id).await;
@@ -907,7 +949,46 @@ async fn assert_browser_refresh_s2(server: &Server, first: &Value) {
         oauth_current.json::<Value>().await.unwrap()["error"],
         "invalid_grant"
     );
-    refresh_session_ok(server, s3_r1, third_id).await;
+    refresh_session_ok(server, s3_r1, third_id).await
+}
+
+async fn assert_browser_sign_out(server: &Server, session: &Value) {
+    let cli = server.tokens().await;
+    let access = session["access_token"].as_str().unwrap();
+    let refresh = session["refresh_token"].as_str().unwrap();
+    let sign_out = server
+        .internal(Method::DELETE, "/v1/sign-in", "127.0.0.1")
+        .bearer_auth(access)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(sign_out.status(), StatusCode::OK);
+    assert_eq!(
+        sign_out.json::<Value>().await.unwrap(),
+        json!({"data": null, "meta": {}})
+    );
+    let old_access = server
+        .internal(Method::GET, "/v1/namespaces/team/people", "127.0.0.1")
+        .bearer_auth(access)
+        .send()
+        .await
+        .unwrap();
+    assert_problem(old_access, StatusCode::UNAUTHORIZED, "auth.unauthorized").await;
+    assert_problem(
+        internal_refresh(server, refresh).await,
+        StatusCode::UNAUTHORIZED,
+        "auth.unauthorized",
+    )
+    .await;
+    let cli_response = server
+        .json(
+            Method::GET,
+            "/api/v1/namespaces/team/people",
+            Value::Null,
+            cli["access_token"].as_str(),
+        )
+        .await;
+    assert_eq!(cli_response.status(), StatusCode::OK);
 }
 
 async fn create_password_session_ok(server: &Server, device: &str) -> Value {

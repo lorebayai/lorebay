@@ -4,7 +4,7 @@ use sea_orm::{ConnectionTrait, DbBackend, TransactionTrait};
 
 use crate::helpers::{Server, oauth, wait_for_postgres_locks};
 
-use super::{CLI_CLIENT, assert_oauth_error, assert_tokens, exchange_form};
+use super::{assert_oauth_error, assert_tokens, exchange_form};
 
 #[tokio::test]
 async fn exchange_code_refuses_reuse_when_postgres_requests_contend() {
@@ -15,7 +15,8 @@ async fn exchange_code_refuses_reuse_when_postgres_requests_contend() {
         server.stop().await;
         return;
     }
-    let code = server.approve_code(CLI_CLIENT, None).await;
+    let agent_client = server.register_client("Contention").await;
+    let code = server.approve_code(&agent_client, Some("Contention")).await;
     let transaction = database.begin().await.unwrap();
     transaction
         .query_one(
@@ -30,11 +31,12 @@ async fn exchange_code_refuses_reuse_when_postgres_requests_contend() {
         .map(|_| {
             let client = server.client.clone();
             let origin = format!("http://{}", server.address);
+            let agent_client = agent_client.clone();
             let code = code.clone();
             tokio::spawn(async move {
                 client
                     .post(format!("{origin}{}", oauth("/token")))
-                    .form(&exchange_form(CLI_CLIENT, &code))
+                    .form(&exchange_form(&agent_client, &code))
                     .send()
                     .await
                     .unwrap()

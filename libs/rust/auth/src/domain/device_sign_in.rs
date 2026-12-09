@@ -9,7 +9,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 
 use super::access::{
-    AccessError, account_matches_identity, active_linked_person, linked_person, lock_account_link,
+    AccessError, account_has_active_person, active_linked_person, linked_person, lock_account_link,
 };
 use super::authorization::CLI_CLIENT_ID;
 use super::caller::{PersonCallerError, VerifiedCaller};
@@ -50,6 +50,8 @@ pub(crate) enum DeviceError {
     InvalidClient,
     #[error("Invalid device code")]
     InvalidGrant,
+    #[error("Invalid target resource")]
+    InvalidTarget,
     #[error("Unknown, expired or already decided user code")]
     InvalidUserCode,
     #[error(transparent)]
@@ -251,13 +253,19 @@ pub(crate) async fn exchange_device_code(
     database: &Database,
     client_id: &str,
     device_code: &Secret<String>,
+    target_tenant: Option<&str>,
 ) -> Result<Tokens, DeviceError> {
     require_cli(client_id)?;
     let transaction = database.begin_write().await?;
     let repository = DeviceSignInRequestRepository::builder()
         .connection(&transaction)
         .build();
-    let row = lock_device_request(state, &transaction, &sha256_hex(device_code.expose())).await?;
+    let row = lock_device_request(&transaction, &sha256_hex(device_code.expose())).await?;
+    if let (Some(target), Some(bound)) = (target_tenant, row.tenant_id)
+        && bound.to_string() != target
+    {
+        return Err(DeviceError::InvalidTarget);
+    }
     let now = now_millis().map_err(anyhow::Error::from)?;
     if let Some(poll) = device_poll(&row, now)? {
         let interval = row.poll_interval_seconds;
@@ -270,7 +278,7 @@ pub(crate) async fn exchange_device_code(
         database.commit_write(transaction).await?;
         return Err(poll);
     }
-    let tokens = complete_device_request(state, &transaction, &row).await?;
+    let tokens = complete_device_request(state, &transaction, &row, target_tenant).await?;
     repository.delete(row.id).await?;
     database.commit_write(transaction).await?;
     Ok(tokens)
@@ -316,6 +324,7 @@ async fn complete_device_request(
     state: &AuthState,
     transaction: &DatabaseTransaction,
     row: &Model,
+    target_tenant: Option<&str>,
 ) -> Result<Tokens, DeviceError> {
     let account_id = row.account_id.as_ref().ok_or(DeviceError::InvalidGrant)?;
     let tenant_id = row
@@ -323,6 +332,11 @@ async fn complete_device_request(
         .as_ref()
         .ok_or(DeviceError::InvalidGrant)?
         .to_string();
+    if let Some(target) = target_tenant
+        && tenant_id != target
+    {
+        return Err(DeviceError::InvalidTarget);
+    }
     let person = linked_person(transaction, *account_id, &tenant_id)
         .await?
         .ok_or(DeviceError::InvalidGrant)?;
@@ -363,7 +377,6 @@ fn new_user_code() -> Result<Secret<String>, DeviceError> {
 }
 
 async fn lock_device_request(
-    state: &AuthState,
     transaction: &DatabaseTransaction,
     hash: &str,
 ) -> Result<Model, DeviceError> {
@@ -374,8 +387,8 @@ async fn lock_device_request(
         .read_by_device_hash(hash)
         .await?
         .ok_or(DeviceError::InvalidGrant)?;
-    let mut account = discovered.account_id;
-    if account.is_none() {
+    let mut owner = discovered.account_id.zip(discovered.tenant_id);
+    if owner.is_none() {
         // Rolling back the savepoint releases a stale discovery's request lock.
         let attempt = transaction.begin().await?;
         let row = DeviceSignInRequestRepository::builder()
@@ -388,27 +401,19 @@ async fn lock_device_request(
             attempt.commit().await?;
             return Ok(row);
         }
-        account = row.account_id;
+        owner = row.account_id.zip(row.tenant_id);
         attempt.rollback().await?;
     }
-    let Some(tenant) = state.org_tenant.get() else {
-        let row = repository
-            .read_by_device_hash(hash)
-            .await?
-            .ok_or(DeviceError::InvalidGrant)?;
-        let _ = device_poll(&row, now_millis().map_err(anyhow::Error::from)?)?;
-        return Err(DeviceError::InvalidGrant);
-    };
-    let account = account.ok_or(DeviceError::InvalidGrant)?;
-    if let Err(error) = lock_account_link(transaction, account, tenant).await {
+    let (account, tenant) = owner.ok_or(DeviceError::InvalidGrant)?;
+    if let Err(error) = lock_account_link(transaction, account, &tenant.to_string()).await {
         if matches!(error, AccessError::Tenant(TenantError::NotFound)) {
             let row = repository
                 .read_by_device_hash(hash)
                 .await?
                 .ok_or(DeviceError::InvalidGrant)?;
             if device_poll(&row, now_millis().map_err(anyhow::Error::from)?)?.is_none()
-                && let Some(account) = row.account_id
-                && !account_matches_identity(transaction, account).await?
+                && let Some((row_account, row_tenant)) = row.account_id.zip(row.tenant_id)
+                && !account_has_active_person(transaction, row_account, row_tenant).await?
             {
                 return Err(DeviceError::InvalidGrant);
             }
@@ -418,7 +423,7 @@ async fn lock_device_request(
     repository
         .by_device_hash(hash)
         .await?
-        .filter(|row| row.account_id == Some(account))
+        .filter(|row| row.account_id == Some(account) && row.tenant_id == Some(tenant))
         .ok_or(DeviceError::InvalidGrant)
 }
 

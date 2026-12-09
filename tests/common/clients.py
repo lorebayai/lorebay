@@ -114,9 +114,8 @@ class Clients:
         else:
             expect(page.locator("#login")).to_be_hidden()
 
-    def login(self, person, device=False, wrong=False, origin=None, home=None, refused=False):
-        args = [self.executable, "login", origin or self.origin, "--output", "json"]
-        args += ["--device"] if device else ["--no-browser"]
+    def login(self, person, wrong=False, origin=None, home=None, refused=False):
+        args = [self.executable, "login", origin or self.origin, "--output", "json", "--device"]
         child = subprocess.Popen(
             args, env=self.environment(person, home), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )
@@ -150,7 +149,7 @@ class Clients:
                 found = re.search(r"Enter this code: (\S+)", line)
                 if found:
                     code = found.group(1)
-                if link and (not device or code):
+                if link and code:
                     break
             if refused:
                 child.wait(timeout=30)
@@ -164,22 +163,19 @@ class Clients:
                     "Wrong-origin sign-in was not refused",
                 )
                 return
-            require(link is not None and (not device or code), "CLI did not supply its sign-in page")
-            assert link is not None
+            require(link is not None and code is not None, "CLI did not supply its sign-in page")
+            assert link is not None and code is not None
             context, page = self.page()
             page.goto(link)
             if wrong:
                 self.browser_sign_in(page, person, wrong=True)
             self.browser_sign_in(page, person)
-            if device:
-                assert code is not None
-                page.get_by_label("User code", exact=True).fill(code)
-                page.get_by_role("button", name="Review code", exact=True).click()
+            page.get_by_label("User code", exact=True).fill(code)
+            page.get_by_role("button", name="Review code", exact=True).click()
             page.get_by_role("button", name="Approve", exact=True).click()
-            if device:
-                expect(page.locator("#message")).to_have_text(
-                    "Sign-in approved. Return to your terminal. This page is signed out. You may close it."
-                )
+            expect(page.locator("#message")).to_have_text(
+                "Sign-in approved. Return to your terminal. This page is signed out. You may close it."
+            )
             child.wait(timeout=30)
             require(child.returncode == 0, "CLI sign-in did not complete")
         finally:
@@ -225,6 +221,7 @@ class Clients:
             parameters = {
                 "client_id": registered["client_id"], "redirect_uri": redirect, "response_type": "code",
                 "code_challenge": challenge, "code_challenge_method": "S256", "state": state,
+                "resource": self.origin + "/mcp",
             }
             metadata = self.api("GET", "/.well-known/oauth-authorization-server/api")
             context, page = self.page()

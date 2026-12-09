@@ -10,7 +10,6 @@ use uuid::Uuid;
 
 use super::account_deletion::refuse_deleted_account;
 use super::token::{Claims, TokenKind};
-use crate::OrgTenant;
 use crate::domain::stored::{require_stored_id, stored_id, wire_time};
 use crate::entity::account_person;
 use crate::repository::agent_sign_in::AgentSignInRepository;
@@ -43,6 +42,13 @@ pub struct AgentCaller {
     pub name: String,
 }
 
+/// The sign-in a person caller's token came from, by its ID.
+#[derive(Clone, Debug)]
+pub enum PersonSignIn {
+    Cli(String),
+    Session(String),
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct PersonCaller {
@@ -52,17 +58,14 @@ pub struct PersonCaller {
     pub person_id: String,
     /// Personal for the account-owned namespace, Org otherwise.
     pub tenant_kind: TenantKind,
-    pub person_sign_in_id: String,
+    pub sign_in: PersonSignIn,
 }
 
 pub(crate) async fn verify_agent(
     database: &DatabaseConnection,
     claims: Claims,
-    org_tenant: &OrgTenant,
     clock: &dyn Clock,
 ) -> Result<AgentCaller, AccessError> {
-    // TODO(#351): read the tenant from the verified sign-in.
-    let tenant_id = org_tenant.get().ok_or(AccessError::Unauthorized)?;
     if claims.kind != TokenKind::AgentSignIn {
         return Err(AccessError::Unauthorized);
     }
@@ -79,14 +82,15 @@ pub(crate) async fn verify_agent(
             sign_in.account_id == account_id && wire_time(sign_in.refresh_expires_at) > now
         })
         .ok_or(AccessError::Unauthorized)?;
+    let tenant_id = sign_in.tenant_id.to_string();
     refuse_deleted_account(&transaction, sign_in.account_id).await?;
-    if !account_matches_identity(&transaction, sign_in.account_id).await? {
+    if !account_has_active_person(&transaction, sign_in.account_id, sign_in.tenant_id).await? {
         return Err(AccessError::Unauthorized);
     }
-    let person = linked_person(&transaction, sign_in.account_id, tenant_id)
+    let person = linked_person(&transaction, sign_in.account_id, &tenant_id)
         .await?
         .ok_or(AccessError::Unauthorized)?;
-    let kind = tenant_kind(&transaction, tenant_id).await?;
+    let kind = tenant_kind(&transaction, &tenant_id).await?;
     transaction.commit().await?;
     Ok(AgentCaller::builder()
         .tenant_id(tenant_id)
@@ -167,32 +171,18 @@ pub(super) async fn tenant_kind(
     )
 }
 
-// TODO(#349): check the target namespace's link first once routes target Personal namespaces.
-pub(super) async fn account_matches_identity(
+pub(super) async fn account_has_active_person(
     connection: &DatabaseTransaction,
     account: Uuid,
-) -> Result<bool, TenantError> {
-    let Some(account) = AccountRepository::builder()
+    tenant: Uuid,
+) -> Result<bool, DbErr> {
+    let Some(link) = AccountPersonRepository::builder()
         .connection(connection)
         .build()
-        .by_id(account)
+        .by_account_and_tenant(account, tenant)
         .await?
     else {
         return Ok(false);
     };
-    let links = AccountPersonRepository::builder()
-        .connection(connection)
-        .build()
-        .by_account(account.id)
-        .await?;
-    // Only the org's identity reflects users-file removal and rename.
-    for link in links
-        .into_iter()
-        .filter(|link| link.tenant_id != account.namespace_tenant_id)
-    {
-        if person_matches_identity(connection, &link.person_id.to_string(), None).await? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    person_matches_identity(connection, &link.person_id.to_string(), None).await
 }

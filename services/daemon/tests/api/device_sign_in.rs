@@ -345,13 +345,13 @@ async fn read_device_request_fails_when_caller_is_agent() {
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     assert_eq!(
         response.json::<Value>().await.unwrap()["code"],
-        "auth.person_required"
+        "caller.person_only"
     );
     let response = decide(&server, &codes, &agent.tokens, "approve").await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     assert_eq!(
         response.json::<Value>().await.unwrap()["code"],
-        "auth.person_required"
+        "caller.person_only"
     );
     server.stop().await;
 }
@@ -562,17 +562,15 @@ async fn exchange_codes_fails_when_person_was_removed_from_users_file() {
     let agent_code = server
         .approve_code(&agent_client, Some("Pending agent"))
         .await;
-    let cli_code = server.approve_code(CLI_CLIENT, None).await;
     let device = codes(&server).await;
     assert_decision(decide(&server, &device, &person, "approve").await).await;
     let directory = server.stop().await;
     let server = Server::restart_with_users(directory, &[("survivor", TEST_PASSWORD)]).await;
-    for (client, code) in [
-        (&agent_client[..], &agent_code[..]),
-        (CLI_CLIENT, &cli_code[..]),
-    ] {
-        assert_error(server.exchange_code(client, code).await, "invalid_grant").await;
-    }
+    assert_error(
+        server.exchange_code(&agent_client, &agent_code).await,
+        "invalid_grant",
+    )
+    .await;
     assert_error(
         exchange(&server, CLI_CLIENT, &device).await,
         "invalid_grant",
@@ -580,12 +578,11 @@ async fn exchange_codes_fails_when_person_was_removed_from_users_file() {
     .await;
     let directory = server.stop().await;
     let server = Server::restart(directory).await;
-    for (client, code) in [
-        (&agent_client[..], &agent_code[..]),
-        (CLI_CLIENT, &cli_code[..]),
-    ] {
-        assert_error(server.exchange_code(client, code).await, "invalid_grant").await;
-    }
+    assert_error(
+        server.exchange_code(&agent_client, &agent_code).await,
+        "invalid_grant",
+    )
+    .await;
     assert_error(
         exchange(&server, CLI_CLIENT, &device).await,
         "invalid_grant",

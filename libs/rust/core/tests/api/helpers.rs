@@ -12,7 +12,7 @@ use anyhow::{Context, Result};
 use chrono::DateTime;
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
-use http::HeaderMap;
+use http::{Extensions, HeaderMap};
 use lorebay_core::{
     AgentFileCleanupError, AgentFileCompleted, AgentFileError, AgentFileRegistered,
     AgentFileRegistration, AllowAll, Caller, CallerPolicy, CallerResolver, CheckpointAdded,
@@ -645,7 +645,11 @@ impl FileStorage for Files {
 struct NoIdentity;
 
 impl CallerResolver for NoIdentity {
-    fn resolve<'a>(&'a self, _headers: &'a HeaderMap) -> BoxFuture<'a, Result<Option<Caller>>> {
+    fn resolve<'a>(
+        &'a self,
+        _headers: &'a HeaderMap,
+        _extensions: &'a Extensions,
+    ) -> BoxFuture<'a, Result<Option<Caller>>> {
         Box::pin(async { Ok(None) })
     }
 }

@@ -3,10 +3,11 @@ use std::os::unix::fs::PermissionsExt;
 use std::process::Output;
 
 use serde_json::{Value, json};
+use tokio::time::timeout;
 
 use crate::helpers::{
-    CREDENTIALS_FILE, DeviceSigningIn, Server, assert_success, assert_usage, body,
-    reject_device_login,
+    CREDENTIALS_FILE, DeviceSigningIn, Server, WAIT, assert_success, assert_usage,
+    assert_usage_lines, body, reject_device_login,
 };
 
 #[tokio::test]
@@ -116,6 +117,251 @@ async fn login_device_fails_when_no_browser_is_also_given() {
         .await;
     assert_usage(&output);
     assert!(!server.home().join(CREDENTIALS_FILE).exists());
+}
+
+#[tokio::test]
+async fn login_uses_home_directory_when_override_is_absent() {
+    let server = Server::configured(json!({"identity": {"device_poll_interval_seconds": 1}})).await;
+    let child = server
+        .cli(&["login", &server.url, "--device"])
+        .env_remove("LOREBAY_HOME")
+        .spawn()
+        .unwrap();
+    let login = DeviceSigningIn::start(child).await;
+    server.decide_device(&login, "approve").await;
+    assert_success(&login.finish().await);
+    let path = server
+        .directory
+        .path()
+        .join("home/.lorebay")
+        .join(CREDENTIALS_FILE);
+    assert_eq!(
+        fs::metadata(path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        fs::metadata(server.directory.path().join("home/.lorebay"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
+    assert!(!server.home().exists());
+    let output = timeout(
+        WAIT,
+        server
+            .cli(&["agent", "list"])
+            .env_remove("LOREBAY_HOME")
+            .output(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_success(&output);
+}
+
+#[tokio::test]
+async fn login_preserves_permissions_when_credentials_directory_exists() {
+    let server = Server::start().await;
+    fs::create_dir(server.home()).unwrap();
+    fs::set_permissions(server.home(), fs::Permissions::from_mode(0o750)).unwrap();
+    server.login().await;
+    assert_eq!(
+        fs::metadata(server.home()).unwrap().permissions().mode() & 0o777,
+        0o750
+    );
+    assert_eq!(
+        fs::metadata(server.home().join(CREDENTIALS_FILE))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    assert_success(&server.run(&["agent", "list"]).await);
+}
+
+#[tokio::test]
+async fn login_fails_when_server_is_plain_http_outside_loopback() {
+    let server = Server::start().await;
+    for address in [
+        "http://example.com",
+        "http://192.168.1.1",
+        "http://[::2]",
+        "ftp://localhost",
+    ] {
+        let output = server
+            .run(&["login", address, "--device", "--output", "json"])
+            .await;
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], "cli.usage");
+        assert!(!server.home().join(CREDENTIALS_FILE).exists());
+    }
+}
+
+#[tokio::test]
+async fn help_and_usage_use_documented_exit_codes() {
+    let server = Server::start().await;
+    assert_command_help_documented(&server).await;
+    for arguments in [
+        vec!["login"],
+        vec!["task"],
+        vec!["request"],
+        vec!["space", "create", "--unknown"],
+        vec!["agent", "missing"],
+        vec!["agent", "list", "--page-size", "-1", "--output=json"],
+        vec!["agent", "revoke"],
+        vec!["file", "url", "team"],
+        vec!["file", "delete", "team", "task-id"],
+        vec!["task", "list"],
+        vec!["task", "show", "team"],
+        vec!["task", "cancel", "team"],
+        vec!["task", "delete", "team"],
+        vec!["checkpoint", "delete", "team", "task-id"],
+        vec!["task", "scratchpad", "team"],
+    ] {
+        let output = server.run(&arguments).await;
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        if arguments.contains(&"--output=json") {
+            let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+            assert_eq!(error["code"], "cli.usage");
+        } else {
+            assert_usage_lines(&server, &arguments, &output).await;
+        }
+    }
+    assert!(!server.home().exists());
+}
+
+const HELP_COMMANDS: &[&[&str]] = &[
+    &[],
+    &["--help"],
+    &["agent", "--help"],
+    &["agent", "list", "--help"],
+    &["agent", "revoke", "--help"],
+    &["file", "--help"],
+    &["file", "delete", "--help"],
+    &["file", "url", "--help"],
+    &["checkpoint", "--help"],
+    &["checkpoint", "delete", "--help"],
+    &["knowledge", "--help"],
+    &["knowledge", "change", "--help"],
+    &["knowledge", "create", "--help"],
+    &["knowledge", "delete", "--help"],
+    &["knowledge", "deleted", "--help"],
+    &["knowledge", "history", "--help"],
+    &["knowledge", "list", "--help"],
+    &["knowledge", "rollback", "--help"],
+    &["knowledge", "show", "--help"],
+    &["login", "--help"],
+    &["logout", "--help"],
+    &["member", "--help"],
+    &["member", "add", "--help"],
+    &["member", "list", "--help"],
+    &["member", "remove", "--help"],
+    &["member", "set-role", "--help"],
+    &["request", "--help"],
+    &["request", "approve", "--help"],
+    &["request", "change", "--help"],
+    &["request", "create", "--help"],
+    &["request", "delete", "--help"],
+    &["request", "list", "--help"],
+    &["request", "reject", "--help"],
+    &["request", "revise", "--help"],
+    &["request", "show", "--help"],
+    &["space", "--help"],
+    &["space", "change", "--help"],
+    &["space", "create", "--help"],
+    &["space", "list", "--help"],
+    &["space", "show", "--help"],
+    &["task", "--help"],
+    &["task", "cancel", "--help"],
+    &["task", "delete", "--help"],
+    &["task", "list", "--help"],
+    &["task", "plan", "--help"],
+    &["task", "results", "--help"],
+    &["task", "scratchpad", "--help"],
+    &["task", "show", "--help"],
+    &["user", "--help"],
+    &["user", "list", "--help"],
+];
+
+async fn assert_command_help_documented(server: &Server) {
+    for arguments in HELP_COMMANDS {
+        let output = server.run(arguments).await;
+        assert_success(&output);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.contains("Usage:"));
+        assert!(output.stderr.is_empty());
+        assert_help_lines_described(&stdout, arguments);
+        if arguments.starts_with(&["task", "delete"]) {
+            assert!(stdout.contains("Delete a task, its checkpoints, files and their content"));
+        }
+    }
+}
+
+fn assert_help_lines_described(help: &str, arguments: &[&str]) {
+    let mut section = "";
+    let mut current: Option<(&str, String)> = None;
+    for line in help.lines() {
+        if matches!(line, "Arguments:" | "Options:" | "Commands:" | "Usage:") {
+            flush_help_row(&mut current, arguments);
+            section = line;
+            continue;
+        }
+        if line.is_empty() {
+            flush_help_row(&mut current, arguments);
+            section = "";
+            continue;
+        }
+        if !matches!(section, "Arguments:" | "Options:") {
+            continue;
+        }
+        let trimmed = line.trim_start();
+        let indent = line.len() - trimmed.len();
+        if indent <= 6 {
+            flush_help_row(&mut current, arguments);
+            let help_part = trimmed.split_once("  ").map_or("", |(_, rest)| rest.trim());
+            current = Some((line, help_part.to_owned()));
+        } else if let Some((_, text)) = &mut current {
+            text.push(' ');
+            text.push_str(trimmed);
+        }
+    }
+    flush_help_row(&mut current, arguments);
+}
+
+fn flush_help_row(current: &mut Option<(&str, String)>, arguments: &[&str]) {
+    let Some((row, text)) = current.take() else {
+        return;
+    };
+    let description = strip_clap_annotations(&text);
+    assert!(
+        !description.trim().is_empty(),
+        "missing description in {arguments:?} line: {row}"
+    );
+}
+
+fn strip_clap_annotations(mut text: &str) -> String {
+    let mut description = String::new();
+    while let Some(start) = text.find('[') {
+        description.push_str(&text[..start]);
+        let rest = &text[start..];
+        let is_annotation = ["[default:", "[possible values:", "[aliases:", "[env:"]
+            .iter()
+            .any(|prefix| rest.starts_with(prefix));
+        if is_annotation && let Some(end) = rest.find(']') {
+            text = &rest[end + 1..];
+            continue;
+        }
+        description.push('[');
+        text = &rest[1..];
+    }
+    description.push_str(text);
+    description
 }
 
 #[expect(

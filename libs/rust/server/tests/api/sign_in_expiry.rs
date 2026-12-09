@@ -3,7 +3,7 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
-use axum::http::{HeaderMap, Method, StatusCode};
+use axum::http::{Extensions, HeaderMap, Method, StatusCode};
 use lorebay_auth::{AuthState, WEB_API_SURFACE, caller_resolver, remove_expired_credentials};
 use lorebay_core::{CallerResolver, WriteOperation};
 use lorebay_database::{Database, DatabaseOptions};
@@ -22,11 +22,12 @@ use tracing_subscriber::registry::LookupSpan;
 
 use crate::auth_boundary::{
     PASSWORD, PEOPLE, SESSION_DEVICE, caller_parts, credential_body, credential_request,
-    credential_request_with_device, log_in, with_auth,
+    credential_request_with_device, log_in, verifier_for, with_auth,
 };
 use crate::helpers::{Fixture, Records, SteppedClock, recording_library};
 use crate::sign_in_cleanup::{
-    approve_code, operation_count, request_device, set_time_by_hash, timestamp_from,
+    approve_code, operation_count, register_client, request_device, set_time_by_hash,
+    timestamp_from,
 };
 
 const DAY: Duration = Duration::from_secs(86_400);
@@ -116,7 +117,10 @@ async fn auth_people(auth: &AuthState, token: &str, expected: StatusCode) -> Res
 async fn resolve_bearer(resolver: &dyn CallerResolver, token: &str) -> Result<bool> {
     let mut headers = HeaderMap::new();
     headers.insert("authorization", format!("Bearer {token}").parse()?);
-    Ok(resolver.resolve(&headers).await?.is_some())
+    Ok(resolver
+        .resolve(&headers, &Extensions::default())
+        .await?
+        .is_some())
 }
 
 fn forge_signature(token: &str) -> String {
@@ -134,6 +138,7 @@ async fn sign_in_expiry_boundaries_hold_at_the_exact_instant() {
         let base = next_whole_utc_hour()?;
         let clock = Arc::new(SteppedClock::new(base));
         auth.clock = clock.clone() as Arc<dyn Clock>;
+        auth.token_verifier = verifier_for(&auth)?;
         let records = Records::default();
         auth.library = recording_library(&fixture, &auth.database, records.clone()).await?;
         let parts = caller_parts(&fixture, (&auth, &source_parts), auth.org_tenant.clone()).await?;
@@ -148,6 +153,7 @@ async fn sign_in_expiry_boundaries_hold_at_the_exact_instant() {
         let stale_db = Database::connect(&options).await?;
         let mut stale_auth = auth.clone();
         stale_auth.database = stale_db.clone();
+        stale_auth.token_verifier = verifier_for(&stale_auth)?;
         let result = async {
             clock.set(UNIX_EPOCH + Duration::from_secs(1_000_000));
             let past_token = log_in(&auth).await?;
@@ -269,7 +275,8 @@ async fn assert_cleanup_expiry_legs(
 async fn seed_cleanup_expiry_rows(auth: &AuthState, cleanup_at: SystemTime) -> Result<()> {
     let expiry = timestamp_from(cleanup_at)?;
     let bearer = log_in(auth).await?;
-    let code = approve_code(auth, "lorebay-cli", &bearer, None).await?;
+    let client = register_client(auth, "Expiry Client").await?;
+    let code = approve_code(auth, &client, &bearer, Some("Expiry Agent")).await?;
     let device = request_device(auth).await?;
     let session = sign_in_session(auth).await?;
     let replaced = session["refresh_token"].as_str().unwrap().to_owned();
