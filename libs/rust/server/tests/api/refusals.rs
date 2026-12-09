@@ -19,8 +19,6 @@ const MOUNTED_PATHS: &[&str] = &[
     "/v1/discovery",
     "/v1/agents",
     "/v1/namespaces/team",
-    "/v1/device-sign-in-request",
-    "/v1/device-sign-in-decision",
     "/v1/authorization-request",
     "/v1/authorization-decision",
     "/v1/sign-in",
@@ -60,6 +58,8 @@ async fn invalid_host_route_path_fails_startup_with_its_path() {
         (Listener::Public, "/v1/sp{ending}"),
         (Listener::Public, "/v1/ref/{*rest}"),
         (Listener::Public, "/v1/ref/{id*part}"),
+        (Listener::Public, "/help/:id"),
+        (Listener::Internal, "/v1/ref/*rest"),
     ] {
         let mut host = route(path);
         host.listener = listener;
@@ -180,6 +180,7 @@ async fn host_route_colliding_with_an_oss_route_fails_startup_with_its_path() {
     }
     assert_collision(&fixture, route("/oauth"), Some("/oauth/")).await;
     assert_collision(&fixture, route("/v1"), Some("/v1/")).await;
+    assert_collision(&fixture, route("/v1/me/device-requests"), None).await;
     assert_collision(&fixture, route("/v1/spaces/x"), Some("/v1/spaces")).await;
     for listener in [Listener::Public, Listener::Internal] {
         for path in ["/api", "/api/v1", "/api/v1/spaces", "/api/v1/ref"] {

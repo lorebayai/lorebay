@@ -1,6 +1,7 @@
 use std::array;
 use std::collections::BTreeMap;
 use std::fs;
+use std::future::ready;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::{Arc, Mutex, mpsc};
@@ -13,19 +14,22 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Extensions, HeaderMap, Method, Request, StatusCode};
 use axum::response::Response;
 use axum::routing::get;
+use futures_util::future::BoxFuture;
 use lorebay_auth::{
     AccountStore, AuthState, Identity, OrgTenant, TokenVerifier, UsersFileAccounts,
     WEB_API_SURFACE, begin_org_write, caller_resolver, delete_account, token_verifier,
 };
 use lorebay_core::{
-    Caller, FileStorage, NewSpace, OperationWriteRecord, PersonDetails, RecordRef, Refs, SpaceRole,
+    Allowance, CallContext, CallOperation, Caller, CallerPolicy, FileStorage, NewSpace,
+    OperationWriteRecord, PersonDetails, RecordRef, Refs, Refusal, RefusalKind, SpaceRole,
     TenantDetails, TenantError, TenantKind, TenantSlug, UploadSpec, WriteOperation, WriteScope,
     add_person, change_tenant, create_space_as_owner, delete_tenant, people_in_tenant, read_role,
     resolve_space,
 };
 use lorebay_database::{Database, DatabaseOptions, is_database_timeout};
-use lorebay_http::{ClientIp, ListenerKind, RateLimitStore};
+use lorebay_http::{ClientIp, ListenerKind, ProblemSettings, RateLimitStore, apply_problems};
 use lorebay_jobs::ProcessRole;
+use lorebay_problem::ExitCodes;
 use lorebay_server::{HostRoute, Listener, LocalDirectory, ServerCommand};
 use lorebay_storage::{ErasureRegistry, KeyProvider, purge_functions};
 use lorebay_types::{Parts, Surface};
@@ -57,8 +61,9 @@ use uuid::Uuid;
 use crate::helpers::{
     Commit, Fixture, RecordingAccountMap, Records, TestUsersFileAccountMap, WriteBoundary,
     assert_sqlite_busy, host_job, observed_library, public_listener, recording_library,
-    rollback_library, set_sqlite_busy_timeout, sign_in_with, start_then_stop, users_file_builder,
-    wait_for_database_lock_waiters, wait_for_person_tenant_lock, write_users_file,
+    recording_library_with_policy, rollback_library, set_sqlite_busy_timeout, sign_in_with,
+    start_then_stop, users_file_builder, wait_for_database_lock_waiters,
+    wait_for_person_tenant_lock, write_users_file,
 };
 
 const COMMIT_REFUSED: &str = "commit refused by host adapter";
@@ -1686,7 +1691,7 @@ pub(super) const CREDENTIAL_VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1
 pub(super) const CREDENTIAL_CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 pub(super) const CREDENTIAL_REDIRECT: &str = "http://127.0.0.1:49152/callback";
 
-pub(super) type CredentialCall<'a> = (Method, &'static str, Value, Option<&'a str>);
+pub(super) type CredentialCall<'a> = (Method, &'a str, Value, Option<&'a str>);
 
 pub(super) async fn credential_request(
     auth: &AuthState,
@@ -1723,12 +1728,20 @@ pub(super) async fn credential_request_with_device(
     if let Some(device) = device {
         request = request.header("Lorebay-Device", device);
     }
-    Ok(lorebay_auth::routes()
-        .merge(lorebay_auth::oauth_routes())
-        .merge(lorebay_auth::session_routes())
-        .with_state(auth.clone())
-        .oneshot(request.body(Body::from(body))?)
-        .await?)
+    let settings = ProblemSettings::builder()
+        .exit_codes(ExitCodes::Include)
+        .host(auth.library.settings().server_name.clone())
+        .build();
+    Ok(apply_problems(
+        lorebay_auth::routes()
+            .merge(lorebay_auth::oauth_routes())
+            .merge(lorebay_auth::session_routes())
+            .merge(lorebay_auth::cli_sign_in_routes())
+            .with_state(auth.clone()),
+        settings,
+    )
+    .oneshot(request.body(Body::from(body))?)
+    .await?)
 }
 
 pub(super) async fn credential_body(response: Response, expected: StatusCode) -> Result<Value> {
@@ -1753,7 +1766,14 @@ async fn credential_timeout(response: Response, oauth: bool) -> Result<Value> {
     let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
     assert_eq!(
         body,
-        json!({"type":"about:blank","title":"Server busy","status":503,"code":"server.timeout","errors":[]})
+        json!({
+            "type": "about:blank",
+            "title": "Server busy",
+            "status": 503,
+            "code": "server.timeout",
+            "detail": "Lorebay is busy. Try again in a moment.",
+            "exit_code": 8
+        })
     );
     Ok(body)
 }
@@ -1797,9 +1817,11 @@ async fn credential_step_removing(
     let boundary = WriteBoundary::default();
     let actor = auth.clone();
     let (method, path, body, token) = call;
+    let is_oauth = path == "/oauth/token";
+    let path = path.to_owned();
     let token = token.map(str::to_owned);
     let running = tokio::spawn(
-        async move { credential_request(&actor, (method, path, body, token.as_deref())).await }
+        async move { credential_request(&actor, (method, &path, body, token.as_deref())).await }
             .with_subscriber(boundary.dispatch()),
     );
     if postgres {
@@ -1818,7 +1840,7 @@ async fn credential_step_removing(
         for holder in [accounts, links, sqlite].into_iter().flatten() {
             holder.rollback().await?;
         }
-        return credential_timeout(response, path == "/oauth/token").await;
+        return credential_timeout(response, is_oauth).await;
     }
     if let Some(accounts) = accounts {
         credential_link_waiter(auth, observer, accounts).await?;
@@ -2228,12 +2250,36 @@ async fn assert_authorization_removal(
     Ok(())
 }
 
+#[derive(Clone, Debug)]
+struct DenyCreateCliSignIn;
+
+impl CallerPolicy for DenyCreateCliSignIn {
+    fn allow<'a>(
+        &'a self,
+        _transaction: &'a sea_orm::DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        if call.operation == CallOperation::Write(WriteOperation::CreateCliSignIn) {
+            return Box::pin(ready(Ok(Allowance::Refused(
+                Refusal::builder()
+                    .kind(RefusalKind::Rule)
+                    .code("test.policy_refused")
+                    .sentence("Policy refused this write.")
+                    .build(),
+            ))));
+        }
+        Box::pin(ready(Ok(Allowance::Allowed)))
+    }
+}
+
 #[tokio::test]
 #[expect(clippy::too_many_lines, reason = "one bound device sign-in scenario")]
 async fn credentials_keep_bound_device_slowdown_and_exchange_under_tenant_lock() {
     let mut fixture = Fixture::new().await;
     fixture.config.identity.device_poll_interval_seconds = 60;
-    with_auth(&fixture, async |auth, _| {
+    with_auth(&fixture, async |mut auth, _| {
+        let records = Records::default();
+        auth.library = recording_library(&fixture, &auth.database, records.clone()).await?;
         let observer = credential_observer(&fixture).await?;
         let bearer = log_in(&auth).await?;
         let global_holder = if fixture.postgres.is_some() {
@@ -2242,18 +2288,32 @@ async fn credentials_keep_bound_device_slowdown_and_exchange_under_tenant_lock()
             Some(transaction)
         } else { None };
         let codes = credential_body(credential_request(&auth, (Method::POST, "/oauth/device", json!({"client_id":"lorebay-cli"}), None)).await?, StatusCode::OK).await?;
+        let user_code = codes["user_code"].as_str().unwrap();
+        let decision_path = format!("/me/device-requests/{user_code}");
         let input = json!({"grant_type":"urn:ietf:params:oauth:grant-type:device_code", "client_id":"lorebay-cli", "device_code":codes["device_code"]});
         let pending = credential_body(credential_request(&auth, (Method::POST, "/oauth/token", input.clone(), None)).await?, StatusCode::BAD_REQUEST).await?;
         assert_eq!(pending["error"], "authorization_pending");
         if let Some(transaction) = global_holder { transaction.commit().await?; }
         let person = people_in_tenant(auth.database.connection(), auth.org_tenant.get().unwrap()).await?.remove(0);
-        let refusal = credential_step_removing(&auth, &observer, (Method::POST, "/device-sign-in-decision", json!({"user_code":codes["user_code"],"decision":"approve"}), Some(&bearer)), StatusCode::UNAUTHORIZED, Some(&person.id)).await?;
+        let refusal = credential_step_removing(&auth, &observer, (Method::POST, &decision_path, json!({"decision":"confirm"}), Some(&bearer)), StatusCode::UNAUTHORIZED, Some(&person.id)).await?;
         assert_eq!(refusal["code"], "auth.unauthorized");
-        let pending = account_rows(&auth, "device_sign_in_request").await?.remove(0);
-        assert_eq!(pending.try_get::<Option<Uuid>>("", "account_id")?, None);
-        assert_eq!(pending.try_get::<String>("", "status")?, "pending");
         set_person_removed(&observer, &person.id, None).await?;
-        credential_step(&auth, &observer, (Method::POST, "/device-sign-in-decision", json!({"user_code":codes["user_code"],"decision":"approve"}), Some(&bearer)), StatusCode::OK).await?;
+        let allowed_library = auth.library.clone();
+        auth.library = recording_library_with_policy(&fixture, &auth.database, records.clone(), Arc::new(DenyCreateCliSignIn)).await?;
+        let policy_refusal = credential_body(credential_request(&auth, (Method::POST, &decision_path, json!({"decision":"confirm"}), Some(&bearer))).await?, StatusCode::FORBIDDEN).await?;
+        assert_eq!(policy_refusal["code"], "test.policy_refused");
+        credential_body(credential_request(&auth, (Method::GET, &decision_path, Value::Null, Some(&bearer))).await?, StatusCode::OK).await?;
+        auth.library = allowed_library;
+        credential_step(&auth, &observer, (Method::POST, &decision_path, json!({"decision":"confirm"}), Some(&bearer)), StatusCode::OK).await?;
+        let committed = records.lock().unwrap().clone();
+        assert_eq!(committed.len(), 1);
+        assert_eq!(committed[0].len(), 1);
+        assert_eq!(committed[0][0].operation, WriteOperation::CreateCliSignIn);
+        assert_eq!(committed[0][0].caller.as_ref().map(|caller| caller.person_id.as_str()), Some(person.id.as_str()));
+        assert_eq!(committed[0][0].scope, WriteScope::Tenant(auth.org_tenant.get().unwrap().to_owned()));
+        assert_eq!(committed[0][0].space_id, None);
+        assert_eq!(committed[0][0].refs.len(), 1);
+        assert_eq!(committed[0][0].refs[0].record.as_ref().map(|record| record.kind.as_str()), Some("device_request"));
         let slow = credential_step(&auth, &observer, (Method::POST, "/oauth/token", input.clone(), None), StatusCode::BAD_REQUEST).await?;
         assert_eq!(slow["error"], "slow_down");
         let person = people_in_tenant(auth.database.connection(), auth.org_tenant.get().unwrap()).await?.remove(0);
@@ -2312,9 +2372,10 @@ async fn credentials_recheck_device_binding_without_holding_request_lock() {
         let request_holder = observer.begin().await?;
         request_holder.query_all(Query::select().column(Asterisk).from(Alias::new("device_sign_in_request")).lock(LockType::Update)).await?;
         let approving = auth.clone();
-        let user_code = codes["user_code"].clone();
+        let user_code = codes["user_code"].as_str().unwrap().to_owned();
         let approval = tokio::spawn(async move {
-            credential_request(&approving, (Method::POST, "/device-sign-in-decision", json!({"user_code":user_code,"decision":"approve"}), Some(&bearer))).await
+            let path = format!("/me/device-requests/{user_code}");
+            credential_request(&approving, (Method::POST, &path, json!({"decision":"confirm"}), Some(&bearer))).await
         });
         wait_for_database_lock_waiters(auth.database.connection(), 1, |waiting| waiting[0].contains("device_sign_in_request")).await?;
         let tenant = tokio::spawn(async move {

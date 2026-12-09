@@ -9,7 +9,7 @@ use uuid::Uuid;
 use anyhow::Context;
 use lorebay_core::{Person, TenantError};
 use lorebay_database::Database;
-use lorebay_http::{RateLimitStore, address_key};
+use lorebay_http::{ApiTime, RateLimitStore, address_key};
 use lorebay_storage::KeyProvider;
 use lorebay_types::{Clock, Parts, Secret, sha256_hex, unix_millis};
 use sea_orm::sea_query::{Expr, Query, UnionType};
@@ -17,6 +17,7 @@ use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, Set, Tra
 use thiserror::Error;
 use tokio::sync::Notify;
 use typed_builder::TypedBuilder;
+use url::Url;
 
 use super::access::{
     AccessError, PersonCaller, PersonSignIn, account_has_active_person, active_linked_person,
@@ -26,7 +27,7 @@ use super::account_deletion::refuse_deleted_account;
 use super::authorization::CLI_CLIENT_ID;
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::mcp_resource;
-use super::session;
+use super::session::{self, retry_at};
 use super::stored::{
     DAY_MILLIS, require_stored_id, stored_id, stored_time, truncate_hour, wire_time,
 };
@@ -57,6 +58,10 @@ pub(crate) enum LoginError {
     AccountDeleted,
     #[error(transparent)]
     Caller(#[from] PersonCallerError),
+    #[error(
+        "This CLI's sign-in ended: {device} ended after 90 days unused. Run lorebay login {host} (add --device for a device code)."
+    )]
+    CliSignInEnded { device: String, host: String },
     #[error(transparent)]
     Database(#[from] sea_orm::DbErr),
     #[error(transparent)]
@@ -64,7 +69,12 @@ pub(crate) enum LoginError {
     #[error("Invalid target resource")]
     InvalidTarget,
     #[error("Too Many Requests")]
-    RateLimited(u64),
+    RateLimited {
+        retry_after: Duration,
+        retry_at: ApiTime,
+    },
+    #[error("This browser's sign-in ended. Sign in again.")]
+    SessionEnded,
     #[error(transparent)]
     Tenant(#[from] TenantError),
     #[error("Unauthorized")]
@@ -169,22 +179,6 @@ impl Debug for Identity {
     }
 }
 
-impl From<RateLimitError> for LoginError {
-    fn from(error: RateLimitError) -> Self {
-        match error {
-            RateLimitError::Exceeded { retry_after } => Self::RateLimited(
-                retry_after
-                    .as_secs()
-                    .saturating_add(u64::from(retry_after.subsec_nanos() != 0))
-                    .max(1),
-            ),
-            RateLimitError::Unavailable(error) => {
-                Self::Internal(error.context("sign-in rate limiter is unavailable"))
-            }
-        }
-    }
-}
-
 pub(super) enum PasswordAttemptError {
     CheckedRateLimit(RateLimitError),
     HitRateLimit(RateLimitError),
@@ -192,14 +186,24 @@ pub(super) enum PasswordAttemptError {
     WrongCredentials,
 }
 
-impl From<PasswordAttemptError> for LoginError {
-    fn from(error: PasswordAttemptError) -> Self {
-        match error {
-            PasswordAttemptError::CheckedRateLimit(error)
-            | PasswordAttemptError::HitRateLimit(error) => error.into(),
-            PasswordAttemptError::Internal(error) => Self::Internal(error),
-            PasswordAttemptError::WrongCredentials => Self::Unauthorized,
+fn map_attempt_error(clock: &dyn Clock, error: PasswordAttemptError) -> LoginError {
+    match error {
+        PasswordAttemptError::CheckedRateLimit(RateLimitError::Exceeded { retry_after })
+        | PasswordAttemptError::HitRateLimit(RateLimitError::Exceeded { retry_after }) => {
+            match retry_at(clock, retry_after) {
+                Ok(retry_at) => LoginError::RateLimited {
+                    retry_after,
+                    retry_at,
+                },
+                Err(error) => LoginError::Internal(error),
+            }
         }
+        PasswordAttemptError::CheckedRateLimit(RateLimitError::Unavailable(error))
+        | PasswordAttemptError::HitRateLimit(RateLimitError::Unavailable(error)) => {
+            LoginError::Internal(error.context("sign-in rate limiter is unavailable"))
+        }
+        PasswordAttemptError::Internal(error) => LoginError::Internal(error),
+        PasswordAttemptError::WrongCredentials => LoginError::Unauthorized,
     }
 }
 
@@ -248,8 +252,9 @@ pub(crate) async fn log_in(
     username: String,
     password: Secret<String>,
 ) -> Result<Tokens, LoginError> {
-    let (address_key, account_id) =
-        check_password_attempt(state, address, &username, &password).await?;
+    let (address_key, account_id) = check_password_attempt(state, address, &username, &password)
+        .await
+        .map_err(|error| map_attempt_error(state.clock.as_ref(), error))?;
     let transaction = database.begin_write().await?;
     let tenant = state.org_tenant.get().ok_or(LoginError::Unauthorized)?;
     let link = lock_account_link(&transaction, account_id, tenant).await?;
@@ -258,7 +263,14 @@ pub(crate) async fn log_in(
         .ok_or(LoginError::Unauthorized)?;
     let (_, tokens) = create_sign_in(state, &transaction, account_id, &person).await?;
     database.commit_write(transaction).await?;
-    reset_rate_limit(state.identity.rate_limits.as_ref(), &address_key).await?;
+    reset_rate_limit(state.identity.rate_limits.as_ref(), &address_key)
+        .await
+        .map_err(|error| {
+            map_attempt_error(
+                state.clock.as_ref(),
+                PasswordAttemptError::HitRateLimit(error),
+            )
+        })?;
     Ok(tokens)
 }
 
@@ -432,7 +444,14 @@ pub(crate) async fn rotate_refresh(
     {
         return Err(LoginError::InvalidTarget);
     }
-    require_active_sign_in(transaction, &tenant_id, &sign_in, now).await?;
+    require_active_sign_in(
+        transaction,
+        &tenant_id,
+        state.identity.tokens.issuer(),
+        &sign_in,
+        now,
+    )
+    .await?;
     let refresh_token = new_refresh_token()?;
     let tokens = issue_tokens(
         state,
@@ -560,13 +579,17 @@ pub(crate) async fn verify(
         .await?
         .filter(|row| row.account_id == account_id)
         .ok_or(LoginError::Unauthorized)?;
-    if wire_time(sign_in.expires_at) <= now
-        || wire_time(sign_in.last_used_at) <= now - CLI_INACTIVITY_MILLIS
-    {
+    if wire_time(sign_in.expires_at) <= now {
         return Err(LoginError::Unauthorized);
     }
     let tenant_id = sign_in.tenant_id.to_string();
     refuse_deleted_account(&transaction, sign_in.account_id).await?;
+    if wire_time(sign_in.last_used_at) <= now - CLI_INACTIVITY_MILLIS {
+        return Err(LoginError::CliSignInEnded {
+            device: sign_in.device_name,
+            host: cli_host(&claims.iss),
+        });
+    }
     if !account_has_active_person(&transaction, sign_in.account_id, sign_in.tenant_id).await? {
         return Err(LoginError::Unauthorized);
     }
@@ -672,18 +695,39 @@ pub(crate) fn sign_in_expiry(state: &AuthState, now: i64) -> i64 {
 async fn require_active_sign_in(
     connection: &DatabaseTransaction,
     tenant_id: &str,
+    issuer: &str,
     sign_in: &Model,
     now: i64,
 ) -> Result<(), LoginError> {
-    if wire_time(sign_in.expires_at) <= now
-        || wire_time(sign_in.last_used_at) <= now - CLI_INACTIVITY_MILLIS
-    {
+    if wire_time(sign_in.expires_at) <= now {
         return Err(LoginError::Unauthorized);
+    }
+    if wire_time(sign_in.last_used_at) <= now - CLI_INACTIVITY_MILLIS {
+        return Err(LoginError::CliSignInEnded {
+            device: sign_in.device_name.clone(),
+            host: cli_host(issuer),
+        });
     }
     linked_person(connection, sign_in.account_id, tenant_id)
         .await?
         .ok_or(LoginError::Unauthorized)?;
     Ok(())
+}
+
+fn cli_host(issuer: &str) -> String {
+    let Ok(url) = Url::parse(issuer) else {
+        return issuer.to_owned();
+    };
+    if url.scheme() == "http" {
+        return url.origin().ascii_serialization();
+    }
+    let Some(host) = url.host_str() else {
+        return issuer.to_owned();
+    };
+    match url.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host.to_owned(),
+    }
 }
 
 pub(crate) async fn prepare_refresh(

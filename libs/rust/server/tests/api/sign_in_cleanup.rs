@@ -377,7 +377,7 @@ async fn seed_device_rows(auth: &AuthState, bearer: &str) -> Result<(String, Str
     decide_device(
         auth,
         approved["user_code"].as_str().unwrap(),
-        "approve",
+        "confirm",
         bearer,
     )
     .await?;
@@ -519,7 +519,7 @@ async fn assert_future_rows_work(auth: &AuthState, future: &FutureRows) -> Resul
     refresh_oauth(auth, &future.agent_client, &future.agent_refresh).await?;
 
     let bearer = log_in(auth).await?;
-    decide_device(auth, &future.device_user_code, "approve", &bearer).await?;
+    decide_device(auth, &future.device_user_code, "confirm", &bearer).await?;
     credential_body(
         credential_request(
             auth,
@@ -663,7 +663,7 @@ async fn assert_account_cleanup_lock(
     decide_device(
         auth,
         approved["user_code"].as_str().unwrap(),
-        "approve",
+        "confirm",
         bearer,
     )
     .await?;
@@ -1059,13 +1059,14 @@ async fn decide_device(
     decision: &str,
     bearer: &str,
 ) -> Result<()> {
+    let path = format!("/me/device-requests/{user_code}");
     credential_body(
         credential_request(
             auth,
             (
                 Method::POST,
-                "/device-sign-in-decision",
-                json!({"user_code": user_code, "decision": decision}),
+                &path,
+                json!({"decision": decision}),
                 Some(bearer),
             ),
         )

@@ -1,5 +1,4 @@
 mod agents;
-mod cli_sign_in;
 mod device;
 #[expect(
     clippy::unwrap_used,

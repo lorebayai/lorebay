@@ -105,12 +105,14 @@ impl From<LoginError> for TokenError {
         match error {
             LoginError::AccountDeleted => Self::AccountDeleted,
             LoginError::Caller(error) => Self::Internal(error.into()),
+            LoginError::CliSignInEnded { .. }
+            | LoginError::SessionEnded
+            | LoginError::Unauthorized => Self::InvalidGrant,
             LoginError::Database(error) => Self::Database(error),
             LoginError::Internal(error) => Self::Internal(error),
             LoginError::Tenant(error) => Self::Tenant(error),
             LoginError::InvalidTarget => Self::InvalidTarget,
-            LoginError::Unauthorized => Self::InvalidGrant,
-            LoginError::RateLimited(_) => Self::Internal(anyhow::anyhow!(
+            LoginError::RateLimited { .. } => Self::Internal(anyhow::anyhow!(
                 "unexpected rate limit during token issuance"
             )),
         }

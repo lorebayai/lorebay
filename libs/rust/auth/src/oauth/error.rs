@@ -5,8 +5,7 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::TenantError;
 use lorebay_database::is_database_timeout;
-use lorebay_http::SERVER_TIMEOUT;
-use lorebay_problem::{ABOUT_BLANK, ProblemDetails};
+use lorebay_http::{ProblemResponse, SERVER_TIMEOUT, server_timeout};
 use sea_orm::DbErr;
 use serde::Serialize;
 use thiserror::Error;
@@ -216,29 +215,20 @@ impl OAuthError {
 
 impl IntoResponse for OAuthError {
     fn into_response(self) -> Response {
-        let (status, code, description) = self.details();
-        let body = if matches!(self, Self::Timeout) {
-            ProblemDetails::builder()
-                .problem_type(ABOUT_BLANK)
-                .title(description)
-                .status(status.as_u16())
-                .code(code)
-                .errors(Vec::new())
-                .build()
-                .into_response()
+        let mut response = if matches!(self, Self::Timeout) {
+            (no_store_headers(), ProblemResponse::from(server_timeout())).into_response()
         } else {
-            Json(
+            let (status, code, description) = self.details();
+            let body = Json(
                 ErrorResponse::builder()
                     .error(code)
                     .error_description(description)
                     .build(),
-            )
-            .into_response()
+            );
+            (status, no_store_headers(), body).into_response()
         };
-        let mut response = (status, no_store_headers(), body).into_response();
         let wait = match self {
             Self::RateLimited(seconds) | Self::DeviceRateLimited(seconds) => Some(seconds),
-            Self::Timeout => Some(1),
             _ => None,
         };
         if let Some(seconds) = wait

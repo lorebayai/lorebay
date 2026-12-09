@@ -1,24 +1,24 @@
 use axum::Json;
-use axum::extract::rejection::{JsonRejection, PathRejection};
-use axum::extract::{DefaultBodyLimit, FromRequest, Path, Request, State};
+use axum::extract::rejection::PathRejection;
+use axum::extract::{Path, Request, State};
 use axum::http::StatusCode;
-use axum::http::header::CONTENT_TYPE;
 use chrono::{DateTime, Datelike};
 use lorebay_core::{CallerError, Person, TenantKind, read_namespace};
 use lorebay_http::{
-    ApiTime, DEFAULT_BODY_LIMIT, IdempotencyError, IdempotencyKey, ProblemResponse, malformed,
-    payload_too_large, server_internal, unsupported_media_type, validation_failed,
+    ApiTime, IdempotencyError, IdempotencyKey, ProblemResponse, server_internal, validation_failed,
 };
 use lorebay_problem::{ErrorCode, InvalidField, Problem};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
 
-use super::users::{internal, not_found, person_only, person_problem, refused, tenant_problem};
 use crate::AuthState;
 use crate::domain::caller::VerifiedCaller;
 use crate::domain::people_admin::{self, ChangePersonBody, OrgRole, PeopleError, PeopleTarget};
 use crate::domain::stored::stored_id;
+use crate::problem::{
+    internal, not_found, person_only, person_problem, read_json, refused, tenant_problem,
+};
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -64,7 +64,7 @@ pub(crate) async fn change(
         .map_err(tenant_problem)?;
     let caller = caller.person().map_err(|_| person_only())?;
     let person_id = stored_id(&path.person).ok_or_else(not_found)?;
-    let object = read_patch_object(request, &state).await?;
+    let object: Map<String, Value> = read_json(request, &state).await?;
     let body = validate_patch_body(object, namespace.kind)?;
     let target = PeopleTarget::builder()
         .namespace(namespace)
@@ -130,38 +130,6 @@ const TENANT_PERSONAL_NAMESPACE: ErrorCode = ErrorCode {
     title: "Personal namespace",
     exit_code: 1,
 };
-
-async fn read_patch_object(
-    mut request: Request,
-    state: &AuthState,
-) -> Result<Map<String, Value>, ProblemResponse> {
-    let content_type = request
-        .headers()
-        .get(CONTENT_TYPE)
-        .map(|value| {
-            String::from_utf8_lossy(value.as_bytes())
-                .split(';')
-                .next()
-                .unwrap_or_default()
-                .trim()
-                .to_ascii_lowercase()
-        })
-        .filter(|value| !value.is_empty());
-    DefaultBodyLimit::max(DEFAULT_BODY_LIMIT).apply(&mut request);
-    match Json::<Map<String, Value>>::from_request(request, state).await {
-        Ok(Json(object)) => Ok(object),
-        Err(JsonRejection::MissingJsonContentType(_)) => Err(unsupported_media_type(
-            content_type
-                .as_deref()
-                .unwrap_or("a body without a Content-Type"),
-        )
-        .into()),
-        Err(rejection) if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE => {
-            Err(payload_too_large(DEFAULT_BODY_LIMIT).into())
-        }
-        Err(_) => Err(malformed().into()),
-    }
-}
 
 fn validate_patch_body(
     object: Map<String, Value>,

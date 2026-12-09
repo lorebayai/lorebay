@@ -7,7 +7,8 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::helpers::{
-    PKCE_VERIFIER, REDIRECT_URI, Server, Settings, api, assert_taken, decode_claims, oauth,
+    PKCE_VERIFIER, REDIRECT_URI, Server, Settings, api, assert_problem, assert_taken,
+    decode_claims, oauth,
 };
 
 mod postgres;
@@ -26,7 +27,27 @@ async fn exchange_code_returns_access_and_refresh_tokens() {
     let server = Server::start().await;
     let client = server.register_client("Example client").await;
     let code = server.approve_code(&client, Some("Build agent")).await;
-    let tokens = assert_tokens(server.exchange_code(&client, &code).await).await;
+    let oversized = server
+        .client
+        .post(format!("http://{}{}", server.address, oauth("/token")))
+        .header("connection", "close")
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body("a=".to_owned() + &"x".repeat(64_001 - 2))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(oversized.headers()["cache-control"], "no-store");
+    assert_eq!(oversized.headers()["pragma"], "no-cache");
+    assert_problem(
+        oversized,
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "validation.payload_too_large",
+    )
+    .await;
+    let grant = server.exchange_code(&client, &code).await;
+    assert_eq!(grant.headers()["cache-control"], "no-store");
+    assert_eq!(grant.headers()["pragma"], "no-cache");
+    let tokens = assert_tokens(grant).await;
     server.assert_token_issuer(&tokens).await;
     let claims = claims(&tokens);
     assert_eq!(claims["kind"], "agent_sign_in");
@@ -502,7 +523,7 @@ async fn refresh_token_ends_person_sign_in_when_refreshes_race_across_endpoints(
     );
     let renewed = if web.status() == StatusCode::OK {
         assert_oauth_error(oauth, "invalid_grant").await;
-        web.json::<Value>().await.unwrap()["data"].clone()
+        web.json::<Value>().await.unwrap()
     } else {
         assert_eq!(web.status(), StatusCode::UNAUTHORIZED);
         assert_tokens(oauth).await
@@ -783,13 +804,19 @@ async fn assert_mismatched_device_poll_preserves_interval() {
         .await
         .unwrap();
     let decision = server
-        .json(
+        .internal(
             Method::POST,
-            &api("/device-sign-in-decision"),
-            json!({"user_code": device["user_code"], "decision": "approve"}),
-            person["access_token"].as_str(),
+            &format!(
+                "/v1/me/device-requests/{}",
+                device["user_code"].as_str().unwrap()
+            ),
+            "127.0.0.1",
         )
-        .await;
+        .bearer_auth(person["access_token"].as_str().unwrap())
+        .json(&json!({"decision": "confirm"}))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(decision.status(), StatusCode::OK);
     let device_code = device["device_code"].as_str().unwrap();
     let personal = format!("{}/alice", server.mcp_resource);
@@ -935,7 +962,7 @@ async fn submit(server: &Server, input: Value, person: &Value) -> Response {
 async fn approved_code(response: Response) -> String {
     assert_eq!(response.status(), StatusCode::OK);
     let body = response.json::<Value>().await.unwrap();
-    Url::parse(body["data"]["redirect_url"].as_str().unwrap())
+    Url::parse(body["redirect_url"].as_str().unwrap())
         .unwrap()
         .query_pairs()
         .find(|(key, _)| key == "code")
@@ -983,7 +1010,7 @@ async fn refresh_token_ends_person_sign_in_when_older_replaced_cli_refresh_token
         .refresh(original["refresh_token"].as_str().unwrap())
         .await;
     assert_eq!(response.status(), StatusCode::OK);
-    let refreshed = response.json::<Value>().await.unwrap()["data"].clone();
+    let refreshed = response.json::<Value>().await.unwrap();
     let newest = assert_tokens(
         server
             .refresh_oauth(CLI_CLIENT, refreshed["refresh_token"].as_str().unwrap())

@@ -176,6 +176,7 @@ impl Entitlements for Unlimited {
             | WriteOperation::ClaimTask
             | WriteOperation::CompleteAgentFile
             | WriteOperation::CreateAccount
+            | WriteOperation::CreateCliSignIn
             | WriteOperation::CreateKnowledgeEntry
             | WriteOperation::CreateSession
             | WriteOperation::CreateTask

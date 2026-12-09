@@ -29,7 +29,7 @@ pub use tasks::*;
 pub use tenant_input::*;
 pub use tenants::*;
 
-use lorebay_types::CALLER_ACCOUNT_DELETED_CODE;
+use lorebay_types::{CALLER_ACCOUNT_DELETED_CODE, CLI_SIGN_IN_ENDED_CODE, SESSION_ENDED_CODE};
 use thiserror::Error;
 
 use crate::Refusal;
@@ -41,11 +41,17 @@ pub enum CallerError {
     AccountDeleted,
     #[error("An agent is required")]
     AgentRequired,
+    #[error(
+        "This CLI's sign-in ended: {device} ended after 90 days unused. Run lorebay login {host} (add --device for a device code)."
+    )]
+    CliSignInEnded { device: String, host: String },
     #[error("A person is required")]
     PersonRequired,
     /// The caller policy's or Entitlements' refusal.
     #[error("{}", .0.sentence)]
     Refused(Refusal),
+    #[error("This browser's sign-in ended. Sign in again.")]
+    SessionEnded,
 }
 
 impl CallerError {
@@ -53,8 +59,10 @@ impl CallerError {
         match self {
             Self::AccountDeleted => CALLER_ACCOUNT_DELETED_CODE,
             Self::AgentRequired => "auth.agent_required",
+            Self::CliSignInEnded { .. } => CLI_SIGN_IN_ENDED_CODE,
             Self::PersonRequired => "caller.person_only",
             Self::Refused(refusal) => refusal.code,
+            Self::SessionEnded => SESSION_ENDED_CODE,
         }
     }
 }

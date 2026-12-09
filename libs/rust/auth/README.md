@@ -18,9 +18,13 @@ OAuth.
 A host assembles `AuthState` through `state(&Parts)`, which reports missing
 parts. `routes()` exports API routes without a prefix; `session_routes()`
 exports browser session routes (`POST /me/sessions`) for the Internal
-listener; `oauth_routes()` exports the root OAuth and authorization metadata
-routes. `ConsentPages` lets a host supply its authorization and device
-verification pages. The default returns 501 when no page is provided.
+listener; `cli_sign_in_routes()` exports Internal-only device approval routes
+(`GET`/`POST /me/device-requests/{user_code}`) behind the `cli_sign_in`
+surface; `oauth_routes()` exports the root OAuth and authorization metadata
+routes. Converted auth routes and `VerifiedCaller` answer contract problems
+without the `data` envelope. `ConsentPages` lets a host supply its
+authorization and device verification pages. The default returns 501 when no
+page is provided.
 `token_verifier(&Parts)` requires `Database`, `DatabaseConnection`,
 `Arc<Identity>` and `Arc<dyn Clock>` in `Parts` and checks local access tokens
 of all three kinds, reporting each token's audiences and bound tenant.
@@ -75,7 +79,8 @@ that ends the account's sessions and refuses its sign-ins at once; the
 per-org job removes the person from each org, deletes the Personal namespace
 (freeing the username) and then the account, erasing their scope keys and
 journaling each erasure. `delete_org_tenant` deletes an org, erases its scope
-key, ends its sign-ins and journals the erasure. Auth and OAuth preserve typed
+key, ends its sign-ins and journals the erasure. The device decision commits
+through `finish_write` as `CreateCliSignIn`. Auth and OAuth preserve typed
 tenant refusals as `not_found.generic` with HTTP 404 after validating
 credentials.
 

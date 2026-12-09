@@ -38,10 +38,8 @@ async fn log_in_returns_access_and_refresh_tokens_when_password_matches() {
     let response = server.log_in(TEST_USERNAME, TEST_PASSWORD).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()["cache-control"], "no-store");
-    let body: Value = response.json().await.unwrap();
-    assert_eq!(body["meta"], json!({}));
-    let tokens = &body["data"];
-    server.assert_token_issuer(tokens).await;
+    let tokens: Value = response.json().await.unwrap();
+    server.assert_token_issuer(&tokens).await;
     let access = tokens["access_token"].as_str().unwrap();
     assert_eq!(access.split('.').count(), 3);
     assert_eq!(tokens["refresh_token"].as_str().unwrap().len(), 44);
@@ -53,7 +51,7 @@ async fn log_in_returns_access_and_refresh_tokens_when_password_matches() {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         response.json::<Value>().await.unwrap(),
-        json!({"data": null, "meta": {}})
+        json!({"outcome": "done"})
     );
     server.stop().await;
 }
@@ -65,12 +63,20 @@ async fn log_in_fails_when_password_is_wrong() {
     let unknown = server.log_in("unknown", TEST_PASSWORD).await;
     assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(unknown.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(wrong.headers()["www-authenticate"], "Bearer");
     assert_eq!(wrong.headers()["content-type"], "application/problem+json");
     let body: Value = wrong.json().await.unwrap();
     assert_eq!(body, unknown.json::<Value>().await.unwrap());
     assert_eq!(
         body,
-        json!({"type": "about:blank", "title": "Unauthorized", "status": 401, "code": "auth.unauthorized", "errors": []})
+        json!({
+            "type": "about:blank",
+            "title": "Sign-in failed",
+            "status": 401,
+            "code": "sign_in.failed",
+            "detail": "That username and password don't match.",
+            "exit_code": 3
+        })
     );
     assert_eq!(
         server.log_in(TEST_USERNAME, TEST_PASSWORD).await.status(),
@@ -92,20 +98,17 @@ async fn refresh_person_sign_in_returns_new_tokens() {
             .await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers()["cache-control"], "no-store");
-        let body: Value = response.json().await.unwrap();
-        assert_eq!(body["meta"], json!({}));
-        let new = &body["data"];
-        server.assert_token_issuer(new).await;
+        let new: Value = response.json().await.unwrap();
+        server.assert_token_issuer(&new).await;
         assert_ne!(new["access_token"], tokens["access_token"]);
         assert_ne!(new["refresh_token"], tokens["refresh_token"]);
-        tokens = new.clone();
+        tokens = new;
     }
     let response = server
         .refresh(tokens["refresh_token"].as_str().unwrap())
         .await;
     assert_eq!(response.status(), StatusCode::OK);
-    let body: Value = response.json().await.unwrap();
-    let new = &body["data"];
+    let new: Value = response.json().await.unwrap();
     assert_eq!(
         server.log_out(new["access_token"].as_str()).await.status(),
         StatusCode::OK
@@ -129,7 +132,7 @@ async fn refresh_person_sign_in_ends_person_sign_in_when_refresh_token_was_alrea
         .refresh(tokens["refresh_token"].as_str().unwrap())
         .await;
     assert_eq!(response.status(), StatusCode::OK);
-    let refreshed = response.json::<Value>().await.unwrap()["data"].clone();
+    let refreshed = response.json::<Value>().await.unwrap();
     let unknown = server.refresh("unknown-refresh-token").await;
     let replay = server
         .refresh(tokens["refresh_token"].as_str().unwrap())
@@ -233,12 +236,12 @@ async fn assert_idle_cli_sign_in_s9(server: &Server) {
         let response = server
             .json(Method::GET, &path, Value::Null, Some(access))
             .await;
-        assert_problem(response, StatusCode::UNAUTHORIZED, "auth.unauthorized").await;
+        assert_problem(response, StatusCode::UNAUTHORIZED, "cli_sign_in.ended").await;
     }
     assert_problem(
         server.refresh(refresh).await,
         StatusCode::UNAUTHORIZED,
-        "auth.unauthorized",
+        "cli_sign_in.ended",
     )
     .await;
     let oauth = server.refresh_oauth("lorebay-cli", refresh).await;
@@ -255,7 +258,7 @@ async fn assert_idle_cli_sign_in_s9(server: &Server) {
             Some(access),
         )
         .await;
-    assert_problem(recheck, StatusCode::UNAUTHORIZED, "auth.unauthorized").await;
+    assert_problem(recheck, StatusCode::UNAUTHORIZED, "cli_sign_in.ended").await;
 }
 
 #[tokio::test]
@@ -378,17 +381,19 @@ async fn log_in_waits_after_failures_by_address_and_username() {
 }
 
 async fn assert_password_base_waits(server: &Server) {
-    let unauthorized = json!({
+    let failed = json!({
         "type": "about:blank",
-        "title": "Unauthorized",
+        "title": "Sign-in failed",
         "status": 401,
-        "code": "auth.unauthorized",
-        "errors": []
+        "code": "sign_in.failed",
+        "detail": "That username and password don't match.",
+        "exit_code": 3
     });
     for _ in 0..5 {
         let response = server.log_in(TEST_USERNAME, "wrong password").await;
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-        assert_eq!(response.json::<Value>().await.unwrap(), unauthorized);
+        assert_eq!(response.headers()["www-authenticate"], "Bearer");
+        assert_eq!(response.json::<Value>().await.unwrap(), failed);
     }
     assert_rate_limited(server.log_in(TEST_USERNAME, TEST_PASSWORD).await, None).await;
     assert_rate_limited(server.log_in("unknown", "wrong password").await, None).await;
@@ -404,7 +409,7 @@ async fn assert_password_base_waits(server: &Server) {
     sleep(Duration::from_millis(2100)).await;
     let response = server.log_in(TEST_USERNAME, TEST_PASSWORD).await;
     assert_eq!(response.status(), StatusCode::OK);
-    let tokens = response.json::<Value>().await.unwrap()["data"].clone();
+    let tokens = response.json::<Value>().await.unwrap();
     assert_eq!(
         server
             .refresh(tokens["refresh_token"].as_str().unwrap())
@@ -446,7 +451,7 @@ async fn assert_password_username_across_addresses(server: &Server) {
     sleep(Duration::from_millis(1100)).await;
     let response = internal_log_in(server, "192.0.2.4", TEST_USERNAME, TEST_PASSWORD).await;
     assert_eq!(response.status(), StatusCode::OK);
-    assert!(response.json::<Value>().await.unwrap()["data"]["refresh_token"].is_string());
+    assert!(response.json::<Value>().await.unwrap()["refresh_token"].is_string());
 }
 
 async fn assert_password_later_wait_and_username_cap(server: &Server) {
@@ -498,31 +503,7 @@ async fn internal_log_in(
 }
 
 async fn assert_rate_limited(response: Response, expected_wait: Option<u64>) {
-    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
-    let wait = response.headers()["retry-after"]
-        .to_str()
-        .unwrap()
-        .parse::<u64>()
-        .unwrap();
-    if let Some(expected) = expected_wait {
-        assert_eq!(wait, expected);
-    } else {
-        assert!(wait >= 1);
-    }
-    assert_eq!(
-        response.headers()["content-type"],
-        "application/problem+json"
-    );
-    assert_eq!(
-        response.json::<Value>().await.unwrap(),
-        json!({
-            "type": "about:blank",
-            "title": "Too Many Requests",
-            "status": 429,
-            "code": "auth.rate_limited",
-            "errors": []
-        })
-    );
+    assert_session_locked(response, expected_wait).await;
 }
 
 #[tokio::test]
@@ -552,10 +533,7 @@ async fn call_web_api_takes_access_token_within_expiry_leeway() {
     assert_eq!(response.status(), StatusCode::OK);
     let new: Value = response.json().await.unwrap();
     assert_eq!(
-        server
-            .log_out(new["data"]["access_token"].as_str())
-            .await
-            .status(),
+        server.log_out(new["access_token"].as_str()).await.status(),
         StatusCode::OK
     );
     server.stop().await;
@@ -566,6 +544,7 @@ async fn log_in_returns_same_error_for_unknown_username_when_hash_uses_nondefaul
     let server = Server::start_with_nondefault_hash().await;
     let response = server.log_in(TEST_USERNAME, "incorrect password").await;
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(response.headers()["www-authenticate"], "Bearer");
     assert_eq!(
         response.headers()["content-type"],
         "application/problem+json"
@@ -573,7 +552,14 @@ async fn log_in_returns_same_error_for_unknown_username_when_hash_uses_nondefaul
     let body: Value = response.json().await.unwrap();
     assert_eq!(
         body,
-        json!({"type": "about:blank", "title": "Unauthorized", "status": 401, "code": "auth.unauthorized", "errors": []})
+        json!({
+            "type": "about:blank",
+            "title": "Sign-in failed",
+            "status": 401,
+            "code": "sign_in.failed",
+            "detail": "That username and password don't match.",
+            "exit_code": 3
+        })
     );
     for password in ["incorrect password", TEST_PASSWORD] {
         let response = server.log_in("unknown", password).await;
@@ -587,13 +573,11 @@ async fn log_in_returns_same_error_for_unknown_username_when_hash_uses_nondefaul
     let response = server.log_in(TEST_USERNAME, TEST_PASSWORD).await;
     assert_eq!(response.status(), StatusCode::OK);
     let tokens: Value = response.json().await.unwrap();
-    let response = server
-        .log_out(tokens["data"]["access_token"].as_str())
-        .await;
+    let response = server.log_out(tokens["access_token"].as_str()).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         response.json::<Value>().await.unwrap(),
-        json!({"data": null, "meta": {}})
+        json!({"outcome": "done"})
     );
     let directory = server.stop().await;
     let server = Server::restart_configured(directory, |config| {
@@ -619,7 +603,7 @@ async fn refresh_person_sign_in_ends_person_sign_in_when_older_replaced_refresh_
             .refresh(tokens["refresh_token"].as_str().unwrap())
             .await;
         assert_eq!(response.status(), StatusCode::OK);
-        tokens = response.json::<Value>().await.unwrap()["data"].clone();
+        tokens = response.json::<Value>().await.unwrap();
     }
     let replay = server
         .refresh(original["refresh_token"].as_str().unwrap())
@@ -691,6 +675,26 @@ async fn web_api_refuses_a_missing_malformed_or_forged_token() {
             "auth.unauthorized"
         );
     }
+    let unauthenticated_people = server
+        .json(Method::GET, &namespace_path("/people"), Value::Null, None)
+        .await;
+    let body = assert_problem(
+        unauthenticated_people,
+        StatusCode::UNAUTHORIZED,
+        "auth.unauthorized",
+    )
+    .await;
+    assert_eq!(
+        body,
+        json!({
+            "type": "about:blank",
+            "title": "Unauthorized",
+            "status": 401,
+            "code": "auth.unauthorized",
+            "detail": "Sign in to continue.",
+            "exit_code": 3
+        })
+    );
     server.stop().await;
 }
 
@@ -881,7 +885,7 @@ async fn refresh_session_ok(server: &Server, refresh_token: &str, session_id: &s
     let response = internal_refresh(server, refresh_token).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()["cache-control"], "no-store");
-    let data = response.json::<Value>().await.unwrap()["data"].clone();
+    let data = response.json::<Value>().await.unwrap();
     let claims = decode_claims(data["access_token"].as_str().unwrap());
     assert_eq!(claims["kind"], "browser_session");
     assert_eq!(claims["sid"], session_id);
@@ -965,7 +969,7 @@ async fn assert_browser_sign_out(server: &Server, session: &Value) {
     assert_eq!(sign_out.status(), StatusCode::OK);
     assert_eq!(
         sign_out.json::<Value>().await.unwrap(),
-        json!({"data": null, "meta": {}})
+        json!({"outcome": "done"})
     );
     let old_access = server
         .internal(Method::GET, "/v1/namespaces/team/people", "127.0.0.1")
@@ -973,7 +977,14 @@ async fn assert_browser_sign_out(server: &Server, session: &Value) {
         .send()
         .await
         .unwrap();
-    assert_problem(old_access, StatusCode::UNAUTHORIZED, "auth.unauthorized").await;
+    assert_problem(old_access, StatusCode::UNAUTHORIZED, "session.ended").await;
+    let old_web_api = server
+        .internal(Method::GET, "/v1/namespaces/team", "127.0.0.1")
+        .bearer_auth(access)
+        .send()
+        .await
+        .unwrap();
+    assert_problem(old_web_api, StatusCode::UNAUTHORIZED, "session.ended").await;
     assert_problem(
         internal_refresh(server, refresh).await,
         StatusCode::UNAUTHORIZED,
@@ -1209,6 +1220,7 @@ async fn assert_same_failed_body_s4(server: &Server) {
         .await;
     assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(unknown.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(wrong.headers()["www-authenticate"], "Bearer");
     assert_eq!(wrong.headers()["content-type"], "application/problem+json");
     let wrong_body: Value = wrong.json().await.unwrap();
     assert_eq!(wrong_body, unknown.json::<Value>().await.unwrap());
@@ -1220,7 +1232,7 @@ async fn assert_same_failed_body_s4(server: &Server) {
             "status": 401,
             "code": "sign_in.failed",
             "detail": "That username and password don't match.",
-            "exit_code": 1
+            "exit_code": 3
         })
     );
 }
@@ -1237,7 +1249,7 @@ async fn assert_session_address_lock_and_reset(server: &Server) {
             password_session(TEST_USERNAME, TEST_PASSWORD),
         )
         .await;
-    assert_session_locked(locked, 1).await;
+    assert_session_locked(locked, Some(1)).await;
     sleep(Duration::from_millis(1100)).await;
     fail_session(server, "192.0.2.1", TEST_USERNAME).await;
     let doubled = server
@@ -1248,7 +1260,7 @@ async fn assert_session_address_lock_and_reset(server: &Server) {
             password_session(TEST_USERNAME, TEST_PASSWORD),
         )
         .await;
-    assert_session_locked(doubled, 2).await;
+    assert_session_locked(doubled, Some(2)).await;
     sleep(Duration::from_millis(2100)).await;
     assert_eq!(
         server
@@ -1296,7 +1308,7 @@ async fn assert_session_username_lock_stays(server: &Server) {
             password_session("bob", TEST_PASSWORD),
         )
         .await;
-    assert_session_locked(locked_bob, 1).await;
+    assert_session_locked(locked_bob, Some(1)).await;
     // Alice had 7 failures (1 baseline + 6 in address lock); 3 more reach her username limit of 10.
     for address in ["192.0.2.11", "192.0.2.12", "192.0.2.13"] {
         fail_session(server, address, TEST_USERNAME).await;
@@ -1309,10 +1321,10 @@ async fn assert_session_username_lock_stays(server: &Server) {
             password_session(TEST_USERNAME, TEST_PASSWORD),
         )
         .await;
-    assert_session_locked(locked_alice, 1).await;
+    assert_session_locked(locked_alice, Some(1)).await;
 }
 
-async fn assert_session_locked(response: Response, expected_wait: u64) {
+async fn assert_session_locked(response: Response, expected_wait: Option<u64>) {
     assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(
         response.headers()["content-type"],
@@ -1323,7 +1335,11 @@ async fn assert_session_locked(response: Response, expected_wait: u64) {
         .unwrap()
         .parse()
         .unwrap();
-    assert_eq!(retry_after, expected_wait);
+    if let Some(expected_wait) = expected_wait {
+        assert_eq!(retry_after, expected_wait);
+    } else {
+        assert!(retry_after >= 1);
+    }
     let body: Value = response.json().await.unwrap();
     assert_eq!(body["code"], "sign_in.locked");
     assert_eq!(body["exit_code"], 1);
@@ -1374,7 +1390,7 @@ async fn unused_session_ends_then_goes() {
         assert_problem(
             internal_refresh(&server, unused_refresh).await,
             StatusCode::UNAUTHORIZED,
-            "auth.unauthorized",
+            "session.ended",
         )
         .await;
     }

@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
+use chrono::{TimeDelta, Utc};
 use lorebay_auth::{
     AccountDeletionError, AuthState, OutsideIdentity, ProfileChange, ProfileError,
     TenantDeletionError, change_profile, delete_account, delete_org_tenant,
@@ -14,8 +15,8 @@ use lorebay_core::{
 };
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
 use lorebay_types::{Parts, sha256_hex};
-use sea_orm::sea_query::LockType;
-use sea_orm::{DatabaseConnection, TransactionTrait};
+use sea_orm::sea_query::{Alias, Expr, LockType, Query};
+use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 use serde_json::{Value, json};
 use tokio::spawn;
 use typed_builder::TypedBuilder;
@@ -247,10 +248,10 @@ async fn authorization_answers_name_taken_when_agent_name_in_other_org() -> Resu
                 Some(token(&creds_b.alice.cli)?),
             )
             .await?,
-            StatusCode::BAD_REQUEST,
+            StatusCode::UNPROCESSABLE_ENTITY,
         )
         .await?;
-        assert_eq!(err["code"], "request.invalid_body");
+        assert_eq!(err["code"], "validation.failed");
         assert_eq!(err["errors"][0]["field"], "agent_name");
         assert_eq!(err["errors"][0]["code"], "taken");
         assert_agent_refresh_ok(&creds_a.state, &creds_a.alice).await
@@ -637,7 +638,8 @@ async fn delete_account_refuses_every_credential_with_account_deleted() -> Resul
         delete_account(&harness.state, alice).await?;
 
         assert_s5_auth_refusals(&creds, &session).await?;
-        assert_s5_oauth_and_bob(&creds, &device_code).await
+        assert_s5_oauth_and_bob(&creds, &device_code).await?;
+        assert_deleted_stale_cli_refused(&creds).await
     })
     .await
 }
@@ -906,7 +908,7 @@ async fn assert_s1_post_deletion_api(
         StatusCode::UNAUTHORIZED,
     )
     .await?;
-    assert_eq!(login_err["code"], "auth.unauthorized");
+    assert_eq!(login_err["code"], "sign_in.failed");
     Ok(())
 }
 
@@ -1067,6 +1069,27 @@ async fn assert_s5_auth_refusals(creds: &OrgCreds, session: &Value) -> Result<()
     assert_deleted_tokens_refused(&creds.parts, &[token(&creds.alice.cli)?, token(session)?]).await
 }
 
+async fn assert_deleted_stale_cli_refused(creds: &OrgCreds) -> Result<()> {
+    let tx = creds.state.database.begin_write().await?;
+    let stale_at = (Utc::now() - TimeDelta::days(91)).fixed_offset();
+    tx.execute(
+        &Query::update()
+            .table(Alias::new("person_sign_in"))
+            .value(Alias::new("last_used_at"), Expr::value(stale_at))
+            .to_owned(),
+    )
+    .await?;
+    creds.state.database.commit_write(tx).await?;
+    assert_auth_deleted(
+        &creds.state,
+        Method::GET,
+        "/namespaces/org-a/people",
+        json!({}),
+        Some(token(&creds.alice.cli)?),
+    )
+    .await
+}
+
 async fn assert_s5_session_creation_refused(state: &AuthState) -> Result<()> {
     let session_err = response_json(
         auth_request(
@@ -1160,13 +1183,13 @@ async fn assert_auth_deleted(
     body: Value,
     bearer: Option<&str>,
 ) -> Result<()> {
-    let problem = response_json(
-        auth_request(state, method, path, body, bearer).await?,
-        StatusCode::UNAUTHORIZED,
-    )
-    .await?;
+    let response = auth_request(state, method, path, body, bearer).await?;
+    assert_eq!(response.headers()["www-authenticate"], "Bearer");
+    let problem = response_json(response, StatusCode::UNAUTHORIZED).await?;
     assert_eq!(problem["code"], "caller.account_deleted");
-    assert_eq!(problem["title"], "This account was deleted.");
+    assert_eq!(problem["title"], "Account deleted");
+    assert_eq!(problem["detail"], "This account was deleted.");
+    assert_eq!(problem["exit_code"], 3);
     Ok(())
 }
 

@@ -44,7 +44,7 @@ async fn authorize_client_keeps_first_code_when_cleanup_contends() {
     let approval = approval.await.unwrap();
     assert_eq!(approval.status(), StatusCode::OK);
     let body = approval.json::<Value>().await.unwrap();
-    let redirect = Url::parse(body["data"]["redirect_url"].as_str().unwrap()).unwrap();
+    let redirect = Url::parse(body["redirect_url"].as_str().unwrap()).unwrap();
     let code = redirect
         .query_pairs()
         .find(|(name, _)| name == "code")
@@ -97,7 +97,7 @@ async fn expire_one_refresh_history(server: &Server, person: &Value) -> Value {
             DateTime::UNIX_EPOCH.fixed_offset(),
         )
         .await;
-    refreshed.json::<Value>().await.unwrap()["data"].clone()
+    refreshed.json::<Value>().await.unwrap()
 }
 
 async fn device_request(server: &Server) -> reqwest::Response {

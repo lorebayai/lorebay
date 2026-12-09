@@ -12,7 +12,7 @@ const SESSION_HISTORY: &[RetentionChild] = &[RetentionChild {
 }];
 
 pub fn retention_rules(_config: &Config) -> Vec<RetentionRule> {
-    // TODO(#348): retain the previous addresses of email changes.
+    // TODO(#434): retain the previous addresses of email changes.
     vec![
         RetentionRule::builder()
             .table("session")

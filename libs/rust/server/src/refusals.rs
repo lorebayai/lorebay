@@ -51,11 +51,12 @@ pub(crate) fn check_routes(routes: &[HostRoute]) -> Result<(), ServerError> {
             || path == "/"
             || path.ends_with('/')
             || path.split('/').any(|segment| {
-                segment.contains(['{', '}'])
-                    && segment
-                        .strip_prefix('{')
-                        .and_then(|name| name.strip_suffix('}'))
-                        .is_none_or(|name| name.is_empty() || name.contains(['{', '}', '*']))
+                segment.starts_with([':', '*'])
+                    || (segment.contains(['{', '}'])
+                        && segment
+                            .strip_prefix('{')
+                            .and_then(|name| name.strip_suffix('}'))
+                            .is_none_or(|name| name.is_empty() || name.contains(['{', '}', '*'])))
             })
         {
             return Err(ServerError::InvalidRoutePath { path: path.into() });

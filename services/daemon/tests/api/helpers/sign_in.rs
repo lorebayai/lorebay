@@ -1,4 +1,5 @@
 use std::fmt::Write;
+use std::net::{IpAddr, Ipv4Addr};
 
 use chrono::{DateTime, FixedOffset};
 
@@ -39,6 +40,18 @@ impl Server {
                 format!("http://{}{path}", self.internal_listen_address),
             )
             .header("Lorebay-Client-Address", address)
+    }
+
+    pub fn public_from(&self, method: Method, path: &str, source: IpAddr) -> RequestBuilder {
+        reqwest::Client::builder()
+            .no_proxy()
+            .local_address(source)
+            .build()
+            .unwrap()
+            .request(
+                method,
+                format!("http://{}{path}", self.listener_addresses[0]),
+            )
     }
 
     pub async fn create_session(
@@ -171,7 +184,7 @@ impl Server {
             .await;
         assert_eq!(response.status(), StatusCode::OK);
         let body = response.json::<Value>().await.unwrap();
-        let redirect = Url::parse(body["data"]["redirect_url"].as_str().unwrap()).unwrap();
+        let redirect = Url::parse(body["redirect_url"].as_str().unwrap()).unwrap();
         redirect
             .query_pairs()
             .find(|(key, _)| key == "code")
@@ -333,7 +346,7 @@ impl Server {
 pub async fn login(server: &Server, username: &str) -> Value {
     let response = server.log_in(username, TEST_PASSWORD).await;
     assert_eq!(response.status(), StatusCode::OK);
-    response.json::<Value>().await.unwrap()["data"].clone()
+    response.json::<Value>().await.unwrap()
 }
 
 pub async fn authorize_for_client(
@@ -366,15 +379,27 @@ pub async fn authorize_for(server: &Server, tokens: &Value, name: &str) -> Value
 }
 
 pub async fn assert_taken(response: Response) {
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert!(!response.headers().contains_key("location"));
     assert_eq!(
         response.json::<Value>().await.unwrap(),
-        json!({"type": "about:blank", "title": "Bad Request", "status": 400,
-            "code": "request.invalid_body", "errors": [{"field": "agent_name",
-                "code": "taken", "message": "You already have an agent with this name."}]})
+        json!({
+            "type": "about:blank",
+            "title": "Validation failed",
+            "status": 422,
+            "code": "validation.failed",
+            "detail": "Some values in this call aren't valid.",
+            "errors": [{
+                "field": "agent_name",
+                "code": "taken",
+                "detail": "You already have an agent with this name."
+            }],
+            "exit_code": 2
+        })
     );
 }
+
+pub const SECOND_LOOPBACK: IpAddr = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2));
 
 const PKCE_CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 

@@ -18,8 +18,8 @@ use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use lorebay_auth::{Config as IdentityConfig, UsersFileAccountMap, hash_password};
 use lorebay_core::{
-    Caller, CallerResolver, DatabaseTransactions, LibraryInterfaces, LibrarySettings, LibraryState,
-    NewTenant, OperationWriteRecord, WriteRecord, WriteScope, create_tenant,
+    Caller, CallerPolicy, CallerResolver, DatabaseTransactions, LibraryInterfaces, LibrarySettings,
+    LibraryState, NewTenant, OperationWriteRecord, WriteRecord, WriteScope, create_tenant,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read};
 use lorebay_http::ClientIp;
@@ -165,7 +165,7 @@ pub async fn sign_in_with(router: &Router, path: &str, username: &str) -> Result
         response.status()
     );
     let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await?)?;
-    Ok(body["data"]["access_token"]
+    Ok(body["access_token"]
         .as_str()
         .context("missing access token")?
         .to_owned())
@@ -516,6 +516,24 @@ pub async fn rollback_library(
     observed_library(fixture, database, records, Commit::Fail, caller).await
 }
 
+pub async fn recording_library_with_policy(
+    fixture: &Fixture,
+    database: &Database,
+    records: Records,
+    policy: Arc<dyn CallerPolicy>,
+) -> Result<LibraryState> {
+    let mut interfaces = test_interfaces(
+        fixture,
+        database,
+        records,
+        Commit::Save,
+        Arc::new(NoIdentity),
+    )
+    .await?;
+    interfaces.caller_policy = policy;
+    build_test_library(interfaces)
+}
+
 pub async fn observed_library(
     fixture: &Fixture,
     database: &Database,
@@ -523,6 +541,29 @@ pub async fn observed_library(
     commit: Commit,
     caller: Arc<dyn CallerResolver>,
 ) -> Result<LibraryState> {
+    let interfaces = test_interfaces(fixture, database, records, commit, caller).await?;
+    build_test_library(interfaces)
+}
+
+async fn test_interfaces(
+    fixture: &Fixture,
+    database: &Database,
+    records: Records,
+    commit: Commit,
+    caller: Arc<dyn CallerResolver>,
+) -> Result<LibraryInterfaces> {
+    Ok(LibraryInterfaces::builder()
+        .caller(caller)
+        .database(Arc::new(Transactions {
+            commit,
+            database: database.clone(),
+            records,
+        }))
+        .storage(Arc::new(LocalDirectory::open(&fixture.config, 100).await?))
+        .build())
+}
+
+fn build_test_library(interfaces: LibraryInterfaces) -> Result<LibraryState> {
     LibraryState::new(
         LibrarySettings::builder()
             .public_url("http://127.0.0.1:8080".to_owned())
@@ -537,15 +578,7 @@ pub async fn observed_library(
             .abandoned_agent_file_lifetime(Duration::from_secs(60))
             .orphaned_file_lifetime(Duration::from_secs(60))
             .build(),
-        LibraryInterfaces::builder()
-            .caller(caller)
-            .database(Arc::new(Transactions {
-                commit,
-                database: database.clone(),
-                records,
-            }))
-            .storage(Arc::new(LocalDirectory::open(&fixture.config, 100).await?))
-            .build(),
+        interfaces,
     )
 }
 

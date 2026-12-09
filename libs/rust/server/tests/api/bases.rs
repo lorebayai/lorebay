@@ -180,7 +180,7 @@ async fn assert_api_and_mcp(
     .await;
     assert_eq!(status, 200);
     let tokens: Value = serde_json::from_slice(&body).unwrap();
-    let token = tokens["data"]["access_token"].as_str().unwrap();
+    let token = tokens["access_token"].as_str().unwrap();
     let (status, _, body) = call(
         "GET",
         &format!("{api_path}/v1/namespaces/team/people"),

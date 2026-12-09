@@ -50,6 +50,10 @@ impl<C: ConnectionTrait> SessionRepository<'_, C> {
         query.one(self.connection).await
     }
 
+    pub async fn by_id(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
+        Entity::find_by_id(id).one(self.connection).await
+    }
+
     pub async fn live_session(
         &self,
         id: Uuid,

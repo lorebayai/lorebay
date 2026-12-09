@@ -7,7 +7,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::DateTime;
 use lorebay_core::WriteOperation;
 use lorebay_http::ApiTime;
-use lorebay_types::{Secret, sha256_hex, unix_millis};
+use lorebay_types::{Clock, Secret, sha256_hex, unix_millis};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, DbErr, Set};
 use thiserror::Error;
@@ -228,7 +228,7 @@ pub(crate) async fn rotate_refresh(
     };
     let cutoff = session_idle_cutoff(now)?;
     let Some(session) = repository.live_session(row.id, cutoff).await? else {
-        return Err(LoginError::Unauthorized);
+        return Err(LoginError::SessionEnded);
     };
     let refresh_token = new_refresh_token()?;
     let tokens = issue_tokens(
@@ -301,18 +301,19 @@ fn build_session_created(
         .build())
 }
 
+pub(crate) fn retry_at(clock: &dyn Clock, retry_after: Duration) -> anyhow::Result<ApiTime> {
+    let now = unix_millis(clock.now())?;
+    let wait_millis = i64::try_from(retry_after.as_millis())?;
+    Ok(ApiTime(
+        DateTime::from_timestamp_millis(now.saturating_add(wait_millis))
+            .context("retry time out of range")?,
+    ))
+}
+
 fn rate_limit_error(state: &AuthState, error: RateLimitError) -> SessionError {
     match error {
         RateLimitError::Exceeded { retry_after } => {
-            let retry_at = (|| -> Result<ApiTime, anyhow::Error> {
-                let now = unix_millis(state.clock.now())?;
-                let wait_millis = i64::try_from(retry_after.as_millis())?;
-                Ok(ApiTime(
-                    DateTime::from_timestamp_millis(now.saturating_add(wait_millis))
-                        .context("session retry time out of range")?,
-                ))
-            })();
-            match retry_at {
+            match retry_at(state.clock.as_ref(), retry_after) {
                 Ok(retry_at) => SessionError::Locked {
                     retry_after,
                     retry_at,

@@ -1,20 +1,23 @@
 use std::net::IpAddr;
 
 use anyhow::anyhow;
-use lorebay_core::TenantError;
+use lorebay_core::{CallTarget, RecordRef, Refs, TenantError, Write, WriteOperation};
 use lorebay_database::Database;
+use lorebay_http::ApiTime;
 use lorebay_types::{Secret, now_millis, sha256_hex};
 use sea_orm::{DatabaseConnection, DatabaseTransaction, DbErr, Set, SqlErr, TransactionTrait};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
 use super::access::{
-    AccessError, account_has_active_person, active_linked_person, linked_person, lock_account_link,
+    AccessError, PersonCaller, account_has_active_person, active_linked_person, linked_person,
+    lock_account_link,
 };
 use super::authorization::CLI_CLIENT_ID;
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::person_sign_in::{LoginError, Tokens, create_sign_in, new_refresh_token};
 use super::primary_key;
+use super::write::{PreparedWrite, finish_write};
 use crate::AuthState;
 use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::device_sign_in_request::{ActiveModel, Model};
@@ -87,7 +90,7 @@ pub(crate) struct DeviceCodes {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct DeviceDetails {
     pub user_code: Secret<String>,
-    pub created_at: i64,
+    pub expires_at: ApiTime,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -186,7 +189,7 @@ pub(crate) async fn read_device_request(
     };
     Ok(DeviceDetails::builder()
         .user_code(display_user_code(&normalized))
-        .created_at(wire_time(row.created_at))
+        .expires_at(ApiTime(row.expires_at.to_utc()))
         .build())
 }
 
@@ -197,20 +200,52 @@ pub(crate) async fn decide_device_request(
     input: DeviceVerification,
     decision: DeviceDecision,
 ) -> Result<(), DeviceError> {
-    let caller = caller.person()?;
+    let person = caller.person()?;
     let key = state
         .identity
         .address_limit_key(DEVICE_VERIFICATION_PREFIX, input.address);
     precheck_rate_limit(state.identity.rate_limits.as_ref(), &key).await?;
     let transaction = database.begin_write().await?;
+    let lib_caller = caller.library_caller();
+    let outcome = state
+        .library
+        .run_write_in_transaction(&transaction, async |write| {
+            write_device_decision(write, &lib_caller, person, &input, decision).await
+        })
+        .await
+        .map(PreparedWrite::from);
+    let result = finish_write(&state.library, transaction, outcome, "device decision").await;
+    if matches!(result, Err(DeviceError::InvalidUserCode)) {
+        check_rate_limit(
+            state.identity.rate_limits.as_ref(),
+            &key,
+            &state.identity.device_verification_window,
+        )
+        .await?;
+    }
+    result
+}
+
+async fn write_device_decision(
+    write: &mut Write<'_>,
+    caller: &lorebay_core::Caller,
+    person: &PersonCaller,
+    input: &DeviceVerification,
+    decision: DeviceDecision,
+) -> Result<(), DeviceError> {
+    write
+        .begin_operation(caller, WriteOperation::CreateCliSignIn, CallTarget::None)
+        .await?
+        .map_err(TenantError::from)?;
+    let transaction = write.transaction();
     let link = lock_account_link(
-        &transaction,
-        require_stored_id(&caller.account_id)?,
-        &caller.tenant_id,
+        transaction,
+        require_stored_id(&person.account_id)?,
+        &person.tenant_id,
     )
     .await?;
     let repository = DeviceSignInRequestRepository::builder()
-        .connection(&transaction)
+        .connection(transaction)
         .build();
     let now = now_millis().map_err(anyhow::Error::from)?;
     let row = repository
@@ -218,33 +253,37 @@ pub(crate) async fn decide_device_request(
         .await?
         .filter(|row| {
             wire_time(row.expires_at) > now && row.status == DeviceStatus::Pending.as_str()
-        });
-    let Some(row) = row else {
-        // Release credential locks and the write pool before recording the limiter hit.
-        transaction.rollback().await?;
-        check_rate_limit(
-            state.identity.rate_limits.as_ref(),
-            &key,
-            &state.identity.device_verification_window,
-        )
-        .await?;
-        return Err(DeviceError::InvalidUserCode);
-    };
+        })
+        .ok_or(DeviceError::InvalidUserCode)?;
+    let row_id = row.id;
     let mut model: ActiveModel = row.into();
     let status = match decision {
         DeviceDecision::Approve => {
-            active_linked_person(&transaction, &caller.tenant_id, link)
+            active_linked_person(transaction, &person.tenant_id, link)
                 .await?
                 .ok_or(LoginError::Unauthorized)?;
-            model.account_id = Set(Some(require_stored_id(&caller.account_id)?));
-            model.tenant_id = Set(Some(require_stored_id(&caller.tenant_id)?));
+            model.account_id = Set(Some(require_stored_id(&person.account_id)?));
+            model.tenant_id = Set(Some(require_stored_id(&person.tenant_id)?));
             DeviceStatus::Approved
         }
         DeviceDecision::Decline => DeviceStatus::Declined,
     };
     model.status = Set(status.as_str().to_owned());
     repository.update(model).await?;
-    database.commit_write(transaction).await?;
+    write.record(
+        WriteOperation::CreateCliSignIn,
+        &person.tenant_id,
+        vec![
+            Refs::builder()
+                .record(Some(
+                    RecordRef::builder()
+                        .kind("device_request")
+                        .id(row_id)
+                        .build(),
+                ))
+                .build(),
+        ],
+    );
     Ok(())
 }
 
