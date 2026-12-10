@@ -15,7 +15,7 @@ use uuid::Uuid;
 use crate::{
     AllowAll, Allowance, CallContext, CallOperation, CallTarget, CallerError, CallerPolicy,
     Entitlements, EventLog, EventWake, FileStorage, OperationWriteRecord, PendingFileDeletions,
-    RecordRef, Refs, SpaceRole, TenantError, TenantKind, WriteAsk, WriteOutcome,
+    RecordRef, Refs, SpaceRole, StoreAsk, TenantError, TenantKind, WriteAsk, WriteOutcome,
     append_write_events, lock_tenant_for_write, require_live_tenant, space_of_target,
 };
 
@@ -509,6 +509,38 @@ impl Write<'_> {
         self.progress = WriteProgress::Completed;
     }
 
+    pub(crate) async fn check_store(
+        &self,
+        caller: &Caller,
+        store_id: Uuid,
+        size: u64,
+    ) -> InterfaceResult<Result<(), CallerError>> {
+        Ok(allowed(
+            self.state
+                .entitlements
+                .check_store(
+                    self.transaction,
+                    &StoreAsk {
+                        store_id,
+                        size,
+                        caller,
+                    },
+                )
+                .await?,
+        ))
+    }
+
+    pub(crate) async fn settle_store(
+        &self,
+        store_id: Uuid,
+        size: Option<u64>,
+    ) -> InterfaceResult<()> {
+        self.state
+            .entitlements
+            .settle_store(self.transaction, store_id, size)
+            .await
+    }
+
     pub(crate) fn access(&self) -> OperationAccess<'_> {
         OperationAccess::Write(self)
     }
@@ -592,6 +624,7 @@ pub enum WriteOperation {
     DeleteTask,
     DeleteTenant,
     DeleteUnusedClients,
+    EndAbandonedStores,
     RefuseAgentFile,
     RegisterAgentFile,
     RejectPersonRequest,

@@ -1,4 +1,5 @@
-use sea_orm::sea_query::{Expr, ExprTrait, JoinType};
+use chrono::{DateTime, FixedOffset};
+use sea_orm::sea_query::{Expr, ExprTrait, JoinType, LockBehavior, LockType};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect, QueryTrait, RelationTrait,
@@ -18,6 +19,54 @@ pub(crate) struct AgentFileRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
+    pub async fn expired_store(
+        &self,
+        before: DateTime<FixedOffset>,
+    ) -> Result<Option<Model>, DbErr> {
+        let query = Entity::find()
+            .filter(Column::DeclaredSize.is_not_null())
+            .filter(Column::CompletedAt.is_null())
+            .filter(Column::RefusedAt.is_null())
+            .filter(Column::ExpiresAt.lt(before))
+            .order_by_asc(Column::Id);
+        let query = if self.connection.get_database_backend() == DbBackend::Postgres {
+            query.lock_with_behavior(LockType::Update, LockBehavior::SkipLocked)
+        } else {
+            query
+        };
+        query.one(self.connection).await
+    }
+
+    pub async fn tenant_files(
+        &self,
+        tenant: Uuid,
+        from: Option<&str>,
+        to: Option<&str>,
+        limit: u64,
+    ) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .join(JoinType::InnerJoin, Relation::Space.def())
+            .filter(space::Column::TenantId.eq(tenant))
+            .apply_if(from, |query, key| {
+                query.filter(Column::Id.gt(stored_id(key)))
+            })
+            .apply_if(to, |query, key| {
+                query.filter(Column::Id.lte(stored_id(key)))
+            })
+            .order_by_asc(Column::Id)
+            .limit(limit)
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn delete_ids(&self, ids: Vec<Uuid>) -> Result<(), DbErr> {
+        Entity::delete_many()
+            .filter(Column::Id.is_in(ids))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
     pub async fn abandoned(
         &self,
         before: i64,
@@ -33,6 +82,7 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
             .filter(space_tenant::Column::DeletedAt.is_null())
             .filter(Column::CompletedAt.is_null())
             .filter(Column::RefusedAt.is_null())
+            .filter(Column::DeclaredSize.is_null())
             .filter(Column::CreatedAt.lt(stored_time(before)?))
             .apply_if(after, |query, after| {
                 query.filter(Column::Id.gt(stored_id(after)))

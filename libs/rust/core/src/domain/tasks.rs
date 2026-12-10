@@ -406,6 +406,10 @@ pub async fn delete_task(
     refs.version = (task.result_version > 0).then_some(task.result_version);
     write.record(WriteOperation::DeleteTask, &caller.tenant_id, vec![refs]);
     for file in files {
+        if file.declared_size.is_some() && file.completed_at.is_none() && file.refused_at.is_none()
+        {
+            write.settle_store(file.id, None).await?;
+        }
         write.record(
             WriteOperation::DeleteTask,
             &caller.tenant_id,

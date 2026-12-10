@@ -1,0 +1,1047 @@
+use std::collections::HashSet;
+use std::fmt::{self, Debug, Formatter};
+use std::ops::Range;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, SystemTime};
+
+use chrono::{DateTime, Utc};
+use futures_util::{FutureExt, StreamExt, TryStreamExt, future::BoxFuture, stream};
+use lorebay_jobs::{Job, JobContext, ProcessRole, RunMode, every};
+use lorebay_storage::{
+    ByteStream, ErasureCause, KeyRange, Location, LocationOwner, ObjectHeader, ObjectKind, Part,
+    PartBounds, PurgeClass, PurgeFunction, PurgeRequest, PurgeStep, Root, Scope, ScopeChain,
+    ScopeKey, ScopeKind, SealedPart, StorageError, Upload, covering_tombstones,
+    lock_scope_for_publish, open, open_range, record_bytes, seal_part, sealed_len, take_bytes,
+};
+use lorebay_types::Clock;
+use sea_orm::sea_query::{Alias, Expr, Query};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, IntoActiveModel, Set};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use super::agent_files::{
+    agent_file_refs, checked_agent_file, completed, completed_file, insert_registration,
+    record_file_work,
+};
+use super::key::{ItemRef, KeyKind, format_key};
+use super::stored::{require_stored_id, stored_time, wire_time};
+use super::time::now_millis;
+use crate::entity::{space_agent_file as file, space_task};
+use crate::operation::OperationAccess;
+use crate::repository::{AgentFileRepository, SpaceRepository};
+use crate::{
+    AgentFileCompleted, AgentFileError, CallTarget, Caller, FileStreams, LibraryState,
+    NewAgentFile, PART_MIN_SIZE, PART_SIZE_LIMIT, STORE_SIZE_LIMIT, TaskTarget, Write,
+    WriteOperation,
+};
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct NewAgentFileStore {
+    pub file: NewAgentFile,
+    pub size: u64,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct StorePart<'a> {
+    pub target: TaskTarget<'a>,
+    pub key: &'a str,
+    pub offset: u64,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct StoreReport<'a> {
+    pub target: TaskTarget<'a>,
+    pub key: &'a str,
+    pub sent: u64,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct FileContentRead<'a> {
+    pub space: &'a str,
+    pub key: &'a str,
+    pub range: Option<Range<u64>>,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AgentFileStore {
+    pub id: String,
+    pub key: String,
+    pub declared_size: u64,
+    pub received: u64,
+    pub expires_at: i64,
+    pub task_title: String,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct StoreProgress {
+    pub received: u64,
+}
+
+#[derive(TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AgentFileContent {
+    pub file_name: String,
+    pub size: u64,
+    pub range: Option<Range<u64>>,
+    pub bytes: ByteStream<'static>,
+}
+
+pub struct EndAbandonedStoresJob {
+    clock: Arc<dyn Clock>,
+}
+
+impl Debug for AgentFileContent {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("AgentFileContent")
+            .field("file_name", &self.file_name)
+            .field("size", &self.size)
+            .field("range", &self.range)
+            .finish_non_exhaustive()
+    }
+}
+
+impl EndAbandonedStoresJob {
+    pub fn new(clock: Arc<dyn Clock>) -> Self {
+        Self { clock }
+    }
+}
+
+impl Job for EndAbandonedStoresJob {
+    fn key(&self) -> &str {
+        "core.end_abandoned_stores"
+    }
+    fn role(&self) -> ProcessRole {
+        ProcessRole::Work
+    }
+    fn mode(&self) -> RunMode {
+        RunMode::ClaimsRows
+    }
+    fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, anyhow::Result<()>> {
+        let tick = context.clone();
+        let clock = self.clock.clone();
+        Box::pin(every(context, STORE_SWEEP_INTERVAL, async move || {
+            let context = tick.clone();
+            let clock = clock.clone();
+            let state = context
+                .parts()
+                .get::<LibraryState>()
+                .ok_or_else(|| anyhow::anyhow!("Core state is missing"))?;
+            while !context.is_stopping() {
+                let more = context
+                    .step(
+                        state
+                            .run_write(async |write| end_abandoned_store(write, clock.now()).await),
+                    )
+                    .await?;
+                if !more {
+                    break;
+                }
+            }
+            Ok(())
+        }))
+    }
+}
+
+/// Begins a declared-size store; no blob call runs in the caller's write.
+pub async fn start_agent_file_store(
+    write: &mut Write<'_>,
+    streams: &FileStreams,
+    caller: &Caller,
+    target: TaskTarget<'_>,
+    input: NewAgentFileStore,
+) -> Result<AgentFileStore, AgentFileError> {
+    if input.size > STORE_SIZE_LIMIT {
+        return Err(AgentFileError::FileTooLarge);
+    }
+    write
+        .begin_operation(caller, WriteOperation::RegisterAgentFile, target.into())
+        .await??;
+    caller.agent()?;
+    let id = Uuid::now_v7();
+    write.check_store(caller, id, input.size).await??;
+    let location = Location::new(
+        &streams.root,
+        &Scope {
+            kind: ScopeKind::Tenant,
+            id: require_stored_id(&caller.tenant_id)?,
+        },
+        ObjectKind::Versions,
+        Uuid::now_v7(),
+    )?;
+    let expires = SystemTime::now() + STORE_LIFETIME;
+    let multipart = Multipart {
+        header: ObjectHeader::new()?.as_bytes().to_vec(),
+        upload_id: None,
+        parts: Vec::new(),
+        pending: None,
+    };
+    let store = file::ActiveModel {
+        id: Set(id),
+        storage_key: Set(location.as_str().to_owned()),
+        declared_size: Set(Some(input.size as i64)),
+        received: Set(0),
+        expires_at: Set(Some(DateTime::<Utc>::from(expires).fixed_offset())),
+        multipart: Set(Some(
+            serde_json::to_value(multipart).map_err(anyhow::Error::from)?,
+        )),
+        ..Default::default()
+    };
+    let (row, task_title) =
+        insert_registration(write, caller, target, input.file, Some(store)).await?;
+    check_scopes(write.transaction(), caller, &row).await?;
+    record_bytes(write.transaction(), &location, PurgeClass::Hour, expires).await?;
+    Ok(AgentFileStore {
+        id: id.to_string(),
+        key: format_key(KeyKind::File, row.number),
+        declared_size: input.size,
+        received: 0,
+        expires_at: wire_time(row.expires_at.ok_or(StorageError::Corrupt)?),
+        task_title,
+    })
+}
+
+/// Sends one aligned part; a retry after an unfinished attempt must carry the same bytes.
+pub async fn put_agent_file_part(
+    state: &LibraryState,
+    streams: &FileStreams,
+    caller: &Caller,
+    part: StorePart<'_>,
+    mut body: ByteStream<'_>,
+) -> Result<StoreProgress, AgentFileError> {
+    let first = loop {
+        match body.try_next().await? {
+            Some(bytes) if bytes.is_empty() => {}
+            chunk => break chunk,
+        }
+    };
+    let (_, row) = read_store(state, caller, part.target, part.key).await?;
+    if !part_open(&row, part.offset)? || first.is_none() {
+        return Ok(StoreProgress {
+            received: row.received as u64,
+        });
+    }
+    let multipart = multipart(&row)?;
+    let location = version_location(&row.storage_key)?.ok_or(AgentFileError::NotFound)?;
+    let key = streams.keys.for_write(&scope_chain(caller, &row)?).await?;
+    let overrun = Arc::new(OnceLock::new());
+    let body = stream::iter(first.map(Ok)).chain(body).boxed();
+    let sealed = seal_part(
+        &key,
+        &location,
+        &ObjectHeader::from_bytes(&multipart.header)?,
+        PartBounds {
+            offset: part.offset,
+            object_len: row.declared_size.ok_or(AgentFileError::NotFound)? as u64,
+        },
+        counted(body, &row, part.offset, overrun.clone()),
+    )
+    .await;
+    match overrun.get() {
+        Some(Overrun::Declared) => return end_oversized(state, streams, caller, &part).await,
+        Some(Overrun::Part) => return Err(AgentFileError::PartTooLarge),
+        None => {}
+    }
+    let sealed = sealed.map_err(|error| match error {
+        StorageError::InvalidRange { .. } => AgentFileError::PartMisaligned,
+        error => error.into(),
+    })?;
+    if part.offset + sealed.plain_len < row.declared_size.ok_or(AgentFileError::NotFound)? as u64
+        && sealed.plain_len < PART_MIN_SIZE
+    {
+        return Err(AgentFileError::PartMisaligned);
+    }
+    send_part(state, streams, caller, &part, sealed).await
+}
+
+/// Finishes exactly the declared bytes and publishes the version in one write.
+pub async fn report_agent_file(
+    state: &LibraryState,
+    streams: &FileStreams,
+    caller: &Caller,
+    report: StoreReport<'_>,
+) -> Result<AgentFileCompleted, AgentFileError> {
+    let (task, row) = read_store(state, caller, report.target, report.key).await?;
+    report_ready(&row, report.sent)?;
+    if row.completed_at.is_some() {
+        return completed(row, task.title);
+    }
+    finish_object(streams, caller, &row).await?;
+    state
+        .run_write(async |write| {
+            write
+                .begin_operation(
+                    caller,
+                    WriteOperation::CompleteAgentFile,
+                    report.target.into(),
+                )
+                .await??;
+            let (task, row) =
+                checked_agent_file(write.access(), caller, report.target, report.key).await?;
+            report_ready(&row, report.sent)?;
+            check_scopes(write.transaction(), caller, &row).await?;
+            if row.completed_at.is_some() {
+                write.finish_without_record();
+                return completed(row, task.title);
+            }
+            let location = version_location(&row.storage_key)?.ok_or(AgentFileError::NotFound)?;
+            lock_scope_for_publish(write.transaction(), &scope_chain(caller, &row)?).await?;
+            if !take_bytes(write.transaction(), &location).await? {
+                return Err(AgentFileError::StoreEnded);
+            }
+            let id = row.id;
+            let size = row.received;
+            let refs = agent_file_refs(&row);
+            let time = now_millis()?.max(wire_time(task.last_activity_at));
+            let mut row = row.into_active_model();
+            row.size = Set(Some(size));
+            row.completed_at = Set(Some(stored_time(time)?));
+            row.multipart = Set(None);
+            let row = AgentFileRepository::builder()
+                .connection(write.transaction())
+                .build()
+                .update(row)
+                .await?;
+            let title = record_file_work(write, task, time).await?;
+            write.settle_store(id, Some(size as u64)).await?;
+            write.record(
+                WriteOperation::CompleteAgentFile,
+                &caller.tenant_id,
+                vec![refs],
+            );
+            completed(row, title)
+        })
+        .await
+}
+
+/// Checks the caller and covering tombstones on every whole or range read.
+pub async fn read_agent_file_content(
+    state: &LibraryState,
+    streams: &FileStreams,
+    caller: &Caller,
+    read: FileContentRead<'_>,
+) -> Result<AgentFileContent, AgentFileError> {
+    let row = state
+        .run_read(
+            caller,
+            "get_file_url",
+            CallTarget::Space(read.space),
+            async |handle| {
+                let row = completed_file(
+                    handle,
+                    caller,
+                    read.space,
+                    ItemRef::parse(KeyKind::File, read.key),
+                )
+                .await?;
+                version_location(&row.storage_key)?.ok_or(AgentFileError::NotFound)?;
+                check_scopes(handle.transaction(), caller, &row).await?;
+                Ok::<_, AgentFileError>(row)
+            },
+        )
+        .await?;
+    let location = version_location(&row.storage_key)?.ok_or(AgentFileError::NotFound)?;
+    let key = streams.keys.for_read(&scope_chain(caller, &row)?).await?;
+    let size = row.size.ok_or(AgentFileError::NotUploaded)? as u64;
+    let sealed_size = sealed_len(size);
+    let bytes = content_bytes(streams, &key, &location, sealed_size, read.range.clone()).await?;
+    Ok(AgentFileContent {
+        file_name: row.file_name,
+        size,
+        range: read.range,
+        bytes,
+    })
+}
+
+pub fn file_location_owners() -> Vec<Arc<dyn LocationOwner>> {
+    vec![Arc::new(FileLocations)]
+}
+pub fn file_purge_functions() -> Vec<Arc<dyn PurgeFunction>> {
+    vec![Arc::new(FilePurge)]
+}
+
+// A multipart write must finish before the one-day lifecycle and local orphan cleanup.
+pub(crate) const STORE_LIFETIME: Duration = Duration::from_secs(24 * 3600);
+const STORE_SWEEP_INTERVAL: Duration = Duration::from_secs(3600);
+const PURGE_FILES_LIMIT: u64 = 1000;
+
+#[derive(Clone, Debug, Serialize, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct Multipart {
+    header: Vec<u8>,
+    upload_id: Option<String>,
+    parts: Vec<Receipt>,
+    pending: Option<Pending>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct Receipt {
+    number: u32,
+    tag: String,
+    size: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct Pending {
+    offset: u64,
+    number: u32,
+    size: u64,
+    fingerprint: [u8; 32],
+}
+
+enum Overrun {
+    Declared,
+    Part,
+}
+enum Claim {
+    Changed(u64),
+    Progress(u64),
+    Upload(Upload, u32),
+}
+struct FileLocations;
+struct FilePurge;
+
+impl LocationOwner for FileLocations {
+    fn names<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        locations: &'a [String],
+    ) -> BoxFuture<'a, Result<HashSet<String>, StorageError>> {
+        async move {
+            Ok(AgentFileRepository::builder()
+                .connection(tx)
+                .build()
+                .referenced_locations(locations.to_vec())
+                .await
+                .map_err(|error| StorageError::Other(error.into()))?
+                .into_iter()
+                .collect())
+        }
+        .boxed()
+    }
+}
+
+impl PurgeFunction for FilePurge {
+    fn name(&self) -> &'static str {
+        "core.files"
+    }
+    fn scope_kind(&self) -> ScopeKind {
+        ScopeKind::Tenant
+    }
+    fn cause(&self) -> ErasureCause {
+        ErasureCause::Deletion
+    }
+    fn split<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        _scope: &'a Scope,
+        _after: Option<&'a str>,
+        _limit: u64,
+    ) -> BoxFuture<'a, Result<Vec<KeyRange>, StorageError>> {
+        async { Ok(Vec::new()) }.boxed()
+    }
+    fn replay<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        _part: &'a Value,
+    ) -> BoxFuture<'a, Result<(), StorageError>> {
+        async { Ok(()) }.boxed()
+    }
+    fn purge<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        request: &'a PurgeRequest<'a>,
+    ) -> BoxFuture<'a, Result<PurgeStep, StorageError>> {
+        async move {
+            let repo = AgentFileRepository::builder().connection(tx).build();
+            let rows = repo
+                .tenant_files(
+                    request.scope.id,
+                    request.from,
+                    request.to,
+                    PURGE_FILES_LIMIT,
+                )
+                .await
+                .map_err(storage_db)?;
+            let query = Query::select()
+                .expr_as(Expr::current_timestamp(), Alias::new("now"))
+                .to_owned();
+            let now: DateTime<Utc> = tx
+                .query_one(&query)
+                .await
+                .map_err(storage_db)?
+                .ok_or(StorageError::Corrupt)?
+                .try_get("", "now")
+                .map_err(storage_db)?;
+            // Every location needs its own durable bytes row before this batch deletes its owners.
+            for row in &rows {
+                if let Some(location) = version_location(&row.storage_key)
+                    .map_err(|error| StorageError::Other(error.into()))?
+                {
+                    // Replace a future upload deadline; a claimed bytes row is already due.
+                    take_bytes(tx, &location).await?;
+                    record_bytes(tx, &location, request.class, now.into()).await?;
+                }
+            }
+            repo.delete_ids(rows.iter().map(|row| row.id).collect())
+                .await
+                .map_err(storage_db)?;
+            Ok(PurgeStep {
+                done: rows.len() < PURGE_FILES_LIMIT as usize,
+                last_key: rows.last().map(|row| row.id.to_string()),
+            })
+        }
+        .boxed()
+    }
+}
+
+fn storage_db(error: sea_orm::DbErr) -> StorageError {
+    StorageError::Other(error.into())
+}
+
+async fn content_bytes(
+    streams: &FileStreams,
+    key: &ScopeKey,
+    location: &Location,
+    sealed_size: u64,
+    range: Option<Range<u64>>,
+) -> Result<ByteStream<'static>, AgentFileError> {
+    if let Some(range) = range {
+        let range = open_range(key, location, sealed_size, range)?;
+        let header = read_header(streams, location.as_str(), range.header.end).await?;
+        let frames = streams
+            .blobs
+            .read(
+                location.as_str(),
+                Some(range.frames.clone()),
+                range.frames.end - range.frames.start,
+            )
+            .await?;
+        Ok(range.open(header.into(), frames))
+    } else {
+        Ok(open(
+            key,
+            location,
+            sealed_size,
+            streams
+                .blobs
+                .read(location.as_str(), None, sealed_size)
+                .await?,
+        ))
+    }
+}
+
+async fn read_header(
+    streams: &FileStreams,
+    location: &str,
+    len: u64,
+) -> Result<Vec<u8>, StorageError> {
+    streams
+        .blobs
+        .read(location, Some(0..len), len)
+        .await?
+        .try_fold(Vec::new(), |mut all, chunk| async move {
+            all.extend_from_slice(&chunk);
+            Ok(all)
+        })
+        .await
+}
+
+fn multipart(row: &file::Model) -> Result<Multipart, AgentFileError> {
+    serde_json::from_value(row.multipart.clone().ok_or(StorageError::Corrupt)?)
+        .map_err(|error| AgentFileError::Internal(error.into()))
+}
+
+fn scope_chain(caller: &Caller, row: &file::Model) -> Result<ScopeChain, AgentFileError> {
+    Ok(ScopeChain::new(file_scopes(caller, row)?)?)
+}
+
+fn file_scopes(caller: &Caller, row: &file::Model) -> Result<Vec<Scope>, AgentFileError> {
+    Ok(vec![
+        Scope {
+            kind: ScopeKind::Tenant,
+            id: require_stored_id(&caller.tenant_id)?,
+        },
+        Scope {
+            kind: ScopeKind::Space,
+            id: row.space_id,
+        },
+        Scope {
+            kind: ScopeKind::Record,
+            id: row.task_id,
+        },
+        Scope {
+            kind: ScopeKind::File,
+            id: row.id,
+        },
+    ])
+}
+
+async fn check_scopes<C: ConnectionTrait>(
+    db: &C,
+    caller: &Caller,
+    row: &file::Model,
+) -> Result<(), AgentFileError> {
+    if !covering_tombstones(db, &file_scopes(caller, row)?)
+        .await?
+        .is_empty()
+    {
+        return Err(AgentFileError::VersionDeleted);
+    }
+    Ok(())
+}
+
+async fn read_store(
+    state: &LibraryState,
+    caller: &Caller,
+    target: TaskTarget<'_>,
+    key: &str,
+) -> Result<(space_task::Model, file::Model), AgentFileError> {
+    state
+        .run_read(
+            caller,
+            WriteOperation::CompleteAgentFile,
+            target.into(),
+            async |handle| {
+                caller.agent()?;
+                let found =
+                    checked_agent_file(OperationAccess::Read(handle), caller, target, key).await?;
+                if found.1.declared_size.is_none() {
+                    return Err(AgentFileError::NotFound);
+                }
+                check_scopes(handle.transaction(), caller, &found.1).await?;
+                Ok(found)
+            },
+        )
+        .await
+}
+
+fn part_open(row: &file::Model, offset: u64) -> Result<bool, AgentFileError> {
+    if row.declared_size.is_none() {
+        return Err(AgentFileError::NotFound);
+    }
+    if row.refused_at.is_some() {
+        return Err(AgentFileError::StoreEnded);
+    }
+    if row.completed_at.is_some() {
+        return Ok(false);
+    }
+    let now = now_millis()?;
+    if row
+        .expires_at
+        .is_none_or(|expires| wire_time(expires) <= now)
+    {
+        return Err(AgentFileError::StoreEnded);
+    }
+    if offset > row.received as u64 {
+        return Err(AgentFileError::StoreIncomplete {
+            received: row.received as u64,
+        });
+    }
+    Ok(offset == row.received as u64)
+}
+
+fn report_ready(row: &file::Model, sent: u64) -> Result<(), AgentFileError> {
+    if row.declared_size.is_none() {
+        return Err(AgentFileError::NotFound);
+    }
+    if row.refused_at.is_some() {
+        return Err(
+            if row.end_code.as_deref() == Some(AgentFileError::LargerThanDeclared.code()) {
+                AgentFileError::LargerThanDeclared
+            } else {
+                AgentFileError::StoreEnded
+            },
+        );
+    }
+    if row.completed_at.is_some() {
+        return Ok(());
+    }
+    part_open(row, row.received as u64)?;
+    if sent < row.received as u64 {
+        return Err(AgentFileError::SentBelowReceived {
+            received: row.received as u64,
+        });
+    }
+    if sent > row.received as u64
+        || sent < row.declared_size.ok_or(AgentFileError::NotFound)? as u64
+    {
+        return Err(AgentFileError::StoreIncomplete {
+            received: row.received as u64,
+        });
+    }
+    Ok(())
+}
+
+fn counted<'a>(
+    body: ByteStream<'a>,
+    row: &file::Model,
+    offset: u64,
+    overrun: Arc<OnceLock<Overrun>>,
+) -> ByteStream<'a> {
+    let remaining = (row.declared_size.unwrap_or(0) as u64).saturating_sub(offset);
+    let limit = PART_SIZE_LIMIT.min(remaining);
+    let mut received = 0;
+    body.map(move |chunk| {
+        let chunk = chunk?;
+        received += chunk.len() as u64;
+        if received > limit {
+            let _ = overrun.set(if PART_SIZE_LIMIT < remaining {
+                Overrun::Part
+            } else {
+                Overrun::Declared
+            });
+            return Err(StorageError::TooLarge { limit });
+        }
+        Ok(chunk)
+    })
+    .boxed()
+}
+
+async fn send_part(
+    state: &LibraryState,
+    streams: &FileStreams,
+    caller: &Caller,
+    part: &StorePart<'_>,
+    sealed: SealedPart,
+) -> Result<StoreProgress, AgentFileError> {
+    let (_, row) = read_store(state, caller, part.target, part.key).await?;
+    if !part_open(&row, part.offset)? {
+        return Ok(StoreProgress {
+            received: row.received as u64,
+        });
+    }
+    let current = multipart(&row)?;
+    let ours = if current.upload_id.is_none() {
+        Some(streams.blobs.create_multipart(&row.storage_key).await?)
+    } else {
+        None
+    };
+    let claimed = state
+        .run_write(async |write| claim_part(write, caller, part, &sealed, ours.as_ref()).await)
+        .await;
+    let adopted = claimed.as_ref().is_ok_and(|(_, adopted)| *adopted);
+    if !adopted
+        && let Some(ours) = &ours
+        && let Err(error) = streams.blobs.abort(ours).await
+    {
+        tracing::warn!(%error, "unused multipart abort failed");
+    }
+    let (claim, _) = claimed?;
+    let (upload, number) = match claim {
+        Claim::Changed(received) => return Err(AgentFileError::PartChanged { received }),
+        Claim::Progress(received) => return Ok(StoreProgress { received }),
+        Claim::Upload(upload, number) => (upload, number),
+    };
+    let receipt = streams
+        .blobs
+        .put_part(&upload, number, sealed.bytes.clone())
+        .await?;
+    state
+        .run_write(async |write| commit_part(write, caller, part, &sealed, receipt).await)
+        .await
+}
+
+async fn commit_part(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    part: &StorePart<'_>,
+    sealed: &SealedPart,
+    receipt: Part,
+) -> Result<StoreProgress, AgentFileError> {
+    let number = receipt.number;
+    write
+        .begin_operation(
+            caller,
+            WriteOperation::CompleteAgentFile,
+            part.target.into(),
+        )
+        .await??;
+    let (_, row) = checked_agent_file(write.access(), caller, part.target, part.key).await?;
+    check_scopes(write.transaction(), caller, &row).await?;
+    if !part_open(&row, part.offset)? {
+        write.finish_without_record();
+        return Ok(StoreProgress {
+            received: row.received as u64,
+        });
+    }
+    let mut state = multipart(&row)?;
+    if state
+        .pending
+        .as_ref()
+        .is_some_and(|p| p.offset == part.offset && p.fingerprint == sealed.fingerprint)
+    {
+        state.parts.push(Receipt {
+            number,
+            tag: receipt.tag,
+            size: sealed.plain_len,
+        });
+        state.pending = None;
+        let mut updated = row.clone().into_active_model();
+        updated.received = Set(row.received + sealed.plain_len as i64);
+        updated.multipart = Set(Some(
+            serde_json::to_value(state).map_err(anyhow::Error::from)?,
+        ));
+        AgentFileRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .update(updated)
+            .await?;
+        write.finish_without_record();
+        return Ok(StoreProgress {
+            received: row.received as u64 + sealed.plain_len,
+        });
+    }
+    write.finish_without_record();
+    Ok(StoreProgress {
+        received: row.received as u64,
+    })
+}
+
+async fn claim_part(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    part: &StorePart<'_>,
+    sealed: &SealedPart,
+    ours: Option<&Upload>,
+) -> Result<(Claim, bool), AgentFileError> {
+    write
+        .begin_operation(
+            caller,
+            WriteOperation::CompleteAgentFile,
+            part.target.into(),
+        )
+        .await??;
+    let (_, row) = checked_agent_file(write.access(), caller, part.target, part.key).await?;
+    check_scopes(write.transaction(), caller, &row).await?;
+    write.finish_without_record();
+    if !part_open(&row, part.offset)? {
+        return Ok((Claim::Progress(row.received as u64), false));
+    }
+    let mut multipart = multipart(&row)?;
+    // Differing ciphertext must never leave the server under the same key and frame nonce.
+    if multipart
+        .pending
+        .as_ref()
+        .is_some_and(|p| p.fingerprint != sealed.fingerprint)
+    {
+        return Ok((Claim::Changed(row.received as u64), false));
+    }
+    let adopted = multipart.upload_id.is_none();
+    if adopted {
+        multipart.upload_id = Some(ours.ok_or(StorageError::Corrupt)?.upload_id.clone());
+    }
+    let number = multipart
+        .pending
+        .as_ref()
+        .map_or(multipart.parts.len() as u32 + 1, |p| p.number);
+    multipart.pending = Some(Pending {
+        offset: part.offset,
+        number,
+        size: sealed.plain_len,
+        fingerprint: sealed.fingerprint,
+    });
+    let upload = Upload {
+        location: row.storage_key.clone(),
+        upload_id: multipart.upload_id.clone().ok_or(StorageError::Corrupt)?,
+    };
+    let mut row = row.into_active_model();
+    row.multipart = Set(Some(
+        serde_json::to_value(multipart).map_err(anyhow::Error::from)?,
+    ));
+    AgentFileRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(row)
+        .await?;
+    Ok((Claim::Upload(upload, number), adopted))
+}
+
+async fn end_oversized(
+    state: &LibraryState,
+    streams: &FileStreams,
+    caller: &Caller,
+    part: &StorePart<'_>,
+) -> Result<StoreProgress, AgentFileError> {
+    let row = state
+        .run_write(async |write| {
+            write
+                .begin_operation(caller, WriteOperation::RefuseAgentFile, part.target.into())
+                .await??;
+            let (_, row) =
+                checked_agent_file(write.access(), caller, part.target, part.key).await?;
+            check_scopes(write.transaction(), caller, &row).await?;
+            if row.completed_at.is_some() || row.refused_at.is_some() {
+                write.finish_without_record();
+                return Ok::<_, AgentFileError>(row);
+            }
+            end_store(
+                write,
+                &row,
+                &caller.tenant_id,
+                AgentFileError::LargerThanDeclared.code(),
+                WriteOperation::RefuseAgentFile,
+            )
+            .await?;
+            Ok(row)
+        })
+        .await?;
+    if row.completed_at.is_some() {
+        return Ok(StoreProgress {
+            received: row.received as u64,
+        });
+    }
+    if row.refused_at.is_some()
+        && row.end_code.as_deref() != Some(AgentFileError::LargerThanDeclared.code())
+    {
+        return Err(AgentFileError::StoreEnded);
+    }
+    if let Err(error) = streams.blobs.delete(&row.storage_key).await {
+        tracing::warn!(%error, "ended store deletion failed");
+    }
+    Err(AgentFileError::LargerThanDeclared)
+}
+
+async fn finish_object(
+    streams: &FileStreams,
+    caller: &Caller,
+    row: &file::Model,
+) -> Result<(), AgentFileError> {
+    let state = multipart(row)?;
+    let location = version_location(&row.storage_key)?.ok_or(AgentFileError::NotFound)?;
+    let header = ObjectHeader::from_bytes(&state.header)?;
+    let result = if row.declared_size == Some(0) {
+        let key = streams.keys.for_write(&scope_chain(caller, row)?).await?;
+        let sealed = seal_part(
+            &key,
+            &location,
+            &header,
+            PartBounds {
+                offset: 0,
+                object_len: 0,
+            },
+            stream::empty().boxed(),
+        )
+        .await?;
+        streams.blobs.create(&row.storage_key, sealed.bytes).await
+    } else {
+        let parts = state
+            .parts
+            .into_iter()
+            .map(|p| Part {
+                number: p.number,
+                tag: p.tag,
+            })
+            .collect();
+        streams
+            .blobs
+            .complete(
+                &Upload {
+                    location: row.storage_key.clone(),
+                    upload_id: state.upload_id.ok_or(StorageError::Corrupt)?,
+                },
+                parts,
+            )
+            .await
+    };
+    if let Err(original) = result {
+        let probe = read_header(streams, &row.storage_key, header.as_bytes().len() as u64).await;
+        match probe {
+            Ok(bytes) if bytes == header.as_bytes() => return Ok(()),
+            Err(error) => tracing::warn!(%error, "completed object probe failed"),
+            Ok(_) => {}
+        }
+        return Err(original.into());
+    }
+    Ok(())
+}
+
+async fn end_store(
+    write: &mut Write<'_>,
+    row: &file::Model,
+    tenant: &str,
+    code: &str,
+    operation: WriteOperation,
+) -> Result<(), AgentFileError> {
+    let mut model = row.clone().into_active_model();
+    model.refused_at = Set(Some(stored_time(now_millis()?)?));
+    model.end_code = Set(Some(code.to_owned()));
+    AgentFileRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(model)
+        .await?;
+    write.settle_store(row.id, None).await?;
+    write.record(operation, tenant, vec![agent_file_refs(row)]);
+    Ok(())
+}
+
+async fn end_abandoned_store(
+    write: &mut Write<'_>,
+    now: SystemTime,
+) -> Result<bool, AgentFileError> {
+    write.begin_server_operation()?;
+    let repo = AgentFileRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let Some(row) = repo
+        .expired_store(DateTime::<Utc>::from(now).fixed_offset())
+        .await?
+    else {
+        write.finish_without_record();
+        return Ok(false);
+    };
+    let space = SpaceRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_id(&row.space_id.to_string())
+        .await?
+        .ok_or(AgentFileError::NotFound)?;
+    end_store(
+        write,
+        &row,
+        &space.tenant_id.to_string(),
+        AgentFileError::StoreEnded.code(),
+        WriteOperation::EndAbandonedStores,
+    )
+    .await?;
+    Ok(true)
+}
+
+fn version_location(value: &str) -> Result<Option<Location>, AgentFileError> {
+    let Some((prefix, object)) = value.rsplit_once('/') else {
+        return Ok(None);
+    };
+    let Some((prefix, "versions")) = prefix.rsplit_once('/') else {
+        return Ok(None);
+    };
+    let Some((prefix, tenant)) = prefix.rsplit_once('/') else {
+        return Ok(None);
+    };
+    let Some((root, "tenants")) = prefix.rsplit_once('/') else {
+        return Ok(None);
+    };
+    let (Ok(tenant), Ok(object)) = (tenant.parse(), object.parse()) else {
+        return Ok(None);
+    };
+    let location = Location::new(
+        &Root::new(root)?,
+        &Scope {
+            kind: ScopeKind::Tenant,
+            id: tenant,
+        },
+        ObjectKind::Versions,
+        object,
+    )?;
+    Ok((location.as_str() == value).then_some(location))
+}

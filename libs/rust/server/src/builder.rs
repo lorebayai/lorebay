@@ -17,7 +17,8 @@ use lorebay_auth::{
 };
 use lorebay_core::{
     AllowAll, AuditLog, CallerPolicy, ChangeConsumer, Entitlements, EventWake, EventWakeJob,
-    LibraryState, default_entitlements, log_jobs, register_positions,
+    LibraryState, default_entitlements, file_location_owners, file_purge_functions, log_jobs,
+    register_positions,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, MigrateError, migrate};
 use lorebay_http::{DatabaseRateLimitStore, RateLimitStore, default_rate_limit_store};
@@ -352,8 +353,13 @@ impl ServerBuilder {
         let types = TypeRegistry::new([core_types(), take(&mut self.notification_types)].concat())
             .map_err(ServerError::NotificationType)?;
         let erasure = ErasureRegistry::new(
-            [purge_functions(), take(&mut self.purge_functions)].concat(),
-            Vec::new(),
+            [
+                purge_functions(),
+                file_purge_functions(),
+                take(&mut self.purge_functions),
+            ]
+            .concat(),
+            file_location_owners(),
         )
         .map_err(purge_failure)?;
         self.parts.insert(Arc::new(types));

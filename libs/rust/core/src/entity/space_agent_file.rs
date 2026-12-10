@@ -24,6 +24,14 @@ pub struct Model {
     pub created_at: DateTimeWithTimeZone,
     pub completed_at: Option<DateTimeWithTimeZone>,
     pub refused_at: Option<DateTimeWithTimeZone>,
+    pub scanned: bool,
+    pub declared_size: Option<i64>,
+    pub received: i64,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub multipart: Option<Json>,
+    pub expires_at: Option<DateTimeWithTimeZone>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub end_code: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

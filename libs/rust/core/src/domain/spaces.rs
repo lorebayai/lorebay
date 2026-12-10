@@ -213,6 +213,7 @@ pub(crate) async fn create_begun_space(
         .lock_for_person_change(&caller.tenant_id)
         .await?
         .ok_or(TenantError::NotFound)?;
+    super::tenants::refuse_erased_tenant(write.transaction(), &caller.tenant_id).await?;
     let caller_person = PersonRepository::builder()
         .connection(write.transaction())
         .build()

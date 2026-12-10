@@ -27,7 +27,7 @@ checks = [
   { id = "C20", fixed_by = 357, state = "pending", run = "git grep -qF 'reads gates from discovery capabilities' -- 'tests/e2e/*.ts'" },
   { id = "C21", fixed_by = 356, state = "pending", run = "cargo build --locked -p lorebay-server --example reference_host" },
   { id = "C22", fixed_by = 357, state = "pending", run = "git grep -qF web_pages_served_by_web_process -- tests/deploy" },
-  { id = "C23", fixed_by = 350, state = "pending", run = "cargo test --locked orphan_scan_lists_only_storage_root" },
+  { id = "C23", fixed_by = 350, state = "enforced", run = "cargo test --locked orphan_scan_lists_only_storage_root" },
   { id = "C24", fixed_by = 341, state = "enforced", run = "cargo test --locked one_migration_lock_one_ordered_run" },
   { id = "C25", fixed_by = 356, state = "pending", run = "cargo test --locked rate_limiter_conformance && cargo test --locked job_lease_conformance" },
   { id = "C27", fixed_by = 357, state = "pending", run = '''test -z "$(git ls-files -- 'tests/e2e/*.py')"''' },

@@ -192,6 +192,7 @@ impl Entitlements for Unlimited {
             | WriteOperation::DeleteTask
             | WriteOperation::DeleteTenant
             | WriteOperation::DeleteUnusedClients
+            | WriteOperation::EndAbandonedStores
             | WriteOperation::RefuseAgentFile
             | WriteOperation::RegisterAgentFile
             | WriteOperation::RejectPersonRequest

@@ -1,16 +1,39 @@
 use std::ops::Range;
 
 use aws_lc_rs::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce};
+use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::hkdf::{HKDF_SHA256, Salt};
 use aws_lc_rs::rand;
 use bytes::Bytes;
 use futures_util::{StreamExt, TryStreamExt, stream};
+use typed_builder::TypedBuilder;
 use zeroize::Zeroizing;
 
 use crate::keys::{KEY_LEN, TAG_LEN, cipher, framed, storage_error};
 use crate::{ByteStream, Location, ScopeKey, StorageError};
 
 pub const FRAME_LEN: usize = 64 * 1024;
+
+/// A validated object header shared by every part of one object.
+#[derive(Clone, Debug)]
+pub struct ObjectHeader([u8; HEADER_LEN]);
+
+/// The plaintext offset and declared length of a part's object.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct PartBounds {
+    pub offset: u64,
+    pub object_len: u64,
+}
+
+/// One sealed part and the SHA-256 fingerprint of its sealed bytes.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SealedPart {
+    pub bytes: Bytes,
+    pub plain_len: u64,
+    pub fingerprint: [u8; 32],
+}
 
 /// A checked plaintext range and the header and frame reads needed to open it.
 #[derive(Clone, Debug)]
@@ -28,6 +51,27 @@ pub struct SealedRange {
     layout: Layout,
     first: u64,
     end: u64,
+}
+
+impl ObjectHeader {
+    pub fn new() -> Result<Self, StorageError> {
+        let mut bytes = [0; HEADER_LEN];
+        bytes[..MAGIC.len()].copy_from_slice(MAGIC);
+        rand::fill(&mut bytes[MAGIC.len()..]).map_err(|error| StorageError::Other(error.into()))?;
+        Ok(Self(bytes))
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, StorageError> {
+        let bytes: [u8; HEADER_LEN] = bytes.try_into().map_err(|_| StorageError::Corrupt)?;
+        if &bytes[..MAGIC.len()] != MAGIC {
+            return Err(StorageError::Corrupt);
+        }
+        Ok(Self(bytes))
+    }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
 }
 
 impl SealedRange {
@@ -70,9 +114,63 @@ pub fn seal<'a>(key: &ScopeKey, location: &Location, plain: ByteStream<'a>) -> B
         location: location.clone(),
         cipher: None,
         index: 0,
+        end: None,
         done: false,
     };
     stream::try_unfold(state, SealState::next).boxed()
+}
+
+/// Seals whole frames from an aligned offset; only the declared final frame is marked last.
+/// InvalidRange refuses an unaligned offset, a short partial frame or bytes past object_len.
+pub async fn seal_part(
+    key: &ScopeKey,
+    location: &Location,
+    header: &ObjectHeader,
+    bounds: PartBounds,
+    plain: ByteStream<'_>,
+) -> Result<SealedPart, StorageError> {
+    let invalid = || StorageError::InvalidRange {
+        range: bounds.offset..bounds.object_len,
+        plain_len: bounds.object_len,
+    };
+    if !bounds.offset.is_multiple_of(FRAME_LEN as u64) || bounds.offset > bounds.object_len {
+        return Err(invalid());
+    }
+    let state = SealState {
+        reader: Reader::new(plain),
+        key: key.clone(),
+        location: location.clone(),
+        cipher: Some(object_cipher(key, location, header.as_bytes())?),
+        index: bounds.offset / FRAME_LEN as u64,
+        end: Some(bounds.object_len),
+        done: false,
+    };
+    let mut frames = stream::try_unfold(state, SealState::next).boxed();
+    let mut bytes = Vec::new();
+    if bounds.offset == 0 {
+        bytes.extend_from_slice(header.as_bytes());
+    }
+    let mut plain_len = 0;
+    while let Some(frame) = frames.try_next().await? {
+        plain_len += frame.len() as u64 - TAG_LEN as u64;
+        bytes.extend_from_slice(&frame);
+    }
+    let end = bounds.offset.checked_add(plain_len).ok_or_else(invalid)?;
+    if end > bounds.object_len
+        || (plain_len == 0 && bounds.object_len != 0)
+        || (end < bounds.object_len && !plain_len.is_multiple_of(FRAME_LEN as u64))
+    {
+        return Err(invalid());
+    }
+    let fingerprint = digest(&SHA256, &bytes)
+        .as_ref()
+        .try_into()
+        .map_err(|_| StorageError::Corrupt)?;
+    Ok(SealedPart {
+        bytes: bytes.into(),
+        plain_len,
+        fingerprint,
+    })
 }
 
 /// Refuses missing, trailing, relocated or reordered bytes, including an unauthenticated last frame.
@@ -176,6 +274,7 @@ struct SealState<'a> {
     location: Location,
     cipher: Option<LessSafeKey>,
     index: u64,
+    end: Option<u64>,
     done: bool,
 }
 
@@ -278,15 +377,27 @@ impl<'a> SealState<'a> {
             return Ok(None);
         }
         if self.cipher.is_none() {
-            let mut header = vec![0; HEADER_LEN];
-            header[..MAGIC.len()].copy_from_slice(MAGIC);
-            rand::fill(&mut header[MAGIC.len()..])
-                .map_err(|error| StorageError::Other(error.into()))?;
-            self.cipher = Some(object_cipher(&self.key, &self.location, &header)?);
-            return Ok(Some((Bytes::from(header), self)));
+            let header = ObjectHeader::new()?;
+            self.cipher = Some(object_cipher(&self.key, &self.location, header.as_bytes())?);
+            return Ok(Some((Bytes::copy_from_slice(header.as_bytes()), self)));
         }
         let mut bytes = self.reader.take(FRAME_LEN).await?;
-        let last = !self.reader.has_more().await?;
+        if bytes.is_empty() && self.end.is_some_and(|end| end != 0) {
+            return Ok(None);
+        }
+        let last = match self.end {
+            Some(end) => {
+                let position = self.index * FRAME_LEN as u64 + bytes.len() as u64;
+                if position > end || (position < end && bytes.len() != FRAME_LEN) {
+                    return Err(StorageError::InvalidRange {
+                        range: self.index * FRAME_LEN as u64..position,
+                        plain_len: end,
+                    });
+                }
+                position == end
+            }
+            None => !self.reader.has_more().await?,
+        };
         let aad = frame_aad(&self.location, self.index, last)?;
         self.cipher
             .as_ref()
@@ -294,6 +405,12 @@ impl<'a> SealState<'a> {
             .seal_in_place_append_tag(nonce(self.index), Aad::from(aad), &mut bytes)
             .map_err(|_| StorageError::Corrupt)?;
         self.index = self.index.checked_add(1).ok_or(StorageError::Corrupt)?;
+        if last && self.end.is_some() && self.reader.has_more().await? {
+            return Err(StorageError::InvalidRange {
+                range: 0..self.end.unwrap_or(0).saturating_add(1),
+                plain_len: self.end.unwrap_or(0),
+            });
+        }
         self.done = last;
         Ok(Some((Bytes::from(bytes), self)))
     }

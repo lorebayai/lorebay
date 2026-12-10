@@ -85,6 +85,8 @@ that depends on a crate under `libs/rust/` can observe.
   `lorebayd` serves no device verification page.
 - The device request read answers `device_name` and the caller's own
   namespace.
+- The server registers Core's saved file locations and tenant file purge
+  with its erasure registry.
 - **Breaking:** auth routes (`/v1/sign-in`, `/v1/sign-in/refresh`,
   `/v1/authorization-request`, `/v1/authorization-decision`, `/v1/me/sessions`
   and device request approval) and `VerifiedCaller` answer contract
@@ -373,6 +375,27 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** Core refuses erased tenants on live-tenant reads, changes
+  and space creation, as it refuses deleted tenants. Tenant lists omit
+  erased tenants, and reads or changes to one return not found.
+- **Breaking:** Core adds declared-size file stores and streams: `FileStreams`,
+  `NewAgentFileStore`, `StorePart`, `StoreReport`, `FileContentRead`,
+  `AgentFileStore`, `StoreProgress`, `AgentFileContent`, their four stream
+  operations and the inline, part and store limits. The file create-migration
+  adds `scanned`, `declared_size`, `received`, `multipart`, `expires_at` and
+  `end_code`; `AgentFile` exposes `scanned` to library callers and omits
+  it from serialized legacy file results. Task deletion releases unfinished
+  store reservations, and legacy abandonment cleanup excludes stream stores.
+  Tenant file purges make unfinished stores' bytes due immediately.
+- **Breaking:** `AgentFileError` adds `FileTooLarge`, `LargerThanDeclared`,
+  `PartChanged`, `PartMisaligned`, `PartTooLarge`, `SentBelowReceived`,
+  `Storage`, `StoreEnded`, `StoreIncomplete` and `VersionDeleted`.
+- **Breaking:** `WriteOperation::EndAbandonedStores` emits `file.store_ended`;
+  Core's `jobs()` includes the hourly `EndAbandonedStoresJob`.
+  `file_purge_functions` and `file_location_owners` register tenant file
+  cleanup and saved locations with the server's erasure registry.
+- Added: Storage's `ObjectHeader`, `PartBounds`, `SealedPart` and `seal_part`
+  seal aligned parts under one header into a single readable object.
 - **Breaking:** `create_space`, `create_space_as_owner` and `Unlimited`'s
   bounded-space allowance check lock the tenant `FOR NO KEY UPDATE` on
   Postgres rather than `FOR UPDATE`, so concurrent `FOR KEY SHARE` writes and

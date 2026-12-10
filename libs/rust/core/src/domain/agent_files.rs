@@ -1,3 +1,4 @@
+use lorebay_storage::StorageError;
 use sea_orm::{DbErr, IntoActiveModel, Set};
 use serde::Serialize;
 use thiserror::Error;
@@ -31,18 +32,38 @@ pub enum AgentFileError {
     Caller(#[from] CallerError),
     #[error(transparent)]
     Database(#[from] DbErr),
+    #[error("The file exceeds the store size limit")]
+    FileTooLarge,
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
+    #[error("The file is larger than its declared size")]
+    LargerThanDeclared,
     #[error("File not found")]
     NotFound,
     #[error("The file content has not been uploaded")]
     NotUploaded,
+    #[error("The unfinished part has different bytes")]
+    PartChanged { received: u64 },
+    #[error("A part before the last must contain whole frames and be at least 5 MiB")]
+    PartMisaligned,
+    #[error("The part exceeds the size limit")]
+    PartTooLarge,
     #[error("The file registration was refused; register a new file")]
     Refused,
+    #[error("The reported size is below the received bytes")]
+    SentBelowReceived { received: u64 },
+    #[error(transparent)]
+    Storage(StorageError),
+    #[error("The store has ended")]
+    StoreEnded,
+    #[error("The store is incomplete")]
+    StoreIncomplete { received: u64 },
     #[error(transparent)]
     Tenant(#[from] TenantError),
     #[error("The file content exceeds the size limit")]
     TooLarge,
+    #[error("The file version was deleted")]
+    VersionDeleted,
 }
 
 #[derive(Clone, Debug)]
@@ -61,6 +82,8 @@ pub struct AgentFile {
     pub file_name: String,
     pub summary: String,
     pub size: i64,
+    #[serde(skip_serializing)]
+    pub scanned: bool,
     pub created_at: i64,
     pub completed_at: i64,
 }
@@ -143,6 +166,7 @@ impl TryFrom<agent_file::Model> for AgentFile {
             .agent_name(model.agent_name)
             .file_name(model.file_name)
             .summary(model.summary)
+            .scanned(model.scanned)
             .size(
                 model
                     .size
@@ -164,12 +188,32 @@ impl From<SpaceAccessError> for AgentFileError {
     }
 }
 
+impl From<StorageError> for AgentFileError {
+    fn from(error: StorageError) -> Self {
+        match error {
+            StorageError::ScopeErased(_) => Self::VersionDeleted,
+            error => Self::Storage(error),
+        }
+    }
+}
+
 impl AgentFileError {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::Access(error) => error.code(),
             Self::Caller(error) => error.code(),
             Self::Database(_) | Self::Internal(_) => "server.internal",
+            Self::FileTooLarge => "file.too_large",
+            Self::LargerThanDeclared => "file.larger_than_declared",
+            Self::PartChanged { .. } => "file.part_changed",
+            Self::PartMisaligned => "file.part_misaligned",
+            Self::PartTooLarge => "validation.payload_too_large",
+            Self::SentBelowReceived { .. } => "validation.failed",
+            Self::Storage(StorageError::KeysUnavailable { .. }) => "storage.keys_unavailable",
+            Self::Storage(_) => "server.internal",
+            Self::StoreEnded => "file.store_ended",
+            Self::StoreIncomplete { .. } => "file.store_incomplete",
+            Self::VersionDeleted => "file.version_deleted",
             Self::NotFound => "agent_file.not_found",
             Self::NotUploaded => "agent_file.not_uploaded",
             Self::Refused => "agent_file.refused",
@@ -280,7 +324,7 @@ pub async fn register_agent_file(
         .begin_operation(caller, WriteOperation::RegisterAgentFile, target.into())
         .await??;
     caller.agent()?;
-    let (file, task_title) = insert_registration(write, caller, target, input).await?;
+    let (file, task_title) = insert_registration(write, caller, target, input, None).await?;
     Ok(AgentFileRegistration::builder()
         .id(file.id.to_string())
         .key(format_key(KeyKind::File, file.number))
@@ -393,15 +437,7 @@ pub async fn complete_agent_file(
         .build()
         .update(current)
         .await?;
-    let title = task.title.clone();
-    let mut task = task.into_active_model();
-    task.work_recorded = Set(1);
-    task.last_activity_at = Set(stored_time(time)?);
-    TaskRepository::builder()
-        .connection(transaction)
-        .build()
-        .update(task)
-        .await?;
+    let title = record_file_work(write, task, time).await?;
     let refs = agent_file_refs(&current);
     let result = completed(current, title)?;
     write.record(
@@ -412,11 +448,29 @@ pub async fn complete_agent_file(
     Ok(AgentFileCompletion::Completed(result))
 }
 
-async fn insert_registration(
+pub(super) async fn record_file_work(
+    write: &Write<'_>,
+    task: task::Model,
+    time: i64,
+) -> Result<String, AgentFileError> {
+    let title = task.title.clone();
+    let mut task = task.into_active_model();
+    task.work_recorded = Set(1);
+    task.last_activity_at = Set(stored_time(time)?);
+    TaskRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(task)
+        .await?;
+    Ok(title)
+}
+
+pub(super) async fn insert_registration(
     write: &mut Write<'_>,
     caller: &Caller,
     target: TaskTarget<'_>,
     input: NewAgentFile,
+    store: Option<agent_file::ActiveModel>,
 ) -> Result<(agent_file::Model, String), AgentFileError> {
     let task = check_task(
         write.access(),
@@ -440,22 +494,33 @@ async fn insert_registration(
         .build()
         .take_number(&space_id.to_string(), space::Column::NextAgentFileNumber)
         .await?;
+    let store = store.unwrap_or_default();
     let file = AgentFileRepository::builder()
         .connection(transaction)
         .build()
         .insert(agent_file::ActiveModel {
-            id: Set(primary_key()),
+            id: if store.id.is_set() {
+                store.id
+            } else {
+                Set(primary_key())
+            },
             space_id: Set(space_id),
             task_id: Set(task_id),
             agent_name: Set(caller.agent()?.to_owned()),
             number: Set(number),
             file_name: Set(input.file_name.into()),
             summary: Set(input.summary.into()),
-            storage_key: Set(primary_key().to_string()),
+            storage_key: if store.storage_key.is_set() {
+                store.storage_key
+            } else {
+                Set(primary_key().to_string())
+            },
             size: Set(None),
             created_at: Set(stored_time(now_millis()?)?),
             completed_at: Set(None),
             refused_at: Set(None),
+            scanned: Set(false),
+            ..store
         })
         .await?;
     write.record(
@@ -494,7 +559,7 @@ async fn stored_size(state: &LibraryState, location: &str) -> Result<u64, AgentF
         .ok_or(AgentFileError::NotUploaded)
 }
 
-async fn checked_agent_file(
+pub(super) async fn checked_agent_file(
     access: OperationAccess<'_>,
     caller: &Caller,
     target: TaskTarget<'_>,
@@ -515,7 +580,7 @@ async fn checked_agent_file(
     Ok((task, agent_file))
 }
 
-fn completed(
+pub(super) fn completed(
     agent_file: agent_file::Model,
     task_title: String,
 ) -> Result<AgentFileCompleted, AgentFileError> {
@@ -548,7 +613,7 @@ async fn require_live_owner(
     Ok(require_live_tenant(handle.transaction(), &space.tenant_id.to_string()).await?)
 }
 
-async fn completed_file(
+pub(super) async fn completed_file(
     handle: OperationHandle<'_>,
     caller: &Caller,
     space: &str,

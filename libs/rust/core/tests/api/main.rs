@@ -18,6 +18,11 @@ use helpers::{
     wait_until_after, with_postgres,
 };
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "integration fixture assertions must fail the scenario"
+)]
+mod agent_file_stores;
 mod cleanups;
 #[expect(
     clippy::unwrap_used,
