@@ -5,7 +5,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 
-use crate::constants::{CLI_CANCELLED, DATA, META};
+use crate::constants::CLI_CANCELLED;
 
 use crate::args::OutputMode;
 use crate::error::{Failure, Result};
@@ -30,6 +30,7 @@ pub(crate) struct Fields {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct Outcome {
     pub body: Value,
+    shape: JsonShape,
     pub human: Arc<dyn Render>,
     #[builder(default = None)]
     pub next: Option<String>,
@@ -61,14 +62,21 @@ impl Outcome {
     pub fn new(body: Value, human: impl Render + 'static) -> Self {
         Self {
             body,
+            shape: JsonShape::Record,
             human: Arc::new(human),
             next: None,
         }
     }
 
+    pub fn list(items: Vec<Value>, human: impl Render + 'static) -> Self {
+        let mut outcome = Self::new(Value::Array(items), human);
+        outcome.shape = JsonShape::List;
+        outcome
+    }
+
     pub fn completion(message: &'static str) -> Self {
         Self::new(
-            json!({(DATA): null, (META): {}}),
+            json!({"detail": message}),
             Completion::builder().message(message).build(),
         )
     }
@@ -95,14 +103,29 @@ impl Render for Table {
 }
 
 pub(crate) fn success(mode: OutputMode, outcome: Outcome) -> Result<()> {
-    let text = match mode {
-        OutputMode::Human => outcome.human.human(),
-        OutputMode::Json => outcome.body.to_string(),
-    };
-    if let Some(next) = outcome.next {
-        hint(&next)?;
+    let mut stdout = io::stdout().lock();
+    match mode {
+        OutputMode::Human => {
+            writeln!(stdout, "{}", outcome.human.human())?;
+            if let Some(next) = outcome.next {
+                hint(&format!("Next page: {next}"))?;
+            }
+        }
+        OutputMode::Json => {
+            if matches!(outcome.shape, JsonShape::List) {
+                if let Some(items) = outcome.body.as_array() {
+                    for item in items {
+                        writeln!(stdout, "{item}")?;
+                    }
+                }
+            } else {
+                writeln!(stdout, "{}", outcome.body)?;
+            }
+            if let Some(next) = outcome.next {
+                writeln!(stdout, "{}", json!({"next": next}))?;
+            }
+        }
     }
-    writeln!(io::stdout().lock(), "{text}")?;
     Ok(())
 }
 
@@ -154,6 +177,12 @@ pub(crate) fn safe(text: &str) -> String {
 
 pub(crate) fn shell_word(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+#[derive(Clone, Debug)]
+enum JsonShape {
+    List,
+    Record,
 }
 
 const COLUMN_SEPARATOR: &str = "\t";

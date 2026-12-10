@@ -10,8 +10,9 @@ use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 use tokio::time::{Instant, sleep};
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
-use crate::constants::{CLI_CREDENTIALS, CLI_TIMEOUT, CREDENTIALS_FILE};
+use crate::constants::{CLI_CREDENTIALS, CLI_TIMEOUT, CLI_USAGE, CREDENTIALS_FILE};
 
 use crate::error::{Failure, Result};
 
@@ -27,6 +28,10 @@ pub(crate) struct Bases {
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct CliSignIn {
+    pub id: Uuid,
+    pub namespace: String,
+    pub surfaces: Vec<String>,
+    pub pending: Vec<PendingWrite>,
     pub bases: Bases,
     pub token_endpoint: String,
     pub access_token: Secret<String>,
@@ -38,6 +43,22 @@ pub(crate) struct CliSignIn {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct Store {
     pub directory: PathBuf,
+    pub namespace: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct Saved {
+    pub current_server: Option<String>,
+    pub sign_ins: Vec<CliSignIn>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct PendingWrite {
+    pub command: Vec<String>,
+    pub key: Uuid,
+    pub created_at: u64,
 }
 
 impl Store {
@@ -61,7 +82,7 @@ impl Store {
                     )
                 })?,
         };
-        Ok(Self::builder().directory(directory).build())
+        Ok(Self::builder().directory(directory).namespace(None).build())
     }
 
     pub async fn lock(&self) -> Result<File> {
@@ -95,13 +116,43 @@ impl Store {
     }
 
     pub fn load(&self) -> Result<Option<CliSignIn>> {
+        let saved = self.read()?;
+        let entries: Vec<_> = saved
+            .sign_ins
+            .iter()
+            .filter(|entry| {
+                Some(&entry.bases.api) == saved.current_server.as_ref()
+                    && self
+                        .namespace
+                        .as_ref()
+                        .is_none_or(|ns| ns == &entry.namespace)
+            })
+            .collect();
+        match entries.as_slice() {
+            [] => Ok(None),
+            [entry] => Ok(Some((*entry).clone())),
+            entries => Err(Failure::local(
+                CLI_USAGE,
+                format!(
+                    "Choose --namespace from: {}.",
+                    entries
+                        .iter()
+                        .map(|entry| entry.namespace.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            )),
+        }
+    }
+
+    pub fn read(&self) -> Result<Saved> {
         let file = match File::open(self.directory.join(CREDENTIALS_FILE)) {
             Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Saved::default()),
             Err(error) => return Err(error.into()),
         };
         file.set_permissions(Permissions::from_mode(PRIVATE_MODE))?;
-        serde_json::from_reader(file).map(Some).map_err(|_| {
+        serde_json::from_reader(file).map_err(|_| {
             Failure::local(
                 CLI_CREDENTIALS,
                 "Could not decode credentials.json; run `lorebay login` again.",
@@ -109,12 +160,51 @@ impl Store {
         })
     }
 
-    pub fn save(&self, sign_in: &CliSignIn) -> Result<()> {
+    pub fn save(&self, sign_in: CliSignIn) -> Result<()> {
+        let mut saved = self.read()?;
+        saved.sign_ins.retain(|entry| {
+            entry.bases.api != sign_in.bases.api || entry.namespace != sign_in.namespace
+        });
+        saved.current_server = Some(sign_in.bases.api.clone());
+        saved.sign_ins.push(sign_in);
+        self.persist(&saved)
+    }
+
+    pub fn update(&self, sign_in: &CliSignIn) -> Result<()> {
+        let mut saved = self.read()?;
+        let entry = saved
+            .sign_ins
+            .iter_mut()
+            .find(|entry| entry.id == sign_in.id)
+            .ok_or_else(Failure::login_required)?;
+        entry.access_token = sign_in.access_token.clone();
+        entry.refresh_token = sign_in.refresh_token.clone();
+        entry.expires_at = sign_in.expires_at;
+        self.persist(&saved)
+    }
+
+    pub fn remove_sign_in(&self, sign_in: &CliSignIn) -> Result<()> {
+        let mut saved = self.read()?;
+        saved.sign_ins.retain(|entry| entry.id != sign_in.id);
+        if !saved
+            .sign_ins
+            .iter()
+            .any(|entry| Some(&entry.bases.api) == saved.current_server.as_ref())
+        {
+            saved.current_server = saved.sign_ins.last().map(|entry| entry.bases.api.clone());
+        }
+        self.persist(&saved)
+    }
+
+    pub fn persist(&self, saved: &Saved) -> Result<()> {
+        if saved.sign_ins.is_empty() {
+            return self.remove();
+        }
         let mut temporary = NamedTempFile::new_in(&self.directory)?;
         temporary
             .as_file()
             .set_permissions(Permissions::from_mode(PRIVATE_MODE))?;
-        let bytes = serde_json::to_vec(sign_in)
+        let bytes = serde_json::to_vec(saved)
             .map_err(|_| Failure::local(CLI_CREDENTIALS, "Could not encode credentials."))?;
         temporary.write_all(&bytes)?;
         temporary.as_file().sync_all()?;

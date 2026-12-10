@@ -10,14 +10,16 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use url::{Host, Url};
+use uuid::Uuid;
 
 use crate::constants::{
-    CLI_CONNECTION, CLI_USAGE, CLIENT_ID_FIELD, CODE, CODE_VERIFIER, DEVICE_CODE, DISCOVERY_PATH,
-    ERROR, GRANT_TYPE, LOGIN_HINT, MESSAGE, REFRESH_TOKEN, SIGN_IN_PATH, STATUS,
+    CLI_CONNECTION, CLI_CREDENTIALS, CLI_USAGE, CLIENT_ID_FIELD, CODE, DETAIL, DEVICE_CODE,
+    DISCOVERY_PATH, ERROR, GRANT_TYPE, REFRESH_TOKEN, SIGN_IN_PATH,
 };
 
 use crate::credentials::{Bases, CliSignIn, Store, now};
 use crate::error::{Failure, Result};
+use crate::writes::WriteKey;
 
 pub(crate) const CLIENT_ID: &str = "lorebay-cli";
 
@@ -43,6 +45,16 @@ pub(crate) struct Tokens {
     pub refresh_token: Secret<String>,
     pub expires_in: u64,
     pub token_type: String,
+    pub namespace: Option<String>,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct ApiRequest<'a> {
+    method: Method,
+    path: &'a str,
+    body: Option<&'a Value>,
+    write: Option<&'a WriteKey>,
 }
 
 impl Http {
@@ -68,7 +80,7 @@ impl Http {
             .build())
     }
 
-    pub async fn discover(&self, address: &str) -> Result<Bases> {
+    pub async fn discover(&self, address: &str) -> Result<(Bases, Vec<String>)> {
         let url = server_url(address)?
             .join(DISCOVERY_PATH)
             .map_err(|_| invalid_url())?;
@@ -93,7 +105,7 @@ impl Http {
                 ));
             }
         }
-        Ok(bases)
+        Ok((bases, discovery.surfaces))
     }
 
     pub async fn metadata(&self, bases: &Bases) -> Result<Metadata> {
@@ -137,7 +149,7 @@ impl Http {
             .map_err(Failure::connection)?;
         let secrets: Vec<_> = form
             .iter()
-            .filter(|(key, _)| matches!(*key, CODE | CODE_VERIFIER | DEVICE_CODE | REFRESH_TOKEN))
+            .filter(|(key, _)| matches!(*key, CODE | DEVICE_CODE | REFRESH_TOKEN))
             .map(|(_, value)| *value)
             .collect();
         tokens_from_value(decode(response, &secrets).await?)
@@ -150,46 +162,76 @@ impl Http {
         path: &str,
         body: Option<&Value>,
     ) -> Result<Value> {
-        let mut sign_in = store.load()?.ok_or_else(Failure::login_required)?;
-        let mut refreshed = false;
-        if sign_in.expires_at <= now() {
-            let _lock = store.lock().await?;
-            sign_in = store.load()?.ok_or_else(Failure::login_required)?;
-            if sign_in.expires_at <= now() {
-                sign_in = self.refresh(store, sign_in).await?;
-                refreshed = true;
-            }
+        let sign_in = store.load()?.ok_or_else(Failure::login_required)?;
+        let write = if method == Method::GET {
+            None
+        } else {
+            Some(WriteKey::begin(store, &sign_in).await?)
+        };
+        let request = ApiRequest::builder()
+            .method(method)
+            .path(path)
+            .body(body)
+            .write(write.as_ref())
+            .build();
+        let result = self.request(store, sign_in, &request).await;
+        if let Some(write) = write {
+            write
+                .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
+                .await?;
         }
-        let mut response = self.call(&sign_in, method.clone(), path, body).await?;
-        if response.status() == StatusCode::UNAUTHORIZED && !refreshed {
-            let _lock = store.lock().await?;
-            let latest = store.load()?.ok_or_else(Failure::login_required)?;
-            sign_in = if latest.access_token.expose() != sign_in.access_token.expose()
-                && latest.expires_at > now()
-            {
-                latest
-            } else {
-                self.refresh(store, latest).await?
-            };
-            drop(_lock);
-            response = self.call(&sign_in, method, path, body).await?;
-        }
-        decode(
-            response,
-            &[
-                sign_in.access_token.expose().as_str(),
-                sign_in.refresh_token.expose().as_str(),
-            ],
-        )
-        .await
+        result
     }
 
-    pub async fn refresh(&self, store: &Store, sign_in: CliSignIn) -> Result<CliSignIn> {
+    async fn request(
+        &self,
+        store: &Store,
+        mut sign_in: CliSignIn,
+        request: &ApiRequest<'_>,
+    ) -> Result<Value> {
+        let mut refreshed = false;
+        if sign_in.expires_at <= now() {
+            sign_in = self.refresh_latest(store, &sign_in).await?;
+            refreshed = true;
+        }
+        let result = self.call(&sign_in, request).await;
+        let result = match result {
+            Err(error) if error.body()["status"] == 401 && !error.is_ended() && !refreshed => {
+                sign_in = self.refresh_latest(store, &sign_in).await?;
+                self.call(&sign_in, request).await
+            }
+            result => result,
+        };
+        if result.as_ref().is_err_and(Failure::is_ended) {
+            let _lock = store.lock().await?;
+            store.remove_sign_in(&sign_in)?;
+        }
+        result
+    }
+
+    async fn refresh_latest(&self, store: &Store, snapshot: &CliSignIn) -> Result<CliSignIn> {
+        let _lock = store.lock().await?;
+        let latest = store
+            .read()?
+            .sign_ins
+            .into_iter()
+            .find(|entry| entry.id == snapshot.id)
+            .ok_or_else(Failure::login_required)?;
+        if latest.expires_at > now()
+            && latest.access_token.expose() != snapshot.access_token.expose()
+        {
+            return Ok(latest);
+        }
+        self.refresh(store, latest).await
+    }
+
+    pub async fn refresh(&self, store: &Store, mut sign_in: CliSignIn) -> Result<CliSignIn> {
         on_bases(&sign_in.bases, &sign_in.token_endpoint)?;
         let result = self
             .tokens(
                 &sign_in.token_endpoint,
                 &[
+                    ("resource", sign_in.bases.api.as_str()),
                     (GRANT_TYPE, REFRESH_TOKEN),
                     (CLIENT_ID_FIELD, CLIENT_ID),
                     (REFRESH_TOKEN, sign_in.refresh_token.expose().as_str()),
@@ -198,50 +240,71 @@ impl Http {
             .await;
         let tokens = match result {
             Ok(tokens) => tokens,
-            Err(error) if error.is_ended() => {
-                store.remove()?;
+            Err(error) if error.is_ended() || error.body()[CODE] == "invalid_grant" => {
+                store.remove_sign_in(&sign_in)?;
                 return Err(error.require_login());
             }
             Err(error) => return Err(error),
         };
-        let sign_in = sign_in_from_tokens(sign_in.bases, sign_in.token_endpoint, tokens);
-        store.save(&sign_in)?;
+        sign_in.access_token = tokens.access_token;
+        sign_in.refresh_token = tokens.refresh_token;
+        sign_in.expires_at = now().saturating_add(tokens.expires_in);
+        store.update(&sign_in)?;
         Ok(sign_in)
     }
 
-    pub async fn call(
-        &self,
-        sign_in: &CliSignIn,
-        method: Method,
-        path: &str,
-        body: Option<&Value>,
-    ) -> Result<Response> {
-        let url = api_url(&sign_in.bases, path)?;
+    async fn call(&self, sign_in: &CliSignIn, request: &ApiRequest<'_>) -> Result<Value> {
+        let url = api_url(&sign_in.bases, request.path)?;
+        let call = request;
         let mut request = self
             .client
-            .request(method, url)
+            .request(call.method.clone(), url)
             .bearer_auth(sign_in.access_token.expose());
-        if let Some(body) = body {
+        if let Some(body) = call.body {
             request = request.json(body);
         }
-        request.send().await.map_err(Failure::connection)
+        if let Some(write) = call.write {
+            request = request.header("Idempotency-Key", write.key.to_string());
+        }
+        decode(
+            request.send().await.map_err(Failure::connection)?,
+            &[
+                sign_in.access_token.expose(),
+                sign_in.refresh_token.expose(),
+            ],
+        )
+        .await
     }
 }
 
 pub(crate) async fn logout(store: &Store) -> Result<()> {
-    let _lock = store.lock().await?;
     let loaded = store.load();
-    if loaded.is_err() {
+    if loaded
+        .as_ref()
+        .is_err_and(|error| error.body()[CODE] == CLI_CREDENTIALS)
+    {
+        let _lock = store.lock().await?;
         store.remove()?;
     }
     let Some(sign_in) = loaded? else {
         return Ok(());
     };
-    let result = end_sign_in(store, sign_in).await;
-    store.remove()?;
+    let result = async {
+        let write = WriteKey::begin(store, &sign_in).await?;
+        let request = ApiRequest::builder()
+            .method(Method::DELETE)
+            .path(SIGN_IN_PATH)
+            .body(None)
+            .write(Some(&write))
+            .build();
+        Http::new()?.request(store, sign_in.clone(), &request).await
+    }
+    .await;
+    let _lock = store.lock().await?;
+    store.remove_sign_in(&sign_in)?;
     match result {
-        Ok(()) => Ok(()),
-        Err(error) if error.exit_code() == 4 || error.is_ended() => Ok(()),
+        Ok(_) => Ok(()),
+        Err(error) if error.is_ended() || error.body()[CODE] == "invalid_grant" => Ok(()),
         Err(error) => {
             Err(error
                 .context("Local credentials removed; the sign-in was not ended on the server."))
@@ -268,16 +331,25 @@ pub(crate) fn on_bases(bases: &Bases, address: &str) -> Result<()> {
 
 pub(crate) fn sign_in_from_tokens(
     bases: Bases,
+    surfaces: Vec<String>,
     token_endpoint: String,
     tokens: Tokens,
-) -> CliSignIn {
-    CliSignIn::builder()
+) -> Result<CliSignIn> {
+    let namespace = tokens
+        .namespace
+        .filter(|namespace| !namespace.is_empty())
+        .ok_or_else(invalid_response)?;
+    Ok(CliSignIn::builder()
+        .id(Uuid::now_v7())
+        .namespace(namespace)
+        .surfaces(surfaces)
+        .pending(Vec::new())
         .bases(bases)
         .token_endpoint(token_endpoint)
         .access_token(tokens.access_token)
         .refresh_token(tokens.refresh_token)
         .expires_at(now().saturating_add(tokens.expires_in))
-        .build()
+        .build())
 }
 
 pub(crate) fn tokens_from_value(value: Value) -> Result<Tokens> {
@@ -294,6 +366,9 @@ pub(crate) fn tokens_from_value(value: Value) -> Result<Tokens> {
 
 pub(crate) async fn decode(response: Response, secrets: &[&str]) -> Result<Value> {
     let status = response.status();
+    if status == StatusCode::NO_CONTENT {
+        return Ok(Value::Null);
+    }
     let body = response
         .json::<Value>()
         .await
@@ -306,7 +381,7 @@ pub(crate) fn decode_body(status: StatusCode, body: Value, secrets: &[&str]) -> 
         return Ok(body);
     }
     let mut body = if let Some(code) = body[ERROR].as_str() {
-        json!({(CODE): code, (MESSAGE): body["error_description"].as_str().unwrap_or("OAuth request failed.")})
+        json!({(CODE): code, "exit_code": 1, (DETAIL): body["error_description"].as_str().unwrap_or("OAuth request failed.")})
     } else {
         body
     };
@@ -314,9 +389,6 @@ pub(crate) fn decode_body(status: StatusCode, body: Value, secrets: &[&str]) -> 
         return Err(invalid_response());
     }
     redact(&mut body, secrets);
-    if body[STATUS] == StatusCode::UNAUTHORIZED.as_u16() {
-        body[MESSAGE] = json!(LOGIN_HINT);
-    }
     Err(Failure::server(body))
 }
 
@@ -327,33 +399,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(35);
 #[builder(field_defaults(setter(into)))]
 struct Discovery {
     bases: Bases,
-}
-
-async fn end_sign_in(store: &Store, mut sign_in: CliSignIn) -> Result<()> {
-    let http = Http::new()?;
-    let mut refreshed = false;
-    if sign_in.expires_at <= now() {
-        sign_in = http.refresh(store, sign_in).await?;
-        refreshed = true;
-    }
-    let mut response = http
-        .call(&sign_in, Method::DELETE, SIGN_IN_PATH, None)
-        .await?;
-    if response.status() == StatusCode::UNAUTHORIZED && !refreshed {
-        sign_in = http.refresh(store, sign_in).await?;
-        response = http
-            .call(&sign_in, Method::DELETE, SIGN_IN_PATH, None)
-            .await?;
-    }
-    decode(
-        response,
-        &[
-            sign_in.access_token.expose().as_str(),
-            sign_in.refresh_token.expose().as_str(),
-        ],
-    )
-    .await?;
-    Ok(())
+    surfaces: Vec<String>,
 }
 
 fn redact(value: &mut Value, secrets: &[&str]) {

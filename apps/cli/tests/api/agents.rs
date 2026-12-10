@@ -4,50 +4,60 @@ use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 use tokio::time::timeout;
 
-use crate::helpers::{Server, WAIT, assert_success, body, human_time};
+use crate::helpers::{
+    Server, WAIT, assert_success, assert_write_retries, body, human_time, list_items, next_command,
+};
 
 #[tokio::test]
 async fn agent_list_returns_next_page_when_cursor_is_given() {
     let server = Server::start().await;
     server.login().await;
-    for name in ["Alpha", "Beta", "Gamma"] {
-        server.agent(name).await;
+    for number in 0..26 {
+        server.agent(&format!("Agent {number:02}")).await;
     }
     for mode in ["human", "json"] {
-        let first = server
-            .run(&["agent", "list", "--page-size", "2", "--output", mode])
-            .await;
+        let arguments = if mode == "json" {
+            vec!["agent", "list", "--namespace", "team", "--json"]
+        } else {
+            vec!["agent", "list", "--namespace", "team"]
+        };
+        let first = server.run(&arguments).await;
         assert_success(&first);
-        let hint = String::from_utf8(first.stderr.clone()).unwrap();
-        assert!(hint.starts_with("Next page: lorebay agent list --page-size 2 --cursor '"));
-        assert!(hint.contains(&format!("--output {mode}")));
-        let cursor = hint.split('\'').nth(1).unwrap();
+        let next = if mode == "json" {
+            assert!(first.stderr.is_empty());
+            assert_eq!(list_items(&first).len(), 25);
+            let lines: Vec<Value> = String::from_utf8_lossy(&first.stdout)
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            assert_eq!(lines.len(), 26);
+            assert_eq!(lines.last().unwrap().as_object().unwrap().len(), 1);
+            next_command(&first).unwrap()
+        } else {
+            assert_eq!(String::from_utf8_lossy(&first.stdout).lines().count(), 26);
+            String::from_utf8_lossy(&first.stderr)
+                .trim()
+                .strip_prefix("Next page: ")
+                .unwrap()
+                .to_owned()
+        };
+        assert!(next.starts_with("lorebay agent list --namespace 'team' --after '"));
+        assert!(next.ends_with(" --json"));
         let last = server
-            .run(&[
-                "agent",
-                "list",
-                "--page-size",
-                "2",
-                "--cursor",
-                cursor,
-                "--output",
-                mode,
-            ])
-            .await;
+            .cli(&[])
+            .args(
+                next.split_whitespace()
+                    .skip(1)
+                    .map(|word| word.trim_matches('\'')),
+            )
+            .output()
+            .await
+            .unwrap();
         assert_success(&last);
         assert!(last.stderr.is_empty());
-        if mode == "json" {
-            assert_eq!(body(&first)["meta"]["next_cursor"], cursor);
-            assert_eq!(body(&first)["data"].as_array().unwrap().len(), 2);
-            assert_eq!(body(&last)["data"][0]["name"], "Gamma");
-            assert_eq!(body(&last)["data"].as_array().unwrap().len(), 1);
-            assert_eq!(body(&last)["meta"], json!({}));
-        } else {
-            let text = String::from_utf8(first.stdout).unwrap();
-            assert_eq!(text.lines().count(), 3);
-            assert!(text.contains("Alpha") && text.contains("Beta") && !text.contains("Gamma"));
-            assert!(String::from_utf8_lossy(&last.stdout).contains("Gamma"));
-        }
+        assert_eq!(list_items(&last).len(), 1);
+        assert_eq!(list_items(&last)[0]["name"], "Agent 25");
+        assert!(next_command(&last).is_none());
     }
 }
 
@@ -57,17 +67,24 @@ async fn agent_revoke_removes_agent_from_list() {
     server.login().await;
     let name = "Claude Code / home? #+%";
     server.agent(name).await;
-    let before = server.run(&["agent", "list", "--output", "json"]).await;
+    let before = server.run(&["agent", "list", "--json"]).await;
     assert_success(&before);
-    assert_eq!(body(&before)["data"][0]["name"], name);
+    assert_eq!(list_items(&before)[0]["name"], name);
     let output = server
-        .run(&["agent", "revoke", name, "--yes", "--output", "json"])
+        .run(&["agent", "revoke", name, "--yes", "--json"])
         .await;
     assert_success(&output);
-    assert_eq!(body(&output), json!({"data": null, "meta": {}}));
-    let after = server.run(&["agent", "list", "--output", "json"]).await;
+    assert_eq!(body(&output), json!({"detail": "Agent revoked."}));
+    assert!(
+        server.credentials()["pending"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let after = server.run(&["agent", "list", "--json"]).await;
     assert_success(&after);
-    assert_eq!(body(&after)["data"], json!([]));
+    assert!(list_items(&after).is_empty());
+    assert_write_retries(&server).await;
 }
 
 #[tokio::test]
@@ -76,45 +93,35 @@ async fn agent_revoke_fails_with_server_error_when_agent_is_unknown() {
     server.login().await;
     server.agent("Keep me").await;
     for mode in ["human", "json"] {
-        let output = server
-            .run(&[
-                "agent",
-                "revoke",
-                "Build agent (old)",
-                "--yes",
-                "--output",
-                mode,
-            ])
-            .await;
-        assert_eq!(output.status.code(), Some(1));
+        let mut arguments = vec!["agent", "revoke", "Build agent (old)", "--yes"];
+        if mode == "json" {
+            arguments.push("--json");
+        }
+        let output = server.run(&arguments).await;
+        assert_eq!(output.status.code(), Some(4));
         assert!(output.stdout.is_empty());
         assert_eq!(String::from_utf8_lossy(&output.stderr).lines().count(), 1);
         if mode == "json" {
             let error: Value = serde_json::from_slice(&output.stderr).unwrap();
-            assert_eq!(
-                error,
-                json!({
-                    "type": "about:blank",
-                    "title": "Agent not found",
-                    "status": 404,
-                    "code": "agent.not_found",
-                    "errors": [{
-                        "field": "name",
-                        "code": "not_found",
-                        "message": "No agent named 'Build agent (old)'. Run `lorebay agent list` to see your agents."
-                    }]
-                })
-            );
+            assert_eq!(error["code"], "not_found.generic");
+            assert_eq!(error["exit_code"], 4);
+            assert!(error["detail"].is_string());
+            assert_eq!(error["status"], 404);
         } else {
-            assert_eq!(
-                output.stderr,
-                b"Agent not found: No agent named 'Build agent (old)'. Run `lorebay agent list` to see your agents.\n"
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains("not_found.generic (exit 4):")
             );
         }
+        assert!(
+            server.credentials()["pending"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
     }
-    let list = server.run(&["agent", "list", "--output", "json"]).await;
+    let list = server.run(&["agent", "list", "--json"]).await;
     assert_success(&list);
-    assert_eq!(body(&list)["data"][0]["name"], "Keep me");
+    assert_eq!(list_items(&list)[0]["name"], "Keep me");
 }
 
 #[tokio::test]
@@ -122,14 +129,14 @@ async fn agent_revoke_cancels_when_input_is_not_terminal() {
     let server = Server::start().await;
     server.login().await;
     server.agent("Keep me").await;
-    let mut command = server.cli(&["agent", "revoke", "Keep me", "--output", "json"]);
+    let mut command = server.cli(&["agent", "revoke", "Keep me", "--json"]);
     let mut child = command.stdin(Stdio::piped()).spawn().unwrap();
     let _ = child.stdin.take().unwrap().write_all(b"yes\n").await;
     let output = timeout(WAIT, child.wait_with_output())
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
     let error: Value = serde_json::from_str(
         String::from_utf8_lossy(&output.stderr)
@@ -139,9 +146,10 @@ async fn agent_revoke_cancels_when_input_is_not_terminal() {
     )
     .unwrap();
     assert_eq!(error["code"], "cli.cancelled");
-    let list = server.run(&["agent", "list", "--output", "json"]).await;
+    assert_eq!(error["exit_code"], 2);
+    let list = server.run(&["agent", "list", "--json"]).await;
     assert_success(&list);
-    assert_eq!(body(&list)["data"][0]["name"], "Keep me");
+    assert_eq!(list_items(&list)[0]["name"], "Keep me");
 }
 
 #[tokio::test]
@@ -150,43 +158,49 @@ async fn agent_list_escapes_control_characters_in_server_text() {
     server.login().await;
     let name = "Agent\u{1b}[31m\n\t\r\u{7}";
     server.agent(name).await;
-    let saved = server.run(&["agent", "list", "--output", "json"]).await;
+    let saved = server.run(&["agent", "list", "--json"]).await;
     assert_success(&saved);
-    let created = body(&saved)["data"][0]["created_at"].clone();
-    assert!(created.is_i64());
+    let created = list_items(&saved)[0]["created_at"].clone();
+    assert!(created.as_str().unwrap().ends_with('Z'));
     let human = server.run(&["agent", "list"]).await;
     assert_success(&human);
     let text = String::from_utf8(human.stdout).unwrap();
     assert!(text.contains("Agent\\u{1b}[31m\\n\\t\\r\\u{7}"));
     assert!(text.contains(&human_time(&created)));
     assert_eq!(text.lines().count(), 2);
-    let json = server.run(&["agent", "list", "--output", "json"]).await;
+    let json = server.run(&["agent", "list", "--json"]).await;
     assert_success(&json);
-    assert_eq!(body(&json)["data"][0]["name"], name);
+    assert_eq!(list_items(&json)[0]["name"], name);
     let cancelled = server.run(&["agent", "revoke", name]).await;
-    assert_eq!(cancelled.status.code(), Some(1));
+    assert_eq!(cancelled.status.code(), Some(2));
     let stderr = String::from_utf8(cancelled.stderr).unwrap();
     assert!(!stderr.contains('\u{1b}'));
     assert_eq!(stderr.lines().count(), 2);
 }
 
 #[tokio::test]
-async fn agent_list_preserves_field_errors_when_page_is_invalid() {
+async fn agent_list_preserves_field_errors_when_after_is_invalid() {
     let server = Server::start().await;
     server.login().await;
     for mode in ["human", "json"] {
-        let output = server
-            .run(&["agent", "list", "--page-size", "0", "--output", mode])
-            .await;
-        assert_eq!(output.status.code(), Some(1));
+        let mut arguments = vec!["agent", "list", "--after", "invalid"];
+        if mode == "json" {
+            arguments.push("--json");
+        }
+        let output = server.run(&arguments).await;
+        assert_eq!(output.status.code(), Some(2));
         assert!(output.stdout.is_empty());
         assert_eq!(String::from_utf8_lossy(&output.stderr).lines().count(), 1);
         if mode == "json" {
             let error: Value = serde_json::from_slice(&output.stderr).unwrap();
-            assert_eq!(error["code"], "request.invalid_query");
-            assert_eq!(error["errors"][0]["field"], "page_size");
+            assert_eq!(error["code"], "validation.failed");
+            assert_eq!(error["exit_code"], 2);
+            assert_eq!(error["errors"][0]["field"], "cursor");
+            assert!(error["errors"][0]["detail"].is_string());
         } else {
-            assert!(String::from_utf8_lossy(&output.stderr).starts_with("Bad Request: "));
+            assert!(
+                String::from_utf8_lossy(&output.stderr).starts_with("validation.failed (exit 2): ")
+            );
         }
     }
 }

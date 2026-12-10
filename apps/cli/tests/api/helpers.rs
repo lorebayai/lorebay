@@ -1,8 +1,14 @@
+use std::env;
 use std::fs::{self, File};
+use std::thread;
+
+use lorebay_testkit::database::{PostgresDatabase, postgres};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::{Child as ServerChild, Command as ServerCommand, Output, Stdio};
 use std::time::Duration;
+use tokio::runtime::Builder;
+use uuid::Uuid;
 
 use reqwest::redirect::Policy;
 use reqwest::{Client, Method, StatusCode};
@@ -54,6 +60,8 @@ pub const REDIRECT: &str = "http://127.0.0.1:46137/callback";
 
 pub struct Server {
     process: Daemon,
+    postgres: Option<PostgresDatabase>,
+    api_prefix: String,
     pub client: Client,
     pub directory: TempDir,
     pub url: String,
@@ -70,6 +78,7 @@ pub struct SigningIn {
 
 pub struct DeviceSigningIn {
     pub code: String,
+    pub complete: Url,
     pub link: Url,
     login: SigningIn,
 }
@@ -81,16 +90,7 @@ impl Server {
 
     pub async fn configured(settings: Value) -> Self {
         let directory = TempDir::new().unwrap();
-        let username = directory
-            .path()
-            .file_name()
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .to_ascii_lowercase()
-            .replace(|character: char| !character.is_ascii_alphanumeric(), "-")
-            .trim_matches('-')
-            .to_owned();
+        let username = scenario_username(&directory);
         let users = directory.path().join("users.json");
         write_users(&users, &username).await;
         let client = Client::builder()
@@ -99,33 +99,41 @@ impl Server {
             .timeout(HTTP_WAIT)
             .build()
             .unwrap();
+        let postgres = if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres") {
+            Some(postgres().await.unwrap())
+        } else {
+            None
+        };
         for _ in 0..10 {
             let address = free_address().await;
             let internal_address = free_address().await;
             let url = format!("http://{address}");
             let internal_url = format!("http://{internal_address}");
-            let mut config = json!({"listen_address": address.to_string(), "bases":{"web":url},
-                "internal_listen_address": internal_address.to_string(),
-                "render_listen_address": "127.0.0.1:0",
-                "users_file": users, "data_directory": directory.path().join("data"),
-                "database_url": format!("sqlite:{}", directory.path().join("data/lorebay.sqlite3").display()),
-                "org": {"name":"Team", "slug":"team"},
-                "identity": {"hash_key": TEST_HASH_KEY, "registration_rate_limit": 1000}});
-            merge_settings(&mut config, &settings);
+            let mut config = server_config(&directory, &settings, address, internal_address);
+            if let Some(database) = &postgres {
+                config["database_url"] = json!(database.url());
+            }
+            let api_prefix = config["bases"]["api"].as_str().map_or_else(
+                || "/api".to_owned(),
+                |base| {
+                    Url::parse(base)
+                        .unwrap()
+                        .path()
+                        .trim_end_matches('/')
+                        .to_owned()
+                },
+            );
             let path = directory.path().join("server.json");
             fs::write(&path, config.to_string()).unwrap();
-            let mut process = Daemon(
-                ServerCommand::new(server_binary())
-                    .args(["--config"])
-                    .arg(path)
-                    .env_clear()
-                    .stdin(Stdio::null())
-                    .stdout(File::create(directory.path().join("server.log")).unwrap())
-                    .stderr(Stdio::inherit())
-                    .spawn()
-                    .unwrap(),
-            );
-            if ready(&client, &url, &mut process, &username).await {
+            let mut process = Daemon::start(&directory);
+            if ready(
+                &client,
+                &format!("{url}{api_prefix}"),
+                &mut process,
+                &username,
+            )
+            .await
+            {
                 return Self {
                     client,
                     directory,
@@ -133,6 +141,8 @@ impl Server {
                     internal_url,
                     username,
                     process,
+                    postgres,
+                    api_prefix,
                 };
             }
         }
@@ -144,7 +154,30 @@ impl Server {
     }
 
     pub fn credentials(&self) -> Value {
-        serde_json::from_slice(&fs::read(self.home().join(CREDENTIALS_FILE)).unwrap()).unwrap()
+        let saved: Value =
+            serde_json::from_slice(&fs::read(self.home().join(CREDENTIALS_FILE)).unwrap()).unwrap();
+        saved["sign_ins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| {
+                entry["bases"]["api"] == saved["current_server"] && entry["namespace"] == "team"
+            })
+            .unwrap()
+            .clone()
+    }
+
+    pub fn save_credentials(&self, entry: &Value) {
+        let path = self.home().join(CREDENTIALS_FILE);
+        let mut saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let selected = saved["sign_ins"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|current| current["id"] == entry["id"])
+            .unwrap();
+        *selected = entry.clone();
+        fs::write(path, saved.to_string()).unwrap();
     }
 
     pub fn cli(&self, arguments: &[&str]) -> Command {
@@ -196,14 +229,14 @@ impl Server {
 
     pub async fn device_signing_in(&self) -> DeviceSigningIn {
         let child = self
-            .cli(&["login", &self.url, "--device", "--output", "json"])
+            .cli(&["login", &self.url, "--device", "--json"])
             .spawn()
             .unwrap();
         DeviceSigningIn::start(child).await
     }
 
     async fn device_signing_in_as(&self, username: &str) -> DeviceSigningIn {
-        let mut command = self.cli(&["login", &self.url, "--device", "--output", "json"]);
+        let mut command = self.cli(&["login", &self.url, "--device", "--json"]);
         command.env("LOREBAY_HOME", self.directory.path().join(username));
         DeviceSigningIn::start(command.spawn().unwrap()).await
     }
@@ -213,7 +246,14 @@ impl Server {
     }
 
     async fn decide_device_as(&self, login: &DeviceSigningIn, decision: &str, username: &str) {
-        let person = self.person_as(username).await;
+        let person = self
+            .internal_json(
+                Method::POST,
+                "/v1/me/sessions",
+                json!({"method": "password", "login": username, "password": PASSWORD}),
+                None,
+            )
+            .await;
         let read = self
             .internal_json(
                 Method::GET,
@@ -227,13 +267,6 @@ impl Server {
             Method::POST,
             &format!("/v1/me/device-requests/{}", login.code),
             json!({"decision": decision}),
-            person["access_token"].as_str(),
-        )
-        .await;
-        self.json(
-            Method::DELETE,
-            &api("/sign-in"),
-            Value::Null,
             person["access_token"].as_str(),
         )
         .await;
@@ -265,7 +298,11 @@ impl Server {
         body: Value,
         token: Option<&str>,
     ) -> Value {
-        let prefix = if path.starts_with("/v1/") { "/api" } else { "" };
+        let prefix = if path.starts_with("/v1/") {
+            self.api_prefix.as_str()
+        } else {
+            ""
+        };
         self.request_json(method, &format!("{}{prefix}{path}", self.url), body, token)
             .await
     }
@@ -278,6 +315,14 @@ impl Server {
         token: Option<&str>,
     ) -> Value {
         let mut request = self.client.request(method.clone(), url);
+        if method != Method::GET {
+            request = request
+                .header("Idempotency-Key", Uuid::now_v7().to_string())
+                .header(
+                    "Lorebay-Device",
+                    "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+                );
+        }
         if method != Method::GET && body != Value::Null {
             request = request.json(&body);
         }
@@ -285,8 +330,17 @@ impl Server {
             request = request.bearer_auth(token);
         }
         let response = request.send().await.unwrap();
-        assert!(response.status().is_success(), "{}", response.status());
-        response.json().await.unwrap()
+        let status = response.status();
+        if !status.is_success() {
+            panic!("{url}: HTTP {status}: {}", response.text().await.unwrap());
+        }
+        let status = response.status();
+        if status == StatusCode::NO_CONTENT {
+            return Value::Null;
+        }
+        let bytes = response.bytes().await.unwrap();
+        serde_json::from_slice(&bytes)
+            .unwrap_or_else(|_| panic!("HTTP {status}: {}", String::from_utf8_lossy(&bytes)))
     }
 
     pub async fn person(&self) -> Value {
@@ -405,18 +459,35 @@ impl Server {
         let mut config: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         config["identity"]["access_token_lifetime_seconds"] = json!(seconds);
         fs::write(&path, config.to_string()).unwrap();
-        self.process = Daemon(
-            ServerCommand::new(server_binary())
-                .arg("--config")
-                .arg(path)
-                .env_clear()
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .unwrap(),
+        self.process = Daemon::start(&self.directory);
+        assert!(
+            ready(
+                &self.client,
+                &format!("{}{}", self.url, self.api_prefix),
+                &mut self.process,
+                &self.username
+            )
+            .await
         );
-        assert!(ready(&self.client, &self.url, &mut self.process, &self.username).await);
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.process.0.kill();
+        let _ = self.process.0.wait();
+        if let Some(database) = self.postgres.take() {
+            thread::spawn(move || {
+                Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap()
+                    .block_on(database.remove())
+                    .unwrap()
+            })
+            .join()
+            .unwrap();
+        }
     }
 }
 
@@ -449,11 +520,14 @@ impl DeviceSigningIn {
             .to_owned();
         let complete =
             Url::parse(lines[2].trim().strip_prefix("Or open this link: ").unwrap()).unwrap();
-        assert!(lines[3].contains("Check that the code in the browser matches"));
+        assert!(lines[3].contains(&format!(
+            "Code {code}. Confirm in your browser only if it shows this code."
+        )));
         assert_eq!(query(&complete, "code"), code);
         assert_eq!(link.origin(), complete.origin());
         Self {
             code,
+            complete,
             link: link.clone(),
             login: SigningIn {
                 link,
@@ -539,6 +613,40 @@ pub fn parameters(link: &Url) -> Value {
     )
 }
 
+fn server_config(
+    directory: &TempDir,
+    settings: &Value,
+    address: SocketAddr,
+    internal_address: SocketAddr,
+) -> Value {
+    let url = format!("http://{address}");
+    let mut config = json!({"listen_address": address.to_string(), "bases":{"web":url},
+        "internal_listen_address": internal_address.to_string(),
+        "render_listen_address": "127.0.0.1:0",
+        "users_file": directory.path().join("users.json"), "data_directory": directory.path().join("data"),
+        "database_url": format!("sqlite:{}", directory.path().join("data/lorebay.sqlite3").display()),
+        "org": {"name":"Team", "slug":"team"},
+        "identity": {"hash_key": TEST_HASH_KEY, "registration_rate_limit": 1000, "device_poll_interval_seconds": 1}});
+    merge_settings(&mut config, settings);
+    if let Some(api) = config["bases"]["api"].as_str() {
+        config["bases"]["api"] = json!(api.replace("http://127.0.0.1:0", &url));
+    }
+    config
+}
+
+fn scenario_username(directory: &TempDir) -> String {
+    directory
+        .path()
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_ascii_lowercase()
+        .replace(|character: char| !character.is_ascii_alphanumeric(), "-")
+        .trim_matches('-')
+        .to_owned()
+}
+
 async fn write_users(path: &PathBuf, username: &str) {
     let hash = password_hash().await;
     fs::write(
@@ -583,7 +691,13 @@ async fn ready(client: &Client, url: &str, process: &mut Daemon, username: &str)
         if process.0.try_wait().unwrap().is_some() {
             return false;
         }
-        if let Ok(response) = client.get(format!("{url}/readyz")).send().await
+        if let Ok(response) = client
+            .get(format!(
+                "{}/readyz",
+                Url::parse(url).unwrap().origin().ascii_serialization()
+            ))
+            .send()
+            .await
             && response.status() == StatusCode::OK
             && owns_server(client, url, username).await
             && process.0.try_wait().unwrap().is_none()
@@ -597,7 +711,8 @@ async fn ready(client: &Client, url: &str, process: &mut Daemon, username: &str)
 
 async fn owns_server(client: &Client, url: &str, username: &str) -> bool {
     let Ok(response) = client
-        .post(format!("{url}/api{}", api("/sign-in")))
+        .post(format!("{url}{}", api("/sign-in")))
+        .header("Idempotency-Key", Uuid::now_v7().to_string())
         .json(&json!({"username": username, "password": PASSWORD}))
         .send()
         .await
@@ -614,8 +729,9 @@ async fn owns_server(client: &Client, url: &str, username: &str) -> bool {
         return false;
     };
     client
-        .delete(format!("{url}/api{}", api("/sign-in")))
+        .delete(format!("{url}{}", api("/sign-in")))
         .bearer_auth(token)
+        .header("Idempotency-Key", Uuid::now_v7().to_string())
         .send()
         .await
         .is_ok_and(|response| response.status() == StatusCode::OK)
@@ -633,6 +749,22 @@ async fn free_address() -> SocketAddr {
 }
 
 struct Daemon(ServerChild);
+
+impl Daemon {
+    fn start(directory: &TempDir) -> Self {
+        Self(
+            ServerCommand::new(server_binary())
+                .arg("--config")
+                .arg(directory.path().join("server.json"))
+                .env_clear()
+                .stdin(Stdio::null())
+                .stdout(File::create(directory.path().join("server.log")).unwrap())
+                .stderr(Stdio::inherit())
+                .spawn()
+                .unwrap(),
+        )
+    }
+}
 
 impl Drop for Daemon {
     fn drop(&mut self) {

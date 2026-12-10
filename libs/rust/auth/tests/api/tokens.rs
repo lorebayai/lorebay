@@ -638,6 +638,7 @@ async fn assert_bound_device_exchange_and_refresh(
         StatusCode::OK,
     )
     .await?;
+    assert_eq!(device_tokens["namespace"], "org-a");
     assert_bound_org_token(auth_b, token(&device_tokens)?, org_a).await?;
     let device_refreshed = response_json(
         auth_request(
@@ -655,6 +656,7 @@ async fn assert_bound_device_exchange_and_refresh(
         StatusCode::OK,
     )
     .await?;
+    assert!(device_refreshed.get("namespace").is_none());
     assert_bound_org_token(auth_b, token(&device_refreshed)?, org_a).await?;
     Ok(device_refreshed)
 }

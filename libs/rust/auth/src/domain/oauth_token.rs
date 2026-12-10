@@ -123,9 +123,11 @@ pub(crate) async fn grant_tokens(
     state: &AuthState,
     database: &Database,
     grant: TokenGrant,
-) -> Result<Tokens, TokenError> {
+) -> Result<(Tokens, Option<String>), TokenError> {
     match grant {
-        TokenGrant::AuthorizationCode(input) => exchange_code(state, database, input).await,
+        TokenGrant::AuthorizationCode(input) => exchange_code(state, database, input)
+            .await
+            .map(|tokens| (tokens, None)),
         TokenGrant::DeviceCode {
             client_id,
             device_code,
@@ -137,8 +139,11 @@ pub(crate) async fn grant_tokens(
             &device_code,
             target_tenant.as_deref(),
         )
-        .await?),
-        TokenGrant::RefreshToken(input) => refresh_tokens(state, database, input).await,
+        .await
+        .map(|(tokens, namespace)| (tokens, Some(namespace)))?),
+        TokenGrant::RefreshToken(input) => refresh_tokens(state, database, input)
+            .await
+            .map(|tokens| (tokens, None)),
     }
 }
 

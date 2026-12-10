@@ -1,7 +1,7 @@
 use reqwest::Method;
 use serde_json::{Value, json};
 
-use crate::args::{OutputMode, SpaceCommand};
+use crate::args::SpaceCommand;
 use crate::constants::DATA;
 use crate::credentials::Store;
 use crate::error::Result;
@@ -10,7 +10,7 @@ use crate::output::{Field, Fields, Outcome};
 
 use super::{Listing, api_path, list_page};
 
-pub(super) async fn run(command: SpaceCommand, store: &Store, mode: OutputMode) -> Result<Outcome> {
+pub(super) async fn run(command: SpaceCommand, store: &Store) -> Result<Outcome> {
     match command {
         SpaceCommand::Change {
             space,
@@ -22,7 +22,6 @@ pub(super) async fn run(command: SpaceCommand, store: &Store, mode: OutputMode) 
             list_page(
                 store,
                 page,
-                mode,
                 Listing::builder()
                     .path(api_path(&[SPACES])?)
                     .command("space list")

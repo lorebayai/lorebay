@@ -1,7 +1,7 @@
 use reqwest::Method;
 use serde_json::{Value, json};
 
-use crate::args::{OutputMode, Page, TaskCommand, TaskFilters};
+use crate::args::{Page, TaskCommand, TaskFilters};
 use crate::constants::DATA;
 use crate::credentials::Store;
 use crate::error::Result;
@@ -10,7 +10,7 @@ use crate::output::{self, Field, Fields, Outcome, Render, Table};
 
 use super::{Listing, api_path, delete, display_field, display_value, list_page};
 
-pub(super) async fn run(command: TaskCommand, store: &Store, mode: OutputMode) -> Result<Outcome> {
+pub(super) async fn run(command: TaskCommand, store: &Store) -> Result<Outcome> {
     match command {
         TaskCommand::Cancel {
             space,
@@ -36,13 +36,11 @@ pub(super) async fn run(command: TaskCommand, store: &Store, mode: OutputMode) -
             space,
             page,
             filters,
-        } => list(store, &space, page, filters, mode).await,
+        } => list(store, &space, page, filters).await,
         TaskCommand::Scratchpad { space, task, page } => {
-            scratchpad(store, &space, &task, page, mode).await
+            scratchpad(store, &space, &task, page).await
         }
-        TaskCommand::Results { space, task, page } => {
-            results(store, &space, &task, page, mode).await
-        }
+        TaskCommand::Results { space, task, page } => results(store, &space, &task, page).await,
         TaskCommand::Show { space, task } => {
             let body = Http::new()?
                 .authorized(
@@ -74,13 +72,7 @@ async fn cancel(store: &Store, space: &str, task_id: &str, reason: &str) -> Resu
     Ok(task_output(body))
 }
 
-async fn list(
-    store: &Store,
-    space: &str,
-    page: Page,
-    filters: TaskFilters,
-    mode: OutputMode,
-) -> Result<Outcome> {
+async fn list(store: &Store, space: &str, page: Page, filters: TaskFilters) -> Result<Outcome> {
     let query = filter_query(filters);
     let mut command = format!("task list {}", output::shell_word(space));
     for (name, value) in &query {
@@ -93,7 +85,6 @@ async fn list(
     list_page(
         store,
         page,
-        mode,
         Listing::builder()
             .path(api_path(&[SPACES, space, TASKS])?)
             .command(command)
@@ -127,17 +118,10 @@ async fn list(
     .await
 }
 
-async fn scratchpad(
-    store: &Store,
-    space: &str,
-    task: &str,
-    page: Page,
-    mode: OutputMode,
-) -> Result<Outcome> {
+async fn scratchpad(store: &Store, space: &str, task: &str, page: Page) -> Result<Outcome> {
     list_page(
         store,
         page,
-        mode,
         Listing::builder()
             .path(api_path(&[SPACES, space, TASKS, task, OUTLINE])?)
             .command(format!(
@@ -153,17 +137,10 @@ async fn scratchpad(
     .await
 }
 
-async fn results(
-    store: &Store,
-    space: &str,
-    task: &str,
-    page: Page,
-    mode: OutputMode,
-) -> Result<Outcome> {
+async fn results(store: &Store, space: &str, task: &str, page: Page) -> Result<Outcome> {
     list_page(
         store,
         page,
-        mode,
         Listing::builder()
             .path(api_path(&[SPACES, space, TASKS, task, "results"])?)
             .command(format!(

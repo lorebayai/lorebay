@@ -62,9 +62,10 @@ Callers carry their linked tenant person and a kind from account ownership.
 Account-bound calls take account and live-tenant key-share locks and a link
 share lock before credential locks and writes, including replay revocation.
 Unbound device requests are global. Exchange rechecks binding under their lock.
-CLI password and device sign-ins bind tenant, person, `Lorebay CLI` device
-name and `last_used_at`. Agent codes and sign-ins bind tenant. Refresh keeps
-the bindings. Browser session creation takes `FOR NO KEY UPDATE` on the
+CLI sign-ins bind tenant, person, `Lorebay CLI` and `last_used_at`.
+Agent sign-ins and refresh keep their bindings. Device-code token answers
+include the bound `namespace` slug.
+Browser session creation takes `FOR NO KEY UPDATE` on the
 account and writes the session and device as account-scoped `CreateSession`,
 keeping existing sessions live. Password sign-in resets the source address
 rate limit on commit. Browser refresh tokens rotate on `/v1/sign-in/refresh`,
@@ -92,7 +93,6 @@ refusals to HTTP 404 `not_found.generic`.
 
 ## Usage
 
-Run from the repository root.
 ```bash
 moon run libs/rust/auth:format libs/rust/auth:lint libs/rust/auth:build
 moon run libs/rust/auth:integration
