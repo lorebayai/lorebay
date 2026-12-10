@@ -28,12 +28,19 @@ use tracing::instrument::WithSubscriber;
 use crate::helpers::{Fixture, TEST_HASH_KEY, sign_in};
 
 #[tokio::test]
-async fn default_release_set_holds_every_surface_but_personal_spaces() {
+async fn default_release_set_holds_released_surfaces() {
     let fixture = Fixture::new().await;
     let actual = reported(fixture.config.clone(), &[]).await;
     let expected = CORE_SURFACES
         .split_whitespace()
-        .map(|name| (name.to_owned(), name != "personal_spaces"))
+        .map(|name| {
+            (
+                name.to_owned(),
+                !DEFAULT_OFF_SURFACES
+                    .split_whitespace()
+                    .any(|off| off == name),
+            )
+        })
         .chain(
             ABSENT_SURFACES
                 .split_whitespace()
@@ -47,11 +54,14 @@ async fn default_release_set_holds_every_surface_but_personal_spaces() {
 #[tokio::test]
 async fn release_override_turns_a_default_off_surface_on() {
     let fixture = Fixture::new().await;
-    let sources =
-        configuration_sources(&fixture, json!({"personal_spaces": true, "web_api": false}));
+    let sources = configuration_sources(
+        &fixture,
+        json!({"personal_spaces": true, "inbox": true, "web_api": false}),
+    );
     let config = ServerConfig::load(&sources).unwrap();
     let actual = reported(config, &[]).await;
     assert!(actual["personal_spaces"]);
+    assert!(actual["inbox"]);
     assert!(!actual["web_api"]);
     assert!(actual["mcp"]);
     let mut sources = configuration_sources(&fixture, json!({"personal_spaces": 1, "mcp": "yes"}));
@@ -190,6 +200,8 @@ pub(super) const CORE_SURFACES: &str = "mcp oauth web_api uploads api_reference 
     achievement_requests board goal_check_forms copy_done_condition goal_map
     goals_timeline suggestions template_suggestions space_looks space_order
     knowledge_view library_view personal_spaces previews rich_previews web_uploads trim";
+pub(super) const DEFAULT_OFF_SURFACES: &str = "sign_in_security account_deletion appearance
+    single_key_shortcuts notifications unsubscribe inbox live presence personal_spaces";
 const ABSENT_SURFACES: &str = "webhooks track_record lenses layout_versions quick_cards
     canvas nudges system_sources recent_files passkey host_surface another_host_surface unknown_surface";
 

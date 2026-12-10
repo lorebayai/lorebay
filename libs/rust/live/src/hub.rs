@@ -20,7 +20,7 @@ mod presence;
 mod registry;
 mod worker;
 
-// TODO(#355): start one per serve process and serve watch_changes through it.
+// TODO(#596): start one per serve process and serve watch_changes through it.
 /// A process's registry of open streams by scope.
 #[derive(Clone)]
 pub struct Hub {

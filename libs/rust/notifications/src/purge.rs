@@ -30,7 +30,7 @@ use crate::pipeline::publish;
 use crate::repository::notification_code::NotificationCodeRows;
 use crate::retention::hold_disappeared;
 
-// TODO(#355): register with the server's erasure registry.
+// TODO(#597): register with the server's erasure registry.
 /// Purges the notification rows of a deleted tenant, space, record or file, and every row of a deleted account.
 pub fn purge_functions(bus: Arc<dyn LiveBus>) -> Vec<Arc<dyn PurgeFunction>> {
     [

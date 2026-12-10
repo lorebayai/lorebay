@@ -47,7 +47,7 @@ pub struct DeliverySettings {
     pub clock: Arc<dyn Clock>,
 }
 
-// TODO(#355): register with the server's notifier, registry and directory.
+// TODO(#597): register with the server's notifier, registry and directory.
 /// Sends due intents in each work process, using independent row claims.
 #[derive(Clone, Debug)]
 pub struct DeliveryWorker {

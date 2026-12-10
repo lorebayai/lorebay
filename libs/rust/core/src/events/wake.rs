@@ -28,7 +28,7 @@ pub struct EventWakeJob {
 }
 
 impl EventWake {
-    // TODO(#355): send log wakes through the server's bus.
+    // TODO(#596): send log wakes through the server's bus.
     /// With a bus, a wake reaches the log consumers of every process.
     /// The first bus set on any clone is shared by all clones.
     pub fn with_bus(self, bus: Arc<dyn LiveBus>) -> Self {

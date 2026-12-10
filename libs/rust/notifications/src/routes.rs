@@ -31,7 +31,7 @@ where
     NotificationsState: FromRef<S>,
     S: Clone + Send + Sync + 'static,
 {
-    // TODO(#355): serve the Inbox, notification and preference routes.
+    // TODO(#597): serve the Inbox, notification and preference routes.
     Router::new()
 }
 

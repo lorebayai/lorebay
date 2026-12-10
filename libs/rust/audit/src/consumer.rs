@@ -63,7 +63,7 @@ impl AuditConsumer {
         }
     }
 
-    // TODO(#355): pass the server's live bus.
+    // TODO(#596): pass the server's live bus.
     /// Publishes live hints for new entries. All holders sharing a position must use the same bus configuration.
     pub fn with_bus(self, bus: Arc<dyn LiveBus>) -> Self {
         Self {
