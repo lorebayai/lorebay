@@ -8,6 +8,7 @@
 macro_rules! conformance_token_verifier {
     ($make:ident, $driver:ident) => {
         mod token_verifier_conformance {
+            use super::{$make, $driver};
             use ::anyhow::{Context as _, Result};
             use ::axum::http::{Method, StatusCode};
             use ::lorebay_auth::SessionsEnd;
@@ -19,7 +20,6 @@ macro_rules! conformance_token_verifier {
 
             const HOSTED: bool = false;
             const SECOND_DEVICE: &str = "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI";
-            use super::{$make, $driver};
             $crate::__identity_scenario_support!(
                 $driver,
                 false,
@@ -34,6 +34,7 @@ macro_rules! conformance_token_verifier {
     };
     ($make:ident, $driver:ident, oidc) => {
         mod token_verifier_conformance {
+            use super::{$make, $driver};
             use ::anyhow::{Context as _, Result};
             use ::axum::http::{Method, StatusCode};
             use ::lorebay_auth::SessionsEnd;
@@ -51,7 +52,6 @@ macro_rules! conformance_token_verifier {
             const REFETCH_COOLDOWN_WAIT: Duration = Duration::from_secs(31);
             const RETENTION_MARGIN: Duration = Duration::from_secs(5);
             const EXPIRY_MARGIN: Duration = Duration::from_secs(1);
-            use super::{$make, $driver};
             $crate::__identity_scenario_support!(
                 $driver,
                 true,
