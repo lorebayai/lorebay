@@ -48,14 +48,6 @@ macro_rules! __identity_issuer {
                 pub jwk: Jwk,
             }
 
-            #[derive(Clone, Debug, TypedBuilder)]
-            #[builder(field_defaults(setter(into)))]
-            pub struct SessionToken {
-                pub bearer: Secret<String>,
-                pub account: ::uuid::Uuid,
-                pub summary: Value,
-            }
-
             impl FakeIssuer {
                 pub async fn start() -> Result<(Self, IssuerGuard)> {
                     let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -177,6 +169,6 @@ macro_rules! __identity_issuer {
                 Ok(Json(json!({"keys": state.keys})))
             }
         }
-        pub use issuer::{FakeIssuer, IssuerGuard, SessionToken, TestSigningKey};
+        pub use issuer::{FakeIssuer, IssuerGuard, TestSigningKey};
     };
 }

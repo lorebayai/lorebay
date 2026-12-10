@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
+use axum::Router;
 use axum::body::{Body, Bytes, to_bytes};
 use axum::http::{Extensions, HeaderMap, Method, Request, StatusCode};
 use axum::response::Response;
@@ -82,6 +83,19 @@ pub(super) type RecordFields = (
     Option<String>,
     Vec<Refs>,
 );
+
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct AuthHeaders<'a> {
+    #[builder(default = None)]
+    pub token: Option<&'a str>,
+    #[builder(default = None)]
+    pub device: Option<&'a str>,
+    #[builder(default = None)]
+    pub agent: Option<&'a str>,
+    #[builder(default = None)]
+    pub namespace: Option<&'a str>,
+}
 
 #[derive(Clone, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -469,7 +483,6 @@ impl AuthHarness {
         config: Config,
         store: Arc<dyn AccountStore>,
         consumers: Vec<Arc<dyn ChangeConsumer>>,
-        keys: Arc<dyn KeyProvider>,
     ) -> Result<()> {
         let parts = Arc::get_mut(&mut self.parts).context("harness parts already shared")?;
         let library = build_library_state_with_consumers(
@@ -481,7 +494,6 @@ impl AuthHarness {
         parts.insert(library);
         parts.insert(config.clone());
         parts.insert(store);
-        parts.insert(keys);
         parts.insert(default_sign_up_policy(&config));
         parts.insert(Arc::new(
             Identity::new(
@@ -980,19 +992,6 @@ pub(super) async fn auth_request(
     .await
 }
 
-#[derive(Clone, Debug, Default, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub(super) struct AuthHeaders<'a> {
-    #[builder(default = None)]
-    pub token: Option<&'a str>,
-    #[builder(default = None)]
-    pub device: Option<&'a str>,
-    #[builder(default = None)]
-    pub agent: Option<&'a str>,
-    #[builder(default = None)]
-    pub namespace: Option<&'a str>,
-}
-
 pub(super) async fn auth_request_with_headers(
     state: &AuthState,
     method: Method,
@@ -1028,7 +1027,13 @@ pub(super) async fn auth_request_with_headers(
     if let Some(token) = headers.token {
         request = request.header("authorization", format!("Bearer {token}"));
     }
-    Ok(apply_problems(
+    Ok(auth_router(state)
+        .oneshot(request.body(Body::from(body))?)
+        .await?)
+}
+
+pub(super) fn auth_router(state: &AuthState) -> Router {
+    apply_problems(
         routes()
             .merge(oauth_routes())
             .merge(session_routes())
@@ -1041,8 +1046,6 @@ pub(super) async fn auth_request_with_headers(
             .exit_codes(ExitCodes::Include)
             .build(),
     )
-    .oneshot(request.body(Body::from(body))?)
-    .await?)
 }
 
 pub(super) async fn create_browser_session(state: &AuthState, username: &str) -> Result<Value> {

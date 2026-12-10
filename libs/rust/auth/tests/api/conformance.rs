@@ -35,7 +35,6 @@ async fn make_hosted(scenario: impl AsyncFnOnce(&IdentityDriver) -> Result<()>) 
 }
 
 mod oidc_tokens {
-    use super::identity_fixture::TestSigningKey;
     use super::{IdentityDriver, make_hosted};
     lorebay_testkit::conformance_token_verifier!(make_hosted, IdentityDriver, oidc);
 }
@@ -46,7 +45,6 @@ mod users_file {
 }
 
 mod fake_hosted {
-    use super::identity_fixture::SessionToken;
     use super::{IdentityDriver, make_hosted};
     lorebay_testkit::conformance_account_store!(make_hosted, IdentityDriver, hosted);
 }

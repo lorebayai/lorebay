@@ -1,9 +1,26 @@
-/// Expands AccountStore scenarios using the read-only or hosted profile and an async driver factory.
+/// 展开 AccountStore 的只读或 hosted 合同；factory 在全新环境中运行借用 driver 的异步回调。
+///
+/// Driver 只提供以下环境原语，断言和子场景由宏负责：
+/// - `state() -> &AuthState`、`account_store() -> Arc<dyn AccountStore>`；
+/// - `dispatch(Request<Body>) -> Result<Response>`（异步）；
+/// - `set_time(SystemTime)`、`take_events() -> Vec<Event>`；
+/// - `take_records()` / `snapshot_records() -> Vec<Vec<OperationWriteRecord>>`；
+/// - 异步 `create_org(Uuid, &str)` / `personal_tenant(&str) -> Result<Tenant>`、
+///   `people_in(&str) -> Result<Vec<Person>>`；
+/// - `sign_local(&Secret<String>, &Value)` / `sign_outside(&Value) -> Result<Secret<String>>`；
+/// - `issuer() -> Result<&FakeIssuer>`、`new_signing_key(&str) -> Result<TestSigningKey>`；
+/// - 异步 `provider_request(&str, Value) -> Result<Value>`、
+///   `issue(&Value) -> Result<Secret<String>>`、
+///   `credentials(&str) -> Result<(Secret<String>, Secret<String>)>`（CLI、agent）。
+///
+/// issuer 和 signing key 使用 `identity_fixture!` 的公共类型。本地 profile 不调用 hosted 原语；
+/// factory 保持数据库、临时文件与服务器存活，结束时等待服务器退出。
 #[macro_export]
 macro_rules! conformance_account_store {
     ($make:ident, $driver:ident) => {
         mod account_store_conformance {
             use super::{$driver, $make};
+            $crate::__identity_scenario_support!($driver, false, __identity_readonly_support);
             $crate::__account_shared_scenarios!($make, $driver, false);
             $crate::__account_read_only_scenario!($make, $driver);
         }
@@ -11,6 +28,7 @@ macro_rules! conformance_account_store {
     ($make:ident, $driver:ident, hosted) => {
         mod account_store_conformance {
             use super::{$driver, $make};
+            $crate::__identity_scenario_support!($driver, true, __identity_account_support);
             $crate::__account_shared_scenarios!($make, $driver, true);
             $crate::__account_hosted_scenarios!($make, $driver);
         }
@@ -29,30 +47,31 @@ macro_rules! __account_shared_scenarios {
 
         #[::tokio::test]
         async fn check_password_names_matching_account() -> Result<()> {
-            $make(async |driver: &$driver| {
+            $make(async |port: &$driver| {
+                let driver = &Scenario { port };
                 let password = Secret::from("test-password".to_owned());
                 let account = driver
-                    .store
+                    .account_store()
                     .check_password(None, "alice", &password)
                     .await?
                     .context("known account")?;
                 assert_eq!(
                     driver
-                        .store
+                        .account_store()
                         .check_password(None, "alice", &password)
                         .await?,
                     Some(account.clone())
                 );
                 assert!(
                     driver
-                        .store
+                        .account_store()
                         .check_password(None, "alice", &Secret::from("wrong-password".to_owned()))
                         .await?
                         .is_none()
                 );
                 assert!(
                     driver
-                        .store
+                        .account_store()
                         .check_password(None, "unknown", &password)
                         .await?
                         .is_none()
@@ -71,7 +90,7 @@ macro_rules! __account_shared_scenarios {
                 )?;
                 assert_eq!(
                     driver
-                        .store
+                        .account_store()
                         .second_step(
                             None,
                             &account,
@@ -85,7 +104,7 @@ macro_rules! __account_shared_scenarios {
             })
             .await
         }
-        fn assert_capabilities(driver: &$driver) {
+        fn assert_capabilities(driver: &Scenario<'_>) {
             for flow in [
                 AccountFlow::EmailChange,
                 AccountFlow::Recovery,
@@ -94,7 +113,7 @@ macro_rules! __account_shared_scenarios {
                 AccountFlow::SocialSignIn,
             ] {
                 assert_eq!(
-                    driver.store.flow_mode(flow),
+                    driver.account_store().flow_mode(flow),
                     $hosted.then_some(FlowMode::Hosted)
                 );
             }
@@ -111,7 +130,7 @@ macro_rules! __account_shared_scenarios {
             } else {
                 vec![AccountFeature::Password]
             };
-            assert_eq!(driver.store.capabilities().features, expected);
+            assert_eq!(driver.account_store().capabilities().features, expected);
         }
     };
 }
@@ -128,25 +147,42 @@ macro_rules! __account_read_only_scenario {
 
         #[::tokio::test]
         async fn account_store_refuses_unoffered_flows() -> Result<()> {
-            $make(async |driver: &$driver| {
+            $make(async |port: &$driver| {
+                let driver = &Scenario { port };
                 let session = driver.sign_in("alice").await?;
                 let account = session.account.to_string();
                 let before = driver.profile(&session.bearer).await?;
-                let identity = ::lorebay_auth::OutsideIdentity::builder().issuer("test-users").subject("alice").build();
+                let identity = ::lorebay_auth::OutsideIdentity::builder()
+                    .issuer("test-users")
+                    .subject("alice")
+                    .build();
                 let results = vec![
-                    driver.store.create(None, NewAccount::builder().username("new-person").email(None).password(None).build()).await.map(|_| ()),
-                    driver.store.change_email(None, &account, "changed@example.com").await,
-                    driver.store.set_password(None, &account, Secret::from("replacement".to_owned())).await,
-                    driver.store.start_recovery(None, "alice@example.com").await,
-                    driver.store.delete(None, &identity).await,
+                    driver.account_store().create(
+                        None,
+                        NewAccount::builder()
+                            .username("new-person").email(None).password(None).build(),
+                    ).await.map(|_| ()),
+                    driver.account_store().change_email(None, &account, "changed@example.com").await,
+                    driver.account_store().set_password(None, &account, Secret::from("replacement".to_owned())).await,
+                    driver.account_store().start_recovery(None, "alice@example.com").await,
+                    driver.account_store().delete(None, &identity).await,
                 ];
-                for result in results { assert!(result.expect_err("read-only store refuses mutation").is::<Unsupported>()); }
-                let org = Uuid::parse_str(driver.harness.state.org_tenant.get().context("bootstrap org")?)?;
-                assert!(matches!(create_setup_link(&driver.harness.state, NewSetupLink::builder().tenant_id(org).role(OrgRole::Member).build()).await,
-                    Err(SetupLinkError::NotOffered { org }) if org == "test-org"));
-                let read = driver.request(Method::GET, "/me/setup-links/by-code?code=unused", Value::Null, None).await?;
+                for result in results {
+                    assert!(result.expect_err("read-only store refuses mutation").is::<Unsupported>());
+                }
+                let org = Uuid::parse_str(driver.state().org_tenant.get().context("bootstrap org")?)?;
+                let offered = create_setup_link(
+                    driver.state(),
+                    NewSetupLink::builder().tenant_id(org).role(OrgRole::Member).build(),
+                ).await;
+                assert!(matches!(offered, Err(SetupLinkError::NotOffered { org }) if org == "test-org"));
+                let read = driver.request(
+                    Method::GET, "/me/setup-links/by-code?code=unused", Value::Null, None,
+                ).await?;
                 driver.assert_not_offered(read).await?;
-                let accept = driver.accept_link(&session, "test-org", json!({"setup_link": Uuid::now_v7(), "revision": 1})).await?;
+                let accept = driver.accept_link(
+                    &session, "test-org", json!({"setup_link": Uuid::now_v7(), "revision": 1}),
+                ).await?;
                 driver.assert_not_offered(accept).await?;
                 let again = driver.sign_in("alice").await?;
                 assert_eq!(driver.profile(&again.bearer).await?, before);
@@ -160,17 +196,18 @@ macro_rules! __account_read_only_scenario {
 #[macro_export]
 macro_rules! __account_hosted_scenarios {
     ($make:ident, $driver:ident) => {
-        use super::SessionToken;
         use ::axum::http::StatusCode;
         use ::lorebay_auth::{
             InboundError, LinkedEvent, NewSetupLink, OrgRole, SessionsEnd, SignInEvent, SignUpMode,
             create_setup_link,
         };
         use ::std::time::Duration;
+        use identity_support::SessionToken;
 
         #[::tokio::test]
         async fn ensure_account_reuses_identity_and_personal_namespace() -> Result<()> {
-            $make(async |driver: &$driver| {
+            $make(async |port: &$driver| {
+                let driver = &Scenario { port };
                 let mut outside = driver
                     .provider_account("preferred-person", "email-local-part@example.com")
                     .await?;
@@ -197,14 +234,14 @@ macro_rules! __account_hosted_scenarios {
                     "email": "email-local-part@example.com", "username_confirmed": false, "email_change": null,
                     "time_zone": "UTC", "photo": null, "updated_at": driver.time_json(driver.now().timestamp())?}));
                 assert_eq!(
-                    driver.harness.personal_tenant("preferred-person").await?.id,
+                    driver.personal_tenant("preferred-person").await?.id,
                     personal.id
                 );
-                driver.harness.take_records();
+                driver.take_records();
                 let mut linked = outside.clone();
                 linked.subject = "second-provider-identity".to_owned();
                 assert_eq!(inbound.ensure_account(linked).await?, account);
-                assert!(driver.harness.take_records().is_empty());
+                assert!(driver.take_records().is_empty());
                 check_username_suggestions(driver).await?;
                 check_sign_up_refusals(driver, &outside).await?;
                 assert_eq!(
@@ -218,7 +255,7 @@ macro_rules! __account_hosted_scenarios {
             .await
         }
 
-        async fn check_username_suggestions(driver: &$driver) -> Result<()> {
+        async fn check_username_suggestions(driver: &Scenario<'_>) -> Result<()> {
             for (provider_name, email, expected) in [
                 ("Name Based", "unrelated@example.com", "name-based"),
                 ("Name Based", "other@example.com", "name-based-2"),
@@ -232,19 +269,19 @@ macro_rules! __account_hosted_scenarios {
                     driver.profile_in(&session.bearer, Some(expected)).await?["username"],
                     expected
                 );
-                driver.harness.take_records();
+                driver.take_records();
             }
             Ok(())
         }
 
         async fn check_sign_up_refusals(
-            driver: &$driver,
+            driver: &Scenario<'_>,
             existing: &::lorebay_auth::OutsideAccount,
         ) -> Result<()> {
             let mut outside = driver
                 .provider_account("refused", "refused@example.com")
                 .await?;
-            driver.harness.take_records();
+            driver.take_records();
             assert!(matches!(
                 driver
                     .inbound_with_mode(SignUpMode::Closed)
@@ -264,7 +301,7 @@ macro_rules! __account_hosted_scenarios {
                 driver.inbound().ensure_account(outside).await,
                 Err(InboundError::ProviderEmailUnverified)
             ));
-            assert!(driver.harness.take_records().is_empty());
+            assert!(driver.take_records().is_empty());
             driver.check_invite_only_policy().await?;
             assert_eq!(
                 driver.inbound().ensure_account(existing.clone()).await?,
@@ -275,13 +312,14 @@ macro_rules! __account_hosted_scenarios {
 
         #[::tokio::test]
         async fn change_account_email_updates_verified_profile() -> Result<()> {
-            $make(async |driver: &$driver| {
+            $make(async |port: &$driver| {
+                let driver = &Scenario { port };
                 let session = driver.sign_in("alice").await?;
                 let other = driver.sign_in("bob").await?;
                 let unchanged = driver.profile(&other.bearer).await?;
-                driver.events.take();
+                driver.take_events();
                 driver
-                    .store
+                    .account_store()
                     .change_email(None, &session.account.to_string(), "new@example.com")
                     .await?;
                 driver.assert_profile(
@@ -299,7 +337,7 @@ macro_rules! __account_hosted_scenarios {
                     .inbound()
                     .change_account_email(session.account, "new@example.com", driver.now())
                     .await?;
-                assert!(driver.events.take().is_empty());
+                assert!(driver.take_events().is_empty());
                 assert!(matches!(
                     driver
                         .inbound()
@@ -313,11 +351,10 @@ macro_rules! __account_hosted_scenarios {
                     Some("new@example.com"),
                 )?;
                 assert_eq!(driver.profile(&other.bearer).await?, unchanged);
-                assert!(driver.events.take().is_empty());
+                assert!(driver.take_events().is_empty());
                 assert!(
                     driver
                         .issuer()?
-                        .issuer
                         .credentials
                         .requests()
                         .iter()
@@ -330,10 +367,11 @@ macro_rules! __account_hosted_scenarios {
 
         #[::tokio::test]
         async fn recover_account_replaces_credential_and_ends_sessions() -> Result<()> {
-            $make(async |driver: &$driver| {
+            $make(async |port: &$driver| {
+                let driver = &Scenario { port };
                 let sessions = driver.credential_sessions().await?;
                 check_recovery_credentials(driver, sessions.browser.account).await?;
-                driver.events.take();
+                driver.take_events();
                 let ended = driver
                     .inbound()
                     .delete_account_sessions(
@@ -369,16 +407,13 @@ macro_rules! __account_hosted_scenarios {
             .await
         }
 
-        async fn check_recovery_credentials(
-            driver: &$driver,
-            account: Uuid,
-        ) -> Result<()> {
+        async fn check_recovery_credentials(driver: &Scenario<'_>, account: Uuid) -> Result<()> {
             driver
-                .store
+                .account_store()
                 .start_recovery(None, "alice@example.com")
                 .await?;
             driver
-                .store
+                .account_store()
                 .set_password(
                     None,
                     &account.to_string(),
@@ -387,14 +422,14 @@ macro_rules! __account_hosted_scenarios {
                 .await?;
             assert!(
                 driver
-                    .store
+                    .account_store()
                     .check_password(None, "alice", &Secret::from("test-password".to_owned()))
                     .await?
                     .is_none()
             );
             assert_eq!(
                 driver
-                    .store
+                    .account_store()
                     .check_password(
                         None,
                         "alice",
@@ -408,7 +443,8 @@ macro_rules! __account_hosted_scenarios {
 
         #[::tokio::test]
         async fn delete_account_sessions_obeys_reason_and_exception() -> Result<()> {
-            $make(async |driver: &$driver| {
+            $make(async |port: &$driver| {
+                let driver = &Scenario { port };
                 for reason in [
                     SessionsEnd::IdentityUnlinked {
                         provider: "social".to_owned(),
@@ -425,7 +461,7 @@ macro_rules! __account_hosted_scenarios {
             .await
         }
 
-        async fn check_session_end(driver: &$driver, reason: SessionsEnd) -> Result<()> {
+        async fn check_session_end(driver: &Scenario<'_>, reason: SessionsEnd) -> Result<()> {
             driver.set_seconds(driver.now().timestamp() + 1)?;
             let sessions = driver.credential_sessions().await?;
             let social = driver
@@ -438,7 +474,7 @@ macro_rules! __account_hosted_scenarios {
                 Uuid::parse_str(sessions.browser.summary["id"].as_str().context("session")?)?;
             let except = matches!(reason, SessionsEnd::PasswordChanged).then_some(keep);
             let (kind, metadata, ends_cli) = session_end_event(&reason);
-            driver.events.take();
+            driver.take_events();
             let ended = driver
                 .inbound()
                 .delete_account_sessions(sessions.browser.account, except, reason.clone())
@@ -496,8 +532,8 @@ macro_rules! __account_hosted_scenarios {
             }
         }
 
-        fn assert_provider_requests(driver: &$driver, expected: &[&str]) -> Result<()> {
-            let requests = driver.issuer()?.issuer.credentials.requests();
+        fn assert_provider_requests(driver: &Scenario<'_>, expected: &[&str]) -> Result<()> {
+            let requests = driver.issuer()?.credentials.requests();
             for action in expected {
                 assert!(requests.iter().any(|request| request == action));
             }
@@ -506,7 +542,8 @@ macro_rules! __account_hosted_scenarios {
 
         #[::tokio::test]
         async fn add_account_event_keeps_sessions_live() -> Result<()> {
-            $make(async |driver: &$driver| {
+            $make(async |port: &$driver| {
+                let driver = &Scenario { port };
                 let sessions = driver.credential_sessions().await?;
                 for (event, kind, metadata) in [
                     (
@@ -522,7 +559,7 @@ macro_rules! __account_hosted_scenarios {
                         json!({"browser": "chrome", "system": "linux"}),
                     ),
                 ] {
-                    driver.events.take();
+                    driver.take_events();
                     driver
                         .inbound()
                         .add_account_event(
@@ -556,17 +593,25 @@ macro_rules! __account_hosted_scenarios {
 
         #[::tokio::test]
         async fn setup_link_adds_person_and_refuses_ended_offer() -> Result<()> {
-            $make(async |driver: &$driver| {
+            $make(async |port: &$driver| {
+                let driver = &Scenario { port };
                 let session = driver.sign_in("alice").await?;
                 let org = Uuid::now_v7();
-                driver.harness.create_org(org, "offered-org").await?;
+                driver.create_org(org, "offered-org").await?;
                 let link = driver.create_link(org, Some("alice@example.com")).await?;
                 assert_eq!(link.revision, 1);
                 assert_eq!(link.expires_at, driver.now() + Duration::from_secs(72 * 3600));
                 let code = link.code.as_ref().context("new link has a code")?;
-                let renewed = create_setup_link(&driver.harness.state, NewSetupLink::builder().tenant_id(org)
-                    .email(Some("alice@example.com".to_owned())).role(OrgRole::Admin).offer_changed(true)
-                    .lifetime(Duration::from_secs(3600)).build()).await?;
+                let renewed = create_setup_link(
+                    driver.state(),
+                    NewSetupLink::builder()
+                        .tenant_id(org)
+                        .email(Some("alice@example.com".to_owned()))
+                        .role(OrgRole::Admin)
+                        .offer_changed(true)
+                        .lifetime(Duration::from_secs(3600))
+                        .build(),
+                ).await?;
                 assert_eq!(renewed.id, link.id);
                 assert_eq!(renewed.revision, 2);
                 assert!(renewed.code.is_none());
@@ -574,10 +619,14 @@ macro_rules! __account_hosted_scenarios {
                 let view = driver.read_link(code).await?;
                 assert_eq!(view, json!({"id": link.id, "revision": 2, "expires_at": driver.time_json(driver.now().timestamp() + 3600)?,
                     "names_address": true, "tenant": {"id": org, "name": "offered-org", "slug": "offered-org"}, "role": "admin"}));
-                let old = driver.accept_link(&session, "offered-org", json!({"setup_link": link.id, "revision": 1})).await?;
+                let old = driver.accept_link(
+                    &session, "offered-org", json!({"setup_link": link.id, "revision": 1}),
+                ).await?;
                 driver.assert_problem(old, StatusCode::CONFLICT, "person.setup_link_changed").await?;
-                assert!(driver.harness.people_in(&org.to_string()).await?.is_empty());
-                let accepted = driver.accept_link(&session, "offered-org", json!({"setup_link": link.id, "revision": 2})).await?;
+                assert!(driver.people_in(&org.to_string()).await?.is_empty());
+                let accepted = driver.accept_link(
+                    &session, "offered-org", json!({"setup_link": link.id, "revision": 2}),
+                ).await?;
                 driver.assert_join(accepted, &session, (org, "admin")).await?;
                 driver.assert_link_ended(code).await?;
                 check_code_join(driver, org).await?;
@@ -585,7 +634,7 @@ macro_rules! __account_hosted_scenarios {
             }).await
         }
 
-        async fn check_code_join(driver: &$driver, org: Uuid) -> Result<()> {
+        async fn check_code_join(driver: &Scenario<'_>, org: Uuid) -> Result<()> {
             let bob = driver.sign_in("bob").await?;
             let link = driver.create_link(org, None).await?;
             let code = link.code.as_ref().context("addressless link code")?;
@@ -617,13 +666,13 @@ macro_rules! __account_hosted_scenarios {
         }
 
         async fn check_setup_link_refusals(
-            driver: &$driver,
+            driver: &Scenario<'_>,
             session: &SessionToken,
             org: Uuid,
         ) -> Result<()> {
             let roster = driver.people_view(org).await?;
             let link = create_setup_link(
-                &driver.harness.state,
+                driver.state(),
                 NewSetupLink::builder()
                     .tenant_id(org)
                     .role(OrgRole::Member)
@@ -644,9 +693,9 @@ macro_rules! __account_hosted_scenarios {
             driver
                 .assert_problem(expired, StatusCode::CONFLICT, "setup_link.ended")
                 .await?;
-            let personal = driver.harness.personal_tenant("alice").await?;
+            let personal = driver.personal_tenant("alice").await?;
             let result = create_setup_link(
-                &driver.harness.state,
+                driver.state(),
                 NewSetupLink::builder()
                     .tenant_id(Uuid::parse_str(&personal.id)?)
                     .role(OrgRole::Member)
@@ -671,22 +720,21 @@ macro_rules! __account_hosted_scenarios {
 
         #[::tokio::test]
         async fn delete_refuses_future_sign_in_and_accepts_repeated_deletion() -> Result<()> {
-            $make(async |driver: &$driver| {
+            $make(async |port: &$driver| {
+                let driver = &Scenario { port };
                 let identity = driver.outside_identity("alice").await?;
                 let hosted = driver.issuer()?;
                 let claims = driver.claims("alice", "social").await?;
                 let before = hosted
-                    .issuer
                     .credentials
                     .requests()
                     .iter()
                     .filter(|request| request.as_str() == "delete")
                     .count();
                 for _ in 0..2 {
-                    driver.store.delete(None, &identity).await?;
+                    driver.account_store().delete(None, &identity).await?;
                 }
                 let after = hosted
-                    .issuer
                     .credentials
                     .requests()
                     .iter()
@@ -695,17 +743,795 @@ macro_rules! __account_hosted_scenarios {
                 assert_eq!(after - before, 2);
                 assert!(
                     driver
-                        .store
+                        .account_store()
                         .check_password(None, "alice", &Secret::from("test-password".to_owned()))
                         .await?
                         .is_none()
                 );
-                assert!(hosted.issuer.issue(&hosted.key, &claims).await.is_err());
+                assert!(driver.issue(&claims).await.is_err());
                 let bob = driver.sign_in("bob").await?;
                 assert_eq!(driver.profile(&bob.bearer).await?["username"], "bob");
                 Ok(())
             })
             .await
+        }
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __identity_scenario_support {
+    ($driver:ident, $hosted:literal, $extra:ident) => {
+        mod identity_support {
+            use super::$driver;
+            use ::anyhow::{Context as _, Result};
+            use ::axum::http::{Method, StatusCode};
+            use ::axum::response::Response;
+            use ::base64::Engine as _;
+            use ::lorebay_types::Secret;
+            use ::serde_json::{Value, json};
+            use ::uuid::Uuid;
+            const HOSTED: bool = $hosted;
+            const DEVICE: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE";
+            const CLIENT_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0";
+            #[derive(Clone, Debug, ::typed_builder::TypedBuilder)]
+            #[builder(field_defaults(setter(into)))]
+            pub struct SessionToken {
+                pub bearer: Secret<String>,
+                pub account: Uuid,
+                pub summary: Value,
+            }
+            #[derive(Clone, Debug, Default, ::typed_builder::TypedBuilder)]
+            #[builder(field_defaults(setter(into)))]
+            struct RequestHeaders<'a> {
+                token: Option<&'a Secret<String>>,
+                device: Option<&'a str>,
+                agent: Option<&'a str>,
+                namespace: Option<&'a str>,
+            }
+            #[derive(Clone, Debug, ::typed_builder::TypedBuilder)]
+            #[builder(field_defaults(setter(into)))]
+            pub(super) struct Scenario<'a> {
+                pub port: &'a $driver,
+            }
+            impl ::std::ops::Deref for Scenario<'_> {
+                type Target = $driver;
+                fn deref(&self) -> &Self::Target {
+                    self.port
+                }
+            }
+            async fn response_json(response: Response, expected: StatusCode) -> Result<Value> {
+                let status = response.status();
+                let body: Value = ::serde_json::from_slice(
+                    &::axum::body::to_bytes(response.into_body(), 65536).await?,
+                )?;
+                assert_eq!(status, expected, "{body}");
+                Ok(body.get("data").cloned().unwrap_or(body))
+            }
+            impl Scenario<'_> {
+                pub fn inbound(&self) -> ::lorebay_auth::AccountInbound {
+                    ::lorebay_auth::AccountInbound::new(self.state().clone())
+                }
+
+                pub fn now(&self) -> ::chrono::DateTime<::chrono::Utc> {
+                    self.state().clock.now().into()
+                }
+
+                pub async fn verify(
+                    &self,
+                    token: &Secret<String>,
+                ) -> Result<Option<::lorebay_auth::Verified>> {
+                    self.state().token_verifier.verify(token).await
+                }
+
+                pub async fn request(
+                    &self,
+                    method: Method,
+                    path: &str,
+                    body: Value,
+                    token: Option<&Secret<String>>,
+                ) -> Result<Response> {
+                    self.send(
+                        method,
+                        path,
+                        body,
+                        RequestHeaders {
+                            token,
+                            device: (path == "/me/sessions").then_some(DEVICE),
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                }
+                async fn send(
+                    &self,
+                    method: Method,
+                    path: &str,
+                    body: Value,
+                    headers: RequestHeaders<'_>,
+                ) -> Result<Response> {
+                    let mut request = ::axum::http::Request::builder()
+                        .method(method)
+                        .uri(path)
+                        .extension(::lorebay_http::ListenerKind::Internal)
+                        .extension(::std::net::SocketAddr::from(([127, 0, 0, 1], 12345)))
+                        .extension(::lorebay_http::ClientIp([127, 0, 0, 1].into()))
+                        .header("content-type", "application/json");
+                    if let Some(namespace) = headers.namespace {
+                        request = request
+                            .extension(::lorebay_http::TargetNamespace(namespace.to_owned()));
+                    }
+                    if let Some(device) = headers.device {
+                        request = request.header("lorebay-device", device);
+                    }
+                    if let Some(agent) = headers.agent {
+                        request = request.header("lorebay-client-agent", agent);
+                    }
+                    if let Some(token) = headers.token {
+                        request =
+                            request.header("authorization", format!("Bearer {}", token.expose()));
+                    }
+                    self.dispatch(request.body(::axum::body::Body::from(body.to_string()))?)
+                        .await
+                }
+                pub async fn session_request(
+                    &self,
+                    bearer: &Secret<String>,
+                    device: &str,
+                ) -> Result<Response> {
+                    self.send(
+                        Method::POST,
+                        "/me/sessions",
+                        json!({"method":"hosted"}),
+                        RequestHeaders {
+                            token: Some(bearer),
+                            device: Some(device),
+                            agent: Some(CLIENT_AGENT),
+                            namespace: None,
+                        },
+                    )
+                    .await
+                }
+
+                pub async fn claims(&self, username: &str, method: &str) -> Result<Value> {
+                    let hosted = self.issuer()?;
+                    let identity = self
+                        .provider_request(
+                            "check",
+                            json!({"username": username, "password": "test-password"}),
+                        )
+                        .await?;
+                    assert!(!identity["subject"].is_null());
+                    let mut claims = json!({"iss": hosted.url, "sub": identity["subject"], "aud": "identity-conformance",
+            "exp": self.now().timestamp() + 3600, "auth_time": self.now().timestamp(), "email": identity["email"],
+            "email_verified": true, "preferred_username": username, "name": username});
+                    claims[self.session_claim()] = json!(Uuid::now_v7());
+                    claims[self.amr_claim()] = json!([method]);
+                    Ok(claims)
+                }
+
+                pub async fn sign_in(&self, username: &str) -> Result<SessionToken> {
+                    if HOSTED {
+                        return self.hosted_sign_in(username, "password", DEVICE).await;
+                    }
+                    self.local_sign_in(username).await
+                }
+
+                pub async fn local_sign_in(&self, username: &str) -> Result<SessionToken> {
+                    let response = response_json(
+                        self.request(
+                            Method::POST,
+                            "/me/sessions",
+                            json!({"method":"password", "login":username,"password":"test-password"}),
+                            None,
+                        ).await?,
+                        StatusCode::CREATED,
+                    ).await?;
+                    let bearer = Secret::from(
+                        response["access_token"]
+                            .as_str()
+                            .context("missing token")?
+                            .to_owned(),
+                    );
+                    let verified = self
+                        .verify(&bearer)
+                        .await?
+                        .context("local session must verify")?;
+                    Ok(SessionToken::builder()
+                        .bearer(bearer)
+                        .account(Uuid::parse_str(&verified.account)?)
+                        .summary(response["session"].clone())
+                        .build())
+                }
+
+                pub async fn hosted_sign_in(
+                    &self,
+                    username: &str,
+                    method: &str,
+                    device: &str,
+                ) -> Result<SessionToken> {
+                    let claims = self.claims(username, method).await?;
+                    let bearer = self.sign_outside(&claims)?;
+                    self.record(&bearer, device).await
+                }
+
+                pub async fn record(
+                    &self,
+                    bearer: &Secret<String>,
+                    device: &str,
+                ) -> Result<SessionToken> {
+                    let response = response_json(
+                        self.session_request(bearer, device).await?,
+                        StatusCode::CREATED,
+                    )
+                    .await?;
+                    let verified = self
+                        .verify(bearer)
+                        .await?
+                        .context("recorded hosted session must verify")?;
+                    Ok(SessionToken::builder()
+                        .bearer(bearer.clone())
+                        .account(Uuid::parse_str(&verified.account)?)
+                        .summary(response["session"].clone())
+                        .build())
+                }
+
+                pub async fn profile(&self, bearer: &Secret<String>) -> Result<Value> {
+                    let claims = self.token_claims(bearer)?;
+                    self.profile_in(bearer, claims["preferred_username"].as_str())
+                        .await
+                }
+
+                pub async fn profile_in(
+                    &self,
+                    bearer: &Secret<String>,
+                    namespace: Option<&str>,
+                ) -> Result<Value> {
+                    response_json(
+                        self.send(
+                            Method::GET,
+                            "/me/profile",
+                            Value::Null,
+                            RequestHeaders {
+                                token: Some(bearer),
+                                namespace,
+                                ..Default::default()
+                            },
+                        )
+                        .await?,
+                        StatusCode::OK,
+                    )
+                    .await
+                }
+
+                pub async fn outside_identity(
+                    &self,
+                    username: &str,
+                ) -> Result<::lorebay_auth::OutsideIdentity> {
+                    let claims = self.claims(username, "password").await?;
+                    Ok(::lorebay_auth::OutsideIdentity::builder()
+                        .issuer(self.issuer()?.url.clone())
+                        .subject(claims["sub"].as_str().context("missing subject")?)
+                        .build())
+                }
+
+                pub fn time_json(&self, seconds: i64) -> Result<Value> {
+                    Ok(serde_json::to_value(::lorebay_http::ApiTime(
+                        ::chrono::DateTime::<::chrono::Utc>::from_timestamp_secs(seconds)
+                            .context("invalid fixture time")?,
+                    ))?)
+                }
+
+                pub async fn assert_problem(
+                    &self,
+                    response: Response,
+                    status: StatusCode,
+                    code: &str,
+                ) -> Result<Value> {
+                    assert_eq!(
+                        response.headers()["content-type"],
+                        "application/problem+json"
+                    );
+                    let value = response_json(response, status).await?;
+                    assert_eq!(value["code"], code);
+                    assert_eq!(value["status"], status.as_u16());
+                    assert_eq!(
+                        value["exit_code"],
+                        if status == StatusCode::UNAUTHORIZED {
+                            3
+                        } else {
+                            1
+                        }
+                    );
+                    Ok(value)
+                }
+
+                pub fn device(&self) -> &'static str {
+                    DEVICE
+                }
+
+                pub fn token_claims(&self, bearer: &Secret<String>) -> Result<Value> {
+                    let payload = bearer
+                        .expose()
+                        .split('.')
+                        .nth(1)
+                        .context("missing JWT payload")?;
+                    Ok(serde_json::from_slice(
+                        &::base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload)?,
+                    )?)
+                }
+
+                pub fn sign_claims(
+                    &self,
+                    bearer: &Secret<String>,
+                    claims: &Value,
+                ) -> Result<Secret<String>> {
+                    if HOSTED {
+                        self.sign_outside(claims)
+                    } else {
+                        self.sign_local(bearer, claims)
+                    }
+                }
+
+                pub fn set_seconds(&self, seconds: i64) -> Result<()> {
+                    self.set_time(
+                        ::std::time::UNIX_EPOCH
+                            + ::std::time::Duration::from_secs(u64::try_from(seconds)?),
+                    );
+                    Ok(())
+                }
+
+                pub fn session_claim(&self) -> &str {
+                    &self.state().config.issuers[0].claims.session
+                }
+
+                pub fn amr_claim(&self) -> &str {
+                    &self.state().config.issuers[0].claims.amr
+                }
+            }
+            $crate::$extra!();
+        }
+        use identity_support::Scenario;
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __identity_account_common {
+    () => {
+
+        impl Scenario<'_> {
+            pub fn assert_profile(
+                &self,
+                profile: &Value,
+                username: &str,
+                email: Option<&str>,
+            ) -> Result<()> {
+                let id = Uuid::parse_str(profile["id"].as_str().context("profile ID")?)?;
+                assert_eq!(
+                    *profile,
+                    json!({"id": id, "name": username, "username": username,
+            "username_confirmed": !HOSTED, "email": email, "email_change": null,
+            "time_zone": "UTC", "photo": null, "updated_at": self.time_json(self.now().timestamp())?})
+                );
+                Ok(())
+            }
+
+            pub async fn accept_link(
+                &self,
+                session: &SessionToken,
+                namespace: &str,
+                input: Value,
+            ) -> Result<Response> {
+                self.request(
+                    Method::POST,
+                    &format!("/namespaces/{namespace}/people"),
+                    input,
+                    Some(&session.bearer),
+                )
+                .await
+            }
+        }
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __identity_readonly_support {
+    () => {
+        $crate::__identity_account_common!();
+        impl Scenario<'_> {
+            pub async fn assert_not_offered(&self, response: Response) -> Result<()> {
+                let value = self
+                    .assert_problem(
+                        response,
+                        StatusCode::CONFLICT,
+                        ::lorebay_auth::SETUP_LINK_NOT_OFFERED.code,
+                    )
+                    .await?;
+                let problem = ::lorebay_problem::Problem::from(
+                    lorebay_auth::AccountStoreError::SetupLinksNotOffered {
+                        org: "test-org".to_owned(),
+                    },
+                );
+                assert_eq!(
+                    value,
+                    serde_json::to_value(problem.document(::lorebay_problem::ExitCodes::Include))?
+                );
+                Ok(())
+            }
+        }
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __identity_account_support {
+    () => {
+        $crate::__identity_account_common!();
+        #[derive(Clone, Debug, ::typed_builder::TypedBuilder)]
+        #[builder(field_defaults(setter(into)))]
+        pub struct CredentialSessions {
+            pub browser: SessionToken,
+            pub cli: Secret<String>,
+            pub agent: Secret<String>,
+            pub other: SessionToken,
+        }
+        impl Scenario<'_> {
+            pub async fn people_view(&self, tenant: Uuid) -> Result<Value> {
+                let people = self.people_in(&tenant.to_string()).await?;
+                Ok(Value::Array(
+            people
+                .into_iter()
+                .map(|person| {
+                    json!({
+                        "id": person.id, "tenant": person.tenant_id, "username": person.username,
+                        "name": person.name, "created_at": person.created_at,
+                        "removed_at": person.removed_at, "left": person.left,
+                    })
+                })
+                .collect(),
+        ))
+            }
+
+            pub fn inbound_with_mode(
+                &self,
+                mode: ::lorebay_auth::SignUpMode,
+            ) -> ::lorebay_auth::AccountInbound {
+                let mut state = self.state().clone();
+                let mut config = state.config.clone();
+                config.sign_up = mode;
+                state.sign_up_policy = ::lorebay_auth::default_sign_up_policy(&config);
+                ::lorebay_auth::AccountInbound::new(state)
+            }
+
+            pub async fn outside_session(
+                &self,
+                outside: &::lorebay_auth::OutsideAccount,
+            ) -> Result<SessionToken> {
+                let mut claims = json!({"iss": outside.issuer, "sub": outside.subject,
+            "aud": "identity-conformance", "exp": self.now().timestamp() + 3600,
+            "email": outside.email, "email_verified": outside.email_verified,
+            "name": outside.name, "preferred_username": outside.username,
+            "auth_time": self.now().timestamp()});
+                claims[self.session_claim()] = json!(Uuid::now_v7());
+                claims[self.amr_claim()] = json!(["password"]);
+                let bearer = self.sign_outside(&claims)?;
+                self.record(&bearer, DEVICE).await
+            }
+
+            pub async fn assert_personal_account(
+                &self,
+                account: Uuid,
+                username: &str,
+            ) -> Result<::lorebay_core::Tenant> {
+                let personal = self.personal_tenant(username).await?;
+                let people = self.people_in(&personal.id).await?;
+                assert_eq!(people.len(), 1);
+                assert_eq!(people[0].username, username);
+                let tenant_id = Uuid::parse_str(&personal.id)?;
+                let person_id = Uuid::parse_str(&people[0].id)?;
+                let commits = self.take_records();
+                assert_eq!(commits.len(), 1);
+                assert_eq!(commits[0].len(), 3);
+                for (record, (operation, scope, kind, id)) in commits[0].iter().zip([
+                    (
+                        ::lorebay_core::WriteOperation::CreateAccount,
+                        ::lorebay_core::WriteScope::Account(account.to_string()),
+                        "account",
+                        account,
+                    ),
+                    (
+                        ::lorebay_core::WriteOperation::CreateTenant,
+                        ::lorebay_core::WriteScope::Tenant(personal.id.clone()),
+                        "tenant",
+                        tenant_id,
+                    ),
+                    (
+                        ::lorebay_core::WriteOperation::AddPerson,
+                        ::lorebay_core::WriteScope::Tenant(personal.id.clone()),
+                        "person",
+                        person_id,
+                    ),
+                ]) {
+                    assert_eq!(record.operation, operation);
+                    assert_eq!(record.scope, scope);
+                    assert!(record.caller.is_none());
+                    assert!(record.space_id.is_none());
+                    assert_eq!(
+                        record.refs,
+                        vec![
+                            ::lorebay_core::Refs::builder()
+                                .record(Some(
+                                    ::lorebay_core::RecordRef::builder()
+                                        .kind(kind)
+                                        .id(id)
+                                        .build()
+                                ))
+                                .build()
+                        ]
+                    );
+                }
+                Ok(personal)
+            }
+
+            pub async fn create_link(
+                &self,
+                tenant: Uuid,
+                email: Option<&str>,
+            ) -> Result<::lorebay_auth::SetupLinkGiven> {
+                Ok(::lorebay_auth::create_setup_link(
+                    self.state(),
+                    ::lorebay_auth::NewSetupLink::builder()
+                        .tenant_id(tenant)
+                        .email(email.map(str::to_owned))
+                        .role(::lorebay_auth::OrgRole::Member)
+                        .build(),
+                )
+                .await?)
+            }
+
+            pub async fn prepare_team(&self) -> Result<()> {
+                if self.state().org_tenant.get().is_some() {
+                    return Ok(());
+                }
+                let org = Uuid::now_v7();
+                self.create_org(org, "test-org").await?;
+                self.state().org_tenant.set(org.to_string())?;
+                for username in ["alice", "bob"] {
+                    let session = self.sign_in(username).await?;
+                    let link = self
+                        .create_link(org, Some(&format!("{username}@example.com")))
+                        .await?;
+                    response_json(
+                        self.accept_link(
+                            &session,
+                            "test-org",
+                            json!({"setup_link": link.id, "revision": link.revision}),
+                        )
+                        .await?,
+                        StatusCode::CREATED,
+                    )
+                    .await?;
+                }
+                Ok(())
+            }
+
+            pub async fn credential_sessions(&self) -> Result<CredentialSessions> {
+                self.prepare_team().await?;
+                let account = self
+                    .account_store()
+                    .check_password(None, "alice", &Secret::from("test-password".to_owned()))
+                    .await?
+                    .context("alice")?;
+                self.inbound()
+                    .delete_account_sessions(
+                        Uuid::parse_str(&account)?,
+                        None,
+                        lorebay_auth::SessionsEnd::SignedOutElsewhere,
+                    )
+                    .await?;
+                self.set_seconds(self.now().timestamp() + 1)?;
+                let browser = self.sign_in("alice").await?;
+                let (cli, agent) = self.credentials("alice").await?;
+                let other = self.sign_in("bob").await?;
+                Ok(CredentialSessions::builder()
+                    .browser(browser)
+                    .cli(cli)
+                    .agent(agent)
+                    .other(other)
+                    .build())
+            }
+
+            pub async fn read_link(&self, code: &Secret<String>) -> Result<Value> {
+                let response = self
+                    .request(
+                        Method::GET,
+                        &format!("/me/setup-links/by-code?code={}", code.expose()),
+                        Value::Null,
+                        None,
+                    )
+                    .await?;
+                assert_eq!(response.headers()["cache-control"], "no-store");
+                response_json(response, StatusCode::OK).await
+            }
+
+            pub async fn assert_link_ended(&self, code: &Secret<String>) -> Result<()> {
+                let response = self
+                    .request(
+                        Method::GET,
+                        &format!("/me/setup-links/by-code?code={}", code.expose()),
+                        Value::Null,
+                        None,
+                    )
+                    .await?;
+                self.assert_problem(response, StatusCode::CONFLICT, "setup_link.ended")
+                    .await?;
+                Ok(())
+            }
+
+            pub async fn assert_join(
+                &self,
+                response: Response,
+                session: &SessionToken,
+                target: (Uuid, &str),
+            ) -> Result<()> {
+                let (org, role) = target;
+                assert_eq!(response.headers()["cache-control"], "no-store");
+                let value = response_json(response, StatusCode::CREATED).await?;
+                let profile = self.profile(&session.bearer).await?;
+                let people = self.people_in(&org.to_string()).await?;
+                let person = people
+                    .iter()
+                    .find(|person| profile["username"] == person.username)
+                    .context("joined person")?;
+                assert_eq!(
+                    value,
+                    json!({"outcome": "done", "person": {"id": person.id, "username": person.username,
+            "name": person.name, "role": role, "removed_at": null, "left": null},
+            "message": format!("{} is in offered-org.", person.name)})
+                );
+                assert_eq!(profile["id"], session.account.to_string());
+                let roster = response_json(
+                    self.request(
+                        Method::GET,
+                        "/namespaces/offered-org/people",
+                        Value::Null,
+                        Some(&session.bearer),
+                    )
+                    .await?,
+                    StatusCode::OK,
+                )
+                .await?;
+                let expected: Vec<_> = people
+                    .iter()
+                    .map(|person| json!({"id": person.id, "username": person.username}))
+                    .collect();
+                assert_eq!(roster, json!({"items": expected, "next_cursor": null}));
+                Ok(())
+            }
+
+            pub async fn check_invite_only_policy(&self) -> Result<()> {
+                let org = Uuid::now_v7();
+                self.create_org(org, "invite-org").await?;
+                let link = self.create_link(org, Some("invited@example.com")).await?;
+                let policy = self.inbound_with_mode(::lorebay_auth::SignUpMode::InviteOnly);
+                policy
+                    .get_sign_up_policy("invited@example.com", None)
+                    .await?;
+                let outside = self
+                    .provider_account("invited", "invited@example.com")
+                    .await?;
+                policy.ensure_account(outside).await?;
+                let addressless = ::lorebay_auth::create_setup_link(
+                    self.state(),
+                    ::lorebay_auth::NewSetupLink::builder()
+                        .tenant_id(org)
+                        .role(::lorebay_auth::OrgRole::Member)
+                        .build(),
+                )
+                .await?;
+                policy
+                    .get_sign_up_policy("code-only@example.com", addressless.code.as_ref())
+                    .await?;
+                let outside = self
+                    .provider_account("code-only", "code-only@example.com")
+                    .await?;
+                self.take_records();
+                assert!(matches!(
+                    policy.ensure_account(outside).await,
+                    Err(::lorebay_auth::InboundError::SignUpNotAllowed)
+                ));
+                assert!(self.take_records().is_empty());
+                assert!(link.code.is_some());
+                Ok(())
+            }
+
+            pub async fn assert_cli_unauthorized(&self, bearer: &Secret<String>) -> Result<()> {
+                assert!(self.verify(bearer).await?.is_none());
+                let response = self
+                    .request(Method::GET, "/me/profile", Value::Null, Some(bearer))
+                    .await?;
+                self.assert_problem(response, StatusCode::UNAUTHORIZED, "auth.unauthorized")
+                    .await?;
+                Ok(())
+            }
+
+            $crate::__identity_lifecycle_support!();
+        }
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __identity_lifecycle_support {
+    () => {
+
+        pub async fn provider_account(
+            &self,
+            username: &str,
+            email: &str,
+        ) -> Result<::lorebay_auth::OutsideAccount> {
+            let value = self
+                .provider_request(
+                    "create",
+                    json!({"username": username,
+            "email": email, "password": "test-password"}),
+                )
+                .await?;
+            Ok(::lorebay_auth::OutsideAccount::builder()
+                .issuer(self.issuer()?.url.clone())
+                .subject(value["subject"].as_str().context("missing subject")?)
+                .email(Some(email.to_owned()))
+                .email_verified(true)
+                .username(Some(username.to_owned()))
+                .name(Some(username.to_owned()))
+                .build())
+        }
+
+        pub fn assert_account_event(
+            &self,
+            kind: &str,
+            operation: &str,
+            account: Uuid,
+            metadata: Value,
+        ) {
+            let events: Vec<_> = self
+                .take_events()
+                .into_iter()
+                .filter(|event| event.kind.starts_with("account."))
+                .collect();
+            assert_eq!(events.len(), 1, "one account event per successful hook");
+            let event = &events[0];
+            assert_eq!(event.kind, kind);
+            assert_eq!(event.schema_version, 1);
+            assert_eq!(event.operation, operation);
+            assert_eq!(event.account_id, Some(account));
+            assert!(event.tenant_id.is_none());
+            assert_eq!(event.occurred_at, self.now());
+            assert_eq!(json!(event.metadata), metadata);
+            assert_eq!(event.id.get_version_num(), 7);
+            assert!(event.actor.is_none());
+            assert!(event.recipients.is_empty());
+            assert!(event.states.is_none());
+            assert_eq!(event.refs, ::lorebay_core::Refs::default());
+            assert_ne!(event.position, ::lorebay_core::Position::START);
+        }
+
+        pub async fn assert_ended(&self, bearer: &Secret<String>) -> Result<()> {
+            let error = self
+                .verify(bearer)
+                .await
+                .err()
+                .context("ended browser session must be a typed refusal")?;
+            assert!(
+                matches!(
+                    error.downcast_ref::<::lorebay_core::CallerError>(),
+                    Some(::lorebay_core::CallerError::SessionEnded)
+                ),
+                "{error}"
+            );
+            Ok(())
         }
     };
 }

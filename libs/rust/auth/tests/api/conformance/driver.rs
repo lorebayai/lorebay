@@ -5,39 +5,27 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
-use axum::http::{Method, StatusCode};
+use axum::body::Body;
+use axum::http::Request;
 use axum::response::Response;
-use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
-    AccountInbound, AccountStore, ClaimsConfig, Config, NewAccount, OutsideIdentity, SignUpMode,
-    Verified, token_verifier,
+    AccountInbound, AccountStore, AuthState, ClaimsConfig, Config, NewAccount, SignUpMode,
 };
-use lorebay_core::{ChangeConsumer, Event};
+use lorebay_core::{ChangeConsumer, Event, OperationWriteRecord, Person, Tenant};
 use lorebay_storage::{KeyProvider, LocalKeyFile};
-use lorebay_types::{Clock, Secret};
+use lorebay_types::Secret;
 use sea_orm::DatabaseTransaction;
-use serde_json::{Value, json};
+use serde_json::Value;
 use tempfile::TempDir;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::super::helpers::{
-    AuthHarness, AuthHeaders, InMemoryAccountMap, TestDatabase, auth_request,
-    auth_request_with_headers, create_browser_session, default_bases, load_users_into,
-    response_json,
+    AuthHarness, InMemoryAccountMap, TestDatabase, default_bases, load_users_into,
 };
-use super::identity_fixture::{
-    FakeHostedStore, FakeIssuer, IssuerGuard, SessionToken, TestSigningKey,
-};
+use super::identity_fixture::{FakeHostedStore, FakeIssuer, IssuerGuard, TestSigningKey};
 use super::keys::CapturingKeys;
-
-mod accounts;
-mod links;
-mod tokens;
-
-pub(super) const DEVICE: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE";
-const CLIENT_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0";
 
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -48,11 +36,11 @@ pub(super) struct EventRecorder {
 
 // Owns the fixture server's shutdown task and temporary users file until the scenario ends.
 pub(super) struct IdentityDriver {
-    pub harness: AuthHarness,
-    pub store: Arc<dyn AccountStore>,
-    pub events: EventRecorder,
-    pub captured_keys: CapturingKeys,
-    pub hosted: Option<HostedFixture>,
+    harness: AuthHarness,
+    store: Arc<dyn AccountStore>,
+    events: EventRecorder,
+    captured_keys: CapturingKeys,
+    hosted: Option<HostedFixture>,
     _files: TempDir,
 }
 
@@ -61,7 +49,7 @@ pub(super) struct IdentityDriver {
 pub(super) struct HostedFixture {
     pub issuer: FakeIssuer,
     pub key: TestSigningKey,
-    pub store: Arc<FakeHostedStore>,
+    store: Arc<FakeHostedStore>,
     guard: IssuerGuard,
 }
 
@@ -137,7 +125,7 @@ impl IdentityDriver {
             .issuers(vec![issuer.config(claims)])
             .build();
         let mut driver = Self::base(db, store.clone(), config, tempfile::tempdir()?).await?;
-        store.bind(driver.inbound())?;
+        store.bind(AccountInbound::new(driver.state().clone()))?;
         driver.hosted = Some(HostedFixture {
             issuer,
             key,
@@ -187,12 +175,7 @@ impl IdentityDriver {
         harness.clock.set(UNIX_EPOCH + Duration::from_secs(now));
         let events = EventRecorder::default();
         harness
-            .configure(
-                config,
-                store.clone(),
-                vec![Arc::new(events.clone())],
-                Arc::new(captured_keys.clone()),
-            )
+            .configure(config, store.clone(), vec![Arc::new(events.clone())])
             .await?;
         Ok(Self {
             harness,
@@ -211,159 +194,109 @@ impl IdentityDriver {
         Ok(())
     }
 
-    pub fn inbound(&self) -> AccountInbound {
-        AccountInbound::new(self.harness.state.clone())
+    pub fn state(&self) -> &AuthState {
+        &self.harness.state
     }
 
-    pub fn issuer(&self) -> Result<&HostedFixture> {
-        self.hosted.as_ref().context("hosted fixture required")
+    pub fn account_store(&self) -> Arc<dyn AccountStore> {
+        self.store.clone()
     }
 
-    pub fn now(&self) -> DateTime<Utc> {
-        self.harness.clock.now().into()
+    pub fn set_time(&self, time: SystemTime) {
+        self.harness.clock.set(time);
     }
 
-    pub async fn verify(&self, token: &Secret<String>) -> Result<Option<Verified>> {
-        token_verifier(&self.harness.parts)?.verify(token).await
+    pub fn take_events(&self) -> Vec<Event> {
+        self.events.take()
     }
 
-    pub async fn request(
-        &self,
-        method: Method,
-        path: &str,
-        body: Value,
-        token: Option<&Secret<String>>,
-    ) -> Result<Response> {
-        auth_request(
-            &self.harness.state,
-            method,
-            path,
-            body,
-            token.map(|secret| secret.expose().as_str()),
-        )
-        .await
+    pub fn take_records(&self) -> Vec<Vec<OperationWriteRecord>> {
+        self.harness.take_records()
     }
 
-    pub async fn session_request(&self, bearer: &Secret<String>, device: &str) -> Result<Response> {
-        auth_request_with_headers(
-            &self.harness.state,
-            Method::POST,
-            "/me/sessions",
-            json!({"method": "hosted"}),
-            AuthHeaders::builder()
-                .token(Some(bearer.expose().as_str()))
-                .device(Some(device))
-                .agent(Some(CLIENT_AGENT))
-                .build(),
-        )
-        .await
+    pub fn snapshot_records(&self) -> Vec<Vec<OperationWriteRecord>> {
+        self.harness.snapshot_records()
     }
 
-    pub async fn claims(&self, username: &str, method: &str) -> Result<Value> {
-        let hosted = self.issuer()?;
-        let identity = hosted
+    pub async fn create_org(&self, id: Uuid, slug: &str) -> Result<Tenant> {
+        self.harness.create_org(id, slug).await
+    }
+
+    pub async fn personal_tenant(&self, username: &str) -> Result<Tenant> {
+        self.harness.personal_tenant(username).await
+    }
+
+    pub async fn people_in(&self, tenant: &str) -> Result<Vec<Person>> {
+        self.harness.people_in(tenant).await
+    }
+
+    pub async fn dispatch(&self, request: Request<Body>) -> Result<Response> {
+        use tower::ServiceExt as _;
+        Ok(super::super::helpers::auth_router(self.state())
+            .oneshot(request)
+            .await?)
+    }
+
+    pub fn issuer(&self) -> Result<&FakeIssuer> {
+        Ok(&self
+            .hosted
+            .as_ref()
+            .context("hosted fixture required")?
+            .issuer)
+    }
+
+    pub fn new_signing_key(&self, kid: &str) -> Result<TestSigningKey> {
+        TestSigningKey::new(kid)
+    }
+
+    pub fn sign_outside(&self, claims: &Value) -> Result<Secret<String>> {
+        self.hosted
+            .as_ref()
+            .context("hosted fixture required")?
+            .key
+            .sign(claims)
+    }
+
+    pub async fn provider_request(&self, action: &str, body: Value) -> Result<Value> {
+        self.hosted
+            .as_ref()
+            .context("hosted fixture required")?
             .store
-            .request(
-                "check",
-                json!({"username": username, "password": "test-password"}),
-            )
-            .await?;
-        assert!(!identity["subject"].is_null());
-        let mut claims = json!({"iss": hosted.issuer.url, "sub": identity["subject"], "aud": "identity-conformance",
-            "exp": self.now().timestamp() + 3600, "auth_time": self.now().timestamp(), "email": identity["email"],
-            "email_verified": true, "preferred_username": username, "name": username});
-        claims[self.session_claim()] = json!(Uuid::now_v7());
-        claims[self.amr_claim()] = json!([method]);
-        Ok(claims)
-    }
-
-    pub async fn sign_in(&self, username: &str) -> Result<SessionToken> {
-        if self.hosted.is_some() {
-            return self.hosted_sign_in(username, "password", DEVICE).await;
-        }
-        self.local_sign_in(username).await
-    }
-
-    pub async fn local_sign_in(&self, username: &str) -> Result<SessionToken> {
-        let response = create_browser_session(&self.harness.state, username).await?;
-        let bearer = Secret::from(
-            response["access_token"]
-                .as_str()
-                .context("missing token")?
-                .to_owned(),
-        );
-        let verified = self
-            .verify(&bearer)
-            .await?
-            .context("local session must verify")?;
-        Ok(SessionToken::builder()
-            .bearer(bearer)
-            .account(Uuid::parse_str(&verified.account)?)
-            .summary(response["session"].clone())
-            .build())
-    }
-
-    pub async fn hosted_sign_in(
-        &self,
-        username: &str,
-        method: &str,
-        device: &str,
-    ) -> Result<SessionToken> {
-        let claims = self.claims(username, method).await?;
-        let bearer = self.issuer()?.key.sign(&claims)?;
-        self.record(&bearer, device).await
-    }
-
-    pub async fn record(&self, bearer: &Secret<String>, device: &str) -> Result<SessionToken> {
-        let response = response_json(
-            self.session_request(bearer, device).await?,
-            StatusCode::CREATED,
-        )
-        .await?;
-        let verified = self
-            .verify(bearer)
-            .await?
-            .context("recorded hosted session must verify")?;
-        Ok(SessionToken::builder()
-            .bearer(bearer.clone())
-            .account(Uuid::parse_str(&verified.account)?)
-            .summary(response["session"].clone())
-            .build())
-    }
-
-    pub async fn profile(&self, bearer: &Secret<String>) -> Result<Value> {
-        let claims = self.token_claims(bearer)?;
-        self.profile_in(bearer, claims["preferred_username"].as_str())
+            .request(action, body)
             .await
     }
 
-    pub async fn profile_in(
-        &self,
-        bearer: &Secret<String>,
-        namespace: Option<&str>,
-    ) -> Result<Value> {
-        response_json(
-            auth_request_with_headers(
-                &self.harness.state,
-                Method::GET,
-                "/me/profile",
-                Value::Null,
-                AuthHeaders::builder()
-                    .token(Some(bearer.expose().as_str()))
-                    .namespace(namespace)
-                    .build(),
-            )
-            .await?,
-            StatusCode::OK,
-        )
-        .await
+    pub async fn issue(&self, claims: &Value) -> Result<Secret<String>> {
+        let hosted = self.hosted.as_ref().context("hosted fixture required")?;
+        hosted.issuer.issue(&hosted.key, claims).await
     }
 
-    pub async fn outside_identity(&self, username: &str) -> Result<OutsideIdentity> {
-        let claims = self.claims(username, "password").await?;
-        Ok(OutsideIdentity::builder()
-            .issuer(self.issuer()?.issuer.url.clone())
-            .subject(claims["sub"].as_str().context("missing subject")?)
-            .build())
+    pub fn sign_local(&self, bearer: &Secret<String>, claims: &Value) -> Result<Secret<String>> {
+        let keys = self
+            .captured_keys
+            .material
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let key = keys.as_ref().context("missing captured signing key")?;
+        Ok(Secret::from(jsonwebtoken::encode(
+            &jsonwebtoken::decode_header(bearer.expose())?,
+            claims,
+            &jsonwebtoken::EncodingKey::from_ec_der(key.expose()),
+        )?))
+    }
+
+    pub async fn credentials(&self, username: &str) -> Result<(Secret<String>, Secret<String>)> {
+        use super::super::helpers::{agent_sign_in, cli_sign_in, token};
+        let cli = cli_sign_in(self.state(), username).await?;
+        let (_, agent) = agent_sign_in(
+            self.state(),
+            token(&cli)?,
+            &format!("conformance-{}", Uuid::now_v7()),
+        )
+        .await?;
+        Ok((
+            Secret::from(token(&cli)?.to_owned()),
+            Secret::from(token(&agent)?.to_owned()),
+        ))
     }
 }
