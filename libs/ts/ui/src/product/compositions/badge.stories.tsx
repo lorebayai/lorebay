@@ -88,7 +88,7 @@ function InboxExample() {
     icon: Inbox,
     current: true,
     count,
-    description,
+    description: count > 0 ? "Waiting on you" : undefined,
   };
 
   return (

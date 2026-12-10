@@ -805,7 +805,7 @@ export function AppFrame({
         current={current}
         label={
           !compact && !menu && hasCount
-            ? `${label}, ${waitingLabel(count)}`
+            ? `${current.label}, ${waitingLabel(count)}: switch space`
             : label
         }
         parentLabel={namespace.name}
