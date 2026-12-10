@@ -221,6 +221,7 @@ impl From<AuthorizationError> for AuthProblem {
             AuthorizationError::InvalidParameter(field) => {
                 field_problem(field, "invalid", "Invalid authorization parameter.").into()
             }
+            AuthorizationError::NotFound => not_found_problem().into(),
             AuthorizationError::InvalidTarget => field_problem(
                 "resource",
                 "invalid_target",

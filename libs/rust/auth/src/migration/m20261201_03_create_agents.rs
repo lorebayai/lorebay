@@ -1,7 +1,7 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    blob, boolean, text, text_uniq, timestamp_with_time_zone, timestamp_with_time_zone_null, uuid,
-    uuid_null, uuid_uniq,
+    blob, boolean, boolean_null, text, text_null, text_uniq, timestamp_with_time_zone,
+    timestamp_with_time_zone_null, uuid, uuid_null, uuid_uniq,
 };
 
 use super::identifiers::*;
@@ -79,6 +79,12 @@ fn agent_sign_in() -> TableCreateStatement {
         .col(uuid(AgentSignIn::TenantId))
         .col(uuid(AgentSignIn::OauthClientId))
         .col(text(AgentSignIn::Name))
+        .col(boolean(AgentSignIn::Posts))
+        .col(text_null(AgentSignIn::PostsSource))
+        .check((
+            "agent_sign_in_posts_source_check",
+            Expr::col(AgentSignIn::PostsSource).is_in(["person"]),
+        ))
         .col(text_uniq(AgentSignIn::RefreshTokenHash))
         .col(timestamp_with_time_zone(AgentSignIn::RefreshExpiresAt))
         .col(timestamp_with_time_zone(AgentSignIn::CreatedAt))
@@ -120,6 +126,7 @@ fn oauth_code() -> TableCreateStatement {
         .col(text(OauthCode::RedirectUri))
         .col(text(OauthCode::CodeChallenge))
         .col(text(OauthCode::AgentName))
+        .col(boolean_null(OauthCode::Posts))
         .col(uuid_null(OauthCode::ReplacesSignInId))
         .col(timestamp_with_time_zone(OauthCode::CreatedAt))
         .col(timestamp_with_time_zone(OauthCode::ExpiresAt))

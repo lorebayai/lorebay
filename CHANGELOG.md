@@ -10,6 +10,9 @@ that depends on a crate under `libs/rust/` can observe.
 
 - `GET /v1/me/profile` reads the person's own account on both listeners,
   behind `web_api` and `profile`; browser sessions use Internal only.
+- Internal-only OAuth consent read at
+  `GET /v1/me/sign-in-requests/authorize` and connect/cancel decisions at
+  `POST /v1/namespaces/<namespace>/sign-ins`, behind `release.oauth`.
 - Browser sessions and devices (`session` and `device` tables) with
   Internal-only `POST /v1/me/sessions` behind `release.sign_in`, checking
   `Lorebay-Device`, recording `CreateSession`, rotating refresh tokens on
@@ -415,6 +418,14 @@ that depends on a crate under `libs/rust/` can observe.
   cleanup and saved locations with the server's erasure registry.
 - Added: Storage's `ObjectHeader`, `PartBounds`, `SealedPart` and `seal_part`
   seal aligned parts under one header into a single readable object.
+- `lorebay_auth::consent_routes()` exports the consent read and decision
+  routes for an Internal listener behind the `oauth` release gate.
+- **Breaking:** Default agent names trim surrounding client-name whitespace,
+  take at most 100 characters, then trim any trailing whitespace in that prefix.
+- **Breaking:** Auth's create migration adds `oauth_code.posts`,
+  `agent_sign_in.posts` and `agent_sign_in.posts_source`. Databases that
+  applied the earlier create migration must be recreated. The code keeps
+  the person's posts answer and token exchange carries it to the sign-in.
 - **Breaking:** `create_space`, `create_space_as_owner` and `Unlimited`'s
   bounded-space allowance check lock the tenant `FOR NO KEY UPDATE` on
   Postgres rather than `FOR UPDATE`, so concurrent `FOR KEY SHARE` writes and

@@ -9,8 +9,9 @@ use tokio::time::sleep;
 use uuid::Uuid;
 
 use crate::helpers::{
-    Server, Settings, TEST_PASSWORD, TEST_USERNAME, assert_problem, decode_claims, list, login,
-    namespace_path, two_people,
+    DEVICE_A, Server, Settings, TEST_PASSWORD, TEST_USERNAME, assert_problem,
+    create_password_session_ok, decode_claims, list, login, namespace_path, password_session,
+    two_people,
 };
 
 #[tokio::test]
@@ -699,12 +700,7 @@ async fn web_api_refuses_a_missing_malformed_or_forged_token() {
 }
 
 const CHROME_MAC_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-const DEVICE_A: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 const DEVICE_B: &str = "Dw4NDAsKCQgHBgUEAwIBAAECAwQFBgcICQoLDA0ODxA";
-
-fn password_session(login: &str, password: &str) -> Value {
-    json!({"method": "password", "login": login, "password": password})
-}
 
 #[tokio::test]
 async fn one_account_table_set_and_one_session_table() {
@@ -1045,19 +1041,6 @@ async fn assert_browser_sign_out(server: &Server, session: &Value) {
         )
         .await;
     assert_eq!(cli_response.status(), StatusCode::OK);
-}
-
-async fn create_password_session_ok(server: &Server, device: &str) -> Value {
-    let response = server
-        .create_session(
-            "127.0.0.1",
-            Some(device),
-            None,
-            password_session(TEST_USERNAME, TEST_PASSWORD),
-        )
-        .await;
-    assert_eq!(response.status(), StatusCode::CREATED);
-    response.json().await.unwrap()
 }
 
 async fn assert_session_input_refusals(server: &Server) {
