@@ -23,6 +23,35 @@ use super::helpers::{
 };
 
 #[tokio::test]
+async fn get_profile_fails_when_surface_is_unreleased() {
+    let server = Server::start().await;
+    let alice = server.tokens().await;
+    let response = request(&server, &alice, Method::GET, "/v1/me/profile", Value::Null).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let directory = server.stop().await;
+    let server = Server::restart_configured(directory, |config| {
+        config["release"]["profile"] = json!(false);
+    })
+    .await;
+    let problem = assert_problem(
+        request(&server, &alice, Method::GET, "/v1/me/profile", Value::Null).await,
+        StatusCode::NOT_IMPLEMENTED,
+        "server.feature_unsupported",
+    )
+    .await;
+    assert_eq!(problem["exit_code"], 7);
+    assert_problem(
+        server
+            .json(Method::GET, "/v1/me/profile", Value::Null, Some("bad"))
+            .await,
+        StatusCode::UNAUTHORIZED,
+        "auth.unauthorized",
+    )
+    .await;
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn list_users_returns_every_username() {
     let mut names: Vec<_> = (0..25).map(|index| format!("user-{index:02}")).collect();
     names.push("alice".into());

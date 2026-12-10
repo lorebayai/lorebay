@@ -1,0 +1,16 @@
+use axum::Router;
+use axum::extract::FromRef;
+use axum::routing::get;
+
+use crate::AuthState;
+
+/// Profile reads, mounted behind the `web_api` and `profile` release gates.
+pub fn profile_routes<S>() -> Router<S>
+where
+    AuthState: FromRef<S>,
+    S: Clone + Send + Sync + 'static,
+{
+    Router::new().route("/me/profile", get(profile::read))
+}
+
+mod profile;

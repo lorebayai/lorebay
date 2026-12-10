@@ -20,6 +20,7 @@ pub use domain::{
 
 pub use inbound::*;
 pub use jobs::*;
+pub use me::profile_routes;
 pub use migration::*;
 pub use oauth::{no_store_headers, oauth_routes};
 pub use org_write::*;
@@ -49,6 +50,7 @@ mod domain;
 mod entity;
 mod inbound;
 mod jobs;
+mod me;
 mod migration;
 mod oauth;
 mod org_write;

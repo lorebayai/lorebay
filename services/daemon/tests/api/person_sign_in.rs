@@ -855,7 +855,15 @@ async fn assert_browser_token_refused(server: &Server, session_body: &Value) {
         .unwrap();
     assert_eq!(org.status(), StatusCode::OK);
     assert_eq!(org.json::<Value>().await.unwrap()["kind"], "org");
+    let profile = server
+        .internal(Method::GET, "/v1/me/profile", "127.0.0.1")
+        .bearer_auth(access)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(profile.status(), StatusCode::OK);
     for path in [
+        "/api/v1/me/profile".to_owned(),
         "/api/v1/namespaces/team/people".to_owned(),
         "/api/v1/namespaces/team".to_owned(),
         namespace_path("/spaces"),

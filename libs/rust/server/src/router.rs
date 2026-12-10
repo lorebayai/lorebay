@@ -101,6 +101,7 @@ impl Routers {
 pub(crate) const OSS_ROUTES: &[&str] = &[
     DISCOVERY_PATH,
     "/v1/namespaces",
+    "/v1/me/profile",
     "/v1/me/sessions",
     "/v1/me/device-requests",
     "/v1/authorization-request",
@@ -270,7 +271,14 @@ fn branches(
     let mut api = Router::new().nest(
         "/v1",
         gate(
-            lorebay_auth::routes().merge(lorebay_web_api::routes()),
+            lorebay_auth::routes()
+                .merge(lorebay_web_api::routes())
+                .merge(gate(
+                    lorebay_auth::profile_routes(),
+                    state,
+                    Surface("profile"),
+                    Some(WEB_API_SURFACE),
+                )),
             state,
             WEB_API_SURFACE,
             Some(WEB_API_SURFACE),

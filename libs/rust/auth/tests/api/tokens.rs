@@ -15,6 +15,7 @@ use lorebay_auth::{
     token_verifier,
 };
 use lorebay_core::{CallerError, TenantKind, TenantSlug, person_by_id};
+use lorebay_http::ApiTime;
 use lorebay_types::{Bases, Parts};
 use sea_orm::TransactionTrait;
 use serde_json::{Value, json};
@@ -71,6 +72,58 @@ async fn identity_new_reuses_signing_key_stored_in_database() -> Result<()> {
             .context("missing access_token")?;
         verify_shared_key(&a, &b.state, token).await?;
         assert_foreign_issuer_refused(db, &a, accounts, org_id).await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn get_profile_returns_callers_own_account() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (auth, _) = harness.apply_org(org, "org-a", &["alice", "bob"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        let alice_id = decode_claims_payload(token(&alice)?)?["sub"].clone();
+        let bob_id = decode_claims_payload(token(&bob)?)?["sub"].clone();
+        assert_ne!(alice_id, bob_id);
+        for (tokens, id, username) in [(&alice, alice_id, "alice"), (&bob, bob_id, "bob")] {
+            let response = auth_request(
+                &auth,
+                Method::GET,
+                "/me/profile",
+                Value::Null,
+                Some(token(tokens)?),
+            )
+            .await?;
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = to_bytes(response.into_body(), MAX_RESPONSE_BODY_BYTES).await?;
+            let profile: Value = serde_json::from_slice(&body)?;
+            let _: ApiTime = serde_json::from_value(profile["updated_at"].clone())?;
+            assert_eq!(
+                profile,
+                json!({
+                    "id": id, "name": username, "username": username,
+                    "username_confirmed": true, "email": null, "email_change": null,
+                    "time_zone": "UTC", "photo": null, "updated_at": profile["updated_at"]
+                })
+            );
+        }
+        let (_, agent) = agent_sign_in(&auth, token(&alice)?, "profile-agent").await?;
+        let response = auth_request(
+            &auth,
+            Method::GET,
+            "/me/profile",
+            Value::Null,
+            Some(token(&agent)?),
+        )
+        .await?;
+        let problem = response_json(response, StatusCode::FORBIDDEN).await?;
+        assert_eq!(problem["code"], "caller.person_only");
+        let response =
+            auth_request(&auth, Method::GET, "/me/profile", Value::Null, Some("bad")).await?;
+        assert_unauthorized_problem(response).await
     })
     .await
 }

@@ -8,6 +8,8 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- `GET /v1/me/profile` reads the person's own account on both listeners,
+  behind `web_api` and `profile`; browser sessions use Internal only.
 - Browser sessions and devices (`session` and `device` tables) with
   Internal-only `POST /v1/me/sessions` behind `release.sign_in`, checking
   `Lorebay-Device`, recording `CreateSession`, rotating refresh tokens on
@@ -364,6 +366,8 @@ that depends on a crate under `libs/rust/` can observe.
   foreign-key checks do not wait.
 - **Breaking:** `ConsentPages::device` is removed and
   `lorebay_auth::oauth_routes()` serves no device verification page.
+- `lorebay_auth::profile_routes()` exports the profile read routes for
+  mounting behind `web_api` and `profile`.
 - **Breaking:** `lorebay_http::ListQuery`, `lorebay_web_api::list_options` and
   `lorebay_auth::list_options` are removed; list routes take `PageQuery`.
   `lorebay_auth::AuthError` is removed.

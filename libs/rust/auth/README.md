@@ -16,7 +16,8 @@ OAuth.
 `default_sign_in_methods` returns password and device-code methods.
 
 A host assembles `AuthState` through `state(&Parts)`, which reports missing
-parts. `routes()` exports API routes without a prefix; `session_routes()`
+parts. `profile_routes()` exports `GET /me/profile` behind `profile`.
+`routes()` exports API routes without a prefix; `session_routes()`
 exports browser session routes (`POST /me/sessions`) for the Internal
 listener; `cli_sign_in_routes()` exports Internal-only device approval routes
 (`GET`/`POST /me/device-requests/{user_code}`) behind the `cli_sign_in`
