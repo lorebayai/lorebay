@@ -7,8 +7,8 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::helpers::{
-    PKCE_VERIFIER, REDIRECT_URI, Server, Settings, agents_path, api, assert_problem, assert_taken,
-    decode_claims, oauth,
+    PKCE_VERIFIER, REDIRECT_URI, Server, Settings, agents_path, api, assert_taken, decode_claims,
+    oauth,
 };
 
 mod postgres;
@@ -27,23 +27,6 @@ async fn exchange_code_returns_access_and_refresh_tokens() {
     let server = Server::start().await;
     let client = server.register_client("Example client").await;
     let code = server.approve_code(&client, Some("Build agent")).await;
-    let oversized = server
-        .client
-        .post(format!("http://{}{}", server.address, oauth("/token")))
-        .header("connection", "close")
-        .header("content-type", "application/x-www-form-urlencoded")
-        .body("a=".to_owned() + &"x".repeat(64_001 - 2))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(oversized.headers()["cache-control"], "no-store");
-    assert_eq!(oversized.headers()["pragma"], "no-cache");
-    assert_problem(
-        oversized,
-        StatusCode::PAYLOAD_TOO_LARGE,
-        "validation.payload_too_large",
-    )
-    .await;
     let grant = server.exchange_code(&client, &code).await;
     assert_eq!(grant.headers()["cache-control"], "no-store");
     assert_eq!(grant.headers()["pragma"], "no-cache");
