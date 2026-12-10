@@ -806,7 +806,9 @@ async fn assert_mismatched_device_poll_preserves_interval() {
     )
     .await;
     sleep(Duration::from_millis(2100)).await;
-    assert_tokens(poll_device(&server, device_code, Some(&team)).await).await;
+    let tokens = assert_token_fields(poll_device(&server, device_code, Some(&team)).await).await;
+    assert_eq!(tokens.as_object().unwrap().len(), 5);
+    assert_eq!(tokens["namespace"], "team");
     server.stop().await;
 }
 
@@ -875,12 +877,17 @@ async fn token_grant_fails_when_grant_type_is_unsupported() {
 }
 
 async fn assert_tokens(response: Response) -> Value {
+    let body = assert_token_fields(response).await;
+    assert_eq!(body.as_object().unwrap().len(), 4);
+    body
+}
+
+async fn assert_token_fields(response: Response) -> Value {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()["cache-control"], "no-store");
     assert_eq!(response.headers()["pragma"], "no-cache");
     assert_eq!(response.headers()["content-type"], "application/json");
     let body = response.json::<Value>().await.unwrap();
-    assert_eq!(body.as_object().unwrap().len(), 4);
     assert_eq!(body["token_type"], "Bearer");
     assert!(body["expires_in"].as_u64().unwrap() > 0);
     assert_eq!(body["refresh_token"].as_str().unwrap().len(), 44);
