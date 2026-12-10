@@ -1,16 +1,17 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::slice::from_ref;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use axum::http::StatusCode;
 use chrono::TimeDelta;
 use futures_util::future::{BoxFuture, ready};
 use futures_util::stream::BoxStream;
 use futures_util::{FutureExt, StreamExt};
 use lorebay_core::{
     Actor, ActorChannel, ActorKind, Applied, Event, HandlerFailure, Hint, LiveBus,
-    LiveBusCapabilities, LiveMessage, LogHandler, Presence,
+    LiveBusCapabilities, LiveMessage, LogHandler, Presence, RecordRef,
 };
 use lorebay_database::{Database, DatabaseTimeout, WriteError, is_database_timeout};
 use lorebay_live::InProcessLiveBus;
@@ -25,14 +26,68 @@ use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, DeriveIden};
 use serde_json::json;
 use uuid::Uuid;
 
-use super::helpers::{TestDatabase, append, append_positioned, render_context, with_database};
+use super::helpers::{
+    InboxHarness, TestDatabase, append, append_positioned, render_context, with_database,
+};
 use super::pipeline::{Directory, account_event, commit_part, consumer, fan_out, hints_for, run};
+
+#[tokio::test]
+async fn inbox_counts_leave_out_spaces_reader_cant_open() -> Result<()> {
+    with_database(async |db| {
+        let harness = InboxHarness::new(db).await?;
+        let visible = harness.space("alice").await?;
+        let hidden = harness.space("bob").await?;
+        let (mut event, mut directory) = fan_out(1)?;
+        event.tenant_id = Some(harness.tenant);
+        event.recipients = vec![harness.person];
+        directory.accounts = HashMap::from([(harness.person, harness.account)]);
+        event.kind = "member.added".into();
+        event.refs.space_id = Some(visible);
+        let mut hidden_update = event.clone();
+        hidden_update.id = Uuid::now_v7();
+        hidden_update.refs.space_id = Some(hidden);
+        let mut removed = hidden_update.clone();
+        removed.id = Uuid::now_v7();
+        removed.kind = "member.removed".into();
+        removed.refs.record = Some(
+            RecordRef::builder()
+                .kind("person")
+                .id(harness.person)
+                .build(),
+        );
+        let mut account = account_event(1)?;
+        account.account_id = Some(harness.account);
+        let producer = consumer(
+            core_types(),
+            directory,
+            Arc::new(InProcessLiveBus::default()),
+            0,
+        )?;
+        project(db, &producer, &[event, hidden_update, removed, account]).await?;
+        let (status, body) = harness.get("team", "password:alice").await?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({"unread": 3}));
+        let (status, body) = harness.get("team", "cli_sign_in:alice").await?;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body["code"], "caller.browser_only");
+        assert_eq!(
+            body["detail"],
+            "This runs only in a browser signed in to http://localhost:8080."
+        );
+        let (status, body) = harness.get("alice", "password:bob").await?;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body["code"], "not_found.generic");
+        Ok(())
+    })
+    .await
+}
 
 #[tokio::test]
 async fn registered_type_fills_the_inbox_without_a_notifier() -> Result<()> {
     with_database(async |db| {
         let database = &db.database;
         let connection = database.connection();
+        let visible = HashSet::new();
         let (event, directory) = fan_out(3)?;
         let tenant = event.tenant_id.context("missing tenant")?;
         let bus = Arc::new(InProcessLiveBus::default());
@@ -49,28 +104,15 @@ async fn registered_type_fills_the_inbox_without_a_notifier() -> Result<()> {
             BTreeSet::from(accounts),
             "the registered job publishes to each recorded recipient"
         );
-        let mut updates = Vec::new();
-        for account in accounts {
-            assert!(list_deliveries(connection, account).await?.is_empty());
-            let update = only_update(database, account, tenant).await?;
-            assert_eq!(update.kind.as_deref(), Some("org"));
-            assert_eq!(update.type_key, "tenancy.added_to_org");
-            assert_eq!(update.event_id, events[0].id);
-            assert_eq!(update.tenant_id, Some(tenant));
-            assert!(update.person_id.is_some());
-            assert!(parse_update_code(&update.code).is_some());
-            let found = find_update(connection, account, &update.code).await?;
-            assert_eq!(found.map(|row| row.id), Some(update.id));
-            updates.push(update);
-        }
+        let updates = registered_updates(database, accounts, &events[0]).await?;
 
         let [owner, other, _] = accounts;
         let id = updates[0].id;
         let foreign = find_update(connection, Uuid::from_u128(4), &updates[0].code).await?;
         assert!(foreign.is_none(), "a code belongs to its recipient account");
         mark_read(database, &*bus, other, &[id]).await?;
-        assert_eq!(unread_count(connection, owner, tenant).await?, 1);
-        assert_eq!(unread_count(connection, other, tenant).await?, 1);
+        assert_eq!(unread_count(connection, owner, tenant, &visible).await?, 1);
+        assert_eq!(unread_count(connection, other, tenant, &visible).await?, 1);
         assert!(
             stream.next().now_or_never().is_none(),
             "a foreign mark publishes no change"
@@ -79,14 +121,14 @@ async fn registered_type_fills_the_inbox_without_a_notifier() -> Result<()> {
         assert_inbox_hint(&mut stream, owner).await?;
         mark_read(database, &*bus, owner, &[id]).await?;
         mark_unread(database, &*bus, other, &[id]).await?;
-        assert_eq!(unread_count(connection, owner, tenant).await?, 0);
+        assert_eq!(unread_count(connection, owner, tenant, &visible).await?, 0);
         assert!(
             only_update(database, owner, tenant).await?.read,
             "a repeated or foreign mark leaves the owner's choice intact"
         );
         mark_unread(database, &*bus, owner, &[id, id]).await?;
         assert_inbox_hint(&mut stream, owner).await?;
-        assert_eq!(unread_count(connection, owner, tenant).await?, 1);
+        assert_eq!(unread_count(connection, owner, tenant, &visible).await?, 1);
         assert!(!only_update(database, owner, tenant).await?.read);
         Ok(())
     })
@@ -181,7 +223,7 @@ async fn render_removal(
 async fn list_inbox_pages_namespace_candidates_after_host_type_disappears() -> Result<()> {
     with_database(async |db| {
         let database = &db.database;
-        let connection = database.connection();
+        let conn = database.connection();
         let (event, directory) = fan_out(1)?;
         let account = Uuid::from_u128(1);
         let tenant = event.tenant_id.context("missing tenant")?;
@@ -194,10 +236,14 @@ async fn list_inbox_pages_namespace_candidates_after_host_type_disappears() -> R
         older.occurred_at -= TimeDelta::seconds(1);
         let bus = Arc::new(InProcessLiveBus::default());
         let producer = consumer(host_types(&recent.kind)?, directory, bus.clone(), 0)?;
+        let visible = [recent.refs.space_id, elsewhere.refs.space_id]
+            .into_iter()
+            .flatten()
+            .collect();
         project(db, &producer, &[recent.clone(), older.clone(), elsewhere]).await?;
         drop(producer);
         let mut query = inbox_query(account, tenant, 1);
-        let page = list_inbox(connection, &query).await?;
+        let page = list_inbox(conn, &query).await?;
         assert_eq!(
             page.iter().map(|row| row.event_id).collect::<Vec<_>>(),
             [recent.id]
@@ -211,23 +257,23 @@ async fn list_inbox_pages_namespace_candidates_after_host_type_disappears() -> R
             host.fields.0.get("tenant_id"),
             Some(&serde_json::json!(tenant))
         );
-        let lookup = find_update(connection, account, &host.code)
+        let lookup = find_update(conn, account, &host.code)
             .await?
             .context("missing update")?;
         assert_eq!((lookup.id, lookup.kind), (host.id, host.kind.clone()));
 
         query.before = Some(host.id);
-        let page = list_inbox(connection, &query).await?;
+        let page = list_inbox(conn, &query).await?;
         assert_eq!(
             page.iter().map(|row| row.event_id).collect::<Vec<_>>(),
             [older.id]
         );
         let shared = &page[0];
         mark_read(database, &*bus, account, &[shared.id]).await?;
-        assert_eq!(unread_count(connection, account, tenant).await?, 1);
-        assert_eq!(unread_count(connection, account, other).await?, 1);
+        assert_eq!(unread_count(conn, account, tenant, &visible).await?, 1);
+        assert_eq!(unread_count(conn, account, other, &visible).await?, 1);
         assert!(
-            list_inbox(connection, &inbox_query(account, other, 10))
+            list_inbox(conn, &inbox_query(account, other, 10))
                 .await?
                 .iter()
                 .any(|row| row.id == shared.id && row.read)
@@ -258,7 +304,10 @@ async fn inbox_excludes_inactive_updates_from_reads_and_marks() -> Result<()> {
                     .is_none(),
             "an inactive generation contributes no list or code result"
         );
-        assert_eq!(unread_count(connection, account, tenant).await?, 0);
+        assert_eq!(
+            unread_count(connection, account, tenant, &HashSet::new()).await?,
+            0
+        );
         mark_read(database, &*bus, account, &[update.id]).await?;
         move_generation(database, update.id, 1).await?;
         assert!(
@@ -310,7 +359,7 @@ async fn mark_read_rolls_back_state_and_hint_when_publish_fails() -> Result<()> 
                 ("example_bus_unready", Some("publish"))
             );
             assert_eq!(
-                unread_count(database.connection(), account, tenant).await?,
+                unread_count(database.connection(), account, tenant, &HashSet::new()).await?,
                 1
             );
             bus.drain(database, Duration::ZERO).await?;
@@ -350,7 +399,7 @@ async fn mark_unread_drains_committed_hint_on_idempotent_retry() -> Result<()> {
             ("example_bus_unready", Some("drain"))
         );
         assert_eq!(
-            unread_count(database.connection(), account, tenant).await?,
+            unread_count(database.connection(), account, tenant, &HashSet::new()).await?,
             1
         );
         assert!(stream.next().now_or_never().is_none());
@@ -588,4 +637,29 @@ async fn project_account(
     event.account_id = Some(account);
     project(db, &producer, from_ref(&event)).await?;
     only_update(&db.database, account, tenant).await
+}
+
+async fn registered_updates(
+    database: &Database,
+    accounts: [Uuid; 3],
+    event: &Event,
+) -> Result<Vec<InboxUpdate>> {
+    let connection = database.connection();
+    let tenant = event.tenant_id.context("missing tenant")?;
+    let mut updates = Vec::new();
+    for account in accounts {
+        assert!(list_deliveries(connection, account).await?.is_empty());
+        let update = only_update(database, account, tenant).await?;
+        assert_eq!(update.kind.as_deref(), Some("org"));
+        assert_eq!(update.type_key, "tenancy.added_to_org");
+        assert_eq!(update.event_id, event.id);
+        assert_eq!(update.tenant_id, Some(tenant));
+        assert!(update.person_id.is_some());
+        assert!(parse_update_code(&update.code).is_some());
+        let found = find_update(connection, account, &update.code).await?;
+        assert_eq!(found.map(|row| row.id), Some(update.id));
+        updates.push(update);
+    }
+
+    Ok(updates)
 }

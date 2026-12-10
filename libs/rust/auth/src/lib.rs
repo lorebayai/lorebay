@@ -9,7 +9,7 @@ pub use consent_pages::*;
 pub use domain::{
     access::{AgentCaller, PersonCaller, PersonSignIn},
     account_deletion::{AccountDeletionError, delete_account},
-    caller::{PersonCallerError, VerifiedCaller},
+    caller::{BrowserCallerError, PersonCallerError, VerifiedCaller},
     credential_cleanup::{CredentialCleanupError, RemovedCredentials, remove_expired_credentials},
     password::hash_password,
     person_sign_in::Identity,

@@ -23,7 +23,7 @@ use url::Position;
 
 use crate::domain::access::AccessError;
 use crate::domain::authorization::AuthorizationError;
-use crate::domain::caller::PersonCallerError;
+use crate::domain::caller::{BrowserCallerError, PersonCallerError};
 use crate::domain::device_sign_in::DeviceError;
 use crate::domain::person_sign_in::LoginError;
 use crate::domain::session::SessionError;
@@ -121,6 +121,16 @@ impl From<AccessError> for AuthProblem {
             AccessError::Unauthorized => Self::unauthorized(),
             error => internal_problem(&error, "caller verification failed").into(),
         }
+    }
+}
+
+impl From<BrowserCallerError> for AuthProblem {
+    fn from(error: BrowserCallerError) -> Self {
+        Problem::builder()
+            .code(CALLER_BROWSER_ONLY)
+            .detail(error.to_string())
+            .build()
+            .into()
     }
 }
 

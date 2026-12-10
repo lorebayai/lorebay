@@ -1,33 +1,51 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::env;
+use std::fs;
 use std::mem::take;
+use std::path::Path;
 use std::slice::from_ref;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
+use axum::body::{Body, to_bytes};
+use axum::extract::FromRef;
+use axum::http::{Extensions, HeaderMap, Request, StatusCode};
+use chrono::{DateTime, FixedOffset, Utc};
 use futures_util::future::{BoxFuture, ready};
 use jiff::tz::TimeZone;
-use lorebay_core::{
-    ChangeConsumer, Event, EventLog, EventWake, Hint, LiveMessage, keep_moment_facts,
-    register_positions,
+use lorebay_auth::{
+    AccountStore, AuthState, Config as AuthConfig, Identity, OrgTenant, TokenVerifier,
+    TokenVerifierCapabilities, UsersFileAccountMap, UsersFileAccounts, Verified,
+    default_consent_pages, default_sign_up_policy, hash_password,
 };
-use lorebay_database::{Database, DatabaseOptions, HostMigrations, migrate};
+use lorebay_core::{
+    Caller, CallerResolver, ChangeConsumer, DatabaseTransactions, Event, EventLog, EventWake, Hint,
+    LibraryInterfaces, LibrarySettings, LibraryState, LiveMessage, NewSpace, NewTenant,
+    TenantDetails, TenantKind, TenantSlug, WriteRecord, create_space, create_tenant,
+    keep_moment_facts, people_in_tenant, register_positions,
+};
+use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read, migrate};
+use lorebay_http::{ListenerKind, default_rate_limit_store};
 use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunnerSettings, RunningJobs,
 };
 use lorebay_notifications::{
-    Channel, Delivery, DeliverySettings, DeliveryWorker, EmailClass, NoDigestSections, Notifier,
-    NotifierCapabilities, RecipientDirectory, RenderContext, RenderedEmail, RequestFacts,
-    TypeRegistry, UnsubscribeKeys,
+    Channel, Delivery, DeliverySettings, DeliveryWorker, EmailClass, NoDigestSections,
+    NotificationsState, Notifier, NotifierCapabilities, RecipientDirectory, RenderContext,
+    RenderedEmail, RequestFacts, TypeRegistry, UnsubscribeKeys, inbox_routes,
+};
+use lorebay_storage::{
+    Config as StorageConfig, ErasureRegistry, KeyProvider, LocalKeyFile, default_blob_store,
 };
 use lorebay_testkit::database::{PostgresDatabase, postgres, sqlite};
-use lorebay_types::{Clock, Secret, Surface};
+use lorebay_types::{Bases, Clock, Parts, Secret, Surface, SystemClock};
 use sea_orm::DatabaseTransaction;
 use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use tokio::time::{sleep, timeout};
+use tower::ServiceExt;
+use typed_builder::TypedBuilder;
 use url::Url;
 use uuid::Uuid;
 
@@ -70,6 +88,124 @@ impl TestDatabase {
             .leases(self.leases.clone())
             .roles(vec![ProcessRole::Work])
             .build()
+    }
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct InboxHarness {
+    pub auth: AuthState,
+    pub tenant: Uuid,
+    pub account: Uuid,
+    pub person: Uuid,
+    _directory: Arc<tempfile::TempDir>,
+}
+
+impl InboxHarness {
+    pub async fn new(db: &TestDatabase) -> Result<Self> {
+        let directory = Arc::new(tempfile::tempdir()?);
+        let tenant = Uuid::now_v7();
+        let host = Arc::new(InboxHost {
+            tenant,
+            database: db.database.clone(),
+            accounts: Arc::default(),
+        });
+        let library = inbox_library(host.clone())?;
+        let details = TenantDetails::new("Team".into(), TenantSlug::try_from("team".to_owned())?)?;
+        library
+            .run_write(async |write| {
+                create_tenant(
+                    write,
+                    None,
+                    NewTenant::builder()
+                        .id(tenant.to_string())
+                        .details(details)
+                        .creator_person_id(None)
+                        .build(),
+                )
+                .await
+            })
+            .await?;
+        let hash = hash_password("test-password")?;
+        let users = ["alice", "bob"].map(|username| {
+            json!({
+                "username": username, "password_hash": hash.expose()
+            })
+        });
+        let path = directory.path().join("users.json");
+        fs::write(&path, serde_json::to_string(&users)?)?;
+        let users = Arc::new(UsersFileAccounts::load(&path, "team", host.clone()).await?);
+        let auth = inbox_auth(
+            library,
+            host.clone(),
+            users.clone(),
+            tenant,
+            directory.path(),
+        )
+        .await?;
+        users.apply(&auth, &tenant.to_string()).await?;
+        let account = host.accounts.lock().unwrap_or_else(PoisonError::into_inner)["alice"];
+        let person = people_in_tenant(db.database.connection(), &tenant.to_string())
+            .await?
+            .into_iter()
+            .find(|person| person.username == "alice")
+            .context("missing Alice person")?
+            .id
+            .parse()?;
+        Ok(Self {
+            auth,
+            tenant,
+            account,
+            person,
+            _directory: directory,
+        })
+    }
+
+    pub async fn space(&self, username: &str) -> Result<Uuid> {
+        let person = people_in_tenant(self.auth.database.connection(), &self.tenant.to_string())
+            .await?
+            .into_iter()
+            .find(|person| person.username == username)
+            .context("missing space creator")?;
+        let caller = Caller::builder()
+            .tenant_id(self.tenant.to_string())
+            .person_id(person.id)
+            .agent_name(None)
+            .tenant_kind(TenantKind::Org)
+            .build();
+        let (space, _) = self
+            .auth
+            .library
+            .run_write(async |write| {
+                create_space(
+                    write,
+                    &caller,
+                    NewSpace::new(username.to_owned(), "Updates".into(), None)?,
+                )
+                .await
+            })
+            .await?;
+        Ok(space.id.parse()?)
+    }
+
+    pub async fn get(&self, namespace: &str, bearer: &str) -> Result<(StatusCode, Value)> {
+        let request = Request::builder()
+            .uri(format!("/namespaces/{namespace}/inbox/counts"))
+            .extension(ListenerKind::Internal)
+            .header("authorization", format!("Bearer {bearer}"))
+            .body(Body::empty())?;
+        let app = InboxApp {
+            auth: self.auth.clone(),
+        };
+        let response = inbox_routes().with_state(app).oneshot(request).await?;
+        let status = response.status();
+        let body = to_bytes(response.into_body(), 64 * 1024).await?;
+        let body = if body.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&body)?
+        };
+        Ok((status, body))
     }
 }
 
@@ -288,7 +424,8 @@ struct Migrator;
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        [
+        let mut migrations: Vec<_> = [
+            lorebay_auth::migrations(),
             lorebay_core::migrations(),
             lorebay_jobs::migrations(),
             lorebay_storage::migrations(),
@@ -297,7 +434,9 @@ impl MigratorTrait for Migrator {
         ]
         .into_iter()
         .flatten()
-        .collect()
+        .collect();
+        migrations.sort_by(|left, right| left.name().cmp(right.name()));
+        migrations
     }
 }
 
@@ -329,4 +468,182 @@ pub(super) fn request_facts() -> Result<RequestFacts> {
         .has_chat(false)
         .passed_from(None)
         .build())
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct InboxApp {
+    auth: AuthState,
+}
+
+impl FromRef<InboxApp> for AuthState {
+    fn from_ref(state: &InboxApp) -> Self {
+        state.auth.clone()
+    }
+}
+
+impl FromRef<InboxApp> for NotificationsState {
+    fn from_ref(_state: &InboxApp) -> Self {
+        Self::default()
+    }
+}
+
+async fn inbox_auth(
+    library: LibraryState,
+    verifier: Arc<InboxHost>,
+    users: Arc<UsersFileAccounts>,
+    tenant: Uuid,
+    path: &Path,
+) -> Result<AuthState> {
+    let mut parts = Parts::default();
+    let config = AuthConfig::builder()
+        .hash_key(Secret::from("0".repeat(64)))
+        .build();
+    let bases = Bases::builder()
+        .web("http://localhost:8080".parse::<Url>()?)
+        .api("http://localhost:8080/api".parse::<Url>()?)
+        .mcp("http://localhost:8080/mcp".parse::<Url>()?)
+        .previews(None)
+        .build();
+    let org = OrgTenant::default();
+    org.set(tenant.to_string())?;
+    parts.insert(config.clone());
+    parts.insert(default_sign_up_policy(&config));
+    parts.insert(org.clone());
+    parts.insert(verifier.database.clone());
+    parts.insert(library);
+    parts.insert(ErasureRegistry::new(
+        lorebay_storage::purge_functions(),
+        Vec::new(),
+    )?);
+    parts.insert(
+        default_blob_store(&StorageConfig::builder().path(path.join("blobs")).build()).await?,
+    );
+    parts.insert(default_consent_pages());
+    parts.insert(Arc::new(SystemClock) as Arc<dyn Clock>);
+    parts.insert(Arc::new(LocalKeyFile::new(Some(path.join("keys")))) as Arc<dyn KeyProvider>);
+    parts.insert(bases.clone());
+    parts.insert(users as Arc<dyn AccountStore>);
+    parts.insert(default_rate_limit_store(&lorebay_http::Config::default()));
+    parts.insert(Arc::new(
+        Identity::new(&config, bases.api.as_str(), &parts, org).await?,
+    ));
+    parts.insert(verifier as Arc<dyn TokenVerifier>);
+    lorebay_auth::state(&parts)
+}
+
+fn inbox_library(host: Arc<InboxHost>) -> Result<LibraryState> {
+    Ok(LibraryState::new(
+        LibrarySettings::builder()
+            .public_url("http://localhost:8080")
+            .mcp_path("/mcp")
+            .server_name("test")
+            .server_version("0")
+            .authorization_server("http://localhost:8080/api")
+            .build(),
+        LibraryInterfaces::builder()
+            .caller(Arc::new(UnusedInboxPort))
+            .database(host)
+            .build(),
+    ))
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct InboxHost {
+    tenant: Uuid,
+    database: Database,
+    accounts: Arc<Mutex<BTreeMap<String, Uuid>>>,
+}
+
+impl UsersFileAccountMap for InboxHost {
+    fn all<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+    ) -> BoxFuture<'a, Result<BTreeMap<String, Uuid>>> {
+        Box::pin(ready(Ok(self
+            .accounts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone())))
+    }
+
+    fn insert<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        name: &'a str,
+        account: Uuid,
+        _at: DateTime<FixedOffset>,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.accounts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(name.to_owned(), account);
+        Box::pin(ready(Ok(())))
+    }
+}
+
+impl TokenVerifier for InboxHost {
+    fn capabilities(&self) -> TokenVerifierCapabilities {
+        TokenVerifierCapabilities {
+            issuers: Vec::new(),
+        }
+    }
+
+    fn verify<'a>(&'a self, bearer: &'a Secret<String>) -> BoxFuture<'a, Result<Option<Verified>>> {
+        Box::pin(async move {
+            let Some((method, username)) = bearer.expose().split_once(':') else {
+                return Ok(None);
+            };
+            let account = self
+                .accounts
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(username)
+                .copied();
+            Ok(account.map(|account| {
+                Verified::builder()
+                    .account(account.to_string())
+                    .session(Uuid::now_v7().to_string())
+                    .method(method)
+                    .audiences(vec!["http://localhost:8080/api".into()])
+                    .tenant((method == "cli_sign_in").then(|| self.tenant.to_string()))
+                    .build()
+            }))
+        })
+    }
+}
+
+impl DatabaseTransactions for InboxHost {
+    fn begin_read(&self) -> BoxFuture<'_, Result<DatabaseTransaction>> {
+        Box::pin(async { Ok(begin_read(self.database.connection()).await?) })
+    }
+    fn end_read(&self, tx: DatabaseTransaction) -> BoxFuture<'_, Result<()>> {
+        Box::pin(async move { Ok(tx.commit().await?) })
+    }
+    fn begin_write(&self) -> BoxFuture<'_, Result<DatabaseTransaction>> {
+        Box::pin(async { Ok(self.database.begin_write().await?) })
+    }
+    fn commit_write<'a>(
+        &'a self,
+        tx: DatabaseTransaction,
+        _records: &'a [WriteRecord<'a>],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { Ok(self.database.commit_write(tx).await?) })
+    }
+    fn abandon_write(&self, tx: DatabaseTransaction) -> BoxFuture<'_, Result<()>> {
+        Box::pin(async move { Ok(tx.rollback().await?) })
+    }
+}
+
+struct UnusedInboxPort;
+
+impl CallerResolver for UnusedInboxPort {
+    fn resolve<'a>(
+        &'a self,
+        _headers: &'a HeaderMap,
+        _extensions: &'a Extensions,
+    ) -> BoxFuture<'a, Result<Option<Caller>>> {
+        Box::pin(ready(Ok(None)))
+    }
 }

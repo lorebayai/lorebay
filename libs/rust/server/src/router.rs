@@ -254,23 +254,10 @@ fn branches(
 ) -> (Router<AppState>, Router<AppState>) {
     let mut api = Router::new().nest(
         "/v1",
-        gate(
-            lorebay_auth::routes()
-                .merge(lorebay_web_api::routes())
-                .merge(file_routes())
-                .merge(gate(
-                    lorebay_auth::profile_routes(),
-                    state,
-                    Surface("profile"),
-                    Some(WEB_API_SURFACE),
-                )),
-            state,
-            WEB_API_SURFACE,
-            Some(WEB_API_SURFACE),
-        )
-        .merge(discovery::routes())
-        .merge(lorebay_live::routes())
-        .merge(lorebay_notifications::routes()),
+        web_api_routes(state, listener)
+            .merge(discovery::routes())
+            .merge(lorebay_live::routes())
+            .merge(lorebay_notifications::routes()),
     );
     let mut web = Router::new();
     for route in host_routes
@@ -298,6 +285,27 @@ fn branches(
         }
     }
     (api, web)
+}
+
+fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
+    let mut routes = lorebay_auth::routes()
+        .merge(lorebay_web_api::routes())
+        .merge(file_routes())
+        .merge(gate(
+            lorebay_auth::profile_routes(),
+            state,
+            Surface("profile"),
+            Some(WEB_API_SURFACE),
+        ));
+    if listener == Listener::Internal {
+        routes = routes.merge(gate(
+            lorebay_notifications::inbox_routes(),
+            state,
+            Surface("inbox"),
+            Some(WEB_API_SURFACE),
+        ));
+    }
+    gate(routes, state, WEB_API_SURFACE, Some(WEB_API_SURFACE))
 }
 
 fn endpoint(

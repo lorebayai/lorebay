@@ -767,7 +767,7 @@ async fn require_active_sign_in(
     Ok(())
 }
 
-fn cli_host(issuer: &str) -> String {
+pub(crate) fn cli_host(issuer: &str) -> String {
     let Ok(url) = Url::parse(issuer) else {
         return issuer.to_owned();
     };

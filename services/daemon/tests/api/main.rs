@@ -6,6 +6,7 @@ mod authorization;
 mod device_sign_in;
 mod health;
 mod helpers;
+mod inbox;
 mod knowledge;
 mod mcp;
 mod oauth;

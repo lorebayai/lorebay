@@ -19,8 +19,10 @@ futures-util.workspace = true
 getrandom.workspace = true
 httpdate.workspace = true
 jiff.workspace = true
+lorebay-auth.workspace = true
 lorebay-core.workspace = true
 lorebay-database.workspace = true
+lorebay-http.workspace = true
 lorebay-jobs.workspace = true
 lorebay-storage.workspace = true
 lorebay-types.workspace = true
@@ -42,6 +44,8 @@ lorebay-core = { workspace = true, features = ["sqlite"] }
 lorebay-database = { workspace = true, features = ["sqlite"] }
 lorebay-live.workspace = true
 lorebay-testkit.workspace = true
+tempfile.workspace = true
+tower = { workspace = true, features = ["util"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 uuid = { workspace = true, features = ["v7"] }
 wiremock.workspace = true

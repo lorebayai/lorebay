@@ -262,20 +262,21 @@ impl<'a, C: ConnectionTrait> NotificationRows<'a, C> {
         &self,
         account_id: Uuid,
         tenant_id: Uuid,
-    ) -> Result<u64, DbErr> {
-        let count = with_read_state(account_id)
+    ) -> Result<Vec<(Option<Uuid>, String, i64)>, DbErr> {
+        with_read_state(account_id)
             .select_only()
+            .columns([Column::SpaceId, Column::TypeKey])
             .column_as(
                 Expr::from(Func::count(Expr::col((Entity, Column::Id)))),
                 "unread",
             )
             .filter(namespace(tenant_id))
             .filter(ReadColumn::NotificationId.is_null())
-            .into_tuple::<i64>()
-            .one(self.connection)
-            .await?
-            .unwrap_or_default();
-        u64::try_from(count).map_err(|error| DbErr::Type(error.to_string()))
+            .group_by(Column::SpaceId)
+            .group_by(Column::TypeKey)
+            .into_tuple::<(Option<Uuid>, String, i64)>()
+            .all(self.connection)
+            .await
     }
 }
 

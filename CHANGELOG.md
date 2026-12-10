@@ -8,6 +8,9 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- `GET /v1/namespaces/<namespace>/inbox/counts` reads unread counts for
+  browser sessions on Internal, behind `web_api` and `inbox`, including
+  account updates and space removals while excluding inaccessible spaces.
 - `GET /v1/me/profile` reads the person's own account on both listeners,
   behind `web_api` and `profile`; browser sessions use Internal only.
 - Internal-only OAuth consent read at
@@ -442,6 +445,11 @@ that depends on a crate under `libs/rust/` can observe.
   `agent_sign_in.posts` and `agent_sign_in.posts_source`. Databases that
   applied the earlier create migration must be recreated. The code keeps
   the person's posts answer and token exchange carries it to the sign-in.
+- `lorebay-notifications::inbox_routes()` serves browser-session Inbox counts.
+- `lorebay-auth::VerifiedCaller::web_session()` checks for a browser session
+  and returns `BrowserCallerError` for other sign-ins.
+- **Breaking:** `lorebay-notifications::unread_count` takes the reader's visible
+  space IDs and excludes unread updates in inaccessible spaces except removals.
 - **Breaking:** `create_space`, `create_space_as_owner` and `Unlimited`'s
   bounded-space allowance check lock the tenant `FOR NO KEY UPDATE` on
   Postgres rather than `FOR UPDATE`, so concurrent `FOR KEY SHARE` writes and

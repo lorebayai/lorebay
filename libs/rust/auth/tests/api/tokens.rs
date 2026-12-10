@@ -4,18 +4,21 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use axum::body::to_bytes;
+use axum::extract::FromRequestParts;
+use axum::http::Request;
 use axum::http::{Extensions, HeaderMap, Method, StatusCode};
+use axum::response::IntoResponse;
 use axum::response::Response;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jsonwebtoken::jwk::JwkSet;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
 use lorebay_auth::{
-    AuthState, ProfileChange, UsersFileAccounts, WEB_API_SURFACE, caller_resolver, change_profile,
-    token_verifier,
+    AuthProblem, AuthState, ProfileChange, UsersFileAccounts, VerifiedCaller, WEB_API_SURFACE,
+    caller_resolver, change_profile, token_verifier,
 };
 use lorebay_core::{CallerError, TenantKind, TenantSlug, person_by_id};
-use lorebay_http::ApiTime;
+use lorebay_http::{ApiTime, ListenerKind};
 use lorebay_types::{Bases, Parts};
 use sea_orm::TransactionTrait;
 use serde_json::{Value, json};
@@ -31,6 +34,44 @@ use super::helpers::{
 
 const API_BASE: &str = "http://127.0.0.1:8080/api";
 const MCP_BASE: &str = "http://127.0.0.1:8080/mcp";
+
+#[tokio::test]
+async fn web_session_refuses_cli_sign_in() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        let cli = cli_sign_in(&auth, "alice").await?;
+        for (tokens, is_browser) in [(&browser, true), (&cli, false)] {
+            let (mut parts, ()) = Request::builder()
+                .uri("/me/profile")
+                .extension(ListenerKind::Internal)
+                .header("authorization", format!("Bearer {}", token(tokens)?))
+                .body(())?
+                .into_parts();
+            let caller = VerifiedCaller::from_request_parts(&mut parts, &auth)
+                .await
+                .expect("valid sign-in extracts caller");
+            let result = caller.web_session(&auth.bases.web);
+            if is_browser {
+                assert_eq!(result?.account_id, caller.account_id());
+            } else {
+                let error = result.expect_err("CLI sign-ins cannot act as browser sessions");
+                let response = AuthProblem::from(error).into_response();
+                let problem = response_json(response, StatusCode::FORBIDDEN).await?;
+                assert_eq!(problem["code"], "caller.browser_only");
+                assert_eq!(
+                    problem["detail"],
+                    "This runs only in a browser signed in to http://127.0.0.1:8080."
+                );
+            }
+        }
+        Ok(())
+    })
+    .await
+}
 
 #[tokio::test]
 async fn identity_new_reuses_signing_key_stored_in_database() -> Result<()> {
