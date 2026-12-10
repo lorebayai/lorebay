@@ -1,13 +1,17 @@
-.review {
+.review,
+.proposal {
   container: review / inline-size;
-  display: grid;
-  gap: var(--space-sm);
   min-inline-size: 0;
   font: var(--type-body-md);
   overflow-wrap: anywhere;
 }
 
-.review :is(h2, h3, h4, p, ul, ol, dl) {
+.review {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+:is(.review, .proposal) :is(h2, h3, h4, p, ul, ol, dl) {
   margin: 0;
 }
 
@@ -64,6 +68,10 @@
 .empty > .sectionHead {
   flex: 1;
   font: var(--type-label-button);
+}
+
+.proposal:first-child > .title > .trigger {
+  border-block-start: 0;
 }
 
 .panel {
@@ -126,6 +134,11 @@
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
   list-style: none;
+}
+
+.preview {
+  display: grid;
+  gap: var(--space-xs);
 }
 
 /* stylelint-disable-next-line media-feature-name-value-allowed-list -- These rows switch where CheckRow does, at the approved 520px viewport breakpoint. */
