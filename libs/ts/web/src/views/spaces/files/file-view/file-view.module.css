@@ -19,6 +19,9 @@
   justify-content: space-between;
   margin-block-end: var(--space-sm);
 }
+.manualCopy {
+  margin-block: var(--space-sm);
+}
 .toolActions {
   justify-content: flex-end;
   margin-inline-start: auto;
@@ -325,6 +328,11 @@
   font: var(--type-headline-md);
 }
 
+.previewUnsupported {
+  padding-inline: var(--space-md);
+  text-align: start;
+}
+
 .previewMark {
   display: grid;
   place-items: center;
@@ -346,12 +354,6 @@
 
 .inlineFact > span {
   font: var(--type-body-sm);
-}
-
-.readOnly {
-  margin: 0;
-  color: var(--color-on-surface);
-  font: var(--type-body-md);
 }
 
 .description,

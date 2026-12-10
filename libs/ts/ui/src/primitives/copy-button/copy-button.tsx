@@ -258,15 +258,29 @@ export function CopyButton({
         variant={variant}
       >
         <span className={styles.content}>
-          {!hideIcon && icon}
           <span className={styles.labels}>
             <span data-label="idle" aria-hidden={state !== "idle"}>
+              {!hideIcon && (
+                <span className={styles.icon} aria-hidden="true">
+                  <Icon icon={Copy} className={styles.copy} />
+                </span>
+              )}
               {label}
             </span>
             <span data-label="copied" aria-hidden={state !== "copied"}>
+              {!hideIcon && (
+                <span className={styles.icon} aria-hidden="true">
+                  <Icon icon={Check} className={styles.check} />
+                </span>
+              )}
               {copiedLabel}
             </span>
             <span data-label="failed" aria-hidden={state !== "failed"}>
+              {!hideIcon && (
+                <span className={styles.icon} aria-hidden="true">
+                  <Icon icon={CircleAlert} className={styles.alert} />
+                </span>
+              )}
               {failedLabel}
             </span>
           </span>

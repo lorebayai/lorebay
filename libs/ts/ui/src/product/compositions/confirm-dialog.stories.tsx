@@ -15,7 +15,6 @@ import {
 import { Button } from "../../primitives/button";
 import { CopyButton } from "../../primitives/copy-button";
 import { ManualCopy } from "../shared/manual-copy";
-import manualCopyStyles from "./manual-copy-stories.module.css";
 import { world } from "../story-data/world";
 import { StatusLabel } from "../shared/status-label";
 import { Tombstone } from "../shared/tombstone";
@@ -90,6 +89,7 @@ const agentName = exampleAgent.name;
 
 function CopyStopPrompt({ phone }: { phone: boolean }) {
   const [failed, setFailed] = useState(false);
+  const [manualAttempt, setManualAttempt] = useState(0);
   const prompt = `Stop your work in ${world.org.name}.`;
   return (
     <>
@@ -98,17 +98,18 @@ function CopyStopPrompt({ phone }: { phone: boolean }) {
         text={prompt}
         size={phone ? "touch" : "md"}
         persistFailure
-        failureAnnouncement="Couldn't copy. The prompt is selected for copying by hand."
+        failureAnnouncement=""
         onClick={() => {
           setFailed(false);
         }}
         onResult={(result) => {
+          if (result === "failed") setManualAttempt((attempt) => attempt + 1);
           setFailed(result === "failed");
         }}
       />
       {failed && (
         <ManualCopy
-          className={manualCopyStyles.manualCopy}
+          key={manualAttempt}
           value={prompt}
           label="Stop prompt to copy by hand"
         />

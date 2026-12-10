@@ -166,6 +166,7 @@ function RemedyButton({
   const [phase, setPhase] = useState<"idle" | "working" | "copied" | "failed">(
     "idle",
   );
+  const [manualAttempt, setManualAttempt] = useState(0);
   const running = useRef(false);
   const working = phase === "working";
   const opening = working && action.kind === "open";
@@ -194,13 +195,15 @@ function RemedyButton({
         setPhase("idle");
       }
     } catch {
+      if (action.kind === "copy") setManualAttempt((attempt) => attempt + 1);
       setPhase("failed");
     } finally {
       running.current = false;
     }
   }
 
-  const failure = action.kind === "copy" ? "Couldn't copy" : "Couldn't open";
+  const openFailed = phase === "failed" && action.kind === "open";
+  const failure = "Couldn't open";
 
   return (
     <div className={styles.action}>
@@ -233,19 +236,23 @@ function RemedyButton({
       <VisuallyHidden role="status">
         {phase === "copied"
           ? "Copied"
-          : phase === "failed"
+          : openFailed
             ? failure
             : opening
               ? "Opening"
               : ""}
       </VisuallyHidden>
-      {phase === "failed" && (
+      {openFailed && (
         <p className={styles.failure} aria-hidden="true">
           {failure}
         </p>
       )}
       {phase === "failed" && action.kind === "copy" && (
-        <ManualCopy value={action.command} label="Command to copy by hand" />
+        <ManualCopy
+          key={manualAttempt}
+          value={action.command}
+          label="Command to copy by hand"
+        />
       )}
     </div>
   );

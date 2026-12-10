@@ -1,5 +1,6 @@
 "use client";
 
+import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { createContext, useCallback, useRef, useState } from "react";
 
 export const FileViewActivity = createContext(true);
@@ -12,6 +13,11 @@ export type FileActionResult =
     };
 
 type FileSubmission = () => FileActionResult | Promise<FileActionResult>;
+
+type CommentReceipt = {
+  promise: Promise<undefined>;
+  outcome?: WriteOutcome;
+};
 
 type OperationReceipt = {
   outcome?: FileActionResult;
@@ -46,9 +52,9 @@ function reportIsLocked(receipt?: ReportReceipt) {
 
 export function useFileOperations() {
   const operationClaims = useRef(new Map<string, OperationReceipt>());
-  const commentReceipts = useRef(new Map<string, Promise<undefined>>());
-  const [unresolvedComments, setUnresolvedComments] = useState<
-    ReadonlyMap<string, "pending" | "unknown">
+  const commentReceipts = useRef(new Map<string, CommentReceipt>());
+  const [commentOutcomes, setCommentOutcomes] = useState<
+    ReadonlyMap<string, ReadonlyMap<string | undefined, WriteOutcome>>
   >(new Map());
   const reportProjections = useRef(new Map<string, boolean>());
   const reportClaims = useRef(new Map<string, ReportReceipt>());
@@ -127,12 +133,7 @@ export function useFileOperations() {
             generation: (current?.generation ?? 0) + 1,
           });
       } catch {
-        recordOperation(key, {
-          outcome: {
-            kind: "unknown",
-            message: "The outcome of this change is unknown.",
-          },
-        });
+        recordOperation(key, { outcome: { kind: "unknown" } });
       }
     }
     void run();
@@ -167,10 +168,7 @@ export function useFileOperations() {
           try {
             outcome = await send();
           } catch {
-            outcome = {
-              kind: "unknown",
-              message: "The outcome of this report is unknown.",
-            };
+            outcome = { kind: "unknown" };
           }
           if (outcome)
             recordReport(key, { target, phase: "answered", outcome });
@@ -187,34 +185,52 @@ export function useFileOperations() {
     thread: string,
     key: string,
     send: FileSubmission,
+    replyToId?: string,
   ): Promise<undefined> {
-    const existing = commentReceipts.current.get(key);
-    if (existing) return existing;
-    function unresolved(kind: "pending" | "unknown"): never {
-      setUnresolvedComments((current) => new Map(current).set(thread, kind));
-      throw new Error(
-        kind === "pending"
-          ? "The comment is still pending."
-          : "The comment’s outcome is unknown.",
-      );
+    function settle(outcome?: WriteOutcome) {
+      setCommentOutcomes((current) => {
+        const outcomes = new Map(current.get(thread));
+        if (outcome) outcomes.set(replyToId, outcome);
+        else outcomes.delete(replyToId);
+        const next = new Map(current);
+        if (outcomes.size) next.set(thread, outcomes);
+        else next.delete(thread);
+        return next;
+      });
     }
-    const receipt = Promise.resolve().then(async () => {
-      let result: FileActionResult;
-      try {
-        result = await send();
-      } catch {
-        return unresolved("unknown");
-      }
-      if (!result || result.kind === "refused") {
-        commentReceipts.current.delete(key);
-        if (result)
-          throw new Error(result.message ?? "The comment was refused.");
-        return undefined;
-      }
-      return unresolved(result.kind);
-    });
+    const existing = commentReceipts.current.get(key);
+    if (existing) {
+      settle(existing.outcome);
+      return existing.promise;
+    }
+    settle();
+    const receipt: CommentReceipt = {
+      promise: Promise.resolve().then(async () => {
+        let result: FileActionResult;
+        try {
+          result = await send();
+        } catch {
+          result = { kind: "unknown" };
+        }
+        if (!result || result.kind === "refused")
+          commentReceipts.current.delete(key);
+        if (!result) {
+          settle();
+          return undefined;
+        }
+        receipt.outcome =
+          result.kind === "pending"
+            ? {
+                kind: "pending",
+                message: result.message || "The comment is still pending.",
+              }
+            : result;
+        settle(receipt.outcome);
+        throw new Error("Only a confirmed post can clear the comment draft.");
+      }),
+    };
     commentReceipts.current.set(key, receipt);
-    return receipt;
+    return receipt.promise;
   }
 
   return {
@@ -223,7 +239,7 @@ export function useFileOperations() {
     observeReport,
     reportOperation,
     sendComment,
-    unresolvedComments,
+    commentOutcomes,
     retiredOffers,
     retireOffer,
   };

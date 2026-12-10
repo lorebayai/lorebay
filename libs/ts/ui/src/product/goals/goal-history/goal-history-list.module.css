@@ -158,6 +158,10 @@
   font: var(--type-headline-sm);
 }
 
+.copyFallback {
+  margin-block-start: var(--space-sm);
+}
+
 .events ul {
   list-style: none;
   padding: 0;

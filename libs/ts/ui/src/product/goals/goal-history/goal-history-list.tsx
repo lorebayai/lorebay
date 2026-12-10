@@ -11,7 +11,7 @@ import {
 import { Icon } from "../../../icon";
 import { InlineOverflow } from "../../../styles/inline-overflow";
 import { ArrowUpRight, ChevronDown } from "lucide-react";
-import { useId, type Ref } from "react";
+import { useId, type ReactNode, type Ref } from "react";
 import css from "./goal-history-list.module.css";
 
 type Person = { name: string; initial: string };
@@ -61,12 +61,14 @@ function Chapter({
   selected,
   onSelect,
   onCopy,
+  copyFallback,
   initialChapterRef,
 }: {
   chapter: GoalHistoryChapter;
   selected: boolean;
   onSelect: (id?: string) => void;
   onCopy: (href: string) => void;
+  copyFallback?: ReactNode;
   initialChapterRef?: Ref<HTMLButtonElement>;
 }) {
   const id = useId();
@@ -119,6 +121,7 @@ function Chapter({
             Copy link
           </Button>
         </div>
+        {copyFallback && <div className={css.copyFallback}>{copyFallback}</div>}
         <ul>
           {chapter.events.map((event) => (
             <li key={event.id}>
@@ -145,6 +148,7 @@ export type GoalHistoryListProps = {
   onSelect: (chapter?: string) => void;
   initialChapterRef?: Ref<HTMLButtonElement>;
   onCopyChapter: (href: string) => void;
+  renderCopyFallback?: (chapter: GoalHistoryChapter) => ReactNode;
   count: string;
   recent: readonly GoalHistoryChapter[];
   earlier: readonly {
@@ -163,6 +167,7 @@ export function GoalHistoryList(props: GoalHistoryListProps) {
       selected={props.selected === item.id}
       onSelect={props.onSelect}
       onCopy={props.onCopyChapter}
+      copyFallback={props.renderCopyFallback?.(item)}
       initialChapterRef={props.initialChapterRef}
     />
   );

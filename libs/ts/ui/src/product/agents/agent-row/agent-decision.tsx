@@ -39,6 +39,7 @@ function DecisionCopy({
   const [copyState, setCopyState] = useState<"ready" | "copied" | "failed">(
     "ready",
   );
+  const [manualAttempt, setManualAttempt] = useState(0);
 
   useEffect(() => {
     if (copyState !== "copied") return;
@@ -69,6 +70,7 @@ function DecisionCopy({
               await decision.onCopy();
               setCopyState("copied");
             } catch {
+              setManualAttempt((attempt) => attempt + 1);
               setCopyState("failed");
             }
           }}
@@ -80,12 +82,16 @@ function DecisionCopy({
       <span className={styles.announcement} role="status">
         {copyState === "copied"
           ? "Copied."
-          : copyState === "failed"
+          : copyState === "failed" && !decision.prompt
             ? "Could not copy the prompt."
             : ""}
       </span>
       {copyState === "failed" && decision.prompt && (
-        <ManualCopy value={decision.prompt} label="Prompt to copy by hand" />
+        <ManualCopy
+          key={manualAttempt}
+          value={decision.prompt}
+          label="Prompt to copy by hand"
+        />
       )}
     </div>
   );

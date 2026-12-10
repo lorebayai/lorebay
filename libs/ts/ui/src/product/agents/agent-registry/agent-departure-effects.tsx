@@ -26,6 +26,7 @@ export function AgentDepartureEffects({
 }) {
   const { agents, access, stops, stays, stopPrompt } = departure;
   const [copyFailed, setCopyFailed] = useState(false);
+  const [manualAttempt, setManualAttempt] = useState(0);
   const names = agentNames.format(agents.map(({ name }) => name));
 
   return (
@@ -58,12 +59,18 @@ export function AgentDepartureEffects({
         text={stopPrompt}
         size="sm"
         variant="secondary"
+        failureAnnouncement=""
         onResult={(result) => {
+          if (result === "failed") setManualAttempt((attempt) => attempt + 1);
           setCopyFailed(result === "failed");
         }}
       />
       {copyFailed && (
-        <ManualCopy value={stopPrompt} label="Stop prompt to copy by hand" />
+        <ManualCopy
+          key={manualAttempt}
+          value={stopPrompt}
+          label="Stop prompt to copy by hand"
+        />
       )}
     </div>
   );

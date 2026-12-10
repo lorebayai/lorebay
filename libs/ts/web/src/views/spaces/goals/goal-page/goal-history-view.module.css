@@ -20,6 +20,10 @@
   inline-size: 100%;
 }
 
+.plainChapter > .manualCopy {
+  margin-block-start: var(--space-sm);
+}
+
 .page > header {
   inline-size: 100%;
   margin-block-end: 0;
@@ -32,6 +36,14 @@
 .page[data-loading] {
   padding-block-start: var(--space-2xs);
   gap: var(--space-lg);
+}
+
+@container app-shell (width <= 640px) or style(--app-shell-landscape-reader: 1) {
+  .manualCopy {
+    scroll-margin-block-end: calc(
+      var(--space-target-touch) + var(--space-md) + env(safe-area-inset-bottom)
+    );
+  }
 }
 
 .titlePlaceholder {

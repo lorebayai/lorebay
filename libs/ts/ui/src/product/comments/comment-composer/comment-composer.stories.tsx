@@ -314,6 +314,10 @@ export const Failed: Story = {
   },
 };
 
+export const NoAnswer: Story = {
+  args: { defaultValue: typing, outcome: { kind: "unknown" } },
+};
+
 export const LengthRefusal: Story = {
   args: { defaultValue: (typing + " ").repeat(150) },
   async play({ canvasElement }) {

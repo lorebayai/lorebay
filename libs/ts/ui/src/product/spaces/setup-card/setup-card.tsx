@@ -259,7 +259,6 @@ export function SetupCard({
     copiedPrompt.current = copyPrompt;
     if (result === "failed") {
       setActivity("waiting");
-      setMessage("Couldn’t copy the join prompt. Copy it from below.");
       setManualPrompt(joinPrompt);
     } else {
       setActivity("copied");

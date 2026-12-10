@@ -10,6 +10,7 @@ import {
   TriangleAlert,
   CircleX,
   Clock,
+  type LucideIcon,
 } from "lucide-react";
 import { Icon } from "../../icon";
 import { partClassName } from "../../styles/part-class-name";
@@ -20,6 +21,8 @@ export type NoticeProps = PartProps<"div"> & {
   variant?: "inline" | "boxed" | "tinted";
   title?: string;
   action?: { label: string; onClick: () => void };
+  /** Replaces the tone's icon. */
+  icon?: LucideIcon;
 };
 const icons = {
   info: Info,
@@ -33,13 +36,15 @@ export function Notice({
   variant = "inline",
   title,
   action,
+  icon: ownIcon,
   children,
   render,
   className,
   ...props
 }: NoticeProps) {
   const tinted = variant === "tinted";
-  const icon = tinted && tone === "danger" ? CircleAlert : icons[tone];
+  const icon =
+    ownIcon ?? (tinted && tone === "danger" ? CircleAlert : icons[tone]);
   const own = {
     className: partClassName(styles.notice, className),
     "data-variant": variant,

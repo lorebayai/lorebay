@@ -23,7 +23,6 @@ import {
   exampleAgentJoinPrompt,
   exampleJoinCodes,
 } from "../story-data/agent-join-prompt";
-import manualCopyStyles from "./manual-copy-stories.module.css";
 import { agent, space, world } from "../story-data/world";
 
 const research = space("research");
@@ -110,17 +109,14 @@ function StepCopy({
   onCopied?: () => void;
 }) {
   const [failed, setFailed] = useState(false);
+  const [manualAttempt, setManualAttempt] = useState(0);
   const action = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (focusCopy) action.current?.focus({ preventScroll: true });
   }, [focusCopy]);
 
   const manual = (
-    <ManualCopy
-      className={manualCopyStyles.manualCopy}
-      value={value}
-      label={manualLabel}
-    />
+    <ManualCopy key={manualAttempt} value={value} label={manualLabel} />
   );
 
   return (
@@ -133,11 +129,12 @@ function StepCopy({
         variant={primary ? "primary" : undefined}
         disabled={disabled}
         persistFailure
-        failureAnnouncement="Couldn't copy. The text is selected for copying by hand."
+        failureAnnouncement=""
         onClick={() => {
           setFailed(false);
         }}
         onResult={(result) => {
+          if (result === "failed") setManualAttempt((attempt) => attempt + 1);
           setFailed(result === "failed");
           if (result === "copied") onCopied?.();
         }}

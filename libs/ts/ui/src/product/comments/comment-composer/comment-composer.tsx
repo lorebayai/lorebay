@@ -28,6 +28,7 @@ import {
   type ReactNode,
 } from "react";
 import { Icon } from "../../../icon";
+import { OutcomeLine, type WriteOutcome } from "../../../patterns/outcome-line";
 import {
   Avatar,
   AvatarFallback,
@@ -64,6 +65,8 @@ export type CommentComposerProps = {
   members: readonly CommentComposerMember[];
   /** Resolve after the comment is committed. Rejection leaves the draft available to retry. */
   onSend: (submission: CommentComposerSubmission) => void | Promise<void>;
+  /** A host-reported outcome of the last send; it replaces the composer's own failed-send line. */
+  outcome?: WriteOutcome;
   variant?: "inline" | "docked";
   viewer?: boolean;
   defaultValue?: string;
@@ -174,6 +177,7 @@ export function ReadOnlyCommentComposer({
 export function ComposerForm({
   members,
   onSend,
+  outcome,
   variant = "inline",
   viewer = false,
   defaultValue = "",
@@ -208,6 +212,7 @@ export function ComposerForm({
   const [status, setStatus] = useState<"idle" | "sending" | "sent" | "failed">(
     "idle",
   );
+  const [sendAttempt, setSendAttempt] = useState(0);
   const [settledSend, setSettledSend] = useState<Promise<void>>();
   const observingSend = useRef<Promise<void>>(undefined);
   const currentDraft = controlledDraft ?? value;
@@ -226,6 +231,9 @@ export function ComposerForm({
   const { text, mentions } = currentDraft;
   const pending =
     status === "sending" || Boolean(pendingSend && pendingSend !== settledSend);
+  const hasOutcome = Boolean(
+    outcome && (outcome.kind !== "pending" || outcome.message),
+  );
   useEffect(() => {
     if (!pendingSend || observingSend.current === pendingSend) return;
     observingSend.current = pendingSend;
@@ -366,6 +374,7 @@ export function ComposerForm({
       }));
 
     sending.current = true;
+    setSendAttempt((attempt) => attempt + 1);
     menu.setOpen(false);
     setStatus("sending");
     try {
@@ -717,12 +726,18 @@ export function ComposerForm({
           {error}
         </Notice>
       )}
+      <OutcomeLine
+        key={sendAttempt}
+        outcome={pending || status === "sent" ? undefined : outcome}
+        hidden={Boolean(error)}
+        className={styles.refusal}
+      />
       <div className={styles.footer} data-error={error ? "" : undefined}>
         {!error && (
           <p id={hintId} className={styles.hint}>
             {pending ? (
               pendingLabel
-            ) : status === "failed" ? (
+            ) : status === "failed" && !hasOutcome ? (
               failedLabel
             ) : recipients.length ? (
               <span className={styles.recipients}>
@@ -770,7 +785,7 @@ export function ComposerForm({
           )}
         </Button>
         {docked && !error && secondaryAction}
-        {status === "failed" && !error && (
+        {status === "failed" && !error && !hasOutcome && (
           <Button
             type="submit"
             size={variant === "docked" ? "page-action" : "sm"}
@@ -787,7 +802,7 @@ export function ComposerForm({
             ? "Comment edited."
             : "Comment sent."
           : status === "failed"
-            ? (error ?? failedLabel)
+            ? (error ?? (hasOutcome ? "" : failedLabel))
             : pending
               ? pendingLabel
               : ""}

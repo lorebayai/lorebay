@@ -13,6 +13,7 @@ import { Input } from "@lorebay/ui/input";
 import { SetupIllustration } from "@lorebay/ui/setup-picture";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { Link } from "@lorebay/ui/link";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import {
   Select,
   SelectContent,
@@ -23,7 +24,6 @@ import {
 } from "@lorebay/ui/select";
 import {
   Check,
-  CircleAlert,
   Copy,
   ChevronRight,
   Link2,
@@ -290,16 +290,23 @@ export function AgentPromptCopy(
   props: Omit<Extract<CopyButtonProps, { iconOnly?: false }>, "onResult">,
 ) {
   const [failedText, setFailedText] = useState<string>();
+  const [manualAttempt, setManualAttempt] = useState(0);
   return (
     <>
       <CopyButton
         {...props}
+        failureAnnouncement={props.failureAnnouncement ?? ""}
         onResult={(result) => {
+          if (result === "failed") setManualAttempt((attempt) => attempt + 1);
           setFailedText(result === "failed" ? props.text : undefined);
         }}
       />
       {failedText === props.text && (
-        <ManualCopy value={props.text} label="Text to copy by hand" />
+        <ManualCopy
+          key={manualAttempt}
+          value={props.text}
+          label="Text to copy by hand"
+        />
       )}
     </>
   );
@@ -321,6 +328,7 @@ function ConnectionCopy({
   primary?: boolean;
 }) {
   const [state, setState] = useState<CopyButtonState>("idle");
+  const [manualAttempt, setManualAttempt] = useState(0);
   const pending = useRef(false);
   const accepted = useRef(false);
   const [refusal, setRefusal] = useState(false);
@@ -342,6 +350,7 @@ function ConnectionCopy({
     try {
       await copyText(value);
     } catch {
+      setManualAttempt((attempt) => attempt + 1);
       setState((current) => (current === "copied" ? current : "failed"));
       return;
     } finally {
@@ -355,16 +364,14 @@ function ConnectionCopy({
       <Button
         size={size}
         variant={primary ? "primary" : "secondary"}
-        leadingIcon={
-          state === "copied" ? Check : state === "failed" ? CircleAlert : Copy
-        }
+        leadingIcon={state === "copied" ? Check : Copy}
         disabled={offline || state === "copied"}
         onClick={() => void copy()}
       >
         {state === "copied"
           ? "Copied"
           : state === "failed"
-            ? "Couldn't copy"
+            ? "Try again"
             : label}
       </Button>
       {state === "failed" && (
@@ -378,13 +385,23 @@ function ConnectionCopy({
               accept();
           }}
         >
-          <ManualCopy value={value} label="Text to copy by hand" />
+          <ManualCopy
+            key={manualAttempt}
+            value={value}
+            label="Text to copy by hand"
+          />
           <Button size={size} variant="ghost" onClick={accept}>
             I copied it
           </Button>
         </div>
       )}
-      {refusal && <p role="alert">Couldn’t save the connection step.</p>}
+      <OutcomeLine
+        outcome={
+          refusal
+            ? { kind: "refused", message: "Couldn’t save the connection step." }
+            : undefined
+        }
+      />
     </>
   );
 }
@@ -556,6 +573,7 @@ function JoinToolInstructions({
           <AgentPromptCopy
             text={tool.name}
             label="Copy name"
+            failedLabel="Try again"
             size={size}
             disabled={offline}
           />
@@ -815,6 +833,7 @@ export function JoinToolConnection({
             <AgentPromptCopy
               text={adminAddress ?? tool.adminHref}
               label="Copy link again"
+              failedLabel="Try again"
               size={size}
               disabled={offline}
             />

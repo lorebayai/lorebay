@@ -397,6 +397,7 @@ export function NowView({
 }) {
   const [live, setLive] = useState(compact);
   const [manualQuiet, setManualQuiet] = useState<string>();
+  const [manualQuietAttempt, setManualQuietAttempt] = useState(0);
   const outlineId = useId();
   if (!content) return null;
   const { scene } = view;
@@ -524,7 +525,10 @@ export function NowView({
                     text={view.quietPrompt}
                     label={`Copy a prompt for ${scene.agent}`}
                     copiedLabel="Copied"
+                    failureAnnouncement=""
                     onResult={(result) => {
+                      if (result === "failed")
+                        setManualQuietAttempt((attempt) => attempt + 1);
                       setManualQuiet(
                         result === "failed" ? view.quietPrompt : undefined,
                       );
@@ -532,6 +536,7 @@ export function NowView({
                   />
                   {manualQuiet === view.quietPrompt && (
                     <ManualCopy
+                      key={manualQuietAttempt}
                       label="Continue prompt to copy by hand"
                       value={manualQuiet}
                     />
@@ -772,6 +777,7 @@ export function CanceledView({
   content?: CanceledContent;
 }) {
   const [manualFollowUp, setManualFollowUp] = useState<string>();
+  const [manualFollowUpAttempt, setManualFollowUpAttempt] = useState(0);
   if (!content) return null;
   const why = view.cancelReason || content.why;
   const actor = view.cancelReason ? view.scene.viewer : content.actor;
@@ -828,7 +834,10 @@ export function CanceledView({
               text={content.followUpPrompt}
               label="Copy a prompt to start a follow-up"
               copiedLabel="Copied"
+              failureAnnouncement=""
               onResult={(result) => {
+                if (result === "failed")
+                  setManualFollowUpAttempt((attempt) => attempt + 1);
                 setManualFollowUp(
                   result === "failed" ? content.followUpPrompt : undefined,
                 );
@@ -836,6 +845,7 @@ export function CanceledView({
             />
             {manualFollowUp === content.followUpPrompt && (
               <ManualCopy
+                key={manualFollowUpAttempt}
                 label="Follow-up prompt to copy by hand"
                 value={manualFollowUp}
               />

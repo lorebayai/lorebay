@@ -49,7 +49,6 @@ import { VisuallyHidden } from "../../primitives/visually-hidden";
 import { HarnessLogo } from "../agents/harness-logo";
 import { StatusLabel } from "../shared/status-label";
 import { ManualCopy } from "../shared/manual-copy";
-import manualCopyStyles from "./manual-copy-stories.module.css";
 import {
   exampleAgentJoinPrompt,
   exampleJoinCodes,
@@ -334,7 +333,10 @@ function PaletteComposition({
   const railFocusFrame = useRef<number>(undefined);
   const [destination, setDestination] = useState(["Home"]);
   const [toaster] = useState(createToaster);
-  const [manualPrompt, setManualPrompt] = useState<string>();
+  const [manualPrompt, setManualPrompt] = useState<{
+    value: string;
+    attempt: number;
+  }>();
   const copyAttempt = useRef(0);
   function select(item: StoryItem) {
     if (item.id === "join-prompt") {
@@ -358,8 +360,7 @@ function PaletteComposition({
             if (attempt !== copyAttempt.current) return;
             if (railFocusFrame.current !== undefined)
               cancelAnimationFrame(railFocusFrame.current);
-            toaster("Could not copy the join prompt for Customer research");
-            setManualPrompt(prompt);
+            setManualPrompt({ value: prompt, attempt });
           },
         );
       return;
@@ -502,8 +503,8 @@ function PaletteComposition({
             )}
             {manualPrompt && (
               <ManualCopy
-                className={manualCopyStyles.manualCopy}
-                value={manualPrompt}
+                key={manualPrompt.attempt}
+                value={manualPrompt.value}
                 label="Join prompt to copy by hand"
               />
             )}

@@ -254,6 +254,7 @@ function TaskPage({
   const phoneSheet = phone && view.layout === "sheet";
   const [localPanelOpen, setLocalPanelOpen] = useState(true);
   const [manualReturn, setManualReturn] = useState<string>();
+  const [manualReturnAttempt, setManualReturnAttempt] = useState(0);
   const wasFocused = useRef(view.stepUp);
 
   useLayoutEffect(() => {
@@ -494,9 +495,12 @@ function TaskPage({
                 <>
                   <CopyButton
                     {...props.returnedPrompt}
+                    failureAnnouncement=""
                     variant="secondary"
                     size={view.buttonSize}
                     onResult={(result) => {
+                      if (result === "failed")
+                        setManualReturnAttempt((attempt) => attempt + 1);
                       setManualReturn(
                         result === "failed"
                           ? props.returnedPrompt?.text
@@ -506,6 +510,7 @@ function TaskPage({
                   />
                   {manualReturn === props.returnedPrompt.text && (
                     <ManualCopy
+                      key={manualReturnAttempt}
                       label="Next-attempt prompt to copy by hand"
                       value={manualReturn}
                     />

@@ -80,6 +80,7 @@ function WaitingDock({
 }: WaitingDockProps) {
   const [localOpen, setLocalOpen] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
+  const [manualAttempt, setManualAttempt] = useState(0);
   const open = openProp ?? localOpen;
   const setOpen = onOpenChange ?? setLocalOpen;
   if (localOpen && !action) setLocalOpen(false);
@@ -135,8 +136,11 @@ function WaitingDock({
                 text={action.copyText}
                 label={action.openLabel}
                 copiedLabel="Copied"
+                failureAnnouncement=""
                 data-decision-dock-button=""
                 onResult={(result) => {
+                  if (result === "failed")
+                    setManualAttempt((attempt) => attempt + 1);
                   setCopyFailed(result === "failed");
                 }}
               />
@@ -201,7 +205,11 @@ function WaitingDock({
         </PhoneSheet>
       )}
       {copyFailed && action?.copyText !== undefined && (
-        <ManualCopy value={action.copyText} label="Text to copy by hand" />
+        <ManualCopy
+          key={manualAttempt}
+          value={action.copyText}
+          label="Text to copy by hand"
+        />
       )}
     </div>
   );

@@ -526,6 +526,7 @@ function CopyButton({
   command?: boolean;
 }) {
   const [feedback, setFeedback] = useState<"success" | "error">();
+  const [manualAttempt, setManualAttempt] = useState(0);
   useEffect(() => {
     if (feedback !== "success") return;
     const timeout = window.setTimeout(() => {
@@ -542,9 +543,13 @@ function CopyButton({
       await navigator.clipboard.writeText(value);
       setFeedback("success");
     } catch {
+      setManualAttempt((attempt) => attempt + 1);
       setFeedback("error");
     }
   }
+
+  const manual = command && feedback === "error" && value;
+  const showError = feedback === "error" && !manual;
 
   return (
     <>
@@ -564,17 +569,17 @@ function CopyButton({
       </Button>
       <span
         className={styles.copyFeedback}
-        data-error={feedback === "error" ? "" : undefined}
+        data-error={showError ? "" : undefined}
         role="status"
       >
-        {feedback === "success"
-          ? "Copied"
-          : feedback === "error"
-            ? "Could not copy"
-            : ""}
+        {feedback === "success" ? "Copied" : showError ? "Could not copy" : ""}
       </span>
-      {command && feedback === "error" && value && (
-        <ManualCopy value={value} label="Command to copy by hand" />
+      {manual && (
+        <ManualCopy
+          key={manualAttempt}
+          value={manual}
+          label="Command to copy by hand"
+        />
       )}
     </>
   );

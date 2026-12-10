@@ -127,9 +127,3 @@
 .loading[data-phone] .loadingReader {
   min-block-size: 90dvh;
 }
-
-.availability {
-  margin: 0;
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-md);
-}
