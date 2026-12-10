@@ -1,20 +1,21 @@
-/// 展开 AccountStore 的只读或 hosted 合同；factory 在全新环境中运行借用 driver 的异步回调。
+/// Expands read-only or hosted AccountStore contracts with a factory running a fresh async scenario.
 ///
-/// Driver 只提供以下环境原语，断言和子场景由宏负责：
-/// - `state() -> &AuthState`、`account_store() -> Arc<dyn AccountStore>`；
-/// - `dispatch(Request<Body>) -> Result<Response>`（异步）；
-/// - `set_time(SystemTime)`、`take_events() -> Vec<Event>`；
-/// - `take_records()` / `snapshot_records() -> Vec<Vec<OperationWriteRecord>>`；
-/// - 异步 `create_org(Uuid, &str)` / `personal_tenant(&str) -> Result<Tenant>`、
-///   `people_in(&str) -> Result<Vec<Person>>`；
-/// - `sign_local(&Secret<String>, &Value)` / `sign_outside(&Value) -> Result<Secret<String>>`；
-/// - `issuer() -> Result<&FakeIssuer>`、`new_signing_key(&str) -> Result<TestSigningKey>`；
-/// - 异步 `provider_request(&str, Value) -> Result<Value>`、
-///   `issue(&Value) -> Result<Secret<String>>`、
-///   `credentials(&str) -> Result<(Secret<String>, Secret<String>)>`（CLI、agent）。
+/// The driver provides only these environment primitives; the macro owns assertions and subscenarios:
+/// - `state() -> &AuthState`, `account_store() -> Arc<dyn AccountStore>`;
+/// - async `dispatch(Request<Body>) -> Result<Response>`;
+/// - `set_time(SystemTime)`, `take_events() -> Vec<Event>`;
+/// - `take_records()` / `snapshot_records() -> Vec<Vec<OperationWriteRecord>>`;
+/// - async `create_org(Uuid, &str)` / `personal_tenant(&str) -> Result<Tenant>`,
+///   `people_in(&str) -> Result<Vec<Person>>`;
+/// - `sign_local(&Secret<String>, &Value)` / `sign_outside(&Value) -> Result<Secret<String>>`;
+/// - `issuer() -> Result<&FakeIssuer>`, `new_signing_key(&str) -> Result<TestSigningKey>`;
+/// - async `provider_request(&str, Value) -> Result<Value>`,
+///   `issue(&Value) -> Result<Secret<String>>`,
+///   `credentials(&str) -> Result<(Secret<String>, Secret<String>)>` (CLI and agent tokens).
 ///
-/// issuer 和 signing key 使用 `identity_fixture!` 的公共类型。本地 profile 不调用 hosted 原语；
-/// factory 保持数据库、临时文件与服务器存活，结束时等待服务器退出。
+/// Issuer and signing key types come from `identity_fixture!`. Local profiles do not call hosted
+/// primitives. The factory lends the driver to its callback, keeps the database, temporary files, and
+/// server alive, and joins the server at the end.
 #[macro_export]
 macro_rules! conformance_account_store {
     ($make:ident, $driver:ident) => {
@@ -1016,7 +1017,7 @@ macro_rules! __identity_scenario_support {
                 }
 
                 pub fn time_json(&self, seconds: i64) -> Result<Value> {
-                    Ok(serde_json::to_value(::lorebay_http::ApiTime(
+                    Ok(::serde_json::to_value(::lorebay_http::ApiTime(
                         ::chrono::DateTime::<::chrono::Utc>::from_timestamp_secs(seconds)
                             .context("invalid fixture time")?,
                     ))?)
@@ -1056,7 +1057,7 @@ macro_rules! __identity_scenario_support {
                         .split('.')
                         .nth(1)
                         .context("missing JWT payload")?;
-                    Ok(serde_json::from_slice(
+                    Ok(::serde_json::from_slice(
                         &::base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload)?,
                     )?)
                 }
@@ -1150,13 +1151,15 @@ macro_rules! __identity_readonly_support {
                     )
                     .await?;
                 let problem = ::lorebay_problem::Problem::from(
-                    lorebay_auth::AccountStoreError::SetupLinksNotOffered {
+                    ::lorebay_auth::AccountStoreError::SetupLinksNotOffered {
                         org: "test-org".to_owned(),
                     },
                 );
                 assert_eq!(
                     value,
-                    serde_json::to_value(problem.document(::lorebay_problem::ExitCodes::Include))?
+                    ::serde_json::to_value(
+                        problem.document(::lorebay_problem::ExitCodes::Include)
+                    )?
                 );
                 Ok(())
             }
@@ -1328,7 +1331,7 @@ macro_rules! __identity_account_support {
                     .delete_account_sessions(
                         Uuid::parse_str(&account)?,
                         None,
-                        lorebay_auth::SessionsEnd::SignedOutElsewhere,
+                        ::lorebay_auth::SessionsEnd::SignedOutElsewhere,
                     )
                     .await?;
                 self.set_seconds(self.now().timestamp() + 1)?;

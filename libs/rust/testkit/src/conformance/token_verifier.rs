@@ -1,8 +1,9 @@
-/// 展开本地或 OIDC TokenVerifier 合同；factory 和 driver 原语见 `conformance_account_store!`。
+/// Expands local or OIDC TokenVerifier contracts using the factory and driver of `conformance_account_store!`.
 ///
-/// 共享场景通过 `state().token_verifier` 校验令牌，通过 `dispatch` 记录会话与读取 profile；
-/// OIDC profile 通过公共 FakeIssuer、TestSigningKey 控制 JWKS 与签名，并推进 Tokio 时间。
-/// Driver 负责环境和签名，不实现合同断言；factory 的回调只需借用 driver。
+/// Shared scenarios verify tokens through `state().token_verifier` and use `dispatch` to record sessions
+/// and read profiles. The OIDC profile controls JWKS and signatures through the public FakeIssuer and
+/// TestSigningKey types and advances Tokio time. The driver owns the environment and signing, while
+/// the macro owns contract assertions; the factory's callback only borrows the driver.
 #[macro_export]
 macro_rules! conformance_token_verifier {
     ($make:ident, $driver:ident) => {
@@ -462,7 +463,7 @@ macro_rules! __identity_token_support {
                 account: Uuid,
                 bearer: &Secret<String>,
             ) -> Result<()> {
-                ::lorebay_auth::delete_account(&self.state(), account).await?;
+                ::lorebay_auth::delete_account(self.state(), account).await?;
                 let error = self
                     .verify(bearer)
                     .await
