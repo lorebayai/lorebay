@@ -90,7 +90,7 @@ export function GoalConfirmationView({
         />
       )}
       {left > 0 && <p role="status">{left} to check</p>}
-      <ol aria-label="Checks" className={css.checks}>
+      <ol aria-label="Checks" className={css.checks} role="list">
         {preview.checks.map((check) => (
           <ProofCheck
             key={check.key}

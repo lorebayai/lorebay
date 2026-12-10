@@ -94,7 +94,7 @@ function Evidence({
 
 function TextLines({ lines }: { lines: readonly string[] }) {
   return (
-    <ul className={css.lines}>
+    <ul className={css.lines} role="list">
       {lines.map((line, index) => (
         <li key={index}>{line}</li>
       ))}
@@ -205,6 +205,7 @@ function VerifiedItem({
           </DisclosureTrigger>
           <DisclosurePanel className={css.panel}>
             <ul
+              role="list"
               className={css.outcomes}
               aria-label={`Outcomes for ${item.key}`}
             >
@@ -268,7 +269,7 @@ export function ResultReview({
           }
         >
           {!!result.deliverables.length && (
-            <ul className={css.items}>
+            <ul className={css.items} role="list">
               {result.deliverables.map((file) => (
                 <li key={file.id} className={css.item}>
                   <span className={css.itemName}>
@@ -295,7 +296,7 @@ export function ResultReview({
           holds={count(result.decisions)}
         >
           {!!result.decisions.length && (
-            <ul className={css.items}>
+            <ul className={css.items} role="list">
               {result.decisions.map(({ text, checkpoint }, index) => (
                 <li key={index}>
                   <p>{text}</p>
@@ -312,7 +313,7 @@ export function ResultReview({
           defaultOpen={!phone}
         >
           {!!result.verified.length && (
-            <ul className={css.items}>
+            <ul className={css.items} role="list">
               {result.verified.map((item) => (
                 <VerifiedItem
                   key={item.key}
@@ -330,7 +331,7 @@ export function ResultReview({
           holds={count(result.open)}
         >
           {!!result.open.length && (
-            <ul className={css.items}>
+            <ul className={css.items} role="list">
               {result.open.map(({ text, checkpoint, passage }, index) => (
                 <li key={index}>
                   <p>{text}</p>
@@ -369,7 +370,7 @@ export function ResultReview({
           holds={count(task.related_tasks)}
         >
           {!!task.related_tasks.length && (
-            <ul className={css.items}>
+            <ul className={css.items} role="list">
               {task.related_tasks.map((entry) => (
                 <li key={entry.id} className={css.item}>
                   <span className={css.itemName}>
@@ -597,7 +598,7 @@ export function KnowledgeProposal({
                     <LargeText what="This text" {...entry.body.too_large} />
                   )}
                   {!!entry.files.length && (
-                    <ul className={css.lines}>
+                    <ul className={css.lines} role="list">
                       {entry.files.map((file) => (
                         <li key={file.id}>
                           <span className={css.key}>{file.key}</span>{" "}
@@ -861,7 +862,7 @@ export function GoalProposal({
             {
               term: "Ask before",
               description: terms.gates.length ? (
-                <ul className={css.items}>
+                <ul className={css.items} role="list">
                   {terms.gates.map((gate) => (
                     <li key={gate.id}>
                       <TermWords value={gate.wording} />
@@ -876,7 +877,7 @@ export function GoalProposal({
             {
               term: "Checks",
               description: (
-                <ul className={css.items}>
+                <ul className={css.items} role="list">
                   {terms.checks.map((check) => (
                     <li key={check.id} className={css.check}>
                       <span className={css.key}>{check.key}</span>
@@ -966,7 +967,7 @@ export function GoalProposal({
             )}
             <span className={css.muted}>{change.preview.reason}</span>
           </p>
-          <ul className={css.pips}>
+          <ul className={css.pips} role="list">
             {change.preview.checks.map(({ key, state }) => (
               <li key={key}>
                 <CheckPip state={checkStates[state]} aria-hidden="true" /> {key}{" "}
