@@ -30,13 +30,15 @@ Work shows the agents and tasks, and opens the
 holds the terms, Ask before and the spend figures. Under Ask before, the
 owner can add an action agents must ask about and choose who approves.
 The control carries “Agents ask before these; Lorebay can't prevent the
-action.”
+action.” Where the map is released, Work opens with a row linking to the
+goal's map in Tasks.
 
 Stories in Storybook
 
 - A goal’s page, sections open
 - Updates
 - Work
+- Work on a phone
 - Details
 - Details · phone
 

@@ -230,6 +230,19 @@ export const PhoneTasksBoard: Story = {
   name: "Phone, the Tasks board",
 };
 
+export const GoalMap: Story = { name: "A goal's map", args: { state: "map" } };
+
+export const GoalMapPhone: Story = {
+  name: "A goal's map on a phone",
+  args: { state: "map", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const GoalMapNoAgent: Story = {
+  name: "A goal's map with no agent",
+  args: { state: "map-none" },
+};
+
 export const BoardRejectsOtherSpaceTask: Story = {
   name: "Tasks board clears a selection from another space",
   args: {

@@ -25,8 +25,7 @@
 button.row {
   cursor: pointer;
 }
-button.row:hover,
-.workRow:hover {
+button.row:hover {
   background: var(--color-surface-hover);
 }
 .rowTitle {
@@ -150,6 +149,27 @@ button.row:hover,
 }
 .workRow {
   grid-template-columns: auto minmax(0, 1fr) auto;
+}
+.workRow[href]:focus-visible:not([data-focus-origin="pointer"]) {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+@media (hover: hover) {
+  .workRow[href]:not([aria-disabled="true"]):hover {
+    background: var(--color-surface-hover);
+    text-decoration: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .workRow[href] {
+    transition: scale var(--duration-button-press) var(--easing-out);
+  }
+  .workRow[href]:active {
+    scale: var(--check-row-press-size);
+  }
+}
+:global([data-motion="reduce"]) .workRow[href]:active {
+  scale: none;
 }
 .workRow small {
   display: block;

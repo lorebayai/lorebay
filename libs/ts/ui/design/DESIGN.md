@@ -1064,8 +1064,12 @@ here.
   include the agent and state with its age. In Members, include the role
   and work. Put the remaining facts and actions in the opened record.
 - **Tasks board.** Use Kanban at 52.5rem of sheet width before opening a
-  record. Use Shelves below that width and on phones. Keep the selected task
-  and reading position across the switch. Kanban uses 236px minimum columns
+  record. Use Shelves below that width and on phones. In the phone header,
+  place the view choices on their own full-width row below the title and
+  give each choice the same width. Keep the selected task and each view's
+  reading position across the switch. Change the content immediately. The
+  selected segment slides after pointer changes and moves immediately after
+  keyboard changes or when motion is reduced. Kanban uses 236px minimum columns
   and 12px gaps. Use a plain 24px tile in a card footer. For tiles under
   32px, place the harness mark after the agent name. Let the footer grow
   when its words wrap. A drag stages a verdict for the displayed result
@@ -1475,6 +1479,23 @@ here.
   indented rows with elbow connectors and place status below the task on
   narrow canvases. Group tasks without a check under their own row. Fold
   overflow tasks with a native disclosure and give the graph a table twin.
+  The tree form draws the root, then levels of nodes, each with a quoted
+  line, a short detail and badges. Balance card titles and quotes as they
+  wrap. Cards are static. Give an empty node a muted dashed-circle mark.
+  Omit the connector when it is the sole node. In the wide graph, center
+  each native disclosure under its parent and hang the folded children on
+  that stem. In the outline and below 560px, use indented rows for the tree
+  and join disclosures and opened children on the same rail. Use
+  `outline-strong` hairlines between the outer card stubs. A node states
+  each link in words, led by its icon. In the wide graph an arrow runs
+  from the node to the link's mark.
+  In the outline and below 560px, place the mark and age inline after the
+  link's words. Screen readers hear the link and age once. A footer lists
+  items outside the tree and the table twin carries every node and footer
+  item. The wide graph keeps siblings on one row and scrolls sideways
+  within the figure when a row is too wide. Center the root card when
+  overflow begins or the tree changes width. A scroll edge with more
+  content takes a `border`-wide `outline` divider.
 - **AgeHistogram.** Show elapsed waits in four buckets: today, 1–3 d, 4–7 d
   and older. Print the words as '`oldest <wait>`', then only the non-empty
   buckets in that order, such as 'oldest 5 d · today 2 · 1–3 d 3 · 4–7 d 1'.
@@ -2921,6 +2942,7 @@ components:
   map-graph-root: {width: 150px}
   map-graph-disclosure: {height: 34px}
   map-graph-disclosure-outline: {height: 30px}
+  map-graph-tree-card: {width: 14rem}
   figure-table: {height: 26px, typography: "{typography.body-xs}"}
   figure-icon: {size: 14px}
   figure-state: {height: 120px}

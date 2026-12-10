@@ -1,6 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  type ReactNode,
+} from "react";
 import { useOverflowProps } from "./overflow";
 import styles from "./visually-hidden.module.css";
 
@@ -12,22 +18,75 @@ export function InlineOverflow({
   className,
   children,
   scrollFromControl = false,
+  centerOn,
 }: {
   as: "dd" | "div" | "dt" | "h1" | "h2" | "h3" | "p" | "span";
   className?: string;
   children: ReactNode;
   scrollFromControl?: boolean;
+  centerOn?: string;
 }) {
   const { ref: measure, ...scrolling } = useOverflowProps("inline");
   const [element, setElement] = useState<HTMLElement | null>(null);
   const ref = useCallback(
     (target: HTMLElement | null) => {
       measure(target);
-      if (scrollFromControl) setElement(target);
+      if (scrollFromControl || centerOn) setElement(target);
     },
-    [measure, scrollFromControl],
+    [measure, scrollFromControl, centerOn],
   );
-  const control = element?.parentElement?.closest<HTMLElement>(controls);
+  const control = scrollFromControl
+    ? element?.parentElement?.closest<HTMLElement>(controls)
+    : undefined;
+
+  useLayoutEffect(() => {
+    if (!element || !centerOn) return;
+    const frame = element.parentElement;
+    const content = element.firstElementChild;
+    const anchor = content?.querySelector(centerOn);
+    if (!frame || !content || !anchor) return;
+
+    let previousWidth = 0;
+    let wasOverflowing = false;
+    const updateEdges = () => {
+      const max = element.scrollWidth - element.clientWidth;
+      const offset = Math.min(max, Math.abs(element.scrollLeft));
+      frame.toggleAttribute("data-overflow-start", offset > 0);
+      frame.toggleAttribute("data-overflow-end", max - offset > 1);
+    };
+    const measureCenteredContent = () => {
+      const viewport = element.getBoundingClientRect();
+      if (!viewport.width || !element.checkVisibility()) return;
+
+      const width = content.getBoundingClientRect().width;
+      const overflowing =
+        element.scrollWidth > element.clientWidth &&
+        getComputedStyle(element).overflowX === "auto";
+      if (overflowing && (!wasOverflowing || width !== previousWidth)) {
+        const card = anchor.getBoundingClientRect();
+        element.scrollBy({
+          left:
+            card.left + card.width / 2 - (viewport.left + viewport.width / 2),
+          behavior: "instant",
+        });
+      }
+      previousWidth = width;
+      wasOverflowing = overflowing;
+      updateEdges();
+    };
+
+    const resize = new ResizeObserver(measureCenteredContent);
+    resize.observe(element);
+    resize.observe(content);
+    element.addEventListener("scroll", updateEdges, { passive: true });
+    measureCenteredContent();
+    return () => {
+      resize.disconnect();
+      element.removeEventListener("scroll", updateEdges);
+      frame.removeAttribute("data-overflow-start");
+      frame.removeAttribute("data-overflow-end");
+    };
+  }, [centerOn, element]);
 
   useEffect(() => {
     if (!control || !element || scrolling.tabIndex === undefined) return;

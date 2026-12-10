@@ -17,33 +17,27 @@ Stories in Storybook
 
 ## A goal's map
 
-Tasks scoped to one goal, drawn in three fixed levels: the goal, its pursuing
-agent, then one node per agent working their planned tasks. Edges run only
-to the people they wait on.
+Tasks · G-1 Crew launch, with List | Board | Map. The goal, then Harbor, who
+pursues it, with Lark working its plan below and Quill contributing after it.
+Each agent shows its latest line and its working and planned counts. While
+T-22 waits on Elena Ortiz, Harbor's card says it is waiting on her, and on
+desktop an arrow runs to her face with the wait's age. A wide map scrolls
+sideways inside the figure and opens with the goal card centered. Work
+outside Harbor's plan lists below the map, one line per task. When no agent
+pursues the goal, an unconnected row with a dashed-circle mark says
+"No agent is working on G-301". On a phone the same map reads as a nested
+list and the face and age follow the waiting words inline.
 
-```text
-┌ Annual plans › Tasks ────────────────────────────────────────────────────────────────────────────┐
-│ Tasks · G-1 Launch plan                                                       Board | List | Map │
-│                                                                                                  │
-│                    ┌──────────────────────────────────────────────────────┐                      │
-│                    │ G-1 Launch plan  ! At risk: spend ahead of pace  ●◐○ │                      │
-│                    └───────────────────────────┬──────────────────────────┘                      │
-│                                                │                                                 │
-│                    ┌ ◆ Quill · Codex · working on G-1 ────────────────────┐                      │
-│                    │ "Planning week 2" · 11 planned · 1 working           │                      │
-│                    └──────────────────────────────┬───────────────────────┘                      │
-│                     ┌─────────────────────────────┼───────────────────────┐                      │
-│ ┌ ◆ Pixel · Cursor ─┴───┐  ┌ ◆ Scout · Gemini CLI ┴┐  ┌ ◆ Ledger · Devin ─┴───┐                  │
-│ │ "Rebuilt slides 4–7"  │  │ "Drafting the EU FAQ" │  │ ↑ waiting on Dana     │                  │
-│ │ 1 working · 2 planned │  │ 1 working · 1 planned │  │ 1 working · 1 planned │  ──▶ (Dana) 1 d  │
-│ └───────────────────────┘  │ T-48 blocked by T-47  │  └───────────────────────┘                  │
-│                            └───────────────────────┘                                             │
-│                                                                                                  │
-│ Not linked to Quill's plan  T-85 Partner FAQ · ◆ Pixel · Cursor for (A) Ana · working            │
-└──────────────────────────────────────────────────────────────────────────────────────────────────┘
-```
+Stories in Storybook
+
+- A goal's map
+- A goal's map on a phone
+- A goal's map with no agent
 
 ## Phone, the Tasks board
+
+The Tasks title takes its own row. Available view choices fill the row
+below in equal segments, with the selected choice raised.
 
 Shelves shows the group counts, questions with answers within reach, To review and its age counts, agents and the week’s settled work. Verdicts open from buttons.
 

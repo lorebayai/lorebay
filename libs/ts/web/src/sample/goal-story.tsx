@@ -15,6 +15,7 @@ import {
   withStoryPins,
 } from "./story-pin-controls";
 import { goalPin } from "./story-pin-records";
+import { hasGoalMapSample } from "./goal-map";
 import {
   SpaceStoryDestination,
   SpaceStoryLinks,
@@ -24,7 +25,9 @@ import {
   useSpaceStorySession,
 } from "./space-story-route";
 import { arranged, widget } from "./space-overview-data";
+import { FrameWebBase } from "../shell/app-frame";
 import { OfflineNotice } from "../shell/state-view";
+import { sampleNavigationAddress } from "./sample-destination";
 import { WaitingReason } from "../views/spaces/goals/goal-page/waiting-reason";
 import { FactMeter } from "@lorebay/ui/fact-list";
 import { CheckPipsTrack } from "@lorebay/ui/check-pips";
@@ -305,6 +308,7 @@ function GoalRecordStory({
   recordViewer,
   recordFrame,
 }: GoalStoryProps) {
+  const webBase = useContext(FrameWebBase);
   const clipboard = useSampleCopy(phone);
   const sample = goalSample(state);
   const [currentState, setCurrentState] = useState(state);
@@ -532,9 +536,7 @@ function GoalRecordStory({
       : undefined;
   const routedPinReader = useSpaceStoryReader();
   const pinSession = useSpaceStorySession();
-  const [pinDestination, setPinDestination] = useSpaceStoryNavigation(
-    visible.href,
-  );
+  const [destination, setDestination] = useSpaceStoryNavigation(visible.href);
   const pinReader = storyPinReader(
     routedPinReader?.access.id ?? recordAccess?.id,
     visible.reader,
@@ -601,6 +603,18 @@ function GoalRecordStory({
       return;
     }
     if (onRecordLink?.(href)) return;
+    const route = sampleNavigationAddress(webBase, href, {});
+    const params = new URLSearchParams(route?.href.split("?", 2)[1]);
+    if (
+      route?.id === "tasks" &&
+      route.params.space === visible.space &&
+      params.get("view") === "map" &&
+      params.get("goal") === visible.key &&
+      hasGoalMapSample(visible.space, visible.key)
+    ) {
+      setDestination(route.href);
+      return;
+    }
     const overview = routePath("space", {
       namespace: "rowanfield",
       space: visible.space,
@@ -617,7 +631,7 @@ function GoalRecordStory({
               "crew:overview": [widget("pinned", "L"), ...arranged],
             },
       );
-      setPinDestination(href);
+      setDestination(href);
       return;
     }
     if (href.startsWith(visible.href + "#")) {
@@ -1233,7 +1247,18 @@ function GoalRecordStory({
     <Notice role="status">Opened {location}</Notice>
   );
   const scope = {
-    navigation: sampleNavigation(frame, navigate, !visible.viewOnly && online),
+    navigation: sampleNavigation(
+      hasGoalMapSample(visible.space, visible.key)
+        ? frame
+        : {
+            ...frame,
+            released: new Set(
+              [...frame.released].filter((surface) => surface !== "goal_map"),
+            ),
+          },
+      navigate,
+      !visible.viewOnly && online,
+    ),
     namespace: world.org.slug,
     spaceId: record?.spaceId ?? visible.space,
     spaceSlug:
@@ -1433,17 +1458,17 @@ function GoalRecordStory({
         }}
       />
     );
-  if (state === "pins" && pinDestination)
+  if (destination)
     return (
       <SpaceStoryDestination
-        href={pinDestination}
+        href={destination}
         phone={phone}
 
         session={pinSession}
         onBack={() => {
-          setPinDestination(undefined);
+          setDestination(undefined);
         }}
-        navigate={setPinDestination}
+        navigate={setDestination}
       />
     );
   const addressUnavailable = systemState && systemState !== "loading";
