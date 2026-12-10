@@ -358,8 +358,7 @@ that depends on a crate under `libs/rust/` can observe.
   through Core's `CallerPolicy` and `Entitlements` checks and record them.
 - **Breaking:** `lorebay_auth::routes()` drops the device approval routes and
   `cli_sign_in_routes()` exports `GET`/`POST /me/device-requests/{user_code}`;
-  `VerifiedCaller`'s rejection is `AuthProblem`; `AuthError` drops
-  `InvalidBody`, `PayloadTooLarge`, `RateLimited` and `Unauthorized`.
+  `VerifiedCaller`'s rejection is `AuthProblem`.
 - **Breaking:** `CallerError` adds `CliSignInEnded { device, host }` and
   `SessionEnded`; `WriteOperation` adds `CreateCliSignIn`;
   `TokenVerifier::verify` may return `CallerError::CliSignInEnded` or
@@ -375,8 +374,7 @@ that depends on a crate under `libs/rust/` can observe.
   `ListenerKind::Internal` for browser sessions;
   `PersonCaller.person_sign_in_id` is replaced by `sign_in: PersonSignIn`
   (`Cli` or `Session`); `CallerResolver::resolve` takes `&Extensions` beside
-  `&HeaderMap`; `CallerError::PersonRequired` and `AuthError::PersonRequired`
-  return `caller.person_only`.
+  `&HeaderMap`. `CallerError::PersonRequired` returns `caller.person_only`.
 - **Breaking:** `lorebay_storage::jobs` takes the blob store, the erasure
   registry, the root and a clock, and returns the purge job and the orphan
   scan. `ServerBuilder::build` re-applies the erasure journal before it
@@ -425,8 +423,8 @@ that depends on a crate under `libs/rust/` can observe.
   recreate existing databases. **Breaking:** `AccountStore::delete` takes
   `&OutsideIdentity` instead of an account ID and must succeed for an identity
   already gone. **Breaking:** `WriteOperation` adds `DeleteAccount`;
-  `CallerError` adds `AccountDeleted`; `AuthError` and `ProfileError` add
-  `AccountDeleted`. New `lorebay_auth::delete_account` and
+  `CallerError` and `ProfileError` add `AccountDeleted`.
+  New `lorebay_auth::delete_account` and
   `lorebay_core::delete_personal_namespace` delete accounts, personal namespaces
   and scope keys and journal each erasure, while refusing deleted accounts'
   credentials with `caller.account_deleted` (401);
@@ -1023,7 +1021,7 @@ that depends on a crate under `libs/rust/` can observe.
   `VerifiedCaller`, per-surface caller resolvers, `MCP_SURFACE`,
   `WEB_API_SURFACE`, `OrgTenant`, `sync_people`, `list_options`,
   `ConsentPages` and `default_consent_pages`, `AgentCaller`, `PersonCaller`,
-  `PersonCallerError`, `Identity`, `UserStore`, `FileUserStore`, `AuthError`,
+  `PersonCallerError`, `Identity`, `UserStore`, `FileUserStore`,
   `hash_password`, `no_store_headers`, `CredentialCleanupError`,
   `RemovedCredentials` and `remove_expired_credentials`.
 - `lorebay-server` adds `consent_pages` on its builder and `LocalDirectory`,
