@@ -1533,30 +1533,47 @@ export function decisionActions(request: Request) {
   const commands: Readonly<Record<string, string>> =
     request.kind === "Approval" || request.ownAgentApproval
       ? { Approved: "approve_request", Declined: "decline_request" }
-      : request.kind === "Review" && request.target.section === "tasks"
-        ? {
-            Accepted: "accept_task",
-            "Changes requested": "return_task",
-            Declined: "decline_task",
-          }
-        : request.goalAction === "confirm"
-          ? request.submittedVersion === undefined
-            ? {}
-            : { Confirmed: "confirm_goal", "Not yet": "not_yet_goal" }
-          : { Answered: "answer_request" };
+      : request.goalAction === "proposal"
+        ? { Approved: "approve_goal", Declined: "decline_goal" }
+        : request.kind === "Review" && request.target.section === "tasks"
+          ? {
+              Accepted: "accept_task",
+              "Changes requested": "return_task",
+              Declined: "decline_task",
+            }
+          : request.goalAction === "confirm"
+            ? request.submittedVersion === undefined
+              ? {}
+              : { Confirmed: "confirm_goal", "Not yet": "not_yet_goal" }
+            : { Answered: "answer_request" };
   const version = request.submittedVersion ?? 1;
+  const action = (operation: string) => ({
+    operation,
+    version,
+    targetId: request.id,
+  });
   return {
     inline: Object.fromEntries(
       Object.entries(commands).map(([verb, operation]) => [
         verb,
-        {
-          operation,
-          version,
-          targetId: request.id,
-        },
+        action(operation),
       ]),
     ),
-    undo: { operation: "undo", version, targetId: request.id },
+    changes:
+      request.review?.kind === "knowledge"
+        ? Object.fromEntries(
+            request.review.proposals
+              .filter(({ state }) => state === "open")
+              .map(({ id }) => [
+                id,
+                {
+                  approve: action("approve_knowledge"),
+                  decline: action("decline_knowledge"),
+                },
+              ]),
+          )
+        : undefined,
+    undo: action("undo"),
   };
 }
 
