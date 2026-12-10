@@ -1,8 +1,9 @@
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::net::IpAddr;
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::slice::from_ref;
 use std::sync::Arc;
+use std::thread::available_parallelism;
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -15,7 +16,8 @@ use lorebay_types::{Clock, Parts, Secret, sha256_hex, unix_millis};
 use sea_orm::sea_query::{Expr, Query, UnionType};
 use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, Set, TransactionTrait};
 use thiserror::Error;
-use tokio::sync::Notify;
+use tokio::spawn;
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 use typed_builder::TypedBuilder;
 use url::Url;
 
@@ -106,6 +108,8 @@ pub struct Identity {
     pub(crate) device_verification_window: FixedRateLimit,
     #[builder(default = Arc::new(Notify::new()))]
     pub(crate) account_changes: Arc<Notify>,
+    #[builder(default = password_check_slots())]
+    pub(crate) password_checks: Arc<Semaphore>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -224,22 +228,20 @@ pub(super) async fn check_password_attempt(
     )
     .await
     .map_err(PasswordAttemptError::CheckedRateLimit)?;
-    let account_id = state
-        .identity
-        .account_store
-        .check_password(None, username, password)
+    let slot = Arc::clone(&state.identity.password_checks)
+        .acquire_owned()
         .await
-        .map_err(PasswordAttemptError::Internal)?;
-    let Some(account_id) = account_id else {
-        hit_two_rate_limits(
-            state.identity.rate_limits.as_ref(),
-            (&address_key, &password_address_limit()),
-            (&username_key, &password_username_limit()),
-        )
-        .await
-        .map_err(PasswordAttemptError::HitRateLimit)?;
-        return Err(PasswordAttemptError::WrongCredentials);
-    };
+        .map_err(|error| PasswordAttemptError::Internal(error.into()))?;
+    // The check runs on its own task so a dropped request keeps its slot until the check ends.
+    let account_id = spawn(check_in_slot(
+        Arc::clone(&state.identity),
+        (address_key.clone(), username_key),
+        username.to_owned(),
+        password.clone(),
+        slot,
+    ))
+    .await
+    .map_err(|error| PasswordAttemptError::Internal(error.into()))??;
     let account_id = require_stored_id(&account_id)
         .map_err(|error| PasswordAttemptError::Internal(error.into()))?;
     Ok((address_key, account_id))
@@ -305,6 +307,43 @@ fn password_username_limit() -> FixedRateLimit {
         PASSWORD_USERNAME_FIRST_WAIT,
         PASSWORD_USERNAME_MAX_WAIT,
     )
+}
+
+fn password_check_slots() -> Arc<Semaphore> {
+    // Each check holds a core for its whole run, so more at once only queue on the blocking pool.
+    Arc::new(Semaphore::new(
+        available_parallelism().map_or(1, NonZeroUsize::get),
+    ))
+}
+
+async fn check_in_slot(
+    identity: Arc<Identity>,
+    (address_key, username_key): (LimiterKey, LimiterKey),
+    username: String,
+    password: Secret<String>,
+    // Holding the slot until a failure is counted bounds the failures counted past a limit.
+    _slot: OwnedSemaphorePermit,
+) -> Result<String, PasswordAttemptError> {
+    // A key's wait can start while this sign-in waits for its slot.
+    check_two_rate_limits(identity.rate_limits.as_ref(), &address_key, &username_key)
+        .await
+        .map_err(PasswordAttemptError::CheckedRateLimit)?;
+    let account_id = identity
+        .account_store
+        .check_password(None, &username, &password)
+        .await
+        .map_err(PasswordAttemptError::Internal)?;
+    let Some(account_id) = account_id else {
+        hit_two_rate_limits(
+            identity.rate_limits.as_ref(),
+            (&address_key, &password_address_limit()),
+            (&username_key, &password_username_limit()),
+        )
+        .await
+        .map_err(PasswordAttemptError::HitRateLimit)?;
+        return Err(PasswordAttemptError::WrongCredentials);
+    };
+    Ok(account_id)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
