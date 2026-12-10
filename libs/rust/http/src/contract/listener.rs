@@ -116,6 +116,10 @@ pub async fn mark_target_namespace(parts: &mut Parts) {
                 let Some(value) = path_segments.next() else {
                     return;
                 };
+                // Escaped braces prevent a direct comparison with the URI path.
+                if segment.contains("{{") || segment.contains("}}") {
+                    return;
+                }
                 if segment == "{namespace}" {
                     namespace = Some(value);
                 } else if segment != value && !(segment.starts_with('{') && segment.ends_with('}'))
