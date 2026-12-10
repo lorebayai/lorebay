@@ -31,6 +31,7 @@ export type CommentScenario =
   | "pending-rejection"
   | "sent"
   | "failed"
+  | "no-answer"
   | "length"
   | "sanitized"
   | "draft"
@@ -647,6 +648,10 @@ export function useCommentsStory(
     viewerId: viewer.id,
     members,
     status,
+    outcomes:
+      state === "no-answer"
+        ? new Map([[undefined, { kind: "unknown" }]])
+        : undefined,
     linkedCommentId: linkMissing ? undefined : linked,
     unavailableLink:
       state === "unavailable" || state === "hidden-link" || linkMissing,

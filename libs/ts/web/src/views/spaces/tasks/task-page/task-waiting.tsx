@@ -1,5 +1,6 @@
 import { longAge } from "../tasks-list/task-appearance";
 import { Button } from "@lorebay/ui/button";
+import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { Dock } from "@lorebay/ui/dock";
 import { TaskLink as Link } from "./frame";
 import { Agent } from "@lorebay/ui/space-list";
@@ -208,7 +209,11 @@ export function readOnlyRequest(view: TaskView): WaitingAction | undefined {
     detail: unavailableReason ? (
       <>
         {age && <span>Asked {age} ago</span>}
-        <p className={css.readOnlyMeanwhile}>{unavailableReason}</p>
+        {view.availability === "read-only" ? (
+          <CapabilityLine cause="read-only">{unavailableReason}</CapabilityLine>
+        ) : (
+          <p className={css.readOnlyMeanwhile}>{unavailableReason}</p>
+        )}
       </>
     ) : !compactOtherParty ? (
       <>

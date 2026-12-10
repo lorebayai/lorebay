@@ -164,6 +164,7 @@ export function SetupPicture({
     Partial<Record<CopyKey, CopyResult>>
   >({});
   const [manual, setManual] = useState<{
+    key: CopyKey;
     attempt: number;
     label: string;
     value: string;
@@ -367,6 +368,7 @@ export function SetupPicture({
     setManual(
       result === "failed" && unseen
         ? {
+            key,
             attempt,
             label:
               key === "prompt"
@@ -800,14 +802,14 @@ export function SetupPicture({
                     : "Copied."
                   : null}
           </VisuallyHidden>
-          {Object.values(feedback).includes("failed") && (
+          {!manual && Object.values(feedback).includes("failed") && (
             <p className={styles.copyError} role="status">
               Could not copy. Try again.
             </p>
           )}
           {manual && (
             <ManualCopy
-              key={manual.attempt}
+              key={`${manual.key}:${String(manual.attempt)}`}
               value={manual.value}
               label={manual.label}
             />

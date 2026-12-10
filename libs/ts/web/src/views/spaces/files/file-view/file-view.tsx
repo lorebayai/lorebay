@@ -15,6 +15,7 @@ import { copyText } from "../../../../shell/copy-text";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { FileThumbnail } from "@lorebay/ui/file-thumbnail";
 import { Button } from "@lorebay/ui/button";
+import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
 import {
   ConfirmDialogPresence,
@@ -27,6 +28,7 @@ import { IconButton } from "@lorebay/ui/icon-button";
 import { Link } from "@lorebay/ui/link";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { Notice } from "@lorebay/ui/notice";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { PhoneSheetAction } from "@lorebay/ui/phone-sheet";
 import { PinMoreSheet, type RecordPinControls } from "@lorebay/ui/pin-button";
 import {
@@ -316,7 +318,7 @@ function Confirmation({
   onNavigate?: (href: string) => void;
   taskHref?: string;
   pending: boolean;
-  outcome?: string;
+  outcome?: FileActionResult;
   presence: ConfirmationPresence;
 }) {
   const input = useId();
@@ -397,7 +399,7 @@ function Confirmation({
                 }}
               />
             </label>
-            {outcome && <p role="status">{outcome}</p>}
+            <OutcomeLine outcome={outcome} />
           </form>
         )}
         {dialog.kind === "chapter" && file.live && (
@@ -422,10 +424,7 @@ function Confirmation({
         tone="danger"
         variant="required-reason"
         title={`Delete file v${String(version)}?`}
-        description={
-          outcome ??
-          "This permanently deletes this version’s contents. Any findings that link to it stay."
-        }
+        description="This permanently deletes this version’s contents. Any findings that link to it stay."
         confirmLabel="Delete version"
         cancelLabel="Keep version"
         blockedLabel="Add a reason to delete"
@@ -487,7 +486,9 @@ function Confirmation({
         onOpenChange={(open) => {
           if (!open) onClose();
         }}
-      />
+      >
+        <OutcomeLine outcome={outcome} />
+      </ConfirmDialog>
     );
   }
   return (
@@ -502,12 +503,11 @@ function Confirmation({
             : `Delete file v${String(version)}?`
       }
       description={
-        outcome ??
-        (removing
+        removing
           ? `The finding stays on “${file.checks?.[0]?.title ?? "this check"}”. Its evidence link will say that the attachment was removed.`
           : restoring
             ? "Restore a copy as the latest version. The earlier version stays in the trail."
-            : `${file.filename} · file v${String(version)} · ${copy.size}`)
+            : `${file.filename} · file v${String(version)} · ${copy.size}`
       }
       tone={restoring ? "default" : "danger"}
       confirmLabel={
@@ -527,7 +527,9 @@ function Confirmation({
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-    />
+    >
+      <OutcomeLine outcome={outcome} />
+    </ConfirmDialog>
   );
 }
 
@@ -685,11 +687,12 @@ function FileRecordView({
     route?: Parameters<typeof allowedRouteHref>[3],
   ) => allowedRouteHref(webBase, navigation, href, route, { spaceId });
   const [copyState, setCopyState] = useState<{
+    generation: number;
     target?: string;
     attempt?: object;
     fallback?: string;
     message?: string;
-  }>({});
+  }>({ generation: 0 });
   const activeView = useContext(FileViewActivity);
   const [source, setSource] = useState(false);
   const [hidden, setHidden] = useState(!!hiddenInitially);
@@ -731,7 +734,8 @@ function FileRecordView({
           ...(address.compare ?? []),
         )
       : undefined;
-  if (copyTarget !== copyState.target) setCopyState({ target: copyTarget });
+  if (copyTarget !== copyState.target)
+    setCopyState({ target: copyTarget, generation: copyState.generation });
   const link =
     opening &&
     !comparing &&
@@ -959,15 +963,7 @@ function FileRecordView({
     file.id,
     viewer,
   );
-  const commentStatus = operations.unresolvedComments.get(commentThread);
-  const commentReceiptLine =
-    commentStatus === "pending"
-      ? "The comment is still pending."
-      : commentStatus === "unknown"
-        ? "The comment’s outcome is unknown."
-        : undefined;
-  const canWriteComments =
-    permissions.postComment && opening && !inactive && !commentStatus;
+  const canWriteComments = permissions.postComment && opening && !inactive;
   const commentRecord: RecordComments | undefined =
     offeredComments && commentNamespace
       ? {
@@ -978,12 +974,14 @@ function FileRecordView({
           viewerId: viewer,
           onRetry,
           ...attachedComments,
+          outcomes:
+            attachedComments?.outcomes ??
+            operations.commentOutcomes.get(commentThread),
           status: offline ? "offline" : (attachedComments?.status ?? "ready"),
           readOnlyReason:
             (!opening
               ? "This file is read-only. You can read along."
               : undefined) ??
-            commentReceiptLine ??
             attachedComments?.readOnlyReason ??
             blockedReason,
           onSend: canWriteComments
@@ -1000,6 +998,7 @@ function FileRecordView({
                         text,
                         subject,
                       ),
+                    metadata.replyToId,
                   )
             : undefined,
           onEdit: canWriteComments ? attachedComments?.onEdit : undefined,
@@ -1309,9 +1308,16 @@ function FileRecordView({
         : "The check and its history are still available.",
     );
   } else if (!previews) {
-    preview = previewMoment(
-      "No preview",
-      "This server does not show file previews.",
+    preview = (
+      <div
+        className={[css.previewMoment, css.previewUnsupported]
+          .filter(Boolean)
+          .join(" ")}
+      >
+        <CapabilityLine cause="unsupported">
+          This Lorebay server doesn't support file previews.
+        </CapabilityLine>
+      </div>
     );
   } else if (file.preview === "preparing") {
     preview = previewMoment(
@@ -1457,11 +1463,20 @@ function FileRecordView({
       url.searchParams.set("v", String(copy.number));
     }
     const attempt = {};
-    setCopyState({ target: copyTarget, attempt });
+    setCopyState((current) => ({
+      target: copyTarget,
+      attempt,
+      generation: current.generation + 1,
+    }));
     const finish = (message: string, fallback?: string) => {
       setCopyState((current) =>
         current.target === copyTarget && current.attempt === attempt
-          ? { target: copyTarget, message, fallback }
+          ? {
+              target: copyTarget,
+              generation: current.generation,
+              message,
+              fallback,
+            }
           : current,
       );
     };
@@ -1470,7 +1485,7 @@ function FileRecordView({
         finish("Link copied");
       },
       () => {
-        finish("Copy the link manually", url.href);
+        finish("", url.href);
       },
     );
   }
@@ -1559,9 +1574,7 @@ function FileRecordView({
       {blockedReason &&
         !offline &&
         (readOnlyNotice ?? (
-          <p role="status" className={css.readOnly}>
-            {blockedReason}
-          </p>
+          <CapabilityLine cause="read-only">{blockedReason}</CapabilityLine>
         ))}
       {paneHeader ? (
         <>
@@ -1611,7 +1624,12 @@ function FileRecordView({
         <>
           <VisuallyHidden role="status">{copyState.message}</VisuallyHidden>
           {copyState.fallback && (
-            <ManualCopy value={copyState.fallback} label="File link" />
+            <ManualCopy
+              key={copyState.generation}
+              className={css.manualCopy}
+              value={copyState.fallback}
+              label="File link to copy by hand"
+            />
           )}
         </>
       )}
@@ -1876,12 +1894,7 @@ function FileRecordView({
                   );
                 }}
                 pending={submission.pending}
-                outcome={
-                  submission.outcome?.message ??
-                  (submission.outcome?.kind === "refused"
-                    ? "The change was refused."
-                    : undefined)
-                }
+                outcome={submission.outcome}
                 taskHref={taskHref}
                 onNavigate={onNavigate}
               />

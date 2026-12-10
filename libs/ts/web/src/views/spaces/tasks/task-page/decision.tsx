@@ -147,6 +147,7 @@ export function Verdict({
 function Prompt({ view, ask }: { view: TaskView; ask: Ask }) {
   const [shown, setShown] = useState(false);
   const [manual, setManual] = useState<string>();
+  const [manualAttempt, setManualAttempt] = useState(0);
   const { prompt } = ask;
   if (!prompt) return null;
   return (
@@ -158,9 +159,13 @@ function Prompt({ view, ask }: { view: TaskView; ask: Ask }) {
           text={prompt.text}
           label={prompt.button}
           copiedLabel="Copied"
+          failureAnnouncement=""
           onResult={(result) => {
             setManual(result === "failed" ? prompt.text : undefined);
-            if (result === "failed") setShown(true);
+            if (result === "failed") {
+              setManualAttempt((attempt) => attempt + 1);
+              setShown(true);
+            }
           }}
         />
         <Button
@@ -173,12 +178,16 @@ function Prompt({ view, ask }: { view: TaskView; ask: Ask }) {
           {shown ? "Hide the prompt" : "Show the prompt"}
         </Button>
       </div>
-      {shown &&
-        (manual === prompt.text ? (
-          <ManualCopy label="Task prompt to copy by hand" value={prompt.text} />
-        ) : (
-          <p className={css.prompt}>{prompt.text}</p>
-        ))}
+      {manual === prompt.text ? (
+        <ManualCopy
+          key={manualAttempt}
+          hidden={!shown}
+          label="Task prompt to copy by hand"
+          value={prompt.text}
+        />
+      ) : (
+        shown && <p className={css.prompt}>{prompt.text}</p>
+      )}
       <p className={css.line}>
         <Named>{prompt.hint}</Named>
       </p>

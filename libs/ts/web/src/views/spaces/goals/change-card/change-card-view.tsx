@@ -1,9 +1,11 @@
 "use client";
 
 import { Button } from "@lorebay/ui/button";
+import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { DiffView } from "@lorebay/ui/diff-view";
 import { Input } from "@lorebay/ui/input";
 import { Notice } from "@lorebay/ui/notice";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { Textarea } from "@lorebay/ui/textarea";
 import { useContext, useRef, useState, type ReactNode } from "react";
 import { FrameWebBase } from "../../../../shell/app-frame";
@@ -219,6 +221,7 @@ function ScopedChangeCard({
   const [previewError, setPreviewError] = useState(false);
   const [loadingPreview, setLoadingPreview] = useState(false);
   const previewRequest = useRef(0);
+  const previewButton = useRef<HTMLButtonElement>(null);
   const [returning, setReturning] = useState(false);
   const [origin] = useState(() =>
     typeof document !== "undefined" &&
@@ -518,9 +521,11 @@ function ScopedChangeCard({
           {review && (
             <div>
               <Button
+                ref={previewButton}
                 size={buttonSize}
                 variant="ghost"
                 aria-expanded={preview}
+                focusableWhenDisabled={loadingPreview}
                 disabled={
                   loadingPreview ||
                   (editing &&
@@ -537,14 +542,22 @@ function ScopedChangeCard({
               </Button>
             </div>
           )}
-          {previewError && (
-            <Notice tone="danger" role="alert">
-              Couldn’t load the preview. Try again.
-            </Notice>
-          )}
+          <OutcomeLine
+            outcome={
+              previewError
+                ? { kind: "failed", message: "Couldn’t load the preview." }
+                : undefined
+            }
+            onRetry={() => {
+              previewButton.current?.focus({ preventScroll: true });
+              void showPreview();
+            }}
+          />
           {phone && <p>Edit on a computer</p>}
           {readOnly ? (
-            <p>This request is read-only.</p>
+            <CapabilityLine cause="read-only">
+              This request is read-only.
+            </CapabilityLine>
           ) : (
             <p>Nothing changes until you decide.</p>
           )}

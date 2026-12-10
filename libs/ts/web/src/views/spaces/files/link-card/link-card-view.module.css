@@ -67,8 +67,7 @@
   background: var(--color-surface-sunken);
   font: var(--type-body-sm);
 }
-.linkReports p,
-.linkLocation {
+.linkReports p {
   margin: 0;
 }
 .reportFaces {
@@ -77,10 +76,7 @@
   gap: var(--space-2xs);
 }
 .linkLocation {
-  border-block-start: var(--space-border) solid var(--color-outline-subtle);
   padding-block-start: var(--space-sm);
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
 }
 .linkActions {
   display: flex;
@@ -116,6 +112,13 @@
 .toolbar {
   justify-content: space-between;
 }
+
+@media (pointer: coarse) {
+  .toolbarActions {
+    margin-inline-end: var(--space-xs);
+  }
+}
+
 .root[data-phone] {
   min-block-size: 100%;
 }

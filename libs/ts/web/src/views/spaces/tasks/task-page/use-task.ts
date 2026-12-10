@@ -360,7 +360,10 @@ export function useTask(
     sourceComments &&
     (writable
       ? sourceComments
-      : { ...sourceComments, readOnlyReason: "Read only." });
+      : {
+          ...sourceComments,
+          readOnlyReason: "This task is read-only. You can read along.",
+        });
   const phone = props.device === "phone";
   useLayoutEffect(() => {
     if (!sourceComments || tab !== "result") return;

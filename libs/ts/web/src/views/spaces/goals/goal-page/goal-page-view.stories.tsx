@@ -729,9 +729,9 @@ export const StopPromptCopyRefused: Story = {
     await userEvent.click(
       await page.findByRole("button", { name: "Copy a stop prompt" }),
     );
-    await expect(await page.findByLabelText("Text to copy")).toHaveTextContent(
-      /Stop work on G-1 .* and report where you left it/u,
-    );
+    await expect(
+      await page.findByLabelText("Stop prompt to copy by hand"),
+    ).toHaveTextContent(/Stop work on G-1 .* and report where you left it/u);
   },
 };
 

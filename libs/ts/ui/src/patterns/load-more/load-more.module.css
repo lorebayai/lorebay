@@ -1,0 +1,20 @@
+.loadMore {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-xs);
+  padding-block: var(--space-sm);
+}
+
+.end {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  text-align: center;
+}
+
+@media (width <= 640px) {
+  .loadMore {
+    align-items: stretch;
+  }
+}

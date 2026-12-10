@@ -2,6 +2,7 @@
 
 import { Button } from "@lorebay/ui/button";
 import { EntityPicker } from "@lorebay/ui/entity-picker";
+import { ManualCopy } from "@lorebay/ui/manual-copy";
 import {
   Select,
   SelectContent,
@@ -11,7 +12,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@lorebay/ui/select";
-import { Textarea } from "@lorebay/ui/textarea";
 import { useState } from "react";
 import { Cancel, DecisionShell } from "../decision-shell/decision-shell";
 
@@ -120,6 +120,7 @@ export function StopGoalWork({
   onCopy,
 }: StopGoalWorkProps) {
   const [copy, setCopy] = useState<"copied" | "manual">();
+  const [manualAttempt, setManualAttempt] = useState(0);
   return (
     <DecisionShell
       title={`How to stop ${agent}`}
@@ -141,6 +142,7 @@ export function StopGoalWork({
                   setCopy("copied");
                 },
                 () => {
+                  setManualAttempt((attempt) => attempt + 1);
                   setCopy("manual");
                 },
               );
@@ -161,13 +163,10 @@ export function StopGoalWork({
       </p>
       {copy === "copied" && <p role="status">Stop prompt copied.</p>}
       {copy === "manual" && (
-        <Textarea
-          aria-label="Stop prompt"
+        <ManualCopy
+          key={manualAttempt}
+          label="Stop prompt to copy by hand"
           value={prompt}
-          readOnly
-          onFocus={(event) => {
-            event.currentTarget.select();
-          }}
         />
       )}
     </DecisionShell>

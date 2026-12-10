@@ -46,6 +46,7 @@ import {
   MenuTrigger,
 } from "../../../primitives/menu";
 import { ConfirmDialog } from "../../../patterns/confirm-dialog";
+import { LoadMore } from "../../../patterns/load-more";
 import { Tray, TrayHeader } from "../../../primitives/tray";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { InlineOverflow } from "../../../styles/inline-overflow";
@@ -894,30 +895,25 @@ export function CommentThread({
         ))}
       </ul>
       {onReadMore && totalCount !== undefined && all.length < totalCount && (
-        <Button
-          className={styles.readMore}
-          variant="ghost"
-          size={phone ? "touch" : "sm"}
-          loading={loadingMore}
-          onClick={async () => {
-            setLoadingMore(true);
-            setPagingError(false);
-            try {
-              await onReadMore();
-            } catch {
-              setPagingError(true);
-            } finally {
-              setLoadingMore(false);
-            }
+        <LoadMore
+          state={loadingMore ? "loading" : pagingError ? "failed" : "more"}
+          label="Load more comments"
+          loadingLabel="Loading more comments"
+          failedLabel="Couldn't load more comments."
+          onLoad={() => {
+            void (async () => {
+              setLoadingMore(true);
+              setPagingError(false);
+              try {
+                await onReadMore();
+              } catch {
+                setPagingError(true);
+              } finally {
+                setLoadingMore(false);
+              }
+            })();
           }}
-        >
-          {pagingError ? "Try again" : "Load more comments"}
-        </Button>
-      )}
-      {pagingError && (
-        <p className={styles.notice} role="status">
-          Couldn't load more comments.
-        </p>
+        />
       )}
     </div>
   );

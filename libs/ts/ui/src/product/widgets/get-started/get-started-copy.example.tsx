@@ -72,6 +72,7 @@ export function GetStartedCopyExample(props: GetStartedProps) {
   }>();
   if (manual && manual.context !== context) setManual(undefined);
   const pending = useRef<CopyAttempt>(undefined);
+  const [manualAttempt, setManualAttempt] = useState(0);
   const fallback = useRef<HTMLDivElement>(null);
 
   function copy() {
@@ -95,8 +96,10 @@ export function GetStartedCopyExample(props: GetStartedProps) {
             resolve();
           },
           () => {
-            if (pending.current === attempt)
+            if (pending.current === attempt) {
+              setManualAttempt((current) => current + 1);
               setManual({ context, value, waiting: true });
+            }
           },
         );
     });
@@ -166,6 +169,7 @@ export function GetStartedCopyExample(props: GetStartedProps) {
       {manual && manual.context === context && (
         <div ref={fallback} className={styles.copyFallback}>
           <ManualCopy
+            key={manualAttempt}
             className={styles.manualCopy}
             value={manual.value}
             label="Join prompt to copy by hand"

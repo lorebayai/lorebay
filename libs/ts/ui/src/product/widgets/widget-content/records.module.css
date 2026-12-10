@@ -612,7 +612,3 @@ button.changeRow:hover .changedSpace strong {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-
-.manualCopy {
-  white-space: pre-wrap;
-}

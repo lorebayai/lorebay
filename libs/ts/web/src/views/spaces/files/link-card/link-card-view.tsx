@@ -23,6 +23,7 @@ import type {
   FileActionSubject,
 } from "../file-view/file-view";
 import { Button } from "@lorebay/ui/button";
+import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { Card } from "@lorebay/ui/card";
 import { CopyButton } from "@lorebay/ui/copy-button";
 import {
@@ -33,6 +34,7 @@ import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Link } from "@lorebay/ui/link";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { PhoneSheetAction } from "@lorebay/ui/phone-sheet";
 import { PinMoreSheet, type RecordPinControls } from "@lorebay/ui/pin-button";
 import { Agent, Dock, Face, Header, Modal } from "@lorebay/ui/space-list";
@@ -222,6 +224,8 @@ function LinkCard({
       title
     );
   const [manualCopy, setManualCopy] = useState(false);
+  const [manualLinkAttempt, setManualLinkAttempt] = useState(0);
+  const [manualTextAttempt, setManualTextAttempt] = useState(0);
   const [showCopy, setShowCopy] = useState(false);
   const [manualText, setManualText] = useState<{
     recordHref: string;
@@ -249,8 +253,9 @@ function LinkCard({
         setCopyStatus("Link copied");
       },
       () => {
+        setManualLinkAttempt((attempt) => attempt + 1);
         setManualCopy(true);
-        setCopyStatus("Copy the link manually");
+        setCopyStatus("");
       },
     );
   }
@@ -285,7 +290,7 @@ function LinkCard({
           if (result?.kind === "refused")
             return {
               kind: "refused",
-              message: result.message ?? "The report change was refused.",
+              message: result.message,
             };
           if (result) return { kind: result.kind, message: result.message };
           setReportStatus(
@@ -362,7 +367,13 @@ function LinkCard({
         </div>
       </div>
       <VisuallyHidden role="status">{copyStatus}</VisuallyHidden>
-      {href && manualCopy && <ManualCopy value={href} label="Recorded link" />}
+      {href && manualCopy && (
+        <ManualCopy
+          key={manualLinkAttempt}
+          value={href}
+          label="Recorded link to copy by hand"
+        />
+      )}
       {isReleased("previews", navigation.released) && fileContext?.preview && (
         <Card className={fileStyles.preview}>
           <span className={fileStyles.thumbnail}>
@@ -370,7 +381,9 @@ function LinkCard({
           </span>
           <strong>{record.source}</strong>
           <span>{record.access}</span>
-          <p>Lorebay does not preview links.</p>
+          <CapabilityLine cause="unsupported">
+            Lorebay does not preview links.
+          </CapabilityLine>
         </Card>
       )}
       <Tray className={css.link} aria-label="Recorded link">
@@ -488,9 +501,7 @@ function LinkCard({
             )}
           </dl>
           <VisuallyHidden role="status">{reportStatus}</VisuallyHidden>
-          {submission.outcome?.message && (
-            <p role="status">{submission.outcome.message}</p>
-          )}
+          <OutcomeLine outcome={submission.outcome} />
           {record.reporters.length > 0 && (
             <div className={css.linkReports}>
               <div className={css.reportFaces}>
@@ -507,9 +518,9 @@ function LinkCard({
             </div>
           )}
           {!fileContext?.preview && (
-            <p className={css.linkLocation}>
+            <CapabilityLine cause="unsupported" className={css.linkLocation}>
               Lives in {record.source}. Lorebay does not preview it.
-            </p>
+            </CapabilityLine>
           )}
           {!phone && (
             <div className={css.linkActions}>
@@ -543,7 +554,11 @@ function LinkCard({
                 size={size}
                 text={sampleText}
                 label="Copy text"
+                failedLabel="Try again"
+                failureAnnouncement=""
                 onResult={(result) => {
+                  if (result === "failed")
+                    setManualTextAttempt((attempt) => attempt + 1);
                   setManualText(
                     result === "failed"
                       ? {
@@ -570,7 +585,11 @@ function LinkCard({
           {manualText?.recordHref === record.recordHref &&
             manualText.version === record.version &&
             manualText.value === sampleText && (
-              <ManualCopy value={manualText.value} label="Recorded text" />
+              <ManualCopy
+                key={manualTextAttempt}
+                value={manualText.value}
+                label="Recorded text to copy by hand"
+              />
             )}
           <ul className={css.deleteFacts}>
             {record.sampleCopy.map((line) => (

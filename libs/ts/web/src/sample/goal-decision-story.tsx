@@ -5,7 +5,7 @@ import type { DecisionReview } from "../api/decision-review";
 import type { BoundRequestAuthority } from "../views/spaces/requests/step-up/model";
 import type { GoalConfirmation } from "../api/goal-confirmation";
 import { everySurface } from "./frame";
-import { useSampleCopy } from "./frame-search";
+import { copyText } from "../shell/copy-text";
 
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import { Button } from "@lorebay/ui/button";
@@ -150,7 +150,6 @@ export function GoalDecisionStory({
   onRequest,
   onStop,
 }: GoalDecisionStoryProps) {
-  const clipboard = useSampleCopy(phone);
   const recordOwner = useContext(GoalTermsOwner);
   const [revised, setRevised] = useState(false);
   useEffect(() => {
@@ -481,23 +480,20 @@ export function GoalDecisionStory({
     );
   if (dialog.kind === "stop")
     return (
-      <>
-        <StopGoalWork
-          context={context}
-          agent={sample.agent}
-          sponsor={sample.source?.sponsor ?? sample.owner}
-          vendor={sample.source?.vendor ?? "Claude"}
-          canStop={state === "stop-sponsor"}
-          prompt={`Stop work on ${sample.key} ${sample.title} and report where you left it.`}
-          phone={phone}
-          onClose={onClose}
-          onAskSponsor={onStop}
-          onCopy={async (text) => {
-            await clipboard.copy(text);
-          }}
-        />
-        {clipboard.fallback}
-      </>
+      <StopGoalWork
+        context={context}
+        agent={sample.agent}
+        sponsor={sample.source?.sponsor ?? sample.owner}
+        vendor={
+          sample.source?.vendor ?? agent("Harbor")?.vendor.split(" ")[0] ?? ""
+        }
+        canStop={state === "stop-sponsor"}
+        prompt={`Stop work on ${sample.key} ${sample.title} and report where you left it.`}
+        phone={phone}
+        onClose={onClose}
+        onAskSponsor={onStop}
+        onCopy={copyText}
+      />
     );
   if (request && request.id !== proposedChange.id)
     return (

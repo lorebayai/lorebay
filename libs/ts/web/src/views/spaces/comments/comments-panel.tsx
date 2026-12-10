@@ -21,6 +21,7 @@ import {
 } from "@lorebay/ui/dialog";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Notice } from "@lorebay/ui/notice";
+import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { Seal } from "@lorebay/ui/seal";
 import { X } from "lucide-react";
@@ -47,6 +48,8 @@ export interface RecordComments extends Pick<
   viewerId?: string;
   members?: readonly CommentComposerMember[];
   status?: "ready" | "loading" | "error" | "offline";
+  /** Outcomes by the comment being answered; undefined identifies the root composer. */
+  outcomes?: ReadonlyMap<string | undefined, WriteOutcome>;
   readOnlyReason?: string;
   onRetry?: () => void;
   /** Resolved on the latest version, with its containing thread already loaded. */
@@ -175,6 +178,7 @@ function DraftComposer({
       onCancelReply={replyTo ? onCancelReply : undefined}
       textareaRef={bindField}
       pendingSend={pendingSend}
+      outcome={record.outcomes?.get(replyTo?.id)}
       onSend={async ({ text, ...metadata }) => {
         await submit(() => onSend(text, metadata));
         if (layout === "result" && !phone) {

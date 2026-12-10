@@ -2,6 +2,7 @@
 
 import { Button } from "@lorebay/ui/button";
 import { Notice } from "@lorebay/ui/notice";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
@@ -89,10 +90,7 @@ export function useGoalDecisionSubmission(key: string) {
         if (response?.kind === "refused") submitted.current.delete(key);
         if (response) setOutcome(response);
       } catch {
-        setOutcome({
-          kind: "unknown",
-          message: "The decision outcome is unknown.",
-        });
+        setOutcome({ kind: "unknown" });
       }
     }
     void send();
@@ -106,14 +104,7 @@ export function GoalDecisionNotice({
 }: {
   outcome?: GoalDecisionOutcome;
 }) {
-  return outcome?.message ? (
-    <Notice
-      tone={outcome.kind === "refused" ? "danger" : "warning"}
-      role={outcome.kind === "refused" ? "alert" : "status"}
-    >
-      {outcome.message}
-    </Notice>
-  ) : null;
+  return <OutcomeLine outcome={outcome} />;
 }
 
 export function ConfirmAchievedView(props: ConfirmAchievedViewProps) {

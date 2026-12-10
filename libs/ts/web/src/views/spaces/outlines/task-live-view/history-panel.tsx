@@ -9,6 +9,7 @@ import css from "./task-panel.module.css";
 
 export function HistoryPanel({ view }: { view: TaskPanelContext }) {
   const [manual, setManual] = useState<{ chapter: string; href: string }>();
+  const [manualAttempt, setManualAttempt] = useState(0);
   const { scene } = view;
   const recent = scene.chapters.slice().reverse();
   return (
@@ -46,7 +47,10 @@ export function HistoryPanel({ view }: { view: TaskPanelContext }) {
                       text={href}
                       label="Copy link"
                       copiedLabel="Copied"
+                      failureAnnouncement=""
                       onResult={(result) => {
+                        if (result === "failed")
+                          setManualAttempt((attempt) => attempt + 1);
                         setManual(
                           result === "failed"
                             ? { chapter: chapter.id, href }
@@ -56,6 +60,7 @@ export function HistoryPanel({ view }: { view: TaskPanelContext }) {
                     />
                     {manual?.chapter === chapter.id && manual.href === href && (
                       <ManualCopy
+                        key={manualAttempt}
                         label="Task Live chapter link to copy by hand"
                         value={href}
                       />
