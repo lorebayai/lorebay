@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use sea_orm::sea_query::{LockType, OnConflict};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect,
+    QueryOrder, QuerySelect, Select,
 };
 use typed_builder::TypedBuilder;
 
@@ -115,6 +115,36 @@ impl<C: ConnectionTrait> PersonRepository<'_, C> {
         };
         let mut query = Entity::find_by_id(id).filter(Column::TenantId.eq(stored_id(tenant)));
         if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::NoKeyUpdate);
+        }
+        query.one(self.connection).await
+    }
+
+    pub async fn lock_active_by_id(&self, tenant: &str, id: &str) -> Result<Option<Model>, DbErr> {
+        let Some(id) = stored_id(id) else {
+            return Ok(None);
+        };
+        self.lock_active(Entity::find_by_id(id).filter(Column::TenantId.eq(stored_id(tenant))))
+            .await
+    }
+
+    pub async fn lock_active_by_username(
+        &self,
+        tenant: &str,
+        username: &str,
+    ) -> Result<Option<Model>, DbErr> {
+        self.lock_active(
+            Entity::find()
+                .filter(Column::TenantId.eq(stored_id(tenant)))
+                .filter(Column::Username.eq(username)),
+        )
+        .await
+    }
+
+    async fn lock_active(&self, query: Select<Entity>) -> Result<Option<Model>, DbErr> {
+        let mut query = query.filter(Column::RemovedAt.is_null());
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            // `FOR NO KEY UPDATE` serializes with removal without blocking foreign-key checks.
             query = query.lock(LockType::NoKeyUpdate);
         }
         query.one(self.connection).await

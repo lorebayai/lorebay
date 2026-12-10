@@ -353,6 +353,13 @@ that depends on a crate under `libs/rust/` can observe.
   `DeletedKnowledgeEntry` are removed.
 - `lorebay_http::TargetNamespace` and `mark_target_namespace` record the
   namespace a request's address names, for caller resolution.
+- **Breaking:** `add_space_member` and `create_space` / `create_space_as_owner`
+  lock the target or caller person (`FOR NO KEY UPDATE` on Postgres) and
+  require `removed_at IS NULL` inside the write: a removed person's
+  `create_space` / `create_space_as_owner` now returns `TenantError::NotFound`
+  (`not_found.generic`), and `add_space_member` answers
+  `SpaceMemberError::UserNotFound` (`member.not_in_tenant`) or commits before a
+  concurrent removal deletes the new membership.
 - `lorebay_core::Write::begin_operation` and `Write::record` are public so
   callers outside `lorebay-core` can run caller-owned library operations
   through Core's `CallerPolicy` and `Entitlements` checks and record them.

@@ -9,7 +9,9 @@ use crate::domain::stored::{require_stored_id, stored_time};
 use crate::domain::tenant_space;
 use crate::entity::member;
 use crate::operation::object_refs;
-use crate::repository::{MemberRecord, MemberRepository, RosterAfter, SpaceRepository};
+use crate::repository::{
+    MemberRecord, MemberRepository, PersonRepository, RosterAfter, SpaceRepository,
+};
 use crate::{
     CallTarget, Caller, CallerError, LibraryState, Page, PageOptions, SpaceAccessError,
     SpaceReference, SpaceRole, WriteOperation, active_person_by_username, lock_tenant_for_write,
@@ -151,26 +153,31 @@ pub async fn add_space_member(
                 .begin_operation(caller, WriteOperation::AddMember, CallTarget::Space(slug))
                 .await??;
             caller.person()?;
-            let authorized = check_space_for_write(write.transaction(), caller, slug).await?;
+            lock_tenant_for_write(write.transaction(), &caller.tenant_id)
+                .await
+                .map_err(SpaceAccessError::from)?;
+            // Removal locks the person before deleting member rows, so locking the person first avoids deadlock.
+            let target = PersonRepository::builder()
+                .connection(write.transaction())
+                .build()
+                .lock_active_by_username(&caller.tenant_id, username)
+                .await?;
+            let authorized = check_locked_space(write.transaction(), caller, slug).await?;
             if !matches!(role, SpaceRole::Contributor | SpaceRole::Viewer) {
                 return Err(SpaceAccessError::PermissionRequired.into());
             }
-            let account =
-                active_person_by_username(write.transaction(), &caller.tenant_id, username)
-                    .await
-                    .map_err(SpaceAccessError::from)?
-                    .ok_or(SpaceMemberError::UserNotFound)?;
+            let account = target.ok_or(SpaceMemberError::UserNotFound)?;
+            let person_id = account.id;
             let existing = MemberRepository::builder()
                 .connection(write.transaction())
                 .build()
-                .by_space_and_account(&authorized.space.id, &account.id)
+                .by_space_and_account(&authorized.space.id, &person_id.to_string())
                 .await?;
             if let Some(existing) = existing {
                 write.finish_without_record();
                 return existing_member(username, &existing);
             }
             let space_id = require_stored_id(&authorized.space.id)?;
-            let person_id = require_stored_id(&account.id)?;
             let id = Uuid::now_v7();
             let now = now_millis().map_err(anyhow::Error::from)?;
             MemberRepository::builder()
@@ -190,16 +197,7 @@ pub async fn add_space_member(
                 &caller.tenant_id,
                 vec![object_refs("person", person_id, Some(space_id))],
             );
-            Ok(MemberAddition::builder()
-                .member(
-                    SpaceMember::builder()
-                        .username(username)
-                        .role(role)
-                        .agent_name(None)
-                        .build(),
-                )
-                .added(true)
-                .build())
+            Ok(member_addition(username, role, true))
         })
         .await
 }
@@ -301,7 +299,11 @@ fn existing_member(
 ) -> Result<MemberAddition, SpaceMemberError> {
     let role = SpaceRole::try_from(existing.role.as_str())
         .map_err(|error| DbErr::Type(error.to_string()))?;
-    Ok(MemberAddition::builder()
+    Ok(member_addition(username, role, false))
+}
+
+fn member_addition(username: &str, role: SpaceRole, added: bool) -> MemberAddition {
+    MemberAddition::builder()
         .member(
             SpaceMember::builder()
                 .username(username)
@@ -309,8 +311,8 @@ fn existing_member(
                 .agent_name(None)
                 .build(),
         )
-        .added(false)
-        .build())
+        .added(added)
+        .build()
 }
 
 fn roster_cursor(
@@ -334,7 +336,10 @@ async fn mutation_target(
     username: &str,
     role: Option<SpaceRole>,
 ) -> Result<member::Model, SpaceMemberError> {
-    let authorized = check_space_for_write(transaction, caller, slug).await?;
+    lock_tenant_for_write(transaction, &caller.tenant_id)
+        .await
+        .map_err(SpaceAccessError::from)?;
+    let authorized = check_locked_space(transaction, caller, slug).await?;
     let account = active_person_by_username(transaction, &caller.tenant_id, username)
         .await
         .map_err(SpaceAccessError::from)?
@@ -372,14 +377,11 @@ async fn check_space(
     check_role(transaction, caller, space, allowed).await
 }
 
-async fn check_space_for_write(
+async fn check_locked_space(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     slug: &str,
 ) -> Result<AuthorizedSpace, SpaceAccessError> {
-    lock_tenant_for_write(transaction, &caller.tenant_id)
-        .await
-        .map_err(SpaceAccessError::from)?;
     let (space, _) = tenant_space(transaction, caller, slug).await?;
     let space = SpaceReference {
         id: space.id.to_string(),
