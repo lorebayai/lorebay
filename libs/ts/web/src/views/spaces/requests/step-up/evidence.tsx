@@ -6,6 +6,7 @@ import { CheckPip } from "@lorebay/ui/check-pips";
 import { Checkbox, CheckboxIndicator } from "@lorebay/ui/checkbox";
 import { DiffView } from "@lorebay/ui/diff-view";
 import { Link } from "@lorebay/ui/link";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { useId } from "react";
 import { PaymentEvidence } from "../waiting-on-you/decision-view";
 import { FrameWebBase } from "../../../../shell/app-frame";
@@ -211,6 +212,9 @@ export function ProofCheck({
       <div>
         <strong>
           {check.key} · {check.wording}
+          <VisuallyHidden>
+            {passed ? ". Passed" : ". Claimed pass"}
+          </VisuallyHidden>
         </strong>
         <div className={css.checkDetails}>
           <div className={css.checkSource}>

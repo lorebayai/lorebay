@@ -513,7 +513,7 @@ export function KnowledgeProposal({
           </span>
         </DisclosureTrigger>
       </Title>
-      <DisclosurePanel className={css.panel}>
+      <DisclosurePanel keepMounted className={css.panel}>
         <div className={css.body}>
           <ProposedBy
             author={proposalAuthor(proposer)}

@@ -19,6 +19,10 @@
   font: var(--type-headline-sm);
 }
 
+.title > .trigger[data-variant="line"] {
+  font: var(--type-headline-sm);
+}
+
 .muted,
 .lines {
   color: var(--color-on-surface-muted);
@@ -142,6 +146,7 @@
 }
 
 .aside {
+  display: inline-block;
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
 }

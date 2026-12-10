@@ -86,6 +86,7 @@ export function GoalConfirmationView({
     >
       {error && (
         <OutcomeLine
+          className={css.refusal}
           outcome={{ kind: retry ? "failed" : "refused", message: error }}
         />
       )}
