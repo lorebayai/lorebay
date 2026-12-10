@@ -77,15 +77,21 @@
   flex: 1;
   min-inline-size: 0;
   padding-block: var(--space-xs);
+  overflow-wrap: anywhere;
 }
 
 .externalIcon {
   flex: none;
   color: var(--color-on-surface-subtle);
+  scale: var(--settings-nav-chevron-scale, 1) 1;
 }
 
-.item:dir(rtl) .externalIcon {
-  transform: scaleX(-1);
+:global([dir="ltr"]) {
+  --settings-nav-chevron-scale: 1;
+}
+
+:global([dir="rtl"]) {
+  --settings-nav-chevron-scale: -1;
 }
 
 .trailing {
