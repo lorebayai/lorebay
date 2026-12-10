@@ -262,6 +262,7 @@ async fn insert_account(
                 username_confirmed_at: row.username_confirmed.then_some(now),
                 time_zone: "UTC".into(),
                 photo_object_id: None,
+                signed_in_before: false,
                 signed_out_before: None,
                 created_at: now,
                 updated_at: now,

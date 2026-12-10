@@ -1,7 +1,7 @@
 use sea_orm::sea_query::LockType;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
-    QuerySelect,
+    QuerySelect, Set, Unchanged,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -64,6 +64,18 @@ impl<C: ConnectionTrait> AccountRepository<'_, C> {
 
     pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.update(self.connection).await
+    }
+
+    pub async fn mark_signed_in(&self, account: &Model) -> Result<(), DbErr> {
+        if !account.signed_in_before {
+            self.update(ActiveModel {
+                id: Unchanged(account.id),
+                signed_in_before: Set(true),
+                ..Default::default()
+            })
+            .await?;
+        }
+        Ok(())
     }
 
     pub async fn delete(&self, id: Uuid) -> Result<(), DbErr> {

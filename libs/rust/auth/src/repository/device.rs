@@ -46,6 +46,7 @@ impl<C: ConnectionTrait> DeviceRepository<'_, C> {
                 .await?;
                 Ok(true)
             }
+            Some(device) if input.signed_in_at < device.last_signed_in_at => Ok(false),
             Some(device) => {
                 let mut model: ActiveModel = device.into();
                 model.browser = Set(input

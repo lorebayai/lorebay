@@ -43,6 +43,7 @@ section paths use `__`, e.g. `LOREBAY__IDENTITY__HASH_KEY`. Unknown keys
 inside a section refuse startup; unknown top-level keys are ignored. Dotenv
 substitutions use earlier assignments and supplied environment values; loading
 changes no process environment. Relative paths use the working directory.
+The device request lifetime and poll interval each accept 1..315360000 seconds.
 
 | Key | Default | Values |
 | --- | --- | --- |
@@ -63,13 +64,13 @@ changes no process environment. Relative paths use the working directory.
 | `org.bootstrap` | `true` | Off refuses a users file |
 | `audit` | `false` | On keeps an audit log for every org; a Personal namespace keeps none |
 | `identity.hash_key` | Required | 64 lowercase hex characters; generate once, share across processes, refused if missing |
+| `identity.issuers` | `[]` | Outside issuers: `issuer`, `jwks_uri`, `audience`, `claims.session` (`sid`), `claims.amr` (`amr`); HTTPS, or HTTP on loopback |
 | `identity.sign_up` | `invite_only` | `open`, `invite_only`, `allowlist` or `closed`; a users file offers no sign-up |
 | `identity.access_token_lifetime_seconds`, `identity.refresh_token_lifetime_seconds` | `900`, `2592000` | 1..315360000 seconds each |
 | `identity.registration_rate_limit`, `identity.registration_rate_window_seconds` | `10`, `3600` | Positive attempts and window seconds |
 | `identity.registration_client_name_max_bytes`, `identity.registration_redirect_uri_max_bytes`, `identity.registration_body_limit_bytes` | `256`, `2048`, `65536` | Positive byte limits |
 | `identity.registration_redirect_uri_limit` | `4` | Positive URI count |
-| `identity.device_request_lifetime_seconds` | `600` | 1..315360000 seconds |
-| `identity.device_poll_interval_seconds` | `5` | Positive, shorter than request lifetime |
+| `identity.device_request_lifetime_seconds`, `identity.device_poll_interval_seconds` | `600`, `5` | Seconds; the interval is shorter than the lifetime |
 | `identity.device_rate_limit`, `identity.device_rate_window_seconds` | `10`, `60` | Positive attempts and window seconds |
 | `identity.device_verification_rate_limit`, `identity.device_verification_rate_window_seconds` | `10`, `60` | Positive attempts and window seconds |
 | `storage.key_file` | `<data_directory>/keys` | Private master-key JSON file |

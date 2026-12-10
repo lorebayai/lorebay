@@ -1,0 +1,303 @@
+use chrono::{DateTime, Datelike, TimeDelta, Utc};
+use lorebay_core::WriteOperation;
+use lorebay_http::ApiTime;
+use lorebay_types::Secret;
+use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::{DatabaseTransaction, DbErr, Set, TransactionTrait};
+use serde_json::{Map, Value};
+use thiserror::Error;
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use crate::AuthState;
+use crate::domain::account::account_scoped_record;
+use crate::domain::account_deletion::{refuse_deleted_account, refuse_deleted_identity};
+use crate::domain::primary_key;
+use crate::domain::session::{DeviceSignIn, parse_client_agent, record_device, session_is_live};
+use crate::domain::stored::{stored_time, truncate_hour};
+use crate::domain::write::{PreparedWrite, finish_write};
+use crate::entity::{account, session};
+use crate::inbound::{
+    AccountEvent, AccountEventKind, AccountInbound, InboundError, OutsideAccount,
+    append_account_event,
+};
+use crate::repository::account::AccountRepository;
+use crate::repository::account_identity::AccountIdentityRepository;
+use crate::repository::session::SessionRepository;
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct DeviceHeaders<'a> {
+    pub(crate) device_id: &'a str,
+    pub(crate) client_agent: Option<&'a str>,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct HostedSession {
+    pub(crate) created: bool,
+    pub(crate) session_id: Uuid,
+    pub(crate) method: String,
+    pub(crate) new_device: bool,
+    pub(crate) signed_in_at: ApiTime,
+}
+
+#[derive(Debug, Error)]
+pub(crate) enum HostedSessionError {
+    #[error(transparent)]
+    Inbound(#[from] InboundError),
+    #[error(transparent)]
+    Internal(#[from] anyhow::Error),
+    #[error("This session ended.")]
+    SessionEnded,
+    #[error("Sign-in required.")]
+    Unauthorized,
+}
+
+impl From<DbErr> for HostedSessionError {
+    fn from(error: DbErr) -> Self {
+        Self::Internal(error.into())
+    }
+}
+
+pub(crate) async fn start_hosted_session(
+    state: &AuthState,
+    bearer: &Secret<String>,
+    device: &DeviceHeaders<'_>,
+) -> Result<HostedSession, HostedSessionError> {
+    let token = state
+        .identity
+        .outside_tokens
+        .verify(bearer, state.clock.as_ref())
+        .await?
+        .ok_or(HostedSessionError::Unauthorized)?;
+    let (Some(session_key), Some(method)) = (token.session_key, token.method) else {
+        return Err(HostedSessionError::SessionEnded);
+    };
+    let now = DateTime::<Utc>::from(state.clock.now());
+    if let Some(recorded) = find_recorded_session(
+        state,
+        &token.issuer,
+        &token.subject,
+        &session_key,
+        now.timestamp_millis(),
+    )
+    .await?
+    {
+        return Ok(recorded);
+    }
+
+    let Some(signed_in_at) = token.signed_in_at.filter(|time| {
+        (0..=9999).contains(&time.year())
+            && (-FIRST_USE_CLOCK_SKEW..=FIRST_USE_WINDOW).contains(&(now - *time))
+    }) else {
+        return Err(HostedSessionError::SessionEnded);
+    };
+    let outside = OutsideAccount::builder()
+        .issuer(token.issuer)
+        .subject(token.subject)
+        .email(token.email)
+        .email_verified(token.email_verified)
+        .name(token.name)
+        .username(token.preferred_username)
+        .build();
+    let account_id = AccountInbound::new(state.clone())
+        .ensure_account(outside)
+        .await?;
+    let sign_in = HostedSignIn::builder()
+        .session_key(session_key)
+        .method(method)
+        .signed_in_at(signed_in_at.fixed_offset())
+        .now(now)
+        .build();
+    let transaction = state.database.begin_write().await?;
+    let result = prepare_hosted_session(state, &transaction, account_id, &sign_in, device).await;
+    finish_write(
+        &state.library,
+        transaction,
+        result,
+        "hosted session creation",
+    )
+    .await
+}
+
+const FIRST_USE_WINDOW: TimeDelta = TimeDelta::hours(24);
+const FIRST_USE_CLOCK_SKEW: TimeDelta = TimeDelta::seconds(60);
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct HostedSignIn {
+    session_key: String,
+    method: String,
+    signed_in_at: DateTimeWithTimeZone,
+    now: DateTime<Utc>,
+}
+
+async fn find_recorded_session(
+    state: &AuthState,
+    issuer: &str,
+    subject: &str,
+    session_key: &str,
+    now: i64,
+) -> Result<Option<HostedSession>, HostedSessionError> {
+    let transaction = state.database.connection().begin().await?;
+    let identity = AccountIdentityRepository::builder()
+        .connection(&transaction)
+        .build()
+        .by_pair(issuer, subject)
+        .await?;
+    let recorded = if let Some(identity) = identity {
+        refuse_deleted_account(&transaction, identity.account_id)
+            .await
+            .map_err(InboundError::from)?;
+        recorded_session(&transaction, identity.account_id, session_key, now).await?
+    } else {
+        refuse_deleted_identity(&transaction, issuer, subject)
+            .await
+            .map_err(InboundError::from)?;
+        None
+    };
+    transaction.commit().await?;
+    Ok(recorded)
+}
+
+async fn recorded_session(
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+    session_key: &str,
+    now: i64,
+) -> Result<Option<HostedSession>, HostedSessionError> {
+    let Some(row) = SessionRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_outside_session(account_id, session_key)
+        .await?
+    else {
+        return Ok(None);
+    };
+    if !session_is_live(&row, now)? {
+        return Err(HostedSessionError::SessionEnded);
+    }
+    Ok(Some(
+        HostedSession::builder()
+            .created(false)
+            .session_id(row.id)
+            .method(row.method)
+            .new_device(row.new_device)
+            .signed_in_at(ApiTime(row.signed_in_at.to_utc()))
+            .build(),
+    ))
+}
+
+async fn prepare_hosted_session(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+    sign_in: &HostedSignIn,
+    device: &DeviceHeaders<'_>,
+) -> Result<PreparedWrite<HostedSession>, HostedSessionError> {
+    let accounts = AccountRepository::builder().connection(transaction).build();
+    let account = accounts.lock_for_no_key_update(account_id).await?;
+    refuse_deleted_account(transaction, account_id)
+        .await
+        .map_err(InboundError::from)?;
+    let account = account.ok_or(HostedSessionError::SessionEnded)?;
+    // A concurrent first use can record the session before the account lock is acquired.
+    if let Some(recorded) = recorded_session(
+        transaction,
+        account.id,
+        &sign_in.session_key,
+        sign_in.now.timestamp_millis(),
+    )
+    .await?
+    {
+        return Ok(PreparedWrite::empty(recorded));
+    }
+    if account
+        .signed_out_before
+        .is_some_and(|cutoff| cutoff > sign_in.signed_in_at)
+    {
+        return Err(HostedSessionError::SessionEnded);
+    }
+    let created = record_first_use(state, transaction, &account, sign_in, device).await?;
+    accounts.mark_signed_in(&account).await?;
+    Ok(created)
+}
+
+async fn record_first_use(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    account: &account::Model,
+    sign_in: &HostedSignIn,
+    headers: &DeviceHeaders<'_>,
+) -> Result<PreparedWrite<HostedSession>, HostedSessionError> {
+    let account_id = account.id;
+    let first_sign_in = !account.signed_in_before;
+    let device = DeviceSignIn::builder()
+        .account_id(account_id)
+        .device_id(headers.device_id)
+        .client_agent(headers.client_agent)
+        .signed_in_at(sign_in.signed_in_at)
+        .build();
+    let (device_hash, new_device) = record_device(transaction, &device).await?;
+    let id = insert_session(transaction, account_id, sign_in, device_hash, new_device).await?;
+    let (browser, system) = parse_client_agent(headers.client_agent);
+    let metadata = Map::from_iter([
+        (
+            "new_browser".into(),
+            Value::from(new_device && !first_sign_in),
+        ),
+        ("first_sign_in".into(), Value::from(first_sign_in)),
+        ("browser".into(), Value::from(browser)),
+        ("system".into(), Value::from(system)),
+    ]);
+    let event = AccountEvent::builder()
+        .account_id(account_id)
+        .operation("CreateSession")
+        .kind(AccountEventKind::SignedIn)
+        .metadata(metadata)
+        .occurred_at(sign_in.now)
+        .build();
+    append_account_event(&state.library, transaction, event).await?;
+
+    let record = account_scoped_record(WriteOperation::CreateSession, account_id, "session", id);
+    let created = HostedSession::builder()
+        .created(true)
+        .session_id(id)
+        .method(sign_in.method.clone())
+        .new_device(new_device)
+        .signed_in_at(ApiTime(sign_in.signed_in_at.to_utc()))
+        .build();
+    Ok(PreparedWrite::records(created, vec![record]))
+}
+
+async fn insert_session(
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+    sign_in: &HostedSignIn,
+    device_hash: String,
+    new_device: bool,
+) -> Result<Uuid, DbErr> {
+    let id = primary_key();
+    SessionRepository::builder()
+        .connection(transaction)
+        .build()
+        .insert(session::ActiveModel {
+            id: Set(id),
+            account_id: Set(account_id),
+            method: Set(sign_in.method.clone()),
+            device_hash: Set(device_hash),
+            new_device: Set(new_device),
+            signed_in_at: Set(sign_in.signed_in_at),
+            last_used_at: Set(stored_time(truncate_hour(sign_in.now.timestamp_millis()))?),
+            ended_at: Set(None),
+            end_reason: Set(None),
+            second_step_passed_at: Set(None),
+            outside_session: Set(Some(sign_in.session_key.clone())),
+            qualifying_signed_in_at: Set(sign_in.signed_in_at),
+            qualifying_method: Set(sign_in.method.clone()),
+            refresh_token_hash: Set(None),
+        })
+        .await?;
+    Ok(id)
+}
