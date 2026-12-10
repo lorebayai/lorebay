@@ -113,7 +113,7 @@ function NavigationItem({
       </span>
       <span>
         {label}
-        {phone && count != null && Number.isInteger(count) && count > 0 && (
+        {count != null && Number.isInteger(count) && count > 0 && (
           <VisuallyHidden> {count}</VisuallyHidden>
         )}
       </span>

@@ -14,6 +14,16 @@ html {
   --sheet-backdrop: var(--color-scrim);
 }
 
+/* The CSS compiler rewrites :dir() to language selectors that miss explicit dir overrides. */
+:root,
+[dir="ltr"] {
+  --inline-direction-sign: 1;
+}
+
+[dir="rtl"] {
+  --inline-direction-sign: -1;
+}
+
 body {
   margin: 0;
   background: var(--color-surface);

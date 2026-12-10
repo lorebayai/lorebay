@@ -273,14 +273,6 @@
   color: var(--color-primary);
 }
 
-:global([dir="ltr"]) {
-  --app-shell-row-fade-direction: to right;
-}
-
-:global([dir="rtl"]) {
-  --app-shell-row-fade-direction: to left;
-}
-
 .sections,
 .tabs {
   --row-edge-start: 0px;
@@ -297,7 +289,7 @@
 
 :is(.sections, .tabs):is([data-fade-start], [data-fade-end]) {
   mask-image: linear-gradient(
-    var(--app-shell-row-fade-direction, to right),
+    calc(90deg * var(--inline-direction-sign)),
     transparent,
     var(--color-on-surface) var(--row-edge-start),
     var(--color-on-surface) calc(100% - var(--row-edge-end)),

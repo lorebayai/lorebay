@@ -556,16 +556,8 @@
   white-space: nowrap;
 }
 
-:global([dir="ltr"]) {
-  --settings-index-chevron-scale: 1;
-}
-
-:global([dir="rtl"]) {
-  --settings-index-chevron-scale: -1;
-}
-
 .indexChevron {
-  scale: var(--settings-index-chevron-scale, 1) 1;
+  scale: var(--inline-direction-sign) 1;
 }
 
 .handoff {

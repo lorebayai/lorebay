@@ -82,7 +82,7 @@ export function PhoneStoryShell({
     icon,
     current: id === tab,
     count: id === "Inbox" ? inbox : undefined,
-    description: id === "Inbox" ? `${String(inbox)} waiting on you` : undefined,
+    description: id === "Inbox" ? "Waiting on you" : undefined,
   }));
 
   return (

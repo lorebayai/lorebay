@@ -633,7 +633,7 @@ export function AppFrame({
     phoneChanged: id === "inbox" && inboxCount === 0 && inboxUnread,
     description:
       id === "inbox" && inboxCount > 0
-        ? waitingLabel(inboxCount)
+        ? "Waiting on you"
         : id === "spaces" && changed
           ? "A space changed"
           : id === "inbox" && inboxUnread
@@ -765,6 +765,9 @@ export function AppFrame({
     compact: boolean,
     menu?: { anchor: HTMLElement; origin: HTMLElement },
   ) {
+    const label = `${current.label}: switch space`;
+    const count = current.count;
+    const hasCount = count != null && Number.isInteger(count) && count > 0;
     return (
       <AppShellScopeSwitcher
         currentSpaceMenu={
@@ -800,7 +803,11 @@ export function AppFrame({
         finalFocus={menu?.origin}
         scopes={scopes}
         current={current}
-        label={`${current.label}: switch space`}
+        label={
+          !compact && !menu && hasCount
+            ? `${label}, ${waitingLabel(count)}`
+            : label
+        }
         parentLabel={namespace.name}
         groupLabel="Your spaces"
         allLabel={allSpacesScope.label}
@@ -872,7 +879,11 @@ export function AppFrame({
             ? (open) => {
                 if (!open && namespaceDismissedOutside.current) {
                   namespaceDismissedOutside.current = false;
-                  phoneNamespaceTrigger.current?.focus({ preventScroll: true });
+                  if (document.activeElement === document.body) {
+                    phoneNamespaceTrigger.current?.focus({
+                      preventScroll: true,
+                    });
+                  }
                 }
               }
             : undefined
