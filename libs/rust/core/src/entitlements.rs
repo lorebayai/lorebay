@@ -312,7 +312,11 @@ async fn space_allowance(transaction: &DatabaseTransaction, caller: &Caller) -> 
     let Some(max) = settings.max_spaces else {
         return Ok(Allowance::Allowed);
     };
-    if tenants.lock_by_id(&caller.tenant_id).await?.is_none() {
+    if tenants
+        .lock_for_person_change(&caller.tenant_id)
+        .await?
+        .is_none()
+    {
         return Ok(Allowance::Allowed);
     }
     let count = space::Entity::find()

@@ -1,24 +1,27 @@
 use std::slice::from_ref;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
 
 use anyhow::Context;
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
 use lorebay_core::{
-    Allowance, CallContext, CallOperation, Caller, CallerError, CallerPolicy, LibraryState,
-    MemberAddition, NewSpace, NewTenant, Person, PersonChange, PersonDetails, PersonError, Refusal,
-    RefusalKind, RoleChange, SpaceChanges, SpaceError, SpaceRole, Tenant, TenantDetails,
-    TenantError, TenantInputError, TenantKind, TenantSlug, Write, WriteOperation, WriteScope,
-    add_person, add_space_member, change_person, change_person_as, change_space, change_tenant,
-    create_space_as_owner, create_tenant, delete_memberships_by_accounts, delete_tenant,
-    list_spaces, people_in_tenant, person_by_id, read_namespace, read_role, read_space,
-    remove_person, remove_person_as, resolve_space, tenant_slug_availability, tenants_by_id,
-    tenants_by_slug, tenants_without_creator,
+    Allowance, AuditLog, CallContext, CallOperation, Caller, CallerError, CallerPolicy,
+    CreatedTask, LibraryState, MemberAddition, NewSpace, NewTenant, Person, PersonChange,
+    PersonDetails, PersonError, Refusal, RefusalKind, RoleChange, SpaceChanges, SpaceError,
+    SpaceRole, Tenant, TenantDetails, TenantError, TenantInputError, TenantKind, TenantSlug, Write,
+    WriteOperation, WriteScope, add_person, add_space_member, change_person, change_person_as,
+    change_space, change_tenant, create_space_as_owner, create_tenant, default_entitlements,
+    delete_memberships_by_accounts, delete_tenant, list_spaces, people_in_tenant, person_by_id,
+    read_namespace, read_role, read_space, remove_person, remove_person_as, resolve_space,
+    tenant_slug_availability, tenants_by_id, tenants_by_slug, tenants_without_creator,
 };
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
 use lorebay_types::RESERVED_WORDS;
-use sea_orm::{DbBackend, TransactionTrait};
+use sea_orm::sea_query::{Alias, ColumnDef, Query, Table};
+use sea_orm::{ConnectionTrait, DbBackend, TransactionTrait};
+use serde_json::json;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
@@ -1544,7 +1547,7 @@ async fn tenant_lock_races(fixture: &Fixture, other: &Fixture) -> anyhow::Result
     .await?;
     let task = fixture.task("Lock ordering").await;
     let writers = [
-        (CoreWriter::Counter, "FOR UPDATE"),
+        (CoreWriter::Counter, "FOR NO KEY UPDATE"),
         (CoreWriter::Member, "FOR KEY SHARE"),
         (CoreWriter::Person, "FOR NO KEY UPDATE"),
         (CoreWriter::Task, "FOR KEY SHARE"),
@@ -1566,6 +1569,9 @@ async fn tenant_lock_races(fixture: &Fixture, other: &Fixture) -> anyhow::Result
             }
             active_lock_race(fixture, other, &task, &bob, (writer, order, mode)).await?;
         }
+    }
+    if fixture.database.get_database_backend() == DbBackend::Postgres {
+        bounded_space_creation_completes_under_key_share(fixture, &task, &bob).await?;
     }
     let tx = fixture.database.begin().await?;
     let space = resolve_space(&tx, person, SPACE).await?;
@@ -1972,6 +1978,85 @@ async fn waiting_pid(pid: &mut mpsc::UnboundedReceiver<i32>, writer: CoreWriter)
         next_pid(pid).await;
     }
     next_pid(pid).await
+}
+
+async fn seed_finite_space_limit(fixture: &Fixture) -> anyhow::Result<()> {
+    let setting_table = Table::create()
+        .table(Alias::new("server_setting"))
+        .if_not_exists()
+        .col(ColumnDef::new(Alias::new("singleton")).boolean().not_null())
+        .col(ColumnDef::new(Alias::new("max_spaces")).big_integer())
+        .col(
+            ColumnDef::new(Alias::new("space_creators"))
+                .json_binary()
+                .not_null(),
+        )
+        .to_owned();
+    fixture.database.execute(&setting_table).await?;
+    let setting_row = Query::insert()
+        .into_table(Alias::new("server_setting"))
+        .columns([
+            Alias::new("singleton"),
+            Alias::new("max_spaces"),
+            Alias::new("space_creators"),
+        ])
+        .values_panic([
+            true.into(),
+            5_i64.into(),
+            json!({"kind": "everyone"}).into(),
+        ])
+        .to_owned();
+    fixture.database.execute(&setting_row).await?;
+    Ok(())
+}
+
+async fn bounded_space_creation_completes_under_key_share(
+    fixture: &Fixture,
+    task: &CreatedTask,
+    bob: &str,
+) -> anyhow::Result<()> {
+    seed_finite_space_limit(fixture).await?;
+
+    let pause = Pause::default();
+    let held_state = fixture.state_with(
+        Gates {
+            before_commit: Some(pause.gate()),
+            ..Gates::default()
+        },
+        false,
+    );
+    let held = spawn_active_writer(
+        held_state,
+        &fixture.agent,
+        task.task_id.expose(),
+        "",
+        ActiveActor::Child(CoreWriter::Task),
+    );
+    pause.reached().await;
+
+    let bounded = fixture.state_with(
+        Gates {
+            entitlements: Some(default_entitlements(AuditLog::Off)),
+            ..Gates::default()
+        },
+        false,
+    );
+    let creator = Caller {
+        person_id: bob.to_owned(),
+        ..fixture.person.clone()
+    };
+    let slug = Uuid::now_v7().simple().to_string();
+    let created = timeout(
+        Duration::from_secs(5),
+        bounded.run_write(async |write| new_space(write, &creator, &slug).await),
+    )
+    .await
+    .context("bounded space creation must not block on FOR KEY SHARE tenant lock")??;
+    assert_eq!(created.0.slug, slug);
+
+    pause.release();
+    held.await??;
+    Ok(())
 }
 
 #[tokio::test]
