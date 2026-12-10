@@ -42,7 +42,7 @@ async fn agent_list_returns_next_page_when_cursor_is_given() {
                 .to_owned()
         };
         assert!(next.starts_with("lorebay agent list --namespace 'team' --after '"));
-        assert!(next.ends_with(" --json"));
+        assert_eq!(next.ends_with(" --json"), mode == "json");
         let last = server
             .cli(&[])
             .args(
@@ -55,9 +55,16 @@ async fn agent_list_returns_next_page_when_cursor_is_given() {
             .unwrap();
         assert_success(&last);
         assert!(last.stderr.is_empty());
-        assert_eq!(list_items(&last).len(), 1);
-        assert_eq!(list_items(&last)[0]["name"], "Agent 25");
-        assert!(next_command(&last).is_none());
+        if mode == "json" {
+            assert_eq!(list_items(&last).len(), 1);
+            assert_eq!(list_items(&last)[0]["name"], "Agent 25");
+            assert!(next_command(&last).is_none());
+        } else {
+            let table = String::from_utf8_lossy(&last.stdout);
+            assert_eq!(table.lines().count(), 2);
+            assert!(table.lines().nth(1).unwrap().starts_with("Agent 25\t"));
+            assert!(!next.contains("--json"));
+        }
     }
 }
 

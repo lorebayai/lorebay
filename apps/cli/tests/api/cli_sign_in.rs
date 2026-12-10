@@ -219,6 +219,15 @@ async fn logout_reports_failure_when_credentials_cannot_be_removed() {
     assert!(output.stdout.is_empty());
     let error: Value = serde_json::from_slice(&output.stderr).unwrap();
     assert_eq!(error["code"], "cli.credentials");
+    let login = server.device_signing_in().await;
+    server.decide_device(&login, "confirm").await;
+    let output = login.finish().await;
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let error: Value = serde_json::from_str(stderr.lines().last().unwrap()).unwrap();
+    assert_eq!(error["code"], "cli.credentials");
+    assert_eq!(error["exit_code"], 1);
+    assert!(path.is_dir());
     fs::remove_dir(path).unwrap();
     fs::write(server.home().join(CREDENTIALS_FILE), saved).unwrap();
     assert_success(&server.run(&["logout"]).await);
@@ -229,7 +238,7 @@ async fn agent_list_reports_invalid_credentials_without_printing_secrets() {
     let server = Server::start().await;
     fs::create_dir_all(server.home()).unwrap();
     let path = server.home().join(CREDENTIALS_FILE);
-    fs::write(path, "invalid credentials secret-value").unwrap();
+    fs::write(&path, "invalid credentials secret-value").unwrap();
     let output = server.run(&["agent", "list", "--json"]).await;
     assert_eq!(output.status.code(), Some(1));
     assert!(output.stdout.is_empty());
@@ -237,6 +246,9 @@ async fn agent_list_reports_invalid_credentials_without_printing_secrets() {
     let error: Value = serde_json::from_slice(&output.stderr).unwrap();
     assert_eq!(error["code"], "cli.credentials");
     assert!(File::open(server.home().join(CREDENTIALS_FILE)).is_ok());
+    server.login().await;
+    assert_success(&server.run(&["agent", "list"]).await);
+    fs::write(path, "invalid credentials secret-value").unwrap();
     let output = server.run(&["logout", "--json"]).await;
     assert_eq!(output.status.code(), Some(1));
     assert!(!server.home().join(CREDENTIALS_FILE).exists());

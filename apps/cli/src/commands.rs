@@ -1,15 +1,13 @@
 use reqwest::Method;
-use serde_json::Value;
 
-use crate::constants::{CLI_CONNECTION, CLIENT_ID_FIELD, FEATURE_UNSUPPORTED};
+use crate::constants::{CLIENT_ID_FIELD, FEATURE_UNSUPPORTED};
 
 use crate::args::{AgentCommand, Command, Page};
 use crate::credentials::Store;
 use crate::device;
 use crate::error::{Failure, Result};
 use crate::http::{self, Http};
-use crate::output::{self, Outcome, Table};
-use crate::time;
+use crate::output::{self, Outcome};
 
 mod agent_files;
 mod checkpoints;
@@ -90,44 +88,18 @@ fn agent_namespace(store: &Store) -> Result<String> {
 
 async fn list(store: &Store, page: Page) -> Result<Outcome> {
     let namespace = agent_namespace(store)?;
-    let mut url = url::Url::parse("http://localhost")
-        .map_err(|_| Failure::local(CLI_CONNECTION, "Could not construct the agents path."))?;
-    url.set_path(&api_path(&["namespaces", &namespace, AGENTS])?);
-    if let Some(cursor) = &page.after {
-        url.query_pairs_mut().append_pair("cursor", cursor);
-    }
-    let body = Http::new()?
-        .authorized(store, Method::GET, &url[url::Position::BeforePath..], None)
-        .await?;
-    let items = body["items"].as_array().ok_or_else(|| {
-        Failure::local(CLI_CONNECTION, "The server returned an invalid agent list.")
-    })?;
-    let rows: Vec<_> = items
-        .iter()
-        .map(|item| {
-            vec![
-                text(&item["name"]),
-                text(&item[CLIENT_ID_FIELD]),
-                time::display(&item["created_at"]),
-            ]
-        })
-        .collect();
-    let mut outcome = Outcome::list(
-        items.clone(),
-        Table::builder()
+    list_page(
+        store,
+        page,
+        Listing::builder()
+            .path(api_path(&["namespaces", &namespace, AGENTS])?)
+            .command(format!(
+                "agent list --namespace {}",
+                output::shell_word(&namespace)
+            ))
             .columns(vec!["Name", "Client ID", "Created at"])
-            .rows(rows)
+            .fields(vec!["name", CLIENT_ID_FIELD, "created_at"])
             .build(),
-    );
-    outcome.next = body["next_cursor"].as_str().map(|cursor| {
-        pages::next_page(
-            &format!("agent list --namespace {}", output::shell_word(&namespace)),
-            cursor,
-        )
-    });
-    Ok(outcome)
-}
-
-fn text(value: &Value) -> String {
-    value.as_str().unwrap_or_default().to_owned()
+    )
+    .await
 }

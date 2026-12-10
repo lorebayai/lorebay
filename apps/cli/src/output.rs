@@ -122,7 +122,7 @@ pub(crate) fn success(mode: OutputMode, outcome: Outcome) -> Result<()> {
                 writeln!(stdout, "{}", outcome.body)?;
             }
             if let Some(next) = outcome.next {
-                writeln!(stdout, "{}", json!({"next": next}))?;
+                writeln!(stdout, "{}", json!({"next": format!("{next} --json")}))?;
             }
         }
     }

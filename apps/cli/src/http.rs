@@ -48,15 +48,6 @@ pub(crate) struct Tokens {
     pub namespace: Option<String>,
 }
 
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-struct ApiRequest<'a> {
-    method: Method,
-    path: &'a str,
-    body: Option<&'a Value>,
-    write: Option<&'a WriteKey>,
-}
-
 impl Http {
     pub fn new() -> Result<Self> {
         let mut builder = Client::builder()
@@ -394,6 +385,15 @@ pub(crate) fn decode_body(status: StatusCode, body: Value, secrets: &[&str]) -> 
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(35);
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct ApiRequest<'a> {
+    method: Method,
+    path: &'a str,
+    body: Option<&'a Value>,
+    write: Option<&'a WriteKey>,
+}
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]

@@ -146,13 +146,7 @@ impl Store {
     }
 
     pub fn read(&self) -> Result<Saved> {
-        let file = match File::open(self.directory.join(CREDENTIALS_FILE)) {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Saved::default()),
-            Err(error) => return Err(error.into()),
-        };
-        file.set_permissions(Permissions::from_mode(PRIVATE_MODE))?;
-        serde_json::from_reader(file).map_err(|_| {
+        self.read_saved()?.ok_or_else(|| {
             Failure::local(
                 CLI_CREDENTIALS,
                 "Could not decode credentials.json; run `lorebay login` again.",
@@ -161,7 +155,7 @@ impl Store {
     }
 
     pub fn save(&self, sign_in: CliSignIn) -> Result<()> {
-        let mut saved = self.read()?;
+        let mut saved = self.read_saved()?.unwrap_or_default();
         saved.sign_ins.retain(|entry| {
             entry.bases.api != sign_in.bases.api || entry.namespace != sign_in.namespace
         });
@@ -223,6 +217,22 @@ impl Store {
                 CLI_CREDENTIALS,
                 "The credentials could not be removed.",
             )),
+        }
+    }
+
+    fn read_saved(&self) -> Result<Option<Saved>> {
+        let file = match File::open(self.directory.join(CREDENTIALS_FILE)) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(Some(Saved::default()));
+            }
+            Err(error) => return Err(error.into()),
+        };
+        file.set_permissions(Permissions::from_mode(PRIVATE_MODE))?;
+        match serde_json::from_reader(file) {
+            Ok(saved) => Ok(Some(saved)),
+            Err(error) if error.is_io() => Err(io::Error::other(error).into()),
+            Err(_) => Ok(None),
         }
     }
 }
