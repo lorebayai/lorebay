@@ -106,12 +106,12 @@ that depends on a crate under `libs/rust/` can observe.
   followed by `/` and the namespace's slug, such as
   `https://lorebay.example.com/mcp/team`. Each address has its own protected
   resource metadata, which lists `bearer_methods_supported`. An agent's token
-  works only at its own namespace's address, current or retained slug; any
-  other answers 401 with a challenge naming the called address. A browser
-  that opens an address goes to `agents?namespace=<namespace>` under the web
-  base. The bare MCP base answers 404, and an authorization or token request
-  naming it as `resource` is refused with `invalid_target`. Read the base
-  from `GET /v1/discovery`.
+  works only at its own namespace's address, current or retained slug;
+  another namespace's address answers 401 with a challenge naming the called
+  address. A browser that opens an address goes to
+  `agents?namespace=<namespace>` under the web base. The bare MCP base answers
+  404, and an authorization or token request naming it as `resource` is
+  refused with `invalid_target`. Read the base from `GET /v1/discovery`.
 - **Breaking:** `lorebayd` defaults `release.sign_in_security`,
   `release.account_deletion`, `release.appearance`,
   `release.single_key_shortcuts`, `release.notifications`,
@@ -724,8 +724,8 @@ that depends on a crate under `libs/rust/` can observe.
   answers the tool error `server.feature_unsupported`. A host tool's database
   timeout answers HTTP 503 `server.timeout` with `Retry-After: 1`, as Core's
   tools do. `lorebay_mcp::state(&Parts)` requires `Bases`, `Database` and
-  `Released` in `Parts` and reads any `Vec<McpTool>` stored there. `McpTool.input_schema` is a JSON
-  object (`serde_json::Map`).
+  `Released` in `Parts` and reads any `Vec<McpTool>` stored there.
+  `McpTool.input_schema` is a JSON object (`serde_json::Map`).
 - **Breaking:** `TaskInclude::Outline`, `TaskRead.outline` and `read_outline`
   replace the scratchpad names; `TaskTarget.task_id` also takes the task's key
   when `path_space` names its space; `KnowledgeInputError::KeyShapedName` and
@@ -914,7 +914,8 @@ that depends on a crate under `libs/rust/` can observe.
   a lookup by a non-UUID ID answers not found.
 - **Breaking:** `lorebay_mcp::state` returns a `Result`, reporting a missing
   `LibraryState` or a public URL without a host or port. `McpState` holds
-  Core's state and the built MCP transport and no longer implements `Default`.
+  Core's state, the built MCP transport, the database and the web base, and no
+  longer implements `Default`.
 - **Breaking:** `lorebay_mcp::transport_routes()` and `metadata_routes()` each
   serve `/{namespace}`; mount the first under the MCP base and the second under
   `/.well-known/oauth-protected-resource` plus the base's path.
