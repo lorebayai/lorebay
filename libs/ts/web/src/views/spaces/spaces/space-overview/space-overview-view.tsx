@@ -175,7 +175,7 @@ function LoadingOverview({
           <OverviewHeading {...heading} phone={phone} />
         </div>
       </div>
-      <Delayed>
+      <Delayed aria-hidden="true">
         <WidgetPage
           variant="configurable"
           phone={phone}

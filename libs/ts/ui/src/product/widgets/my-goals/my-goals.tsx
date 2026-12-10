@@ -104,7 +104,7 @@ function scopedGoals(
   return goals.filter(({ space }) => space && ids.has(space.id));
 }
 
-export function GoalHealthCounts({
+function GoalHealthCounts({
   counts,
 }: {
   counts: Record<GoalWidgetHealth, number>;

@@ -177,7 +177,7 @@ export type SpaceAdvancedSettings = {
 const separator = "\u00a0· ";
 
 function atDefault({ value, defaultValue }: SpaceSetting) {
-  return value === defaultValue;
+  return defaultValue !== undefined && value === defaultValue;
 }
 
 function Reset({

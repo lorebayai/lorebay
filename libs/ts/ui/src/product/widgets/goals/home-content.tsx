@@ -28,24 +28,15 @@ const pipWords = {
 };
 type CheckState = CheckPipState;
 
-/** Worst first. `undefined` keeps a goal with no health yet out of the counts. */
-const healths = new Map<string, DirectorySpace["goals"][number] | undefined>([
+// A goal with no health yet isn't here, so only the total counts it.
+const healths = new Map<string, DirectorySpace["goals"][number]>([
   ["off", "off-track"],
   ["blocked", "blocked"],
   ["risk", "at-risk"],
   ["missing", "update-missing"],
   ["on", "on-track"],
-  ["noagent", undefined],
   ["proposed", "proposed"],
 ]);
-
-function worstGoal(goals: readonly HomeGoal[]) {
-  for (const state of healths.keys()) {
-    const goal = goals.find((entry) => entry.state === state);
-    if (goal) return goal;
-  }
-  return goals[0];
-}
 
 function DateLeft({ due, day }: { due?: string; day: string }) {
   if (!due) return null;
@@ -146,9 +137,7 @@ export function HomeGoals({
             : "You own no goals yet"}
       </p>
     );
-  const worst =
-    phone && variant === "check-progress" ? worstGoal(goals) : undefined;
-  const visibleGoals = (worst ? [worst] : goals).slice(0, limit);
+  const visibleGoals = goals.slice(0, limit);
   const list = (
     <ul
       className={css.goalList}
