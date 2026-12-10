@@ -20,6 +20,7 @@ import {
 } from "react";
 import { cx } from "../../styles/cx";
 import { nativeFocusOriginProps } from "../../styles/focus-origin";
+import { revealItem, showScrollEdges } from "../../styles/scroll-edges";
 import styles from "./tabs.module.css";
 
 type TabsVariant = "underline" | "segmented" | "section";
@@ -85,33 +86,6 @@ export function Tabs<Value extends string = string>({
       )}
     </UiTabs>
   );
-}
-
-function showScrollEdges(viewport: HTMLDivElement) {
-  const max = viewport.scrollWidth - viewport.clientWidth;
-  const position = Math.abs(viewport.scrollLeft);
-  viewport.toggleAttribute("data-fade-start", position > 1);
-  viewport.toggleAttribute("data-fade-end", position < max - 1);
-}
-
-function revealTab(viewport: HTMLDivElement, tab: Element, smooth: boolean) {
-  const row = viewport.getBoundingClientRect();
-  const item = tab.getBoundingClientRect();
-  const inset = Math.min(28, Math.max(0, (row.width - item.width) / 2));
-  const dx =
-    item.left < row.left + inset
-      ? item.left - row.left - inset
-      : Math.max(0, item.right - row.right + inset);
-
-  viewport.scrollBy({
-    left: dx,
-    behavior:
-      smooth &&
-      document.documentElement.dataset.motion !== "reduce" &&
-      !window.matchMedia("(prefers-reduced-motion: reduce)").matches
-        ? "smooth"
-        : "instant",
-  });
 }
 
 function preserveOuterScroll(event: KeyboardEvent<HTMLDivElement>) {
@@ -183,7 +157,7 @@ export function TabsList({ className, ...props }: TabsListProps) {
     const resize = new ResizeObserver(() => {
       viewport.removeAttribute("data-slide");
       const tab = list.querySelector(selectedTabSelector);
-      if (tab) revealTab(viewport, tab, false);
+      if (tab) revealItem(viewport, tab);
       showScrollEdges(viewport);
     });
     resize.observe(viewport);
@@ -200,7 +174,7 @@ export function TabsList({ className, ...props }: TabsListProps) {
     const tab = viewport.querySelector(selectedTabSelector);
     const pointer = consumePointerSelection?.(value ?? null) ?? false;
     viewport.toggleAttribute("data-slide", pointer);
-    if (tab) revealTab(viewport, tab, pointer);
+    if (tab) revealItem(viewport, tab, pointer);
     showScrollEdges(viewport);
   }, [value, consumePointerSelection]);
 

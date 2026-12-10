@@ -104,7 +104,7 @@
   min-width: 0;
   border-radius: var(--radius-lg);
   padding: 0 0 4px;
-  overflow-wrap: normal;
+  overflow-wrap: anywhere;
 }
 
 .itemIcon {
@@ -215,12 +215,18 @@
   z-index: 1;
   grid-column: 1 / -1;
   grid-row: 2;
-  column-gap: var(--space-2xs);
   border-top: var(--space-border) solid var(--color-outline-subtle);
+  background: var(--color-surface-raised);
+}
+
+.tabList {
+  display: flex;
+  column-gap: var(--space-2xs);
+  inline-size: max-content;
+  min-inline-size: 100%;
   padding: 6px max(var(--space-xs), env(safe-area-inset-right))
     max(var(--space-xs), env(safe-area-inset-bottom))
     max(var(--space-xs), env(safe-area-inset-left));
-  background: var(--color-surface-raised);
 }
 
 .tab {
@@ -236,12 +242,20 @@
   text-decoration: none;
   cursor: pointer;
   position: relative;
-  flex: 1 1 0;
+  flex: 1 0 0;
   gap: 2px;
-  min-inline-size: min-content;
+  min-inline-size: max-content;
   border-radius: var(--radius-md);
   padding: 0;
-  overflow-wrap: normal;
+}
+
+.tab > span:last-child {
+  min-inline-size: var(--space-target-touch);
+  max-inline-size: calc(100cqi - 2 * var(--space-xl));
+  padding-inline: var(--space-2xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .phoneBadge {
@@ -259,34 +273,44 @@
   color: var(--color-primary);
 }
 
-.sections {
-  --section-edge-left: 0px;
-  --section-edge-right: 0px;
+:global([dir="ltr"]) {
+  --app-shell-row-fade-direction: to right;
+}
+
+:global([dir="rtl"]) {
+  --app-shell-row-fade-direction: to left;
+}
+
+.sections,
+.tabs {
+  --row-edge-start: 0px;
+  --row-edge-end: 0px;
 
   overflow-x: auto;
   overscroll-behavior-inline: contain;
-  border-bottom: var(--space-border) solid var(--color-outline-subtle);
   scrollbar-width: none;
 }
 
-.sections:is([data-fade-start], [data-fade-end]) {
+.sections {
+  border-bottom: var(--space-border) solid var(--color-outline-subtle);
+}
+
+:is(.sections, .tabs):is([data-fade-start], [data-fade-end]) {
   mask-image: linear-gradient(
-    to right,
+    var(--app-shell-row-fade-direction, to right),
     transparent,
-    var(--color-on-surface) var(--section-edge-left),
-    var(--color-on-surface) calc(100% - var(--section-edge-right)),
+    var(--color-on-surface) var(--row-edge-start),
+    var(--color-on-surface) calc(100% - var(--row-edge-end)),
     transparent
   );
 }
 
-.sections[data-fade-start]:dir(ltr),
-.sections[data-fade-end]:dir(rtl) {
-  --section-edge-left: var(--space-md);
+:is(.sections, .tabs)[data-fade-start] {
+  --row-edge-start: var(--space-md);
 }
 
-.sections[data-fade-end]:dir(ltr),
-.sections[data-fade-start]:dir(rtl) {
-  --section-edge-right: var(--space-md);
+:is(.sections, .tabs)[data-fade-end] {
+  --row-edge-end: var(--space-md);
 }
 
 .sectionList {
@@ -320,7 +344,7 @@ a:is(.area, .tab, .section) {
   text-decoration: var(--link-decoration, none);
 }
 
-.section:focus-visible {
+:is(.section, .tab):focus-visible {
   outline-offset: calc(-1 * var(--space-focus-ring));
 }
 
@@ -377,7 +401,7 @@ a:is(.area, .tab, .section) {
   }
 
   .dock {
-    display: flex;
+    display: block;
   }
 
   .content {
