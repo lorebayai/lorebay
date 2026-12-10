@@ -19,19 +19,13 @@ pub(super) async fn run(command: SpaceCommand, store: &Store) -> Result<Outcome>
         } => change(store, &space, name, summary).await,
         SpaceCommand::Create { name, summary } => create(store, name, summary).await,
         SpaceCommand::List(page) => {
+            let namespace = addressing::namespace(store, "space")?;
             list_page(
                 store,
                 page,
                 Listing::builder()
-                    .path(api_path(&[
-                        "namespaces",
-                        &addressing::namespace(store, "space")?,
-                        SPACES,
-                    ])?)
-                    .command(format!(
-                        "space list --namespace {}",
-                        shell_word(&addressing::namespace(store, "space")?)
-                    ))
+                    .path(api_path(&["namespaces", &namespace, SPACES])?)
+                    .command(format!("space list --namespace {}", shell_word(&namespace)))
                     .columns(vec!["Slug", "Name", "Summary", "Role"])
                     .fields(vec!["slug", "name", "summary", "role"])
                     .build(),

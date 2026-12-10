@@ -358,7 +358,7 @@ async fn agent_list_prints_rfc3339_times_at_calendar_boundaries() {
         assert!(output.stderr.is_empty());
         if mode == "human" {
             let mut expected = "Name\tClient ID\tCreated at\n".to_owned();
-            for (_, time) in CALENDAR_CASES {
+            for time in CALENDAR_CASES {
                 expected.push_str(&format!("Calendar agent\tcalendar-client\t{time}\n"));
             }
             assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
@@ -371,15 +371,15 @@ async fn agent_list_prints_rfc3339_times_at_calendar_boundaries() {
     }
 }
 
-const CALENDAR_CASES: &[(u64, &str)] = &[
-    (0, "1970-01-01T00:00:00.000Z"),
-    (946_684_799_999, "1999-12-31T23:59:59.999Z"),
-    (951_782_400_001, "2000-02-29T00:00:00.001Z"),
-    (951_868_800_000, "2000-03-01T00:00:00.000Z"),
-    (4_107_542_399_999, "2100-02-28T23:59:59.999Z"),
-    (4_107_542_400_000, "2100-03-01T00:00:00.000Z"),
-    (13_574_608_496_789, "2400-02-29T12:34:56.789Z"),
-    (253_402_300_799_999, "9999-12-31T23:59:59.999Z"),
+const CALENDAR_CASES: &[&str] = &[
+    "1970-01-01T00:00:00.000Z",
+    "1999-12-31T23:59:59.999Z",
+    "2000-02-29T00:00:00.001Z",
+    "2000-03-01T00:00:00.000Z",
+    "2100-02-28T23:59:59.999Z",
+    "2100-03-01T00:00:00.000Z",
+    "2400-02-29T12:34:56.789Z",
+    "9999-12-31T23:59:59.999Z",
 ];
 const CHANGE_METADATA: u8 = 1;
 const LOSE_REFRESH: u8 = 2;
@@ -760,7 +760,7 @@ fn change_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> io::
 }
 
 fn calendar_body() -> Value {
-    let rows: Vec<_> = CALENDAR_CASES.iter().map(|(_, time)| {
+    let rows: Vec<_> = CALENDAR_CASES.iter().map(|time| {
         json!({"name":"Calendar agent", "client_id":"calendar-client", "created_at":time})
     }).collect();
     json!({"items":rows, "next_cursor":null})
@@ -829,9 +829,36 @@ async fn read_request(socket: &mut TcpStream) -> io::Result<(Vec<u8>, String, Ve
     reason = "The scenario observes its saved sign-ins and refusals."
 )]
 async fn assert_context_refusals(proxy: &Proxy, space: &str) {
+    assert_success(
+        &proxy
+            .server
+            .run(&[
+                "task",
+                "plan",
+                "--space",
+                space,
+                "--title",
+                "Reference context",
+            ])
+            .await,
+    );
     let path = proxy.server.home().join(CREDENTIALS_FILE);
     let original = fs::read(&path).unwrap();
     let calls = proxy.calls.load(Ordering::SeqCst);
+    assert_reference_refusals(proxy, space).await;
+    assert_eq!(proxy.calls.load(Ordering::SeqCst), calls);
+    assert_namespace_context(proxy, space).await;
+    let calls = proxy.calls.load(Ordering::SeqCst);
+    let mut selected = proxy.server.credentials();
+    selected["surfaces"] = json!([]);
+    proxy.server.save_credentials(&selected);
+    assert_missing_surfaces(proxy, space, &format!("team/{space}#T-1")).await;
+    assert_eq!(proxy.calls.load(Ordering::SeqCst), calls);
+    assert_eq!(proxy.refreshes.load(Ordering::SeqCst), 0);
+    fs::write(path, original).unwrap();
+}
+
+async fn assert_reference_refusals(proxy: &Proxy, space: &str) {
     for reference in [
         "T-1",
         "#T-1",
@@ -860,24 +887,109 @@ async fn assert_context_refusals(proxy: &Proxy, space: &str) {
                 .await,
         );
     }
+    assert_usage(
+        &proxy
+            .server
+            .run(&[
+                "task",
+                "show",
+                &full,
+                "--space",
+                space,
+                "--namespace",
+                "another",
+                "--json",
+            ])
+            .await,
+    );
+    assert_usage(
+        &proxy
+            .server
+            .run(&[
+                "task",
+                "show",
+                &format!("another/{space}#T-1"),
+                "--space",
+                space,
+                "--json",
+            ])
+            .await,
+    );
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario prepares and restores its saved namespace choices."
+)]
+async fn assert_namespace_context(proxy: &Proxy, space: &str) {
+    let path = proxy.server.home().join(CREDENTIALS_FILE);
+    let original = fs::read(&path).unwrap();
     let mut saved: Value = serde_json::from_slice(&original).unwrap();
     let mut other = saved["sign_ins"][0].clone();
     other["id"] = json!(uuid::Uuid::now_v7());
     other["namespace"] = json!("another");
     saved["sign_ins"].as_array_mut().unwrap().push(other);
     fs::write(&path, saved.to_string()).unwrap();
+    let calls = proxy.calls.load(Ordering::SeqCst);
     let ambiguous = proxy.server.run(&["space", "list", "--json"]).await;
     assert_usage(&ambiguous);
     let detail = String::from_utf8(ambiguous.stderr).unwrap();
     assert!(detail.contains("team") && detail.contains("another"));
-    fs::write(&path, &original).unwrap();
-    let mut selected = proxy.server.credentials();
-    selected["surfaces"] = json!([]);
-    proxy.server.save_credentials(&selected);
-    assert_missing_surfaces(proxy, space, &full).await;
+    let full = format!("team/{space}#T-1");
+    assert_usage(
+        &proxy
+            .server
+            .run(&["task", "show", &full, "--space", space, "--json"])
+            .await,
+    );
     assert_eq!(proxy.calls.load(Ordering::SeqCst), calls);
-    assert_eq!(proxy.refreshes.load(Ordering::SeqCst), 0);
+    assert_qualified_context(proxy, space).await;
     fs::write(path, original).unwrap();
+    let matched = proxy
+        .server
+        .run(&["task", "show", &full, "--space", space, "--json"])
+        .await;
+    assert_success(&matched);
+    assert_eq!(body(&matched)["title"], "Reference context");
+}
+
+async fn assert_qualified_context(proxy: &Proxy, space: &str) {
+    let qualified = format!("team/{space}");
+    let full = format!("{qualified}#T-1");
+    let shown = proxy
+        .server
+        .run(&["space", "show", &qualified, "--json"])
+        .await;
+    assert_success(&shown);
+    assert_eq!(body(&shown)["slug"], space);
+    for arguments in [
+        vec!["task", "show", &full, "--json"],
+        vec![
+            "task",
+            "show",
+            &full,
+            "--space",
+            &qualified,
+            "--namespace",
+            "another",
+            "--json",
+        ],
+        vec![
+            "task",
+            "show",
+            &full,
+            "--space",
+            space,
+            "--namespace",
+            "team",
+            "--json",
+        ],
+    ] {
+        let shown = proxy.server.run(&arguments).await;
+        assert_success(&shown);
+        assert_eq!(body(&shown)["key"], "T-1");
+        assert_eq!(body(&shown)["title"], "Reference context");
+    }
 }
 
 #[expect(
@@ -923,7 +1035,20 @@ async fn assert_missing_surfaces(proxy: &Proxy, space: &str, full: &str) {
         assert!(output.stdout.is_empty());
         let error: Value = serde_json::from_slice(&output.stderr).unwrap();
         assert_eq!(error["exit_code"], 7);
+        assert_eq!(error["code"], "server.feature_unsupported");
         assert!(error["detail"].as_str().unwrap().contains(args[0]));
+    }
+    let help = proxy.server.run(&["--help"]).await;
+    assert_success(&help);
+    assert!(help.stderr.is_empty());
+    let text = String::from_utf8_lossy(&help.stdout);
+    for description in [
+        "Manage your spaces",
+        "Manage a space's members",
+        "Read and manage a space's tasks",
+        "Find people to add to a space",
+    ] {
+        assert!(!text.contains(description), "{text}");
     }
 }
 

@@ -441,12 +441,14 @@ async fn task_plan_lists_queue_and_cancel_requires_reason() {
     assert_eq!(body(&canceled)["state"], "canceled");
     assert_eq!(body(&canceled)["state_reason"], "No longer needed");
     assert_removed_task_names(&server, &space, &id).await;
+    assert_human_task_plan(&server, &space).await;
 }
 
 async fn assert_removed_task_names(server: &Server, space: &str, id: &str) {
     for args in [
         vec!["task", "delete", id, "--space", space, "--yes", "--json"],
         vec!["task", "results", id, "--space", space, "--json"],
+        vec!["task", "scratchpad", id, "--space", space, "--json"],
         vec!["checkpoint", "delete", space, id, "0", "--yes", "--json"],
         vec!["task", "close", id, "--space", space, "--json"],
         vec![
@@ -475,4 +477,33 @@ async fn assert_hidden_tasks(server: &Server, space: &str, key: &str, mode: &str
             "not_found.generic",
         );
     }
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario reads the planned task ID from the API."
+)]
+async fn assert_human_task_plan(server: &Server, space: &str) {
+    let planned = server
+        .run(&[
+            "task",
+            "plan",
+            "--space",
+            space,
+            "--title",
+            "Human queued work",
+        ])
+        .await;
+    assert_success(&planned);
+    assert!(planned.stderr.is_empty());
+    let read = read_task(server, space, "T-3").await;
+    assert_eq!(read["title"], "Human queued work");
+    assert_eq!(read["state"], "planned");
+    assert_eq!(
+        String::from_utf8_lossy(&planned.stdout),
+        format!(
+            "Key: T-3\nTask ID: {}\nTitle: Human queued work\n",
+            read["task_id"].as_str().unwrap()
+        )
+    );
 }

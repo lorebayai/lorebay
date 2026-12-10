@@ -16,11 +16,8 @@ pub(crate) struct Space {
 impl Space {
     pub fn resolve(store: &Store, input: &str, group: &str) -> Result<Self> {
         let mut store = store.clone();
-        let slug = if let Some((namespace, slug)) = input.split_once('/') {
-            if slug.contains('/') {
-                return Err(invalid_space());
-            }
-            api_path(&[namespace, slug])?;
+        let slug = if input.contains('/') {
+            let (namespace, slug) = qualified_space(input)?;
             store.namespace = Some(namespace.to_owned());
             slug
         } else {
@@ -43,23 +40,9 @@ impl Space {
         if prefix.is_empty() {
             return Self::task(store, supplied, key);
         }
-        if !prefix.contains('/') {
-            return Err(invalid_reference());
-        }
+        let target = qualified_space(prefix).map_err(|_| invalid_reference())?;
         if let Some(supplied) = supplied {
-            let same_space = if supplied.contains('/') {
-                supplied == prefix
-            } else {
-                prefix
-                    .split_once('/')
-                    .is_some_and(|(_, slug)| slug == supplied)
-            };
-            if !same_space {
-                return Err(Failure::local(
-                    CLI_USAGE,
-                    "The reference and --space name different spaces.",
-                ));
-            }
+            check_reference_space(store, supplied, target)?;
         }
         let space = Self::resolve(store, prefix, "task")?;
         api_path(&[key])?;
@@ -110,4 +93,36 @@ fn missing_space() -> Failure {
         CLI_USAGE,
         "Supply --space namespace/space or a full text reference.",
     )
+}
+
+fn check_reference_space(store: &Store, supplied: &str, target: (&str, &str)) -> Result<()> {
+    let matches = if supplied.contains('/') {
+        qualified_space(supplied)? == target
+    } else {
+        api_path(&[supplied])?;
+        supplied == target.1
+            && match store.namespace.as_deref() {
+                Some(namespace) => namespace == target.0,
+                None => store
+                    .load()?
+                    .is_none_or(|entry| entry.namespace == target.0),
+            }
+    };
+    if matches {
+        Ok(())
+    } else {
+        Err(Failure::local(
+            CLI_USAGE,
+            "The reference and --space name different spaces.",
+        ))
+    }
+}
+
+fn qualified_space(input: &str) -> Result<(&str, &str)> {
+    let (namespace, slug) = input.split_once('/').ok_or_else(invalid_space)?;
+    if slug.contains('/') {
+        return Err(invalid_space());
+    }
+    api_path(&[namespace, slug])?;
+    Ok((namespace, slug))
 }
