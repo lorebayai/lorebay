@@ -938,9 +938,9 @@ export function GoalProposal({
         {change.fields.map((field, index) => (
           <div key={index}>
             <dt>
-              {field.field}
+              {field.field}{" "}
               {field.tag && (
-                <span className={css.aside}> {keepTogether(field.tag)}</span>
+                <span className={css.aside}>{keepTogether(field.tag)}</span>
               )}
             </dt>
             <dd>
