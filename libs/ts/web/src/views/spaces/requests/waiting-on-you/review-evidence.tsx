@@ -35,6 +35,7 @@ import {
   type RouteNavigation,
 } from "../../../../shell/route-navigation";
 import type { DecisionDetails, Request } from "../request";
+import { goalDate, money } from "../../goals/goal-page/goal-model";
 import { declineKnowledge, ReasonForm } from "./decision-reason";
 
 import { keepTogether } from "../../space-words";
@@ -92,14 +93,12 @@ function Evidence({
 }
 
 function TextLines({ lines }: { lines: readonly string[] }) {
-  return lines.length ? (
+  return (
     <ul className={css.lines}>
       {lines.map((line, index) => (
         <li key={index}>{line}</li>
       ))}
     </ul>
-  ) : (
-    <p>None stated.</p>
   );
 }
 
@@ -160,8 +159,8 @@ const confidenceLevels = { high: "High", medium: "Medium", low: "Low" };
 const fileRoles = { requested: "Requested", supporting: "Supporting" };
 const noneStated = "None stated";
 
-function NoneStated() {
-  return <span className={css.muted}>{noneStated}</span>;
+function NoneStated({ words = noneStated }: { words?: string }) {
+  return <span className={css.muted}>{words}</span>;
 }
 
 function newestFirst(outcomes: Verified["outcomes"]) {
@@ -677,62 +676,98 @@ export function KnowledgeProposal({
 type GoalRead = Extract<DecisionReview, { kind: "goal-terms" }>;
 type TermText = GoalRead["terms"]["outcome"];
 type TermValue = TermText | string | null;
-function TermWords({ value }: { value: TermValue }) {
-  if (value === null) return "None stated.";
+
+function TermWords({ value, none }: { value: TermValue; none?: string }) {
+  if (value === null) return <NoneStated words={none} />;
   if (typeof value === "string") return value;
   return value.parts.map((part, index) => (
     <span key={index}>
       {index > 0 && " "}
       {"quoted" in part ? (
         <>
-          <q>{part.quoted}</q> · {part.by.name}
+          <q>{part.quoted}</q> <span className={css.aside}>{part.by.name}</span>
         </>
       ) : (
-        <>{part.inferred} · Inferred</>
+        <>
+          <span className={css.inferred}>{part.inferred}</span>{" "}
+          <span className={css.aside}>inferred</span>
+        </>
       )}
     </span>
   ));
 }
 
+/** Keeps each part's author or "inferred" mark as emphasis, which a redline compares as one word. */
 function termText(value: TermValue) {
   if (typeof value === "string" || value === null) return value ?? "";
   return value.parts
-    .map((part) => ("quoted" in part ? part.quoted : part.inferred))
+    .map((part) =>
+      "quoted" in part
+        ? `“${part.quoted}” *(${part.by.name})*`
+        : `${part.inferred} *(inferred)*`,
+    )
     .join(" ");
 }
 
+/** A date as its month and day, with the year unless it and the date beside it are both in this one. */
+function deadline(value: TermValue, beside: TermValue = value): TermValue {
+  const now = new Date();
+  const [day, other] = [value, beside].map((date) =>
+    typeof date === "string" ? goalDate(date, now.getTime()) : undefined,
+  );
+  if (!day) return value;
+  const thisYear = String(now.getUTCFullYear());
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: [day, other ?? day].every((date) => date.startsWith(thisYear))
+      ? undefined
+      : "numeric",
+    timeZone: "UTC",
+  }).format(new Date(day));
+}
+
 function TermDifference({
+  field,
   before,
   after,
-  redline,
   headingLevel,
 }: {
+  field: string;
   before: TermValue;
   after: TermValue;
-  redline: boolean;
   headingLevel: EvidenceHeadingLevel;
 }) {
-  const words = (
-    <>
-      <TermWords value={before} /> → <TermWords value={after} />
-    </>
-  );
+  const term = field.toLowerCase();
+  const dated = term === "deadline";
+  const none = term === "budget" ? noBudget : undefined;
+  const oldText = termText(before);
+  const newText = termText(after);
   if (
-    !redline ||
+    oldText === newText ||
     ![before, after].some(
       (value) => value !== null && typeof value === "object",
     )
   )
-    return words;
-  const oldText = termText(before);
-  const newText = termText(after);
-  if (oldText === newText) return words;
+    return (
+      <>
+        <TermWords
+          value={dated ? deadline(before, after) : before}
+          none={none}
+        />
+        <span aria-hidden="true">{keepTogether(" → ")}</span>
+        <VisuallyHidden> becomes </VisuallyHidden>
+        <TermWords
+          value={dated ? deadline(after, before) : after}
+          none={none}
+        />
+      </>
+    );
   return (
     <DiffView
       path=""
       title=""
       changes={[{ byline: null, body: { before: oldText, after: newText } }]}
-      notice={words}
       surface="embedded"
       context="full"
       header="legend"
@@ -741,133 +776,174 @@ function TermDifference({
   );
 }
 
+const cadences = {
+  day: "Daily",
+  daily: "Daily",
+  week: "Weekly",
+  weekly: "Weekly",
+  two_weeks: "Every two weeks",
+  month: "Monthly",
+  monthly: "Monthly",
+};
+
+const noBudget = "No budget";
+
+function budgetAmount({ amount, unit }: { amount: number; unit: string }) {
+  return unit === "usd" ? money(amount) : `${amount.toLocaleString()} ${unit}`;
+}
+
+const goalHealth = {
+  on_track: "on",
+  at_risk: "risk",
+  off_track: "off",
+  blocked_goal: "blocked",
+  update_missing: "missing",
+  proposed: "proposed",
+} as const;
+const checkWords = {
+  passed: "Passed",
+  failed: "Failed",
+  claimed_pass: "Claimed pass",
+  not_checked: "Not checked",
+};
+const checkStates: Record<
+  Extract<
+    DecisionReview,
+    { kind: "goal" }
+  >["change"]["preview"]["checks"][number]["state"],
+  CheckPipState
+> = {
+  passed: "passed",
+  failed: "failed",
+  claimed_pass: "says",
+  not_checked: "unchecked",
+};
+
 export function GoalProposal({
   review,
-  previewPips = false,
   showPreview = true,
-  redline = false,
   headingLevel = 3,
 }: {
   headingLevel?: EvidenceHeadingLevel;
   review: Extract<DecisionReview, { kind: "goal" | "goal-terms" }>;
-  previewPips?: boolean;
   showPreview?: boolean;
-  redline?: boolean;
 }) {
   const Title = headingTags[headingLevel];
   const Sub = headingTags[headingLevel === 2 ? 3 : 4];
   if (review.kind === "goal-terms") {
     const { terms, owner } = review;
     return (
-      <section
-        aria-label="Proposed goal terms"
-        className={decisionCss.reviewEvidence}
-      >
-        <Title>Proposed terms · version {terms.version}</Title>
-        <dl>
-          <dt>Owner</dt>
-          <dd>{owner.name}</dd>
-          <dt>Budget</dt>
-          <dd>
-            {terms.budget ? (
-              <>
-                {terms.budget.amount} {terms.budget.unit}
-                {terms.period && ` per ${terms.period}`} ·{" "}
-                <TermWords value={terms.budget.words} />
-              </>
-            ) : (
-              "None stated."
-            )}
-          </dd>
-          <dt>Ask-first gates</dt>
-          <dd>
-            {terms.gates.length ? (
-              <ul>
-                {terms.gates.map((gate) => (
-                  <li key={gate.id}>
-                    <TermWords value={gate.wording} /> · {gate.person.name}
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              "None stated."
-            )}
-          </dd>
-          <dt>Checks</dt>
-          <dd>
-            <ol>
-              {terms.checks.map((check) => (
-                <li key={check.id}>
-                  <strong>{check.key}</strong> ·{" "}
-                  <TermWords value={check.wording} /> · {check.evidence_needed}
-                </li>
-              ))}
-            </ol>
-          </dd>
-          {terms.deadline && (
-            <>
-              <dt>Deadline</dt>
-              <dd>{terms.deadline}</dd>
-            </>
-          )}
-          {terms.period && (
-            <>
-              <dt>Period</dt>
-              <dd>{terms.period.replaceAll("_", " ")}</dd>
-            </>
-          )}
-          <dt>Cadence</dt>
-          <dd>{terms.cadence.replaceAll("_", " ")}</dd>
-          <dt>Outcome</dt>
-          <dd>
-            <TermWords value={terms.outcome} />
-          </dd>
-          <dt>Constraints</dt>
-          <dd>
-            <TermWords value={terms.constraints} />
-          </dd>
-        </dl>
+      <section aria-label="Proposed goal terms" className={css.review}>
+        <Title className={css.title}>
+          {keepTogether(`Proposed terms · version ${String(terms.version)}`)}
+        </Title>
+        <DescriptionList
+          className={css.facts}
+          items={[
+            { term: "Owner", description: owner.name },
+            {
+              term: "Budget",
+              description: terms.budget ? (
+                <>
+                  {budgetAmount(terms.budget)}
+                  {terms.period && ` per ${terms.period.replaceAll("_", " ")}`}
+                  <p>
+                    <TermWords value={terms.budget.words} />
+                  </p>
+                </>
+              ) : (
+                <NoneStated words={noBudget} />
+              ),
+            },
+            {
+              term: "Ask before",
+              description: terms.gates.length ? (
+                <ul className={css.items}>
+                  {terms.gates.map((gate) => (
+                    <li key={gate.id}>
+                      <TermWords value={gate.wording} />
+                      <p className={css.muted}>{gate.person.name} approves</p>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <NoneStated />
+              ),
+            },
+            {
+              term: "Checks",
+              description: (
+                <ul className={css.items}>
+                  {terms.checks.map((check) => (
+                    <li key={check.id} className={css.check}>
+                      <span className={css.key}>{check.key}</span>
+                      <span>
+                        <TermWords value={check.wording} />
+                      </span>
+                      <p className={css.muted}>
+                        Evidence:{" "}
+                        {check.evidence_needed.trim() || "a link or a note"}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              ),
+            },
+            ...(terms.deadline
+              ? [
+                  {
+                    term: "Deadline",
+                    description: <TermWords value={deadline(terms.deadline)} />,
+                  },
+                ]
+              : []),
+            {
+              term: terms.period ? "Period" : "Cadence",
+              description: cadences[terms.period ?? terms.cadence],
+            },
+            {
+              term: "Outcome",
+              description: <TermWords value={terms.outcome} />,
+            },
+            {
+              term: "Constraints",
+              description: <TermWords value={terms.constraints} />,
+            },
+          ]}
+        />
       </section>
     );
   }
   const { change } = review;
   const { agent, for: person, at } = change.proposed_by;
-  const checkStates: Record<
-    (typeof change.preview.checks)[number]["state"],
-    CheckPipState
-  > = {
-    passed: "passed",
-    failed: "failed",
-    claimed_pass: "says",
-    not_checked: "unchecked",
-  };
   return (
-    <section
-      aria-label="Proposed goal change"
-      className={decisionCss.reviewEvidence}
-    >
-      <Title>
-        {change.title} · version {change.version}
+    <section aria-label="Proposed goal change" className={css.review}>
+      <Title className={css.title}>
+        {keepTogether(`${change.title} · version ${String(change.version)}`)}
       </Title>
+      <ProposedBy
+        author={`${agent.name} (${agent.vendor.name})`}
+        person={person.name}
+        at={at}
+      />
       <p>
-        Proposed by {agent.name} ({agent.vendor.name}) for {person.name} ·{" "}
-        <time dateTime={at}>{at}</time>
+        {keepTogether(`${agent.name}’s rationale · `)}
+        <q>{change.rationale}</q>
       </p>
-      <p>
-        {agent.name}’s rationale · <q>{change.rationale}</q>
-      </p>
-      <dl>
+      <dl className={css.changes}>
         {change.fields.map((field, index) => (
           <div key={index}>
             <dt>
               {field.field}
-              {field.tag && <> · {field.tag}</>}
+              {field.tag && (
+                <span className={css.aside}> {keepTogether(field.tag)}</span>
+              )}
             </dt>
             <dd>
               <TermDifference
+                field={field.field}
                 before={field.before}
                 after={field.after}
-                redline={redline}
                 headingLevel={headingLevel}
               />
             </dd>
@@ -877,20 +953,21 @@ export function GoalProposal({
       {!!change.effects.length && <TextLines lines={change.effects} />}
       {showPreview && (
         <>
-          <Sub>After approval</Sub>
-          <p>
-            {[
-              change.preview.health?.replaceAll("_", " "),
-              change.preview.reason,
-            ]
-              .filter(Boolean)
-              .join(" · ")}
+          <Sub className={css.title}>After approval</Sub>
+          <p className={css.after}>
+            {change.preview.health && (
+              <StatusLabel
+                object="goal"
+                state={goalHealth[change.preview.health]}
+              />
+            )}
+            <span className={css.muted}>{change.preview.reason}</span>
           </p>
-          <ul>
+          <ul className={css.pips}>
             {change.preview.checks.map(({ key, state }) => (
               <li key={key}>
-                {previewPips && <CheckPip state={checkStates[state]} />} {key} ·{" "}
-                {state.replaceAll("_", " ")}
+                <CheckPip state={checkStates[state]} aria-hidden="true" /> {key}{" "}
+                <span className={css.muted}>{checkWords[state]}</span>
               </li>
             ))}
           </ul>

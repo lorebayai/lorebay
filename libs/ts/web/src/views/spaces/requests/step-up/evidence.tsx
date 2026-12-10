@@ -400,12 +400,7 @@ export function Evidence({
     case "goal-change": {
       const current = goalChangeFor(request);
       return current ? (
-        <GoalProposal
-          review={current.review}
-          previewPips
-          redline
-          headingLevel={2}
-        />
+        <GoalProposal review={current.review} headingLevel={2} />
       ) : null;
     }
     case "rule": {

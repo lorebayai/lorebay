@@ -120,11 +120,32 @@
   font: var(--type-body-sm);
 }
 
+.check {
+  display: grid;
+  grid-template-columns: minmax(2.25rem, max-content) minmax(0, 1fr);
+  gap: var(--space-3xs) var(--space-xs);
+}
+
+.check > .muted {
+  grid-column: 2;
+}
+
 .key {
   color: var(--color-on-surface-muted);
   font: var(--type-label-md);
   line-height: inherit;
   font-variant-numeric: tabular-nums;
+}
+
+.aside {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.inferred {
+  text-decoration: underline dotted;
+  text-decoration-color: var(--color-outline-strong);
+  text-underline-offset: 0.18em;
 }
 
 .outcomes {
@@ -133,6 +154,42 @@
   padding: var(--space-2xs);
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
+  list-style: none;
+}
+
+.changes {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.changes > div {
+  display: grid;
+  gap: var(--space-2xs);
+  padding-block-start: var(--space-sm);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.changes dt {
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-md);
+}
+
+.changes dd {
+  margin: 0;
+}
+
+.after {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs) var(--space-xs);
+}
+
+.pips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2xs) var(--space-md);
+  padding: 0;
   list-style: none;
 }
 
