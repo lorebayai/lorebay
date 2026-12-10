@@ -96,6 +96,11 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** the create-accounts migration adds an outside-session index
   and records first-sign-in and new-device history. Recreate disposable
   databases that already applied the earlier auth schema.
+- File and task deletion record each stored location in a durable bytes row
+  before deleting its owner; storage jobs remove the bytes.
+- **Breaking:** File content uses authenticated namespace upload and content
+  routes under the API base; `/files/{location}` and the server's signed URL
+  lifetime, upload size, concurrency and idle-timeout settings are removed.
 - **Breaking:** the device authorization answer names
   `<web base>/sign-in/code` and `…?code=<user code>`, the app's code page;
   `lorebayd` serves no device verification page.
@@ -391,6 +396,17 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** Core removes the URL `FileStorage` port and its operations,
+  `PendingFileDeletions` and upload presentation settings. `finish_write` takes
+  records alone. File starts, parts, reports and downloads use `FileStreams`;
+  file answers include `role` and optional `text`. Parts and reports identify
+  stores by ID with a checked file path; content reads take `ByteRange`.
+  The server and Web API remove `LocalDirectory` and `LocalFiles`; storage
+  removes `FileOperation`, `storage_directory`, `load_key`, `sign` and
+  `verify`.
+- **Breaking:** MCP `create_file` requires `size`; `complete_file` takes
+  `store_id` and `sent`; `get_file_url` returns an authenticated `download`
+  content address.
 - **Breaking:** remove the legacy agent-file cleanup jobs, tables and
   operations, the server settings `abandoned_file_lifetime_seconds`,
   `orphaned_file_lifetime_seconds` and `file_cleanup_interval_seconds`,

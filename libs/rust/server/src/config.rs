@@ -44,22 +44,6 @@ pub struct ServerConfig {
     pub web_process_url: Option<String>,
     /// None uses an empty user list; a path loads a nonempty YAML or JSON users file.
     pub users_file: Option<PathBuf>,
-    // TODO(#350): replace signed URLs with BlobStore operations.
-    /// Lifetime in seconds of signed upload and download URLs.
-    #[builder(default = DEFAULT_UPLOAD_URL_LIFETIME_SECONDS)]
-    pub upload_url_lifetime_seconds: u64,
-    // TODO(#350): move upload limits to BlobStore.
-    /// Maximum upload size in bytes.
-    #[builder(default = MAX_UPLOAD_SIZE_BYTES)]
-    pub upload_size_limit_bytes: u64,
-    // TODO(#350): move upload admission to BlobStore.
-    /// Maximum concurrent local uploads; must be positive.
-    #[builder(default = DEFAULT_UPLOAD_CONCURRENCY_LIMIT)]
-    pub upload_concurrency_limit: u32,
-    // TODO(#350): move upload timeouts to BlobStore.
-    /// Maximum wait in seconds for the next upload chunk.
-    #[builder(default = DEFAULT_UPLOAD_IDLE_TIMEOUT_SECONDS)]
-    pub upload_idle_timeout_seconds: u64,
     #[builder(default = DEFAULT_CREDENTIAL_CLEANUP_INTERVAL_SECONDS)]
     pub credential_cleanup_interval_seconds: u64,
     pub audit: bool,
@@ -168,7 +152,6 @@ impl ServerConfig {
         }
         self.validate_durations()?;
         self.timers.validate()?;
-        self.validate_upload()?;
         self.validate_device()?;
         self.validate_registration()?;
         self.web_process_origin()?;
@@ -253,31 +236,6 @@ impl ServerConfig {
                 ));
             }
             _ => {}
-        }
-        Ok(())
-    }
-
-    fn validate_upload(&self) -> Result<(), SectionsError> {
-        if !(1..=MAX_DURATION_SECONDS).contains(&self.upload_idle_timeout_seconds) {
-            return Err(invalid(
-                "upload_idle_timeout_seconds",
-                "must be between 1 and 315360000 seconds",
-            ));
-        }
-        if !(1..=MAX_DURATION_SECONDS).contains(&self.upload_url_lifetime_seconds) {
-            return Err(invalid(
-                "upload_url_lifetime_seconds",
-                "must be between 1 and 315360000 seconds",
-            ));
-        }
-        if !(1..=MAX_UPLOAD_SIZE_BYTES).contains(&self.upload_size_limit_bytes) {
-            return Err(invalid(
-                "upload_size_limit_bytes",
-                "must be between 1 and 5000000000 bytes",
-            ));
-        }
-        if self.upload_concurrency_limit == 0 {
-            return Err(invalid("upload_concurrency_limit", "must be positive"));
         }
         Ok(())
     }
@@ -403,10 +361,6 @@ const DEFAULT_BIND: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST)
 const DEFAULT_DATA_DIRECTORY: &str = "data";
 const DEFAULT_ORG_NAME: &str = "Team";
 const DEFAULT_ORG_SLUG: &str = "team";
-const DEFAULT_UPLOAD_URL_LIFETIME_SECONDS: u64 = 900;
-const MAX_UPLOAD_SIZE_BYTES: u64 = 5_000_000_000;
-const DEFAULT_UPLOAD_CONCURRENCY_LIMIT: u32 = 4;
-const DEFAULT_UPLOAD_IDLE_TIMEOUT_SECONDS: u64 = 30;
 
 const MAX_DURATION_SECONDS: u64 = 315_360_000;
 

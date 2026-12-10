@@ -1,6 +1,5 @@
 use std::array;
 use std::collections::BTreeMap;
-use std::fs;
 use std::future::ready;
 use std::net::SocketAddr;
 use std::path::Path;
@@ -20,20 +19,18 @@ use lorebay_auth::{
     WEB_API_SURFACE, begin_org_write, caller_resolver, delete_account, token_verifier,
 };
 use lorebay_core::{
-    Allowance, CallContext, CallOperation, Caller, CallerPolicy, FileStorage, NewSpace,
-    OperationWriteRecord, PersonDetails, RecordRef, Refs, Refusal, RefusalKind, SpaceRole,
-    TenantDetails, TenantError, TenantKind, TenantSlug, UploadSpec, WriteOperation, WriteScope,
-    add_person, change_tenant, create_space_as_owner, delete_tenant, people_in_tenant, read_role,
-    resolve_space,
+    Allowance, CallContext, CallOperation, Caller, CallerPolicy, NewSpace, OperationWriteRecord,
+    PersonDetails, RecordRef, Refs, Refusal, RefusalKind, SpaceRole, TenantDetails, TenantError,
+    TenantKind, TenantSlug, WriteOperation, WriteScope, add_person, change_tenant,
+    create_space_as_owner, delete_tenant, people_in_tenant, read_role, resolve_space,
 };
 use lorebay_database::{Database, DatabaseOptions, is_database_timeout};
 use lorebay_http::{ClientIp, ListenerKind, ProblemSettings, RateLimitStore, apply_problems};
 use lorebay_jobs::ProcessRole;
 use lorebay_problem::ExitCodes;
-use lorebay_server::{HostRoute, Listener, LocalDirectory, ServerCommand};
+use lorebay_server::{HostRoute, Listener, ServerCommand};
 use lorebay_storage::{ErasureRegistry, KeyProvider, purge_functions};
 use lorebay_types::{Parts, Surface};
-use lorebay_web_api::LocalFilesError;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, Func, LockBehavior, LockType, Query};
 use sea_orm::{
@@ -1606,11 +1603,7 @@ async fn sync_people_keeps_active_identity_after_direct_person_writer_commits() 
             .await?;
         let syncing = sync_against_writer(actor, users, &observer, &tenant).await?;
         auth.library
-            .finish_write(
-                transaction,
-                &outcome.records,
-                Some(outcome.pending_deletions),
-            )
+            .finish_write(transaction, &outcome.records)
             .await?;
         syncing.await??;
         assert_sync_keeps_person(&auth, &original).await?;
@@ -2511,7 +2504,7 @@ async fn credential_refusal(
     Ok(target)
 }
 
-async fn mounted_request(
+pub(super) async fn mounted_request(
     address: SocketAddr,
     call: (&str, &str, Option<&str>, &str, &str),
 ) -> String {
@@ -2533,7 +2526,7 @@ async fn mounted_request(
     }).await.unwrap()
 }
 
-fn mounted_body(response: &str, status: u16) -> Value {
+pub(super) fn mounted_body(response: &str, status: u16) -> Value {
     assert!(
         response.starts_with(&format!("HTTP/1.1 {status} ")),
         "{response}"
@@ -2560,20 +2553,19 @@ async fn mounted_callers_and_signed_files_keep_active_outcomes() {
         let address = mounted.public;
         let json_header = "Content-Type: application/json\r\n";
         let space = mounted_body(&mounted_request(address, ("POST", "/api/v1/namespaces/team/spaces", Some(&person), json_header, &json!({"name":"Team","summary":"Shared work"}).to_string())).await, 201);
-        let space_path = format!("/api/v1/spaces/{}", space["slug"].as_str().unwrap());
+        let space_path = format!("/api/v1/namespaces/team/spaces/{}", space["slug"].as_str().unwrap());
         let task_path = format!("/api/v1/namespaces/team/spaces/{}/tasks", space["slug"].as_str().unwrap());
         let task = mounted_body(&mounted_request(address, ("POST", &task_path, Some(agent), json_header, &json!({"title":"File work"}).to_string())).await, 201);
-        let files = format!("{space_path}/tasks/{}/files", task["task_id"].as_str().unwrap());
-        let registered = mounted_body(&mounted_request(address, ("POST", &files, Some(agent), json_header, &json!({"file_name":"report.txt","summary":"The report"}).to_string())).await, 201);
-        let file = &registered["data"];
+        let files = format!("{space_path}/tasks/{}/upload", task["task_id"].as_str().unwrap());
+        let registered = mounted_body(&mounted_request(address, ("POST", &files, Some(agent), json_header, &json!({"name":"report.txt","description":"The report","size":12}).to_string())).await, 201);
+        let file = &registered;
         let file_content = "File content";
-        let uploaded = mounted_upload(address, file, file_content).await?;
-        assert!(uploaded.starts_with("HTTP/1.1 201 "), "{uploaded}");
-        let key = file["key"].as_str().unwrap();
-        mounted_body(&mounted_request(address, ("POST", &format!("{files}/{key}/complete"), Some(agent), json_header, "null")).await, 200);
-        let download = mounted_body(&mounted_request(address, ("GET", &format!("{space_path}/files/{key}/url"), Some(&person), "", "")).await, 200);
-        let download = Url::parse(download["data"]["url"].as_str().unwrap())?;
-        let content = mounted_request(address, ("GET", &download[Position::BeforePath..], None, "", "")).await;
+        let uploaded = mounted_upload(address, agent, file, file_content).await?;
+        assert!(uploaded.starts_with("HTTP/1.1 200 "), "{uploaded}");
+        let key = file["file"]["id"].as_str().unwrap();
+        mounted_body(&mounted_request(address, ("POST", &format!("{}&sent=12", file["upload"].as_str().unwrap().trim_start_matches("http://127.0.0.1:8080")), Some(agent), "", "")).await, 201);
+        let download = Url::parse(&format!("http://{address}{space_path}/files/{key}/content"))?;
+        let content = mounted_request(address, ("GET", &download[Position::BeforePath..], Some(agent), "", "")).await;
         assert!(content.starts_with("HTTP/1.1 200 "), "{content}");
         assert_eq!(content.split_once("\r\n\r\n").unwrap().1, file_content);
         let tools = mounted_body(&mounted_request(address, ("POST", "/mcp", Some(agent), MCP_HEADERS, MCP_TOOLS)).await, 200);
@@ -2600,30 +2592,27 @@ async fn mounted_callers_and_signed_files_refuse_after_org_deletion() {
         let address = mounted.public;
         let json_header = "Content-Type: application/json\r\n";
         let space = mounted_body(&mounted_request(address, ("POST", "/api/v1/namespaces/team/spaces", Some(&person), json_header, &json!({"name":"Team","summary":"Shared work"}).to_string())).await, 201);
-        let space_path = format!("/api/v1/spaces/{}", space["slug"].as_str().unwrap());
+        let space_path = format!("/api/v1/namespaces/team/spaces/{}", space["slug"].as_str().unwrap());
         let task_path = format!("/api/v1/namespaces/team/spaces/{}/tasks", space["slug"].as_str().unwrap());
         let task = mounted_body(&mounted_request(address, ("POST", &task_path, Some(agent), json_header, &json!({"title":"File work"}).to_string())).await, 201);
-        let files = format!("{space_path}/tasks/{}/files", task["task_id"].as_str().unwrap());
-        let registered = mounted_body(&mounted_request(address, ("POST", &files, Some(agent), json_header, &json!({"file_name":"report.txt","summary":"The report"}).to_string())).await, 201);
-        let file = &registered["data"];
-        let upload = Url::parse(file["upload_url"].as_str().unwrap())?;
-        let headers = file["headers"].as_object().unwrap().iter().map(|(key, value)| format!("{key}: {}\r\n", value.as_str().unwrap())).collect::<String>();
+        let files = format!("{space_path}/tasks/{}/upload", task["task_id"].as_str().unwrap());
+        let registered = mounted_body(&mounted_request(address, ("POST", &files, Some(agent), json_header, &json!({"name":"report.txt","description":"The report","size":12}).to_string())).await, 201);
+        let file = &registered;
         let file_content = "File content";
-        let uploaded = mounted_request(address, ("PUT", &upload[Position::BeforePath..], None, &headers, file_content)).await;
-        assert!(uploaded.starts_with("HTTP/1.1 201 "), "{uploaded}");
-        let key = file["key"].as_str().unwrap();
-        mounted_body(&mounted_request(address, ("POST", &format!("{files}/{key}/complete"), Some(agent), json_header, "null")).await, 200);
-        let download = mounted_body(&mounted_request(address, ("GET", &format!("{space_path}/files/{key}/url"), Some(&person), "", "")).await, 200);
-        let download = Url::parse(download["data"]["url"].as_str().unwrap())?;
-        let content = mounted_request(address, ("GET", &download[Position::BeforePath..], None, "", "")).await;
+        let uploaded = mounted_upload(address, agent, file, file_content).await?;
+        assert!(uploaded.starts_with("HTTP/1.1 200 "), "{uploaded}");
+        let key = file["file"]["id"].as_str().unwrap();
+        mounted_body(&mounted_request(address, ("POST", &format!("{}&sent=12", file["upload"].as_str().unwrap().trim_start_matches("http://127.0.0.1:8080")), Some(agent), "", "")).await, 201);
+        let download = Url::parse(&format!("http://{address}{space_path}/files/{key}/content"))?;
+        let content = mounted_request(address, ("GET", &download[Position::BeforePath..], Some(agent), "", "")).await;
         assert!(content.starts_with("HTTP/1.1 200 "), "{content}");
         assert_eq!(content.split_once("\r\n\r\n").unwrap().1, file_content);
         let tools = mounted_body(&mounted_request(address, ("POST", "/mcp", Some(agent), MCP_HEADERS, MCP_TOOLS)).await, 200);
         assert!(!tools["result"]["tools"].as_array().unwrap().is_empty());
-        let pending = mounted_body(&mounted_request(address, ("POST", &files, Some(agent), json_header, &json!({"file_name":"pending.txt","summary":"Pending report"}).to_string())).await, 201);
-        let pending = &pending["data"];
-        let pending_url = Url::parse(pending["upload_url"].as_str().unwrap())?;
-        let pending_headers = pending["headers"].as_object().unwrap().iter().map(|(key, value)| format!("{key}: {}\r\n", value.as_str().unwrap())).collect::<String>();
+        let pending = mounted_body(&mounted_request(address, ("POST", &files, Some(agent), json_header, &json!({"name":"pending.txt","description":"Pending report","size":12}).to_string())).await, 201);
+        let pending = &pending;
+        let pending_url = Url::parse(&format!("{}&offset=0", pending["upload"].as_str().unwrap()))?;
+        let pending_headers = "Content-Type: application/octet-stream\r\n";
         let login = credential_body(credential_request(&auth, (Method::POST, "/sign-in", json!({"username":"alice","password":PASSWORD}), None)).await?, StatusCode::OK).await?;
         let retained = sign_in_rows(&auth).await?;
         let org = auth.org_tenant.get().context("missing org")?;
@@ -2669,16 +2658,14 @@ async fn mounted_callers_and_signed_files_refuse_after_org_deletion() {
             ("GET", "/api/v1/namespaces/team/spaces", Some(person.as_str()), "", ""),
             ("POST", task_path.as_str(), Some(agent), json_header, r#"{"title":"Refused"}"#),
             ("POST", "/mcp", Some(agent), MCP_HEADERS, MCP_TOOLS),
-            ("GET", &download[Position::BeforePath..], None, "", ""),
-            ("PUT", &pending_url[Position::BeforePath..], None, pending_headers.as_str(), "Refused bytes"),
+            ("GET", &download[Position::BeforePath..], Some(agent), "", ""),
+            ("POST", &pending_url[Position::BeforePath..], Some(agent), pending_headers, "Refused bytes"),
         ] {
             let response = mounted_request(address, call).await;
             assert!(response.to_ascii_lowercase().contains("content-type: application/problem+json"), "{response}");
             assert_eq!(mounted_body(&response, 404)["code"], "not_found.generic");
             assert!(!response.contains(file_content));
         }
-        assert_eq!(fs::read_dir(fixture.config.data_directory.join("agent_files"))?.count(), 1);
-        assert_eq!(fs::read_dir(fixture.config.data_directory.join("uploads"))?.count(), 0);
         for (method, path) in [(Method::GET, AGENTS), (Method::POST, "/namespaces/team/agents/Worker/disconnect")] {
             let response = credential_request(&auth, (method, path, json!({}), Some(&person))).await?;
             assert_eq!(response.headers()["content-type"], "application/problem+json");
@@ -2689,17 +2676,25 @@ async fn mounted_callers_and_signed_files_refuse_after_org_deletion() {
     fixture.close().await;
 }
 
-async fn mounted_upload(address: SocketAddr, file: &Value, body: &str) -> Result<String> {
-    let upload = Url::parse(file["upload_url"].as_str().context("missing upload URL")?)?;
-    let headers = file["headers"]
-        .as_object()
-        .context("missing upload headers")?
-        .iter()
-        .map(|(key, value)| format!("{key}: {}\r\n", value.as_str().unwrap()))
-        .collect::<String>();
+async fn mounted_upload(
+    address: SocketAddr,
+    agent: &str,
+    file: &Value,
+    body: &str,
+) -> Result<String> {
+    let upload = Url::parse(&format!(
+        "{}&offset=0",
+        file["upload"].as_str().context("missing upload address")?
+    ))?;
     Ok(mounted_request(
         address,
-        ("PUT", &upload[Position::BeforePath..], None, &headers, body),
+        (
+            "POST",
+            &upload[Position::BeforePath..],
+            Some(agent),
+            "Content-Type: application/octet-stream\r\n",
+            body,
+        ),
     )
     .await)
 }
@@ -2739,7 +2734,7 @@ async fn mark_tenant_deleted(auth: &AuthState) -> Result<()> {
 }
 
 async fn signed_files_refuse_deleted_tenant(
-    fixture: &Fixture,
+    _fixture: &Fixture,
     mounted: &Mounted,
     files: &str,
     agent: &str,
@@ -2754,50 +2749,27 @@ async fn signed_files_refuse_deleted_tenant(
                 files,
                 Some(agent),
                 "Content-Type: application/json\r\n",
-                &json!({"file_name":"pending.txt","summary":"Pending upload"}).to_string(),
+                &json!({"name":"pending.txt","description":"Pending upload","size":12}).to_string(),
             ),
         )
         .await,
         201,
     );
-    let pending = &pending["data"];
-    let upload = Url::parse(
-        pending["upload_url"]
-            .as_str()
-            .context("missing upload URL")?,
-    )?;
-    let location = upload
-        .path()
-        .strip_prefix("/files/")
-        .context("missing file location")?;
-    let directory = LocalDirectory::open(&fixture.config, 100).await?;
-    let unregistered = Uuid::now_v7().to_string();
-    let legacy = directory
-        .upload_url(UploadSpec {
-            location: &unregistered,
-            lifetime: mounted.auth.library.settings().upload_url_lifetime,
-        })
-        .await?;
     mark_tenant_deleted(&mounted.auth).await?;
     let response = mounted_request(
         address,
-        ("GET", &download[Position::BeforePath..], None, "", ""),
+        (
+            "GET",
+            &download[Position::BeforePath..],
+            Some(agent),
+            "",
+            "",
+        ),
     )
     .await;
     assert_mounted_tenant_refusal(&response);
-    let response = mounted_upload(address, pending, "Refused bytes").await?;
+    let response = mounted_upload(address, agent, &pending, "Refused bytes").await?;
     assert_mounted_tenant_refusal(&response);
-    assert!(matches!(
-        directory.open_download(location).await,
-        Err(LocalFilesError::NotFound)
-    ));
-    let body = "Unregistered content";
-    let response = mounted_upload(address, &serde_json::to_value(legacy)?, body).await?;
-    assert!(response.starts_with("HTTP/1.1 201 "), "{response}");
-    let (mut stored, _) = directory.open_download(&unregistered).await?;
-    let mut content = String::new();
-    stored.read_to_string(&mut content).await?;
-    assert_eq!(content, body);
     Ok(())
 }
 
@@ -2931,4 +2903,38 @@ fn assert_mounted_account_deleted(response: &str, expected_challenge: &str) {
         assert!(www_auth.starts_with(expected_challenge), "{www_auth}");
     }
     assert_eq!(problem["code"], "caller.account_deleted");
+}
+
+pub(super) async fn stored_content(fixture: &Fixture) -> Result<(String, String)> {
+    let mut stored = None;
+    with_mounted_with(fixture, ProcessRole::Serve, Vec::new(), async |mounted| {
+        let address = mounted.public;
+        let json_header = "Content-Type: application/json\r\n";
+        let login = mounted_body(&mounted_request(address,("POST","/api/v1/sign-in",None,json_header,
+            &json!({"username":"alice","password":"test-password"}).to_string())).await,200);
+        let person = login["access_token"].as_str().context("missing person token")?;
+        let client = mounted_body(&mounted_request(address,("POST","/api/oauth/register",None,json_header,
+            &json!({"client_name":"Worker","redirect_uris":[CREDENTIAL_REDIRECT],"token_endpoint_auth_method":"none"}).to_string())).await,201);
+        let client = client["client_id"].as_str().context("missing client")?;
+        let decision = mounted_body(&mounted_request(address,("POST","/api/v1/authorization-decision",Some(person),json_header,
+            &credential_authorization(&mounted.auth,client).to_string())).await,200);
+        let redirect = Url::parse(decision["redirect_url"].as_str().context("missing redirect")?)?;
+        let code = redirect.query_pairs().find(|(key,_)|key=="code").context("missing code")?.1.into_owned();
+        let form = form_urlencoded::Serializer::new(String::new()).extend_pairs([
+            ("grant_type", "authorization_code"), ("client_id", client), ("code", &code),
+            ("redirect_uri", CREDENTIAL_REDIRECT), ("code_verifier", CREDENTIAL_VERIFIER),
+        ]).finish();
+        let tokens = mounted_body(&mounted_request(address,("POST","/api/oauth/token",None,
+            "Content-Type: application/x-www-form-urlencoded\r\n", &form)).await,200);
+        let agent = tokens["access_token"].as_str().context("missing agent")?;
+        mounted_body(&mounted_request(address,("POST","/api/v1/namespaces/team/spaces",Some(person),json_header,
+            r#"{"name":"Team","summary":"Shared work"}"#)).await,201);
+        let task = mounted_body(&mounted_request(address,("POST","/api/v1/namespaces/team/spaces/team/tasks",Some(agent),json_header,
+            r#"{"title":"Unavailable keys"}"#)).await,201);
+        let file = mounted_body(&mounted_request(address,("POST",&format!("/api/v1/namespaces/team/spaces/team/tasks/{}/upload",task["task_id"].as_str().unwrap()),Some(agent),json_header,
+            r#"{"name":"report.txt","description":"Stored content","size":4,"content":"file","encoding":"utf-8"}"#)).await,201);
+        stored = Some((person.to_owned(),format!("/api/v1/namespaces/team/spaces/team/files/{}/content",file["id"].as_str().unwrap())));
+        Ok(())
+    }).await?;
+    stored.context("missing stored content")
 }

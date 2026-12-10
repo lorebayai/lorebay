@@ -94,7 +94,7 @@ Loopback ports 8080, 8081 and 8082 must be free; select `--version` explicitly.
 The installer generates `identity.hash_key` once in `/etc/lorebay/lorebayd.json`
 (`root:lorebay`, 0640); back it up. nginx forwards IPs; trust is 127.0.0.1.
 nginx uses default bases and three app budgets of 1000. Custom API prefixes
-must update login, registration, device and verification maps in
-[nginx.conf.in](../common/nginx.conf.in); web prefixes also move `/files/`.
-Match `client_max_body_size` to `upload_size_limit_bytes`; run `nginx -t`
-before reload. [All keys](../../services/daemon/README.md#configuration).
+update the content upload location and login, registration, device and
+verification maps in [nginx.conf.in](../common/nginx.conf.in). Keep its 9 MiB
+body limit for 8 MiB parts; run `nginx -t` before reload.
+[All keys](../../services/daemon/README.md#configuration).

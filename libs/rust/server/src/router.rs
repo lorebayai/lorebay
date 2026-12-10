@@ -102,7 +102,6 @@ pub(crate) const OSS_ROUTES: &[&str] = &[
     "/.well-known/oauth-authorization-server",
     "/mcp",
     "/.well-known/oauth-protected-resource/mcp",
-    "/files/{location}",
     "/healthz",
     "/readyz",
 ];
@@ -258,6 +257,7 @@ fn branches(
         gate(
             lorebay_auth::routes()
                 .merge(lorebay_web_api::routes())
+                .merge(file_routes())
                 .merge(gate(
                     lorebay_auth::profile_routes(),
                     state,
@@ -272,7 +272,7 @@ fn branches(
         .merge(lorebay_live::routes())
         .merge(lorebay_notifications::routes()),
     );
-    let mut web = file_routes();
+    let mut web = Router::new();
     for route in host_routes
         .into_iter()
         .filter(|route| route.listener == listener)

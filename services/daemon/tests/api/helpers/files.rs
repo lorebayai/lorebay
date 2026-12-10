@@ -13,33 +13,39 @@ pub fn file_url(server: &Server, url: &str) -> Url {
     url
 }
 
-pub async fn upload(server: &Server, registered: &Value, bytes: &'static str) -> Response {
-    let mut request = server
+pub async fn upload(
+    server: &Server,
+    agent: &Value,
+    store: &Value,
+    bytes: &'static str,
+) -> Response {
+    server
         .client
-        .put(file_url(server, registered["upload_url"].as_str().unwrap()))
-        .body(bytes);
-    for (name, value) in registered["headers"].as_object().unwrap() {
-        request = request.header(name, value.as_str().unwrap());
-    }
-    request
+        .post(format!("{}&offset=0", store["upload"].as_str().unwrap()))
+        .bearer_auth(agent["access_token"].as_str().unwrap())
+        .header("content-type", "application/octet-stream")
+        .body(bytes)
         .send()
         .await
-        .map_err(|_| "upload request failed")
         .unwrap()
 }
 
-pub async fn upload_ok(server: &Server, registered: &Value, bytes: &'static str) {
-    let response = upload(server, registered, bytes).await;
-    assert_eq!(response.status(), StatusCode::CREATED);
-    assert!(response.bytes().await.unwrap().is_empty());
+pub async fn upload_ok(server: &Server, agent: &Value, store: &Value, bytes: &'static str) {
+    let response = upload(server, agent, store, bytes).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.json::<Value>().await.unwrap()["received"],
+        bytes.len()
+    );
 }
 
-pub async fn raw_upload(server: &Server, url: &str, extra: &str) -> TcpStream {
+pub async fn raw_upload(server: &Server, agent: &Value, url: &str, extra: &str) -> TcpStream {
     let url = Url::parse(url).unwrap();
     let mut stream = TcpStream::connect(server.address).await.unwrap();
-    let path = format!("{}?{}", url.path(), url.query().unwrap());
+    let path = format!("{}?{}&offset=0", url.path(), url.query().unwrap());
+    let token = agent["access_token"].as_str().unwrap();
     let headers = format!(
-        "PUT {path} HTTP/1.1\r\nHost: {}\r\nIf-None-Match: *\r\nExpect: 100-continue\r\n{extra}\r\n",
+        "POST {path} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/octet-stream\r\nExpect: 100-continue\r\n{extra}\r\n",
         server.address
     );
     stream.write_all(headers.as_bytes()).await.unwrap();
@@ -50,8 +56,7 @@ pub async fn read_headers(stream: &mut TcpStream) -> String {
     timeout(TEST_TIMEOUT, async {
         let mut bytes = Vec::new();
         while !bytes.ends_with(b"\r\n\r\n") {
-            let byte = stream.read_u8().await.unwrap();
-            bytes.push(byte);
+            bytes.push(stream.read_u8().await.unwrap());
         }
         String::from_utf8(bytes).unwrap()
     })
@@ -59,10 +64,11 @@ pub async fn read_headers(stream: &mut TcpStream) -> String {
     .unwrap()
 }
 
-pub async fn held_upload(server: &Server, registered: &Value) -> TcpStream {
+pub async fn held_upload(server: &Server, agent: &Value, store: &Value) -> TcpStream {
     let mut stream = raw_upload(
         server,
-        registered["upload_url"].as_str().unwrap(),
+        agent,
+        store["upload"].as_str().unwrap(),
         "Content-Length: 4\r\n",
     )
     .await;

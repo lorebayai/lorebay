@@ -18,6 +18,10 @@ pub struct Model {
     pub file_name: String,
     #[sea_orm(column_type = "Text")]
     pub summary: String,
+    #[sea_orm(column_type = "Text")]
+    pub role: String,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub text: Option<String>,
     #[sea_orm(column_type = "Text", unique)]
     pub storage_key: String,
     pub size: Option<i64>,
@@ -25,11 +29,11 @@ pub struct Model {
     pub completed_at: Option<DateTimeWithTimeZone>,
     pub refused_at: Option<DateTimeWithTimeZone>,
     pub scanned: bool,
-    pub declared_size: Option<i64>,
+    pub declared_size: i64,
     pub received: i64,
     #[sea_orm(column_type = "JsonBinary", nullable)]
     pub multipart: Option<Json>,
-    pub expires_at: Option<DateTimeWithTimeZone>,
+    pub expires_at: DateTimeWithTimeZone,
     #[sea_orm(column_type = "Text", nullable)]
     pub end_code: Option<String>,
 }

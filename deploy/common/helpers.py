@@ -145,7 +145,6 @@ def render(
     domain,
     tls=TLS,
     upstream="127.0.0.1:8080",
-    upload_limit=5000000000,
     connection_limit=CONNECTION_LIMIT,
 ):
     text = (HERE / "nginx.conf.in").read_text()
@@ -158,7 +157,6 @@ def render(
         "DOMAIN": domain,
         "TLS": tls,
         "UPSTREAM": upstream,
-        "UPLOAD_LIMIT": upload_limit,
         "ACCESS_LOG": "access_log /var/log/nginx/access.log lorebay_redacted;",
         "CONNECTION_LIMIT": limit,
     }.items():

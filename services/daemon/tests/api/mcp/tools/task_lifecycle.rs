@@ -196,7 +196,7 @@ async fn claim_task_takes_over_and_old_holder_completes_upload() {
         &server,
         &agent,
         "create_file",
-        json!({"task_id":task["task_id"],"file_name":"report.txt","summary":"Report"}),
+        json!({"task_id":task["task_id"],"file_name":"report.txt","summary":"Report","size":12}),
     )
     .await;
     assert_eq!(
@@ -215,12 +215,12 @@ async fn claim_task_takes_over_and_old_holder_completes_upload() {
     assert_eq!(held["state"], "waiting");
     transition(&server, &peer, &task, "working", None).await;
     assert_eq!(held["holder"], "Continuing agent");
-    upload_ok(&server, &file, "Report bytes").await;
+    upload_ok(&server, &agent, &file, "Report bytes").await;
     let complete = call(
         &server,
         &agent,
         "complete_file",
-        json!({"task_id":task["task_id"],"key":file["key"]}),
+        json!({"store_id":file["id"],"sent":12}),
     )
     .await;
     assert_eq!(complete["size"], 12);
@@ -309,7 +309,7 @@ async fn assert_non_holder_refusals(server: &Server, peer: &Value, task: &Value)
         ("add_checkpoint", json!({"content":"Wrong writer"})),
         (
             "create_file",
-            json!({"file_name":"wrong.txt","summary":"Wrong writer"}),
+            json!({"file_name":"wrong.txt","summary":"Wrong writer","size":0}),
         ),
         ("update_task", json!({"result":"Wrong writer"})),
     ] {

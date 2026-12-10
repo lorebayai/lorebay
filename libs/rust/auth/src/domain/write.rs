@@ -1,4 +1,4 @@
-use lorebay_core::{LibraryState, OperationWriteRecord, PendingFileDeletions, WriteOutcome};
+use lorebay_core::{LibraryState, OperationWriteRecord, WriteOutcome};
 use sea_orm::DatabaseTransaction;
 use typed_builder::TypedBuilder;
 
@@ -8,8 +8,6 @@ pub(crate) struct PreparedWrite<T> {
     pub value: T,
     #[builder(default = Vec::new())]
     pub records: Vec<OperationWriteRecord>,
-    #[builder(default = None)]
-    pub pending_deletions: Option<PendingFileDeletions>,
 }
 
 impl<T> PreparedWrite<T> {
@@ -17,23 +15,17 @@ impl<T> PreparedWrite<T> {
         Self {
             value,
             records: Vec::new(),
-            pending_deletions: None,
         }
     }
 
     pub(crate) fn records(value: T, records: Vec<OperationWriteRecord>) -> Self {
-        Self {
-            value,
-            records,
-            pending_deletions: None,
-        }
+        Self { value, records }
     }
 
     pub(super) fn with_value<U>(self, value: U) -> PreparedWrite<U> {
         PreparedWrite {
             value,
             records: self.records,
-            pending_deletions: self.pending_deletions,
         }
     }
 }
@@ -43,7 +35,6 @@ impl<T> From<WriteOutcome<T>> for PreparedWrite<T> {
         Self {
             value: outcome.value,
             records: outcome.records,
-            pending_deletions: Some(outcome.pending_deletions),
         }
     }
 }
@@ -59,9 +50,7 @@ where
 {
     match result {
         Ok(prepared) => {
-            library
-                .finish_write(transaction, &prepared.records, prepared.pending_deletions)
-                .await?;
+            library.finish_write(transaction, &prepared.records).await?;
             Ok(prepared.value)
         }
         Err(error) => {

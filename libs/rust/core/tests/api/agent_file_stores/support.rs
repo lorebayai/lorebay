@@ -7,7 +7,9 @@ use std::{env, fs};
 
 use chrono::{DateTime, Utc};
 use futures_util::{FutureExt, StreamExt, TryStream, TryStreamExt, future::BoxFuture, stream};
-use lorebay_core::{AgentFileCompleted, CreatedTask, file_location_owners, file_purge_functions};
+use lorebay_core::{
+    AgentFileCompleted, ByteRange, CreatedTask, FileAt, file_location_owners, file_purge_functions,
+};
 use lorebay_core::{
     AgentFileContent, AgentFileError, AgentFileStore, AllowAll, Allowance, Caller, Entitlements,
     EntitlementsCapabilities, FileContentRead, FileStreams, FreedBytes, LibraryState,
@@ -248,7 +250,7 @@ pub async fn start(
 }
 pub async fn put(
     store: &StoreFixture,
-    task: &CreatedTask,
+    _task: &CreatedTask,
     file: &AgentFileStore,
     offset: u64,
     bytes: Vec<u8>,
@@ -258,8 +260,11 @@ pub async fn put(
         &store.streams,
         &store.fixture.agent,
         StorePart {
-            target: target(task),
-            key: &file.key,
+            at: FileAt {
+                space: SPACE,
+                file: &file.id,
+            },
+            store: &file.id,
             offset,
         },
         body(bytes),
@@ -269,7 +274,7 @@ pub async fn put(
 pub async fn report(
     store: &StoreFixture,
     state: &LibraryState,
-    task: &CreatedTask,
+    _task: &CreatedTask,
     file: &AgentFileStore,
     sent: u64,
 ) -> Result<AgentFileCompleted, AgentFileError> {
@@ -278,8 +283,11 @@ pub async fn report(
         &store.streams,
         &store.fixture.agent,
         StoreReport {
-            target: target(task),
-            key: &file.key,
+            at: Some(FileAt {
+                space: SPACE,
+                file: &file.id,
+            }),
+            store: &file.id,
             sent,
         },
     )
@@ -288,7 +296,7 @@ pub async fn report(
 pub async fn download(
     store: &StoreFixture,
     file: &AgentFileStore,
-    range: Option<Range<u64>>,
+    range: Option<ByteRange>,
 ) -> Result<AgentFileContent, AgentFileError> {
     read_agent_file_content(
         &store.fixture.state,

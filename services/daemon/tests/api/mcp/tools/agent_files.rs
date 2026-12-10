@@ -1,13 +1,12 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
-use reqwest::{Method, Response, StatusCode};
+use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::agent_files::helpers::{complete, registration};
 use crate::helpers::{
     NEWEST_VERSION, Server, authorize_for, call, call_error, call_version, create_space, file_key,
-    initialize, list_response, login, space_path, task_key, with_millis,
+    initialize, login, task_key, upload_ok, with_millis,
 };
 use crate::tasks::helpers::{self as tasks, SPACE};
 
@@ -18,51 +17,33 @@ async fn upload_agent_file_completes_with_private_directories_under_any_umask() 
         let person = server.tokens().await;
         create_space(&server, &person, "Team", "Shared work").await;
         let agent = authorize_for(&server, &person, "Upload agent").await;
-        let task = call(
-            &server,
-            &agent,
-            "create_task",
-            json!({"space":SPACE, "title":"Private upload"}),
-        )
-        .await;
-        let registered = register(&server, &agent, &task).await;
-        let modes = ["uploads", "agent_files"].map(|name| {
-            fs::metadata(server.directory.path().join("data").join(name))
+        let task = tasks::create(&server, &agent, SPACE, "Private upload").await;
+        let store = register(&server, &agent, &task, 8).await;
+        assert_eq!(
+            fs::metadata(server.directory.path().join("data/blobs"))
                 .unwrap()
                 .permissions()
                 .mode()
-                & 0o777
-        });
-        assert_eq!(
-            upload(&server, &registered, "The file").await.status(),
-            StatusCode::CREATED,
-            "umask {umask:03o}, directory modes {:03o}/{:03o}",
-            modes[0],
-            modes[1]
+                & 0o777,
+            0o700
         );
-        let completed = call(
-            &server,
-            &agent,
-            "complete_file",
-            json!({"task_id":task["task_id"], "key":registered["key"]}),
-        )
-        .await;
-        assert_eq!(completed["size"], 8);
-        assert_completed(&server, &person, &agent, &task, &completed).await;
-        assert_eq!(modes, [0o700, 0o700], "umask {umask:03o}");
+        upload_ok(&server, &agent, &store, "The file").await;
+        let file = complete(&server, &agent, &store).await;
+        assert_eq!(file["size"], 8);
+        assert_completed(&server, &person, &agent, &task, &file).await;
         let download = call(
             &server,
             &agent,
             "get_file_url",
-            json!({"space":SPACE, "key":completed["key"]}),
+            json!({"space":SPACE,"key":file["key"]}),
         )
         .await;
         let response = server
             .client
-            .get(download["url"].as_str().unwrap())
+            .get(download["download"].as_str().unwrap())
+            .bearer_auth(agent["access_token"].as_str().unwrap())
             .send()
             .await
-            .map_err(|_| "download request failed")
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK, "umask {umask:03o}");
         assert_eq!(response.bytes().await.unwrap(), "The file");
@@ -82,51 +63,33 @@ async fn call_create_agent_file_then_upload_then_complete_lists_agent_file() {
             &server,
             &agent,
             "create_task",
-            json!({"space":SPACE, "title":version}),
+            json!({"space":SPACE,"title":version}),
             version,
         )
         .await;
-        let registered = call_version(
-            &server,
-            &agent,
-            "create_file",
-            json!({"task_id":task["task_id"], "file_name":"report.txt", "summary":"The report"}),
-            version,
-        )
-        .await;
-        assert_eq!(registered["task_title"], version);
-        assert!(
-            registered["key"]
-                .as_str()
-                .unwrap()
-                .starts_with(&file_key(""))
-        );
-        assert!(registered["expires_at"].as_i64().unwrap() > 0);
+        let store = call_version(&server,&agent,"create_file",json!({"task_id":task["task_id"],"file_name":"report.txt","summary":"The report","size":8}),version).await;
+        assert_eq!(store["task_title"], version);
+        assert!(store["key"].as_str().unwrap().starts_with("F-"));
+        assert!(store["expires_at"].as_i64().unwrap() > 0);
         let before = read_task(&server, &agent, &task).await;
         assert_eq!(before["files"], json!([]));
-        assert_eq!(
-            upload(&server, &registered, "The file").await.status(),
-            StatusCode::CREATED
-        );
+        upload_ok(&server, &agent, &store, "The file").await;
         assert_eq!(read_task(&server, &agent, &task).await, before);
-        let completed = call_version(
+        let file = call_version(
             &server,
             &peer,
             "complete_file",
-            json!({"task_id":task["task_id"], "key":registered["key"]}),
+            json!({"store_id":store["id"],"sent":8}),
             version,
         )
         .await;
-        assert_eq!(completed["key"], registered["key"]);
-        assert_eq!(completed["task_title"], version);
-        assert_eq!(completed["file_name"], "report.txt");
-        assert_eq!(completed["summary"], "The report");
-        assert_eq!(completed["size"], 8);
-        assert!(
-            completed["completed_at"].as_i64().unwrap()
-                >= completed["created_at"].as_i64().unwrap()
-        );
-        assert_completed(&server, &person, &agent, &task, &completed).await;
+        assert_eq!(file["key"], store["key"]);
+        assert_eq!(file["task_title"], version);
+        assert_eq!(file["file_name"], "report.txt");
+        assert_eq!(file["summary"], "The report");
+        assert_eq!(file["size"], 8);
+        assert!(file["completed_at"].as_i64().unwrap() >= file["created_at"].as_i64().unwrap());
+        assert_completed(&server, &person, &agent, &task, &file).await;
     }
     server.stop().await;
 }
@@ -134,160 +97,100 @@ async fn call_create_agent_file_then_upload_then_complete_lists_agent_file() {
 #[tokio::test]
 async fn call_create_agent_file_fails_with_error_result_when_file_name_is_empty() {
     let (server, person, agent) = tasks::setup().await;
-    let task = tasks::create(&server, &agent, SPACE, "Valid title").await;
+    let task = tasks::create(&server, &agent, SPACE, "Validated file").await;
     for body in [
-        json!({"file_name":"", "summary":"Valid"}),
-        json!({"file_name":"   ", "summary":"Valid"}),
-        json!({"file_name":"x".repeat(256), "summary":"Valid"}),
-        json!({"file_name":"\u{754c}".repeat(86), "summary":"Valid"}),
-        json!({"file_name":"report.txt", "summary":""}),
-        json!({"file_name":"report.txt", "summary":"x".repeat(501)}),
-        json!({"file_name":"report.txt", "summary":"Valid", "unknown":"private-sentinel"}),
-        json!({"file_name":"report.txt", "summary":"Valid", "space":SPACE}),
-        json!({"file_name":false, "summary":"Valid"}),
-        json!({"file_name":null, "summary":"Valid"}),
-        json!({"file_name":"report.txt", "summary":false}),
+        json!({"file_name":"","summary":"Valid"}),
+        json!({"file_name":"   ","summary":"Valid"}),
+        json!({"file_name":"x".repeat(256),"summary":"Valid"}),
+        json!({"file_name":"界".repeat(86),"summary":"Valid"}),
+        json!({"file_name":"report.txt","summary":""}),
+        json!({"file_name":"report.txt","summary":"x".repeat(501)}),
+        json!({"file_name":"report.txt","summary":"Valid","unknown":"private-sentinel"}),
+        json!({"file_name":false,"summary":"Valid"}),
+        json!({"file_name":null,"summary":"Valid"}),
         json!({"file_name":"report.txt"}),
         json!({"summary":"Valid"}),
+        json!({"file_name":"report.txt","summary":"Valid","size":-1}),
+        json!({"file_name":"report.txt","summary":"Valid","size":0.5}),
     ] {
-        let mut arguments = body.clone();
-        arguments["task_id"] = task["task_id"].clone();
+        let mut arguments = json!({"task_id":task["task_id"],"size":0});
+        arguments
+            .as_object_mut()
+            .unwrap()
+            .extend(body.as_object().unwrap().clone());
         let error = call_error(&server, &agent, "create_file", arguments).await;
-        let response = registration(
-            &server,
-            &agent,
-            SPACE,
-            task["task_id"].as_str().unwrap(),
-            body,
-        )
-        .await;
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        assert_problem_matches(error, response).await;
+        assert_eq!(error["code"], "request.invalid_body");
+        assert!(!error["errors"].as_array().unwrap().is_empty());
+        assert!(!error.to_string().contains("private-sentinel"));
     }
     assert_eq!(
         tasks::read(&server, &person, &task_key(1)).await["files"],
         json!([])
     );
-    let registered = call(&server, &agent, "create_file", json!({
-        "task_id":task["task_id"], "file_name":"\u{754c}".repeat(85), "summary":"\u{754c}".repeat(500)
-    })).await;
-    assert_eq!(registered["key"], file_key(1));
-    assert_eq!(
-        upload(&server, &registered, "").await.status(),
-        StatusCode::CREATED
-    );
-    let completed = call(
-        &server,
-        &agent,
-        "complete_file",
-        json!({
-            "task_id":task["task_id"], "key":registered["key"]
-        }),
-    )
-    .await;
-    assert_eq!(completed["file_name"], "\u{754c}".repeat(85));
-    assert_eq!(completed["summary"], "\u{754c}".repeat(500));
-    assert_eq!(completed["size"], 0);
-    assert_completed(&server, &person, &agent, &task, &completed).await;
+    let store = call(&server,&agent,"create_file",json!({"task_id":task["task_id"],"file_name":"界".repeat(85),"summary":"界".repeat(500),"size":0})).await;
+    assert_eq!(store["key"], file_key(1));
+    let file = complete(&server, &agent, &store).await;
+    assert_eq!(file["size"], 0);
+    assert_completed(&server, &person, &agent, &task, &file).await;
     server.stop().await;
 }
 
 #[tokio::test]
-async fn call_complete_agent_file_succeeds_when_upload_returned_precondition_failed() {
+async fn call_complete_agent_file_succeeds_when_part_is_resent() {
     let (server, person, agent) = tasks::setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Retry upload").await;
-    let registered = register(&server, &agent, &task).await;
-    assert_eq!(
-        upload(&server, &registered, "Original").await.status(),
-        StatusCode::CREATED
-    );
-    let retry = upload(&server, &registered, "Overwrite refused").await;
-    assert_eq!(retry.status(), StatusCode::PRECONDITION_FAILED);
-    assert_eq!(
-        retry.json::<Value>().await.unwrap()["code"],
-        "file.already_exists"
-    );
-    let arguments = json!({"task_id":task["task_id"], "key":registered["key"]});
-    let completed = call(&server, &agent, "complete_file", arguments.clone()).await;
-    assert_eq!(completed["task_title"], "Retry upload");
-    assert_eq!(completed["size"], 8);
-    assert_completed(&server, &person, &agent, &task, &completed).await;
+    let store = register(&server, &agent, &task, 8).await;
+    upload_ok(&server, &agent, &store, "Original").await;
+    upload_ok(&server, &agent, &store, "Original").await;
+    let file = complete(&server, &agent, &store).await;
+    assert_eq!(file["size"], 8);
+    assert_completed(&server, &person, &agent, &task, &file).await;
     let before = read_task(&server, &agent, &task).await;
-    assert_eq!(
-        call(&server, &agent, "complete_file", arguments).await,
-        completed
-    );
+    assert_eq!(complete(&server, &agent, &store).await, file);
     assert_eq!(read_task(&server, &agent, &task).await, before);
-    assert_eq!(
-        complete(&server, &agent, &task, &file_key(1))
-            .await
-            .json::<Value>()
-            .await
-            .unwrap()["data"],
-        completed
-    );
     server.stop().await;
 }
 
 #[tokio::test]
-async fn call_complete_agent_file_fails_when_file_was_not_uploaded() {
+async fn call_complete_agent_file_refuses_incomplete_store() {
     let (server, person, agent) = tasks::setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Pending upload").await;
-    let registered = register(&server, &agent, &task).await;
-    for key in [&*file_key(1), &*file_key(999), "F-01", &*task_key(1)] {
-        let error = call_error(
-            &server,
-            &agent,
-            "complete_file",
-            json!({
-                "task_id":task["task_id"], "key":key
-            }),
-        )
-        .await;
+    let store = register(&server, &agent, &task, 9).await;
+    for (id, code) in [
+        (store["id"].as_str().unwrap(), "file.store_incomplete"),
+        ("unknown", "agent_file.not_found"),
+        ("F-1", "agent_file.not_found"),
+    ] {
         assert_eq!(
-            error["code"],
-            if key == file_key(1) {
-                "agent_file.not_uploaded"
-            } else {
-                "agent_file.not_found"
-            }
+            call_error(
+                &server,
+                &agent,
+                "complete_file",
+                json!({"store_id":id,"sent":9})
+            )
+            .await["code"],
+            code
         );
-        assert_problem_matches(error, complete(&server, &agent, &task, key).await).await;
     }
-    let other = tasks::create(&server, &agent, SPACE, "Other task").await;
-    let other_agent_file = register(&server, &agent, &other).await;
-    assert_eq!(
-        call_error(
-            &server,
-            &agent,
-            "complete_file",
-            json!({
-                "task_id":task["task_id"], "key":other_agent_file["key"]
-            })
-        )
-        .await["code"],
-        "agent_file.not_found"
-    );
-    assert_invalid_completion_arguments(&server, &agent, &task).await;
+    for arguments in [
+        json!({"store_id":store["id"]}),
+        json!({"store_id":false,"sent":9}),
+        json!({"store_id":store["id"],"sent":-1}),
+        json!({"store_id":store["id"],"sent":0.5}),
+        json!({"store_id":store["id"],"sent":9,"unknown":"private-sentinel"}),
+    ] {
+        let error = call_error(&server, &agent, "complete_file", arguments).await;
+        assert_eq!(error["code"], "request.invalid_body");
+        assert!(!error.to_string().contains("private-sentinel"));
+    }
     assert_eq!(
         tasks::read(&server, &person, &task_key(1)).await["files"],
         json!([])
     );
-    assert_eq!(
-        upload(&server, &registered, "Recovered").await.status(),
-        StatusCode::CREATED
-    );
-    let completed = call(
-        &server,
-        &agent,
-        "complete_file",
-        json!({
-            "task_id":task["task_id"], "key":registered["key"]
-        }),
-    )
-    .await;
-    assert_eq!(completed["size"], 9);
-    assert_completed(&server, &person, &agent, &task, &completed).await;
+    upload_ok(&server, &agent, &store, "Recovered").await;
+    let file = complete(&server, &agent, &store).await;
+    assert_eq!(file["size"], 9);
+    assert_completed(&server, &person, &agent, &task, &file).await;
     server.stop().await;
 }
 
@@ -295,46 +198,58 @@ async fn call_complete_agent_file_fails_when_file_was_not_uploaded() {
 async fn call_create_agent_file_fails_when_task_is_outside_writable_party() {
     let (server, person, agent) = tasks::setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Alice task").await;
-    register(&server, &agent, &task).await;
+    register(&server, &agent, &task, 8).await;
     let bob = login(&server, "bob").await;
-    let bob_agent = authorize_for(&server, &bob, "Bob agent").await;
+    let outsider = authorize_for(&server, &bob, "Bob agent").await;
     for id in ["unknown", &task_key(1), task["task_id"].as_str().unwrap()] {
-        assert_refusals(&server, &bob_agent, id, "task.not_found").await;
+        assert_refused_start(&server, &outsider, id, "task.not_found").await;
     }
     tasks::space_member(&server, &person, Method::POST, "contributor").await;
-    assert_refusals(
+    assert_refused_start(
         &server,
-        &bob_agent,
+        &outsider,
         task["task_id"].as_str().unwrap(),
         "space.permission_required",
     )
     .await;
-    let own = tasks::create(&server, &bob_agent, SPACE, "Bob task").await;
+    let own = tasks::create(&server, &outsider, SPACE, "Bob task").await;
+    let own_store = register(&server, &outsider, &own, 1).await;
     tasks::space_member(&server, &person, Method::PATCH, "viewer").await;
-    assert_refusals(
+    assert_refused_start(
         &server,
-        &bob_agent,
+        &outsider,
         own["task_id"].as_str().unwrap(),
         "space.permission_required",
     )
     .await;
+    assert_eq!(
+        call_error(
+            &server,
+            &outsider,
+            "complete_file",
+            json!({"store_id":own_store["id"],"sent":1})
+        )
+        .await["code"],
+        "space.permission_required"
+    );
     tasks::space_member(&server, &person, Method::DELETE, "").await;
-    assert_refusals(
+    assert_refused_start(
         &server,
-        &bob_agent,
+        &outsider,
         own["task_id"].as_str().unwrap(),
         "task.not_found",
     )
     .await;
+    for key in [task_key(1), task_key(2)] {
+        assert_eq!(
+            tasks::read(&server, &person, &key).await["files"],
+            json!([])
+        );
+    }
     assert_eq!(
-        tasks::read(&server, &person, &task_key(1)).await["files"],
-        json!([])
+        register(&server, &agent, &task, 8).await["key"],
+        file_key(3)
     );
-    assert_eq!(
-        tasks::read(&server, &person, &task_key(2)).await["files"],
-        json!([])
-    );
-    assert_eq!(register(&server, &agent, &task).await["key"], file_key(2));
     server.stop().await;
 }
 
@@ -342,23 +257,19 @@ async fn call_create_agent_file_fails_when_task_is_outside_writable_party() {
 async fn call_create_agent_file_fails_with_reopen_hint_when_task_is_done() {
     let (server, person, agent) = tasks::setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Before ending").await;
-    let registered = register(&server, &agent, &task).await;
+    let store = register(&server, &agent, &task, 7).await;
     let ended = call(
         &server,
         &agent,
         "update_task",
-        json!({
-            "task_id":task["task_id"], "title":"Paused upload", "state":"done"
-        }),
+        json!({"task_id":task["task_id"],"title":"Paused upload","state":"done"}),
     )
     .await;
     let error = call_error(
         &server,
         &agent,
         "create_file",
-        json!({
-            "task_id":task["task_id"], "file_name":"rejected.txt", "summary":"Rejected"
-        }),
+        json!({"task_id":task["task_id"],"file_name":"rejected.txt","summary":"Rejected","size":0}),
     )
     .await;
     assert_eq!(error["code"], "task.state_invalid");
@@ -366,21 +277,10 @@ async fn call_create_agent_file_fails_with_reopen_hint_when_task_is_done() {
         error["message"],
         "Operation is not allowed while the task is done; reopen it first"
     );
-    assert_eq!(
-        upload(&server, &registered, "Pending").await.status(),
-        StatusCode::CREATED
-    );
-    let completed = call(
-        &server,
-        &agent,
-        "complete_file",
-        json!({
-            "task_id":task["task_id"], "key":registered["key"]
-        }),
-    )
-    .await;
-    assert_eq!(completed["task_title"], "Paused upload");
-    assert_completed(&server, &person, &agent, &task, &completed).await;
+    upload_ok(&server, &agent, &store, "Pending").await;
+    let file = complete(&server, &agent, &store).await;
+    assert_eq!(file["task_title"], "Paused upload");
+    assert_completed(&server, &person, &agent, &task, &file).await;
     let after = read_task(&server, &agent, &task).await;
     assert_eq!(after["state"], "done");
     assert_eq!(after["ended_at"], ended["ended_at"]);
@@ -388,35 +288,23 @@ async fn call_create_agent_file_fails_with_reopen_hint_when_task_is_done() {
         &server,
         &agent,
         "update_task",
-        json!({
-            "task_id":task["task_id"], "state":"working"
-        }),
+        json!({"task_id":task["task_id"],"state":"working"}),
     )
     .await;
-    assert_eq!(register(&server, &agent, &task).await["key"], file_key(2));
+    assert_eq!(
+        register(&server, &agent, &task, 0).await["key"],
+        file_key(2)
+    );
     server.stop().await;
 }
 
 #[tokio::test]
-async fn call_get_agent_file_url_returns_url_that_serves_file() {
+async fn call_get_agent_file_url_returns_address_that_serves_file() {
     let (server, person, agent) = tasks::setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Shared file").await;
-    let registered = register(&server, &agent, &task).await;
-    assert_eq!(
-        upload(&server, &registered, "Download bytes\0")
-            .await
-            .status(),
-        StatusCode::CREATED
-    );
-    call(
-        &server,
-        &agent,
-        "complete_file",
-        json!({
-            "task_id":task["task_id"], "key":registered["key"]
-        }),
-    )
-    .await;
+    let store = register(&server, &agent, &task, 15).await;
+    upload_ok(&server, &agent, &store, "Download bytes\0").await;
+    complete(&server, &agent, &store).await;
     let bob = login(&server, "bob").await;
     tasks::space_member(&server, &person, Method::POST, "viewer").await;
     let reader = authorize_for(&server, &bob, "File reader").await;
@@ -429,25 +317,19 @@ async fn call_get_agent_file_url_returns_url_that_serves_file() {
             &server,
             &reader,
             "get_file_url",
-            json!({
-                "space":SPACE, "key":registered["key"]
-            }),
+            json!({"space":SPACE,"key":store["key"]}),
             version,
         )
         .await;
-        assert!(download["expires_at"].as_i64().unwrap() > 0);
-        assert!(
-            download["url"]
-                .as_str()
-                .unwrap()
-                .starts_with(&format!("{}/files/", server.public_url))
-        );
+        let url = download["download"].as_str().unwrap();
+        assert!(url.contains("/api/v1/namespaces/team/spaces/"));
+        assert!(url.ends_with("/content"));
         let response = server
             .client
-            .get(download["url"].as_str().unwrap())
+            .get(url)
+            .bearer_auth(reader["access_token"].as_str().unwrap())
             .send()
             .await
-            .map_err(|_| "download request failed")
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.bytes().await.unwrap(), "Download bytes\0");
@@ -464,7 +346,7 @@ async fn call_get_agent_file_url_returns_url_that_serves_file() {
 async fn call_get_agent_file_url_fails_when_agent_file_is_not_readable() {
     let (server, person, agent) = tasks::setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Pending file").await;
-    let registered = register(&server, &agent, &task).await;
+    let store = register(&server, &agent, &task, 1).await;
     create_space(&server, &person, "Other", "Other space").await;
     for (space, key) in [
         (SPACE, file_key(1)),
@@ -472,22 +354,16 @@ async fn call_get_agent_file_url_fails_when_agent_file_is_not_readable() {
         (SPACE, task_key(1)),
         ("other", file_key(1)),
     ] {
-        let error = call_error(
-            &server,
-            &agent,
-            "get_file_url",
-            json!({"space":space, "key":key}),
-        )
-        .await;
-        assert_eq!(error["code"], "agent_file.not_found");
-        let response = list_response(
-            &format!("{}/files/{key}/url", space_path(space)),
-            &server,
-            &agent,
-            &[],
-        )
-        .await;
-        assert_problem_matches(error, response).await;
+        assert_eq!(
+            call_error(
+                &server,
+                &agent,
+                "get_file_url",
+                json!({"space":space,"key":key})
+            )
+            .await["code"],
+            "agent_file.not_found"
+        );
     }
     let bob = login(&server, "bob").await;
     let outsider = authorize_for(&server, &bob, "Outsider").await;
@@ -496,19 +372,17 @@ async fn call_get_agent_file_url_fails_when_agent_file_is_not_readable() {
             &server,
             &outsider,
             "get_file_url",
-            json!({
-                "space":SPACE, "key":registered["key"]
-            })
+            json!({"space":SPACE,"key":store["key"]})
         )
         .await["code"],
         "space.not_found"
     );
     for arguments in [
-        json!({"key":file_key(1)}),
+        json!({"key":"F-1"}),
         json!({"space":SPACE}),
-        json!({"space":SPACE, "key":null}),
-        json!({"space":false, "key":file_key(1)}),
-        json!({"space":SPACE, "key":file_key(1), "task_id":task["task_id"]}),
+        json!({"space":false,"key":"F-1"}),
+        json!({"space":SPACE,"key":null}),
+        json!({"space":SPACE,"key":"F-1","task_id":task["task_id"]}),
     ] {
         let error = call_error(&server, &agent, "get_file_url", arguments).await;
         assert_eq!(error["code"], "request.invalid_body");
@@ -518,34 +392,18 @@ async fn call_get_agent_file_url_fails_when_agent_file_is_not_readable() {
     server.stop().await;
 }
 
-async fn register(server: &Server, agent: &Value, task: &Value) -> Value {
+async fn register(server: &Server, agent: &Value, task: &Value, size: usize) -> Value {
+    call(server,agent,"create_file",json!({"task_id":task["task_id"],"file_name":"report.txt","summary":"The report","size":size})).await
+}
+
+async fn complete(server: &Server, agent: &Value, store: &Value) -> Value {
     call(
         server,
         agent,
-        "create_file",
-        json!({
-            "task_id":task["task_id"], "file_name":"report.txt", "summary":"The report"
-        }),
+        "complete_file",
+        json!({"store_id":store["id"],"sent":store["declared_size"]}),
     )
     .await
-}
-
-async fn upload(server: &Server, registered: &Value, bytes: &'static str) -> Response {
-    assert_eq!(registered["method"], "PUT");
-    assert_eq!(registered["headers"], json!({"If-None-Match":"*"}));
-    let method = Method::from_bytes(registered["method"].as_str().unwrap().as_bytes()).unwrap();
-    let mut request = server
-        .client
-        .request(method, registered["upload_url"].as_str().unwrap())
-        .body(bytes);
-    for (name, value) in registered["headers"].as_object().unwrap() {
-        request = request.header(name, value.as_str().unwrap());
-    }
-    request
-        .send()
-        .await
-        .map_err(|_| "upload request failed")
-        .unwrap()
 }
 
 async fn read_task(server: &Server, agent: &Value, task: &Value) -> Value {
@@ -553,7 +411,7 @@ async fn read_task(server: &Server, agent: &Value, task: &Value) -> Value {
         server,
         agent,
         "get_task",
-        json!({"space":SPACE, "task_id":task["task_id"]}),
+        json!({"space":SPACE,"task_id":task["task_id"]}),
     )
     .await
 }
@@ -563,56 +421,25 @@ async fn assert_completed(
     person: &Value,
     agent: &Value,
     task: &Value,
-    completed: &Value,
+    file: &Value,
 ) {
-    let read = read_task(server, agent, task).await;
+    let fetched = tasks::read(server, person, task["key"].as_str().unwrap()).await;
+    let mut expected = file.clone();
+    expected.as_object_mut().unwrap().remove("task_title");
+    expected.as_object_mut().unwrap().remove("scanned");
+    assert_eq!(with_millis(fetched)["files"][0], expected);
+    assert_eq!(read_task(server, agent, task).await["files"][0], expected);
+}
+
+async fn assert_refused_start(server: &Server, agent: &Value, task: &str, code: &str) {
     assert_eq!(
-        read,
-        with_millis(tasks::read(server, person, task["key"].as_str().unwrap()).await)
-    );
-    let mut agent_file = completed.clone();
-    agent_file.as_object_mut().unwrap().remove("task_title");
-    assert_eq!(read["files"], json!([agent_file]));
-    assert_eq!(read["last_activity_at"], completed["completed_at"]);
-}
-
-async fn assert_problem_matches(error: Value, response: Response) {
-    let problem = response.json::<Value>().await.unwrap();
-    assert_eq!(error["code"], problem["code"]);
-    assert_eq!(error["message"], problem["title"]);
-    assert_eq!(error["errors"], problem["errors"]);
-    assert!(
-        !error["errors"].as_array().unwrap().is_empty() || error["code"] != "request.invalid_body"
-    );
-    assert!(!error.to_string().contains("private-sentinel"));
-}
-
-async fn assert_refusals(server: &Server, agent: &Value, task_id: &str, code: &str) {
-    for (tool, arguments) in [
-        (
+        call_error(
+            server,
+            agent,
             "create_file",
-            json!({"task_id":task_id, "file_name":"a", "summary":"b"}),
-        ),
-        (
-            "complete_file",
-            json!({"task_id":task_id, "key":file_key(1)}),
-        ),
-    ] {
-        assert_eq!(
-            call_error(server, agent, tool, arguments).await["code"],
-            code
-        );
-    }
-}
-
-async fn assert_invalid_completion_arguments(server: &Server, agent: &Value, task: &Value) {
-    for arguments in [
-        json!({"task_id":task["task_id"]}),
-        json!({"task_id":task["task_id"], "key":false}),
-        json!({"task_id":task["task_id"], "key":file_key(1), "unknown":"private-sentinel"}),
-    ] {
-        let error = call_error(server, agent, "complete_file", arguments).await;
-        assert_eq!(error["code"], "request.invalid_body");
-        assert!(!error.to_string().contains("private-sentinel"));
-    }
+            json!({"task_id":task,"file_name":"a","summary":"b","size":0})
+        )
+        .await["code"],
+        code
+    );
 }

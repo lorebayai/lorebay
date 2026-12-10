@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::time::Duration;
 
 use anyhow::{Context, Result};
 use lorebay_auth::{MCP_SURFACE, caller_resolver};
@@ -10,14 +9,8 @@ use lorebay_core::{
 use lorebay_database::Database;
 use lorebay_types::{Bases, Parts};
 
-use crate::{LocalDirectory, ServerConfig};
-
 /// Uses the public origin and the host's MCP server name for client-visible metadata.
-pub(crate) fn library_settings(
-    config: &ServerConfig,
-    bases: &Bases,
-    server_name: &str,
-) -> LibrarySettings {
+pub(crate) fn library_settings(bases: &Bases, server_name: &str) -> LibrarySettings {
     let origin = bases.mcp.origin().ascii_serialization();
     LibrarySettings::builder()
         .public_url(origin.clone())
@@ -25,10 +18,6 @@ pub(crate) fn library_settings(
         .server_name(server_name)
         .server_version(env!("CARGO_PKG_VERSION").to_owned())
         .authorization_server(bases.api.as_str().trim_end_matches('/'))
-        .upload_size_limit(config.upload_size_limit_bytes)
-        .upload_url_lifetime(Duration::from_secs(config.upload_url_lifetime_seconds))
-        .download_url_lifetime(Duration::from_secs(config.upload_url_lifetime_seconds))
-        .inline_content_types(INLINE_CONTENT_TYPES.map(str::to_owned).to_vec())
         .build()
 }
 
@@ -37,7 +26,6 @@ pub(crate) fn library_state(
     settings: LibrarySettings,
     database: &Database,
     parts: &Parts,
-    storage: Arc<LocalDirectory>,
 ) -> Result<LibraryState> {
     Ok(LibraryState::new(
         settings,
@@ -60,17 +48,8 @@ pub(crate) fn library_state(
                     .context("missing change consumers")?,
                 parts.get::<EventWake>().context("missing EventWake")?,
             ))
-            .storage(storage)
             .build(),
     ))
 }
-
-const INLINE_CONTENT_TYPES: [&str; 5] = [
-    "image/gif",
-    "image/jpeg",
-    "image/png",
-    "image/webp",
-    "application/pdf",
-];
 
 mod database;

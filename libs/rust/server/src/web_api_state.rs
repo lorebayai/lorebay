@@ -3,17 +3,18 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use lorebay_auth::{WEB_API_SURFACE, caller_resolver};
-use lorebay_core::{CallerResolver, LibraryState};
+use lorebay_core::{CallerResolver, FileStreams, LibraryState};
 use lorebay_types::Parts;
-use lorebay_web_api::{LocalFiles, WebApiState};
+use lorebay_web_api::{UploadSlots, WebApiState};
 
-use crate::{AppState, LocalDirectory};
+use crate::AppState;
 
 #[derive(Clone)]
 pub(crate) struct WebApiParts {
     library: LibraryState,
     caller: Arc<dyn CallerResolver>,
-    local_files: Arc<dyn LocalFiles>,
+    streams: FileStreams,
+    slots: Arc<UploadSlots>,
 }
 
 impl WebApiParts {
@@ -23,9 +24,8 @@ impl WebApiParts {
                 .get::<LibraryState>()
                 .context("missing LibraryState")?,
             caller: caller_resolver(parts, WEB_API_SURFACE)?,
-            local_files: parts
-                .get::<Arc<LocalDirectory>>()
-                .context("missing LocalDirectory")?,
+            streams: parts.get::<FileStreams>().context("missing FileStreams")?,
+            slots: Arc::new(UploadSlots::default()),
         })
     }
 }
@@ -47,7 +47,11 @@ impl WebApiState for AppState {
         self.web_api.caller.as_ref()
     }
 
-    fn local_files(&self) -> &dyn LocalFiles {
-        self.web_api.local_files.as_ref()
+    fn file_streams(&self) -> &FileStreams {
+        &self.web_api.streams
+    }
+
+    fn upload_slots(&self) -> &UploadSlots {
+        &self.web_api.slots
     }
 }

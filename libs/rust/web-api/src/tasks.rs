@@ -3,10 +3,10 @@ use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use lorebay_core::{
-    AgentFile, Checkpoint, CheckpointAdded, CheckpointContent, CreatedTask, TaskChanges,
-    TaskFilters, TaskInclude, TaskKeyword, TaskRead, TaskResult, TaskResultVersion, TaskState,
-    TaskSummary, TaskTarget, TaskTitle, add_checkpoint, change_task, claim_task, create_task,
-    list_tasks, plan_task, read_outline, read_task,
+    AgentFile, AgentFileRole, Checkpoint, CheckpointAdded, CheckpointContent, CreatedTask,
+    TaskChanges, TaskFilters, TaskInclude, TaskKeyword, TaskRead, TaskResult, TaskResultVersion,
+    TaskState, TaskSummary, TaskTarget, TaskTitle, add_checkpoint, change_task, claim_task,
+    create_task, list_tasks, plan_task, read_outline, read_task,
 };
 use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_types::Secret;
@@ -70,8 +70,8 @@ pub(crate) struct CancelTaskRequest {
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskPath {
-    space: String,
-    task: Secret<String>,
+    pub(crate) space: String,
+    pub(crate) task: Secret<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -172,6 +172,8 @@ pub(crate) struct AgentFileResponse {
     agent_name: String,
     file_name: String,
     summary: String,
+    role: AgentFileRole,
+    text: Option<String>,
     size: i64,
     created_at: ApiTime,
     completed_at: ApiTime,
@@ -418,6 +420,8 @@ impl TryFrom<AgentFile> for AgentFileResponse {
             .agent_name(file.agent_name)
             .file_name(file.file_name)
             .summary(file.summary)
+            .role(file.role)
+            .text(file.text)
             .size(file.size)
             .created_at(api_time(file.created_at)?)
             .completed_at(api_time(file.completed_at)?)

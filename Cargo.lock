@@ -3398,6 +3398,7 @@ version = "0.1.4"
 dependencies = [
  "anyhow",
  "axum",
+ "base64 0.23.1",
  "chrono",
  "futures-util",
  "lorebay-core",

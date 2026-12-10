@@ -244,27 +244,31 @@ class Clients:
             callback.server_close()
             thread.join()
 
-    def upload(self, registered, payload):
-        url = urllib.parse.urlsplit(registered["upload_url"])
-        if url.scheme == "https":
-            connection = http.client.HTTPSConnection(url.hostname, url.port, context=self.context, timeout=180)
-        else:
-            require(url.scheme == "http", "Unsupported upload URL")
-            connection = http.client.HTTPConnection(url.hostname, url.port, timeout=180)
-        try:
-            connection.request(
-                registered["method"], url.path + "?" + url.query, payload, registered["headers"], encode_chunked=True,
-            )
-            response = connection.getresponse()
-            response.read()
-            require(response.status == 201, f"File upload: HTTP {response.status}")
-        finally:
-            connection.close()
+    def upload(self, registered, payload, token):
+        url = urllib.parse.urlsplit(registered["upload"])
+        offset = 0
+        while chunk := payload.read(8 * 1024 * 1024):
+            if url.scheme == "https":
+                connection = http.client.HTTPSConnection(url.hostname, url.port, context=self.context, timeout=180)
+            else:
+                require(url.scheme == "http", "Unsupported upload URL")
+                connection = http.client.HTTPConnection(url.hostname, url.port, timeout=180)
+            try:
+                connection.request("POST", url.path + "?" + url.query + f"&offset={offset}", chunk,
+                                   {"Content-Type": "application/octet-stream", "Authorization": "Bearer " + token})
+                response = connection.getresponse()
+                progress = json.load(response)
+                require(response.status == 200, f"File upload: HTTP {response.status}")
+                offset += len(chunk)
+                require(progress["received"] == offset, "File upload progress changed")
+            finally:
+                connection.close()
 
-    def download(self, url):
+    def download(self, url, token):
         digest = hashlib.sha256()
         size = 0
-        with urllib.request.urlopen(url, context=self.context, timeout=180) as response:
+        request = urllib.request.Request(url, headers={"Authorization": "Bearer " + token})
+        with urllib.request.urlopen(request, context=self.context, timeout=180) as response:
             while chunk := response.read(4 * 1024 * 1024):
                 digest.update(chunk)
                 size += len(chunk)

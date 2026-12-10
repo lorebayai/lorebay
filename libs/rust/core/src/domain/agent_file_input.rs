@@ -1,3 +1,5 @@
+use sea_orm::DbErr;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
@@ -32,8 +34,20 @@ pub struct AgentFileSummary {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct NewAgentFile {
+    #[builder(default = AgentFileRole::Requested)]
+    pub role: AgentFileRole,
+    #[builder(default = None)]
+    pub text: Option<String>,
     pub file_name: AgentFileName,
     pub summary: AgentFileSummary,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentFileRole {
+    #[default]
+    Requested,
+    Supporting,
 }
 
 impl TryFrom<String> for AgentFileName {
@@ -82,5 +96,26 @@ impl TryFrom<String> for AgentFileSummary {
 impl From<AgentFileSummary> for String {
     fn from(value: AgentFileSummary) -> Self {
         value.value
+    }
+}
+
+impl AgentFileRole {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Requested => "requested",
+            Self::Supporting => "supporting",
+        }
+    }
+}
+
+impl TryFrom<&str> for AgentFileRole {
+    type Error = DbErr;
+
+    fn try_from(value: &str) -> Result<Self, DbErr> {
+        match value {
+            "requested" => Ok(Self::Requested),
+            "supporting" => Ok(Self::Supporting),
+            _ => Err(DbErr::Type("Invalid file role".into())),
+        }
     }
 }

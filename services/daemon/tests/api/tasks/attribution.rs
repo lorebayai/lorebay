@@ -17,8 +17,8 @@ async fn get_task_preserves_each_writer_after_takeover_and_person_cancel() {
     assert_actor(&original, Some("Research agent"));
     assert_eq!(original["state_changed_at"], original["created_at"]);
     let first = append(&server, &agent, &task, "First step").await;
-    let registered = register(&server, &agent, &task).await;
-    upload_ok(&server, &registered, "First report").await;
+    let registered = register(&server, &agent, &task, 12).await;
+    upload_ok(&server, &agent, &registered, "First report").await;
     let held = call(
         &server,
         &peer,
@@ -33,8 +33,8 @@ async fn get_task_preserves_each_writer_after_takeover_and_person_cancel() {
     assert_actor(&held, Some("Research agent"));
     let second = append(&server, &peer, &task, "Second step").await;
     complete_ok(&server, &peer, &task, &registered).await;
-    let other = register(&server, &peer, &task).await;
-    upload_ok(&server, &other, "Second report").await;
+    let other = register(&server, &peer, &task, 13).await;
+    upload_ok(&server, &peer, &other, "Second report").await;
     complete_ok(&server, &peer, &task, &other).await;
     let changed = wait_for_review(&server, &peer, &task).await;
     let checkpoints = json!([
@@ -82,9 +82,9 @@ fn assert_actor(task: &Value, agent: Option<&str>) {
     );
 }
 
-async fn complete_ok(server: &Server, agent: &Value, task: &Value, registered: &Value) {
-    let response = complete(server, agent, task, registered["key"].as_str().unwrap()).await;
-    assert_eq!(response.status(), StatusCode::OK);
+async fn complete_ok(server: &Server, agent: &Value, _task: &Value, registered: &Value) {
+    let response = complete(server, agent, registered).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
 }
 
 async fn wait_for_review(server: &Server, peer: &Value, task: &Value) -> Value {

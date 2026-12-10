@@ -686,7 +686,7 @@ async fn finish_cleanup(
         .into_iter()
         .map(|id| scoped_record(member.operation, scope.clone(), member.kind, id))
         .collect();
-    library.finish_write(transaction, &records, None).await?;
+    library.finish_write(transaction, &records).await?;
     Ok(count)
 }
 

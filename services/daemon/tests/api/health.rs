@@ -274,15 +274,13 @@ async fn startup_creates_data_directory_private_to_its_user() {
             (data.clone(), directory_mode),
             (database.clone(), database_mode),
             (data.join("keys"), 0o600),
-            (data.join("file-url-signing.key"), 0o600),
         ] {
             let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode, expected, "{}", path.display());
         }
         stop_executable(&mut child).await;
         assert_migration_histories(&database).await;
-        let written =
-            ["keys", "file-url-signing.key"].map(|name| fs::read(data.join(name)).unwrap());
+        let written = ["keys"].map(|name| fs::read(data.join(name)).unwrap());
         if let Some(previous) = &keys {
             assert_eq!(&written, previous);
         }
@@ -769,7 +767,6 @@ async fn startup_refuses_empty_users_file() {
     assert!(error.contains("at least one user"), "{error}");
     assert_no_ready_log(&output.stdout);
     assert!(!data.join("keys").exists());
-    assert!(!data.join("file-url-signing.key").exists());
 }
 
 #[tokio::test]

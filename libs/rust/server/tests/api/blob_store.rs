@@ -1,5 +1,6 @@
 use std::fmt::Debug;
 use std::fs::{self, OpenOptions};
+use std::io::Error;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::Arc;
@@ -7,11 +8,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
 use axum::body::Bytes;
+use futures_util::future::BoxFuture;
 use lorebay_database::{Database, DatabaseOptions};
 use lorebay_server::{Server, ServerCommand, ServerConfig};
 use lorebay_storage::{
-    BlobStore, BlobStoreKind, Location, ObjectKind, PurgeClass, Root, Scope, ScopeKind,
-    StorageError, default_blob_store, record_bytes,
+    BlobStore, BlobStoreKind, GeneratedKey, KeyMaterial, KeyProvider, KeyProviderCapabilities,
+    KeyProviderError, LocalKeyFile, Location, ObjectKind, PurgeClass, Root, Scope, ScopeKind,
+    StorageError, WrappedKey, default_blob_store, record_bytes,
 };
 use sea_orm::prelude::DateTimeUtc;
 use sea_orm::sea_query::{Expr, Query};
@@ -25,8 +28,9 @@ use tracing_subscriber::Layer;
 use tracing_subscriber::layer::{Context, SubscriberExt};
 use uuid::Uuid;
 
+use crate::auth_boundary::{mounted_body, mounted_request, stored_content};
 use crate::helpers::Fixture;
-use crate::listeners::configure;
+use crate::listeners::{configure, serve};
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const JOB_TIMEOUT: Duration = Duration::from_secs(15);
@@ -230,4 +234,82 @@ async fn database_now(db: &DatabaseConnection) -> SystemTime {
         .unwrap();
     let now: DateTimeUtc = row.try_get_by_index(0).unwrap();
     now.into()
+}
+
+#[tokio::test]
+async fn download_content_answers_503_when_keys_are_unavailable() {
+    let mut fixture = Fixture::new().await;
+    let (person, path) = stored_content(&fixture).await.unwrap();
+    let provider = Arc::new(UnavailableKeys {
+        inner: LocalKeyFile::new(Some(fixture.directory.path().join("keys"))),
+        refusal: AtomicUsize::new(0),
+    });
+    configure(&mut fixture.config);
+    let (serving, (public, _, _)) =
+        serve(Server::builder(fixture.config.clone()).key_provider(provider.clone())).await;
+    for (mode, delay) in [(1, "5"), (2, "1")] {
+        provider.refusal.store(mode, Ordering::SeqCst);
+        let response =
+            mounted_request(public.unwrap(), ("GET", &path, Some(&person), "", "")).await;
+        let problem = mounted_body(&response, 503);
+        assert_eq!(problem["code"], "storage.keys_unavailable");
+        assert_eq!(problem["exit_code"], 8);
+        assert_eq!(
+            problem["detail"],
+            "Couldn't open this file. Try again in a moment."
+        );
+        assert!(
+            response
+                .to_ascii_lowercase()
+                .contains(&format!("retry-after: {delay}\r\n")),
+            "{response}"
+        );
+    }
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+struct UnavailableKeys {
+    inner: LocalKeyFile,
+    refusal: AtomicUsize,
+}
+
+impl KeyProvider for UnavailableKeys {
+    fn capabilities(&self) -> KeyProviderCapabilities {
+        self.inner.capabilities()
+    }
+
+    fn generate<'a>(
+        &'a self,
+        context: &'a str,
+    ) -> BoxFuture<'a, Result<GeneratedKey, KeyProviderError>> {
+        self.inner.generate(context)
+    }
+
+    fn unwrap<'a>(
+        &'a self,
+        context: &'a str,
+        wrapped: &'a WrappedKey,
+    ) -> BoxFuture<'a, Result<KeyMaterial, KeyProviderError>> {
+        Box::pin(async move {
+            match self.refusal.load(Ordering::SeqCst) {
+                0 => self.inner.unwrap(context, wrapped).await,
+                1 => Err(KeyProviderError::Unavailable(
+                    Error::other("provider unavailable").into(),
+                )),
+                _ => Err(KeyProviderError::Throttled(
+                    Error::other("provider throttled").into(),
+                )),
+            }
+        })
+    }
+
+    fn wrap<'a>(
+        &'a self,
+        context: &'a str,
+        key: &'a KeyMaterial,
+    ) -> BoxFuture<'a, Result<WrappedKey, KeyProviderError>> {
+        self.inner.wrap(context, key)
+    }
 }

@@ -70,6 +70,19 @@ impl Arguments {
             })
     }
 
+    pub fn unsigned(&self, name: &str) -> Result<u64, ToolError> {
+        self.values
+            .get(name)
+            .and_then(Value::as_u64)
+            .ok_or_else(|| {
+                ToolError::body_field(
+                    name,
+                    "invalid",
+                    &format!("`{name}` must be an unsigned integer."),
+                )
+            })
+    }
+
     pub fn page(&self) -> Result<PageOptions, ToolError> {
         PageOptions::new(
             self.values
@@ -133,7 +146,10 @@ impl Arguments {
             .map_err(|error| ToolError::agent_file_text("file_name", error))?;
         let summary = AgentFileSummary::try_from(self.string("summary")?)
             .map_err(|error| ToolError::agent_file_text("summary", error))?;
-        Ok(NewAgentFile { file_name, summary })
+        Ok(NewAgentFile::builder()
+            .file_name(file_name)
+            .summary(summary)
+            .build())
     }
 
     pub fn tasks(&self) -> Result<(PageOptions, TaskFilters), ToolError> {

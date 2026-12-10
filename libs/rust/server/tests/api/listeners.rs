@@ -538,7 +538,6 @@ async fn assert_only_health(address: SocketAddr) {
         ("GET", "/.well-known/oauth-protected-resource/mcp"),
         ("POST", "/v1/sign-in"),
         ("GET", "/v1/namespaces/team/spaces"),
-        ("GET", "/files/x"),
         ("GET", "/help/plain"),
     ] {
         assert_not_found(address, method, path).await;

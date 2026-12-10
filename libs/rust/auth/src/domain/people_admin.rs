@@ -344,10 +344,7 @@ async fn run_fresh_write<T>(
         rollback(tx, "idempotency record").await;
         return Err(error);
     }
-    state
-        .library
-        .finish_write(tx, &outcome.records, Some(outcome.pending_deletions))
-        .await?;
+    state.library.finish_write(tx, &outcome.records).await?;
     Ok(outcome.value)
 }
 

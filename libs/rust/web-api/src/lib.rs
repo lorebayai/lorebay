@@ -1,12 +1,10 @@
 //! The core Web API's handlers.
 
-use error::invalid_json;
 use pagination::invalid_query;
 
 pub use caller::*;
 pub use error::*;
-pub use files::routes as file_routes;
-pub use local_files::*;
+pub use files::{UploadSlots, routes as file_routes};
 pub use routes::*;
 pub use web_api_state::*;
 
@@ -16,7 +14,6 @@ mod error;
 mod extract;
 mod files;
 mod knowledge;
-mod local_files;
 mod namespaces;
 mod pagination;
 mod person_requests;

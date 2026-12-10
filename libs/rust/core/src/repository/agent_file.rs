@@ -1,16 +1,16 @@
 use chrono::{DateTime, FixedOffset};
 use sea_orm::sea_query::{Expr, ExprTrait, JoinType, LockBehavior, LockType};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, QueryTrait, RelationTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityName, EntityTrait,
+    QueryFilter, QueryOrder, QuerySelect, QueryTrait, RelationTrait,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::domain::key::ItemRef;
 use crate::domain::stored::stored_id;
-use crate::entity::space;
 use crate::entity::space_agent_file::{ActiveModel, Column, Entity, Model, Relation};
+use crate::entity::{space, space_task};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -24,7 +24,6 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         before: DateTime<FixedOffset>,
     ) -> Result<Option<Model>, DbErr> {
         let query = Entity::find()
-            .filter(Column::DeclaredSize.is_not_null())
             .filter(Column::CompletedAt.is_null())
             .filter(Column::RefusedAt.is_null())
             .filter(Column::ExpiresAt.lt(before))
@@ -78,19 +77,23 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
             .await
     }
 
-    pub async fn by_storage_key(&self, location: &str) -> Result<Option<Model>, DbErr> {
-        Entity::find()
-            .filter(Column::StorageKey.eq(location))
-            .one(self.connection)
-            .await
-    }
-
-    pub async fn completed_by_storage_key(&self, location: &str) -> Result<Option<Model>, DbErr> {
-        Entity::find()
-            .filter(Column::StorageKey.eq(location))
-            .filter(Column::CompletedAt.is_not_null())
-            .one(self.connection)
-            .await
+    pub async fn by_id(
+        &self,
+        tenant: &str,
+        id: &str,
+        lock: bool,
+    ) -> Result<Option<(Model, space_task::Model)>, DbErr> {
+        let (Some(tenant), Some(id)) = (stored_id(tenant), stored_id(id)) else {
+            return Ok(None);
+        };
+        let mut query = Entity::find_by_id(id)
+            .join(JoinType::InnerJoin, Relation::Space.def())
+            .filter(space::Column::TenantId.eq(tenant))
+            .find_both_related(space_task::Entity);
+        if lock && self.connection.get_database_backend() == DbBackend::Postgres {
+            QueryTrait::query(&mut query).lock_with_tables(LockType::Update, [Entity.table_ref()]);
+        }
+        query.one(self.connection).await
     }
 
     pub async fn completed_in_space(
@@ -107,26 +110,6 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
             .filter(Column::CompletedAt.is_not_null())
             .one(self.connection)
             .await
-    }
-
-    pub async fn by_item(
-        &self,
-        task_id: &str,
-        item: ItemRef<'_>,
-        lock: bool,
-    ) -> Result<Option<Model>, DbErr> {
-        let Some(condition) = item.condition(Column::Number, Column::Id) else {
-            return Ok(None);
-        };
-        let query = Entity::find()
-            .filter(Column::TaskId.eq(stored_id(task_id)))
-            .filter(condition);
-        let query = if lock && self.connection.get_database_backend() == DbBackend::Postgres {
-            query.lock_exclusive()
-        } else {
-            query
-        };
-        query.one(self.connection).await
     }
 
     pub async fn completed(&self, task_id: &str) -> Result<Vec<Model>, DbErr> {

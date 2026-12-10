@@ -22,20 +22,45 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_files::{
-    agent_file_refs, checked_agent_file, completed, completed_file, insert_registration,
-    record_file_work,
+    agent_file_refs, completed, completed_file, insert_registration, record_file_work,
 };
+use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
-use super::stored::{require_stored_id, stored_time, wire_time};
+use super::space_access::{SpaceAccessError, tenant_space};
+use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
+use super::task_access::{TaskAction, check_task};
 use super::time::now_millis;
 use crate::entity::{space_agent_file as file, space_task};
 use crate::operation::OperationAccess;
-use crate::repository::{AgentFileRepository, SpaceRepository};
+use crate::repository::{AgentFileRepository, SpaceRepository, TenantRepository};
 use crate::{
     AgentFileCompleted, AgentFileError, CallTarget, Caller, FileStreams, LibraryState,
-    NewAgentFile, PART_MIN_SIZE, PART_SIZE_LIMIT, STORE_SIZE_LIMIT, TaskTarget, Write,
-    WriteOperation,
+    NewAgentFile, OperationHandle, PART_MIN_SIZE, PART_SIZE_LIMIT, STORE_SIZE_LIMIT, TargetKind,
+    TaskTarget, Write, WriteOperation,
 };
+
+// A multipart write must finish before the one-day lifecycle and local orphan cleanup.
+pub(crate) const STORE_LIFETIME: Duration = Duration::from_secs(24 * 3600);
+
+#[derive(Clone, Debug)]
+pub enum ByteRange {
+    From(u64),
+    FromTo(u64, u64),
+    Suffix(u64),
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AgentFileDownload {
+    pub download: String,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct FileAt<'a> {
+    pub space: &'a str,
+    pub file: &'a str,
+}
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -47,16 +72,16 @@ pub struct NewAgentFileStore {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct StorePart<'a> {
-    pub target: TaskTarget<'a>,
-    pub key: &'a str,
+    pub at: FileAt<'a>,
+    pub store: &'a str,
     pub offset: u64,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct StoreReport<'a> {
-    pub target: TaskTarget<'a>,
-    pub key: &'a str,
+    pub at: Option<FileAt<'a>>,
+    pub store: &'a str,
     pub sent: u64,
 }
 
@@ -65,7 +90,7 @@ pub struct StoreReport<'a> {
 pub struct FileContentRead<'a> {
     pub space: &'a str,
     pub key: &'a str,
-    pub range: Option<Range<u64>>,
+    pub range: Option<ByteRange>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -73,6 +98,7 @@ pub struct FileContentRead<'a> {
 pub struct AgentFileStore {
     pub id: String,
     pub key: String,
+    pub upload: String,
     pub declared_size: u64,
     pub received: u64,
     pub expires_at: i64,
@@ -96,6 +122,17 @@ pub struct AgentFileContent {
 
 pub struct EndAbandonedStoresJob {
     clock: Arc<dyn Clock>,
+}
+
+impl ByteRange {
+    fn resolve(self, size: u64) -> Option<Range<u64>> {
+        let (start, end) = match self {
+            Self::From(start) => (start, size),
+            Self::FromTo(start, end) => (start, end.saturating_add(1).min(size)),
+            Self::Suffix(length) => (size.saturating_sub(length), size),
+        };
+        (start < end && start < size).then_some(start..end)
+    }
 }
 
 impl Debug for AgentFileContent {
@@ -187,24 +224,34 @@ pub async fn start_agent_file_store(
     let store = file::ActiveModel {
         id: Set(id),
         storage_key: Set(location.as_str().to_owned()),
-        declared_size: Set(Some(input.size as i64)),
+        declared_size: Set(input.size as i64),
         received: Set(0),
-        expires_at: Set(Some(DateTime::<Utc>::from(expires).fixed_offset())),
+        expires_at: Set(DateTime::<Utc>::from(expires).fixed_offset()),
         multipart: Set(Some(
             serde_json::to_value(multipart).map_err(anyhow::Error::from)?,
         )),
         ..Default::default()
     };
-    let (row, task_title) =
-        insert_registration(write, caller, target, input.file, Some(store)).await?;
+    let (row, task_title) = insert_registration(write, caller, target, input.file, store).await?;
     check_scopes(write.transaction(), caller, &row).await?;
     record_bytes(write.transaction(), &location, PurgeClass::Hour, expires).await?;
     Ok(AgentFileStore {
         id: id.to_string(),
         key: format_key(KeyKind::File, row.number),
+        upload: format!(
+            "{}?store={id}",
+            content_address(
+                write.access().handle(),
+                caller,
+                &row,
+                &write.state().settings().authorization_server,
+                "upload"
+            )
+            .await?
+        ),
         declared_size: input.size,
         received: 0,
-        expires_at: wire_time(row.expires_at.ok_or(StorageError::Corrupt)?),
+        expires_at: wire_time(row.expires_at),
         task_title,
     })
 }
@@ -223,7 +270,7 @@ pub async fn put_agent_file_part(
             chunk => break chunk,
         }
     };
-    let (_, row) = read_store(state, caller, part.target, part.key).await?;
+    let (_, row) = read_store(state, caller, Some(part.at.clone()), part.store).await?;
     if !part_open(&row, part.offset)? || first.is_none() {
         return Ok(StoreProgress {
             received: row.received as u64,
@@ -240,7 +287,7 @@ pub async fn put_agent_file_part(
         &ObjectHeader::from_bytes(&multipart.header)?,
         PartBounds {
             offset: part.offset,
-            object_len: row.declared_size.ok_or(AgentFileError::NotFound)? as u64,
+            object_len: row.declared_size as u64,
         },
         counted(body, &row, part.offset, overrun.clone()),
     )
@@ -254,8 +301,7 @@ pub async fn put_agent_file_part(
         StorageError::InvalidRange { .. } => AgentFileError::PartMisaligned,
         error => error.into(),
     })?;
-    if part.offset + sealed.plain_len < row.declared_size.ok_or(AgentFileError::NotFound)? as u64
-        && sealed.plain_len < PART_MIN_SIZE
+    if part.offset + sealed.plain_len < row.declared_size as u64 && sealed.plain_len < PART_MIN_SIZE
     {
         return Err(AgentFileError::PartMisaligned);
     }
@@ -269,23 +315,23 @@ pub async fn report_agent_file(
     caller: &Caller,
     report: StoreReport<'_>,
 ) -> Result<AgentFileCompleted, AgentFileError> {
-    let (task, row) = read_store(state, caller, report.target, report.key).await?;
+    let reported_at = now_millis()?;
+    let (_, row) = read_store(state, caller, report.at.clone(), report.store).await?;
     report_ready(&row, report.sent)?;
-    if row.completed_at.is_some() {
-        return completed(row, task.title);
+    if row.completed_at.is_none() {
+        finish_object(streams, caller, &row).await?;
     }
-    finish_object(streams, caller, &row).await?;
     state
         .run_write(async |write| {
             write
                 .begin_operation(
                     caller,
                     WriteOperation::CompleteAgentFile,
-                    report.target.into(),
+                    store_target(report.at.as_ref(), report.store),
                 )
                 .await??;
             let (task, row) =
-                checked_agent_file(write.access(), caller, report.target, report.key).await?;
+                checked_store(write.access(), caller, report.at.as_ref(), report.store).await?;
             report_ready(&row, report.sent)?;
             check_scopes(write.transaction(), caller, &row).await?;
             if row.completed_at.is_some() {
@@ -300,7 +346,7 @@ pub async fn report_agent_file(
             let id = row.id;
             let size = row.received;
             let refs = agent_file_refs(&row);
-            let time = now_millis()?.max(wire_time(task.last_activity_at));
+            let time = reported_at.max(wire_time(task.last_activity_at));
             let mut row = row.into_active_model();
             row.size = Set(Some(size));
             row.completed_at = Set(Some(stored_time(time)?));
@@ -329,34 +375,17 @@ pub async fn read_agent_file_content(
     caller: &Caller,
     read: FileContentRead<'_>,
 ) -> Result<AgentFileContent, AgentFileError> {
-    let row = state
-        .run_read(
-            caller,
-            "get_file_url",
-            CallTarget::Space(read.space),
-            async |handle| {
-                let row = completed_file(
-                    handle,
-                    caller,
-                    read.space,
-                    ItemRef::parse(KeyKind::File, read.key),
-                )
-                .await?;
-                version_location(&row.storage_key)?.ok_or(AgentFileError::NotFound)?;
-                check_scopes(handle.transaction(), caller, &row).await?;
-                Ok::<_, AgentFileError>(row)
-            },
-        )
-        .await?;
+    let row = read_content_row(state, caller, read.space, read.key).await?;
     let location = version_location(&row.storage_key)?.ok_or(AgentFileError::NotFound)?;
     let key = streams.keys.for_read(&scope_chain(caller, &row)?).await?;
     let size = row.size.ok_or(AgentFileError::NotUploaded)? as u64;
+    let range = read.range.and_then(|range| range.resolve(size));
     let sealed_size = sealed_len(size);
-    let bytes = content_bytes(streams, &key, &location, sealed_size, read.range.clone()).await?;
+    let bytes = content_bytes(streams, &key, &location, sealed_size, range.clone()).await?;
     Ok(AgentFileContent {
         file_name: row.file_name,
         size,
-        range: read.range,
+        range,
         bytes,
     })
 }
@@ -368,8 +397,34 @@ pub fn file_purge_functions() -> Vec<Arc<dyn PurgeFunction>> {
     vec![Arc::new(FilePurge)]
 }
 
-// A multipart write must finish before the one-day lifecycle and local orphan cleanup.
-pub(crate) const STORE_LIFETIME: Duration = Duration::from_secs(24 * 3600);
+/// Returns the authenticated content address without opening the key or blob.
+pub async fn get_agent_file_download(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    file: &str,
+) -> Result<AgentFileDownload, AgentFileError> {
+    state
+        .run_read(
+            caller,
+            "get_file_url",
+            CallTarget::Space(space),
+            async |handle| {
+                let row = checked_content(handle, caller, space, file).await?;
+                let download = content_address(
+                    handle,
+                    caller,
+                    &row,
+                    &state.settings().authorization_server,
+                    "content",
+                )
+                .await?;
+                Ok(AgentFileDownload { download })
+            },
+        )
+        .await
+}
+
 const STORE_SWEEP_INTERVAL: Duration = Duration::from_secs(3600);
 const PURGE_FILES_LIMIT: u64 = 1000;
 
@@ -601,35 +656,135 @@ async fn check_scopes<C: ConnectionTrait>(
     Ok(())
 }
 
+fn store_target<'a>(at: Option<&FileAt<'a>>, store: &'a str) -> CallTarget<'a> {
+    at.map_or(CallTarget::Object(TargetKind::File, store), |at| {
+        CallTarget::Space(at.space)
+    })
+}
+
 async fn read_store(
     state: &LibraryState,
     caller: &Caller,
-    target: TaskTarget<'_>,
-    key: &str,
+    at: Option<FileAt<'_>>,
+    store: &str,
 ) -> Result<(space_task::Model, file::Model), AgentFileError> {
     state
         .run_read(
             caller,
             WriteOperation::CompleteAgentFile,
-            target.into(),
+            store_target(at.as_ref(), store),
             async |handle| {
-                caller.agent()?;
-                let found =
-                    checked_agent_file(OperationAccess::Read(handle), caller, target, key).await?;
-                if found.1.declared_size.is_none() {
-                    return Err(AgentFileError::NotFound);
-                }
-                check_scopes(handle.transaction(), caller, &found.1).await?;
-                Ok(found)
+                checked_store(OperationAccess::Read(handle), caller, at.as_ref(), store).await
             },
         )
         .await
 }
 
-fn part_open(row: &file::Model, offset: u64) -> Result<bool, AgentFileError> {
-    if row.declared_size.is_none() {
-        return Err(AgentFileError::NotFound);
+async fn checked_store(
+    access: OperationAccess<'_>,
+    caller: &Caller,
+    at: Option<&FileAt<'_>>,
+    store: &str,
+) -> Result<(space_task::Model, file::Model), AgentFileError> {
+    caller.agent()?;
+    let handle = access.handle();
+    handle
+        .check_live_tenant(&caller.tenant_id)
+        .await
+        .map_err(SpaceAccessError::from)?;
+    let repo = AgentFileRepository::builder()
+        .connection(handle.transaction())
+        .build();
+    let (row, own_task) = repo
+        .by_id(&caller.tenant_id, store, false)
+        .await?
+        .ok_or(AgentFileError::NotFound)?;
+    if let Some(at) = at {
+        let space = tenant_space(handle.transaction(), caller, at.space)
+            .await?
+            .0;
+        let matches = match ItemRef::parse(KeyKind::File, at.file) {
+            ItemRef::Id(id) => stored_id(id) == Some(row.id),
+            ItemRef::Key(number) => number == row.number,
+        };
+        if space.id != row.space_id || !matches {
+            return Err(AgentFileError::NotFound);
+        }
     }
+    let task_id = encode_task_id(own_task.random_id);
+    let task = check_task(
+        access,
+        caller,
+        TaskTarget {
+            path_space: at.map(|at| at.space),
+            task_id: &task_id,
+        }
+        .check(TaskAction::CompleteAgentFile),
+    )
+    .await?;
+    let (row, _) = repo
+        .by_id(
+            &caller.tenant_id,
+            store,
+            matches!(handle, OperationHandle::Write(_)),
+        )
+        .await?
+        .ok_or(AgentFileError::NotFound)?;
+    check_scopes(handle.transaction(), caller, &row).await?;
+    Ok((task, row))
+}
+
+async fn read_content_row(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    file: &str,
+) -> Result<file::Model, AgentFileError> {
+    state
+        .run_read(
+            caller,
+            "get_file_url",
+            CallTarget::Space(space),
+            async |handle| checked_content(handle, caller, space, file).await,
+        )
+        .await
+}
+
+async fn checked_content(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    space: &str,
+    file: &str,
+) -> Result<file::Model, AgentFileError> {
+    let row = completed_file(handle, caller, space, ItemRef::parse(KeyKind::File, file)).await?;
+    version_location(&row.storage_key)?.ok_or(AgentFileError::NotFound)?;
+    check_scopes(handle.transaction(), caller, &row).await?;
+    Ok(row)
+}
+
+async fn content_address(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    row: &file::Model,
+    base: &str,
+    suffix: &str,
+) -> Result<String, AgentFileError> {
+    let tenant = TenantRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_id(&caller.tenant_id)
+        .await?
+        .ok_or(AgentFileError::NotFound)?;
+    Ok(format!(
+        "{}/v1/namespaces/{}/spaces/{}/files/{}/{suffix}",
+        base.trim_end_matches('/'),
+        tenant.slug,
+        row.space_id,
+        row.id
+    ))
+}
+
+fn part_open(row: &file::Model, offset: u64) -> Result<bool, AgentFileError> {
     if row.refused_at.is_some() {
         return Err(AgentFileError::StoreEnded);
     }
@@ -637,10 +792,7 @@ fn part_open(row: &file::Model, offset: u64) -> Result<bool, AgentFileError> {
         return Ok(false);
     }
     let now = now_millis()?;
-    if row
-        .expires_at
-        .is_none_or(|expires| wire_time(expires) <= now)
-    {
+    if wire_time(row.expires_at) <= now {
         return Err(AgentFileError::StoreEnded);
     }
     if offset > row.received as u64 {
@@ -652,9 +804,6 @@ fn part_open(row: &file::Model, offset: u64) -> Result<bool, AgentFileError> {
 }
 
 fn report_ready(row: &file::Model, sent: u64) -> Result<(), AgentFileError> {
-    if row.declared_size.is_none() {
-        return Err(AgentFileError::NotFound);
-    }
     if row.refused_at.is_some() {
         return Err(
             if row.end_code.as_deref() == Some(AgentFileError::LargerThanDeclared.code()) {
@@ -673,9 +822,7 @@ fn report_ready(row: &file::Model, sent: u64) -> Result<(), AgentFileError> {
             received: row.received as u64,
         });
     }
-    if sent > row.received as u64
-        || sent < row.declared_size.ok_or(AgentFileError::NotFound)? as u64
-    {
+    if sent > row.received as u64 || sent < row.declared_size as u64 {
         return Err(AgentFileError::StoreIncomplete {
             received: row.received as u64,
         });
@@ -689,7 +836,7 @@ fn counted<'a>(
     offset: u64,
     overrun: Arc<OnceLock<Overrun>>,
 ) -> ByteStream<'a> {
-    let remaining = (row.declared_size.unwrap_or(0) as u64).saturating_sub(offset);
+    let remaining = (row.declared_size as u64).saturating_sub(offset);
     let limit = PART_SIZE_LIMIT.min(remaining);
     let mut received = 0;
     body.map(move |chunk| {
@@ -715,7 +862,7 @@ async fn send_part(
     part: &StorePart<'_>,
     sealed: SealedPart,
 ) -> Result<StoreProgress, AgentFileError> {
-    let (_, row) = read_store(state, caller, part.target, part.key).await?;
+    let (_, row) = read_store(state, caller, Some(part.at.clone()), part.store).await?;
     if !part_open(&row, part.offset)? {
         return Ok(StoreProgress {
             received: row.received as u64,
@@ -764,10 +911,10 @@ async fn commit_part(
         .begin_operation(
             caller,
             WriteOperation::CompleteAgentFile,
-            part.target.into(),
+            store_target(Some(&part.at), part.store),
         )
         .await??;
-    let (_, row) = checked_agent_file(write.access(), caller, part.target, part.key).await?;
+    let (_, row) = checked_store(write.access(), caller, Some(&part.at), part.store).await?;
     check_scopes(write.transaction(), caller, &row).await?;
     if !part_open(&row, part.offset)? {
         write.finish_without_record();
@@ -819,10 +966,10 @@ async fn claim_part(
         .begin_operation(
             caller,
             WriteOperation::CompleteAgentFile,
-            part.target.into(),
+            store_target(Some(&part.at), part.store),
         )
         .await??;
-    let (_, row) = checked_agent_file(write.access(), caller, part.target, part.key).await?;
+    let (_, row) = checked_store(write.access(), caller, Some(&part.at), part.store).await?;
     check_scopes(write.transaction(), caller, &row).await?;
     write.finish_without_record();
     if !part_open(&row, part.offset)? {
@@ -876,10 +1023,14 @@ async fn end_oversized(
     let row = state
         .run_write(async |write| {
             write
-                .begin_operation(caller, WriteOperation::RefuseAgentFile, part.target.into())
+                .begin_operation(
+                    caller,
+                    WriteOperation::RefuseAgentFile,
+                    store_target(Some(&part.at), part.store),
+                )
                 .await??;
             let (_, row) =
-                checked_agent_file(write.access(), caller, part.target, part.key).await?;
+                checked_store(write.access(), caller, Some(&part.at), part.store).await?;
             check_scopes(write.transaction(), caller, &row).await?;
             if row.completed_at.is_some() || row.refused_at.is_some() {
                 write.finish_without_record();
@@ -920,7 +1071,7 @@ async fn finish_object(
     let state = multipart(row)?;
     let location = version_location(&row.storage_key)?.ok_or(AgentFileError::NotFound)?;
     let header = ObjectHeader::from_bytes(&state.header)?;
-    let result = if row.declared_size == Some(0) {
+    let result = if row.declared_size == 0 {
         let key = streams.keys.for_write(&scope_chain(caller, row)?).await?;
         let sealed = seal_part(
             &key,
@@ -1018,7 +1169,7 @@ async fn end_abandoned_store(
     Ok(true)
 }
 
-fn version_location(value: &str) -> Result<Option<Location>, AgentFileError> {
+pub(super) fn version_location(value: &str) -> Result<Option<Location>, AgentFileError> {
     let Some((prefix, object)) = value.rsplit_once('/') else {
         return Ok(None);
     };
