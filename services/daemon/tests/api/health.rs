@@ -484,7 +484,6 @@ async fn assert_migration_histories(path: &Path) {
         "14_create_notifications",
         "15_create_audit",
         "16_create_sign_up",
-        "17_create_profile",
         "18_create_server",
     ]
     .map(|suffix| format!("m20261201_{suffix}"));

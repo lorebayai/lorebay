@@ -11,7 +11,7 @@ use tower::ServiceExt;
 use url::Url;
 
 use crate::helpers::{Fixture, users_file_builder, write_users_file};
-use crate::release::CORE_SURFACES;
+use crate::release::{CORE_SURFACES, DEFAULT_OFF_SURFACES};
 use crate::web_proxy::serve;
 
 type Reply = (StatusCode, HeaderMap, Bytes);
@@ -470,7 +470,7 @@ fn default_discovery(bases: Value) -> Value {
     json!({
         "edition":"self-hosted", "bases":bases,
         "surfaces":CORE_SURFACES.split_whitespace()
-            .filter(|name| *name != "personal_spaces").collect::<Vec<_>>(),
+            .filter(|name| !DEFAULT_OFF_SURFACES.split_whitespace().any(|off| off == *name)).collect::<Vec<_>>(),
         "capabilities":{
             "sign_up":null, "account":[],
             "flow_modes":{"sign_up":null,"recovery":null,"email_change":null,"social_sign_in":null,"session_token":null},

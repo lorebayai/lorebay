@@ -129,7 +129,7 @@ impl PreviewRenderer for NoPreviews {
     }
 }
 
-// TODO(#355): build the client when previews.renderer_url is set.
+// TODO(#589): build the client when previews.renderer_url is set.
 pub fn default_preview_renderer(_config: &Config) -> Arc<dyn PreviewRenderer> {
     Arc::new(NoPreviews)
 }
