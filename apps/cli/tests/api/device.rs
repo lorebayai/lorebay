@@ -216,11 +216,10 @@ async fn help_and_usage_use_documented_exit_codes() {
         vec!["file", "url", "team"],
         vec!["file", "delete", "team", "task-id"],
         vec!["task", "list"],
-        vec!["task", "show", "team"],
+        vec!["task", "show"],
         vec!["task", "cancel", "team"],
         vec!["task", "delete", "team"],
-        vec!["checkpoint", "delete", "team", "task-id"],
-        vec!["task", "scratchpad", "team"],
+        vec!["task", "outline"],
     ] {
         let output = server.run(&arguments).await;
         assert_eq!(output.status.code(), Some(2));
@@ -249,8 +248,6 @@ const HELP_COMMANDS: &[&[&str]] = &[
     &["file", "--help"],
     &["file", "delete", "--help"],
     &["file", "url", "--help"],
-    &["checkpoint", "--help"],
-    &["checkpoint", "delete", "--help"],
     &["knowledge", "--help"],
     &["knowledge", "change", "--help"],
     &["knowledge", "create", "--help"],
@@ -283,11 +280,9 @@ const HELP_COMMANDS: &[&[&str]] = &[
     &["space", "show", "--help"],
     &["task", "--help"],
     &["task", "cancel", "--help"],
-    &["task", "delete", "--help"],
     &["task", "list", "--help"],
     &["task", "plan", "--help"],
-    &["task", "results", "--help"],
-    &["task", "scratchpad", "--help"],
+    &["task", "outline", "--help"],
     &["task", "show", "--help"],
     &["user", "--help"],
     &["user", "list", "--help"],
@@ -301,9 +296,6 @@ async fn assert_command_help_documented(server: &Server) {
         assert!(stdout.contains("Usage:"));
         assert!(output.stderr.is_empty());
         assert_help_lines_described(&stdout, arguments);
-        if arguments.starts_with(&["task", "delete"]) {
-            assert!(stdout.contains("Delete a task, its checkpoints, files and their content"));
-        }
     }
 }
 

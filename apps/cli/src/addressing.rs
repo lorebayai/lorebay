@@ -46,16 +46,22 @@ impl Space {
         if !prefix.contains('/') {
             return Err(invalid_reference());
         }
-        let space = Self::resolve(store, prefix, "task")?;
         if let Some(supplied) = supplied {
-            let explicit = Self::resolve(&space.store, supplied, "task")?;
-            if explicit.slug != space.slug || explicit.store.namespace != space.store.namespace {
+            let same_space = if supplied.contains('/') {
+                supplied == prefix
+            } else {
+                prefix
+                    .split_once('/')
+                    .is_some_and(|(_, slug)| slug == supplied)
+            };
+            if !same_space {
                 return Err(Failure::local(
                     CLI_USAGE,
                     "The reference and --space name different spaces.",
                 ));
             }
         }
+        let space = Self::resolve(store, prefix, "task")?;
         api_path(&[key])?;
         Ok((space, key.to_owned()))
     }

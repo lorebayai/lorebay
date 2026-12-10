@@ -564,7 +564,7 @@ async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
     if headers.starts_with(&format!("POST {} ", oauth("/device"))) {
         *state.last_poll.lock().await = Some(started);
     }
-    if headers.starts_with("POST /api/v1/namespaces/team/spaces ")
+    if headers.starts_with(&format!("POST /api{} ", api("/namespaces/team/spaces")))
         && take_fault(&state.fault, WRITE_UNAVAILABLE)
     {
         let problem =
@@ -779,9 +779,9 @@ fn take_fault(fault: &AtomicU8, value: u8) -> bool {
 
 async fn record_request(requests: &Mutex<Vec<Value>>, headers: &str, body: &[u8], response: &[u8]) {
     if headers.starts_with(&format!("POST /api{}", api("/namespaces/team/agents/")))
-        || ["POST", "PATCH", "DELETE"]
-            .iter()
-            .any(|method| headers.starts_with(&format!("{method} /api/v1/namespaces/team/spaces")))
+        || ["POST", "PATCH", "DELETE"].iter().any(|method| {
+            headers.starts_with(&format!("{method} /api{}", api("/namespaces/team/spaces")))
+        })
     {
         let status = String::from_utf8_lossy(response)
             .split_whitespace()
@@ -852,12 +852,14 @@ async fn assert_context_refusals(proxy: &Proxy, space: &str) {
         );
     }
     let full = format!("team/{space}#T-1");
-    assert_usage(
-        &proxy
-            .server
-            .run(&["task", "show", &full, "--space", "another", "--json"])
-            .await,
-    );
+    for supplied in ["another", "missing-namespace/team"] {
+        assert_usage(
+            &proxy
+                .server
+                .run(&["task", "show", &full, "--space", supplied, "--json"])
+                .await,
+        );
+    }
     let mut saved: Value = serde_json::from_slice(&original).unwrap();
     let mut other = saved["sign_ins"][0].clone();
     other["id"] = json!(uuid::Uuid::now_v7());
