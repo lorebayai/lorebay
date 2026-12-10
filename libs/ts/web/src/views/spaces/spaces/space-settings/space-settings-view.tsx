@@ -44,6 +44,7 @@ import {
   Settings2,
   Shield,
   SlidersHorizontal,
+  Target,
   type LucideIcon,
 } from "lucide-react";
 import { Fragment, useContext, useId, useState, type ReactNode } from "react";
@@ -90,6 +91,8 @@ export type SpaceSetting = {
   action?: ReactNode;
   saved?: boolean;
   reset?: () => void;
+  /** Reset is dimmed while `value` is this same plain text. */
+  defaultValue?: string;
   edit?: {
     label: string;
     field: SpaceSettingEditor;
@@ -102,6 +105,7 @@ type SpaceSettingsSection = {
   title: string;
   icon: LucideIcon;
   rows: readonly SpaceSetting[];
+  reset?: { label: string; onReset?: () => void };
 };
 export type SpaceSettingsConfirmation =
   | { kind: "danger"; dialog: ConfirmDialogProps }
@@ -149,7 +153,11 @@ export type SpaceSettingsViewProps = {
   limitLineEnd?: ReactNode;
 };
 
-type SettingDefault = { defaultValue: string; onReset?: () => void };
+type SettingDefault = {
+  defaultValue: string;
+  saved?: boolean;
+  onReset?: () => void;
+};
 type AdvancedChoice = SettingDefault & {
   onSave?: (value: string) => string | undefined;
 };
@@ -165,13 +173,32 @@ export type SpaceAdvancedSettings = {
   };
 };
 
-function Reset({ onReset, label }: { onReset?: () => void; label: string }) {
+// A no-break space keeps the dot from starting a wrapped line.
+const separator = "\u00a0· ";
+
+function atDefault({ value, defaultValue }: SpaceSetting) {
+  return value === defaultValue;
+}
+
+function Reset({
+  label,
+  disabled,
+  size = "page-action",
+  onReset,
+}: {
+  label: string;
+  disabled: boolean;
+  size?: "sm" | "page-action";
+  onReset?: () => void;
+}) {
   return (
     onReset && (
       <Button
-        size="page-action"
+        size={size}
         variant="ghost"
         aria-label={`Reset ${label}`}
+        disabled={disabled}
+        focusableWhenDisabled
         onClick={onReset}
       >
         Reset
@@ -193,8 +220,10 @@ function advancedChoice(
     value: setting.value,
     hint: [`Default: ${setting.defaultValue}`, description]
       .filter(Boolean)
-      .join(" · "),
+      .join(separator),
+    saved: setting.saved,
     reset: setting.onReset,
+    defaultValue: setting.defaultValue,
     edit: setting.onSave && {
       label: `Edit ${label}`,
       field: {
@@ -225,7 +254,6 @@ function advancedRows(
       "Joins at once",
       "Waits for a lead’s OK",
     ]);
-  const health = settings.healthThresholds;
   return [
     role,
     ...(!personal && approval ? [approval] : []),
@@ -234,30 +262,53 @@ function advancedRows(
       label: "Join code",
       value: settings.joinCode.value,
       hint: `Default: ${settings.joinCode.defaultValue}`,
+      saved: settings.joinCode.saved,
       reset: settings.joinCode.onReset,
+      defaultValue: settings.joinCode.defaultValue,
       action: settings.joinCode.onReissue && (
         <Button size="page-action" onClick={settings.joinCode.onReissue}>
           Make a new join code
         </Button>
       ),
     },
-    ...(!personal && health
-      ? [
-          {
-            id: "goal-health-thresholds",
-            label: "Goal health thresholds",
-            value: null,
-            reset: health.onReset,
-          },
-          ...health.rows.map((row) => ({
-            ...row,
-            hint: (
-              <>
-                {row.hint && <>{row.hint} · </>}Default: {row.defaultValue}
-              </>
-            ),
-          })),
-        ]
+  ];
+}
+
+function healthSection({
+  rows,
+  onReset,
+}: NonNullable<
+  SpaceAdvancedSettings["healthThresholds"]
+>): SpaceSettingsSection {
+  return {
+    title: "Goal health",
+    icon: Target,
+    rows: rows.map((row) => ({
+      ...row,
+      hint: (
+        <>
+          {row.hint}
+          {row.hint && separator}Default: {row.defaultValue}
+        </>
+      ),
+    })),
+    reset: { label: "goal health thresholds", onReset },
+  };
+}
+
+function advancedSections(
+  settings?: SpaceAdvancedSettings,
+  personal?: boolean,
+): SpaceSettingsSection[] {
+  if (!settings) return [];
+  return [
+    {
+      title: "Agent rules",
+      icon: SlidersHorizontal,
+      rows: advancedRows(settings, personal),
+    },
+    ...(!personal && settings.healthThresholds
+      ? [healthSection(settings.healthThresholds)]
       : []),
   ];
 }
@@ -277,7 +328,7 @@ function accessRows(
     {
       id: "visibility",
       label: "Who can find the space",
-      value: `${access.visibility} · ${descriptions[access.visibility]}.`,
+      value: `${access.visibility}${separator}${descriptions[access.visibility]}.`,
       hint: access.privateLimit && (
         <>
           {access.privateLimit.line}
@@ -459,7 +510,23 @@ function Section({
 }) {
   return (
     <Tray>
-      <TrayHeader heading={section.title} icon={section.icon} />
+      <TrayHeader
+        heading={section.title}
+        icon={section.icon}
+        actions={
+          editable &&
+          section.reset?.onReset && (
+            <Reset
+              {...section.reset}
+              size="sm"
+              disabled={
+                section.rows.every(atDefault) ||
+                section.rows.some(({ id }) => id === edit)
+              }
+            />
+          )
+        }
+      />
       <Card size="tight" className={css.rows}>
         {section.rows.map((row) => (
           <Fragment key={row.id}>
@@ -487,6 +554,7 @@ function Section({
                     )}
                     <Reset
                       onReset={row.reset}
+                      disabled={atDefault(row) || edit === row.id}
                       label={typeof row.label === "string" ? row.label : row.id}
                     />
                   </div>
@@ -705,19 +773,20 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
                 >
                   <DisclosureTrigger variant="row">Advanced</DisclosureTrigger>
                   <DisclosurePanel>
-                    {props.advanced && (
-                      <Section
-                        section={{
-                          title: "Agent rules",
-                          icon: SlidersHorizontal,
-                          rows: advancedRows(props.advanced, props.personal),
-                        }}
-                        edit={props.edit}
-                        onEdit={props.onEdit}
-                        editable={editable}
-                      />
-                    )}
-                    {props.spaceAdvancedSettings}
+                    <div className={css.advanced}>
+                      {advancedSections(props.advanced, props.personal).map(
+                        (section) => (
+                          <Section
+                            key={section.title}
+                            section={section}
+                            edit={props.edit}
+                            onEdit={props.onEdit}
+                            editable={editable}
+                          />
+                        ),
+                      )}
+                      {props.spaceAdvancedSettings}
+                    </div>
                   </DisclosurePanel>
                 </Disclosure>
               )}

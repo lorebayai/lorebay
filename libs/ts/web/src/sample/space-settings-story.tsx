@@ -89,8 +89,40 @@ const tools = [
   "Cursor",
   "Other compatible tool",
 ];
+const healthDefaults = [
+  {
+    id: "spend-margin",
+    label: "Spend margin",
+    defaultValue: "10 percentage points ahead of the share of time gone",
+  },
+  {
+    id: "late-share",
+    label: "Late share of the span",
+    defaultValue: "75% of the time between start and deadline",
+  },
+  {
+    id: "grace-period",
+    label: "Grace period",
+    defaultValue: "A seventh of the cadence, and at least one day",
+  },
+  {
+    id: "wait-threshold",
+    label: "Wait threshold",
+    defaultValue:
+      "The longer of twice the request kind’s typical wait in the space, and 4 hours",
+  },
+  {
+    id: "repeated-failure",
+    label: "Repeated failure",
+    defaultValue: "Three failures in a row of tasks serving the same check",
+  },
+  { id: "no-pursuer", label: "No-pursuer time", defaultValue: "24 hours" },
+  { id: "silence", label: "Silence time", defaultValue: "3 days" },
+];
 const advancedStates = new Set([
   "advanced",
+  "health-thresholds",
+  "reset-long-value",
   "personal-advanced",
   "new-agent",
   "new-code",
@@ -287,6 +319,10 @@ function SpaceSettingsScenario({
     return true;
   }
   const [advanced, setAdvanced] = useState(advancedStates.has(state));
+  const [silence, setSilence] = useState("5 days");
+  const [wait, setWait] = useState(
+    "The longer of three times the request kind’s typical wait in the space, and 6 hours",
+  );
   const [edit, setEdit] = useState<string | undefined>(editorSeeds[state]);
   const [saved, setSaved] = useState<string>();
   const [confirmation, setConfirmation] = useState<Confirmation | undefined>(
@@ -420,6 +456,10 @@ function SpaceSettingsScenario({
   }
   function save<K extends keyof SpaceData>(key: K, value: SpaceData[K]) {
     if (update({ [key]: value })) finish(key);
+  }
+
+  function reset<K extends keyof SpaceData>(key: K, value: SpaceData[K]) {
+    if (update({ [key]: value })) setSaved(key);
   }
 
   function ownsLifecycle() {
@@ -755,6 +795,7 @@ function SpaceSettingsScenario({
     agentRole: {
       value: space.agentRole,
       defaultValue: "Contributor",
+      saved: saved === "agentRole",
       onSave: writable
         ? (value) => {
             if (value === "Contributor" || value === "Viewer")
@@ -764,7 +805,7 @@ function SpaceSettingsScenario({
         : undefined,
       onReset: writable
         ? () => {
-            save("agentRole", "Contributor");
+            reset("agentRole", "Contributor");
           }
         : undefined,
     },
@@ -773,6 +814,7 @@ function SpaceSettingsScenario({
       : {
           value: space.approval,
           defaultValue: "Joins at once",
+          saved: saved === "approval",
           onSave: writable
             ? (value) => {
                 if (
@@ -785,7 +827,7 @@ function SpaceSettingsScenario({
             : undefined,
           onReset: writable
             ? () => {
-                save("approval", "Joins at once");
+                reset("approval", "Joins at once");
               }
             : undefined,
         },
@@ -798,6 +840,53 @@ function SpaceSettingsScenario({
           }
         : undefined,
     },
+    healthThresholds:
+      state === "health-thresholds"
+        ? {
+            rows: healthDefaults.map((row) => ({
+              ...row,
+              value: row.id === "silence" ? silence : row.defaultValue,
+              saved: row.id === "silence" && saved === "silence",
+            })),
+            onReset: writable
+              ? () => {
+                  setSilence("3 days");
+                  setSaved("silence");
+                }
+              : undefined,
+          }
+        : state === "reset-long-value"
+          ? {
+              rows: healthDefaults
+                .filter(({ id }) => id === "wait-threshold")
+                .map((row) => ({
+                  ...row,
+                  value: wait,
+                  saved: saved === row.id,
+                  reset: writable
+                    ? () => {
+                        setWait(row.defaultValue);
+                        setSaved(row.id);
+                      }
+                    : undefined,
+                  edit: writable
+                    ? {
+                        label: `Edit ${row.label}`,
+                        field: {
+                          kind: "text",
+                          label: row.label,
+                          initial: wait,
+                        },
+                        onSave: (value: string) => {
+                          setWait(value);
+                          finish(row.id);
+                          return undefined;
+                        },
+                      }
+                    : undefined,
+                })),
+            }
+          : undefined,
   };
   function closeConfirmation() {
     setConfirmation(undefined);
