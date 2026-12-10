@@ -52,7 +52,7 @@ changes no process environment. Relative paths use the working directory.
 | `listen_address` | `127.0.0.1:8080` | IP and port; 0 selects a free port |
 | `data_directory` | `data` | Nonempty directory for signing keys and local files |
 | `users_file` | Unset | Optional nonempty YAML or JSON users file |
-| `web_process_url` | None | HTTP(S) upstream origin (default ports normalize) for streamed Public web fallback; unset forwards nothing; native consent/device pages, health and API/MCP win; Internal/Render never forward |
+| `web_process_url` | None | HTTP(S) upstream origin (default ports normalize) for streamed Public web fallback; unset forwards nothing; native consent page, health and API/MCP win; Internal/Render never forward |
 | `bases.web` | `http://127.0.0.1:8080` | Public web and signed-file base; omission logs one notice; a web prefix also requires moving nginx's `/files/` upload location |
 | `bases.api` | Web origin + `/api` | Web API `/v1`, OAuth protocol and issuer base; must share the web origin while serving embedded consent pages; stock Docker/native nginx covers default bases only: custom API prefixes require updating the login, registration, device and verification per-caller maps in [nginx.conf.in](../../deploy/common/nginx.conf.in), then validating with `nginx -t` and reloading nginx |
 | `bases.mcp` | Web origin + `/mcp` | MCP endpoint and allowed Origin |

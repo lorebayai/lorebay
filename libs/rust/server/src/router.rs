@@ -110,7 +110,7 @@ pub(crate) const OSS_ROUTES: &[&str] = &[
     "/oauth/authorize",
     "/oauth/token",
     "/oauth/device",
-    "/oauth/device/verify",
+    "/sign-in/code",
     "/oauth/jwks",
     "/oauth/register",
     "/.well-known/oauth-authorization-server",
@@ -186,7 +186,7 @@ fn origin_routes(state: &AppState, host_routes: Vec<HostRoute>) -> Vec<(Url, Rou
     .fold(Router::new(), |routes, path| {
         routes.merge(endpoint(path, path, oauth(state), state))
     });
-    let pages = ["/oauth/authorize", "/oauth/device/verify"]
+    let pages = ["/oauth/authorize"]
         .into_iter()
         .fold(Router::new(), |routes, path| {
             routes.merge(endpoint(path, path, oauth(state), state))

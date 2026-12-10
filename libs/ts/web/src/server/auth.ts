@@ -1,6 +1,21 @@
 import "server-only";
 
-import type { CookieChanges, SessionCookies } from "./session-cookie";
+import { z } from "zod";
+
+import { createSession } from "../api/accounts";
+import type { Endpoint } from "../api/endpoint";
+import { call, newIdempotencyKey, WebApiError, writeProxy } from "./caller";
+import { getConfig } from "./config";
+import { startDevice } from "./device";
+import { safeNext } from "./safe-next";
+import {
+  clearSessionCookies,
+  deviceCookie,
+  encodeSessionCookies,
+  ossSession,
+  type CookieChanges,
+  type SessionCookies,
+} from "./session-cookie";
 
 /** Starts password, email link, or OIDC sign-in with a return path. */
 export type SignInForm =
@@ -123,3 +138,105 @@ export interface WebAuth {
   /** Requests session termination and supplies cookie clears even if the request fails. */
   signOut(cookies: SessionCookies): Promise<CookieChanges>;
 }
+
+const unsupportedRefusal = {
+  kind: "refused",
+  code: "server.feature_unsupported",
+  sentence: "This Lorebay server doesn't support this.",
+} as const;
+
+const refuseUnsupported = () => Promise.resolve(unsupportedRefusal);
+const rejectUnsupported = () => {
+  // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- Auth methods with a success-only return type reject with the refusal object.
+  return Promise.reject(unsupportedRefusal);
+};
+
+const endSession = {
+  method: "DELETE",
+  path: "/v1/sign-in",
+  input: z.object({}),
+  answer: z.object({ outcome: z.literal("done") }),
+  surface: "sign_in",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+/** Auth adapter for self-hosted `lorebayd` deployments. */
+export const ossAuth: WebAuth = {
+  async signIn(form) {
+    if (form.method !== "password") return unsupportedRefusal;
+
+    const { result, change } = await startDevice(async () => {
+      try {
+        return await call(
+          createSession,
+          {
+            method: "password",
+            login: form.login,
+            password: form.password,
+            ...(form.botCheck ? { bot_check: form.botCheck } : {}),
+          },
+          { token: null, idempotencyKey: newIdempotencyKey() },
+        );
+      } catch (error) {
+        if (error instanceof WebApiError && error.kind === "problem") {
+          return {
+            kind: "refused" as const,
+            code: error.code,
+            sentence: error.detail ?? "Sign-in failed.",
+            suggestion: error.suggestion,
+          };
+        }
+        throw error;
+      }
+    });
+
+    if ("kind" in result) return result;
+    const expiresAt =
+      result.expires_at === undefined
+        ? Number.NaN
+        : Date.parse(result.expires_at);
+    if (
+      !result.access_token ||
+      !result.refresh_token ||
+      !Number.isFinite(expiresAt)
+    ) {
+      throw new WebApiError(500, "server.invalid_answer", "invalid_answer");
+    }
+    const sessionCookies = encodeSessionCookies({
+      accessToken: result.access_token,
+      refreshToken: result.refresh_token,
+      expiresAt,
+    });
+    if (!sessionCookies) {
+      throw new WebApiError(500, "server.invalid_answer", "invalid_answer");
+    }
+    return {
+      kind: "signed_in",
+      changes: {
+        cookies: change ? [...sessionCookies, change] : sessionCookies,
+        headers: {},
+      },
+      next: safeNext(form.next, getConfig().bases.web),
+    };
+  },
+  exchangeOidcCode: refuseUnsupported,
+  handOffSignUp: refuseUnsupported,
+  recover: refuseUnsupported,
+  verifySecondStep: refuseUnsupported,
+  readSecondStep: rejectUnsupported,
+  setUpSecondStep: refuseUnsupported,
+  newBackupCodes: refuseUnsupported,
+  turnOffSecondStep: refuseUnsupported,
+  async signOut(cookies) {
+    const session = await ossSession.read(cookies);
+    if (session.kind === "signed_in") {
+      await writeProxy(
+        endSession,
+        {},
+        { headers: new Headers(), device: cookies[deviceCookie] },
+        session.accessToken,
+      ).catch(() => undefined);
+    }
+    return { cookies: clearSessionCookies(cookies), headers: {} };
+  },
+};

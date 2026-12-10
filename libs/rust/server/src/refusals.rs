@@ -142,13 +142,9 @@ fn public_families(bases: &Bases) -> Vec<(&Url, String)> {
         })
         .map(|path| (&bases.api, join(&bases.api, path)))
         .chain(
-            [
-                "/oauth/authorize",
-                "/oauth/device/verify",
-                "/files/{location}",
-            ]
-            .into_iter()
-            .map(|path| (&bases.web, join(&bases.web, path))),
+            ["/oauth/authorize", "/sign-in/code", "/files/{location}"]
+                .into_iter()
+                .map(|path| (&bases.web, join(&bases.web, path))),
         )
         .collect();
     families.push((

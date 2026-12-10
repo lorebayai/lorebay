@@ -65,6 +65,11 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- **Breaking:** the device authorization answer names
+  `<web base>/sign-in/code` and `…?code=<user code>`, the app's code page;
+  `lorebayd` serves no device verification page.
+- The device request read answers `device_name` and the caller's own
+  namespace.
 - **Breaking:** auth routes (`/v1/sign-in`, `/v1/sign-in/refresh`,
   `/v1/authorization-request`, `/v1/authorization-decision`, `/v1/me/sessions`
   and device request approval) and `VerifiedCaller` answer contract
@@ -149,9 +154,9 @@ that depends on a crate under `libs/rust/` can observe.
   contain other bases; equal bases are refused. An omitted web base logs its
   loopback default once. Preview misses stay native.
 - **Breaking:** OAuth issuer and protocol endpoints use the API base;
-  authorization and device pages stay on web and use the configured API
-  path. While serving these embedded pages, `lorebayd` refuses an API
-  origin different from web. Authorization-server and
+  the authorization page stays on web and uses the configured API path. While
+  serving this embedded page, `lorebayd` refuses an API origin different from
+  web. Authorization-server and
   protected-resource metadata mirror on every web, API and MCP origin.
   Protected-resource metadata follows the `mcp` release gate. Access
   tokens carrying the former issuer are rejected.
@@ -357,6 +362,8 @@ that depends on a crate under `libs/rust/` can observe.
   bounded-space allowance check lock the tenant `FOR NO KEY UPDATE` on
   Postgres rather than `FOR UPDATE`, so concurrent `FOR KEY SHARE` writes and
   foreign-key checks do not wait.
+- **Breaking:** `ConsentPages::device` is removed and
+  `lorebay_auth::oauth_routes()` serves no device verification page.
 - **Breaking:** `lorebay_http::ListQuery`, `lorebay_web_api::list_options` and
   `lorebay_auth::list_options` are removed; list routes take `PageQuery`.
   `lorebay_auth::AuthError` is removed.

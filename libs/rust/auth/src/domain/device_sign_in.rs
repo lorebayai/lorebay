@@ -1,8 +1,11 @@
 use std::net::IpAddr;
+use std::slice::from_ref;
 
 use anyhow::anyhow;
-use lorebay_core::{CallTarget, RecordRef, Refs, TenantError, Write, WriteOperation};
-use lorebay_database::Database;
+use lorebay_core::{
+    CallTarget, RecordRef, Refs, Tenant, TenantError, Write, WriteOperation, tenants_by_id,
+};
+use lorebay_database::{Database, begin_read};
 use lorebay_http::ApiTime;
 use lorebay_types::{Secret, now_millis, sha256_hex};
 use sea_orm::{DatabaseConnection, DatabaseTransaction, DbErr, Set, SqlErr, TransactionTrait};
@@ -15,7 +18,9 @@ use super::access::{
 };
 use super::authorization::CLI_CLIENT_ID;
 use super::caller::{PersonCallerError, VerifiedCaller};
-use super::person_sign_in::{LoginError, Tokens, create_sign_in, new_refresh_token};
+use super::person_sign_in::{
+    CLI_DEVICE_NAME, LoginError, Tokens, create_sign_in, new_refresh_token,
+};
 use super::primary_key;
 use super::write::{PreparedWrite, finish_write};
 use crate::AuthState;
@@ -90,7 +95,9 @@ pub(crate) struct DeviceCodes {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct DeviceDetails {
     pub user_code: Secret<String>,
+    pub device_name: String,
     pub expires_at: ApiTime,
+    pub namespaces: Vec<Tenant>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -163,7 +170,7 @@ pub(crate) async fn read_device_request(
     caller: &VerifiedCaller,
     input: DeviceVerification,
 ) -> Result<DeviceDetails, DeviceError> {
-    caller.person()?;
+    let person = caller.person()?;
     let key = state
         .identity
         .address_limit_key(DEVICE_VERIFICATION_PREFIX, input.address);
@@ -187,9 +194,17 @@ pub(crate) async fn read_device_request(
         .await?;
         return Err(DeviceError::InvalidUserCode);
     };
+    let read_tx = begin_read(database).await?;
+    let tenant = tenants_by_id(&read_tx, from_ref(&person.tenant_id))
+        .await?
+        .remove(&person.tenant_id)
+        .ok_or_else(|| anyhow!("missing caller tenant {}", person.tenant_id))?;
+    read_tx.commit().await?;
     Ok(DeviceDetails::builder()
         .user_code(display_user_code(&normalized))
+        .device_name(CLI_DEVICE_NAME)
         .expires_at(ApiTime(row.expires_at.to_utc()))
+        .namespaces(vec![tenant])
         .build())
 }
 

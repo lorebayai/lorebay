@@ -24,7 +24,6 @@ const MOUNTED_PATHS: &[&str] = &[
     "/oauth/authorize",
     "/oauth/token",
     "/oauth/device",
-    "/oauth/device/verify",
     "/oauth/jwks",
     "/oauth/register",
     "/.well-known/oauth-authorization-server",
@@ -179,6 +178,7 @@ async fn host_route_colliding_with_an_oss_route_fails_startup_with_its_path() {
     assert_collision(&fixture, route("/oauth"), Some("/oauth/")).await;
     assert_collision(&fixture, route("/v1"), Some("/v1/")).await;
     assert_collision(&fixture, route("/v1/me/device-requests"), None).await;
+    assert_collision(&fixture, route("/sign-in/code"), None).await;
     assert_collision(&fixture, route("/v1/spaces/x"), Some("/v1/spaces")).await;
     for listener in [Listener::Public, Listener::Internal] {
         for path in ["/api", "/api/v1", "/api/v1/spaces", "/api/v1/ref"] {
@@ -417,6 +417,7 @@ async fn overlapping_bases_fail_startup_with_both_keys() {
             "mcp",
             "web",
         ),
+        (json!({"api":"http://127.0.0.1:8080/sign-in"}), "web", "api"),
         (json!({"api":"https://127.0.0.1:8080/v2"}), "web", "api"),
         (
             json!({"api":"http://[0:0:0:0:0:0:0:1]:8443/v2", "mcp":"https://[::1]:8443/mcp"}),
@@ -445,15 +446,7 @@ async fn overlapping_bases_fail_startup_with_both_keys() {
             "previews",
         ),
     ] {
-        let mut config = fixture.config.clone();
-        config.bases = serde_json::from_value(bases).unwrap();
-        config.data_directory = fixture.directory.path().join("refused");
-        let error = Server::builder(config).build().await.unwrap_err();
-        let error = error.downcast_ref::<SectionsError>().unwrap().to_string();
-        for key in [first, second] {
-            assert!(error.contains(&format!("bases.{key}")), "{error}");
-        }
-        assert!(!fixture.directory.path().join("refused").exists());
+        assert_base_overlap(&fixture, bases, [first, second]).await;
     }
     for bases in [
         json!({"mcp":"https://mcp.lorebay.test/v1/discovery/child"}),
@@ -469,6 +462,18 @@ async fn overlapping_bases_fail_startup_with_both_keys() {
         drop(Server::builder(config).build().await.unwrap());
     }
     fixture.close().await;
+}
+
+async fn assert_base_overlap(fixture: &Fixture, bases: Value, keys: [&str; 2]) {
+    let mut config = fixture.config.clone();
+    config.bases = serde_json::from_value(bases).unwrap();
+    config.data_directory = fixture.directory.path().join("refused");
+    let error = Server::builder(config).build().await.unwrap_err();
+    let error = error.downcast_ref::<SectionsError>().unwrap().to_string();
+    for key in keys {
+        assert!(error.contains(&format!("bases.{key}")), "{error}");
+    }
+    assert!(!fixture.directory.path().join("refused").exists());
 }
 
 async fn assert_discovery_mcp_collision(fixture: &Fixture) {

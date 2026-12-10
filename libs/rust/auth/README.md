@@ -22,9 +22,8 @@ listener; `cli_sign_in_routes()` exports Internal-only device approval routes
 (`GET`/`POST /me/device-requests/{user_code}`) behind the `cli_sign_in`
 surface; `oauth_routes()` exports the root OAuth and authorization metadata
 routes. Converted auth routes and `VerifiedCaller` answer contract problems
-without the `data` envelope. `ConsentPages` lets a host supply its
-authorization and device verification pages. The default returns 501 when no
-page is provided.
+without the `data` envelope. `ConsentPages` supplies the authorization page;
+the default returns 501.
 `token_verifier(&Parts)` requires `Database`, `DatabaseConnection`,
 `Arc<Identity>` and `Arc<dyn Clock>` in `Parts` and checks local access tokens
 of all three kinds, reporting each token's audiences and bound tenant.

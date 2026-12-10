@@ -44,10 +44,7 @@ pub fn file_key(number: impl Display) -> String {
 }
 
 pub fn oauth(path: &str) -> String {
-    let base = if matches!(
-        path.split('?').next(),
-        Some("/authorize" | "/device/verify")
-    ) {
+    let base = if path.split('?').next() == Some("/authorize") {
         ""
     } else {
         "/api"

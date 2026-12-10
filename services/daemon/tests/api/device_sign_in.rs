@@ -34,17 +34,17 @@ async fn request_device_code_returns_user_code_and_verification_address() {
     let body = request.json::<Value>().await.unwrap();
     assert_eq!(
         body["verification_uri"],
-        format!("https://lorebay.test{}", oauth("/device/verify"))
+        "https://lorebay.test/sign-in/code"
     );
     let address = Url::parse(body["verification_uri_complete"].as_str().unwrap()).unwrap();
     assert_eq!(
         address.origin().ascii_serialization(),
         "https://lorebay.test"
     );
-    assert_eq!(
-        address.query_pairs().next().unwrap().1,
-        body["user_code"].as_str().unwrap()
-    );
+    let pairs: Vec<_> = address.query_pairs().collect();
+    assert_eq!(pairs.len(), 1);
+    assert_eq!(pairs[0].0, "code");
+    assert_eq!(pairs[0].1, body["user_code"].as_str().unwrap());
     assert_eq!(body["expires_in"], 600);
     assert_eq!(body["interval"], 5);
     let code = body["user_code"].as_str().unwrap();
@@ -61,6 +61,12 @@ async fn request_device_code_returns_user_code_and_verification_address() {
     assert_eq!(response.status(), StatusCode::OK);
     let details = response.json::<Value>().await.unwrap();
     assert_eq!(details["user_code"], code);
+    assert_eq!(details["device_name"], "Lorebay CLI");
+    let namespaces = details["namespaces"].as_array().unwrap();
+    assert_eq!(namespaces.len(), 1);
+    assert!(!namespaces[0]["id"].as_str().unwrap().is_empty());
+    assert_eq!(namespaces[0]["slug"], "team");
+    assert_eq!(namespaces[0]["name"], "Team");
     let expires_at = details["expires_at"].as_str().unwrap();
     assert!(
         expires_at.ends_with('Z') && expires_at.contains('.'),
@@ -367,38 +373,6 @@ async fn read_device_request_fails_when_caller_is_agent() {
         "caller.person_only"
     );
     server.stop().await;
-}
-
-#[tokio::test]
-async fn get_device_page_returns_page_without_external_scripts() {
-    for (web_path, api_path) in [
-        ("", None),
-        ("/web", None),
-        ("", Some("/v2")),
-        ("/web", Some("/v2/nested/")),
-        ("", Some("/v2/%22%3Cscript%3E")),
-    ] {
-        let server = Server::configured(|config| {
-            let origin = Url::parse(config["bases"]["web"].as_str().unwrap())
-                .unwrap()
-                .origin()
-                .ascii_serialization();
-            config["bases"]["web"] = json!(format!("{origin}{web_path}"));
-            if let Some(api_path) = api_path {
-                config["bases"]["api"] = json!(format!("{origin}{api_path}"));
-            }
-        })
-        .await;
-        let page = server
-            .consent_page(
-                &format!("{web_path}/oauth/device/verify?user_code=BCDF-GHJK"),
-                api_path.unwrap_or("/api").trim_end_matches('/'),
-            )
-            .await;
-        assert!(page.contains("Confirm only a sign-in you started"));
-        assert!(page.contains("Requested at:"));
-        server.stop().await;
-    }
 }
 
 async fn device_request(server: &Server, client: &str) -> Response {

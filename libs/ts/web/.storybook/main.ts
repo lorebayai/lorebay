@@ -9,13 +9,6 @@ const config = {
   core: { disableTelemetry: true },
   viteFinal(config) {
     return mergeConfig(config, {
-      resolve: {
-        alias: {
-          "@host": fileURLToPath(
-            new URL("../test/stub-host.ts", import.meta.url),
-          ),
-        },
-      },
       server: {
         fs: {
           allow: [

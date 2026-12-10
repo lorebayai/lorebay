@@ -156,8 +156,14 @@ async function refreshChanges(
       changes: result.changes,
       verified: result.state,
     };
+  if (result.kind === "refused")
+    return {
+      session: "signed_out",
+      verified: null,
+      changes: host.session.clear(),
+    };
   return {
-    session: result.kind === "unreachable" ? "unreachable" : session.kind,
+    session: "unreachable",
     verified: session.expiresAt.getTime() > Date.now() ? session : null,
   };
 }

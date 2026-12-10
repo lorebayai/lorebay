@@ -5,7 +5,7 @@ use lorebay_types::Bases;
 pub(crate) const AUTHORIZATION_PATH: &str = "/oauth/authorize";
 pub(crate) const TOKEN_PATH: &str = "/oauth/token";
 pub(crate) const DEVICE_AUTHORIZATION_PATH: &str = "/oauth/device";
-pub(crate) const DEVICE_VERIFICATION_PATH: &str = "/oauth/device/verify";
+pub(crate) const CLI_CODE_PATH: &str = "/sign-in/code";
 pub(crate) const JWKS_PATH: &str = "/oauth/jwks";
 pub(crate) const REGISTRATION_PATH: &str = "/oauth/register";
 
