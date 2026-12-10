@@ -1,17 +1,14 @@
-import { useState, type ComponentProps, type CSSProperties } from "react";
+import { useState, type ComponentProps } from "react";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import {
   AtWorkNow,
   type AtWorkNowProps,
   type AtWorkNowRecord,
 } from "@lorebay/ui/at-work-now";
-import { BarSeries, barSeriesTable } from "@lorebay/ui/bar-series";
 import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { Button } from "@lorebay/ui/button";
 import { CardTitle } from "@lorebay/ui/card";
 import { Deadlines, type DeadlineRecord } from "@lorebay/ui/deadlines";
-import { CountStrip } from "@lorebay/ui/count-strip";
-import { Figure } from "@lorebay/ui/figure";
 import { HomeGoals } from "@lorebay/ui/goals";
 import { KnowledgeOverviewSummary } from "@lorebay/ui/knowledge-health";
 import {
@@ -26,6 +23,7 @@ import {
   type ReturnedAndFailedProps,
 } from "@lorebay/ui/returned-and-failed";
 import { StateChip, type StateChipTone } from "@lorebay/ui/state-chip";
+import { RequestAges } from "@lorebay/ui/waiting-on-people";
 import { Count, RequestCounts, Rows } from "@lorebay/ui/widget-content";
 import { WidgetFrame, type WidgetFrameProps } from "@lorebay/ui/widget-frame";
 import { ChevronRight, type LucideIcon } from "lucide-react";
@@ -42,7 +40,12 @@ import {
 } from "../../../../shell/route-navigation";
 import { peopleRequestHref } from "../../requests/waiting-on-people/waiting-on-people-view";
 import { requestTargetHref } from "../../requests/request-target";
-import { needsStepUp } from "../../requests/request";
+import {
+  ageText,
+  needsStepUp,
+  type Outcome,
+  type Request,
+} from "../../requests/request";
 import {
   matchedQuestion,
   questionBinding,
@@ -50,7 +53,6 @@ import {
   type QuestionPick,
 } from "../../tasks/task-page/model";
 import type { useQuestionAcceptance } from "../../tasks/task-page/use-task";
-import type { Outcome, Request } from "../../requests/request";
 import { InlineDecision } from "../../requests/waiting-on-you/inline-decision";
 import css from "../space-content.module.css";
 type SummaryRow = {
@@ -661,57 +663,6 @@ function SummaryRows({ rows }: { rows: readonly SummaryRow[] }) {
 }
 const rowLimits = { S: 3, M: 5, L: 8, phone: 1 };
 
-function GoalHealth({
-  data,
-  size,
-}: {
-  data: Extract<OverviewBody, { type: "goals" }>;
-  size: WidgetFrameProps["size"];
-}) {
-  if (size === "phone") return null;
-  const on = data.goals.filter(({ state }) => state === "on").length;
-  const risk = data.goals.filter(({ state }) => state === "risk").length;
-  const off = data.goals.filter(({ state }) => state === "off").length;
-  if (size === "S")
-    return (
-      <CountStrip
-        name="Goals by health"
-        by="state"
-        items={[
-          {
-            id: "off",
-            label: "off track",
-            tone: "danger",
-            count: off,
-            loud: off > 0,
-          },
-          { id: "risk", label: "at risk", tone: "warning", count: risk },
-          { id: "on", label: "on track", tone: "success", count: on },
-        ]}
-      />
-    );
-  const total = data.goals.length;
-  return (
-    <div className={css.goalHealth}>
-      <span
-        className={css.goalRing}
-        aria-hidden="true"
-        style={
-          {
-            "--overview-goals-on": `${String((on / total) * 100)}%`,
-          } as CSSProperties
-        }
-      />
-      <p>
-        <strong>
-          {on} of {total} on track.
-        </strong>{" "}
-        {off} off track · {risk} at risk
-      </p>
-    </div>
-  );
-}
-
 function WaitingAges({ data }: { data: Waiting }) {
   const ageById = new Map(data.others.map(({ id, minutes }) => [id, minutes]));
   for (const request of [data.question, data.reviewRequest]) {
@@ -721,35 +672,8 @@ function WaitingAges({ data }: { data: Waiting }) {
     (age): age is number => age !== undefined,
   );
   if (!data.waitCount || ages.length !== data.waitCount) return null;
-  const day = 24 * 60;
-  const points = Array.from({ length: 14 }, (_, index) => ({
-    id: String(index),
-    label:
-      index === 0
-        ? "Under 1 day"
-        : `${String(index)} ${index === 1 ? "day" : "days"}`,
-    value: ages.filter((minutes) => Math.floor(minutes / day) === index).length,
-  }));
-  const name = "Open requests by age, last 14 days";
   return (
-    <Figure
-      name={name}
-      table={barSeriesTable(points, {
-        caption: name,
-        periodColumn: "Days waiting",
-        valueColumn: "Open requests",
-        latestLabel: "",
-        unit: "count",
-      })}
-    >
-      <BarSeries
-        name={name}
-        points={points}
-        latestLabel=""
-        unit="count"
-        values="peak"
-      />
-    </Figure>
+    <RequestAges ages={ages} oldest={ageText(Math.floor(Math.max(...ages)))} />
   );
 }
 
@@ -943,7 +867,9 @@ function WaitingOnPeople({
             <span>{age}</span>
           </div>
         ))}
-      {size === "L" && <WaitingAges data={data} />}
+      {size === "L" && isReleased("figures", navigation.released) && (
+        <WaitingAges data={data} />
+      )}
     </div>
   ) : (
     <p className={css.actor}>
@@ -972,37 +898,35 @@ export function OverviewWidgetBody({
   switch (data.type) {
     case "goals":
       return data.goals.length ? (
-        <div className={css.figure}>
-          <GoalHealth data={data} size={size} />
-          <HomeGoals
-            variant="check-progress"
-            detail={size === "M" || size === "L"}
-            phone={phone}
-            day={data.day}
-            limit={full ? data.goals.length : rowLimits[size]}
-            history={size === "L"}
-            spaces={data.spaces}
-            goals={[...data.goals].sort((a, b) => {
-              const rank = [
-                "off",
-                "blocked",
-                "risk",
-                "missing",
-                "on",
-                "proposed",
-              ];
-              const health = (state: string) => {
-                const index = rank.indexOf(state);
-                return index === -1 ? rank.length : index;
-              };
-              return data.order === "deadline"
-                ? (a.due ?? "9999").localeCompare(b.due ?? "9999") ||
-                    health(a.state) - health(b.state)
-                : health(a.state) - health(b.state);
-            })}
-            onOpen={data.onOpen}
-          />
-        </div>
+        <HomeGoals
+          variant="check-progress"
+          detail={size === "M" || size === "L"}
+          phone={phone}
+          day={data.day}
+          limit={full ? data.goals.length : rowLimits[size]}
+          history={size === "L"}
+          spaces={data.spaces}
+          goals={[...data.goals].sort((a, b) => {
+            const rank = [
+              "off",
+              "blocked",
+              "risk",
+              "missing",
+              "on",
+              "noagent",
+              "proposed",
+            ];
+            const health = (state: string) => {
+              const index = rank.indexOf(state);
+              return index === -1 ? rank.length : index;
+            };
+            return data.order === "deadline"
+              ? (a.due ?? "9999").localeCompare(b.due ?? "9999") ||
+                  health(a.state) - health(b.state)
+              : health(a.state) - health(b.state);
+          })}
+          onOpen={data.onOpen}
+        />
       ) : (
         <div className={css.spread}>
           No goals{" "}

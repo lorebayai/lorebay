@@ -3,6 +3,7 @@
 import { ChevronRight } from "lucide-react";
 import { Icon } from "../../../icon";
 import { Button } from "../../../primitives/button";
+import { HealthFigure } from "../../spaces/space-card";
 import {
   GoalWidget,
   type GoalWidgetGoal,
@@ -17,7 +18,13 @@ export type SpaceGoal = GoalWidgetGoal & {
 
 export type GoalsProps = Omit<
   GoalWidgetProps,
-  "goals" | "title" | "marker" | "showSpace" | "phoneRows" | "seeAll"
+  | "goals"
+  | "title"
+  | "marker"
+  | "showSpace"
+  | "phoneRows"
+  | "seeAll"
+  | "healthFigure"
 > & {
   goals: readonly SpaceGoal[];
   /** Supply the space ID when the input includes goals from multiple spaces. */
@@ -26,6 +33,12 @@ export type GoalsProps = Omit<
   /** Supply a creation action when the viewer can create a goal. */
   onNewGoal?: () => void;
 };
+
+const healths = {
+  off: "off-track",
+  risk: "at-risk",
+  on: "on-track",
+} as const;
 
 export function Goals({
   goals,
@@ -61,6 +74,12 @@ export function Goals({
       marker="owner"
       showSpace={false}
       phoneRows={1}
+      healthFigure={(inScope) => (
+        <HealthFigure
+          mode="bar"
+          goals={inScope.map(({ health }) => healths[health])}
+        />
+      )}
       seeAll={seeAll && { ...seeAll, label: "See all goals" }}
       state={
         emptyState
