@@ -1,6 +1,5 @@
 import { Notice } from "@lorebay/ui/notice";
 import { ResultReview } from "../../requests/waiting-on-you/review-evidence";
-import { verifiedStamp } from "../../outlines/task-live-view/result-panel";
 import { useId, useState, type ComponentProps, type ReactNode } from "react";
 import {
   ResultVerdictActions,
@@ -283,9 +282,9 @@ function TaskReviewEvidence({
         <ResultReview
           label="Delivered result"
           review={full}
+          phone={view.phone}
           navigation={view.navigation}
           spaceId={view.spaceId}
-          verifiedStamp={verifiedStamp}
         />
         {hiddenIds.size > 0 && (
           <Notice>

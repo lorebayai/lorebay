@@ -14,7 +14,6 @@ import {
   KnowledgeProposal,
   ResultReview,
 } from "../waiting-on-you/review-evidence";
-import { verifiedStamp } from "../../outlines/task-live-view/result-panel";
 import {
   allowedRouteHref,
   allowedSourceHref,
@@ -291,6 +290,7 @@ function Facts({
 
 export function Evidence({
   request,
+  phone,
   base,
   navigation,
   passed,
@@ -299,6 +299,7 @@ export function Evidence({
   onCheck,
 }: {
   request: StepUpRequest;
+  phone: boolean;
   base: string;
   navigation: RouteNavigation;
   passed: ReadonlySet<string>;
@@ -389,9 +390,9 @@ export function Evidence({
         <FrameWebBase.Provider value={base}>
           <ResultReview
             review={subject.result}
+            phone={phone}
             navigation={navigation}
             spaceId={spaceId}
-            verifiedStamp={verifiedStamp}
             headingLevel={2}
           />
         </FrameWebBase.Provider>
@@ -415,7 +416,7 @@ export function Evidence({
             <KnowledgeProposal
               navigation={navigation}
               spaceId={spaceId}
-              phone={false}
+              phone={phone}
               proposal={current.proposal}
               headingLevel={2}
             />

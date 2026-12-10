@@ -84,6 +84,14 @@
   block-size: var(--disclosure-row-size);
 }
 
+.trigger:dir(rtl) .chevron {
+  transform: rotate(180deg);
+}
+
+.trigger[data-variant="detail"] .chevron {
+  transform: none;
+}
+
 .trigger[data-open] .chevron {
   transform: rotate(90deg);
 }

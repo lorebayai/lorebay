@@ -1,11 +1,20 @@
 "use client";
 
-import { CheckPip, type CheckPipState } from "@lorebay/ui/check-pips";
 import { Button } from "@lorebay/ui/button";
+import { CheckPip, type CheckPipState } from "@lorebay/ui/check-pips";
+import { DescriptionList } from "@lorebay/ui/description-list";
 import { DiffView } from "@lorebay/ui/diff-view";
+import {
+  Disclosure,
+  DisclosurePanel,
+  DisclosureTrigger,
+} from "@lorebay/ui/disclosure";
 import { Link } from "@lorebay/ui/link";
 import { MarkdownView } from "@lorebay/ui/markdown-view";
 import { Notice } from "@lorebay/ui/notice";
+import { RelativeTime } from "@lorebay/ui/relative-time";
+import { StatusLabel } from "@lorebay/ui/status-label";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { useContext, useState, type ReactNode } from "react";
 
 import type {
@@ -22,7 +31,9 @@ import {
 import type { DecisionDetails, Request } from "../request";
 import { declineKnowledge, ReasonForm } from "./decision-reason";
 
-import css from "./decision-view.module.css";
+import { keepTogether } from "../../space-words";
+import decisionCss from "./decision-view.module.css";
+import css from "./review-evidence.module.css";
 
 type ReviewNavigation = { navigation: RouteNavigation; spaceId: string };
 /** Level of the evidence's own heading; its sub-headings sit one below. */
@@ -64,18 +75,18 @@ function Evidence({
   ...context
 }: ReviewNavigation & { fact: ReviewEvidence }) {
   return (
-    <>
+    <p className={css.muted}>
       <ReviewLink {...context} url={fact.href}>
         {fact.label}
       </ReviewLink>
-      {fact.attached && <> · {fact.attached}</>}
-    </>
+      {fact.attached && keepTogether(` · ${fact.attached}`)}
+    </p>
   );
 }
 
 function TextLines({ lines }: { lines: readonly string[] }) {
   return lines.length ? (
-    <ul>
+    <ul className={css.lines}>
       {lines.map((line, index) => (
         <li key={index}>{line}</li>
       ))}
@@ -85,16 +96,137 @@ function TextLines({ lines }: { lines: readonly string[] }) {
   );
 }
 
-const resultReviewWords = {
-  unreviewed: "To review",
-  accepted: "Accepted",
-  changes_requested: "Returned",
-  declined: "Declined",
-};
+/** A row that names its evidence and says how much it holds; a section with nothing in it doesn't open. */
+function EvidenceSection({
+  label,
+  holds,
+  heading: Heading,
+  defaultOpen,
+  children,
+}: {
+  label: string;
+  holds?: ReactNode;
+  heading: "h3" | "h4";
+  defaultOpen?: boolean;
+  children?: ReactNode;
+}) {
+  const head = (
+    <span className={css.sectionHead}>
+      <span>{label}</span>
+      <span className={css.sectionMeta}>{holds}</span>
+    </span>
+  );
+  if (!children)
+    return (
+      <div className={css.section}>
+        <Heading className={css.empty}>{head}</Heading>
+      </div>
+    );
+  return (
+    <Disclosure defaultOpen={defaultOpen} className={css.section}>
+      <Heading>
+        <DisclosureTrigger className={css.trigger}>{head}</DisclosureTrigger>
+      </Heading>
+      <DisclosurePanel className={css.panel}>
+        <div className={css.body}>{children}</div>
+      </DisclosurePanel>
+    </Disclosure>
+  );
+}
+
+type ResultRead = Extract<DecisionReview, { kind: "result" }>;
+type Verified = ResultRead["task"]["result"]["verified"][number];
+
+const verifiedStates = {
+  checked: "checked",
+  claimed_pass: "claimed-pass",
+  failed: "failed",
+  not_run: "not-run",
+} as const;
+const relatedReviews = {
+  unreviewed: "to-review",
+  accepted: "accepted",
+  changes_requested: "returned",
+  declined: "declined",
+} as const;
+const confidenceLevels = { high: "High", medium: "Medium", low: "Low" };
+const fileRoles = { requested: "Requested", supporting: "Supporting" };
+const noneStated = "None stated";
+
+function NoneStated() {
+  return <span className={css.muted}>{noneStated}</span>;
+}
+
+function newestFirst(outcomes: Verified["outcomes"]) {
+  return [...outcomes].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+}
+
+/** Whoever recorded the newest outcome that gives the item its state. */
+function verifiedBy({ state, outcomes }: Verified) {
+  if (state === "not_run") return undefined;
+  return newestFirst(outcomes).find(({ independent, pass }) =>
+    state === "failed" ? !pass : pass && independent === (state === "checked"),
+  )?.by.name;
+}
+
+function VerifiedItem({
+  item,
+  checkpoint,
+  ...context
+}: ReviewNavigation & { item: Verified; checkpoint: ReactNode }) {
+  const outcomes = newestFirst(item.outcomes);
+  const line = [verifiedBy(item), item.outcome].filter(Boolean).join(" · ");
+  return (
+    <li className={css.item}>
+      <span className={css.itemName}>
+        <VisuallyHidden>{item.key} </VisuallyHidden>
+        {item.what}
+      </span>
+      <StatusLabel
+        className={css.itemState}
+        object="verified"
+        state={verifiedStates[item.state]}
+      />
+      {line && <p className={css.muted}>{keepTogether(line)}</p>}
+      {item.evidence && <Evidence {...context} fact={item.evidence} />}
+      {checkpoint && <div>{checkpoint}</div>}
+      {!!outcomes.length && (
+        <Disclosure>
+          <DisclosureTrigger variant="inline">
+            {outcomes.length === 1
+              ? "1 outcome"
+              : `${String(outcomes.length)} outcomes`}
+          </DisclosureTrigger>
+          <DisclosurePanel className={css.panel}>
+            <ul
+              className={css.outcomes}
+              aria-label={`Outcomes for ${item.key}`}
+            >
+              {outcomes.map((outcome, index) => (
+                <li key={index}>
+                  <p>
+                    {keepTogether(
+                      `${outcome.by.name} · ${outcome.pass ? "Pass" : "Failure"} · ${outcome.independent ? "Independent" : "Reported"} · `,
+                    )}
+                    <RelativeTime dateTime={outcome.at} />
+                  </p>
+                  {outcome.note && <p>{outcome.note}</p>}
+                  {outcome.evidence && (
+                    <Evidence {...context} fact={outcome.evidence} />
+                  )}
+                </li>
+              ))}
+            </ul>
+          </DisclosurePanel>
+        </Disclosure>
+      )}
+    </li>
+  );
+}
 
 export function ResultReview({
   review,
-  verifiedStamp,
+  phone,
   renderCheckpoint,
   headingLevel = 3,
   label = "Result review",
@@ -103,175 +235,151 @@ export function ResultReview({
   headingLevel?: EvidenceHeadingLevel;
   /** The region's accessible name; distinct when two reviews share a page. */
   label?: string;
-  review: Extract<DecisionReview, { kind: "result" }>;
-  verifiedStamp?: (
-    state: Extract<
-      DecisionReview,
-      { kind: "result" }
-    >["task"]["result"]["verified"][number]["state"],
-  ) => ReactNode;
+  review: ResultRead;
+  phone: boolean;
   renderCheckpoint?: (checkpoint: string) => ReactNode;
 }) {
   const { task } = review;
   const { result } = task;
-  const checkpointLabel = (checkpoint: string) =>
-    renderCheckpoint?.(checkpoint) ?? <small>Checkpoint {checkpoint}</small>;
   const Title = headingTags[headingLevel];
+  const section = { heading: headingLevel === 2 ? "h3" : "h4" } as const;
+  const hidden = result.deliverables.filter(({ hidden }) => hidden.length);
+  const count = (items: readonly unknown[]) => items.length || noneStated;
   return (
-    <section aria-label={label} className={css.reviewEvidence}>
-      <Title>Result version {result.version}</Title>
+    <section aria-label={label} className={css.review}>
+      <Title className={css.title}>Result version {result.version}</Title>
       <p>{result.headline}</p>
-      <details>
-        <summary>Deliverables</summary>
-        {result.deliverables.length ? (
-          <ul>
-            {result.deliverables.map((file) => (
-              <li key={file.id}>
-                <ReviewLink {...context} url={file.short_link}>
-                  {file.key} · {file.name}
-                </ReviewLink>
-                <span> · {file.role}</span>
-                {!!file.hidden.length && <TextLines lines={file.hidden} />}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p>None stated.</p>
-        )}
-      </details>
-      <details>
-        <summary>Decisions</summary>
-        {result.decisions.length ? (
-          <ol>
-            {result.decisions.map(({ text, checkpoint }, index) => (
-              <li key={index}>
-                <p>{text}</p>
-                {checkpointLabel(checkpoint)}
-              </li>
-            ))}
-          </ol>
-        ) : (
-          <p>None stated.</p>
-        )}
-      </details>
-      <details>
-        <summary>Tested · {task.verified_count}</summary>
-        {result.verified.length ? (
-          <ol>
-            {result.verified.map((item) => {
-              const outcomes = [...item.outcomes].sort(
-                (a, b) => Date.parse(b.at) - Date.parse(a.at),
-              );
-              const independent = outcomes.find(
-                (outcome) => outcome.independent && outcome.pass,
-              );
-              const failure = outcomes.find(
-                (outcome) =>
-                  !outcome.pass &&
-                  (!independent ||
-                    Date.parse(outcome.at) > Date.parse(independent.at)),
-              );
-              const source =
-                item.state === "checked"
-                  ? independent?.by.name
-                  : item.state === "failed"
-                    ? failure?.by.name
-                    : item.state === "claimed_pass"
-                      ? task.agent.name
-                      : undefined;
-              return (
-                <li key={item.key}>
-                  <strong>
-                    {item.key} · {item.what}
-                  </strong>
-                  <p>
-                    {verifiedStamp?.(item.state)}
-                    {item.state === "not_run" ? (
-                      verifiedStamp ? null : (
-                        "Not run"
-                      )
-                    ) : (
-                      <> {[source, item.outcome].filter(Boolean).join(" · ")}</>
-                    )}
-                  </p>
-                  {item.evidence && (
-                    <Evidence {...context} fact={item.evidence} />
-                  )}
-                  <p>{checkpointLabel(item.checkpoint)}</p>
-                  {!!outcomes.length && (
-                    <ul aria-label="Outcomes">
-                      {outcomes.map((outcome, index) => (
-                        <li key={index}>
-                          {outcome.by.name} ·{" "}
-                          {outcome.pass ? "Pass" : "Failure"} ·{" "}
-                          <time dateTime={outcome.at}>{outcome.at}</time>
-                          {" · "}
-                          {outcome.independent ? "Independent" : "Reported"}
-                          {outcome.note && <> · {outcome.note}</>}
-                          {outcome.evidence && (
-                            <>
-                              {" "}
-                              ·{" "}
-                              <Evidence {...context} fact={outcome.evidence} />
-                            </>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
+      <div className={css.sections}>
+        <EvidenceSection
+          {...section}
+          label="Deliverables"
+          holds={
+            hidden.length
+              ? keepTogether(
+                  `${String(result.deliverables.length)} · ${String(hidden.length)} with hidden text`,
+                )
+              : count(result.deliverables)
+          }
+        >
+          {!!result.deliverables.length && (
+            <ul className={css.items}>
+              {result.deliverables.map((file) => (
+                <li key={file.id} className={css.item}>
+                  <span className={css.itemName}>
+                    <span className={css.key}>{file.key}</span>{" "}
+                    <ReviewLink {...context} url={file.short_link}>
+                      {file.name}
+                    </ReviewLink>
+                  </span>
+                  <span className={css.itemState}>{fileRoles[file.role]}</span>
+                  {!!file.hidden.length && (
+                    <div>
+                      <p className={css.muted}>Hidden text</p>
+                      <TextLines lines={file.hidden} />
+                    </div>
                   )}
                 </li>
-              );
-            })}
-          </ol>
-        ) : (
-          <p>None stated.</p>
-        )}
-      </details>
-      <details>
-        <summary>Open notes</summary>
-        {result.open.length ? (
-          <ol>
-            {result.open.map(({ text, checkpoint, passage }, index) => (
-              <li key={index}>
-                <p>{text}</p>
-                {passage && (
-                  <blockquote>
-                    <Evidence {...context} fact={passage} />
-                  </blockquote>
-                )}
-                {checkpointLabel(checkpoint)}
-              </li>
-            ))}
-          </ol>
-        ) : (
-          <p>None stated.</p>
-        )}
-      </details>
-      <details>
-        <summary>Next step</summary>
-        <p>{result.next || "None stated."}</p>
-      </details>
-      <details>
-        <summary>Agent confidence</summary>
-        <p>
-          {task.agent.name} · {result.confidence.level} ·{" "}
-          {result.confidence.reason}
-        </p>
-      </details>
-      <details>
-        <summary>Related tasks</summary>
-        {task.related_tasks.length ? (
-          <ul>
-            {task.related_tasks.map((entry) => (
-              <li key={entry.id}>
-                {entry.key} · {entry.title} · {resultReviewWords[entry.review]}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p>None stated.</p>
-        )}
-      </details>
+              ))}
+            </ul>
+          )}
+        </EvidenceSection>
+        <EvidenceSection
+          {...section}
+          label="Decisions"
+          holds={count(result.decisions)}
+        >
+          {!!result.decisions.length && (
+            <ul className={css.items}>
+              {result.decisions.map(({ text, checkpoint }, index) => (
+                <li key={index}>
+                  <p>{text}</p>
+                  {renderCheckpoint?.(checkpoint)}
+                </li>
+              ))}
+            </ul>
+          )}
+        </EvidenceSection>
+        <EvidenceSection
+          {...section}
+          label="Tested"
+          holds={result.verified.length ? task.verified_count : noneStated}
+          defaultOpen={!phone}
+        >
+          {!!result.verified.length && (
+            <ul className={css.items}>
+              {result.verified.map((item) => (
+                <VerifiedItem
+                  key={item.key}
+                  {...context}
+                  item={item}
+                  checkpoint={renderCheckpoint?.(item.checkpoint)}
+                />
+              ))}
+            </ul>
+          )}
+        </EvidenceSection>
+        <EvidenceSection
+          {...section}
+          label="Open notes"
+          holds={count(result.open)}
+        >
+          {!!result.open.length && (
+            <ul className={css.items}>
+              {result.open.map(({ text, checkpoint, passage }, index) => (
+                <li key={index}>
+                  <p>{text}</p>
+                  {passage && <Evidence {...context} fact={passage} />}
+                  {renderCheckpoint?.(checkpoint)}
+                </li>
+              ))}
+            </ul>
+          )}
+        </EvidenceSection>
+        <DescriptionList
+          className={css.facts}
+          items={[
+            {
+              term: "Next step",
+              description: result.next || <NoneStated />,
+            },
+            {
+              term: "Confidence",
+              description: (
+                <>
+                  {confidenceLevels[result.confidence.level]}
+                  {result.confidence.reason.trim() && (
+                    <p className={css.muted}>
+                      {task.agent.name} says <q>{result.confidence.reason}</q>
+                    </p>
+                  )}
+                </>
+              ),
+            },
+          ]}
+        />
+        <EvidenceSection
+          {...section}
+          label="Related tasks"
+          holds={count(task.related_tasks)}
+        >
+          {!!task.related_tasks.length && (
+            <ul className={css.items}>
+              {task.related_tasks.map((entry) => (
+                <li key={entry.id} className={css.item}>
+                  <span className={css.itemName}>
+                    <span className={css.key}>{entry.key}</span> {entry.title}
+                  </span>
+                  <StatusLabel
+                    className={css.itemState}
+                    object="review"
+                    state={relatedReviews[entry.review]}
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
+        </EvidenceSection>
+      </div>
     </section>
   );
 }
@@ -314,7 +422,7 @@ export function KnowledgeProposal({
   const author = proposalAuthor(proposer);
   const Sub = headingTags[headingLevel];
   return (
-    <details open className={css.reviewEvidence}>
+    <details open className={decisionCss.reviewEvidence}>
       <summary>
         {proposal.title} · {proposal.viewed ? "Viewed" : "Not viewed"}
       </summary>
@@ -529,7 +637,10 @@ export function GoalProposal({
   if (review.kind === "goal-terms") {
     const { terms, owner } = review;
     return (
-      <section aria-label="Proposed goal terms" className={css.reviewEvidence}>
+      <section
+        aria-label="Proposed goal terms"
+        className={decisionCss.reviewEvidence}
+      >
         <Title>Proposed terms · version {terms.version}</Title>
         <dl>
           <dt>Owner</dt>
@@ -609,7 +720,10 @@ export function GoalProposal({
     not_checked: "unchecked",
   };
   return (
-    <section aria-label="Proposed goal change" className={css.reviewEvidence}>
+    <section
+      aria-label="Proposed goal change"
+      className={decisionCss.reviewEvidence}
+    >
       <Title>
         {change.title} · version {change.version}
       </Title>
@@ -684,7 +798,7 @@ export function SelectedReview({
   if (!review) return null;
   switch (review.kind) {
     case "result":
-      return <ResultReview {...context} review={review} />;
+      return <ResultReview {...context} phone={phone} review={review} />;
     case "goal":
     case "goal-terms":
       return <GoalProposal review={review} />;

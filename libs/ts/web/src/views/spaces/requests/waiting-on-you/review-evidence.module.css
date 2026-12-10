@@ -1,0 +1,149 @@
+.review {
+  container: review / inline-size;
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+  font: var(--type-body-md);
+  overflow-wrap: anywhere;
+}
+
+.review :is(h2, h3, h4, p, ul, ol, dl) {
+  margin: 0;
+}
+
+.title {
+  font: var(--type-headline-sm);
+}
+
+.muted,
+.lines {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.facts {
+  --description-list-width: 7.5rem;
+}
+
+.section > :is(h3, h4) {
+  font: var(--type-label-button);
+}
+
+.trigger {
+  gap: var(--space-xs);
+  padding-block: var(--space-2xs);
+}
+
+.sections > .facts {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.sectionHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3xs) var(--space-sm);
+  line-height: 1.4;
+}
+
+.sectionMeta {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.empty {
+  display: flex;
+  align-items: center;
+  min-block-size: var(--disclosure-height);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  color: var(--color-on-surface-muted);
+}
+
+.empty > .sectionHead {
+  flex: 1;
+  font: var(--type-label-button);
+}
+
+.panel {
+  margin-inline: calc(-1 * var(--space-2xs));
+}
+
+.body {
+  display: grid;
+  gap: var(--space-sm);
+  padding: var(--space-2xs) var(--space-2xs) var(--space-md);
+}
+
+.items {
+  display: grid;
+  gap: var(--space-sm);
+  padding: 0;
+  list-style: none;
+}
+
+.lines {
+  display: grid;
+  gap: var(--space-2xs);
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3xs) var(--space-sm);
+  align-items: baseline;
+  min-inline-size: 0;
+}
+
+.item > :not(.itemState, .itemName) {
+  grid-column: 1 / -1;
+}
+
+.itemName {
+  min-inline-size: 0;
+}
+
+.itemState {
+  justify-self: start;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.key {
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-md);
+  line-height: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.outcomes {
+  display: grid;
+  gap: var(--space-xs);
+  padding: var(--space-2xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  list-style: none;
+}
+
+/* stylelint-disable-next-line media-feature-name-value-allowed-list -- These rows switch where CheckRow does, at the approved 520px viewport breakpoint. */
+@media (width > 520px) {
+  @container review (width > 420px) {
+    .item {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .itemState {
+      justify-self: end;
+    }
+  }
+}
+
+@container review (width <= 420px) {
+  .facts > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-xs);
+  }
+}
