@@ -13,7 +13,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::timeout;
 
-use super::{CLIENT_ID, CREDENTIALS_FILE, Server, WAIT, api, assert_success, oauth};
+use super::{CLIENT_ID, CREDENTIALS_FILE, Server, WAIT, agents_path, assert_success, oauth};
 
 pub async fn reject_device_login(server: &Server, error: &str) -> Output {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -65,6 +65,47 @@ pub async fn reject_device_login(server: &Server, error: &str) -> Output {
         .await;
     timeout(WAIT, task).await.unwrap().unwrap();
     output
+}
+
+pub async fn assert_refresh_resource(server: &Server) {
+    let original = server.credentials();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = format!("http://{}/api", listener.local_addr().unwrap());
+    let mut entry = original.clone();
+    entry["bases"]["api"] = json!(api);
+    entry["token_endpoint"] = json!(format!("{api}/oauth/token"));
+    entry["expires_at"] = json!(0);
+    restore_sign_in(server, entry);
+    let reply = async {
+        let (socket, _) = listener.accept().await.unwrap();
+        let captured = respond(
+            socket,
+            "POST /api/oauth/token ",
+            "200 OK",
+            json!({
+                "access_token":"refreshed-access", "refresh_token":"refreshed-token",
+                "token_type":"Bearer", "expires_in":900
+            }),
+        )
+        .await;
+        assert_resource(&captured, &api);
+        assert!(captured.contains("grant_type=refresh_token"));
+        let (socket, _) = listener.accept().await.unwrap();
+        respond(
+            socket,
+            &format!("GET /api{} ", agents_path("team")),
+            "200 OK",
+            json!({"items":[], "next_cursor":null}),
+        )
+        .await;
+    };
+    let (output, ()) = timeout(WAIT, async {
+        tokio::join!(server.run(&["agent", "list", "--json"]), reply)
+    })
+    .await
+    .unwrap();
+    assert_success(&output);
+    restore_sign_in(server, original);
 }
 
 fn device_answer(error: &str) -> (&'static str, Value) {
@@ -153,7 +194,7 @@ pub async fn assert_write_retries(server: &Server) {
             let (socket, _) = listener.accept().await.unwrap();
             respond(
                 socket,
-                "POST /api/v1/namespaces/team/agents/Retry/disconnect ",
+                &format!("POST /api{}/Retry/disconnect ", agents_path("team")),
                 status,
                 body,
             )
@@ -330,7 +371,7 @@ pub async fn assert_ended_sign_in(server: &Server, original: Value) {
             let (socket, _) = listener.accept().await.unwrap();
             respond(
                 socket,
-                "GET /api/v1/namespaces/team/agents ",
+                &format!("GET /api{} ", agents_path("team")),
                 "401 Unauthorized",
                 problem.clone(),
             )
@@ -359,11 +400,7 @@ pub async fn assert_server_sign_in_ended(server: &Server, saved: &Value) {
     assert_eq!(
         server
             .client
-            .get(format!(
-                "{}/api{}",
-                server.url,
-                api("/namespaces/team/agents")
-            ))
+            .get(format!("{}/api{}", server.url, agents_path("team")))
             .bearer_auth(saved["access_token"].as_str().unwrap())
             .send()
             .await

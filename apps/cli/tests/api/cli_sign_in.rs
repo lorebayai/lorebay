@@ -8,8 +8,8 @@ use tokio::time::{sleep, timeout};
 
 use crate::helpers::CREDENTIALS_FILE;
 use crate::helpers::{
-    Server, WAIT, add_namespace, api, assert_ended_sign_in, assert_server_sign_in_ended,
-    assert_success, body, list_items,
+    Server, WAIT, add_namespace, agents_path, api, assert_ended_sign_in, assert_refresh_resource,
+    assert_server_sign_in_ended, assert_success, body, list_items,
 };
 
 #[tokio::test]
@@ -61,6 +61,7 @@ async fn agent_list_refreshes_cli_sign_in_when_access_token_is_expired() {
     let after = server.credentials();
     assert!(before["refresh_token"] != after["refresh_token"]);
     assert!(before["access_token"] != after["access_token"]);
+    assert_refresh_resource(&server).await;
     assert_success(&server.run(&["agent", "list"]).await);
 }
 
@@ -289,11 +290,7 @@ async fn logout_preserves_server_error_when_caller_is_agent() {
     assert!(!server.home().join(CREDENTIALS_FILE).exists());
     let response = server
         .client
-        .get(format!(
-            "{}/api{}",
-            server.url,
-            api("/namespaces/team/agents")
-        ))
+        .get(format!("{}/api{}", server.url, agents_path("team")))
         .bearer_auth(original["access_token"].as_str().unwrap())
         .send()
         .await
@@ -340,7 +337,7 @@ fn assert_login_required(output: Output, mode: &str, expected_code: &str) {
     if mode == "json" {
         assert!(
             serde_json::from_slice::<Value>(&output.stderr)
-                .is_ok_and(|error| error["code"] == expected_code),
+                .is_ok_and(|error| error["code"] == expected_code && error["exit_code"] == 3),
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
