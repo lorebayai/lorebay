@@ -23,8 +23,8 @@ use lorebay_auth::{
     AccountFlow, AccountStore, AccountStoreCapabilities, AuthState, Config, FlowMode, Identity,
     MCP_SURFACE, NewAccount, OrgTenant, OutsideIdentity, SecondStep, TokenVerifier,
     UsersFileAccountMap, UsersFileAccounts, Verified, caller_resolver, cli_sign_in_routes,
-    default_account_store, default_consent_pages, hash_password, jobs, oauth_routes, routes,
-    session_routes, state as auth_state, token_verifier,
+    default_account_store, default_consent_pages, hash_password, jobs, oauth_routes,
+    profile_routes, routes, session_routes, state as auth_state, token_verifier,
 };
 use lorebay_core::{
     Caller, CallerResolver, DatabaseTransactions, DownloadRequest, DownloadSpec, FilePage,
@@ -948,6 +948,7 @@ pub(super) async fn auth_request(
             .merge(oauth_routes())
             .merge(session_routes())
             .merge(cli_sign_in_routes())
+            .merge(profile_routes())
             .with_state(state.clone()),
         ProblemSettings::builder()
             .host("Lorebay")
