@@ -98,6 +98,10 @@
   list-style: none;
 }
 
+.lines > li {
+  white-space: pre-wrap;
+}
+
 .item {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
