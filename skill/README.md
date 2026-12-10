@@ -11,14 +11,16 @@ Install the skill as a plugin from this repo's marketplace at the server's
 release tag, such as `v0.1.4`, or at `main` for a server built from `main`.
 Connect the harness at user level, so every project and worktree has the server,
 under the name `lorebay` that the skill uses. `<url>` is `https://` with the
-host and port, such as `https://lorebay.test:8443`; both harnesses refuse OAuth
-over `http://` except on `localhost`, `127.0.0.1` or `::1`. For Claude Code, in
-a terminal, since `mcp login` needs one:
+host and port, such as `https://lorebay.example.com:8443`; both harnesses refuse
+OAuth over `http://` except on `localhost`, `127.0.0.1` or `::1`. `<mcp>` is
+your org's MCP address: `bases.mcp` from `curl <url>/v1/discovery`, then `/` and
+the org's slug, such as `https://lorebay.example.com:8443/mcp/team`. For Claude
+Code, in a terminal, since `mcp login` needs one:
 
 ```bash
 claude plugin marketplace add https://github.com/lorebayai/lorebay.git#v0.1.4
 claude plugin install lorebay@lorebay
-claude mcp add --scope user --transport http lorebay <url>/mcp
+claude mcp add --scope user --transport http lorebay <mcp>
 claude mcp login lorebay
 ```
 
@@ -32,7 +34,7 @@ lets non-interactive runs, such as `codex exec`, call the tools.
 ```bash
 codex plugin marketplace add https://github.com/lorebayai/lorebay.git --ref v0.1.4
 codex plugin add lorebay@lorebay
-codex mcp add lorebay --url <url>/mcp
+codex mcp add lorebay --url <mcp>
 ```
 
 ```toml
@@ -40,7 +42,7 @@ sandbox_mode = "workspace-write"
 [sandbox_workspace_write]
 network_access = true
 [mcp_servers.lorebay]
-url = "<url>/mcp"
+url = "<mcp>"
 default_tools_approval_mode = "approve"
 ```
 
@@ -72,7 +74,8 @@ A server whose certificate comes from a private certificate authority, such as
 authorization page, which warns unless it trusts the authority; the authority's
 certificate at a fixed path, such as `~/.local/share/lorebay/ca.crt`, not in the
 system trust store; and every process that connects trusting it, as
-Configuration lists. The authority's key never leaves its machine. `bundle.pem`
+Configuration lists, and `curl` with `--cacert` for discovery. The authority's
+key never leaves its machine. `bundle.pem`
 joins the certificate to the system's authorities, which `SSL_CERT_FILE`
 replaces; on Debian or Ubuntu, with `ca-certificates` installed:
 

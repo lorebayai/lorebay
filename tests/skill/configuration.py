@@ -1,4 +1,5 @@
 import json
+import re
 import urllib.parse
 from pathlib import Path
 
@@ -81,13 +82,16 @@ def load_configuration(path):
 
 
 def validate_configuration(config):
-    required = {"origin", "authority", "people", "script_agents", "homes", "cli", "output", "scenarios", "harnesses"}
+    required = {"origin", "namespace", "authority", "people", "script_agents", "homes", "cli", "output", "scenarios",
+                "harnesses"}
     require(required <= set(config), "Missing configuration keys")
     require(set(config) <= required | {"timeout"}, "Unknown configuration key")
     origin = urllib.parse.urlsplit(config["origin"])
     require(origin.scheme in {"http", "https"} and origin.netloc and not origin.username and not origin.password
             and origin.path in {"", "/"} and not origin.query and not origin.fragment, "Invalid origin")
     require(config["authority"] or origin.scheme == "http", "HTTPS requires an authority")
+    require(isinstance(config["namespace"], str)
+            and re.fullmatch(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?", config["namespace"]), "Invalid namespace")
     config["output"] = str(outside(config["output"]))
     require(config["scenarios"] and set(config["scenarios"]) <= set(range(1, 14)), "Invalid scenario selection")
     require(config["harnesses"] and set(config["harnesses"]) <= {"claude", "codex"}, "Invalid harness selection")

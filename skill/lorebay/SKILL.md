@@ -275,3 +275,10 @@ unfinished work in Open, so only one task is `working` or `waiting` at a time.
 
 After reopening, record the fix by practice 5, from the plan to the result, then
 end the task.
+
+## Connecting to a server
+
+When the person asks to connect Lorebay, or to change its server or org,
+register the MCP server `lorebay` at the org's MCP address: the MCP base that
+the server's discovery answer gives, then the org's slug. Never build that
+address from the server's own.
