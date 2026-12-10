@@ -1335,9 +1335,11 @@ here.
 - **Waiting on people.** In a Space Overview, count every open request
   by verb. Keep the blocking count and the oldest wait below the split.
   M adds up to five recipients with their counts and five request rows.
-  L shows up to eight rows and the last 14 days of open requests by
-  age, with a table by day. Phone shows the total, blocking count and
-  oldest wait in words. Keep the reader first in both row orders.
+  L shows up to eight rows and open requests by age, with one bar per
+  day for the 14 days up to 13 days old, one bar, “14 days or more”, at
+  the old end, and a table of the same bars. Phone shows the total,
+  blocking count and oldest wait in words. Keep the reader first in both
+  row orders.
   Yours first orders the remaining requests by age. By person groups
   them alphabetically and orders requests within each group by age.
   Show Answer or Open only on the reader’s editable requests. Empty, it

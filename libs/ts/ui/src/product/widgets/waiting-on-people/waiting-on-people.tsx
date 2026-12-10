@@ -255,34 +255,40 @@ function WaitingPersonRow({
   );
 }
 
-function RequestHistory({
-  records,
+export function RequestAges({
+  ages,
   oldest,
 }: {
-  records: readonly WaitingOnPeopleRecord[];
+  /** Minutes each open request has waited. */
+  ages: readonly number[];
+  /** The longest wait, as its row prints it. */
   oldest: string;
 }) {
+  if (!ages.length) return null;
   const counts = new Map<number, number>();
-  for (const { ageMinutes } of records) {
-    const wholeDays = Math.floor(ageMinutes / minutesPerDay);
-    counts.set(wholeDays, (counts.get(wholeDays) ?? 0) + 1);
+  for (const minutes of ages) {
+    // A clock running behind the server's can make a new request's age negative.
+    const days = Math.max(0, Math.min(14, Math.floor(minutes / minutesPerDay)));
+    counts.set(days, (counts.get(days) ?? 0) + 1);
   }
-  const points = Array.from({ length: 14 }, (_, index) => {
-    const wholeDays = 13 - index;
+  const points = Array.from({ length: 15 }, (_, index) => {
+    const days = 14 - index;
     return {
-      id: String(wholeDays),
+      id: String(days),
       label:
-        wholeDays === 0
-          ? "Under 1 day"
-          : `${String(wholeDays)} ${wholeDays === 1 ? "day" : "days"}`,
-      value: counts.get(wholeDays) ?? 0,
+        days === 14
+          ? "14 days or more"
+          : days === 0
+            ? "Under 1 day"
+            : `${String(days)} ${days === 1 ? "day" : "days"}`,
+      value: counts.get(days) ?? 0,
     };
   });
-  const name = "Open requests by age, last 14 days";
+  const name = "Open requests by age";
   return (
     <Figure
       name={name}
-      takeaway={`None has waited more than ${oldest}.`}
+      takeaway={`The oldest has waited ${oldest}.`}
       table={barSeriesTable(points, {
         caption: name,
         periodColumn: "Days waiting",
@@ -292,11 +298,12 @@ function RequestHistory({
       })}
     >
       <BarSeries
-        name="Open requests by age"
+        name={name}
         points={points}
         latestLabel=""
         unit="count"
         values="peak"
+        ticks="ends"
       />
     </Figure>
   );
@@ -474,7 +481,10 @@ export function WaitingOnPeople({
                 ))}
               </ul>
               {size === "L" && oldest && (
-                <RequestHistory records={scoped} oldest={oldest.age} />
+                <RequestAges
+                  ages={scoped.map(({ ageMinutes }) => ageMinutes)}
+                  oldest={oldest.age}
+                />
               )}
             </div>
           </>
