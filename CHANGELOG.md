@@ -1715,6 +1715,11 @@ Version 0.1.0, the first version, not yet tagged.
   `PersonRequestEntry`, `PersonRequestSpace`, `AgentFile` and
   `AgentFileRegistered` gain `id`, and `KnowledgeListItem` gains an optional
   `id`, none on a folder row.
+- **Breaking:** `add_person` restores a removed person under the username it
+  is given, where it answered `PersonError::IdTaken` for a username other
+  than the stored one; another name still answers `IdTaken`. Users-file
+  synchronization brings a removed person back under their account's
+  current username, keeping their person ID and name.
 
 ## 0.1.4
 

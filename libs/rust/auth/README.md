@@ -44,7 +44,8 @@ change and its membership and credential effects commit together through Core's
 User synchronization joins, restores and removes org people through each
 account's link. A first join links a new person as `member` initialized from
 the account's current profile values; rejoining keeps the linked person's ID,
-name and first-added time without restoring space roles. Removal keeps the
+name and first-added time, takes the account's current username and restores
+no space roles. Removal keeps the
 account, personal namespace and link. Join and restoration selection holds
 the account share lock (`FOR SHARE`), and removal holds the account key-share
 lock (`FOR KEY SHARE`), before Core's person-write tenant lock through commit.

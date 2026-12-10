@@ -269,7 +269,7 @@ async fn join_org(
 ) -> Result<()> {
     let transaction = begin_org_write(database).await?;
     let result = async {
-        // FOR SHARE conflicts with change_profile's NO KEY UPDATE, so a first join reads committed profile values.
+        // FOR SHARE conflicts with change_profile's NO KEY UPDATE, so a join or a return reads committed profile values.
         let account = AccountRepository::builder()
             .connection(&transaction)
             .build()
@@ -282,6 +282,7 @@ async fn join_org(
             .connection(&transaction)
             .build();
         let link = links.by_account_and_tenant(account_id, tenant_id).await?;
+        let username = read_personal_slug(&transaction, account.namespace_tenant_id).await?;
         let (id, input) = if let Some(link) = &link {
             let person = person_by_id(&transaction, org_tenant_id, &link.person_id.to_string())
                 .await?
@@ -289,13 +290,10 @@ async fn join_org(
             if person.removed_at.is_none() {
                 return Ok::<_, anyhow::Error>(PreparedWrite::empty(()));
             }
-            (
-                link.person_id,
-                PersonDetails::new(person.username, person.name)?,
-            )
+            // Renames skip removed people, so a returning person takes the account's current username.
+            (link.person_id, PersonDetails::new(username, person.name)?)
         } else {
-            let slug = read_personal_slug(&transaction, account.namespace_tenant_id).await?;
-            (primary_key(), PersonDetails::new(slug, account.name)?)
+            (primary_key(), PersonDetails::new(username, account.name)?)
         };
         let outcome = state
             .run_write_in_transaction(&transaction, async |write| {
