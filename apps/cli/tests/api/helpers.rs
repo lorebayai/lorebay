@@ -213,15 +213,6 @@ impl Server {
     }
 
     async fn decide_device_as(&self, login: &DeviceSigningIn, decision: &str, username: &str) {
-        assert_eq!(
-            self.client
-                .get(login.link.clone())
-                .send()
-                .await
-                .unwrap()
-                .status(),
-            StatusCode::OK
-        );
         let person = self.person_as(username).await;
         let read = self
             .internal_json(
@@ -459,7 +450,7 @@ impl DeviceSigningIn {
         let complete =
             Url::parse(lines[2].trim().strip_prefix("Or open this link: ").unwrap()).unwrap();
         assert!(lines[3].contains("Check that the code in the browser matches"));
-        assert_eq!(query(&complete, "user_code"), code);
+        assert_eq!(query(&complete, "code"), code);
         assert_eq!(link.origin(), complete.origin());
         Self {
             code,

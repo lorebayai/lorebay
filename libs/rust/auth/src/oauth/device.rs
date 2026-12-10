@@ -10,7 +10,7 @@ use typed_builder::TypedBuilder;
 
 use super::error::{OAuthError, no_store_headers};
 use crate::AuthState;
-use crate::domain::DEVICE_VERIFICATION_PATH;
+use crate::domain::CLI_CODE_PATH;
 use crate::domain::device_sign_in::request_device_code;
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -35,12 +35,12 @@ pub(super) async fn request(
     }
     let codes = request_device_code(&state, &state.database, address, &input.client_id).await?;
     let verification_uri = format!(
-        "{}{DEVICE_VERIFICATION_PATH}",
+        "{}{CLI_CODE_PATH}",
         state.bases.web.as_str().trim_end_matches('/')
     );
     let body = DeviceResponse::builder()
         .verification_uri_complete(format!(
-            "{verification_uri}?user_code={}",
+            "{verification_uri}?code={}",
             codes.user_code.expose()
         ))
         .verification_uri(verification_uri)

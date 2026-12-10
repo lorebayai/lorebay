@@ -3,8 +3,7 @@
   "compilerOptions": {
     "lib": ["dom", "dom.iterable", "esnext"],
     "types": ["node"],
-    "jsx": "react-jsx",
-    "paths": { "@host": ["./test/stub-host.ts"] }
+    "jsx": "react-jsx"
   },
   "include": [
     "src/**/*",

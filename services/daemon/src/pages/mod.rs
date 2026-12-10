@@ -39,14 +39,8 @@ impl ConsentPages for EmbeddedConsentPages {
     fn authorization(&self) -> Response {
         page(DOCUMENT, SCRIPT, &self.api_path_json)
     }
-
-    fn device(&self) -> Response {
-        page(DEVICE_DOCUMENT, DEVICE_SCRIPT, &self.api_path_json)
-    }
 }
 
-const DEVICE_DOCUMENT: &str = include_str!("../../../../libs/ts/pages/out/device.html");
-const DEVICE_SCRIPT: &str = include_str!("../../../../libs/ts/pages/out/device.js");
 const DOCUMENT: &str = include_str!("../../../../libs/ts/pages/out/authorization.html");
 const SCRIPT: &str = include_str!("../../../../libs/ts/pages/out/authorization.js");
 

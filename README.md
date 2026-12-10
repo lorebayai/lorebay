@@ -1,9 +1,9 @@
 # Lorebay
 
-Lorebay lets a team see what its members' agents did and how they did it. A
-single `lorebayd` process stores each agent session as a task with its
-checkpoints and files, keeps the team's shared Knowledge, and serves the web
-pages, the Web API and the MCP server that people and agents use.
+Lorebay lets a team see what its members' agents did and how they did it.
+`lorebayd` stores each agent session as a task with its checkpoints and files,
+keeps the team's shared Knowledge, serves the Web API, the MCP server and the
+OAuth consent page, and forwards the other web pages to `@lorebay/app`.
 
 ## Getting started
 
@@ -18,6 +18,11 @@ also available for manual use on x86_64 and aarch64. Supply the users file,
 domain, certificate, key and private data path, and optionally the org name
 and slug. The installer checks the selected archive against the release's
 `SHA256SUMS`. Back up the data directory only while `lorebayd` is stopped.
+
+Browser-assisted device sign-in requires the `@lorebay/app` web process,
+provided by Docker Compose or a two-process setup with `web_process_url`
+configured. It is unavailable in the native install, which runs only
+`lorebayd`.
 
 On each person's machine, get `lorebay` from the same release on Linux, using
 `lorebay-$(uname -m)-unknown-linux-musl.tar.gz`, check it against `SHA256SUMS`,

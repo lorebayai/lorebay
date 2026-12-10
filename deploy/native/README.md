@@ -78,10 +78,10 @@ For a container, use `--directory` for the host-mounted certificate directory,
 Uninstall retains nginx, transfers kept data and its contents to root, removes
 the service account, and reloads running nginx. Reinstall with a new empty path.
 
-For single-host use, set `bases.web` in `/etc/lorebay/lorebayd.json` to the
-loopback origin, e.g. `http://127.0.0.1:8080`, and `systemctl restart lorebay`; SSH
-forwarding needs the same local port (`ssh -L 8080:127.0.0.1:8080 server`). Domain
-sign-ins are refused while set; changing origin invalidates access tokens (`lorebay logout` ends one). Restore HTTPS and restart.
+For loopback access, set `bases.web` in `/etc/lorebay/lorebayd.json` to
+`http://127.0.0.1:8080` and restart `lorebay`; forward the same port over SSH.
+Origin changes invalidate tokens; restore HTTPS and restart for domain access.
+Device sign-in needs a web process, which this native install does not run.
 
 Run `moon run deploy:check` from the repo root with Docker, OpenSSL and Python 3.11+.
 

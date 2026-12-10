@@ -3,14 +3,14 @@ import "server-only";
 import { headers } from "next/headers";
 import { z } from "zod";
 
+import { newIdempotencyKey } from "../shell/action-result";
 import { getSetupLink } from "../api/accounts";
 import { getDiscovery } from "../api/discovery";
 import type { Endpoint } from "../api/endpoint";
 import { getConfig } from "./config";
 import { deviceId, validDeviceId } from "./device";
-import { getAccessToken } from "./session";
 
-export { newIdempotencyKey } from "../shell/action-result";
+export { newIdempotencyKey };
 
 const fieldError = z.object({
   field: z.string(),
@@ -171,7 +171,7 @@ async function send(
     proxy ? validDeviceId(proxy.device) : deviceId(),
     endpoint.caller === "web_session"
       ? options.token === undefined
-        ? getAccessToken()
+        ? import("./session").then(({ getAccessToken }) => getAccessToken())
         : options.token
       : null,
   ]);
@@ -343,6 +343,21 @@ export function readProxyWithSession<
   token: string,
 ): Promise<z.output<Out>> {
   return readAnswer(endpoint, input, { token }, proxy);
+}
+
+/** Sends a write from the proxy or an adapter without reading `next/headers`. */
+export function writeProxy<In extends z.ZodType, Out extends z.ZodType>(
+  endpoint: WriteEndpoint<In, Out>,
+  input: z.input<In>,
+  proxy: ProxyCall,
+  token: string | null,
+): Promise<z.output<Out>> {
+  return readAnswer(
+    endpoint,
+    input,
+    { token, idempotencyKey: newIdempotencyKey() },
+    proxy,
+  );
 }
 
 /** Passes through a read's upstream response, tied to the browser's connection. */

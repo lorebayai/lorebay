@@ -11,8 +11,7 @@ use lorebay_http::{RouteLimits, apply_limits};
 use typed_builder::TypedBuilder;
 
 use crate::domain::{
-    AUTHORIZATION_PATH, DEVICE_AUTHORIZATION_PATH, DEVICE_VERIFICATION_PATH, JWKS_PATH,
-    REGISTRATION_PATH, TOKEN_PATH,
+    AUTHORIZATION_PATH, DEVICE_AUTHORIZATION_PATH, JWKS_PATH, REGISTRATION_PATH, TOKEN_PATH,
 };
 use crate::{AuthState, Config};
 
@@ -41,10 +40,6 @@ where
         .route(
             DEVICE_AUTHORIZATION_PATH,
             post(device::request).fallback(method_not_allowed),
-        )
-        .route(
-            DEVICE_VERIFICATION_PATH,
-            get(device_page).fallback(method_not_allowed),
         )
         .route(
             AUTHORIZATION_METADATA_PATH,
@@ -106,10 +101,6 @@ async fn with_no_store(request: Request, next: Next) -> Response {
 
 async fn authorization_page(State(state): State<AuthState>) -> Response {
     state.consent_pages.authorization()
-}
-
-async fn device_page(State(state): State<AuthState>) -> Response {
-    state.consent_pages.device()
 }
 
 async fn method_not_allowed() -> OAuthError {

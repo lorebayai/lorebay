@@ -92,7 +92,17 @@ enum Decision {
 #[builder(field_defaults(setter(into)))]
 struct DeviceResponse {
     user_code: Secret<String>,
+    device_name: String,
     expires_at: ApiTime,
+    namespaces: Vec<DeviceNamespaceResponse>,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct DeviceNamespaceResponse {
+    id: String,
+    slug: String,
+    name: String,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -106,7 +116,21 @@ impl From<DeviceDetails> for DeviceResponse {
     fn from(details: DeviceDetails) -> Self {
         Self::builder()
             .user_code(details.user_code)
+            .device_name(details.device_name)
             .expires_at(details.expires_at)
+            .namespaces(
+                details
+                    .namespaces
+                    .into_iter()
+                    .map(|tenant| {
+                        DeviceNamespaceResponse::builder()
+                            .id(tenant.id)
+                            .slug(tenant.slug)
+                            .name(tenant.name)
+                            .build()
+                    })
+                    .collect::<Vec<_>>(),
+            )
             .build()
     }
 }

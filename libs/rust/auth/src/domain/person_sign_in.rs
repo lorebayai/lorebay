@@ -656,7 +656,7 @@ pub(crate) async fn verify(
         .build())
 }
 
-const CLI_DEVICE_NAME: &str = "Lorebay CLI";
+pub(crate) const CLI_DEVICE_NAME: &str = "Lorebay CLI";
 
 pub(crate) async fn create_sign_in(
     state: &AuthState,

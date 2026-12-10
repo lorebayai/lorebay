@@ -1,6 +1,7 @@
 use std::convert::Infallible;
 use std::fs;
 use std::future::{Future, pending};
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -75,8 +76,8 @@ async fn web_fallback_streams_browser_requests_and_responses() {
 async fn web_fallback_preserves_native_routes_and_listener_isolation() {
     let mut fixture = Fixture::new().await;
     let (observed, mut calls) = mpsc::unbounded_channel();
-    let (origin, upstream) = serve(Router::new().fallback(move || {
-        observed.send(()).unwrap();
+    let (origin, upstream) = serve(Router::new().fallback(move |request: Request| {
+        observed.send(request.uri().clone()).unwrap();
         async { "web" }
     }))
     .await;
@@ -108,25 +109,20 @@ async fn web_fallback_preserves_native_routes_and_listener_isolation() {
         "native routes must not reach upstream"
     );
     let client = Client::builder(TokioExecutor::new()).build_http::<Body>();
-    let outgoing = Request::builder()
-        .uri(format!("http://{}/home", config.listen_address))
-        .body(Body::empty())
-        .unwrap();
-    let response = bounded(client.request(outgoing)).await.unwrap();
-    assert_eq!(response.status(), 200);
-    assert_eq!(
-        bounded(to_bytes(Body::new(response.into_body()), 1024))
-            .await
-            .unwrap(),
-        "web"
-    );
-    calls.try_recv().unwrap();
+    assert_forwarded_get(&client, config.listen_address, "/home", &mut calls).await;
     assert!(
         request(config.listen_address, "GET", "/apiary", "")
             .await
             .starts_with("HTTP/1.1 200 OK")
     );
-    calls.try_recv().unwrap();
+    assert_eq!(calls.try_recv().unwrap().to_string(), "/apiary");
+    assert_forwarded_get(
+        &client,
+        config.listen_address,
+        "/sign-in/code?code=BCDF-GHJK",
+        &mut calls,
+    )
+    .await;
     server.abort();
     let _ = server.await;
     upstream.abort();
@@ -455,6 +451,27 @@ async fn bounded<T>(future: impl Future<Output = T>) -> T {
     timeout(REQUEST_TIMEOUT, future).await.unwrap()
 }
 
+async fn assert_forwarded_get(
+    client: &Client<HttpConnector, Body>,
+    address: SocketAddr,
+    path: &str,
+    calls: &mut mpsc::UnboundedReceiver<Uri>,
+) {
+    let outgoing = Request::builder()
+        .uri(format!("http://{address}{path}"))
+        .body(Body::empty())
+        .unwrap();
+    let response = bounded(client.request(outgoing)).await.unwrap();
+    assert_eq!(response.status(), 200, "{path}");
+    assert_eq!(
+        bounded(to_bytes(Body::new(response.into_body()), 1024))
+            .await
+            .unwrap(),
+        "web"
+    );
+    assert_eq!(calls.try_recv().unwrap().to_string(), path);
+}
+
 async fn check_native(config: &ServerConfig) {
     for (method, path, status) in [
         ("OPTIONS", "*", "404 Not Found"),
@@ -475,18 +492,16 @@ async fn check_native(config: &ServerConfig) {
             "{path}: {response}"
         );
     }
-    for (path, page) in [
-        ("/oauth/authorize", "<p>host authorization</p>"),
-        ("/oauth/device/verify", "<p>host device</p>"),
-    ] {
-        let response = request(config.listen_address, "GET", path, "").await;
-        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
-        assert!(
-            response.contains("content-type: text/html; charset=utf-8"),
-            "{response}"
-        );
-        assert!(response.ends_with(page), "{response}");
-    }
+    let response = request(config.listen_address, "GET", "/oauth/authorize", "").await;
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    assert!(
+        response.contains("content-type: text/html; charset=utf-8"),
+        "{response}"
+    );
+    assert!(
+        response.ends_with("<p>host authorization</p>"),
+        "{response}"
+    );
     for address in [
         config.internal_listen_address.unwrap(),
         config.render_listen_address.unwrap(),
@@ -501,9 +516,6 @@ struct SuppliedPages;
 impl ConsentPages for SuppliedPages {
     fn authorization(&self) -> Response {
         Html("<p>host authorization</p>").into_response()
-    }
-    fn device(&self) -> Response {
-        Html("<p>host device</p>").into_response()
     }
 }
 
