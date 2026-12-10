@@ -47,7 +47,7 @@ async fn call_mcp_fails_with_authorization_challenge_when_token_is_missing() {
     .await;
     let response = server
         .client
-        .post(format!("http://{}/mcp", server.address))
+        .post(format!("http://{}{}", server.address, mcp_path()))
         .header("host", "127.0.0.2")
         .send()
         .await
@@ -56,7 +56,7 @@ async fn call_mcp_fails_with_authorization_challenge_when_token_is_missing() {
     let challenge = response.headers()["www-authenticate"].to_str().unwrap();
     assert_eq!(
         challenge,
-        "Bearer resource_metadata=\"http://127.0.0.2/.well-known/oauth-protected-resource/mcp\""
+        "Bearer resource_metadata=\"http://127.0.0.2/.well-known/oauth-protected-resource/mcp/team\""
     );
     let metadata_url = challenge.split('"').nth(1).unwrap();
     let metadata_url = Url::parse(metadata_url).unwrap();
@@ -70,7 +70,7 @@ async fn call_mcp_fails_with_authorization_challenge_when_token_is_missing() {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         response.json::<Value>().await.unwrap(),
-        json!({"resource":"http://127.0.0.2/mcp", "authorization_servers":[format!("{}/api",server.public_url)]})
+        json!({"resource":"http://127.0.0.2/mcp/team", "authorization_servers":[format!("{}/api",server.public_url)], "bearer_methods_supported":["header"]})
     );
     server.stop().await;
 }

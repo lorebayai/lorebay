@@ -34,5 +34,5 @@ pub fn oauth(path: &str) -> String {
 }
 
 pub fn mcp_path() -> String {
-    "/mcp".to_owned()
+    "/mcp/team".to_owned()
 }

@@ -243,7 +243,7 @@ async fn authorization_answers_name_taken_when_agent_name_in_other_org() -> Resu
                     "decision": "approve",
                     "agent_name": "alice-org-a",
                     "replace_existing": true,
-                    "resource": creds_b.state.bases.mcp.as_str().trim_end_matches('/')
+                    "resource": format!("{}/org-b", creds_b.state.bases.mcp.as_str().trim_end_matches('/'))
                 }),
                 Some(token(&creds_b.alice.cli)?),
             )

@@ -104,7 +104,8 @@ async fn get_protected_resource_metadata_names_authorization_server() {
         response.json::<Value>().await.unwrap(),
         json!({
             "resource": format!("http://{}{}", server.address, mcp_path()),
-            "authorization_servers": [format!("http://{}/api", server.address)]
+            "authorization_servers": [format!("http://{}/api", server.address)],
+            "bearer_methods_supported": ["header"]
         })
     );
     server.stop().await;

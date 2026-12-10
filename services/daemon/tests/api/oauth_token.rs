@@ -932,7 +932,7 @@ fn decision(server: &Server, client_id: &str) -> Value {
     json!({"client_id": client_id, "redirect_uri": REDIRECT_URI,
         "response_type": "code", "code_challenge": PKCE_CHALLENGE,
         "code_challenge_method": "S256", "decision": "approve",
-        "resource": server.mcp_resource})
+        "resource": format!("{}/team", server.mcp_resource)})
 }
 
 async fn submit(server: &Server, input: Value, person: &Value) -> Response {

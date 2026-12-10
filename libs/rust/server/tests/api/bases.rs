@@ -217,13 +217,13 @@ async fn assert_metadata_mirrors(
 ) {
     let [web, api, mcp] = bases;
     let issuer = api.as_str().trim_end_matches('/');
-    let resource = mcp.as_str().trim_end_matches('/');
+    let resource = format!("{}/team", mcp.as_str().trim_end_matches('/'));
     let as_path = format!(
         "/.well-known/oauth-authorization-server{}",
         api.path().trim_end_matches('/')
     );
     let pr_path = format!(
-        "/.well-known/oauth-protected-resource{}",
+        "/.well-known/oauth-protected-resource{}/team",
         mcp.path().trim_end_matches('/')
     );
     let mut canonical = None;
@@ -266,7 +266,7 @@ async fn assert_metadata_mirrors(
         assert_eq!(status, 200);
         assert_eq!(
             serde_json::from_slice::<Value>(&body).unwrap(),
-            json!({"resource":resource,"authorization_servers":[issuer]})
+            json!({"resource":resource,"authorization_servers":[issuer],"bearer_methods_supported":["header"]})
         );
     }
 }
@@ -314,7 +314,7 @@ async fn assert_preview_isolation(
         (
             "GET",
             format!(
-                "/.well-known/oauth-protected-resource{}",
+                "/.well-known/oauth-protected-resource{}/team",
                 bases[2].path().trim_end_matches('/')
             ),
             None,
@@ -327,7 +327,11 @@ async fn assert_preview_isolation(
             ),
             Some(token),
         ),
-        ("POST", bases[2].path().to_owned(), None),
+        (
+            "POST",
+            format!("{}/team", bases[2].path().trim_end_matches('/')),
+            None,
+        ),
     ] {
         let (status, headers, body) =
             call(method, &path, previews.authority(), bearer, Value::Null).await;
@@ -349,14 +353,15 @@ async fn assert_mcp_endpoint(
         mcp.host_str().unwrap(),
         mcp.port_or_known_default().unwrap()
     );
-    let (status, headers, _) = call("POST", mcp.path(), &host, None, Value::Null).await;
+    let path = format!("{}/team", mcp.path().trim_end_matches('/'));
+    let (status, headers, _) = call("POST", &path, &host, None, Value::Null).await;
     assert_eq!(status, 401);
     assert_eq!(
         headers["www-authenticate"],
         format!(
             "Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource{}\"",
             mcp.origin().ascii_serialization(),
-            mcp.path().trim_end_matches('/')
+            path
         )
     );
 }
