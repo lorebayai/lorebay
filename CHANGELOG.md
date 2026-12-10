@@ -388,6 +388,12 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** remove the legacy agent-file cleanup jobs, tables and
+  operations, the server settings `abandoned_file_lifetime_seconds`,
+  `orphaned_file_lifetime_seconds` and `file_cleanup_interval_seconds`,
+  Core's `abandoned_agent_file_lifetime` and `orphaned_file_lifetime`
+  settings, `WriteScope::SystemCleanup` and the file-listing interfaces.
+  `LibraryState::new` returns `Self` without validation or a `Result`.
 - **Breaking:** Core refuses erased tenants on live-tenant reads, changes
   and space creation, as it refuses deleted tenants. Tenant lists omit
   erased tenants, and reads or changes to one return not found.

@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::fmt::{self, Debug, Formatter};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use anyhow::Result;
 use futures_util::future::BoxFuture;
@@ -27,9 +27,6 @@ pub trait FileStorage: Send + Sync {
     fn size<'a>(&'a self, location: &'a str) -> BoxFuture<'a, Result<Option<u64>>>;
 
     fn delete<'a>(&'a self, location: &'a str) -> BoxFuture<'a, Result<()>>;
-
-    /// Returns at most `limit` files and a durable continuation token, or none at the end.
-    fn list<'a>(&'a self, page: FilePage<'a>) -> BoxFuture<'a, Result<StoredFilePage>>;
 }
 
 /// The blob store, scope keys and root used by Core's file streams.
@@ -39,20 +36,6 @@ pub struct FileStreams {
     pub blobs: Arc<dyn BlobStore>,
     pub keys: ScopeKeys,
     pub root: Root,
-}
-
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub struct FilePage<'a> {
-    pub cursor: Option<&'a str>,
-    pub limit: usize,
-}
-
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub struct StoredFilePage {
-    pub files: Vec<StoredFile>,
-    pub next_cursor: Option<String>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -119,13 +102,6 @@ pub struct UploadRequest {
     pub url: Secret<String>,
     pub headers: BTreeMap<String, String>,
     pub expires_at: i64,
-}
-
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub struct StoredFile {
-    pub location: String,
-    pub modified: SystemTime,
 }
 
 impl Debug for FileStreams {

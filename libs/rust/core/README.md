@@ -55,8 +55,7 @@ handed transaction, retain the outcome and call `finish_write` with its records
 and pending deletions; a host with no Core change passes empty collections. The
 finalizer deletes bytes only after commit. Records carry the target scope and
 per-object containment; true no-ops give none. File-row deletion records each
-file's real refs; later cleanup records only database bookkeeping in system
-scope.
+file's real refs.
 
 People retain their first-added time and historical names after removal.
 Only active usernames are unique in a tenant. Rejoining the same person ID

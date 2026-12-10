@@ -83,9 +83,8 @@ The device request lifetime and poll interval each accept 1..315360000 seconds.
 | `upload_url_lifetime_seconds` | `900` | Positive upload and download URL lifetime |
 | `upload_size_limit_bytes` | `5000000000` | 1..5000000000 bytes |
 | `upload_concurrency_limit`, `upload_idle_timeout_seconds` | `4`, `30` | Positive concurrent upload limit and wait for an upload chunk |
-| `file_cleanup_interval_seconds`, `credential_cleanup_interval_seconds` | `3600`, `300` | File and credential cleanup job intervals in seconds |
+| `credential_cleanup_interval_seconds` | `300` | Credential cleanup job interval in seconds |
 | `timers.<name>` | `claim_lease=30m`, `quiet=4h`, `quiet_early=30m`, `request_reminder=4h`, `lapse=24h`, `digest=24h`, `sign_in_unused=45d`, `sign_in_disconnect=90d`, `oauth_client_unused=7d` | Whole durations with `s`, `m`, `h` or `d`; 1 second to 3650 days |
-| `abandoned_file_lifetime_seconds`, `orphaned_file_lifetime_seconds` | `86400` | Greater than upload URL lifetime; orphan age also exceeds idle timeout |
 
 `LOREBAY__ROLES=serve,work` sets roles in dotenv or the environment. Each
 process on a shared host needs distinct listener addresses. A changed org name

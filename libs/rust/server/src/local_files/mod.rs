@@ -2,9 +2,9 @@ use std::collections::BTreeMap;
 use std::fs::Permissions;
 use std::io::{ErrorKind, Result as IoResult};
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use axum::Error as BodyError;
@@ -12,12 +12,8 @@ use axum::body::Bytes;
 use futures_util::future::BoxFuture;
 use futures_util::stream::BoxStream;
 use futures_util::{Stream, StreamExt};
-use lorebay_core::{
-    DownloadRequest, DownloadSpec, FilePage, FileStorage, StoredFilePage, UploadRequest, UploadSpec,
-};
-use lorebay_storage::{
-    FileOperation, LocalFile, StoredFileKind, list_files, load_key, sign, storage_directory, verify,
-};
+use lorebay_core::{DownloadRequest, DownloadSpec, FileStorage, UploadRequest, UploadSpec};
+use lorebay_storage::{FileOperation, load_key, sign, storage_directory, verify};
 use lorebay_types::{Secret, now_millis};
 use lorebay_web_api::{LocalFiles, LocalFilesError};
 use tempfile::{Builder, TempPath};
@@ -304,59 +300,6 @@ impl FileStorage for LocalDirectory {
             Ok(())
         })
     }
-
-    fn list<'a>(&'a self, request: FilePage<'a>) -> BoxFuture<'a, Result<StoredFilePage>> {
-        Box::pin(page::list(self.files.clone(), request))
-    }
-}
-
-impl LocalDirectory {
-    pub async fn remove_local_leftovers(&self, lifetime: Duration) -> Result<u64> {
-        let cutoff = SystemTime::now()
-            .checked_sub(lifetime)
-            .context("Local file cleanup cutoff is out of range")?;
-        let uploads = list_files(self.temporary.clone(), StoredFileKind::Temporary);
-        let agent_files = list_files(self.files.clone(), StoredFileKind::AgentFile);
-        let mut entries = uploads.chain(agent_files).boxed();
-        let mut removed = 0;
-        while let Some(file) = entries.next().await {
-            let file = file?;
-            if file.modified < cutoff
-                && (file.kind == StoredFileKind::Temporary
-                    || !file.name.to_str().is_some_and(valid_location))
-            {
-                removed += u64::from(self.remove_listed(&file).await?);
-            }
-        }
-        Ok(removed)
-    }
-
-    async fn remove_listed(&self, file: &LocalFile) -> Result<bool> {
-        let directory = match file.kind {
-            StoredFileKind::AgentFile => &self.files,
-            StoredFileKind::Temporary => &self.temporary,
-        };
-        storage_directory(directory).await?;
-        let mut components = Path::new(&file.name).components();
-        if !matches!(components.next(), Some(Component::Normal(_))) || components.next().is_some() {
-            bail!("invalid listed storage file name");
-        }
-        let path = directory.join(&file.name);
-        let metadata = match fs::symlink_metadata(&path).await {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
-            Err(error) => return Err(error.into()),
-        };
-        if !metadata.is_file() || metadata.modified()? != file.modified {
-            return Ok(false);
-        }
-        match fs::remove_file(path).await {
-            Ok(()) => File::open(directory).await?.sync_all().await?,
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
-            Err(error) => return Err(error.into()),
-        }
-        Ok(true)
-    }
 }
 
 const STORAGE_DIRECTORY_MODE: u32 = 0o700;
@@ -381,5 +324,3 @@ fn valid_location(location: &str) -> bool {
     Uuid::parse_str(location)
         .is_ok_and(|id| id.get_version_num() == 7 && id.to_string() == location)
 }
-
-mod page;

@@ -305,10 +305,6 @@ impl Server {
             .collect()
     }
 
-    pub async fn finish_worker_round(&mut self, started: &str, finished: &str) -> WorkerEvent {
-        self.task.finish_worker_round(started, finished).await
-    }
-
     pub async fn open_database(&self) -> DatabaseConnection {
         self.directory.open_database().await
     }
@@ -680,24 +676,6 @@ impl ServerTask {
         )
         .await
         .expect("expected worker event before the deadline")
-    }
-
-    async fn finish_worker_round(&mut self, started: &str, finished: &str) -> WorkerEvent {
-        let event = timeout(
-            STARTUP_TIMEOUT,
-            self.take_worker_event(|event| {
-                event
-                    .get("message")
-                    .is_some_and(|value| value == started || value == finished)
-            }),
-        )
-        .await
-        .expect("worker round did not finish");
-        assert_eq!(
-            event["message"], finished,
-            "a second interval started before all work finished"
-        );
-        event
     }
 
     fn assert_running(&mut self) {

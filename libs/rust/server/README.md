@@ -67,13 +67,12 @@ moon run libs/rust/server:entities-check
 | `upload_url_lifetime_seconds` | `900` | Upload and download URL lifetime |
 | `upload_size_limit_bytes` | `5000000000` | Maximum upload size |
 | `upload_concurrency_limit`, `upload_idle_timeout_seconds` | `4`, `30` | Concurrent uploads and upload read timeout |
-| `abandoned_file_lifetime_seconds`, `orphaned_file_lifetime_seconds` | `86400` | Abandoned and orphaned file cleanup ages |
 | `release.<surface>` | On, except `personal_spaces` | Overrides for Core and host surfaces; unknown names are ignored and logged |
 | `audit` | `false` | On keeps an audit log for every org; a Personal namespace keeps none |
 | `storage` | Local key file under the data directory | Key file, object root and S3 settings |
 | `http`, `jobs`, `telemetry` | Each crate's defaults | HTTP proxies, leases and telemetry |
 | `notifier`, `notifications`, `previews`, `live` | Empty | Owning crate's configuration |
-| `file_cleanup_interval_seconds`, `credential_cleanup_interval_seconds` | `3600`, `300` | File and credential cleanup job intervals in seconds |
+| `credential_cleanup_interval_seconds` | `300` | Credential cleanup job interval in seconds |
 | `timers.<name>` | `claim_lease=30m`, `quiet=4h`, `quiet_early=30m`, `request_reminder=4h`, `lapse=24h`, `digest=24h`, `sign_in_unused=45d`, `sign_in_disconnect=90d`, `oauth_client_unused=7d` | Whole durations with `s`, `m`, `h` or `d`; 1 second to 3650 days |
 
 `LOREBAY__ROLES=serve,work` sets roles in dotenv or the environment.

@@ -8,7 +8,6 @@ use anyhow::Result as InterfaceResult;
 use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
 use sea_orm::DatabaseTransaction;
-use tokio::sync::Mutex;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -84,8 +83,6 @@ pub struct LibrarySettings {
     pub upload_url_lifetime: Duration,
     pub download_url_lifetime: Duration,
     pub inline_content_types: Vec<String>,
-    pub abandoned_agent_file_lifetime: Duration,
-    pub orphaned_file_lifetime: Duration,
 }
 
 #[derive(Clone)]
@@ -97,18 +94,11 @@ pub struct LibraryState {
     entitlements: Arc<dyn Entitlements>,
     events: EventLog,
     pub(crate) storage: Arc<dyn FileStorage>,
-    pub(crate) abandoned_cleanup: Arc<Mutex<()>>,
-    pub(crate) orphaned_cleanup: Arc<Mutex<()>>,
 }
 
 impl LibraryState {
-    pub fn new(settings: LibrarySettings, interfaces: LibraryInterfaces) -> InterfaceResult<Self> {
-        anyhow::ensure!(
-            settings.abandoned_agent_file_lifetime > settings.upload_url_lifetime
-                && settings.orphaned_file_lifetime > settings.upload_url_lifetime,
-            "File cleanup ages must exceed the upload URL lifetime"
-        );
-        Ok(Self {
+    pub fn new(settings: LibrarySettings, interfaces: LibraryInterfaces) -> Self {
+        Self {
             settings: Arc::new(settings),
             caller: interfaces.caller,
             caller_policy: interfaces.caller_policy,
@@ -116,9 +106,7 @@ impl LibraryState {
             entitlements: interfaces.entitlements,
             events: interfaces.events,
             storage: interfaces.storage,
-            abandoned_cleanup: Arc::new(Mutex::new(())),
-            orphaned_cleanup: Arc::new(Mutex::new(())),
-        })
+        }
     }
 
     pub fn settings(&self) -> &LibrarySettings {
@@ -248,7 +236,7 @@ impl LibraryState {
         .await
     }
 
-    /// A read with no caller, such as a signed address's check or a cleanup batch.
+    /// A read with no caller, such as a signed address's check.
     pub(crate) async fn run_server_read<T, E: From<anyhow::Error>>(
         &self,
         read: impl AsyncFnOnce(OperationHandle<'_>) -> Result<T, E>,
@@ -486,10 +474,6 @@ impl Write<'_> {
         self.record_scoped(operation, WriteScope::Tenant(tenant.to_owned()), refs);
     }
 
-    pub(crate) fn record_system(&mut self, operation: WriteOperation, refs: Vec<Refs>) {
-        self.record_scoped(operation, WriteScope::SystemCleanup, refs);
-    }
-
     fn record_scoped(&mut self, operation: WriteOperation, scope: WriteScope, refs: Vec<Refs>) {
         let space_id = refs
             .first()
@@ -629,9 +613,7 @@ pub enum WriteOperation {
     RegisterAgentFile,
     RejectPersonRequest,
     ReleaseTask,
-    RemoveAbandonedAgentFiles,
     RemoveMember,
-    RemoveOrphanedFiles,
     RemovePerson,
     RevisePersonRequest,
     RollBackKnowledgeEntry,
@@ -643,7 +625,6 @@ pub enum WriteOperation {
 pub enum WriteScope {
     Account(String),
     Server,
-    SystemCleanup,
     Tenant(String),
 }
 

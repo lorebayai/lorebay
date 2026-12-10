@@ -8,9 +8,9 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::domain::key::ItemRef;
-use crate::domain::stored::{stored_id, stored_time};
+use crate::domain::stored::stored_id;
+use crate::entity::space;
 use crate::entity::space_agent_file::{ActiveModel, Column, Entity, Model, Relation};
-use crate::entity::{space, space_tenant};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -65,43 +65,6 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
             .exec(self.connection)
             .await?;
         Ok(())
-    }
-
-    pub async fn abandoned(
-        &self,
-        before: i64,
-        after: Option<&str>,
-        limit: u64,
-    ) -> Result<Vec<(Uuid, Uuid)>, DbErr> {
-        Entity::find()
-            .select_only()
-            .column(Column::Id)
-            .column(space::Column::TenantId)
-            .join(JoinType::InnerJoin, Relation::Space.def())
-            .join(JoinType::InnerJoin, space::Relation::SpaceTenant.def())
-            .filter(space_tenant::Column::DeletedAt.is_null())
-            .filter(Column::CompletedAt.is_null())
-            .filter(Column::RefusedAt.is_null())
-            .filter(Column::DeclaredSize.is_null())
-            .filter(Column::CreatedAt.lt(stored_time(before)?))
-            .apply_if(after, |query, after| {
-                query.filter(Column::Id.gt(stored_id(after)))
-            })
-            .order_by_asc(Column::Id)
-            .limit(limit)
-            .into_tuple()
-            .all(self.connection)
-            .await
-    }
-
-    pub async fn delete_abandoned(&self, ids: Vec<Uuid>) -> Result<Vec<Model>, DbErr> {
-        self.delete_returning(
-            Expr::col(Column::Id)
-                .is_in(ids)
-                .and(Column::CompletedAt.is_null())
-                .and(Column::RefusedAt.is_null()),
-        )
-        .await
     }
 
     pub async fn referenced_locations(&self, locations: Vec<String>) -> Result<Vec<String>, DbErr> {

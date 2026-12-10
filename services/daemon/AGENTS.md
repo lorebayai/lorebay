@@ -20,14 +20,13 @@ Follow these playbook fragments:
   tenancy, spaces, members and content migrations and entities; `lorebay-daemon`
   owns the Host `lorebayd_users_file_account` migration and entity.
 - `lorebay-web-api` owns Web API handlers and file content URLs.
-  The source keeps `pages/` for the embedded consent pages and `worker/`
-  for host cleanup jobs. `lorebay-server` owns tenant bootstrap, the
+  The source keeps `pages/` for the embedded consent pages.
+  `lorebay-server` owns tenant bootstrap, the
   library adapters and the local file store.
 
 ### Layers
 
-Transports and jobs call the owning crate's rules. The local-directory
-job calls `lorebay-server`'s local file store.
+Transports call the owning crate's rules.
 
 - The server builder assembles the MCP, auth and Web API routes and states.
 - The builder runs tenant bootstrap and applies loaded users-file accounts.
@@ -47,7 +46,7 @@ job calls `lorebay-server`'s local file store.
 ### Startup
 
 - `run` calls `Server::builder` with `ServerConfig`, embedded consent
-  pages, `HostMigrations::of::<migration::Migrator>()`, host cleanup jobs,
+  pages, `HostMigrations::of::<migration::Migrator>()`,
   `DaemonUsersFileAccounts` and MCP server name `lorebayd`.
 - The builder migrates, loads identity and storage, syncs tenant and people,
   starts jobs, serves, drains shutdown and closes the database.

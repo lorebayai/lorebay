@@ -20,8 +20,7 @@ use sea_orm::TransactionTrait;
 use tokio::time::{sleep, timeout};
 
 use super::helpers::{
-    Fixture, Gates, Records, SPACE, TENANT_ID, age_files, cleanup, target, with_blob_stores,
-    with_postgres, with_sqlite,
+    Fixture, Gates, Records, SPACE, TENANT_ID, target, with_blob_stores, with_postgres, with_sqlite,
 };
 use support::{
     FixedClock, LostPart, StoreFixture, StoresRecorded, body, bytes, data, download, erase_scope,
@@ -60,8 +59,6 @@ async fn upload_streams_sealed_parts_and_commits() {
                 fixture.agent.clone()
             )
         );
-        age_files(fixture).await;
-        assert_eq!(cleanup(&state).await.unwrap(), 0);
         upload_in_parts(store, &state, &task, &file, &input).await;
         let prefix = format!("lorebay/tenants/{TENANT_ID}/versions/");
         assert!(listing(store, &prefix).await.is_empty());
