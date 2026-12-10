@@ -16,7 +16,10 @@ where
             "/namespaces/{namespace}/agents/{agent}/disconnect",
             post(agents::disconnect),
         )
-        .route("/namespaces/{namespace}/people", get(users::list))
+        .route(
+            "/namespaces/{namespace}/people",
+            get(users::list).post(setup_links::accept),
+        )
         .route(
             "/namespaces/{namespace}/people/{person}",
             patch(people::change).delete(people::remove),
@@ -40,6 +43,7 @@ where
 {
     Router::new()
         .route("/me/sessions", post(sessions::create))
+        .route("/me/setup-links/by-code", get(setup_links::read))
         .route("/me/username/accept", post(username::accept))
         .layer(idempotency_layer())
 }
@@ -82,5 +86,6 @@ mod device_sign_in;
 mod people;
 mod person_sign_in;
 mod sessions;
+mod setup_links;
 mod username;
 mod users;

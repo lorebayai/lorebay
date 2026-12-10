@@ -179,6 +179,7 @@ impl LibraryState {
             progress: WriteProgress::Empty,
             caller: None,
             caller_policy_asked: None,
+            first_authorized_caller: None,
             records: Vec::new(),
         };
         let value = write(&mut context).await?;
@@ -371,6 +372,7 @@ pub struct Write<'a> {
     records: Vec<OperationWriteRecord>,
     caller: Option<Caller>,
     caller_policy_asked: Option<AskedCall>,
+    first_authorized_caller: Option<Caller>,
 }
 
 impl Write<'_> {
@@ -403,7 +405,8 @@ impl Write<'_> {
         Ok(Ok(()))
     }
 
-    /// Asks the caller policy unless `ask_caller_policy` already asked for this call, then asks Entitlements, given the target's space ID, for the operations it rules on, before the write's first lock.
+    /// Asks caller policy before the operation's locks, reusing an early approval for this call or the first operation's approval for the same caller in a tenant this entry created.
+    /// Entitlements still rules on each applicable operation using the target's space ID.
     pub async fn begin_operation(
         &mut self,
         caller: &Caller,
@@ -414,7 +417,9 @@ impl Write<'_> {
         self.begin(Some(caller))?;
         let matches_asked = target == CallTarget::None
             && asked.is_some_and(|asked| asked.caller == *caller && asked.operation == operation);
-        if !matches_asked {
+        let matches_first = self.first_authorized_caller.as_ref() == Some(caller)
+            && self.created_tenants.contains(&caller.tenant_id);
+        if !matches_asked && !matches_first {
             let call = CallContext {
                 caller,
                 operation: CallOperation::Write(operation),
@@ -424,9 +429,14 @@ impl Write<'_> {
                 return Ok(Err(refused));
             }
         }
-        self.state
+        let entitled = self
+            .state
             .allow_write(self.transaction, caller, operation, target)
-            .await
+            .await?;
+        if self.operations == 1 && entitled.is_ok() {
+            self.first_authorized_caller = Some(caller.clone());
+        }
+        Ok(entitled)
     }
 
     /// Begins a write no caller makes, such as the users file's or a cleanup's; it asks nothing.
@@ -568,6 +578,7 @@ pub enum WriteOperation {
     CreateCliSignIn,
     CreateKnowledgeEntry,
     CreateSession,
+    CreateSetupLink,
     CreateSpace,
     CreateTask,
     CreateTenant,

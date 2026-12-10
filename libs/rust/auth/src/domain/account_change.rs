@@ -49,7 +49,7 @@ pub(crate) async fn run_job(context: &JobContext) -> Result<()> {
     }
 }
 
-pub(super) async fn read_personal_slug(
+pub(crate) async fn read_personal_slug(
     transaction: &DatabaseTransaction,
     namespace_tenant_id: Uuid,
 ) -> Result<String> {

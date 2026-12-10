@@ -104,6 +104,7 @@ pub(crate) const OSS_ROUTES: &[&str] = &[
     "/.well-known/oauth-protected-resource/mcp",
     "/healthz",
     "/readyz",
+    "/v1/me/setup-links",
 ];
 
 fn public_routes(state: &AppState, host_routes: Vec<HostRoute>, http: &Config) -> Router {

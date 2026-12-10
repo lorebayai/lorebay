@@ -37,6 +37,10 @@ pub struct AuthProblem {
 }
 
 impl AuthProblem {
+    pub(crate) fn into_problem(self) -> Problem {
+        self.inner.problem
+    }
+
     pub(crate) fn unauthorized() -> Self {
         Problem::builder()
             .code(AUTH_UNAUTHORIZED)
@@ -406,6 +410,11 @@ pub(crate) fn person_problem(error: PersonError) -> ProblemResponse {
         PersonError::Tenant(TenantError::NotFound) => not_found(),
         PersonError::InvalidCursor => invalid_cursor(),
         PersonError::InvalidPageSize(_) => invalid_limit(),
+        PersonError::UsernameTaken => Problem::builder()
+            .code(PERSON_USERNAME_TAKEN)
+            .detail(error.to_string())
+            .build()
+            .into(),
         error => internal(&error, "people list"),
     }
 }
@@ -469,6 +478,18 @@ const CALLER_PERSON_ONLY: ErrorCode = ErrorCode {
     title: "People only",
     exit_code: 1,
 };
+pub(crate) const PERSON_SETUP_LINK_CHANGED: ErrorCode = ErrorCode {
+    code: "person.setup_link_changed",
+    status: 409,
+    title: "Setup link changed",
+    exit_code: 1,
+};
+const PERSON_USERNAME_TAKEN: ErrorCode = ErrorCode {
+    code: "person.username_taken",
+    status: 409,
+    title: "Username taken",
+    exit_code: 1,
+};
 pub(crate) const PROFILE_EMAIL_UNAVAILABLE: ErrorCode = ErrorCode {
     code: "profile.email_unavailable",
     status: 409,
@@ -482,6 +503,12 @@ pub(crate) const PROFILE_USERNAME_FIXED: ErrorCode = ErrorCode {
     exit_code: 1,
 };
 const SECOND: Duration = Duration::from_secs(1);
+pub(crate) const SETUP_LINK_ENDED: ErrorCode = ErrorCode {
+    code: "setup_link.ended",
+    status: 409,
+    title: "Setup link ended",
+    exit_code: 1,
+};
 const SIGN_IN_FAILED: ErrorCode = ErrorCode {
     code: "sign_in.failed",
     status: 401,

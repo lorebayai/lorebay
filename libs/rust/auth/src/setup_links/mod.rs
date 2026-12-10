@@ -1,0 +1,106 @@
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+use lorebay_core::{CallerError, PersonError};
+use lorebay_http::{
+    CALLER_ACCOUNT_DELETED, IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY_EXPIRED,
+    IDEMPOTENCY_KEY_REUSED, IdempotencyError, NOT_FOUND_GENERIC, SERVER_INTERNAL,
+    VALIDATION_FAILED,
+};
+use lorebay_types::Secret;
+use thiserror::Error;
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use crate::problem::{PERSON_SETUP_LINK_CHANGED, SETUP_LINK_ENDED};
+use crate::{OrgRole, SETUP_LINK_NOT_OFFERED};
+
+mod accept;
+mod issue;
+mod read;
+
+pub(crate) use accept::{Acceptance, Joined, accept_setup_link};
+pub use issue::{create_setup_link, setup_link_address};
+pub(crate) use read::read_by_code;
+
+pub const SETUP_LINK_LIFETIME: Duration = Duration::from_secs(72 * 3600);
+
+/// A setup link as a Host gives it; it names no account and resets nothing.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct NewSetupLink {
+    pub tenant_id: Uuid,
+    pub role: OrgRole,
+    #[builder(default = None)]
+    pub email: Option<String>,
+    #[builder(default = SETUP_LINK_LIFETIME)]
+    pub lifetime: Duration,
+    /// Raises the revision of a live link this renews.
+    #[builder(default = false)]
+    pub offer_changed: bool,
+    /// The person who gave it, or none for the server.
+    #[builder(default = None)]
+    pub issued_by: Option<Uuid>,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SetupLinkGiven {
+    pub id: Uuid,
+    /// The code, on a new link only.
+    pub code: Option<Secret<String>>,
+    pub revision: i32,
+    pub expires_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Error)]
+pub enum SetupLinkError {
+    #[error("This account was deleted.")]
+    AccountDeleted,
+    #[error(transparent)]
+    Caller(#[from] CallerError),
+    #[error("This link changed since you opened it. Check it again.")]
+    Changed,
+    #[error("This setup link was used or has expired. Ask for a new one.")]
+    Ended,
+    #[error(transparent)]
+    Idempotency(#[from] IdempotencyError),
+    #[error(transparent)]
+    Internal(#[from] anyhow::Error),
+    #[error("Give a valid email address.")]
+    InvalidEmail,
+    #[error("The lifetime must be greater than zero and at most 30 days.")]
+    InvalidLifetime,
+    #[error("Not found")]
+    NotFound,
+    #[error("{org}'s people come from its Users file, so Lorebay gives no setup links here.")]
+    NotOffered { org: String },
+    #[error(transparent)]
+    Person(#[from] PersonError),
+    #[error("No one else can join {name}'s personal namespace.")]
+    PersonalNamespace { name: String },
+}
+
+impl SetupLinkError {
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::AccountDeleted => CALLER_ACCOUNT_DELETED.code,
+            Self::Caller(error) => error.code(),
+            Self::Changed => PERSON_SETUP_LINK_CHANGED.code,
+            Self::Ended => SETUP_LINK_ENDED.code,
+            Self::Idempotency(IdempotencyError::InProgress) => IDEMPOTENCY_IN_PROGRESS.code,
+            Self::Idempotency(IdempotencyError::KeyExpired) => IDEMPOTENCY_KEY_EXPIRED.code,
+            Self::Idempotency(IdempotencyError::KeyReused) => IDEMPOTENCY_KEY_REUSED.code,
+            Self::Idempotency(IdempotencyError::Database(_)) | Self::Internal(_) => {
+                SERVER_INTERNAL.code
+            }
+            Self::Idempotency(IdempotencyError::TooManyItems)
+            | Self::InvalidEmail
+            | Self::InvalidLifetime => VALIDATION_FAILED.code,
+            Self::NotFound => NOT_FOUND_GENERIC.code,
+            Self::NotOffered { .. } => SETUP_LINK_NOT_OFFERED.code,
+            Self::Person(error) => error.code(),
+            Self::PersonalNamespace { .. } => "tenant.personal_namespace",
+        }
+    }
+}

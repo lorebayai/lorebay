@@ -152,7 +152,7 @@ pub(super) async fn linked_person(
     active_linked_person(connection, tenant, link).await
 }
 
-pub(super) async fn tenant_kind(
+pub(crate) async fn tenant_kind(
     connection: &DatabaseTransaction,
     tenant: &str,
 ) -> Result<TenantKind, DbErr> {

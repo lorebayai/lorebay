@@ -124,53 +124,31 @@ pub async fn add_person(
 ) -> Result<Person, PersonError> {
     write.begin_server_operation()?;
     write.check_tenant(tenant)?;
-    let target = lock_tenant_for_person_change(write.transaction(), tenant).await?;
-    let repository = PersonRepository::builder()
-        .connection(write.transaction())
+    let target = PersonAddTarget::builder()
+        .tenant(tenant)
+        .kind(kind)
+        .id(id)
         .build();
-    if kind == TenantKind::Personal
-        && repository
-            .all(tenant)
-            .await?
-            .iter()
-            .any(|person| Some(person.id) != stored_id(id))
-    {
-        return Err(TenantError::PersonalNamespace { name: target.name }.into());
-    }
-    if let Some(existing) = repository.lock_by_id(tenant, id).await? {
-        return add_existing_person(write, existing, input).await;
-    }
-    if repository
-        .active_by_username(tenant, &input.username)
-        .await?
-        .is_some()
-    {
-        return Err(PersonError::UsernameTaken);
-    }
-    let model = space_person::Model {
-        id: require_stored_id(id)?,
-        tenant_id: require_stored_id(tenant)?,
-        username: input.username,
-        name: input.name,
-        created_at: stored_time(now_millis()?)?,
-        removed_at: None,
-        left: false,
-    };
-    if repository.insert(model.clone().into_active_model()).await? == 0 {
-        return Err(
-            if repository
-                .active_by_username(tenant, &model.username)
-                .await?
-                .is_some()
-            {
-                PersonError::UsernameTaken
-            } else {
-                PersonError::IdTaken
-            },
-        );
-    }
-    record_person(write, WriteOperation::AddPerson, &model);
-    Ok(model.into())
+    add_person_in_tenant(write, target, input).await
+}
+
+/// Adds the caller as a person in their tenant, asking the caller policy and Entitlements.
+pub async fn add_person_as(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    input: PersonDetails,
+) -> Result<Person, PersonError> {
+    write
+        .begin_operation(caller, WriteOperation::AddPerson, CallTarget::None)
+        .await??;
+    caller.person()?;
+    write.check_tenant(&caller.tenant_id)?;
+    let target = PersonAddTarget::builder()
+        .tenant(caller.tenant_id.as_str())
+        .kind(caller.tenant_kind)
+        .id(caller.person_id())
+        .build();
+    add_person_in_tenant(write, target, input).await
 }
 
 /// Products authorize this feed operation and commit their own effects in the handed transaction.
@@ -380,6 +358,68 @@ pub(super) async fn people_names<C: ConnectionTrait>(
         .into_iter()
         .map(|person| (person.id.to_string(), person.name))
         .collect())
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct PersonAddTarget<'a> {
+    tenant: &'a str,
+    kind: TenantKind,
+    id: &'a str,
+}
+
+async fn add_person_in_tenant(
+    write: &mut Write<'_>,
+    PersonAddTarget { tenant, kind, id }: PersonAddTarget<'_>,
+    input: PersonDetails,
+) -> Result<Person, PersonError> {
+    let target = lock_tenant_for_person_change(write.transaction(), tenant).await?;
+    let repository = PersonRepository::builder()
+        .connection(write.transaction())
+        .build();
+    if kind == TenantKind::Personal
+        && repository
+            .all(tenant)
+            .await?
+            .iter()
+            .any(|person| Some(person.id) != stored_id(id))
+    {
+        return Err(TenantError::PersonalNamespace { name: target.name }.into());
+    }
+    if let Some(existing) = repository.lock_by_id(tenant, id).await? {
+        return add_existing_person(write, existing, input).await;
+    }
+    if repository
+        .active_by_username(tenant, &input.username)
+        .await?
+        .is_some()
+    {
+        return Err(PersonError::UsernameTaken);
+    }
+    let model = space_person::Model {
+        id: require_stored_id(id)?,
+        tenant_id: require_stored_id(tenant)?,
+        username: input.username,
+        name: input.name,
+        created_at: stored_time(now_millis()?)?,
+        removed_at: None,
+        left: false,
+    };
+    if repository.insert(model.clone().into_active_model()).await? == 0 {
+        return Err(
+            if repository
+                .active_by_username(tenant, &model.username)
+                .await?
+                .is_some()
+            {
+                PersonError::UsernameTaken
+            } else {
+                PersonError::IdTaken
+            },
+        );
+    }
+    record_person(write, WriteOperation::AddPerson, &model);
+    Ok(model.into())
 }
 
 async fn add_existing_person(

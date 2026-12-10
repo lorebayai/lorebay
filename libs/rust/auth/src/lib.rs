@@ -12,12 +12,14 @@ pub use domain::{
     caller::{BrowserCallerError, PersonCallerError, VerifiedCaller},
     credential_cleanup::{CredentialCleanupError, RemovedCredentials, remove_expired_credentials},
     password::hash_password,
+    people_admin::OrgRole,
     person_sign_in::Identity,
     profile::{ProfileChange, ProfileError, change_profile},
     tenant_deletion::{TenantDeletionError, delete_org_tenant},
     users::{UsersFileAccountMap, UsersFileAccounts},
 };
 
+pub use hosted::{CreateOrgError, CreatedOrg, NewOrg, create_org};
 pub use inbound::*;
 pub use jobs::*;
 pub use me::profile_routes;
@@ -28,6 +30,7 @@ pub use org_write::*;
 pub use problem::AuthProblem;
 pub use retention::*;
 pub use routes::*;
+pub use setup_links::*;
 pub use sign_in::*;
 pub use sign_up_policy::*;
 pub use state::*;
@@ -62,6 +65,7 @@ mod rate_limit;
 mod repository;
 mod retention;
 mod routes;
+mod setup_links;
 mod sign_in;
 mod sign_up_policy;
 mod state;

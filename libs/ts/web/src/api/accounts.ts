@@ -50,7 +50,6 @@ const ended = z.object({
 });
 const named = z.object({ id: z.string(), name: z.string() });
 const scoped = named.extend({ slug: z.string() });
-const spaceRole = z.enum(["owner", "admin", "contributor", "viewer"]);
 const email = z.object({ email: z.email() });
 const unreported = z.union([z.object({}), z.undefined()]);
 const authorization = z.object({
@@ -194,8 +193,6 @@ export const getSetupLink = {
     username: z.string().optional(),
     tenant: scoped,
     role: z.enum(["admin", "member"]),
-    spaces: z.array(scoped.extend({ role: spaceRole })),
-    open_spaces: z.array(scoped.extend({ role: spaceRole })),
   }),
   surface: "sign_in",
   caller: "web_session",
