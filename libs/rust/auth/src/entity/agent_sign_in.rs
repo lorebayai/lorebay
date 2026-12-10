@@ -13,6 +13,9 @@ pub struct Model {
     pub oauth_client_id: Uuid,
     #[sea_orm(column_type = "Text", unique_key = "agent_sign_in_account_name")]
     pub name: String,
+    pub posts: bool,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub posts_source: Option<String>,
     #[sea_orm(column_type = "Text", unique)]
     pub refresh_token_hash: String,
     pub refresh_expires_at: DateTimeWithTimeZone,

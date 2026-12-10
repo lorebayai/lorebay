@@ -18,6 +18,7 @@ pub struct Model {
     pub code_challenge: String,
     #[sea_orm(column_type = "Text")]
     pub agent_name: String,
+    pub posts: Option<bool>,
     pub replaces_sign_in_id: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
     pub expires_at: DateTimeWithTimeZone,

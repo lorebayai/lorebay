@@ -1,9 +1,10 @@
 use std::net::IpAddr;
+use std::slice;
 use uuid::Uuid;
 
-use lorebay_core::TenantError;
+use lorebay_core::{Person, Tenant, TenantError, tenants_by_id};
 use lorebay_types::{Secret, now_millis, sha256_hex};
-use sea_orm::{ConnectionTrait, Set, TransactionTrait};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, Set, TransactionTrait};
 use serde::Deserialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -57,6 +58,8 @@ pub(crate) enum AuthorizationError {
     InvalidParameter(&'static str),
     #[error("Invalid target resource")]
     InvalidTarget,
+    #[error("Sign-in request was not found")]
+    NotFound,
     #[error(transparent)]
     Tenant(#[from] TenantError),
     #[error("Unauthorized")]
@@ -93,6 +96,10 @@ pub(crate) struct AuthorizationInput {
     pub code_challenge: String,
     pub state: Option<String>,
     pub resource: Option<String>,
+    #[builder(default = None)]
+    pub expected_tenant: Option<String>,
+    #[builder(default = None)]
+    pub posts: Option<bool>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -104,14 +111,44 @@ pub(crate) struct AuthorizationDetails {
     pub oauth_client_id: Uuid,
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct SignInRequestDetails {
+    pub authorization: AuthorizationDetails,
+    pub person: Person,
+    pub tenant: Tenant,
+}
+
 pub(crate) async fn read_authorization_request(
     state: &AuthState,
     caller: &VerifiedCaller,
     input: &AuthorizationInput,
 ) -> Result<AuthorizationDetails, AuthorizationError> {
-    let person = caller.person()?;
-    resolve_authorized_tenant(state, person, input.resource.as_deref()).await?;
-    client_details(state.database.connection(), input).await
+    Ok(read_sign_in_request(state, caller, input)
+        .await?
+        .authorization)
+}
+
+pub(crate) async fn read_sign_in_request(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    input: &AuthorizationInput,
+) -> Result<SignInRequestDetails, AuthorizationError> {
+    let caller = caller.person()?;
+    let transaction = state.database.connection().begin().await?;
+    let (tenant_id, person) =
+        resolve_authorized_tenant(state, &transaction, caller, input.resource.as_deref()).await?;
+    let tenant = tenants_by_id(&transaction, slice::from_ref(&tenant_id))
+        .await?
+        .remove(&tenant_id)
+        .ok_or(AuthorizationError::InvalidTarget)?;
+    let authorization = client_details(&transaction, input).await?;
+    transaction.commit().await?;
+    Ok(SignInRequestDetails::builder()
+        .authorization(authorization)
+        .person(person)
+        .tenant(tenant)
+        .build())
 }
 
 pub(crate) async fn decide_authorization(
@@ -121,7 +158,17 @@ pub(crate) async fn decide_authorization(
     decision: AuthorizationDecision,
 ) -> Result<Secret<String>, AuthorizationError> {
     let caller = caller.person()?;
-    let tenant_id = resolve_authorized_tenant(state, caller, input.resource.as_deref()).await?;
+    let read = state.database.connection().begin().await?;
+    let (tenant_id, _) =
+        resolve_authorized_tenant(state, &read, caller, input.resource.as_deref()).await?;
+    read.commit().await?;
+    if input
+        .expected_tenant
+        .as_ref()
+        .is_some_and(|expected| expected != &tenant_id)
+    {
+        return Err(AuthorizationError::NotFound);
+    }
     let transaction = state.database.begin_write().await?;
     let link = lock_account_link(
         &transaction,
@@ -147,6 +194,7 @@ pub(crate) async fn decide_authorization(
                 .client_id(oauth_client_id)
                 .name(agent_name)
                 .tenant_id(require_stored_id(&tenant_id)?)
+                .posts(input.posts)
                 .build();
             let code =
                 issue_code(&transaction, &caller.account_id, &input, target, conflict).await?;
@@ -161,24 +209,20 @@ pub(crate) async fn decide_authorization(
 
 async fn resolve_authorized_tenant(
     state: &AuthState,
+    transaction: &DatabaseTransaction,
     caller: &PersonCaller,
     resource: Option<&str>,
-) -> Result<String, AuthorizationError> {
+) -> Result<(String, Person), AuthorizationError> {
     let resource = resource.ok_or(AuthorizationError::InvalidTarget)?;
     let account_id = require_stored_id(&caller.account_id)?;
-    let transaction = state.database.connection().begin().await?;
     let tenant_id =
-        resolve_resource(&transaction, &state.bases, &state.org_tenant, resource).await?;
-    let active = match linked_person(&transaction, account_id, &tenant_id).await {
-        Ok(person) => person.is_some(),
-        Err(TenantError::NotFound) => false,
+        resolve_resource(transaction, &state.bases, &state.org_tenant, resource).await?;
+    let person = match linked_person(transaction, account_id, &tenant_id).await {
+        Ok(person) => person.ok_or(AuthorizationError::InvalidTarget)?,
+        Err(TenantError::NotFound) => return Err(AuthorizationError::InvalidTarget),
         Err(error) => return Err(error.into()),
     };
-    transaction.commit().await?;
-    if !active {
-        return Err(AuthorizationError::InvalidTarget);
-    }
-    Ok(tenant_id)
+    Ok((tenant_id, person))
 }
 
 pub(crate) fn validate_agent_name(name: &str) -> Result<(), AuthorizationError> {
@@ -206,6 +250,7 @@ struct TargetAgent {
     client_id: Uuid,
     name: String,
     tenant_id: Uuid,
+    posts: Option<bool>,
 }
 
 async fn issue_code<C: ConnectionTrait>(
@@ -238,6 +283,7 @@ async fn issue_code<C: ConnectionTrait>(
         redirect_uri: Set(input.redirect_uri.clone()),
         code_challenge: Set(input.code_challenge.clone()),
         agent_name: Set(target.name),
+        posts: Set(target.posts),
         replaces_sign_in_id: Set(replaces_sign_in_id),
         created_at: Set(stored_time(now)?),
         expires_at: Set(stored_time(now + CODE_LIFETIME_MILLIS)?),
@@ -319,7 +365,15 @@ fn chosen_agent_name(
     details: AuthorizationDetails,
     name: Option<String>,
 ) -> Result<String, AuthorizationError> {
-    let name = name.unwrap_or(details.default_agent_name);
+    let name = name.unwrap_or_else(|| {
+        let default = details
+            .default_agent_name
+            .trim()
+            .chars()
+            .take(AGENT_NAME_MAX_CHARACTERS)
+            .collect::<String>();
+        default.trim_end().to_owned()
+    });
     validate_agent_name(&name)?;
     Ok(name)
 }

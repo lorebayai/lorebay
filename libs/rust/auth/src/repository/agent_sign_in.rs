@@ -1,7 +1,7 @@
 use sea_orm::sea_query::LockType;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
-    QueryFilter, QueryOrder, QuerySelect,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, DeriveActiveEnum,
+    EntityTrait, EnumIter, QueryFilter, QueryOrder, QuerySelect,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -10,6 +10,13 @@ use super::{delete_in_tenant, delete_matching_ids, expired_owner_page, no_refres
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::agent_sign_in::{ActiveModel, Column, Entity, Model};
 use crate::entity::{oauth_client, refresh_token_history};
+
+#[derive(Clone, Copy, Debug, DeriveActiveEnum, EnumIter, Eq, PartialEq)]
+#[sea_orm(rs_type = "String", db_type = "Text")]
+pub(crate) enum PostsSetBy {
+    #[sea_orm(string_value = "person")]
+    Person,
+}
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]

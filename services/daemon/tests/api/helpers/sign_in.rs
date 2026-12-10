@@ -17,6 +17,8 @@ use uuid::Uuid;
 
 use super::{Server, TEST_PASSWORD, TEST_USERNAME, agents_path, api, oauth};
 
+pub const DEVICE_A: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+
 pub const REDIRECT_URI: &str = "http://127.0.0.1:46137/callback";
 pub const PKCE_VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 
@@ -25,6 +27,23 @@ pub const PKCE_VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 pub struct AuthorizedAgent {
     pub client_id: String,
     pub tokens: Value,
+}
+
+pub fn password_session(login: &str, password: &str) -> Value {
+    json!({"method": "password", "login": login, "password": password})
+}
+
+pub async fn create_password_session_ok(server: &Server, device: &str) -> Value {
+    let response = server
+        .create_session(
+            "127.0.0.1",
+            Some(device),
+            None,
+            password_session(TEST_USERNAME, TEST_PASSWORD),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    response.json().await.unwrap()
 }
 
 pub fn decode_claims(token: &str) -> Value {

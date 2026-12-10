@@ -21,6 +21,7 @@ where
             "/namespaces/{namespace}/people/{person}",
             patch(people::change).delete(people::remove),
         )
+        // TODO(#561): Remove legacy consent routes after the shared page migration.
         .route("/authorization-request", post(authorization::read))
         .route("/authorization-decision", post(authorization::decide))
         .route(
@@ -53,6 +54,24 @@ where
         .route(
             "/me/device-requests/{user_code}",
             get(device_sign_in::read).post(device_sign_in::decide),
+        )
+        .layer(idempotency_layer())
+}
+
+/// Internal-only consent routes, mounted behind the `oauth` release gate.
+pub fn consent_routes<S>() -> Router<S>
+where
+    AuthState: FromRef<S>,
+    S: Clone + Send + Sync + 'static,
+{
+    Router::new()
+        .route(
+            "/me/sign-in-requests/authorize",
+            get(authorization::get_sign_in_request),
+        )
+        .route(
+            "/namespaces/{namespace}/sign-ins",
+            post(authorization::create_sign_in),
         )
         .layer(idempotency_layer())
 }

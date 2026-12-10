@@ -44,24 +44,7 @@ impl Routers {
         let (api, web) = branches(&state, host_routes, Listener::Internal);
         let internal = api
             .merge(web)
-            .merge(Router::new().nest(
-                "/v1",
-                gate(
-                    lorebay_auth::session_routes(),
-                    &state,
-                    Surface("sign_in"),
-                    None,
-                ),
-            ))
-            .merge(Router::new().nest(
-                "/v1",
-                gate(
-                    lorebay_auth::cli_sign_in_routes(),
-                    &state,
-                    Surface("cli_sign_in"),
-                    Some(WEB_API_SURFACE),
-                ),
-            ))
+            .merge(internal_auth_routes(&state))
             .with_state(state.clone());
         Self {
             public: finish(problems(public, &state), ready.clone()),
@@ -105,6 +88,7 @@ pub(crate) const OSS_ROUTES: &[&str] = &[
     "/v1/me/sessions",
     "/v1/me/device-requests",
     "/v1/me/username",
+    "/v1/me/sign-in-requests",
     "/v1/authorization-request",
     "/v1/authorization-decision",
     "/v1/sign-in",
@@ -384,4 +368,35 @@ fn application(router: Router) -> Router {
 
 fn finish(router: Router, ready: Arc<AtomicBool>) -> Router {
     router.merge(health::routes(ready).method_not_allowed_fallback(fallback::method_not_allowed))
+}
+
+fn internal_auth_routes(state: &AppState) -> Router<AppState> {
+    Router::new()
+        .merge(Router::new().nest(
+            "/v1",
+            gate(
+                lorebay_auth::session_routes(),
+                state,
+                Surface("sign_in"),
+                None,
+            ),
+        ))
+        .merge(Router::new().nest(
+            "/v1",
+            gate(
+                lorebay_auth::cli_sign_in_routes(),
+                state,
+                Surface("cli_sign_in"),
+                Some(WEB_API_SURFACE),
+            ),
+        ))
+        .merge(Router::new().nest(
+            "/v1",
+            gate(
+                lorebay_auth::consent_routes(),
+                state,
+                Surface("oauth"),
+                Some(WEB_API_SURFACE),
+            ),
+        ))
 }

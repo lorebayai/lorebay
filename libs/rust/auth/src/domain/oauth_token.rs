@@ -4,7 +4,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_core::TenantError;
 use lorebay_database::Database;
 use lorebay_types::{Secret, now_millis, sha256_hex, unix_millis};
-use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, Set, SqlErr};
+use sea_orm::{ActiveEnum as _, ConnectionTrait, DatabaseTransaction, DbErr, Set, SqlErr};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -24,7 +24,7 @@ use crate::entity::agent_sign_in::ActiveModel;
 use crate::entity::oauth_code::Model as Code;
 use crate::entity::{oauth_code, refresh_token_history};
 use crate::repository::OAuthClientRepository;
-use crate::repository::agent_sign_in::AgentSignInRepository;
+use crate::repository::agent_sign_in::{AgentSignInRepository, PostsSetBy};
 use crate::repository::oauth_code::OauthCodeRepository;
 use crate::repository::person_sign_in::PersonSignInRepository;
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
@@ -250,6 +250,8 @@ async fn create_agent(
         tenant_id: Set(code.tenant_id),
         oauth_client_id: Set(code.oauth_client_id),
         name: Set(code.agent_name),
+        posts: Set(code.posts.unwrap_or(false)),
+        posts_source: Set(code.posts.map(|_| PostsSetBy::Person.to_value())),
         refresh_token_hash: Set(sha256_hex(refresh_token.expose())),
         refresh_expires_at: Set(stored_time(sign_in_expiry(state, now))?),
         created_at: Set(stored_time(now)?),

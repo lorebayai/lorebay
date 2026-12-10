@@ -23,8 +23,9 @@ use lorebay_auth::{
     AccountFlow, AccountStore, AccountStoreCapabilities, AuthState, Config, FlowMode, Identity,
     MCP_SURFACE, NewAccount, OrgTenant, OutsideIdentity, SecondStep, TokenVerifier,
     UsersFileAccountMap, UsersFileAccounts, Verified, caller_resolver, cli_sign_in_routes,
-    default_account_store, default_consent_pages, default_sign_up_policy, hash_password, jobs,
-    oauth_routes, profile_routes, routes, session_routes, state as auth_state, token_verifier,
+    consent_routes, default_account_store, default_consent_pages, default_sign_up_policy,
+    hash_password, jobs, oauth_routes, profile_routes, routes, session_routes, state as auth_state,
+    token_verifier,
 };
 use lorebay_core::{
     Caller, CallerResolver, DatabaseTransactions, DownloadRequest, DownloadSpec, FileStorage,
@@ -950,6 +951,7 @@ pub(super) async fn auth_request(
             .merge(session_routes())
             .merge(cli_sign_in_routes())
             .merge(profile_routes())
+            .merge(consent_routes())
             .with_state(state.clone()),
         ProblemSettings::builder()
             .host("Lorebay")
@@ -1107,32 +1109,35 @@ pub(super) async fn register_and_authorize(
         .as_str()
         .context("missing client_id")?
         .to_owned();
+    let input = json!({
+        "client_id": client_id, "redirect_uri": OAUTH_REDIRECT,
+        "response_type": "code", "code_challenge": PKCE_CHALLENGE,
+        "code_challenge_method": "S256",
+        "resource": state.bases.mcp.as_str().trim_end_matches('/')
+    });
+    let details = read_sign_in_request(state, bearer, &input).await?;
+    assert_eq!(details["kind"], "first_sign_in");
+    assert_eq!(details["tool"]["name"], agent_name);
+    assert_eq!(details["posts"], false);
+    assert_eq!(details["posts_set_by"], Value::Null);
+    let namespace = details["tenant"]["slug"]
+        .as_str()
+        .context("missing tenant slug")?;
     let decision = response_json(
         auth_request(
             state,
             Method::POST,
-            "/authorization-decision",
-            json!({
-                "client_id": client_id,
-                "redirect_uri": OAUTH_REDIRECT,
-                "response_type": "code",
-                "code_challenge": PKCE_CHALLENGE,
-                "code_challenge_method": "S256",
-                "decision": "approve",
-                "agent_name": agent_name,
-                "resource": state.bases.mcp.as_str().trim_end_matches('/')
-            }),
+            &format!("/namespaces/{namespace}/sign-ins"),
+            json!({"request": input, "decision": "connect", "posts": false}),
             Some(bearer),
         )
         .await?,
-        StatusCode::OK,
+        StatusCode::CREATED,
     )
     .await?;
-    let redirect = Url::parse(
-        decision["redirect_url"]
-            .as_str()
-            .context("missing redirect_url")?,
-    )?;
+    assert_eq!(decision["outcome"], "done");
+    let redirect = decision["redirect"].as_str().context("missing redirect")?;
+    let redirect = Url::parse(redirect)?;
     let code = redirect
         .query_pairs()
         .find(|(key, _)| key == "code")
@@ -1447,4 +1452,19 @@ async fn count_where(connection: &DatabaseConnection, table: &str, condition: Co
         .await?
         .context("missing count row")?;
     Ok(row.try_get_by_index(0)?)
+}
+
+async fn read_sign_in_request(state: &AuthState, bearer: &str, input: &Value) -> Result<Value> {
+    let mut query = form_urlencoded::Serializer::new(String::new());
+    for (key, value) in input
+        .as_object()
+        .context("missing authorization arguments")?
+    {
+        query.append_pair(key, value.as_str().context("non-string argument")?);
+    }
+    let path = format!("/me/sign-in-requests/authorize?{}", query.finish());
+    let response = auth_request(state, Method::GET, &path, Value::Null, Some(bearer)).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let details = response_json(response, StatusCode::OK).await?;
+    Ok(details)
 }

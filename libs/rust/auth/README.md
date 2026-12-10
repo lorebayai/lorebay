@@ -12,12 +12,11 @@ ES256 token signing. The database holds the signing key, and
 `Ok(None)`, `flow_mode` answers `None`, and `second_step` answers `Off`).
 `default_sign_in_methods` returns password and device-code methods.
 `default_sign_up_policy` returns `ConfiguredSignUp` using `identity.sign_up`.
-`change_allowlist_in` adds or removes addresses from the Sign-up allowlist, which stores their keyed hashes.
+`change_allowlist_in` adds/removes Sign-up allowlist addresses as keyed hashes.
 
 `AccountInbound::new(state)` lets an adapter for an outside identity platform
 run `ensure_account`, `change_account_email`, `delete_account_sessions`,
 `add_account_event` and `get_sign_up_policy` in process as the server.
-
 `state(&Parts)` assembles `AuthState` and requires `Arc<dyn TokenVerifier>`
 and `Arc<dyn SignUpPolicy>`, reporting missing parts.
 `profile_routes()` exports `GET /me/profile` behind `profile`. `routes()`
@@ -26,6 +25,7 @@ exports API routes without a prefix. `session_routes()` exports Internal
 `password` or `hosted`. Hosted sign-in returns a live recorded session or
 creates one from an outside bearer token. First use needs the earliest timed
 `amr` entry or `auth_time` within the past 24 hours or up to 60 seconds ahead.
+`consent_routes()` exports Internal-only consent read and decision routes.
 `cli_sign_in_routes()` exports Internal device approval (`GET` and `POST`
 `/me/device-requests/{user_code}`) behind `cli_sign_in`. `oauth_routes()`
 exports root OAuth and authorization metadata routes. Converted auth routes
