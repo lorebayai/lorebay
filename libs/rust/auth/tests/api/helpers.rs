@@ -27,11 +27,11 @@ use lorebay_auth::{
     oauth_routes, profile_routes, routes, session_routes, state as auth_state, token_verifier,
 };
 use lorebay_core::{
-    Caller, CallerResolver, DatabaseTransactions, DownloadRequest, DownloadSpec, FilePage,
-    FileStorage, LibraryInterfaces, LibrarySettings, LibraryState, NewTenant, OperationWriteRecord,
-    Person, RecordRef, Refs, StoredFilePage, Tenant, TenantDetails, TenantKind, TenantSlug,
-    UploadRequest, UploadSpec, WriteOperation, WriteRecord, WriteScope, create_tenant,
-    delete_tenant, people_in_tenant, resolve_tenant_slug,
+    Caller, CallerResolver, DatabaseTransactions, DownloadRequest, DownloadSpec, FileStorage,
+    LibraryInterfaces, LibrarySettings, LibraryState, NewTenant, OperationWriteRecord, Person,
+    RecordRef, Refs, Tenant, TenantDetails, TenantKind, TenantSlug, UploadRequest, UploadSpec,
+    WriteOperation, WriteRecord, WriteScope, create_tenant, delete_tenant, people_in_tenant,
+    resolve_tenant_slug,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read, migrate};
 use lorebay_http::{
@@ -1367,15 +1367,6 @@ impl FileStorage for NoStorage {
     fn delete<'a>(&'a self, _location: &'a str) -> BoxFuture<'a, Result<()>> {
         Box::pin(async { Ok(()) })
     }
-
-    fn list<'a>(&'a self, _page: FilePage<'a>) -> BoxFuture<'a, Result<StoredFilePage>> {
-        Box::pin(async {
-            Ok(StoredFilePage {
-                files: Vec::new(),
-                next_cursor: None,
-            })
-        })
-    }
 }
 
 async fn open_database(
@@ -1409,7 +1400,7 @@ fn build_library_state(
     records: Records,
     hold: Arc<CommitHold>,
 ) -> Result<LibraryState> {
-    LibraryState::new(
+    Ok(LibraryState::new(
         LibrarySettings::builder()
             .public_url("http://127.0.0.1:8080")
             .mcp_path("/mcp")
@@ -1420,8 +1411,6 @@ fn build_library_state(
             .upload_url_lifetime(Duration::from_secs(30))
             .download_url_lifetime(Duration::from_secs(30))
             .inline_content_types(Vec::new())
-            .abandoned_agent_file_lifetime(Duration::from_secs(60))
-            .orphaned_file_lifetime(Duration::from_secs(60))
             .build(),
         LibraryInterfaces::builder()
             .caller(Arc::new(NoIdentity))
@@ -1434,7 +1423,7 @@ fn build_library_state(
             ))
             .storage(Arc::new(NoStorage))
             .build(),
-    )
+    ))
 }
 
 fn test_password_hash() -> Result<&'static Secret<String>> {

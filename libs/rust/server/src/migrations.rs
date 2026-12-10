@@ -55,8 +55,6 @@ pub const OSS_TABLES: &[&str] = &[
     "space",
     "space_agent_file",
     "space_checkpoint",
-    "space_cleanup",
-    "space_cleanup_file",
     "space_knowledge",
     "space_knowledge_version",
     "space_person",

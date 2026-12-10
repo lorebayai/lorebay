@@ -8,12 +8,7 @@ use tokio::time::timeout;
 
 use crate::helpers::{REDIRECT_URI, Server, api, assert_problem, request};
 
-const MESSAGES: [&str; 4] = [
-    "expired credential cleanup finished",
-    "abandoned file cleanup finished",
-    "orphaned file cleanup finished",
-    "local file cleanup finished",
-];
+const MESSAGES: [&str; 1] = ["expired credential cleanup finished"];
 
 #[tokio::test]
 async fn two_daemons_run_each_cleanup_once() {
@@ -29,12 +24,7 @@ async fn two_daemons_run_each_cleanup_once() {
     split_roles_cleanup(&mut first, &url).await;
     let mut first = Server::restart_configured(first.stop().await, configure).await;
     let database = first.open_database().await;
-    for (class, key) in [
-        (0x6a6f_6273, 11),
-        (0x6c62_7964, 1),
-        (0x6c62_7964, 2),
-        (0x6c62_7964, 3),
-    ] {
+    for (class, key) in [(0x6a6f_6273, 11)] {
         let row = database
             .query_one(
                 Query::select().expr(
@@ -77,7 +67,6 @@ async fn two_daemons_run_each_cleanup_once() {
 
 fn configure(config: &mut Value) {
     config["jobs"]["leases"] = json!("postgres");
-    config["file_cleanup_interval_seconds"] = json!(1);
     config["credential_cleanup_interval_seconds"] = json!(1);
     config["telemetry"]["log_filter"] = json!("debug");
 }

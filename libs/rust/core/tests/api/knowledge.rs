@@ -16,26 +16,20 @@ async fn create_knowledge_entry_keeps_one_entry_when_one_name_is_created_concurr
         fixture.space().await;
         let held = Pause::default();
         let records = Records::default();
-        let first = fixture.state_with(
-            Gates {
-                before_commit: Some(held.gate()),
-                records: Some(records.clone()),
-                ..Gates::default()
-            },
-            false,
-        );
+        let first = fixture.state_with(Gates {
+            before_commit: Some(held.gate()),
+            records: Some(records.clone()),
+            ..Gates::default()
+        });
         let person = fixture.person.clone();
         let creation =
             tokio::spawn(async move { create(&first, &person, "Guide", "First", "Content").await });
         held.reached().await;
         let (report_pid, mut pid) = mpsc::unbounded_channel();
-        let second = fixture.state_with(
-            Gates {
-                report_pid: Some(report_pid),
-                ..Gates::default()
-            },
-            false,
-        );
+        let second = fixture.state_with(Gates {
+            report_pid: Some(report_pid),
+            ..Gates::default()
+        });
         let person = fixture.person.clone();
         let duplicate =
             tokio::spawn(
@@ -77,26 +71,20 @@ async fn change_knowledge_entry_numbers_versions_consecutively_when_changed_conc
             .unwrap();
         let held = Pause::default();
         let records = Records::default();
-        let first = fixture.state_with(
-            Gates {
-                before_commit: Some(held.gate()),
-                records: Some(records.clone()),
-                ..Gates::default()
-            },
-            false,
-        );
+        let first = fixture.state_with(Gates {
+            before_commit: Some(held.gate()),
+            records: Some(records.clone()),
+            ..Gates::default()
+        });
         let person = fixture.person.clone();
         let changing =
             tokio::spawn(async move { change(&first, &person, None, Some("First"), 1).await });
         held.reached().await;
         let (report_pid, mut pid) = mpsc::unbounded_channel();
-        let second = fixture.state_with(
-            Gates {
-                report_pid: Some(report_pid),
-                ..Gates::default()
-            },
-            false,
-        );
+        let second = fixture.state_with(Gates {
+            report_pid: Some(report_pid),
+            ..Gates::default()
+        });
         let person = fixture.person.clone();
         let concurrent =
             tokio::spawn(async move { change(&second, &person, Some("Latest"), None, 2).await });

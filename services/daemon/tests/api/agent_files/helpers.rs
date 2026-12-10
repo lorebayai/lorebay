@@ -1,10 +1,7 @@
-use chrono::DateTime;
 use reqwest::{Method, Response, StatusCode};
-use sea_orm::ConnectionTrait;
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::{Value, json};
 
-use crate::helpers::{Server, authorize_for, call, create_space, file_key, request, space_path};
+use crate::helpers::{Server, authorize_for, call, create_space, request, space_path};
 use crate::tasks::helpers::{SPACE, create, read, tasks_path};
 
 pub async fn prepare(server: &Server) -> (Value, Value, Value) {
@@ -91,23 +88,4 @@ pub async fn completion(
         Value::Null,
     )
     .await
-}
-
-pub async fn age_registration(server: &Server, key: &str) {
-    let database = server.open_database().await;
-    let number = key
-        .strip_prefix(&file_key(""))
-        .unwrap()
-        .parse::<i64>()
-        .unwrap();
-    let statement = Query::update()
-        .table(Alias::new("space_agent_file"))
-        .value(
-            Alias::new("created_at"),
-            Expr::value(DateTime::UNIX_EPOCH.fixed_offset()),
-        )
-        .and_where(Expr::col(Alias::new("number")).eq(number))
-        .to_owned();
-    database.execute(&statement).await.unwrap();
-    database.close().await.unwrap();
 }

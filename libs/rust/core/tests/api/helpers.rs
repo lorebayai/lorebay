@@ -1,7 +1,3 @@
-use lorebay_core::{
-    CleanupResult, OperationWriteRecord, RecordRef, Refs, TaskInclude, TaskRead, TenantKind,
-    WriteOperation, WriteScope, read_task, remove_orphaned_files,
-};
 use std::collections::HashMap;
 use std::env;
 use std::panic::{AssertUnwindSafe, resume_unwind};
@@ -10,20 +6,19 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
-use chrono::DateTime;
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
-    AgentFileCleanupError, AgentFileCompleted, AgentFileError, AgentFileRegistered,
-    AgentFileRegistration, AllowAll, Caller, CallerPolicy, CallerResolver, CheckpointAdded,
-    CreatedTask, DatabaseTransactions, DownloadRequest, DownloadSpec, Entitlements, FilePage,
-    FileStorage, LibraryInterfaces, LibrarySettings, LibraryState, NewAgentFile, NewSpace,
-    NewTenant, PageOptions, PersonDetails, Space, SpaceError, SpaceReference, StoredFile,
-    StoredFilePage, TaskFilters, TaskTarget, TaskTitle, Tenant, TenantDetails, TenantError,
-    UploadRequest, UploadSpec, Write, WriteRecord, add_checkpoint, add_person, complete_agent_file,
+    AgentFileCompleted, AgentFileError, AgentFileRegistered, AgentFileRegistration, AllowAll,
+    Caller, CallerPolicy, CallerResolver, CheckpointAdded, CreatedTask, DatabaseTransactions,
+    DownloadRequest, DownloadSpec, Entitlements, FileStorage, LibraryInterfaces, LibrarySettings,
+    LibraryState, NewAgentFile, NewSpace, NewTenant, OperationWriteRecord, PageOptions,
+    PersonDetails, RecordRef, Refs, Space, SpaceError, SpaceReference, TaskFilters, TaskInclude,
+    TaskRead, TaskTarget, TaskTitle, Tenant, TenantDetails, TenantError, TenantKind, UploadRequest,
+    UploadSpec, Write, WriteRecord, WriteScope, add_checkpoint, add_person, complete_agent_file,
     create_space, create_task, create_tenant, delete_agent_file, prepare_agent_file_completion,
-    register_agent_file, remove_abandoned_agent_files,
+    read_task, register_agent_file,
 };
 use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions};
 use lorebay_storage::{ErasureRegistry, purge_functions};
@@ -100,38 +95,27 @@ impl Fixture {
         .unwrap()
     }
 
-    pub fn state_with(&self, gates: Gates, short_abandonment: bool) -> LibraryState {
-        state(
-            self.database.clone(),
-            self.storage.clone(),
-            gates,
-            short_abandonment,
-        )
+    pub fn state_with(&self, gates: Gates) -> LibraryState {
+        state(self.database.clone(), self.storage.clone(), gates)
     }
 
     pub fn recording_state(&self, records: &Records) -> LibraryState {
-        self.state_with(
-            Gates {
-                records: Some(records.clone()),
-                ..Gates::default()
-            },
-            false,
-        )
+        self.state_with(Gates {
+            records: Some(records.clone()),
+            ..Gates::default()
+        })
     }
 
     pub fn state_on(&self, database: &DatabaseConnection, gates: Gates) -> LibraryState {
-        state(database.clone(), self.storage.clone(), gates, false)
+        state(database.clone(), self.storage.clone(), gates)
     }
 
     pub fn state_reporting_pid(&self) -> (LibraryState, mpsc::UnboundedReceiver<i32>) {
         let (report_pid, pid) = mpsc::unbounded_channel();
-        let state = self.state_with(
-            Gates {
-                report_pid: Some(report_pid),
-                ..Gates::default()
-            },
-            false,
-        );
+        let state = self.state_with(Gates {
+            report_pid: Some(report_pid),
+            ..Gates::default()
+        });
         (state, pid)
     }
 
@@ -147,7 +131,6 @@ impl Fixture {
             "space_person",
             "member",
             "space_agent_file",
-            "space_cleanup_file",
         ];
         let child_tables = Query::select()
             .column(Alias::new("oid"))
@@ -454,7 +437,6 @@ pub struct Gate {
 impl Gate {
     async fn hold(&self) -> Result<()> {
         self.reached.notify_one();
-        // The gate must outlast the cleanup's production deadline so only that deadline cancels it.
         timeout(TIMEOUT * 2, self.release.notified())
             .await
             .context("transaction gate timed out")
@@ -466,47 +448,18 @@ pub type Records = Arc<Mutex<Vec<Vec<OperationWriteRecord>>>>;
 #[derive(Default)]
 pub struct Files {
     files: Mutex<HashMap<String, Vec<u8>>>,
-    delete_gate: Mutex<Option<(usize, Arc<Gate>)>>,
+    delete_gate: Mutex<Option<Arc<Gate>>>,
     fail_delete: AtomicBool,
-    old_files: AtomicBool,
     deletes: AtomicUsize,
-    delete_locations: Mutex<Vec<String>>,
-    refused: Mutex<Option<String>>,
-    list_gate: Mutex<Option<Arc<Gate>>>,
 }
 
 impl Files {
     pub fn pause_delete(&self, gate: Arc<Gate>) {
-        self.pause_delete_number(1, gate);
-    }
-
-    pub fn pause_delete_number(&self, number: usize, gate: Arc<Gate>) {
-        *self.delete_gate.lock().unwrap() = Some((self.deletes() + number, gate));
-    }
-
-    pub fn refuse(&self, location: &str) {
-        *self.refused.lock().unwrap() = Some(location.to_owned());
-    }
-
-    pub fn attempts(&self, location: &str) -> usize {
-        self.delete_locations
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|item| item.as_str() == location)
-            .count()
-    }
-
-    pub fn pause_list(&self, gate: Arc<Gate>) {
-        *self.list_gate.lock().unwrap() = Some(gate);
+        *self.delete_gate.lock().unwrap() = Some(gate);
     }
 
     pub fn fail_next_delete(&self) {
         self.fail_delete.store(true, Ordering::Relaxed);
-    }
-
-    pub fn age(&self) {
-        self.old_files.store(true, Ordering::Relaxed);
     }
 
     pub fn deletes(&self) -> usize {
@@ -522,20 +475,6 @@ impl Files {
             .insert(location.clone(), bytes.to_vec());
         assert!(old.is_none());
         location
-    }
-
-    pub fn orphaned(&self, count: usize) -> Vec<String> {
-        let locations = (0..count)
-            .map(|_| Uuid::now_v7().to_string())
-            .collect::<Vec<_>>();
-        self.files.lock().unwrap().extend(
-            locations
-                .iter()
-                .cloned()
-                .map(|location| (location, b"orphan".to_vec())),
-        );
-        self.age();
-        locations
     }
 
     pub fn contains(&self, location: &str, bytes: &[u8]) -> bool {
@@ -584,65 +523,17 @@ impl FileStorage for Files {
 
     fn delete<'a>(&'a self, location: &'a str) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            let number = self.deletes.fetch_add(1, Ordering::Relaxed) + 1;
-            self.delete_locations
-                .lock()
-                .unwrap()
-                .push(location.to_owned());
-            let gate = {
-                let mut gate = self.delete_gate.lock().unwrap();
-                if gate
-                    .as_ref()
-                    .is_some_and(|(expected, _)| *expected == number)
-                {
-                    gate.take().map(|(_, gate)| gate)
-                } else {
-                    None
-                }
-            };
+            self.deletes.fetch_add(1, Ordering::Relaxed);
+            let gate = self.delete_gate.lock().unwrap().take();
             if let Some(gate) = gate {
                 gate.hold().await?;
             }
             anyhow::ensure!(
-                !self.fail_delete.swap(false, Ordering::Relaxed)
-                    && self.refused.lock().unwrap().as_deref() != Some(location),
+                !self.fail_delete.swap(false, Ordering::Relaxed),
                 "storage deletion failed"
             );
             self.files.lock().unwrap().remove(location);
             Ok(())
-        })
-    }
-
-    fn list<'a>(&'a self, page: FilePage<'a>) -> BoxFuture<'a, Result<StoredFilePage>> {
-        Box::pin(async move {
-            let gate = self.list_gate.lock().unwrap().take();
-            if let Some(gate) = gate {
-                gate.hold().await?;
-            }
-            let mut locations = self
-                .files
-                .lock()
-                .unwrap()
-                .keys()
-                .filter(|location| page.cursor.is_none_or(|cursor| location.as_str() > cursor))
-                .cloned()
-                .collect::<Vec<_>>();
-            locations.sort();
-            let more = locations.len() > page.limit;
-            locations.truncate(page.limit);
-            let next_cursor = more.then(|| locations.last().cloned()).flatten();
-            let modified = if self.old_files.load(Ordering::Relaxed) {
-                SystemTime::UNIX_EPOCH
-            } else {
-                SystemTime::now()
-            };
-            Ok(StoredFilePage {
-                files: locations
-                    .into_iter()
-                    .map(|location| StoredFile { location, modified })
-                    .collect(),
-                next_cursor,
-            })
         })
     }
 }
@@ -848,10 +739,6 @@ pub async fn delete(
         .await
 }
 
-pub async fn cleanup(state: &LibraryState) -> Result<u64, AgentFileCleanupError> {
-    Ok(remove_abandoned_agent_files(state).await?.removed)
-}
-
 pub fn target(task: &CreatedTask) -> TaskTarget<'_> {
     TaskTarget {
         path_space: None,
@@ -950,7 +837,7 @@ fn fixture(database: DatabaseConnection) -> Fixture {
         agent_name: Some("research".to_owned()),
         ..person.clone()
     };
-    let state = state(database.clone(), storage.clone(), Gates::default(), false);
+    let state = state(database.clone(), storage.clone(), Gates::default());
     Fixture {
         database,
         state,
@@ -961,17 +848,8 @@ fn fixture(database: DatabaseConnection) -> Fixture {
     }
 }
 
-fn state(
-    database: DatabaseConnection,
-    storage: Arc<Files>,
-    mut gates: Gates,
-    short_abandonment: bool,
-) -> LibraryState {
-    let lifetime = if short_abandonment {
-        Duration::from_millis(1)
-    } else {
-        Duration::from_secs(30)
-    };
+fn state(database: DatabaseConnection, storage: Arc<Files>, mut gates: Gates) -> LibraryState {
+    let lifetime = Duration::from_secs(30);
     let caller_policy = gates
         .caller_policy
         .take()
@@ -1002,12 +880,9 @@ fn state(
             .upload_url_lifetime(lifetime)
             .download_url_lifetime(lifetime)
             .inline_content_types(Vec::new())
-            .abandoned_agent_file_lifetime(lifetime * 2)
-            .orphaned_file_lifetime(lifetime * 2)
             .build(),
         interfaces,
     )
-    .unwrap()
 }
 
 struct Migrator;
@@ -1030,100 +905,6 @@ pub fn assert_record_refs(records: &Records, tenant: &str, kind: &str) {
     assert_eq!(record.scope, WriteScope::Tenant(tenant.to_owned()));
     assert_eq!(record.refs[0].record.as_ref().unwrap().kind, kind);
     assert!(record.refs[0].space_id.is_some());
-}
-
-pub type CleanupRows = (Uuid, Vec<Uuid>);
-
-pub async fn cleanup_rows(fixture: &Fixture, name: &str) -> CleanupRows {
-    let progress = fixture
-        .database
-        .query_one(
-            Query::select()
-                .column(Alias::new("id"))
-                .from(Alias::new("space_cleanup"))
-                .and_where(Expr::col(Alias::new("name")).eq(name)),
-        )
-        .await
-        .unwrap()
-        .unwrap()
-        .try_get_by_index::<Uuid>(0)
-        .unwrap();
-    let queue = fixture
-        .database
-        .query_all(
-            Query::select()
-                .column(Alias::new("id"))
-                .from(Alias::new("space_cleanup_file"))
-                .and_where(Expr::col(Alias::new("cleanup_id")).eq(progress)),
-        )
-        .await
-        .unwrap()
-        .iter()
-        .map(|row| row.try_get_by_index(0).unwrap())
-        .collect();
-    (progress, queue)
-}
-
-pub async fn capture_cleanup(
-    fixture: &Fixture,
-    name: &str,
-    start: impl FnOnce() -> JoinHandle<Result<CleanupResult, AgentFileCleanupError>>,
-) -> (CleanupResult, CleanupRows) {
-    let pause = Pause::default();
-    fixture.storage.pause_delete(pause.gate());
-    let call = start();
-    pause.reached().await;
-    let rows = cleanup_rows(fixture, name).await;
-    pause.release();
-    (call.await.unwrap().unwrap(), rows)
-}
-
-pub fn assert_system_records(
-    records: &Records,
-    rows: &CleanupRows,
-    counts: (usize, usize, usize),
-    operation: WriteOperation,
-    tenants: &[(String, Refs)],
-) {
-    let committed = records.lock().unwrap();
-    let mut system = 0;
-    let mut owners = Vec::new();
-    let mut actual = Vec::new();
-    for record in committed.iter().flatten() {
-        assert!(record.caller.is_none());
-        if let WriteScope::Tenant(tenant) = &record.scope {
-            assert_eq!(record.operation, WriteOperation::RemoveAbandonedAgentFiles);
-            assert_eq!(record.refs.len(), 1);
-            owners.push((tenant.as_str(), &record.refs[0]));
-            continue;
-        }
-        assert_eq!(record.scope, WriteScope::SystemCleanup);
-        assert_eq!(record.operation, operation);
-        system += 1;
-        assert!(record.space_id.is_none());
-        assert!(!record.refs.is_empty());
-        for refs in &record.refs {
-            assert!(refs.space_id.is_none() && refs.outermost.is_none() && refs.version.is_none());
-            let object = refs.record.as_ref().unwrap();
-            assert!(object.key.is_none() && object.token.is_none());
-            actual.push((object.kind.as_str(), object.id));
-        }
-    }
-    assert_eq!(system, counts.0);
-    let mut expected = vec![("cleanup", rows.0); counts.1];
-    for id in &rows.1 {
-        expected.extend(vec![("cleanup_file", *id); counts.2]);
-    }
-    actual.sort_unstable();
-    expected.sort_unstable();
-    assert_eq!(actual, expected);
-    let mut expected: Vec<_> = tenants
-        .iter()
-        .map(|(tenant, refs)| (tenant.as_str(), refs))
-        .collect();
-    owners.sort_by_key(|(tenant, refs)| (*tenant, refs.record.as_ref().unwrap().id));
-    expected.sort_by_key(|(tenant, refs)| (*tenant, refs.record.as_ref().unwrap().id));
-    assert_eq!(owners, expected);
 }
 
 pub async fn known_file_refs(fixture: &Fixture) -> Vec<(String, Refs)> {
@@ -1166,17 +947,6 @@ pub async fn known_file_refs(fixture: &Fixture) -> Vec<(String, Refs)> {
         .collect()
 }
 
-pub async fn observed_orphan_cleanup(
-    fixture: &Fixture,
-    state: &LibraryState,
-) -> (CleanupResult, CleanupRows) {
-    let state = state.clone();
-    capture_cleanup(fixture, "orphaned_files", || {
-        tokio::spawn(async move { remove_orphaned_files(&state).await })
-    })
-    .await
-}
-
 #[expect(
     clippy::disallowed_methods,
     reason = "SeaQuery has no SQLite busy_timeout pragma builder"
@@ -1186,21 +956,6 @@ pub async fn sqlite_no_wait(connection: &DatabaseConnection) -> Result<()> {
         .execute_unprepared("PRAGMA busy_timeout = 0")
         .await?;
     Ok(())
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario seeds expired uploads that the API cannot create"
-)]
-pub async fn age_files(fixture: &Fixture) {
-    fixture
-        .database
-        .execute(Query::update().table(Alias::new("space_agent_file")).value(
-            Alias::new("created_at"),
-            Expr::value(DateTime::UNIX_EPOCH.fixed_offset()),
-        ))
-        .await
-        .unwrap();
 }
 
 pub async fn with_blob_stores(run: impl AsyncFn(&StoreFixture)) {

@@ -14,18 +14,6 @@ pub(crate) struct Migration;
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager.create_table(agent_file()).await?;
-        manager.create_table(cleanup()).await?;
-        manager.create_table(cleanup_file()).await?;
-        manager
-            .create_index(
-                Index::create()
-                    .name("space_cleanup_file_cleanup_id")
-                    .table(SpaceCleanupFile::Table)
-                    .col(SpaceCleanupFile::CleanupId)
-                    .col(SpaceCleanupFile::Id)
-                    .to_owned(),
-            )
-            .await?;
         manager
             .create_index(index(
                 "space_agent_file_task",
@@ -119,29 +107,4 @@ fn store_columns(table: &mut TableCreateStatement) {
                 .is_null()
                 .or(Expr::col(SpaceAgentFile::DeclaredSize).gte(0)),
         ));
-}
-
-fn cleanup() -> TableCreateStatement {
-    Table::create()
-        .table(SpaceCleanup::Table)
-        .col(uuid(SpaceCleanup::Id).primary_key())
-        .col(text_uniq(SpaceCleanup::Name))
-        .col(text_null(SpaceCleanup::Cursor))
-        .col(timestamp_with_time_zone_null(SpaceCleanup::CutoffAt))
-        .check(Expr::col(SpaceCleanup::Name).is_in(["abandoned_agent_files", "orphaned_files"]))
-        .to_owned()
-}
-
-fn cleanup_file() -> TableCreateStatement {
-    Table::create()
-        .table(SpaceCleanupFile::Table)
-        .col(uuid(SpaceCleanupFile::Id).primary_key())
-        .col(uuid(SpaceCleanupFile::CleanupId))
-        .col(text_uniq(SpaceCleanupFile::StorageKey))
-        .foreign_key(
-            ForeignKey::create()
-                .from(SpaceCleanupFile::Table, SpaceCleanupFile::CleanupId)
-                .to(SpaceCleanup::Table, SpaceCleanup::Id),
-        )
-        .to_owned()
 }
