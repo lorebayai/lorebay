@@ -80,7 +80,7 @@ impl Debug for CallerAccess<'_> {
     }
 }
 
-/// Accepts tokens whose audiences include the surface's base (refusing browser sessions off Internal and unknown surfaces); requires `Arc<dyn TokenVerifier>`, `Bases`, `DatabaseConnection`, and `OrgTenant` (or `Arc<Identity>`) in `Parts`.
+/// Accepts tokens whose audiences include the surface's base (refusing browser sessions off Internal, sign-ins other than agents' on MCP, and unknown surfaces); requires `Arc<dyn TokenVerifier>`, `Bases`, `DatabaseConnection`, and `OrgTenant` (or `Arc<Identity>`) in `Parts`.
 pub fn caller_resolver(parts: &Parts, surface: Surface) -> Result<Arc<dyn CallerResolver>> {
     ensure!(
         matches!(surface, MCP_SURFACE | WEB_API_SURFACE),
