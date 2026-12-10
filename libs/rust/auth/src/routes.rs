@@ -39,6 +39,7 @@ where
 {
     Router::new()
         .route("/me/sessions", post(sessions::create))
+        .route("/me/username/accept", post(username::accept))
         .layer(idempotency_layer())
 }
 
@@ -62,4 +63,5 @@ mod device_sign_in;
 mod people;
 mod person_sign_in;
 mod sessions;
+mod username;
 mod users;

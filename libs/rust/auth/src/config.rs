@@ -3,6 +3,8 @@ use lorebay_types::Secret;
 use serde::Deserialize;
 use typed_builder::TypedBuilder;
 
+use crate::SignUpMode;
+
 /// The server config's `identity` section.
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -53,6 +55,9 @@ pub struct Config {
     /// Device verification rate window in seconds.
     #[builder(default = DEFAULT_DEVICE_VERIFICATION_RATE_WINDOW_SECONDS)]
     pub device_verification_rate_window_seconds: u64,
+    /// Who may make an account: `open`, `invite_only`, `allowlist` or `closed`.
+    #[builder(default = SignUpMode::InviteOnly)]
+    pub sign_up: SignUpMode,
 }
 
 impl Config {

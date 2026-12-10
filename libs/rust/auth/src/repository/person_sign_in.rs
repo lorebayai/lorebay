@@ -19,6 +19,14 @@ pub(crate) struct PersonSignInRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> PersonSignInRepository<'_, C> {
+    pub async fn delete_by_account(&self, account_id: Uuid) -> Result<u64, DbErr> {
+        Ok(Entity::delete_many()
+            .filter(Column::AccountId.eq(account_id))
+            .exec(self.connection)
+            .await?
+            .rows_affected)
+    }
+
     pub async fn delete_by_id(&self, id: Uuid) -> Result<(), DbErr> {
         Entity::delete_by_id(id).exec(self.connection).await?;
         Ok(())

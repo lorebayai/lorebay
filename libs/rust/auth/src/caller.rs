@@ -1,13 +1,56 @@
+use anyhow::Error;
 use axum::extract::{FromRef, FromRequestParts};
 use axum::http::{HeaderMap, header, request::Parts};
 use lorebay_core::{CallerError, TenantError};
 use lorebay_http::mark_target_namespace;
 use lorebay_types::Secret;
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use crate::AuthState;
-use crate::caller_resolver::{CallerAccess, WEB_API_SURFACE, authenticate};
+use crate::caller_resolver::{CallerAccess, WEB_API_SURFACE, authenticate, verify_bearer};
 use crate::domain::caller::VerifiedCaller;
 use crate::problem::{AuthProblem, internal_problem};
+use crate::token_verifier::{AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD};
+
+/// A browser session's account, on the Internal listener, in no tenant.
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct SignedInAccount {
+    pub(crate) account_id: Uuid,
+}
+
+impl<S> FromRequestParts<S> for SignedInAccount
+where
+    AuthState: FromRef<S>,
+    S: Send + Sync,
+{
+    type Rejection = AuthProblem;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let state = AuthState::from_ref(state);
+        let access = CallerAccess::builder()
+            .token_verifier(state.token_verifier.as_ref())
+            .bases(&state.bases)
+            .org_tenant(&state.org_tenant)
+            .connection(state.database.connection())
+            .build();
+        let verified = verify_bearer(&access, &parts.headers, &parts.extensions, WEB_API_SURFACE)
+            .await
+            .map_err(verification_problem)?
+            .ok_or_else(AuthProblem::unauthorized)?;
+        if matches!(
+            verified.method.as_str(),
+            AGENT_SIGN_IN_METHOD | CLI_SIGN_IN_METHOD
+        ) {
+            return Err(AuthProblem::browser_only(&state));
+        }
+        let account_id =
+            Uuid::parse_str(&verified.account).map_err(|_| AuthProblem::unauthorized())?;
+        Uuid::parse_str(&verified.session).map_err(|_| AuthProblem::unauthorized())?;
+        Ok(Self::builder().account_id(account_id).build())
+    }
+}
 
 impl<S> FromRequestParts<S> for VerifiedCaller
 where
@@ -28,15 +71,7 @@ where
         match authenticate(&access, &parts.headers, &parts.extensions, WEB_API_SURFACE).await {
             Ok(Some(caller)) => Ok(caller),
             Ok(None) => Err(AuthProblem::unauthorized()),
-            Err(error) => Err(match error.downcast::<TenantError>() {
-                Ok(error) => AuthProblem::from(error),
-                Err(error) => match error.downcast::<CallerError>() {
-                    Ok(error) => AuthProblem::from(error),
-                    Err(error) => {
-                        internal_problem(error.as_ref(), "caller verification failed").into()
-                    }
-                },
-            }),
+            Err(error) => Err(verification_problem(error)),
         }
     }
 }
@@ -49,4 +84,14 @@ pub(crate) fn bearer(headers: &HeaderMap) -> Option<Secret<String>> {
         .split_once(' ')
         .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("Bearer"))
         .map(|(_, value)| Secret::from(value.to_owned()))
+}
+
+fn verification_problem(error: Error) -> AuthProblem {
+    match error.downcast::<TenantError>() {
+        Ok(error) => error.into(),
+        Err(error) => match error.downcast::<CallerError>() {
+            Ok(error) => error.into(),
+            Err(error) => internal_problem(error.as_ref(), "caller verification failed").into(),
+        },
+    }
 }

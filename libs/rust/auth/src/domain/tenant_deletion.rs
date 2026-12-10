@@ -12,6 +12,7 @@ use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::device_sign_in_request::DeviceSignInRequestRepository;
 use crate::repository::oauth_code::OauthCodeRepository;
 use crate::repository::person_sign_in::PersonSignInRepository;
+use crate::repository::setup_link::SetupLinkRepository;
 
 #[derive(Debug, Error)]
 pub enum TenantDeletionError {
@@ -68,6 +69,13 @@ pub(super) async fn delete_tenant_credentials(
         .build()
         .delete_in_tenant(tenant_id, account_id)
         .await?;
+    if account_id.is_none() {
+        SetupLinkRepository::builder()
+            .connection(transaction)
+            .build()
+            .delete_in_tenant(tenant_id)
+            .await?;
+    }
     Ok(())
 }
 

@@ -297,7 +297,8 @@ impl LibraryState {
         Ok(allowed(self.entitlements.allow(transaction, &ask).await?))
     }
 
-    pub(crate) fn events(&self) -> &EventLog {
+    /// The event log, for a server layer's own events in a write it commits through `finish_write`.
+    pub fn events(&self) -> &EventLog {
         &self.events
     }
 }

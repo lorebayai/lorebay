@@ -197,3 +197,27 @@ pub(super) enum TokenSigningKey {
     Table,
     WrappedKey,
 }
+
+#[derive(DeriveIden)]
+pub(super) enum SignUpAllowlist {
+    AddressKey,
+    CreatedAt,
+    Table,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SetupLink {
+    CodeHash,
+    CreatedAt,
+    Email,
+    EmailKey,
+    ExpiresAt,
+    Id,
+    IssuedBy,
+    Revision,
+    Role,
+    Table,
+    TenantId,
+    UpdatedAt,
+    UsedAt,
+}

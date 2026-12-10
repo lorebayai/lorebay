@@ -5,8 +5,9 @@ use lorebay_core::{
     PersonDetails, PersonError, TenantDetails, TenantError, TenantSlug, WriteOperation,
     change_tenant, lock_tenant_for_rename, tenants_by_id,
 };
-use lorebay_types::now_millis;
-use sea_orm::ActiveValue::{Set, Unchanged};
+use lorebay_database::begin_read;
+use lorebay_types::unix_millis;
+use sea_orm::ActiveValue::{NotSet, Set, Unchanged};
 use sea_orm::{ActiveEnum as _, DatabaseTransaction, DbErr, IntoActiveModel};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -14,11 +15,13 @@ use uuid::Uuid;
 
 use super::access::AccessError;
 use super::account::account_scoped_record;
+use super::account_change::read_personal_slug;
 use super::account_deletion::refuse_deleted_account;
 use super::primary_key;
 use super::stored::stored_time;
 use super::write::{PreparedWrite, finish_write};
 use crate::AuthState;
+use crate::account_store::AccountFeature;
 use crate::entity::{account, account_change};
 use crate::repository::account::AccountRepository;
 use crate::repository::account_change::{AccountChangeKind, AccountChangeRepository};
@@ -30,6 +33,9 @@ pub struct ProfileChange {
     pub name: Option<String>,
     #[builder(default = None)]
     pub username: Option<TenantSlug>,
+    /// Marks the account's suggested username confirmed.
+    #[builder(default = false)]
+    pub confirm_username: bool,
 }
 
 #[derive(Debug, Error)]
@@ -44,6 +50,8 @@ pub enum ProfileError {
     Tenant(#[from] TenantError),
     #[error(transparent)]
     Unavailable(#[from] anyhow::Error),
+    #[error("Usernames can't be changed on this server.")]
+    UsernameFixed,
 }
 
 impl From<AccessError> for ProfileError {
@@ -64,7 +72,7 @@ impl From<DbErr> for ProfileError {
     }
 }
 
-/// Changes an account's name and username in one bounded write and schedules tenant propagation.
+/// Changes an account's profile in one write and schedules propagation for name or username changes.
 pub async fn change_profile(
     state: &AuthState,
     account_id: Uuid,
@@ -79,6 +87,24 @@ pub async fn change_profile(
     Ok(())
 }
 
+/// Reads the account row and its Personal namespace slug from the same snapshot.
+pub(crate) async fn read_profile(
+    state: &AuthState,
+    account_id: Uuid,
+) -> Result<(account::Model, String), ProfileError> {
+    let transaction = begin_read(state.database.connection()).await?;
+    let account = AccountRepository::builder()
+        .connection(&transaction)
+        .build()
+        .by_id(account_id)
+        .await?
+        .ok_or(ProfileError::NotFound)?;
+    refuse_deleted_account(&transaction, account.id).await?;
+    let username = read_personal_slug(&transaction, account.namespace_tenant_id).await?;
+    transaction.commit().await?;
+    Ok((account, username))
+}
+
 const MAX_NAME_CHARS: usize = 100;
 
 async fn write_profile_change(
@@ -87,9 +113,8 @@ async fn write_profile_change(
     account_id: Uuid,
     change: ProfileChange,
 ) -> Result<PreparedWrite<bool>, ProfileError> {
-    let account = AccountRepository::builder()
-        .connection(transaction)
-        .build()
+    let accounts = AccountRepository::builder().connection(transaction).build();
+    let account = accounts
         .lock_for_no_key_update(account_id)
         .await?
         .ok_or(ProfileError::NotFound)?;
@@ -99,42 +124,52 @@ async fn write_profile_change(
     }
     let target_name = change.name.as_deref().unwrap_or(&account.name);
     let name_changed = target_name != account.name;
+    let confirming = change.confirm_username && account.username_confirmed_at.is_none();
     let personal_id = account.namespace_tenant_id.to_string();
     let new_username =
         resolve_new_username(transaction, account_id, &personal_id, change.username).await?;
-    if !name_changed && new_username.is_none() {
+    let username_changed = new_username.is_some();
+    if username_changed && change.confirm_username && !confirming {
+        let features = state.identity.account_store.capabilities().features;
+        if !features.contains(&AccountFeature::UsernameChange) {
+            return Err(ProfileError::UsernameFixed);
+        }
+    }
+    let propagate = name_changed || username_changed;
+    if !propagate && !confirming {
         return Ok(PreparedWrite::empty(false));
     }
-    let locked_name = if new_username.is_some() {
-        Some(
-            lock_tenant_for_rename(transaction, &personal_id)
-                .await?
-                .name,
-        )
+    let locked_name = if username_changed {
+        let tenant = lock_tenant_for_rename(transaction, &personal_id).await?;
+        Some(tenant.name)
     } else {
         None
     };
-    let now = stored_time(now_millis().map_err(anyhow::Error::from)?)?;
-    AccountChangeRepository::builder()
-        .connection(transaction)
-        .build()
-        .upsert_or_restart(profile_change_model(account_id, now))
-        .await?;
-    if name_changed {
-        AccountRepository::builder()
+    let now = stored_time(unix_millis(state.clock.now()).map_err(anyhow::Error::from)?)?;
+    if propagate {
+        AccountChangeRepository::builder()
             .connection(transaction)
             .build()
-            .update(account_name_update(account_id, target_name, now))
+            .upsert_or_restart(profile_change_model(account_id, now))
             .await?;
     }
-    commit_profile_change(
+    accounts
+        .update(account_profile_update(
+            account_id,
+            name_changed.then_some(target_name),
+            confirming,
+            now,
+        ))
+        .await?;
+    let prepared = commit_profile_change(
         state,
         transaction,
         account_id,
         &personal_id,
         locked_name.zip(new_username),
     )
-    .await
+    .await?;
+    Ok(prepared.with_value(propagate))
 }
 
 fn validate_name(name: &str) -> Result<(), PersonError> {
@@ -167,7 +202,7 @@ async fn commit_profile_change(
     account_id: Uuid,
     personal_id: &str,
     rename: Option<(String, TenantSlug)>,
-) -> Result<PreparedWrite<bool>, ProfileError> {
+) -> Result<PreparedWrite<()>, ProfileError> {
     let profile_record = account_scoped_record(
         WriteOperation::ChangeProfile,
         account_id,
@@ -175,7 +210,7 @@ async fn commit_profile_change(
         account_id,
     );
     let Some((tenant_name, slug)) = rename else {
-        return Ok(PreparedWrite::records(true, vec![profile_record]));
+        return Ok(PreparedWrite::records((), vec![profile_record]));
     };
     let details = TenantDetails::new(tenant_name, slug).map_err(TenantError::from)?;
     let mut outcome = state
@@ -186,7 +221,7 @@ async fn commit_profile_change(
         })
         .await?;
     outcome.records.insert(0, profile_record);
-    Ok(PreparedWrite::from(outcome).with_value(true))
+    Ok(PreparedWrite::from(outcome))
 }
 
 fn profile_change_model(
@@ -205,10 +240,16 @@ fn profile_change_model(
     .into_active_model()
 }
 
-fn account_name_update(id: Uuid, name: &str, now: DateTime<FixedOffset>) -> account::ActiveModel {
+fn account_profile_update(
+    id: Uuid,
+    name: Option<&str>,
+    confirming: bool,
+    now: DateTime<FixedOffset>,
+) -> account::ActiveModel {
     account::ActiveModel {
         id: Unchanged(id),
-        name: Set(name.to_owned()),
+        name: name.map_or(NotSet, |name| Set(name.to_owned())),
+        username_confirmed_at: if confirming { Set(Some(now)) } else { NotSet },
         updated_at: Set(now),
         ..Default::default()
     }

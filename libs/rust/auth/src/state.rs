@@ -12,7 +12,7 @@ use lorebay_types::{Bases, Clock, Parts};
 use typed_builder::TypedBuilder;
 
 use crate::rate_limit::FixedRateLimit;
-use crate::{Config, ConsentPages, Identity, TokenVerifier};
+use crate::{Config, ConsentPages, Identity, SignUpPolicy, TokenVerifier};
 
 // TODO(#351): remove this handle when MCP routes resolve each namespace address.
 /// Holds the bootstrap org's ID once startup has made or found it.
@@ -51,6 +51,7 @@ pub struct AuthState {
     pub blobs: Arc<dyn BlobStore>,
     pub identity: Arc<Identity>,
     pub token_verifier: Arc<dyn TokenVerifier>,
+    pub sign_up_policy: Arc<dyn SignUpPolicy>,
     pub consent_pages: Arc<dyn ConsentPages>,
     pub clock: Arc<dyn Clock>,
     pub config: Config,
@@ -92,6 +93,11 @@ pub fn state(parts: &Parts) -> Result<AuthState> {
             parts
                 .get::<Arc<dyn TokenVerifier>>()
                 .context("missing TokenVerifier")?,
+        )
+        .sign_up_policy(
+            parts
+                .get::<Arc<dyn SignUpPolicy>>()
+                .context("missing SignUpPolicy")?,
         )
         .consent_pages(
             parts

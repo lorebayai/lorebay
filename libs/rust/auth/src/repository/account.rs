@@ -26,6 +26,14 @@ impl<C: ConnectionTrait> AccountRepository<'_, C> {
             .await
     }
 
+    pub async fn by_verified_email_key(&self, key: &str) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::EmailKey.eq(key))
+            .filter(Column::EmailVerifiedAt.is_not_null())
+            .one(self.connection)
+            .await
+    }
+
     pub async fn lock_key_share(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
         self.lock_with(id, LockType::KeyShare).await
     }

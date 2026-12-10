@@ -6,9 +6,23 @@ use typed_builder::TypedBuilder;
 /// Commands shared by standalone servers and embedding hosts.
 #[derive(Clone, Debug, Default, Subcommand)]
 pub enum ServerCommand {
+    /// Keep the Sign-up allowlist: add or remove an email address.
+    Allowlist {
+        #[command(subcommand)]
+        action: AllowlistAction,
+    },
     /// Bind the configured role listeners and run until shutdown.
     #[default]
     Serve,
+}
+
+/// Changes supported by the sign-up allowlist command.
+#[derive(Clone, Debug, Subcommand)]
+pub enum AllowlistAction {
+    /// Let the address sign up while the sign-up policy is `allowlist`.
+    Add { address: String },
+    /// Take the address off the list.
+    Remove { address: String },
 }
 
 impl ServerCommand {

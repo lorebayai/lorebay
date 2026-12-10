@@ -23,8 +23,8 @@ use lorebay_auth::{
     AccountFlow, AccountStore, AccountStoreCapabilities, AuthState, Config, FlowMode, Identity,
     MCP_SURFACE, NewAccount, OrgTenant, OutsideIdentity, SecondStep, TokenVerifier,
     UsersFileAccountMap, UsersFileAccounts, Verified, caller_resolver, cli_sign_in_routes,
-    default_account_store, default_consent_pages, hash_password, jobs, oauth_routes,
-    profile_routes, routes, session_routes, state as auth_state, token_verifier,
+    default_account_store, default_consent_pages, default_sign_up_policy, hash_password, jobs,
+    oauth_routes, profile_routes, routes, session_routes, state as auth_state, token_verifier,
 };
 use lorebay_core::{
     Caller, CallerResolver, DatabaseTransactions, DownloadRequest, DownloadSpec, FilePage,
@@ -437,11 +437,11 @@ impl AuthHarness {
             Arc::new(Identity::new(&config, bases.api.as_str(), &parts, org_tenant).await?);
         parts.insert(identity);
         parts.insert(token_verifier(&parts)?);
-        let state = auth_state(&parts)?;
+        parts.insert(default_sign_up_policy(&config));
         Ok(Self::builder()
             .dir(dir)
             .key_file(key_file)
-            .state(state)
+            .state(auth_state(&parts)?)
             .parts(Arc::new(parts))
             .clock(clock)
             .blobs(blobs)
@@ -558,6 +558,7 @@ impl AuthHarness {
         );
         parts.insert(identity);
         parts.insert(token_verifier(&parts)?);
+        parts.insert(default_sign_up_policy(&self.state.config));
         let state = auth_state(&parts)?;
         Ok((state, parts))
     }

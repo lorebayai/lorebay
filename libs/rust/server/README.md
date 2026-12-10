@@ -21,8 +21,8 @@ unchanged org forwards an empty batch. A `users_file` requires
 `jobs` adds host jobs using configured leases and opened parts from the context.
 `mcp_server_name` sets the MCP server name, which defaults to `Lorebay`.
 
-`run()` parses process arguments (`serve` by default); hosts flatten
-`ServerCommand` and pass `.command(command)` to bypass parsing.
+`run()` parses process arguments (`serve` by default, or `allowlist add|remove <address>`).
+Hosts flatten `ServerCommand` and pass `.command(command)` to bypass parsing.
 `ServerCommand::try_parse_from` accepts argument sources and returns clap
 errors. `build()` never parses arguments.
 

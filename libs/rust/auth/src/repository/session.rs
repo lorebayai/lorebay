@@ -9,10 +9,22 @@ use uuid::Uuid;
 
 use crate::entity::session::{ActiveModel, Column, Entity, Model};
 
+pub(crate) const SESSION_ID_BATCH_SIZE: usize = 500;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SessionRefreshToken {
     Clear,
     Keep,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct EndOthers<'a> {
+    pub account: Uuid,
+    pub except: Option<Uuid>,
+    pub method: Option<&'a str>,
+    pub ended_at: DateTimeWithTimeZone,
+    pub reason: &'a str,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -96,6 +108,31 @@ impl<C: ConnectionTrait> SessionRepository<'_, C> {
         )
         .await?;
         Ok(())
+    }
+
+    pub async fn end_others(&self, end: &EndOthers<'_>) -> Result<Vec<Uuid>, DbErr> {
+        let mut query = Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::AccountId.eq(end.account))
+            .filter(Column::EndedAt.is_null());
+        if let Some(except) = end.except {
+            query = query.filter(Column::Id.ne(except));
+        }
+        if let Some(method) = end.method {
+            query = query.filter(Column::Method.eq(method));
+        }
+        let ids = query.into_tuple::<Uuid>().all(self.connection).await?;
+        for batch in ids.chunks(SESSION_ID_BATCH_SIZE) {
+            self.end_matching(
+                Column::Id.is_in(batch.iter().copied()),
+                end.ended_at,
+                end.reason,
+                SessionRefreshToken::Clear,
+            )
+            .await?;
+        }
+        Ok(ids)
     }
 
     pub async fn delete_by_account(&self, account_id: Uuid) -> Result<(), DbErr> {

@@ -1,8 +1,10 @@
-use sea_orm::{ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
+};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::entity::account_identity::{Column, Entity, Model};
+use crate::entity::account_identity::{ActiveModel, Column, Entity, Model};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -20,11 +22,24 @@ impl<C: ConnectionTrait> AccountIdentityRepository<'_, C> {
             .await
     }
 
+    pub async fn by_pair(&self, issuer: &str, subject: &str) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::Issuer.eq(issuer))
+            .filter(Column::Subject.eq(subject))
+            .one(self.connection)
+            .await
+    }
+
     pub async fn delete_by_account(&self, account_id: Uuid) -> Result<(), DbErr> {
         Entity::delete_many()
             .filter(Column::AccountId.eq(account_id))
             .exec(self.connection)
             .await?;
+        Ok(())
+    }
+
+    pub async fn insert(&self, model: ActiveModel) -> Result<(), DbErr> {
+        model.insert(self.connection).await?;
         Ok(())
     }
 }

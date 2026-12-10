@@ -1,17 +1,19 @@
 use std::env;
 use std::future::Future;
+use std::io::{self, Write};
 use std::mem::take;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use anyhow::{Context, Error, Result};
+use anyhow::{Context, Error, Result, anyhow};
 use axum::Router;
 use axum::extract::FromRef;
 use lorebay_auth::{
-    AccountStore, AuthState, ConsentPages, Identity, OrgTenant, PeopleSource, SignInMethod,
-    UsersFileAccountMap, UsersFileAccounts, default_account_store, default_bot_check,
-    default_consent_pages, default_sign_in_methods, default_sign_up_policy, token_verifier,
+    AccountStore, AllowlistChange, AllowlistError, AuthState, ConsentPages, Identity, OrgTenant,
+    PeopleSource, SignInMethod, UsersFileAccountMap, UsersFileAccounts, change_allowlist_in,
+    default_account_store, default_bot_check, default_consent_pages, default_sign_in_methods,
+    default_sign_up_policy, token_verifier,
 };
 use lorebay_core::{
     AllowAll, AuditLog, CallerPolicy, ChangeConsumer, Entitlements, EventWake, EventWakeJob,
@@ -31,11 +33,15 @@ use lorebay_storage::{
     BlobStore, ErasureRegistry, KeyProvider, PurgeFunction, Root, StorageError, default_blob_store,
     default_key_provider, purge_functions, reapply_journal,
 };
+use lorebay_telemetry::LogFormat;
 use lorebay_types::{Bases, Clock, Parts, Surface, SystemClock};
 use sea_orm::{DatabaseConnection, DbBackend};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::watch;
 use tokio::time::{sleep, timeout};
+use tracing::instrument::WithSubscriber;
+use tracing_subscriber::layer::{Layer, SubscriberExt};
+use tracing_subscriber::{EnvFilter, fmt, registry};
 
 use crate::bases::resolve as resolve_bases;
 use crate::consumers::oss_consumers;
@@ -47,8 +53,8 @@ use crate::refusals::{check_public_routes, check_routes, check_server_jobs};
 use crate::release_gates::released;
 use crate::router::Routers;
 use crate::{
-    AppState, HostRoute, LocalDirectory, MigrationRefusal, OrgDirectory, OssMigrator,
-    ServerCommand, ServerConfig, ServerError, default_org_directory,
+    AllowlistAction, AppState, HostRoute, LocalDirectory, MigrationRefusal, OrgDirectory,
+    OssMigrator, ServerCommand, ServerConfig, ServerError, default_org_directory,
 };
 use crate::{discovery, server_setting};
 
@@ -229,14 +235,68 @@ impl ServerBuilder {
     }
 
     /// Parses process arguments unless `command` is set; omission selects `Serve`.
-    /// Uses clap's help/error exits; serves until SIGINT or SIGTERM, then drains and closes stores.
+    /// Uses clap's help/error exits. Serves until SIGINT or SIGTERM, then drains
+    /// and closes stores. An allowlist command updates the list and exits.
     pub async fn run(mut self) -> Result<()> {
         let command = self.command.take().unwrap_or_else(|| {
             ServerCommand::try_parse_from(env::args_os()).unwrap_or_else(|error| error.exit())
         });
         match command {
+            ServerCommand::Allowlist { action } => {
+                let filter = EnvFilter::builder().parse_lossy(&self.config.telemetry.log_filter);
+                let logs = fmt::layer().with_writer(io::stderr);
+                let logs = match self.config.telemetry.log_format {
+                    LogFormat::Json => logs.json().boxed(),
+                    LogFormat::Text => logs.boxed(),
+                };
+                self.run_allowlist(action)
+                    .with_subscriber(registry().with(filter).with(logs))
+                    .await
+            }
             ServerCommand::Serve => self.run_server().await,
         }
+    }
+
+    async fn run_allowlist(mut self, action: AllowlistAction) -> Result<()> {
+        self.config.validate()?;
+        create_data_directory(&self.config.data_directory).with_context(|| {
+            format!(
+                "could not create data_directory {}",
+                self.config.data_directory.display()
+            )
+        })?;
+        let options = self.migrate().await?;
+        let database = Database::connect(&options).await?;
+        let (change, address) = match action {
+            AllowlistAction::Add { address } => (AllowlistChange::Add, address),
+            AllowlistAction::Remove { address } => (AllowlistChange::Remove, address),
+        };
+        let changed = change_allowlist_in(&database, &self.config.identity, change, &address).await;
+        let closed = database
+            .connection()
+            .clone()
+            .close()
+            .await
+            .context("could not close database");
+        let changed = changed.map_err(|error| match error {
+            AllowlistError::Internal(error) => error,
+            AllowlistError::NotAnAddress => anyhow!("{address} is not an email address"),
+        })?;
+        closed?;
+        let address = address.trim().to_lowercase();
+        let message = match (change, changed) {
+            (AllowlistChange::Add, true) => format!("Added {address} to the sign-up allowlist."),
+            (AllowlistChange::Add, false) => {
+                format!("{address} was already on the sign-up allowlist.")
+            }
+            (AllowlistChange::Remove, true) => {
+                format!("Removed {address} from the sign-up allowlist.")
+            }
+            (AllowlistChange::Remove, false) => {
+                format!("{address} was not on the sign-up allowlist.")
+            }
+        };
+        writeln!(io::stdout().lock(), "{message}").context("could not write allowlist result")
     }
 
     async fn run_server(self) -> Result<()> {
