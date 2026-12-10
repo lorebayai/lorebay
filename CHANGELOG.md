@@ -444,6 +444,12 @@ that depends on a crate under `libs/rust/` can observe.
   `TaskChangeError` and `TaskError`.
 - `lorebay-auth` device-code OAuth token answers include the bound
   namespace slug; refresh and authorization-code answers omit it.
+- `lorebay-auth` retains withdrawn OIDC keys for the configured access-token
+  lifetime plus ten minutes after their last JWKS publication, while
+  continuing to refetch once for unknown key IDs.
+- `lorebay-testkit` adds `conformance_account_store!`,
+  `conformance_token_verifier!` and `identity_fixture!` for identity adapter
+  conformance with an HTTP issuer and hosted credential store.
 - **Breaking:** `lorebay-server` defaults the Core surfaces
   `sign_in_security`, `account_deletion`, `appearance`,
   `single_key_shortcuts`, `notifications`, `unsubscribe`, `inbox`, `live`

@@ -15,6 +15,24 @@ adapter of that port passes, given the name of an async function that builds
 the adapter; the job leases, rate limiter and live bus sets take two
 processes' adapters.
 
+`identity_fixture!()` defines a test module with `FakeIssuer`,
+`TestSigningKey`, `FakeHostedStore`, `SessionToken` and a server guard.
+The issuer serves real HTTP JWKS and credentials. Bind the hosted store to
+`AccountInbound` before returning it, and call the guard's `finish` after the
+scenario to stop and join its HTTP server.
+
+`conformance_account_store!(factory, Driver)` selects password-only accounts;
+add `hosted` for inbound operations and setup links.
+`conformance_token_verifier!(factory, Driver)` selects local tokens; add
+`oidc` for JWKS rotation and fetch failures. Each factory runs an async
+callback borrowing its driver, with a fresh database and backend guards for
+that callback's lifetime. Expand the fixture before declaring factories.
+The [auth factories](../auth/tests/api/conformance.rs) and their
+[driver](../auth/tests/api/conformance/driver.rs) show the required public API,
+clock, committed-record and event observations, including request device
+headers. These macros expand in the consuming crate; testkit adds no auth
+or Core dependency.
+
 ## Usage
 
 Run from the repository root:

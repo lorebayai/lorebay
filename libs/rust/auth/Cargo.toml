@@ -45,7 +45,7 @@ uuid.workspace = true
 lorebay-database = { workspace = true, features = ["postgres", "sqlite"] }
 lorebay-testkit.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "test-util"] }
 tower = { workspace = true, features = ["util"] }
 
 [[test]]

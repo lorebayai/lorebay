@@ -34,12 +34,13 @@ pub(crate) enum KeysError {
 pub(super) struct SigningKeys {
     client: Client,
     url: String,
+    key_retention: Duration,
     state: Arc<RwLock<KeyState>>,
     fetching: Arc<Mutex<()>>,
 }
 
 impl SigningKeys {
-    pub(super) fn new(url: String) -> Result<Self, ClientError> {
+    pub(super) fn new(url: String, access_token_lifetime: Duration) -> Result<Self, ClientError> {
         let client = Client::builder()
             .redirect(Policy::none())
             .timeout(FETCH_TIMEOUT)
@@ -47,6 +48,7 @@ impl SigningKeys {
         Ok(Self::builder()
             .client(client)
             .url(url)
+            .key_retention(access_token_lifetime.saturating_add(CACHE_TTL))
             .state(Arc::new(RwLock::default()))
             .fetching(Arc::new(Mutex::default()))
             .build())
@@ -76,9 +78,13 @@ impl SigningKeys {
     async fn lookup(&self, kid: &str) -> (Lookup, u64) {
         let state = self.state.read().await;
         let fresh = state.fetched_at.is_some_and(|at| at.elapsed() < CACHE_TTL);
-        let lookup = match (fresh, state.keys.get(kid)) {
+        let key = state
+            .keys
+            .get(kid)
+            .filter(|key| key.last_published_at.elapsed() < self.key_retention);
+        let lookup = match (fresh, key) {
             (false, _) => Lookup::Stale,
-            (true, Some(key)) => Lookup::Found(key.clone()),
+            (true, Some(key)) => Lookup::Found(key.key.clone()),
             // A failed refetch leaves the key's absence unconfirmed, so the caller is told to retry.
             (true, None) if state.failed_fetch_started_at.is_some() => Lookup::Unconfirmed,
             (true, None) => Lookup::Missing,
@@ -105,7 +111,19 @@ impl SigningKeys {
         state.failed_fetch_started_at = result.is_err().then_some(fetched_at);
         match result {
             Ok(keys) => {
-                state.keys = keys;
+                let last_published_at = Instant::now();
+                state
+                    .keys
+                    .retain(|_, key| key.last_published_at.elapsed() < self.key_retention);
+                state.keys.extend(keys.into_iter().map(|(kid, key)| {
+                    (
+                        kid,
+                        CachedSigningKey::builder()
+                            .key(key)
+                            .last_published_at(last_published_at)
+                            .build(),
+                    )
+                }));
                 state.fetched_at = Some(fetched_at);
             }
             Err(error) => warn!(error = %error.without_url(), "signing key fetch failed"),
@@ -125,7 +143,7 @@ impl SigningKeys {
     }
 }
 
-// Keys are cached at most 10 minutes, so a rotated key is picked up within that time.
+// Providers rotate without notice; refresh their published key set within ten minutes.
 const CACHE_TTL: Duration = Duration::from_secs(10 * 60);
 // Caps retries during key rotation and provider outages.
 const REFETCH_COOLDOWN: Duration = Duration::from_secs(30);
@@ -133,10 +151,17 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(5);
 
 type SigningKey = (Algorithm, DecodingKey);
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct CachedSigningKey {
+    key: SigningKey,
+    last_published_at: Instant,
+}
+
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct KeyState {
-    keys: HashMap<String, SigningKey>,
+    keys: HashMap<String, CachedSigningKey>,
     fetched_at: Option<Instant>,
     failed_fetch_started_at: Option<Instant>,
     refetched_at: Option<Instant>,
