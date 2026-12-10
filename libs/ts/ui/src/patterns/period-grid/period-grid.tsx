@@ -1,6 +1,11 @@
 "use client";
 
-import { ChevronDown, CircleCheck, CircleDashed, CircleX } from "lucide-react";
+import {
+  Collapsible,
+  CollapsiblePanel,
+  CollapsibleTrigger,
+} from "@ui-sdk/react/collapsible";
+import { CircleCheck, CircleDashed, CircleX } from "lucide-react";
 import {
   Fragment,
   useLayoutEffect,
@@ -10,7 +15,9 @@ import {
   type ReactNode,
 } from "react";
 import { Icon } from "../../icon";
+import { Button } from "../../primitives/button";
 import { StateChip, type StateChipTone } from "../../primitives/state-chip";
+import { cx } from "../../styles/cx";
 import {
   Figure,
   FigureMark,
@@ -18,6 +25,7 @@ import {
   type FigureProps,
   type FigureTableData,
 } from "../figure";
+import { TableContent } from "./period-grid-table";
 import styles from "./period-grid.module.css";
 
 const checkStates = [
@@ -56,6 +64,7 @@ export interface PeriodGridLabels {
   hideEarlier: string;
   caption: string;
   columns: { week: string; state: string };
+  empty: string;
 }
 
 export const periodGridLabels: PeriodGridLabels = {
@@ -80,9 +89,10 @@ export const periodGridLabels: PeriodGridLabels = {
   current: "This week",
   showEarlier: (weeks) =>
     `Show ${String(weeks)} earlier ${weeks === 1 ? "week" : "weeks"}`,
-  hideEarlier: "Hide earlier weeks",
+  hideEarlier: "Show fewer",
   caption: "Each week and its checks",
   columns: { week: "Week", state: "State" },
+  empty: "No periods yet.",
 };
 
 export interface PeriodGridWeek {
@@ -98,18 +108,74 @@ export interface PeriodGridWeek {
 
 type IndicatorSize = "sm" | "lg";
 
-export type PeriodGridProps = Omit<FigureProps, "children" | "table"> & {
-  checks: readonly PeriodGridCheck[];
-  /** Weeks in chronological order, oldest first. */
-  weeks: readonly PeriodGridWeek[];
-  variant?: "grid" | "list" | "phone";
-  /** Most recent columns for the grid, or weeks shown before the list disclosure. */
-  limit?: number;
-  agent?: string;
+export interface PeriodGridColumn {
+  id: string;
+  label: string;
+  /** Words under the label, such as "since Nov 17". */
+  note?: string;
+  current?: boolean;
+  /** Adjacent quiet columns fold into one when `fold` is given. */
+  quiet?: boolean;
+}
+
+export interface PeriodGridCell {
+  mark?: PeriodGridCheckState;
+  /** Lines of words; the first follows the mark. */
+  lines?: readonly string[];
+  /** Caller-drawn content after the lines. */
+  content?: ReactNode;
+  /** Sets the cell in heavier type. */
+  alert?: boolean;
+}
+
+export interface PeriodGridRow {
+  id: string;
+  label: string;
+  /** Sets the label as an eyebrow. */
+  eyebrow?: boolean;
+  /** Cells by column id. */
+  cells: Readonly<Partial<Record<string, PeriodGridCell>>>;
+}
+
+export interface PeriodGridFold {
+  label: string;
+  /** Read after the label, such as "7 periods, all held". */
+  description: string;
+  /** Cells by row id. */
+  cells: Readonly<Partial<Record<string, PeriodGridCell>>>;
+}
+
+type PeriodGridBase = Omit<FigureProps, "children" | "table"> & {
   renderCheck?: (state: PeriodGridCheckState, size: IndicatorSize) => ReactNode;
-  renderWeekState?: (state: PeriodGridWeekState) => ReactNode;
   labels?: Partial<PeriodGridLabels>;
 };
+
+type PeriodGridTableModel = {
+  /** Oldest first. */
+  columns: readonly PeriodGridColumn[];
+  /** Each group draws as its own section. */
+  groups: readonly (readonly PeriodGridRow[])[];
+  fold?: (columns: readonly PeriodGridColumn[]) => PeriodGridFold;
+};
+
+export type PeriodGridProps = PeriodGridBase &
+  (
+    | {
+        variant?: "grid" | "list" | "phone";
+        checks: readonly PeriodGridCheck[];
+        /** Weeks in chronological order, oldest first. */
+        weeks: readonly PeriodGridWeek[];
+        /** Most recent columns for the grid, or weeks shown before the list disclosure. */
+        limit?: number;
+        agent?: string;
+        renderWeekState?: (state: PeriodGridWeekState) => ReactNode;
+        /** Overrides the generated week and check table. */
+        table?: PeriodGridTableModel & { name: string };
+      }
+    | ({ variant: "table" } & PeriodGridTableModel)
+  );
+
+type PeriodGridWeeksProps = Exclude<PeriodGridProps, { variant: "table" }>;
 
 function statusOf(week: PeriodGridWeek, id: string): PeriodGridCheckState {
   const state = Object.hasOwn(week.checks, id) ? week.checks[id] : undefined;
@@ -121,7 +187,7 @@ function markId(week: PeriodGridWeek, check: PeriodGridCheck) {
 }
 
 function tableData(
-  checks: PeriodGridProps["checks"],
+  checks: PeriodGridWeeksProps["checks"],
   newest: readonly PeriodGridWeek[],
   text: PeriodGridLabels,
 ): FigureTableData {
@@ -154,7 +220,7 @@ const glyphs: Partial<Record<PeriodGridCheckState, typeof CircleCheck>> = {
   missing: CircleDashed,
 };
 
-function CheckIndicator({
+export function CheckIndicator({
   state,
   size,
   renderCheck,
@@ -175,7 +241,7 @@ function CheckIndicator({
 }
 
 type WeeksProps = Pick<
-  PeriodGridProps,
+  PeriodGridWeeksProps,
   "name" | "checks" | "weeks" | "renderCheck"
 > & { text: PeriodGridLabels };
 
@@ -352,7 +418,7 @@ function WeekList({
   renderWeekState,
   text,
 }: WeeksProps &
-  Pick<PeriodGridProps, "agent" | "renderWeekState"> & { limit: number }) {
+  Pick<PeriodGridWeeksProps, "agent" | "renderWeekState"> & { limit: number }) {
   function row(week: PeriodGridWeek) {
     const states = checks.map(({ id }) => statusOf(week, id));
     const passed = states.filter((state) => state === "passed").length;
@@ -412,18 +478,27 @@ function WeekList({
         {weeks.slice(0, limit).map(row)}
       </ul>
       {earlier.length > 0 && (
-        <details className={styles.earlier}>
-          <summary>
-            <Icon icon={ChevronDown} className={styles.chevron} />
-            <span className={styles.show}>
-              {text.showEarlier(earlier.length)}
-            </span>
-            <span className={styles.hide}>{text.hideEarlier}</span>
-          </summary>
-          <ul className={styles.list} role="list">
+        <Collapsible>
+          <CollapsiblePanel
+            render={<ul role="list" />}
+            className={cx(styles.list, styles.earlier)}
+          >
             {earlier.map(row)}
-          </ul>
-        </details>
+          </CollapsiblePanel>
+          <CollapsibleTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="touch"
+                className={styles.earlierButton}
+              />
+            }
+          >
+            {({ open }) =>
+              open ? text.hideEarlier : text.showEarlier(earlier.length)
+            }
+          </CollapsibleTrigger>
+        </Collapsible>
       )}
     </div>
   );
@@ -431,23 +506,95 @@ function WeekList({
 
 export function PeriodGrid({
   name,
-  checks,
-  weeks,
-  variant = "grid",
-  limit,
-  agent,
   renderCheck,
-  renderWeekState,
   labels,
-  ...figureProps
+  state,
+  className,
+  ...props
 }: PeriodGridProps) {
   const text = { ...periodGridLabels, ...labels };
+  const figureClass = cx(styles.figure, className);
+  const hasPeriods =
+    props.variant === "table"
+      ? props.columns.length > 0
+      : props.weeks.length > 0;
+  const figureState =
+    state?.kind === "loading"
+      ? { ...state, shape: state.shape ?? ("rows" as const) }
+      : state?.kind === "empty" || (!hasPeriods && state?.kind !== "failed")
+        ? {
+            kind: "empty" as const,
+            message:
+              state?.kind === "empty"
+                ? (state.message ?? text.empty)
+                : text.empty,
+            illustration: false,
+          }
+        : state;
+
+  if (props.variant === "table") {
+    const { variant, columns, groups, fold, ...figureProps } = props;
+    return (
+      <Figure
+        {...figureProps}
+        className={figureClass}
+        name={name}
+        state={figureState}
+      >
+        {hasPeriods && (
+          <TableContent
+            variant={variant}
+            name={name}
+            columns={columns}
+            groups={groups}
+            fold={fold}
+            renderCheck={renderCheck}
+            text={text}
+          />
+        )}
+      </Figure>
+    );
+  }
+
+  const {
+    checks,
+    weeks,
+    variant = "grid",
+    limit,
+    agent,
+    renderWeekState,
+    table,
+    ...figureProps
+  } = props;
+  if (!hasPeriods) {
+    return (
+      <Figure
+        {...figureProps}
+        className={figureClass}
+        name={name}
+        state={figureState}
+      />
+    );
+  }
   const newest = [...weeks].reverse();
   return (
     <Figure
       {...figureProps}
+      className={figureClass}
       name={name}
-      table={tableData(checks, newest, text)}
+      state={figureState}
+      table={
+        table ? (
+          <TableContent
+            variant="table"
+            {...table}
+            renderCheck={renderCheck}
+            text={text}
+          />
+        ) : (
+          tableData(checks, newest, text)
+        )
+      }
     >
       {variant === "grid" ? (
         <ChecksByWeek

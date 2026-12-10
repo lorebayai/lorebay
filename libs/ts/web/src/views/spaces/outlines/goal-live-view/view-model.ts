@@ -6,6 +6,7 @@ import type {
   RoadMotion,
   StandingRhythm,
 } from "@lorebay/ui/goal-live-road";
+import type { PeriodGridCheckState } from "@lorebay/ui/period-grid";
 import type { RecordPinControls } from "@lorebay/ui/pin-button";
 import type { ReceiptTime, SuggestionReceipt } from "@lorebay/ui/receipt-row";
 import type { StepUpDecision } from "../../requests/step-up/model";
@@ -47,10 +48,61 @@ export interface Suggestion {
   outdated?: boolean;
 }
 
+export type StandingGridReading = {
+  state: PeriodGridCheckState;
+  value?: string;
+};
+
+export type StandingGridPeriod = {
+  id: string;
+  number: number;
+  state: "held" | "failed" | "missing";
+  spend?: { amount: number; over?: boolean };
+  checks: Readonly<Partial<Record<string, StandingGridReading>>>;
+  runs: Readonly<Partial<Record<string, { runs: number; failed?: number }>>>;
+  decisions?: { decided: number; deadEnds?: number; lines?: readonly string[] };
+};
+
+export type StandingGrid = {
+  /** Short period word in column names, such as "wk". */
+  unit: string;
+  checks: readonly { id: string; label: string }[];
+  /** A periodic kind runs every period, so a period without its runs is an alert. */
+  taskKinds: readonly { id: string; label: string; periodic: boolean }[];
+  /** Closed periods, oldest first. */
+  periods: readonly StandingGridPeriod[];
+  current?: {
+    id: string;
+    number: number;
+    since: string;
+    headline?: string;
+    spend?: number;
+    checks: Readonly<Partial<Record<string, StandingGridReading>>>;
+    work: readonly {
+      kind: string;
+      key: string;
+      title?: string;
+      done: number;
+      working: number;
+      planned: number;
+    }[];
+    requests: readonly {
+      id: string;
+      asker: string;
+      text: string;
+      age: string;
+    }[];
+    decisions: readonly { text: string; deadEnd?: string }[];
+  };
+  /** The Periods line's words, such as "12 now · 2 h ago · update due Nov 23". */
+  now: string;
+};
+
 export type StandingLive = {
   rhythm: StandingRhythm;
   periodEnd: string;
   earlierPeriods: readonly ScopedChapter[];
+  grid?: StandingGrid;
 };
 
 export interface GoalLiveViewProps extends SceneNavigation {

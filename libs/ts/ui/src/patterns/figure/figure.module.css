@@ -196,6 +196,17 @@
 .bones {
   display: grid;
   gap: 10px;
+  animation: reveal-loading var(--figure-loading-delay) step-end both;
+}
+
+@keyframes reveal-loading {
+  from {
+    visibility: hidden;
+  }
+
+  to {
+    visibility: visible;
+  }
 }
 
 .bones span {

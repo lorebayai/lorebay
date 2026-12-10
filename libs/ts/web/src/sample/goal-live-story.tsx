@@ -841,6 +841,7 @@ function GoalOutlineStory({
                   ? { kind: "chapter", id: missingUpdate.id }
                   : pendingForms[state],
     version: state === "kept-version" ? 1 : undefined,
+    ...(state.startsWith("standing-grid") ? { view: "grid" } : {}),
   });
   const [suggestion, setSuggestion] = useState(() =>
     suggestionFor(start, state),

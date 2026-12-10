@@ -11,4 +11,5 @@ export type LiveViewAddress = {
   chapterId?: string;
   open?: Open;
   version?: number;
+  view?: "grid";
 };

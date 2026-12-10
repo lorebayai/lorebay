@@ -1,5 +1,6 @@
 "use client";
 
+import { SegmentedControlIndicator as UiSegmentedControlIndicator } from "@ui-sdk/react/segmented-control";
 import { Button } from "../../../primitives/button";
 import { Icon } from "../../../icon";
 import { IconButton } from "../../../primitives/icon-button";
@@ -16,6 +17,8 @@ import {
   SegmentedControl,
   SegmentedControlItem,
 } from "../../../primitives/segmented-control";
+import { prefersReducedMotion } from "../../../primitives/sheet-motion/use-sheet-motion";
+import { cx } from "../../../styles/cx";
 import {
   ChevronDown,
   ChevronRight,
@@ -36,7 +39,13 @@ import {
   RecordMark,
   type RoadActor,
 } from "./record-mark";
-import { useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { count } from "./records";
 import type { PlanRevision } from "./records";
 import local from "./live-header.module.css";
@@ -85,6 +94,7 @@ export interface LiveHeaderProps {
   actorByName: (name: string) => RoadActor;
   phone: boolean;
   pin?: RecordPinControls;
+  grid?: { shown: boolean; onShow: (shown: boolean) => void };
   enlargedText?: boolean;
   outlined: boolean;
   setOutlined: (outline: boolean) => void;
@@ -113,6 +123,7 @@ function LiveHeaderFrame({
   outlined,
   title,
   tools,
+  belowTitle,
   children,
 }: {
   phone: boolean;
@@ -121,6 +132,7 @@ function LiveHeaderFrame({
   outlined?: boolean;
   title: string;
   tools: ReactNode;
+  belowTitle?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -131,12 +143,95 @@ function LiveHeaderFrame({
       data-phone={phone || undefined}
       data-outlined={outlined || undefined}
     >
-      <div className={local.titleRow}>
+      <div
+        className={local.titleRow}
+        data-phone-switch={belowTitle ? "" : undefined}
+      >
         <h1 tabIndex={task ? -1 : undefined}>{title}</h1>
         {tools}
       </div>
+      {belowTitle}
       {children}
     </header>
+  );
+}
+
+function SegmentedControlIndicator({
+  className,
+  ...props
+}: Omit<ComponentProps<typeof UiSegmentedControlIndicator>, "className"> & {
+  className?: string;
+}) {
+  return (
+    <UiSegmentedControlIndicator
+      {...props}
+      className={cx(local.viewIndicator, className)}
+    />
+  );
+}
+
+function LiveViewSwitch({
+  phone,
+  grid,
+  outlined,
+  setOutlined,
+}: Pick<LiveHeaderProps, "grid" | "outlined" | "setOutlined"> & {
+  phone?: boolean;
+}) {
+  const indicator = useRef<HTMLSpanElement>(null);
+  const [pointerRequest, setPointerRequest] = useState<{
+    from: string;
+    to: string;
+  }>();
+  const selected = grid?.shown ? "grid" : outlined ? "outline" : "canvas";
+  const slide = pointerRequest?.to === selected;
+
+  useEffect(() => {
+    if (!pointerRequest || selected === pointerRequest.from) return;
+    const transition = slide
+      ? indicator.current?.getAnimations()[0]
+      : undefined;
+    const clear = () => {
+      setPointerRequest((current) =>
+        current === pointerRequest ? undefined : current,
+      );
+    };
+    void (transition?.finished ?? Promise.resolve()).then(clear, clear);
+  }, [pointerRequest, selected, slide]);
+
+  return (
+    <SegmentedControl
+      className={grid ? local.viewSwitch : undefined}
+      data-phone-switch={phone && grid ? "" : undefined}
+      data-slide={slide ? "" : undefined}
+      size="page-action"
+      aria-label="Show as"
+      value={selected}
+      onValueChange={(value, details) => {
+        const pointer = ["mouse", "touch", "pen"].includes(details.source);
+        const animate =
+          grid &&
+          pointer &&
+          !prefersReducedMotion() &&
+          !indicator.current?.closest('[data-motion="reduce"]');
+        setPointerRequest(
+          animate && value !== null && value !== selected
+            ? { from: selected, to: value }
+            : undefined,
+        );
+        if (value === "grid") {
+          grid?.onShow(true);
+        } else if (value === "canvas" || value === "outline") {
+          grid?.onShow(false);
+          setOutlined(value === "outline");
+        }
+      }}
+    >
+      {grid && <SegmentedControlIndicator ref={indicator} />}
+      <SegmentedControlItem value="canvas">Canvas</SegmentedControlItem>
+      <SegmentedControlItem value="outline">Outline</SegmentedControlItem>
+      {grid && <SegmentedControlItem value="grid">Grid</SegmentedControlItem>}
+    </SegmentedControl>
   );
 }
 
@@ -144,9 +239,7 @@ function LiveHeaderTools({
   menuLabel,
   phone,
   pin,
-  showSwitch,
-  outlined,
-  setOutlined,
+  viewSwitch,
   liveHref,
   paused,
   setPaused,
@@ -157,9 +250,7 @@ function LiveHeaderTools({
   menuLabel: string;
   phone: boolean;
   pin?: RecordPinControls;
-  showSwitch: boolean;
-  outlined: boolean;
-  setOutlined: (outline: boolean) => void;
+  viewSwitch?: ReactNode;
   liveHref: string;
   paused: boolean;
   setPaused?: (paused: boolean) => void;
@@ -182,20 +273,7 @@ function LiveHeaderTools({
   const pauseLabel = paused ? "Resume live view" : "Pause live view";
   return (
     <div className={local.viewTools}>
-      {showSwitch && (
-        <SegmentedControl
-          size="page-action"
-          aria-label="Show as"
-          value={outlined ? "outline" : "canvas"}
-          onValueChange={(value) => {
-            if (value === "canvas" || value === "outline")
-              setOutlined(value === "outline");
-          }}
-        >
-          <SegmentedControlItem value="canvas">Canvas</SegmentedControlItem>
-          <SegmentedControlItem value="outline">Outline</SegmentedControlItem>
-        </SegmentedControl>
-      )}
+      {viewSwitch}
       {pin?.header && <div className={local.pinControls}>{pin.header}</div>}
       {pinMore ? (
         <PinMoreSheet
@@ -251,6 +329,7 @@ function GoalHeading({
   actorByName,
   phone,
   pin,
+  grid,
   enlargedText,
   outlined,
   setOutlined,
@@ -267,20 +346,28 @@ function GoalHeading({
   const handoff = scene.pursuit === "unassigned" && !!scene.pursuitPrompt;
   const showControls = !loading && !handoff;
   const dropped = scene.endState === "dropped";
+  const switchBelowTitle = phone && !!grid;
+  const viewSwitch = showControls && (!phone || !!grid) && (
+    <LiveViewSwitch
+      phone={phone}
+      grid={grid}
+      outlined={outlined}
+      setOutlined={setOutlined}
+    />
+  );
   return (
     <LiveHeaderFrame
       phone={phone}
       enlargedText={enlargedText}
       title={scene.goal}
+      belowTitle={switchBelowTitle && viewSwitch}
       tools={
         (showControls || scene.reopened) && (
           <LiveHeaderTools
             menuLabel="More for this live view"
             phone={phone}
             pin={showControls && scene.liveHref ? pin : undefined}
-            showSwitch={showControls && !phone}
-            outlined={outlined}
-            setOutlined={setOutlined}
+            viewSwitch={switchBelowTitle ? undefined : viewSwitch}
             liveHref={scene.liveHref}
             paused={paused}
             setPaused={scene.ended ? undefined : setPaused}
@@ -440,7 +527,7 @@ function GoalHeading({
                 </div>
               )}
             </details>
-            {phone && showControls && (
+            {phone && showControls && !grid && (
               <Button
                 variant="secondary"
                 size="page-action"
@@ -535,9 +622,11 @@ function TaskHeading({
             menuLabel="Live view options"
             phone={phone}
             pin={task.liveHref ? pin : undefined}
-            showSwitch={!phone}
-            outlined={outlined}
-            setOutlined={setOutlined}
+            viewSwitch={
+              !phone && (
+                <LiveViewSwitch outlined={outlined} setOutlined={setOutlined} />
+              )
+            }
             liveHref={task.liveHref}
             paused={paused}
             setPaused={setPaused}

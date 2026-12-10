@@ -10,6 +10,30 @@
   min-inline-size: 0;
 }
 
+.gridArea {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-sm);
+  padding-inline: var(--space-lg);
+  container-type: inline-size;
+}
+
+.work {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+
+.workShare {
+  display: grid;
+  flex: none;
+  inline-size: var(--space-2xl);
+}
+
+.frozen {
+  color: var(--color-on-surface-muted);
+}
+
 .outlineArea {
   min-inline-size: 0;
   container-type: inline-size;
@@ -34,6 +58,9 @@
   margin: var(--space-xs) var(--space-xs) 0;
 }
 @media (max-width: 640px) {
+  .gridArea {
+    padding-inline: var(--space-xs);
+  }
   .phoneRequest {
     container-type: inline-size;
   }

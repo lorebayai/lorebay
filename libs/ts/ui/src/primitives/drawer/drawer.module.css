@@ -19,6 +19,8 @@
 }
 
 .content {
+  --figure-surface: var(--color-surface-overlay);
+
   display: flex;
   position: relative;
   flex-direction: column;
@@ -33,7 +35,7 @@
   padding: var(--sheet-padding);
   padding-top: max(var(--sheet-padding), env(safe-area-inset-top));
   padding-bottom: max(var(--sheet-padding), env(safe-area-inset-bottom));
-  background: var(--color-surface-overlay);
+  background: var(--figure-surface);
   color: var(--color-on-surface);
   font: var(--type-body-md);
   overflow-wrap: anywhere;
@@ -54,6 +56,8 @@
 }
 
 .content[data-side="bottom"] {
+  --figure-surface: var(--color-surface-raised);
+
   width: 100%;
   height: auto;
   max-height: calc(100dvh - var(--space-xl));
@@ -62,7 +66,6 @@
   padding-right: max(var(--space-sm), env(safe-area-inset-right));
   padding-bottom: max(var(--phone-sheet-padding), env(safe-area-inset-bottom));
   padding-left: max(var(--space-sm), env(safe-area-inset-left));
-  background: var(--color-surface-raised);
   box-shadow: var(--shadow-float);
 }
 

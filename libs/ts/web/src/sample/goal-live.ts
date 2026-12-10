@@ -13,6 +13,7 @@ import type {
   GoalLiveViewProps,
   StandingLive,
 } from "../views/spaces/outlines/goal-live-view/view-model";
+import { standingGrid } from "./standing-grid";
 import { requests } from "./inbox";
 import { goalHref as primaryGoalHref, goalSample } from "./goal";
 import { requested } from "./task-documents";
@@ -79,6 +80,8 @@ const standingStories = {
   "standing-reopened": "Reopened standing goal",
   "standing-outline": "Standing goal Outline",
   "standing-phone": "Standing goal Outline on a phone",
+  "standing-grid": "Standing goal period grid",
+  "standing-grid-phone": "Standing goal period grid on a phone",
   "standing-catch-up": "Standing goal catch-up after 13 days",
   "standing-catch-up-missing":
     "Standing goal catch-up with missing update open",
@@ -2896,6 +2899,7 @@ function standingGoalSample(state: string): SampleScene {
   });
   const dateAt = (week: number, offset = 0) =>
     dateFormat.format(startsAt + ((week - 1) * 7 + offset) * day);
+  const grid = standingGrid(total, dateAt, dropped);
   const currentStart = dateAt(total);
   const periodEnd = dateAt(total, 6);
   const start = dateAt(1);
@@ -2913,26 +2917,36 @@ function standingGoalSample(state: string): SampleScene {
   const owner = "Dana Brooks";
   const sponsor = "Sam Okafor";
   const missingRun = "No report run";
-  const periods = Array.from({ length: total }, (_, index) => {
-    const week = index + 1;
-    const id = `refunds-week-${String(week)}`;
-    const live = week === total && !dropped;
+  const periods = [
+    ...grid.periods,
+    ...(grid.current ? [grid.current] : []),
+  ].map((period) => {
+    const { id, number: week, checks } = period;
+    const live = !("state" in period);
     const outcome = live
       ? undefined
-      : week === 10
+      : period.state === "missing"
         ? "update-missing"
-        : week === 8
-          ? "failed"
-          : "held";
+        : period.state;
     const closed = week === 12 && (dropped || reopened);
     const missing = outcome === "update-missing";
     const failed = outcome === "failed";
+    const median = checks["C-1"]?.value?.replace(/ h$/, " hours");
+    const spend = live ? period.spend : period.spend?.amount;
+    const tasksDone = live
+      ? period.work.reduce((sum, { done }) => sum + done, 0)
+      : Object.values(period.runs).reduce(
+          (sum, run) => sum + (run?.runs ?? 0),
+          0,
+        );
     const name = live
-      ? "Drafting the weekly report"
+      ? (period.headline ?? "")
       : missing
         ? standingPeriodWords[outcome]
         : failed
-          ? "Refunds took 61 hours"
+          ? median
+            ? `Refunds took ${median}`
+            : "Refund target missed"
           : week === 11
             ? "Refunds back under 48 hours"
             : "Refunds held under 48 hours";
@@ -2964,7 +2978,7 @@ function standingGoalSample(state: string): SampleScene {
               kind: "checked",
               state: "failed",
               title: "Refund target missed",
-              line: "61 hours against 48 hours",
+              line: median ? `${median} against 48 hours` : "",
               who: agent,
             },
           ]
@@ -2973,7 +2987,11 @@ function standingGoalSample(state: string): SampleScene {
               id: `${id}-results`,
               kind: "made",
               title: missing ? "Daily batch results" : "Weekly report",
-              line: missing ? missingRun : "Median refund time 41 hours",
+              line: missing
+                ? missingRun
+                : median
+                  ? `Median refund time ${median}`
+                  : "",
               who: agent,
             },
           ];
@@ -3045,15 +3063,14 @@ function standingGoalSample(state: string): SampleScene {
       id,
       href: `${liveHref}?at=${String(week)}`,
       name,
-      dates: `Week ${String(week)}${live ? ` · since ${currentStart}` : ""}`,
-      tasksDone: missing ? 5 : live ? 2 : 6,
+      dates: `Week ${String(week)}${live ? ` · ${period.since}` : ""}`,
+      tasksDone,
       notes: 0,
       live,
-      spend: live
-        ? "$41 so far · $60 weekly budget"
-        : missing
+      spend:
+        spend === undefined
           ? undefined
-          : `$${String(closed ? 54 : failed ? 71 : week === 11 ? 57 : 38 + ((week * 7) % 18))} reported`,
+          : `$${String(spend)} ${live ? "so far · $60 weekly budget" : "reported"}`,
       by: live || missing ? undefined : agent,
       ended: closed && reopened ? ended : undefined,
       events,
@@ -3202,6 +3219,7 @@ function standingGoalSample(state: string): SampleScene {
       earlierPeriods: earlierPeriods.map((chapter) =>
         scopeChapter(chapter, "ops"),
       ),
+      ...(dropped ? {} : { grid }),
     },
     standingCatchUp,
   };

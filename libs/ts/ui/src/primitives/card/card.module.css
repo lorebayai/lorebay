@@ -1,4 +1,6 @@
 .card {
+  --figure-surface: var(--card-background-color);
+
   position: relative;
   display: flex;
   flex: 1;
@@ -8,7 +10,7 @@
   max-width: 100%;
   border-radius: var(--card-rounded);
   padding: var(--card-padding) 18px;
-  background: var(--card-background-color);
+  background: var(--figure-surface);
   box-shadow: var(--shadow-sheet);
   color: var(--card-text-color);
   text-decoration: none;
@@ -43,7 +45,7 @@
 }
 @media (hover: hover) and (pointer: fine) {
   .card:is(a, [role="link"]):hover {
-    background: var(--color-surface-hover);
+    --figure-surface: var(--color-surface-hover);
   }
 }
 .card[data-focus-origin="pointer"]:focus-visible {
@@ -51,6 +53,8 @@
 }
 
 .card[data-variant="board-task"] {
+  --figure-surface: var(--color-surface-raised);
+
   display: grid;
   gap: var(--space-2xs);
   inline-size: 100%;
@@ -58,14 +62,13 @@
   padding: var(--space-sm) var(--space-xs);
   border: 0;
   color: var(--color-on-surface);
-  background: var(--color-surface-raised);
   text-align: start;
   cursor: pointer;
   touch-action: manipulation;
 }
 
 .card[data-variant="board-task"][aria-current="true"] {
-  background: var(--color-primary-subtle);
+  --figure-surface: var(--color-primary-subtle);
 }
 
 .card[data-variant="board-task"]:focus-visible {
@@ -74,11 +77,11 @@
 }
 
 .card[data-variant="board-task"]:active {
-  background: var(--color-surface-hover);
+  --figure-surface: var(--color-surface-hover);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .card[data-variant="board-task"]:not([aria-current="true"]):hover {
-    background: var(--color-surface-hover);
+    --figure-surface: var(--color-surface-hover);
   }
 }
