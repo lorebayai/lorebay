@@ -15,7 +15,7 @@ use crate::caller::bearer;
 use crate::domain::caller::load_verified_caller;
 use crate::domain::person_sign_in::LoginError;
 use crate::domain::{authorization_server_metadata, mcp_resource};
-use crate::token_verifier::{AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD, TokenVerifier};
+use crate::token_verifier::{AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD, TokenVerifier, Verified};
 use crate::{Identity, OrgTenant, VerifiedCaller};
 
 /// Tokens whose audiences include the MCP base may call this surface.
@@ -127,12 +127,13 @@ pub(crate) fn map_verification_refusal<T>(error: impl Into<LoginError>) -> Resul
     }
 }
 
-pub(crate) async fn authenticate(
+/// Verifies the bearer for the surface: its audiences, and the Internal listener for a browser session.
+pub(crate) async fn verify_bearer(
     access: &CallerAccess<'_>,
     headers: &HeaderMap,
     extensions: &Extensions,
     surface: Surface,
-) -> Result<Option<VerifiedCaller>> {
+) -> Result<Option<Verified>> {
     let Some(token) = bearer(headers) else {
         return Ok(None);
     };
@@ -168,6 +169,18 @@ pub(crate) async fn authenticate(
     if is_browser && extensions.get::<ListenerKind>() != Some(&ListenerKind::Internal) {
         return Ok(None);
     }
+    Ok(Some(verified))
+}
+
+pub(crate) async fn authenticate(
+    access: &CallerAccess<'_>,
+    headers: &HeaderMap,
+    extensions: &Extensions,
+    surface: Surface,
+) -> Result<Option<VerifiedCaller>> {
+    let Some(verified) = verify_bearer(access, headers, extensions, surface).await? else {
+        return Ok(None);
+    };
     // TODO(#351): serve MCP at each namespace's address instead of checking the bootstrap org.
     if surface == MCP_SURFACE
         && (verified.tenant.is_none() || verified.tenant.as_deref() != access.org_tenant.get())

@@ -31,5 +31,10 @@ pub fn retention_rules(_config: &Config) -> Vec<RetentionRule> {
             .age_column("last_signed_in_at")
             .window(400 * DAY)
             .build(),
+        RetentionRule::builder()
+            .table("setup_link")
+            .age_column("expires_at")
+            .window(30 * DAY)
+            .build(),
     ]
 }

@@ -61,17 +61,21 @@ async fn main() -> Result<()> {
         return readiness(address).await;
     }
     let pages = embedded_pages(&config)?;
-    let _telemetry = init(
-        &ServiceInfo::builder()
-            .name("lorebayd")
-            .version(env!("CARGO_PKG_VERSION"))
-            .environment(DEPLOYMENT_ENVIRONMENT)
-            .build(),
-        &config.telemetry,
-    )?;
     let command = match args.command {
         Some(Command::Server(command)) => command,
         _ => ServerCommand::default(),
+    };
+    let _telemetry = if matches!(command, ServerCommand::Allowlist { .. }) {
+        None
+    } else {
+        Some(init(
+            &ServiceInfo::builder()
+                .name("lorebayd")
+                .version(env!("CARGO_PKG_VERSION"))
+                .environment(DEPLOYMENT_ENVIRONMENT)
+                .build(),
+            &config.telemetry,
+        )?)
     };
     run(config, command, pages).await
 }

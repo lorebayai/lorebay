@@ -11,4 +11,6 @@ oauth_code
 person_sign_in
 refresh_token_history
 session
+setup_link
+sign_up_allowlist
 token_signing_key

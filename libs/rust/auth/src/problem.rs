@@ -19,14 +19,15 @@ use lorebay_problem::{ErrorCode, ExitCodes, InvalidField, PROBLEM_JSON, Problem,
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use typed_builder::TypedBuilder;
+use url::Position;
 
-use crate::AuthState;
 use crate::domain::access::AccessError;
 use crate::domain::authorization::AuthorizationError;
 use crate::domain::caller::PersonCallerError;
 use crate::domain::device_sign_in::DeviceError;
 use crate::domain::person_sign_in::LoginError;
 use crate::domain::session::SessionError;
+use crate::{AuthState, InboundError};
 
 /// Problem response rendered by the converted auth routes and caller extractor.
 #[derive(Clone, Debug, TypedBuilder)]
@@ -40,6 +41,15 @@ impl AuthProblem {
         Problem::builder()
             .code(AUTH_UNAUTHORIZED)
             .detail("Sign in to continue.")
+            .build()
+            .into()
+    }
+
+    pub(crate) fn browser_only(state: &AuthState) -> Self {
+        let host = &state.bases.web[Position::BeforeHost..Position::AfterPort];
+        Problem::builder()
+            .code(CALLER_BROWSER_ONLY)
+            .detail(format!("This runs only in a browser signed in to {host}."))
             .build()
             .into()
     }
@@ -67,6 +77,23 @@ impl AuthProblem {
                             .build(),
                     )
                     .retry_at(Some(retry_at))
+                    .build(),
+            )
+            .build()
+    }
+
+    pub(crate) fn slug_taken(detail: impl Into<String>, suggestion: String) -> Self {
+        Self::builder()
+            .inner(
+                AuthProblemInner::builder()
+                    .problem(
+                        Problem::builder()
+                            .code(TENANT_SLUG_TAKEN)
+                            .detail(detail)
+                            .build(),
+                    )
+                    .retry_at(None)
+                    .suggestion(Some(suggestion))
                     .build(),
             )
             .build()
@@ -102,6 +129,25 @@ impl From<PersonCallerError> for AuthProblem {
         match error {
             PersonCallerError::PersonRequired => person_only_problem().into(),
         }
+    }
+}
+
+impl From<InboundError> for AuthProblem {
+    fn from(error: InboundError) -> Self {
+        match error {
+            InboundError::AccountDeleted => account_deleted(),
+            InboundError::EmailUnavailable => Problem::builder()
+                .code(PROFILE_EMAIL_UNAVAILABLE)
+                .detail(error.to_string())
+                .build(),
+            InboundError::Internal(error) => {
+                internal_problem(error.as_ref(), "inbound account operation")
+            }
+            InboundError::NotFound => not_found_problem(),
+            InboundError::ProviderEmailUnverified => sign_up_provider_email_unverified(),
+            InboundError::SignUpNotAllowed => sign_up_not_allowed(),
+        }
+        .into()
     }
 }
 
@@ -234,15 +280,21 @@ impl From<SessionError> for AuthProblem {
 
 impl IntoResponse for AuthProblem {
     fn into_response(self) -> Response {
-        let AuthProblemInner { problem, retry_at } = *self.inner;
+        let AuthProblemInner {
+            problem,
+            retry_at,
+            suggestion,
+        } = *self.inner;
         let status =
             StatusCode::from_u16(problem.code.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
         let delay = problem
             .retry_after
             .or((status == StatusCode::SERVICE_UNAVAILABLE).then_some(SECOND));
+        let has_extra_fields = retry_at.is_some() || suggestion.is_some();
         let body = AuthProblemBody::builder()
             .document(problem.document(ExitCodes::Include))
             .retry_at(retry_at)
+            .suggestion(suggestion)
             .build();
         let mut response =
             (status, [(header::CONTENT_TYPE, PROBLEM_JSON)], Json(body)).into_response();
@@ -257,7 +309,8 @@ impl IntoResponse for AuthProblem {
                 .headers_mut()
                 .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
         }
-        if retry_at.is_none() {
+        // The shared renderer only carries the base problem fields.
+        if !has_extra_fields {
             response.extensions_mut().insert(Box::new(problem));
         }
         response
@@ -370,16 +423,51 @@ pub(crate) fn refused(refusal: Refusal) -> ProblemResponse {
     refused_problem(refusal).into()
 }
 
+pub(crate) fn sign_up_not_allowed() -> Problem {
+    Problem::builder()
+        .code(SIGN_UP_NOT_ALLOWED)
+        .detail("Sign-up on this server is open only to people its admins let in.")
+        .build()
+}
+
+pub(crate) fn sign_up_provider_email_unverified() -> Problem {
+    Problem::builder()
+        .code(SIGN_UP_PROVIDER_EMAIL_UNVERIFIED)
+        .detail(
+            "Your sign-in provider didn't share a verified email address, \
+             so sign up with your email instead.",
+        )
+        .build()
+}
+
 const AUTH_UNAUTHORIZED: ErrorCode = ErrorCode {
     code: "auth.unauthorized",
     status: 401,
     title: "Unauthorized",
     exit_code: 3,
 };
+const CALLER_BROWSER_ONLY: ErrorCode = ErrorCode {
+    code: "caller.browser_only",
+    status: 403,
+    title: "Browser only",
+    exit_code: 1,
+};
 const CALLER_PERSON_ONLY: ErrorCode = ErrorCode {
     code: "caller.person_only",
     status: 403,
     title: "People only",
+    exit_code: 1,
+};
+pub(crate) const PROFILE_EMAIL_UNAVAILABLE: ErrorCode = ErrorCode {
+    code: "profile.email_unavailable",
+    status: 409,
+    title: "Email unavailable",
+    exit_code: 1,
+};
+pub(crate) const PROFILE_USERNAME_FIXED: ErrorCode = ErrorCode {
+    code: "profile.username_fixed",
+    status: 409,
+    title: "Username fixed",
     exit_code: 1,
 };
 const SECOND: Duration = Duration::from_secs(1);
@@ -395,12 +483,32 @@ const SIGN_IN_LOCKED: ErrorCode = ErrorCode {
     title: "Too many tries",
     exit_code: 1,
 };
+pub(crate) const SIGN_UP_NOT_ALLOWED: ErrorCode = ErrorCode {
+    code: "sign_up.not_allowed",
+    status: 403,
+    title: "Sign-up not allowed",
+    exit_code: 1,
+};
+pub(crate) const SIGN_UP_PROVIDER_EMAIL_UNVERIFIED: ErrorCode = ErrorCode {
+    code: "sign_up.provider_email_unverified",
+    status: 403,
+    title: "Provider email unverified",
+    exit_code: 1,
+};
+const TENANT_SLUG_TAKEN: ErrorCode = ErrorCode {
+    code: "tenant.slug_taken",
+    status: 409,
+    title: "Slug taken",
+    exit_code: 1,
+};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct AuthProblemInner {
     problem: Problem,
     retry_at: Option<ApiTime>,
+    #[builder(default = None)]
+    suggestion: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -410,6 +518,8 @@ struct AuthProblemBody {
     document: ProblemDocument,
     #[serde(skip_serializing_if = "Option::is_none")]
     retry_at: Option<ApiTime>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    suggestion: Option<String>,
 }
 
 fn account_deleted() -> Problem {

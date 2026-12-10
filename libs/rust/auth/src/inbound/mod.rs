@@ -1,0 +1,125 @@
+use lorebay_http::{CALLER_ACCOUNT_DELETED, NOT_FOUND_GENERIC, SERVER_INTERNAL};
+use lorebay_types::Secret;
+use sea_orm::{DbErr, TransactionTrait};
+use thiserror::Error;
+use typed_builder::TypedBuilder;
+
+use crate::AuthState;
+use crate::domain::access::AccessError;
+use crate::problem::{
+    PROFILE_EMAIL_UNAVAILABLE, SIGN_UP_NOT_ALLOWED, SIGN_UP_PROVIDER_EMAIL_UNVERIFIED,
+};
+use crate::sign_up_policy::{SignUpError, check_sign_up};
+
+mod email;
+mod ensure_account;
+mod events;
+mod sessions;
+mod usernames;
+
+pub use events::{LinkedEvent, SignInEvent};
+pub use sessions::{EndedSessions, SessionsEnd};
+
+/// The account operations an outside identity platform's adapter calls in process, as the server.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AccountInbound {
+    state: AuthState,
+}
+
+/// An outside identity as its platform reports it.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct OutsideAccount {
+    pub issuer: String,
+    pub subject: String,
+    #[builder(default = None)]
+    pub email: Option<String>,
+    /// Whether the platform verified `email`.
+    #[builder(default = false)]
+    pub email_verified: bool,
+    #[builder(default = None)]
+    pub name: Option<String>,
+    /// The platform's own username, which the suggestion prefers.
+    #[builder(default = None)]
+    pub username: Option<String>,
+}
+
+/// A refusal or failure of an inbound account operation.
+#[derive(Debug, Error)]
+#[non_exhaustive]
+pub enum InboundError {
+    #[error("This account was deleted.")]
+    AccountDeleted,
+    #[error("That address can't be used. Try another one.")]
+    EmailUnavailable,
+    #[error(transparent)]
+    Internal(#[from] anyhow::Error),
+    #[error("not found")]
+    NotFound,
+    #[error(
+        "Your sign-in provider didn't share a verified email address, \
+         so sign up with your email instead."
+    )]
+    ProviderEmailUnverified,
+    #[error("Sign-up on this server is open only to people its admins let in.")]
+    SignUpNotAllowed,
+}
+
+impl AccountInbound {
+    pub fn new(state: AuthState) -> Self {
+        Self { state }
+    }
+
+    /// Whether the policy lets the address make an account, given the setup link a sign-up carries.
+    pub async fn get_sign_up_policy(
+        &self,
+        email: &str,
+        code: Option<&Secret<String>>,
+    ) -> Result<(), InboundError> {
+        let transaction = self.state.database.connection().begin().await?;
+        check_sign_up(&self.state, &transaction, email, code).await?;
+        transaction.commit().await?;
+        Ok(())
+    }
+}
+
+impl InboundError {
+    /// The stable problem code for the adapter.
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::AccountDeleted => CALLER_ACCOUNT_DELETED.code,
+            Self::EmailUnavailable => PROFILE_EMAIL_UNAVAILABLE.code,
+            Self::Internal(_) => SERVER_INTERNAL.code,
+            Self::NotFound => NOT_FOUND_GENERIC.code,
+            Self::ProviderEmailUnverified => SIGN_UP_PROVIDER_EMAIL_UNVERIFIED.code,
+            Self::SignUpNotAllowed => SIGN_UP_NOT_ALLOWED.code,
+        }
+    }
+}
+
+impl From<AccessError> for InboundError {
+    fn from(error: AccessError) -> Self {
+        match error {
+            AccessError::AccountDeleted => Self::AccountDeleted,
+            AccessError::Database(error) => error.into(),
+            AccessError::Internal(error) => Self::Internal(error),
+            error => Self::Internal(error.into()),
+        }
+    }
+}
+
+impl From<DbErr> for InboundError {
+    fn from(error: DbErr) -> Self {
+        Self::Internal(error.into())
+    }
+}
+
+impl From<SignUpError> for InboundError {
+    fn from(error: SignUpError) -> Self {
+        match error {
+            SignUpError::Internal(error) => Self::Internal(error),
+            SignUpError::NotAllowed => Self::SignUpNotAllowed,
+        }
+    }
+}

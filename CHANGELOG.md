@@ -64,6 +64,19 @@ that depends on a crate under `libs/rust/` can observe.
   `GET /v1/namespaces/<namespace>/people` items now carry `id`.
 - `Idempotency-Key` is validated on every Web API and auth write, and a
   repeated people write answers its first outcome after authorization.
+- The sign-up policy comes from `identity.sign_up` (`open`, `invite_only` by
+  default, `allowlist`, `closed`). `lorebayd allowlist add|remove <address>`
+  keeps the Sign-up allowlist as keyed hashes.
+- `AccountInbound` runs `ensure_account`, `change_account_email`,
+  `delete_account_sessions`, `add_account_event` and `get_sign_up_policy` for
+  an outside identity platform, recording each account event.
+- New accounts from an outside platform get a suggested username based only
+  on the platform's username or name, with `person` as the fallback.
+  `POST /v1/me/username/accept` confirms it through a browser session on the
+  Internal listener. Retrying with the current username succeeds. A later
+  rename requires the account store's `username_change` capability and
+  updates the profile timestamp. If the store keeps usernames fixed, the
+  endpoint returns 409 `profile.username_fixed` for a later rename.
 
 ### Changed
 
@@ -368,6 +381,26 @@ that depends on a crate under `libs/rust/` can observe.
   `lorebay_auth::oauth_routes()` serves no device verification page.
 - `lorebay_auth::profile_routes()` exports the profile read routes for
   mounting behind `web_api` and `profile`.
+- **Breaking:** `SignUpPolicy::may_sign_up` takes the transaction and a
+  `SignUpAsk`. `default_sign_up_policy` supplies `ConfiguredSignUp`.
+  The `Closed` policy type is removed. Auth's `Config` gains `sign_up`,
+  defaulting to `InviteOnly`, and `AuthState` gains `sign_up_policy`. Supply
+  `Arc<dyn SignUpPolicy>` in `Parts` when assembling the auth state outside
+  the server builder.
+- **Breaking:** Construct `AccountInbound` with `AccountInbound::new(state)`.
+  `ensure_account` takes `OutsideAccount`, which replaces `OutsideProfile`,
+  and returns a `Uuid`. The inbound operations return `InboundError`.
+  `ensure_account` returns `AccountDeleted` while the identity's deletion is
+  pending.
+  `change_account_email` and `delete_account_sessions` replace `set_email`
+  and `end_sessions`. `verify_email` and `start_session_from` are removed.
+- **Breaking:** `ProfileChange` gains `confirm_username`, which defaults to
+  `false` in its builder. Exhaustive matches on `ProfileError` must handle
+  `UsernameFixed` and matches on `ServerCommand` must handle `Allowlist`.
+- **Breaking:** The existing sign-up migration creates `sign_up_allowlist`
+  and `setup_link` (listed in `OSS_TABLES`). Recreate databases that already
+  applied the migration.
+- `LibraryState::events()` is public.
 - **Breaking:** `lorebay_http::ListQuery`, `lorebay_web_api::list_options` and
   `lorebay_auth::list_options` are removed; list routes take `PageQuery`.
   `lorebay_auth::AuthError` is removed.

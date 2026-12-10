@@ -1,12 +1,9 @@
 # lorebay-auth
 
-`lorebay-auth` holds the identity ports, `AccountStore`, `SignInMethod`,
-`SignUpPolicy`, `BotCheck` and `TokenVerifier` (with defaults for the first
-four), the `AccountInbound` operations, its state, routes, jobs and create
-migrations.
-It also owns `UsersFileAccounts`, ES256 token signing with the key stored in
-the database and served at `GET <api base>/oauth/jwks`, sign-in rules and
-OAuth.
+`lorebay-auth` provides identity ports, `AccountInbound`, `UsersFileAccounts`,
+auth state, routes, jobs and migrations for hosts. It owns sign-in, OAuth and
+ES256 token signing. The database holds the signing key, and
+`GET <api base>/oauth/jwks` serves the public key.
 `AccountStore` takes each call's optional request credential, reports
 `Option<FlowMode>` (`None` when a flow is not offered), `SecondStep`
 (`Off`, `Passed`, `Required`), and `AccountFeature::SetupLinks`, and shares
@@ -14,21 +11,27 @@ OAuth.
 `default_account_store` returns `NoAccounts` (`check_password` answers
 `Ok(None)`, `flow_mode` answers `None`, `second_step` answers `Off`), and
 `default_sign_in_methods` returns password and device-code methods.
+`default_sign_up_policy` returns `ConfiguredSignUp` using `identity.sign_up`.
+`change_allowlist_in` adds or removes addresses from the Sign-up allowlist,
+which stores their keyed hashes.
 
-A host assembles `AuthState` through `state(&Parts)`, which reports missing
-parts. `profile_routes()` exports `GET /me/profile` behind `profile`.
-`routes()` exports API routes without a prefix; `session_routes()`
-exports browser session routes (`POST /me/sessions`) for the Internal
-listener; `cli_sign_in_routes()` exports Internal-only device approval routes
-(`GET`/`POST /me/device-requests/{user_code}`) behind the `cli_sign_in`
-surface; `oauth_routes()` exports the root OAuth and authorization metadata
-routes. Converted auth routes and `VerifiedCaller` answer contract problems
-without the `data` envelope. `ConsentPages` supplies the authorization page;
-the default returns 501.
+`AccountInbound::new(state)` lets an adapter for an outside identity platform
+run `ensure_account`, `change_account_email`, `delete_account_sessions`,
+`add_account_event` and `get_sign_up_policy` in process as the server.
+
+`state(&Parts)` assembles `AuthState` and requires `Arc<dyn TokenVerifier>`
+and `Arc<dyn SignUpPolicy>`, reporting missing parts.
+`profile_routes()` exports `GET /me/profile` behind `profile`. `routes()`
+exports API routes without a prefix. `session_routes()` exports
+`POST /me/sessions` and `POST /me/username/accept` on the Internal listener.
+`cli_sign_in_routes()` exports Internal device approval (`GET` and `POST`
+`/me/device-requests/{user_code}`) behind `cli_sign_in`. `oauth_routes()`
+exports root OAuth and authorization metadata routes. Converted auth routes
+and `VerifiedCaller` answer contract problems without the `data` envelope.
+`ConsentPages` supplies the authorization page and defaults to 501.
 `token_verifier(&Parts)` requires `Database`, `DatabaseConnection`,
 `Arc<Identity>` and `Arc<dyn Clock>` in `Parts` and checks local access tokens
 of all three kinds, reporting each token's audiences and bound tenant.
-`state(&Parts)` requires `Arc<dyn TokenVerifier>` in `Parts`.
 `caller_resolver(&Parts, Surface)` requires `Arc<dyn TokenVerifier>`, `Bases`,
 `DatabaseConnection` and `OrgTenant` (or `Arc<Identity>`) in `Parts`; it takes
 a token only when its audiences hold the surface's base (the API base for
@@ -66,7 +69,8 @@ Browser refresh tokens rotate on `/v1/sign-in/refresh`, end the session on
 replay across refresh endpoints, and fail after 400 days unused. CLI sign-ins
 advance hourly `last_used_at` in bounded writes and fail after 90 days unused.
 `retention_rules` deletes sessions unused for 430 days or ended for 30 days
-(with their refresh history) and devices unused for 400 days.
+(with their refresh history), devices unused for 400 days, and setup links
+30 days after expiry.
 `remove_expired_credentials` and `SignInCleanupJob` delete expired codes,
 CLI and agent sign-ins, device requests, replaced refresh history and unused
 OAuth clients in batches through Core's `finish_write` using the host's

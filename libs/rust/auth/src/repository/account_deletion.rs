@@ -28,6 +28,15 @@ impl<C: ConnectionTrait> AccountDeletionRepository<'_, C> {
             .await
     }
 
+    pub async fn has_pair(&self, issuer: &str, subject: &str) -> Result<bool, DbErr> {
+        Ok(Entity::find()
+            .filter(Column::Issuer.eq(issuer))
+            .filter(Column::Subject.eq(subject))
+            .one(self.connection)
+            .await?
+            .is_some())
+    }
+
     pub async fn delete_by_change(&self, account_change_id: Uuid) -> Result<(), DbErr> {
         Entity::delete_many()
             .filter(Column::AccountChangeId.eq(account_change_id))

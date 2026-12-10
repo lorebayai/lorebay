@@ -4,7 +4,7 @@ use typed_builder::TypedBuilder;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(super) struct PreparedWrite<T> {
+pub(crate) struct PreparedWrite<T> {
     pub value: T,
     #[builder(default = Vec::new())]
     pub records: Vec<OperationWriteRecord>,
@@ -13,7 +13,7 @@ pub(super) struct PreparedWrite<T> {
 }
 
 impl<T> PreparedWrite<T> {
-    pub(super) fn empty(value: T) -> Self {
+    pub(crate) fn empty(value: T) -> Self {
         Self {
             value,
             records: Vec::new(),
@@ -21,7 +21,7 @@ impl<T> PreparedWrite<T> {
         }
     }
 
-    pub(super) fn records(value: T, records: Vec<OperationWriteRecord>) -> Self {
+    pub(crate) fn records(value: T, records: Vec<OperationWriteRecord>) -> Self {
         Self {
             value,
             records,
@@ -48,7 +48,7 @@ impl<T> From<WriteOutcome<T>> for PreparedWrite<T> {
     }
 }
 
-pub(super) async fn finish_write<T, E>(
+pub(crate) async fn finish_write<T, E>(
     library: &LibraryState,
     transaction: DatabaseTransaction,
     result: Result<PreparedWrite<T>, E>,

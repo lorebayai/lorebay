@@ -77,18 +77,21 @@ impl HashKey {
     }
 
     pub(crate) fn limiter_key(&self, label: &str, value: &str) -> LimiterKey {
+        LimiterKey(self.keyed_hash(label, value))
+    }
+
+    /// HMAC-SHA-256 of the length-prefixed label and value, as lowercase hex.
+    pub(crate) fn keyed_hash(&self, label: &str, value: &str) -> String {
         let mut mac = hmac::Context::with_key(&self.0);
         for part in [label, value] {
             mac.update(&(part.len() as u64).to_be_bytes());
             mac.update(part.as_bytes());
         }
-        LimiterKey(
-            mac.sign()
-                .as_ref()
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect(),
-        )
+        mac.sign()
+            .as_ref()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
     }
 }
 

@@ -27,4 +27,4 @@ pub(crate) mod tenant_deletion;
 pub(crate) mod token;
 mod user_directory;
 pub(crate) mod users;
-mod write;
+pub(crate) mod write;

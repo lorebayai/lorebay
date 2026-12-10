@@ -5,13 +5,14 @@ use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, FixedOffset};
 use lorebay_core::{
     LibraryState, NewTenant, OperationWriteRecord, Person, PersonDetails, RecordRef, Refs,
-    TenantDetails, TenantKind, TenantSlug, WriteOperation, WriteScope, add_person, create_tenant,
-    delete_memberships_by_accounts, lock_tenant_for_person_change, people_in_tenant, person_by_id,
-    remove_person,
+    TenantDetails, TenantKind, TenantSlug, Write, WriteOperation, WriteScope, add_person,
+    create_tenant, delete_memberships_by_accounts, lock_tenant_for_person_change, people_in_tenant,
+    person_by_id, remove_person,
 };
 use lorebay_database::Database;
-use lorebay_types::now_millis;
+use lorebay_types::unix_millis;
 use sea_orm::{DatabaseTransaction, IntoActiveModel, TransactionTrait};
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::account_change::read_personal_slug;
@@ -40,18 +41,11 @@ impl UsersFileAccounts {
         for username in self.hashes.keys() {
             let account = match mapped.get(username) {
                 Some(id) => *id,
-                None => {
-                    let details = TenantSlug::try_from(username.clone())
-                        .and_then(|slug| TenantDetails::new(username.clone(), slug))
-                        .with_context(|| {
-                            format!("could not provision account for username {username}")
-                        })?;
-                    provision_account(library, database, username, details, self.map.as_ref())
-                        .await
-                        .with_context(|| {
-                            format!("could not provision account for username {username}")
-                        })?
-                }
+                None => provision_account(state, username, self.map.as_ref())
+                    .await
+                    .with_context(|| {
+                        format!("could not provision account for username {username}")
+                    })?,
             };
             resolved.insert(username.clone(), account);
             if linked
@@ -83,6 +77,72 @@ impl UsersFileAccounts {
             .map_err(|_| anyhow::anyhow!("users_file accounts are already applied"))?;
         Ok(())
     }
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct NewAccountRow {
+    pub(crate) name: String,
+    #[builder(default = None)]
+    pub(crate) email: Option<String>,
+    #[builder(default = None)]
+    pub(crate) email_key: Option<String>,
+    #[builder(default = None)]
+    pub(crate) email_verified_at: Option<DateTime<FixedOffset>>,
+    pub(crate) username_confirmed: bool,
+    pub(crate) created_at: DateTime<FixedOffset>,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct PersonalAccountIds {
+    pub(crate) account_id: Uuid,
+    pub(crate) tenant_id: Uuid,
+    pub(crate) person_id: Uuid,
+}
+
+/// Creates the Personal namespace, its person and the account rows in one write and returns the creation time.
+pub(crate) async fn write_personal_account(
+    write: &mut Write<'_>,
+    ids: &PersonalAccountIds,
+    username: &TenantSlug,
+    row: NewAccountRow,
+) -> Result<DateTime<FixedOffset>> {
+    let tenant_id = ids.tenant_id.to_string();
+    let person_id = ids.person_id.to_string();
+    create_tenant(
+        write,
+        None,
+        NewTenant::builder()
+            .id(tenant_id.clone())
+            .details(TenantDetails::new(row.name.clone(), username.clone())?)
+            .creator_person_id(Some(person_id.clone()))
+            .build(),
+    )
+    .await?;
+    add_person(
+        write,
+        &tenant_id,
+        TenantKind::Personal,
+        &person_id,
+        PersonDetails::new(username.as_str().to_owned(), row.name.clone())?,
+    )
+    .await?;
+    insert_account(write.transaction(), ids, row).await
+}
+
+pub(crate) fn account_scoped_record(
+    operation: WriteOperation,
+    account_id: Uuid,
+    kind: &'static str,
+    id: Uuid,
+) -> OperationWriteRecord {
+    scoped_record(
+        operation,
+        WriteScope::Account(account_id.to_string()),
+        kind,
+        id,
+    )
 }
 
 type SyncSnapshot = (
@@ -118,83 +178,49 @@ async fn read_sync_state(
 }
 
 async fn provision_account(
-    state: &LibraryState,
-    database: &Database,
+    state: &AuthState,
     username: &str,
-    details: TenantDetails,
     map: &dyn UsersFileAccountMap,
 ) -> Result<Uuid> {
-    let mut account_id = primary_key();
-    let tenant_id = primary_key();
-    let person_id = primary_key();
-    let transaction = begin_org_write(database).await?;
+    let slug = TenantSlug::try_from(username.to_owned())?;
+    let ids = PersonalAccountIds::builder()
+        .account_id(primary_key())
+        .tenant_id(primary_key())
+        .person_id(primary_key())
+        .build();
+    let transaction = begin_org_write(&state.database).await?;
     let result = async {
         // Another startup may have provisioned this username since the batched read.
         if let Some(existing_id) = map.all(&transaction).await?.get(username).copied() {
-            account_id = existing_id;
-            return Ok::<_, anyhow::Error>(PreparedWrite::empty(()));
+            return Ok::<_, anyhow::Error>(PreparedWrite::empty(existing_id));
         }
         let mut outcome = state
+            .library
             .run_write_in_transaction(&transaction, async |write| {
-                create_tenant(
-                    write,
-                    None,
-                    NewTenant::builder()
-                        .id(tenant_id.to_string())
-                        .details(details)
-                        .creator_person_id(Some(person_id.to_string()))
-                        .build(),
-                )
-                .await?;
-                add_person(
-                    write,
-                    &tenant_id.to_string(),
-                    TenantKind::Personal,
-                    &person_id.to_string(),
-                    PersonDetails::new(username.to_owned(), username.to_owned())?,
-                )
-                .await?;
-                let now = insert_account(
-                    write.transaction(),
-                    account_id,
-                    tenant_id,
-                    person_id,
-                    username,
-                )
-                .await?;
-                map.insert(write.transaction(), username, account_id, now)
+                let row = NewAccountRow::builder()
+                    .name(username)
+                    .username_confirmed(true)
+                    .created_at(stored_time(unix_millis(state.clock.now())?)?)
+                    .build();
+                let now = write_personal_account(write, &ids, &slug, row).await?;
+                map.insert(write.transaction(), username, ids.account_id, now)
                     .await?;
-                Ok::<_, anyhow::Error>(())
+                Ok::<_, anyhow::Error>(ids.account_id)
             })
             .await?;
         outcome.records.insert(
             0,
             account_scoped_record(
                 WriteOperation::CreateAccount,
-                account_id,
+                ids.account_id,
                 "account",
-                account_id,
+                ids.account_id,
             ),
         );
         Ok(PreparedWrite::from(outcome))
     }
     .await;
-    finish_write(state, transaction, result, "account provisioning").await?;
-    Ok(account_id)
-}
-
-pub(super) fn account_scoped_record(
-    operation: WriteOperation,
-    account_id: Uuid,
-    kind: &'static str,
-    id: Uuid,
-) -> OperationWriteRecord {
-    scoped_record(
-        operation,
-        WriteScope::Account(account_id.to_string()),
-        kind,
-        id,
-    )
+    finish_write(&state.library, transaction, result, "account provisioning").await
 }
 
 pub(super) fn scoped_record(
@@ -218,24 +244,22 @@ pub(super) fn scoped_record(
 
 async fn insert_account(
     transaction: &DatabaseTransaction,
-    account_id: Uuid,
-    tenant_id: Uuid,
-    person_id: Uuid,
-    username: &str,
+    ids: &PersonalAccountIds,
+    row: NewAccountRow,
 ) -> Result<DateTime<FixedOffset>> {
-    let now = stored_time(now_millis()?)?;
+    let now = row.created_at;
     AccountRepository::builder()
         .connection(transaction)
         .build()
         .insert(
             account::Model {
-                id: account_id,
-                namespace_tenant_id: tenant_id,
-                name: username.to_owned(),
-                email: None,
-                email_key: None,
-                email_verified_at: None,
-                username_confirmed_at: Some(now),
+                id: ids.account_id,
+                namespace_tenant_id: ids.tenant_id,
+                name: row.name,
+                email: row.email,
+                email_key: row.email_key,
+                email_verified_at: row.email_verified_at,
+                username_confirmed_at: row.username_confirmed.then_some(now),
                 time_zone: "UTC".into(),
                 photo_object_id: None,
                 signed_out_before: None,
@@ -250,9 +274,9 @@ async fn insert_account(
         .build()
         .insert(
             account_person::Model {
-                account_id,
-                tenant_id,
-                person_id,
+                account_id: ids.account_id,
+                tenant_id: ids.tenant_id,
+                person_id: ids.person_id,
                 role: None,
             }
             .into_active_model(),

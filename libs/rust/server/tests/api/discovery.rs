@@ -71,7 +71,7 @@ async fn get_discovery_publishes_the_wired_adapters_capabilities() {
         assert_eq!(
             serde_json::from_slice::<Value>(&body).unwrap()["capabilities"],
             json!({
-                "sign_up":"closed", "account":["password","recovery","email_change","email_verified","second_step","username_change"],
+                "sign_up":"invite_only", "account":["password","recovery","email_change","email_verified","second_step","username_change"],
                 "flow_modes":{"sign_up":"run","recovery":"hosted","email_change":"run","social_sign_in":null,"session_token":"run"},
                 "sign_in_methods":{"password":false,"oidc":[],"email_link":false,"device_code":false},
                 "bot_check":null, "notifier_channels":[], "many_orgs":many_orgs,
