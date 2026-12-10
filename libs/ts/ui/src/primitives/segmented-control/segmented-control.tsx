@@ -3,6 +3,7 @@
 import { mergeProps } from "@ui-sdk/react/primitive";
 import {
   SegmentedControl as UiSegmentedControl,
+  SegmentedControlIndicator as UiSegmentedControlIndicator,
   SegmentedControlItem as UiSegmentedControlItem,
 } from "@ui-sdk/react/segmented-control";
 import type { ComponentProps } from "react";
@@ -104,6 +105,23 @@ export type SegmentedControlItemProps = Omit<
   ComponentProps<typeof UiSegmentedControlItem>,
   "className"
 > & { className?: string };
+
+export type SegmentedControlIndicatorProps = Omit<
+  ComponentProps<typeof UiSegmentedControlIndicator>,
+  "className"
+> & { className?: string };
+
+export function SegmentedControlIndicator({
+  className,
+  ...props
+}: SegmentedControlIndicatorProps) {
+  return (
+    <UiSegmentedControlIndicator
+      {...props}
+      className={cx(styles.indicator, className)}
+    />
+  );
+}
 
 export function SegmentedControlItem({
   value,

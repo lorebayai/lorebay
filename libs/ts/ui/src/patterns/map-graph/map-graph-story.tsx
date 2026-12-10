@@ -1,4 +1,5 @@
 import {
+  ArrowUp,
   Circle,
   CircleCheck,
   CircleSlash,
@@ -260,6 +261,135 @@ export const storyMaps = {
   holiday: { title: "Holiday cover", goal: holidayGoal, tasks: holidayTasks },
 };
 
+const coverReview = {
+  id: "cover-review",
+  label: "waiting on Ana",
+  icon: <Icon icon={ArrowUp} />,
+  mark: (
+    <Tile letter="A" size="xs" style={{ borderRadius: "var(--radius-full)" }} />
+  ),
+  detail: "1 d",
+};
+
+export const storyTrees = {
+  team: {
+    levels: "tree",
+    name: "Spring field guide",
+    root: <strong>Spring field guide</strong>,
+    nodes: [
+      {
+        id: "lead",
+        title: "Design lead",
+        children: [
+          { id: "illustration", title: "Illustrator", links: [coverReview] },
+          { id: "editing", title: "Copy editor" },
+        ],
+      },
+      {
+        id: "layout",
+        title: "Layout",
+        badges: ["Page 4 blocked by page 3"],
+        folded: [
+          { id: "cover", title: "Cover layout" },
+          { id: "index", title: "Index layout" },
+        ],
+      },
+    ],
+    footer: {
+      label: "Outside the plan",
+      items: [{ id: "poster", title: "Trailhead poster" }],
+    },
+  },
+  nobody: {
+    levels: "tree",
+    name: "Spring field guide",
+    root: <strong>Spring field guide</strong>,
+    nodes: [{ id: "unassigned", title: "Nobody leads this yet", muted: true }],
+  },
+  wideTeam: {
+    levels: "tree",
+    name: "Spring field guide",
+    root: <strong>Spring field guide</strong>,
+    nodes: [
+      {
+        id: "illustration",
+        title: "Illustration planning for the spring field guide front cover",
+        quote: "The main cover sketch still needs a decision on the palette.",
+        links: [
+          coverReview,
+          {
+            id: "plant-colors",
+            label: "waiting on Jules for the plant colors",
+            icon: <Icon icon={ArrowUp} />,
+            mark: (
+              <Tile
+                letter="J"
+                size="xs"
+                style={{ borderRadius: "var(--radius-full)" }}
+              />
+            ),
+            detail: "2 d",
+          },
+          {
+            id: "cover-dimensions",
+            label: "waiting on Mina for the cover dimensions",
+            icon: <Icon icon={ArrowUp} />,
+            mark: (
+              <Tile
+                letter="M"
+                size="xs"
+                style={{ borderRadius: "var(--radius-full)" }}
+              />
+            ),
+            detail: "6 h",
+          },
+        ],
+        badges: [
+          "Palette review pending",
+          "Plant colors need matching",
+          "Cover dimensions pending",
+          "Print proof due Friday",
+        ],
+      },
+      {
+        id: "editing",
+        title: "Copy editing for the spring field guide captions and credits",
+        quote: "The captions have been checked against the first field book.",
+      },
+      {
+        id: "layout",
+        title: "Page layout for the spring field guide maps and foldout keys",
+        quote: "The foldout key sits below the trail map in the first proof.",
+      },
+      {
+        id: "photos",
+        title: "Photo selection for the spring field guide introductory page",
+        quote: "The opening photograph shows the trail just past the bridge.",
+      },
+      {
+        id: "lettering",
+        title: "Map lettering for the spring field guide pathways and ridges",
+        quote: "The labels will follow the ridge so the path stays readable.",
+      },
+      {
+        id: "index",
+        title: "Index editing for the spring field guide landmarks and names",
+        quote: "The index has separate entries for the ridge and the valley.",
+      },
+      {
+        id: "proofreading",
+        title: "Proofreading for the spring field guide species descriptions",
+        quote: "The last set of corrections is in the margin of every proof.",
+      },
+      {
+        id: "printing",
+        title: "Print preparation for the spring field guide finished proofs",
+        quote: "The ink samples will be compared with the printed cover art.",
+      },
+    ],
+  },
+} satisfies Record<string, Extract<MapGraphProps, { levels: "tree" }>>;
+
 const goalStates = {
   off: { tone: "off", label: "Off track" },
   risk: { tone: "risk", label: "At risk" },
@@ -422,7 +552,10 @@ export function MapGraphExample({
   phone?: boolean;
 }) {
   return (
-    <div className={styles.stage} data-size={phone ? "phone" : props.variant}>
+    <div
+      className={phone || props.levels !== "tree" ? styles.stage : undefined}
+      data-size={phone ? "phone" : props.variant}
+    >
       <FigureTray title={`Map · ${title}`} icon={Target}>
         <MapGraph {...props} />
       </FigureTray>

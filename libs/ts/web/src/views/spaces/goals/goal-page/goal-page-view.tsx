@@ -93,7 +93,7 @@ export interface GoalPageViewProps extends SceneNavigation {
   checkTabLabel?: string;
   checks: Omit<ChecksTabProps, "onCheck" | "phone">;
   updates: UpdatesTabProps;
-  work: WorkTabProps;
+  work: Omit<WorkTabProps, "mapHref">;
   details: DetailsTabProps;
   onNavigate?: (href: string) => void;
 }
@@ -203,6 +203,7 @@ function GoalPage(input: GoalPageViewProps) {
     navigation.permissions?.has("write_content") && !input.availability;
   const canCheck = isReleased("goal_check_forms", navigation.released);
   const comments = isReleased("comments", navigation.released);
+  const tasksHref = sceneRouteHref(webBase, input, "tasks");
   const scopedWaiting =
     input.waiting?.spaceId === spaceId &&
     input.waiting.goalId === input.goalId &&
@@ -231,7 +232,7 @@ function GoalPage(input: GoalPageViewProps) {
               : undefined,
         }
       : undefined;
-  const props: GoalPageViewProps = {
+  const props: GoalPageViewProps & { work: WorkTabProps } = {
     ...input,
     waiting: scopedWaiting,
     waitingPosition: scopedWaiting ? input.waitingPosition : undefined,
@@ -272,6 +273,10 @@ function GoalPage(input: GoalPageViewProps) {
     },
     work: {
       ...input.work,
+      mapHref:
+        isReleased("goal_map", navigation.released) && tasksHref
+          ? `${tasksHref}?goal=${encodeURIComponent(goalKey)}&view=map`
+          : undefined,
       lanes: input.work.lanes.map((lane) => ({
         ...lane,
         liveHref: link(lane.liveHref),

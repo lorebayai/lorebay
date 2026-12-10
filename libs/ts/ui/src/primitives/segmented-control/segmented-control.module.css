@@ -13,6 +13,33 @@
 .root[data-orientation="vertical"] {
   flex-direction: column;
 }
+.root:has(> .indicator) {
+  position: relative;
+  isolation: isolate;
+}
+.root:has(> .indicator[data-visible]) {
+  --segmented-control-item-checked-background: transparent;
+  --segmented-control-item-checked-shadow: none;
+}
+.indicator {
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  left: 0;
+  inline-size: var(--segmented-control-indicator-width, 0);
+  block-size: var(--segmented-control-indicator-height, 0);
+  border-radius: var(--segmented-control-item-rounded);
+  background: var(--segmented-control-selected-background-color);
+  box-shadow: var(--shadow-control);
+  pointer-events: none;
+  transform: translate(
+    var(--segmented-control-indicator-left, 0),
+    var(--segmented-control-indicator-top, 0)
+  );
+}
+.indicator:not([data-visible]) {
+  visibility: hidden;
+}
 .item {
   text-rendering: inherit;
   box-sizing: border-box;

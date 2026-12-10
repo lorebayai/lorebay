@@ -208,6 +208,7 @@ import type { AgentStoryRecord } from "./agent-view-story";
 import type { SpaceData } from "./space-settings-story";
 import { rosterFixtures } from "./space-members";
 import { addressedGoal } from "./space-goals";
+import { hasGoalMapSample } from "./goal-map";
 import {
   cards,
   hasUnseenChanges,
@@ -462,6 +463,7 @@ export function backInStory(fallback: () => void) {
 
 type StoryHistory = {
   sampleDestination?: string;
+  previousDestination?: string;
   lastSpace?: string;
   backToStoryEntry?: boolean;
   sampleSearch?: undefined;
@@ -521,6 +523,7 @@ export function useSpaceStoryNavigation(initialSpace?: string) {
     const next: StoryHistory = {
       ...entry,
       sampleDestination: href,
+      previousDestination: replace ? entry?.previousDestination : previous,
       sampleSearch: undefined,
       backToStoryEntry: replace ? entry?.backToStoryEntry : true,
       lastSpace:
@@ -4429,14 +4432,32 @@ function SpaceStoryRouteBody({
           }}
         />
       );
-    } else if (section === "tasks" && !id)
+    } else if (section === "tasks" && !id) {
+      const mode = url.searchParams.get("view");
+      const goalKey = url.searchParams.get("goal");
+      const mapGoal =
+        mode === "map" && hasGoalMapSample(space, goalKey) ? goalKey : null;
+      const historyEntry = storyHistory();
+      const previous =
+        !searchVisit && historyEntry?.sampleDestination === href
+          ? historyEntry.previousDestination
+          : undefined;
+      const from = previous
+        ? packageRouteAddress(previous, routeScope)?.id
+        : undefined;
+      const fromFile =
+        from === "file" || from === "files" || from === "goal_check_file";
       view = (
         <Tasks
           key={href}
           state={
-            url.searchParams.get("view") === "board"
-              ? "board-default"
-              : "default"
+            mapGoal === "G-1"
+              ? "map"
+              : mapGoal === "G-301"
+                ? "map-none"
+                : mode === "board"
+                  ? "board-default"
+                  : "default"
           }
           addressedSpace={space}
           evidenceFor={evidenceFor}
@@ -4453,10 +4474,10 @@ function SpaceStoryRouteBody({
 
           access={access}
           memberSession={scopeMembers}
-          onBack={onBack}
+          onBack={fromFile ? back : undefined}
         />
       );
-    else if (!id && (section === "activity" || section === "feed"))
+    } else if (!id && (section === "activity" || section === "feed"))
       view = (
         <Feed
           key={space}

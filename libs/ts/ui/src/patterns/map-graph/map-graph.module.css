@@ -10,7 +10,7 @@
   min-inline-size: 0;
 }
 
-:is(.checks, .tasks, .extraTasks) {
+:is(.checks, .tasks, .extraTasks, .tree, .footer > ul) {
   margin-block: 0;
   padding-inline-start: 0;
   list-style: none;
@@ -33,14 +33,14 @@
   overflow-wrap: break-word;
 }
 
-.text strong {
+.text > strong {
   color: var(--color-on-surface);
   font: var(--type-body-md);
   font-weight: 500;
   line-height: 18px;
 }
 
-.text small {
+.text > small {
   color: var(--color-on-surface-muted);
   font: var(--type-body-xs);
 }
@@ -80,7 +80,7 @@
   white-space: pre-wrap;
 }
 
-.node[data-muted] strong {
+.node[data-muted] > .text > strong {
   color: var(--color-on-surface-muted);
   font-weight: 400;
 }
@@ -110,12 +110,12 @@
   overflow-wrap: anywhere;
 }
 
-.more summary {
+.more summary,
+.treeMore > details > summary {
   display: inline-flex;
   align-items: center;
   min-block-size: var(--map-disclosure-height);
   max-inline-size: 100%;
-  padding-inline: var(--space-3xs);
   border-radius: var(--radius-sm);
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
@@ -125,27 +125,37 @@
   list-style: none;
 }
 
-.more summary::-webkit-details-marker {
+.more summary {
+  padding-inline: var(--space-3xs);
+}
+
+.more summary::-webkit-details-marker,
+.treeMore > details > summary::-webkit-details-marker {
   display: none;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .more summary:hover {
+  .more summary:hover,
+  .treeMore > details > summary:hover {
     color: var(--color-on-surface);
   }
 }
 
-.more summary:focus-visible {
+.more summary:focus-visible,
+.treeMore > details > summary:focus-visible {
   outline: var(--space-focus-ring) solid var(--color-primary);
   outline-offset: var(--space-focus-offset);
 }
 
 .more details[open] .showMore,
-.more details:not([open]) .showFewer {
+.more details:not([open]) .showFewer,
+.treeMore > details[open] > summary > .showMore,
+.treeMore > details:not([open]) > summary > .showFewer {
   display: none;
 }
 
-.map[data-variant="outline"] .root {
+.map[data-variant="outline"] .root,
+.treeCanvas > .root {
   padding-block-end: 6px;
 }
 
@@ -158,7 +168,9 @@
   padding-inline-start: var(--space-icon-md);
 }
 
-.map[data-variant="outline"] :is(.check, .task, .more)::before {
+.map[data-variant="outline"] :is(.check, .task, .more)::before,
+.treeNode::before,
+.treeMore > details > summary::before {
   position: absolute;
   inset-block-start: 0;
   inset-inline-start: 0;
@@ -206,12 +218,10 @@
   );
 }
 
-.map[data-variant="graph"] {
+.map[data-variant="graph"] .layout {
   --map-node-center: 18px;
   --map-disclosure-height: var(--map-graph-disclosure-height);
-}
 
-.map[data-variant="graph"] .layout {
   display: grid;
   grid-template-columns: minmax(var(--map-graph-root-width), 0.8fr) minmax(
       0,
@@ -221,18 +231,18 @@
   align-items: start;
 }
 
-.map[data-variant="graph"] :is(.root, .node, .more summary) {
+.map[data-variant="graph"] .layout :is(.root, .node, .more summary) {
   padding-inline: 10px;
   border-radius: var(--map-graph-card-rounded);
   background: var(--color-surface);
   box-shadow: inset 0 0 0 var(--space-border) var(--color-outline);
 }
 
-.map[data-variant="graph"] .node {
+.map[data-variant="graph"] .layout .node {
   padding-block: var(--space-xs);
 }
 
-.map[data-variant="graph"] .root,
+.map[data-variant="graph"] .layout > .root,
 .map[data-variant="graph"] :is(.check, .task, .more) {
   position: relative;
 }
@@ -266,7 +276,8 @@
 }
 
 /* The branch stubs meet the vertical spine halfway between the card columns. */
-.map[data-variant="graph"] :is(.root, .check[data-branch] > .node)::after,
+.map[data-variant="graph"]
+  :is(.layout > .root, .check[data-branch] > .node)::after,
 .map[data-variant="graph"] :is(.check, .task, .more)::before {
   position: absolute;
   inset-block-start: var(--map-node-center);
@@ -275,7 +286,8 @@
   content: "";
 }
 
-.map[data-variant="graph"] :is(.root, .check[data-branch] > .node)::after {
+.map[data-variant="graph"]
+  :is(.layout > .root, .check[data-branch] > .node)::after {
   inset-inline-start: 100%;
 }
 
@@ -340,7 +352,8 @@
     row-gap: var(--map-task-gap);
   }
 
-  .map[data-variant="graph"] :is(.root, .check[data-branch] > .node)::after {
+  .map[data-variant="graph"]
+    :is(.layout > .root, .check[data-branch] > .node)::after {
     inset-block-start: 100%;
     inset-inline-start: var(--map-branch);
     inline-size: 0;
@@ -349,7 +362,7 @@
     border-inline-start: var(--space-border) solid var(--map-connector);
   }
 
-  .map[data-variant="graph"] .root::after {
+  .map[data-variant="graph"] .layout > .root::after {
     block-size: var(--space-sm);
   }
 
@@ -409,5 +422,430 @@
     block-size: var(--space-target-touch);
     content: "";
     transform: translateY(-50%);
+  }
+
+  .treeMore > details > summary {
+    min-block-size: var(--space-target-touch);
+    min-inline-size: var(--space-target-touch);
+  }
+}
+
+.treeCanvas {
+  --map-tree-indent: var(--space-icon-md);
+}
+
+.treeCanvas > .root {
+  overflow-wrap: anywhere;
+}
+
+.tree {
+  margin-inline-start: var(--space-xs);
+}
+
+.treeNode {
+  position: relative;
+  padding-inline-start: var(--map-tree-indent);
+}
+
+.treeNode:not(:last-child)::after,
+.treeMore:has(+ .tree)::after,
+.treeMore > details[open] > summary::after {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  border-inline-start: var(--space-border) solid var(--map-connector);
+  content: "";
+}
+
+.tree[data-empty] > .treeNode::before {
+  display: none;
+}
+
+.cardRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.treeNode > .cardRow > .node {
+  grid-template-columns: auto minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+
+.cardRow > .node > .text {
+  overflow-wrap: inherit;
+}
+
+.cardRow > .node > .text > :where(strong) {
+  font: var(--type-label-md);
+}
+
+.treeCanvas > .root,
+.cardRow > .node > .text > :is(strong, .quote) {
+  text-wrap: balance;
+}
+
+strong.detail {
+  /* The title font sets the separator width. The gutter only clips it. */
+  --map-detail-gap: 0.3em;
+}
+
+strong.detail > span > span::before {
+  inline-size: auto;
+  white-space: pre;
+  content: "· " / "";
+}
+
+strong.detail > span > span:first-child::before {
+  content: none;
+}
+
+.nodeMark {
+  display: flex;
+  grid-area: 1 / 1;
+  color: var(--color-on-surface-subtle);
+}
+
+.linkLabel {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+}
+
+.linkLabel > .detail {
+  grid-column: 2;
+}
+
+strong.detail > span,
+.linkLabel > .detail > span {
+  display: block;
+}
+
+strong.detail > span > span,
+.linkWords {
+  /* The clipped separator gutter stays clear on each line of wrapped text. */
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.detail > span > .linkWords::before {
+  content: none;
+}
+
+.linkIcon {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 1lh;
+  margin-inline-end: var(--space-3xs);
+  color: var(--color-on-surface-muted);
+}
+
+.inlineLink {
+  display: inline-flex;
+  align-items: center;
+  max-inline-size: 100%;
+  vertical-align: middle;
+}
+
+.inlineLink::before {
+  flex: none;
+}
+
+.inlineLink > span {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3xs);
+  min-inline-size: 0;
+}
+
+.text > .badge {
+  justify-self: start;
+  padding-inline: var(--space-2xs);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-sunken);
+}
+
+.links {
+  display: none;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+}
+
+.link {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-content: center;
+  gap: var(--space-2xs);
+  min-block-size: var(--space-icon-sm);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  overflow-wrap: anywhere;
+}
+
+.linkAge {
+  font: inherit;
+}
+
+.link::before,
+.link::after {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-end: 100%;
+  content: "";
+  translate: 0 -50%;
+}
+
+.link::before {
+  inline-size: var(--space-sm);
+  border-block-start: var(--space-border) solid var(--map-connector);
+}
+
+.link::after {
+  border-block: var(--space-2xs) solid transparent;
+  border-inline-start: var(--space-2xs) solid var(--map-connector);
+}
+
+.treeMore {
+  position: relative;
+}
+
+.treeMore:has(+ .tree)::after {
+  inset-inline-start: var(--space-xs);
+}
+
+.treeMore > details {
+  display: grid;
+}
+
+.treeMore > details > summary {
+  position: relative;
+  justify-self: start;
+  margin-inline-start: calc(var(--space-xs) + var(--map-tree-indent));
+}
+
+.treeMore > details > summary::before,
+.treeMore > details[open] > summary::after {
+  inset-inline-start: calc(-1 * var(--map-tree-indent));
+}
+
+.treeMore > details > summary::before {
+  block-size: 50%;
+}
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2xs) var(--space-sm);
+  margin-block-start: var(--space-lg);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  overflow-wrap: anywhere;
+}
+
+.footer > ul {
+  display: grid;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+}
+
+.footer > p {
+  margin: 0;
+}
+
+.footer > ul > li > span {
+  display: inline-flex;
+  margin-inline-end: var(--space-2xs);
+  vertical-align: middle;
+}
+
+.footer > ul > li > strong {
+  color: var(--color-on-surface);
+  font-weight: 500;
+}
+
+.footer > ul > li > small {
+  font: inherit;
+}
+
+@container map-graph (width >= 560px) {
+  .map[data-variant="graph"] .treeFrame {
+    --map-disclosure-height: var(--map-graph-disclosure-height);
+
+    position: relative;
+  }
+
+  .map[data-variant="graph"] .treeCanvas > .root,
+  .map[data-variant="graph"] .cardRow > .node,
+  .map[data-variant="graph"] .treeMore > details > summary {
+    padding-inline: 10px;
+    border-radius: var(--map-graph-card-rounded);
+    background: var(--color-surface);
+    box-shadow: inset 0 0 0 var(--space-border) var(--color-outline);
+  }
+
+  .map[data-variant="graph"] .treeFrame[data-overflow-start]::before,
+  .map[data-variant="graph"] .treeFrame[data-overflow-end]::after {
+    position: absolute;
+    z-index: 1;
+    inset-block: 0;
+    inline-size: var(--space-border);
+    background: var(--color-outline);
+    pointer-events: none;
+    content: "";
+  }
+
+  .map[data-variant="graph"] .treeFrame[data-overflow-start]::before {
+    inset-inline-start: 0;
+  }
+
+  .map[data-variant="graph"] .treeFrame[data-overflow-end]::after {
+    inset-inline-end: 0;
+  }
+
+  .map[data-variant="graph"] .treeScroll {
+    overflow-x: auto;
+    overscroll-behavior-inline: contain;
+  }
+
+  .map[data-variant="graph"] .treeScroll:focus-visible {
+    outline: var(--space-focus-ring) solid var(--color-primary);
+    outline-offset: var(--space-focus-offset);
+  }
+
+  .map[data-variant="graph"] .treeCanvas {
+    inline-size: max-content;
+    min-inline-size: 100%;
+  }
+
+  .map[data-variant="graph"] .treeCanvas > .root {
+    position: relative;
+    inline-size: fit-content;
+    max-inline-size: 100cqi;
+    margin-inline: auto;
+    padding-block-end: 0;
+  }
+
+  .map[data-variant="graph"] .tree {
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    inline-size: max-content;
+    margin-inline: auto;
+    padding-block-start: var(--space-md);
+  }
+
+  .map[data-variant="graph"] .treeNode {
+    flex: none;
+    padding-inline: var(--space-2xs);
+  }
+
+  .map[data-variant="graph"] .treeNode::before {
+    inset-block-start: calc(-1 * var(--space-xs));
+    inset-inline: 0;
+    inline-size: auto;
+    block-size: 0;
+    border-inline-start: 0;
+    border-radius: 0;
+  }
+
+  .map[data-variant="graph"] .treeNode:first-child::before {
+    inset-inline-start: 50%;
+  }
+
+  .map[data-variant="graph"] .treeNode:last-child::before {
+    inset-inline-end: calc(50% - var(--space-border));
+  }
+
+  .map[data-variant="graph"] .treeNode::after {
+    position: absolute;
+    inset-block: calc(-1 * var(--space-xs)) 100%;
+    inset-inline-start: 50%;
+    border-inline-start: var(--space-border) solid var(--map-connector);
+    content: "";
+  }
+
+  .map[data-variant="graph"] .tree[data-empty] > .treeNode::after {
+    display: none;
+  }
+
+  .map[data-variant="graph"] .cardRow {
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+  }
+
+  .map[data-variant="graph"] .cardRow > .node {
+    position: relative;
+    grid-column: 2;
+    align-self: stretch;
+    min-inline-size: 0;
+    max-inline-size: var(--map-graph-tree-card-width);
+    padding-block: var(--space-xs);
+  }
+
+  .map[data-variant="graph"] .links {
+    display: grid;
+    grid-column: 3;
+    justify-self: start;
+    padding-inline-start: var(--space-sm);
+  }
+
+  .map[data-variant="graph"] .inlineLink {
+    display: none;
+  }
+
+  .map[data-variant="graph"]
+    .treeCanvas
+    > .root:has(+ .tree:not([data-empty]))::after,
+  .map[data-variant="graph"]
+    .treeNode:has(> .tree, > .treeMore)
+    > .cardRow
+    > .node::after,
+  .map[data-variant="graph"] .treeMore > details[open] > summary::after {
+    position: absolute;
+    inset-block: 100% auto;
+    inset-inline-start: 50%;
+    block-size: var(--space-xs);
+    border-inline-start: var(--space-border) solid var(--map-connector);
+    content: "";
+  }
+
+  .map[data-variant="graph"] .treeMore {
+    margin-block-start: var(--space-xs);
+  }
+
+  .map[data-variant="graph"] .treeMore:last-child {
+    padding-block-end: calc(
+      var(--space-focus-ring) + var(--space-focus-offset)
+    );
+  }
+
+  /* The visible branch runs around the disclosure and its folded children. */
+  .map[data-variant="graph"] .treeMore:has(+ .tree)::before {
+    position: absolute;
+    inset-block: calc(-1 * var(--space-2xs))
+      calc(-1 * (var(--space-xs) + var(--space-border)));
+    inset-inline: calc(-1 * var(--space-2xs)) calc(50% - var(--space-border));
+    border-block: var(--space-border) solid var(--map-connector);
+    border-inline-start: var(--space-border) solid var(--map-connector);
+    pointer-events: none;
+    content: "";
+  }
+
+  .map[data-variant="graph"] .treeMore > details > summary {
+    justify-self: center;
+    margin-inline-start: 0;
+  }
+
+  .map[data-variant="graph"] .treeMore > details > summary::before,
+  .map[data-variant="graph"] .treeMore:has(+ .tree)::after {
+    display: none;
+  }
+}
+
+@container map-graph (width < 12rem) {
+  .treeCanvas {
+    --map-tree-indent: calc(var(--space-sm) + var(--space-3xs));
   }
 }

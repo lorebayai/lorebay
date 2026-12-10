@@ -6,6 +6,10 @@ The Tasks list screen's text wireframes, one state per heading. [Tasks screens](
 
 Crew launch’s tasks are grouped by whose move it is. Each row gives the task title, agent, one reason and state with its age. Open it for its key, sponsor, goal, deliverable and reported steps.
 
+On a phone, the Tasks title takes its own row. When view choices are
+available, they fill the next row in equal segments. The selected choice is
+raised.
+
 Stories in Storybook
 
 - Tasks list

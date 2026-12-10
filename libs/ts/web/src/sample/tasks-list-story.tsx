@@ -1,6 +1,7 @@
 "use client";
 
 import type { DecisionDetails } from "../views/spaces/requests/request";
+import { isReleased } from "../capabilities";
 import { everySurface, sampleNavigation } from "./frame";
 import { matchRoute, routePath } from "../routes";
 
@@ -89,6 +90,7 @@ import {
 } from "../views/spaces/tasks/task-page/decision-dialogs";
 import { DirectoryStory } from "./directory-story";
 import { GoalTermsOwner, goalWithFileTombstones } from "./goal-findings";
+import { goalMapSample } from "./goal-map";
 import { addressedGoal, listGoalFixtures } from "./space-goals";
 import {
   applyVerdict,
@@ -204,6 +206,15 @@ function TasksListScenario({
   const space = addressedSpace ?? (state === "ops-working" ? "ops" : "crew");
   const viewerFixture = state === "viewer" || state === "empty-viewer";
   const board = story.includes("board");
+  const map =
+    state === "map"
+      ? goalMapSample("G-1")
+      : state === "map-none"
+        ? goalMapSample("G-301")
+        : undefined;
+  const goal = map && { key: map.goal.key, title: map.goal.title };
+  const scopeTasks = (records: readonly Task[]) =>
+    goal ? records.filter((task) => task.goal === goal.key) : records;
   const [status, setStatus] = useState(() =>
     incomingAccess?.availability === "offline"
       ? "offline"
@@ -277,8 +288,9 @@ function TasksListScenario({
   };
   const resultReviewers = taskReviewers(space, reader, session.state);
   const [initialTasks] = useState(() => {
-    const initial =
-      roomTasks ?? listTaskFixtures(state, authority, addressedSpace);
+    const initial = scopeTasks(
+      roomTasks ?? listTaskFixtures(state, authority, addressedSpace),
+    );
     return state === "accept"
       ? initial.map((task) =>
           task.key === "T-19"
@@ -289,7 +301,7 @@ function TasksListScenario({
   });
   const [{ tasks: localTasks, results: localResults }, setData] =
     useState<TaskStoryData>(() => ({ tasks: initialTasks, results: {} }));
-  const savedTasks = roomTasks ?? localTasks;
+  const savedTasks = roomTasks ? scopeTasks(roomTasks) : localTasks;
   const results =
     space === "crew" && roomTasks
       ? crewTaskResultHistory(session.state?.results)
@@ -331,7 +343,7 @@ function TasksListScenario({
     (): TasksListAddress => {
       if (restoredAddress) return restoredAddress;
       const next: TasksListAddress = {
-        mode: board ? "board" : "list",
+        mode: map ? "map" : board ? "board" : "list",
         groupBy: state === "agent" || state === "goal" ? state : "status",
         query: state === "no-match" ? "budget handoff" : "",
         filters: outcomeStatus
@@ -348,7 +360,7 @@ function TasksListScenario({
         sort: "priority",
       };
       const first =
-        !board && !phone && state !== "result-fold"
+        !board && !phone && state !== "result-fold" && !state.startsWith("map")
           ? orderedTasks(tasks, next, reader).find(
               ({ waiter }) => waiter === reader,
             )
@@ -785,9 +797,19 @@ function TasksListScenario({
         />
       </GoalTermsOwner.Provider>
     );
+  const navigation = sampleNavigation(
+    { ...frame, ...(routedFrame ?? readerFrame) },
+    navigate,
+    canAct,
+  );
+  const mapped =
+    address.mode === "map" &&
+    Boolean(goal && map) &&
+    isReleased("goal_map", navigation.released);
   const phonePrompt =
     phone &&
     canAct &&
+    !mapped &&
     !!tasks.length &&
     !tasks.some(({ key }) => key === address.record) &&
     prompt ? (
@@ -870,11 +892,7 @@ function TasksListScenario({
           )}
           {spaceMenu.overlay}
           <TasksListView
-            navigation={sampleNavigation(
-              { ...frame, ...(routedFrame ?? readerFrame) },
-              navigate,
-              canAct,
-            )}
+            navigation={navigation}
             namespace={world.org.slug}
             spaceId={space}
             spaceSlug={
@@ -892,7 +910,7 @@ function TasksListScenario({
             }
             tasks={tasks}
             sample={
-              !tasks.length
+              !goal && !tasks.length
                 ? listTaskFixtures("default").filter(({ key }) =>
                     ["T-22", "T-19", "T-67"].includes(key),
                   )
@@ -900,6 +918,8 @@ function TasksListScenario({
             }
             agentNames={crewAgentNames}
             goals={goals}
+            goal={goal}
+            map={map}
             address={address}
             prompt={prompt}
             receipt={receipt}
@@ -1233,7 +1253,7 @@ function TasksListScenario({
                 <Fragment key={task.key}>
                   <TaskRecordStory
                     state={fixtureState(task, state)}
-                    compact={address.mode}
+                    compact={address.mode === "board" ? "board" : "list"}
                     availability={access.availability}
                     unavailableReason={unavailableReason}
                     phone={phone}

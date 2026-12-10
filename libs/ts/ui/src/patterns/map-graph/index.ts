@@ -5,3 +5,8 @@ export type {
   MapGraphProps,
   MapGraphTask,
 } from "./map-graph";
+export type {
+  MapGraphFooterItem,
+  MapGraphLink,
+  MapGraphNode,
+} from "./map-graph-tree";

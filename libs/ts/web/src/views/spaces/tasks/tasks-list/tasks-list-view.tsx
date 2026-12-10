@@ -2,7 +2,9 @@
 
 import {
   NamedOrderMotion,
+  motionReduced,
   sameFilters,
+  scrollContainer,
   useNamedOrderMotion,
 } from "../../../../shell/list-motion";
 import { FrameWebBase } from "../../../../shell/app-frame";
@@ -24,6 +26,7 @@ import { Notice } from "@lorebay/ui/notice";
 import type { DragPreview, ReviewMove } from "@lorebay/ui/review-drag";
 import {
   SegmentedControl,
+  SegmentedControlIndicator,
   SegmentedControlItem,
 } from "@lorebay/ui/segmented-control";
 import {
@@ -42,9 +45,17 @@ import {
   NoListMatches,
   OfflineNotice,
 } from "../../../../shell/state-view";
-import { useContext, useRef, useState, type ReactNode } from "react";
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { keepTogether } from "../../space-words";
 import { BoardSort } from "../tasks-board/board-sort";
+import { GoalMapView, type GoalMap } from "../tasks-board/goal-map-view";
 import type { FoldPreference, GroupBy } from "../tasks-board/kanban-board";
 import type { ShelfGoalRecord } from "../tasks-board/shelves";
 import { TasksBoardView } from "../tasks-board/tasks-board-view";
@@ -66,7 +77,7 @@ import {
 import css from "./tasks-list-view.module.css";
 
 export interface TasksListAddress {
-  mode: "list" | "board";
+  mode: "list" | "board" | "map";
   groupBy: GroupBy;
   query: string;
   filters: FilterSelections;
@@ -103,7 +114,9 @@ interface TasksListCommonProps extends SceneNavigation {
   foldedResults?: readonly string[];
   viewed?: readonly TaskResultBinding[];
   checked?: Readonly<Record<string, readonly CheckPipState[]>>;
-  goalScoped?: boolean;
+  /** Scopes the page to one goal; the caller passes only its tasks. */
+  goal?: { key: string; title: string };
+  map?: GoalMap;
   initialReviewExpanded?: boolean;
   initiallyFolded?: boolean;
   previewDrag?: DragPreview;
@@ -132,6 +145,74 @@ export type TasksListViewProps = TasksListCommonProps &
     | ({ presentation?: "page" } & TasksListBoardProps)
     | ({ presentation: "side-panel" } & Partial<TasksListBoardProps>)
   );
+
+type TasksMode = TasksListAddress["mode"];
+
+function TasksViewSwitch({
+  phone,
+  mode,
+  board,
+  map,
+  onMode,
+}: {
+  phone: boolean;
+  mode: TasksMode;
+  board: boolean;
+  map: boolean;
+  onMode: (mode: TasksMode) => void;
+}) {
+  const indicator = useRef<HTMLSpanElement>(null);
+  const [pointerRequest, setPointerRequest] = useState<{
+    from: TasksMode;
+    to: TasksMode;
+  }>();
+  const slide = pointerRequest?.to === mode;
+
+  useEffect(() => {
+    if (!pointerRequest || mode === pointerRequest.from) return;
+    const animation = slide ? indicator.current?.getAnimations()[0] : undefined;
+    const clear = () => {
+      setPointerRequest((current) =>
+        current === pointerRequest ? undefined : current,
+      );
+    };
+    void (animation?.finished ?? Promise.resolve()).then(clear, clear);
+  }, [mode, pointerRequest, slide]);
+
+  return (
+    <SegmentedControl
+      className={css.viewSwitch}
+      data-phone={phone || undefined}
+      data-slide={slide || undefined}
+      size="page-action"
+      aria-label="Task view"
+      value={mode}
+      onValueChange={(value, details) => {
+        if (
+          (value !== "list" && value !== "board" && value !== "map") ||
+          value === mode
+        )
+          return;
+        const animate =
+          ["mouse", "touch", "pen"].includes(details.source) &&
+          !motionReduced() &&
+          !indicator.current?.closest('[data-motion="reduce"]');
+        setPointerRequest(animate ? { from: mode, to: value } : undefined);
+        onMode(value);
+      }}
+    >
+      <SegmentedControlIndicator
+        ref={indicator}
+        className={css.viewIndicator}
+      />
+      <SegmentedControlItem value="list">List</SegmentedControlItem>
+      {board && (
+        <SegmentedControlItem value="board">Board</SegmentedControlItem>
+      )}
+      {map && <SegmentedControlItem value="map">Map</SegmentedControlItem>}
+    </SegmentedControl>
+  );
+}
 
 function TaskPromptAction({
   prompt,
@@ -393,7 +474,7 @@ export function TasksListView(props: TasksListViewProps) {
   );
   return (
     <ScopedTasksList
-      key={sceneScopeKey(props)}
+      key={sceneScopeKey(props, props.goal?.key)}
       {...props}
       webBase={base}
       tasks={tasks}
@@ -425,7 +506,8 @@ function ScopedTasksList(props: TasksListViewProps) {
     foldedResults = [],
     viewed,
     checked,
-    goalScoped,
+    goal,
+    map,
     initialReviewExpanded,
     initiallyFolded,
     previewDrag,
@@ -442,11 +524,24 @@ function ScopedTasksList(props: TasksListViewProps) {
     onBack,
   } = props;
   const sidePanel = props.presentation === "side-panel";
+  const boardReleased = isReleased("board", navigation.released);
+  const mapReleased = isReleased("goal_map", navigation.released);
+  const mapAvailable =
+    !sidePanel && state !== "error" && mapReleased && !!goal && !!map;
+  const mapped = mapAvailable && address.mode === "map";
+  const board = !sidePanel && boardReleased && address.mode === "board";
+  const viewMode = mapped ? "map" : board ? "board" : "list";
+  const title = goal ? `Tasks · ${goal.key} ${goal.title}` : "Tasks";
   const surface = {
     className: css.page,
     "data-phone": phone || undefined,
     "data-presentation": props.presentation ?? "page",
   };
+  const page = useRef<HTMLElement>(null);
+  const positions = useRef(new Map<TasksMode, number>());
+  const restore = useRef<{ from: TasksMode; to: TasksMode } | undefined>(
+    undefined,
+  );
   const origin = useRef<HTMLElement>(null);
   const acceptedBatches = useRef(new Set<string>());
   const [submittedBatch, setSubmittedBatch] = useState<string>();
@@ -455,6 +550,21 @@ function ScopedTasksList(props: TasksListViewProps) {
     intent: orderIntent,
     select: selectOrder,
   } = useNamedOrderMotion(address.sort);
+
+  // The Board sizes itself in a child layout effect before the page restores its position.
+  useLayoutEffect(() => {
+    const request = restore.current;
+    if (!request || viewMode === request.from) return;
+    restore.current = undefined;
+    if (viewMode !== request.to || !page.current) return;
+    const top =
+      positions.current.get(request.to) ?? positions.current.get(request.from);
+    if (top === undefined) return;
+    const scroller = scrollContainer(page.current);
+    if (scroller && scroller.scrollHeight > scroller.clientHeight)
+      scroller.scrollTo({ top, behavior: "instant" });
+  }, [viewMode]);
+
   if (state === "unknown" || state === "no-access")
     return (
       <AddressStateView
@@ -469,7 +579,7 @@ function ScopedTasksList(props: TasksListViewProps) {
   if (state === "loading")
     return (
       <section {...surface}>
-        {!sidePanel && <Header title="Tasks" />}
+        {!sidePanel && <Header title={title} />}
         <div role="status" aria-busy="true" aria-label="Loading tasks">
           {[1, 2, 3].map((row) => (
             <Skeleton key={row} shape="block" />
@@ -482,14 +592,12 @@ function ScopedTasksList(props: TasksListViewProps) {
     state !== "ready" ||
     !!blockedReason ||
     !navigation.permissions?.has("write_content");
-  const boardReleased = isReleased("board", navigation.released);
   const canOpen = (key: string) =>
     Boolean(sceneRouteHref(webBase, props, "task", key));
   const size = phone ? "touch" : "lg";
   const selected = sidePanel
     ? undefined
     : tasks.find(({ key }) => key === address.record && canOpen(key));
-  const board = !sidePanel && boardReleased && address.mode === "board";
   const search = address.query.trim().toLocaleLowerCase();
   const goalKeys = goalFilterKeys(tasks);
   const group = address.filters.group?.at(-1);
@@ -552,7 +660,7 @@ function ScopedTasksList(props: TasksListViewProps) {
       />
     );
   }
-  const promptAction = !unavailable && prompt && (
+  const promptAction = !mapped && !unavailable && prompt && (
     <TaskPromptAction
       prompt={prompt}
       phone={phone}
@@ -560,7 +668,7 @@ function ScopedTasksList(props: TasksListViewProps) {
     />
   );
   const filterFields = filterKeys
-    .filter((key) => key !== "goal" || !goalScoped)
+    .filter((key) => key !== "goal" || !goal)
     .map((id) => ({
       id,
       label: filterNames[id],
@@ -597,7 +705,7 @@ function ScopedTasksList(props: TasksListViewProps) {
       </Button>
     </div>
   );
-  const controls = tasks.length > 0 && (
+  const controls = !mapped && tasks.length > 0 && (
     <>
       <div
         data-section-search=""
@@ -965,6 +1073,8 @@ function ScopedTasksList(props: TasksListViewProps) {
         action={{ label: "Try again", onClick: onRetry }}
         pose="error"
       />
+    ) : mapped ? (
+      <GoalMapView map={map} phone={phone} />
     ) : !tasks.length ? (
       empty
     ) : !ordered.length ? (
@@ -1014,33 +1124,34 @@ function ScopedTasksList(props: TasksListViewProps) {
     );
 
   return (
-    <section {...surface}>
+    <section {...surface} ref={page}>
       {blockedReason && state !== "offline" && readOnlyNotice && (
         <div className={css.readOnlyBanner}>{readOnlyNotice}</div>
       )}
       {!sidePanel && (
         <Header
-          title="Tasks"
+          title={title}
           detail={phone && changesAction}
           reflowTitle
           actions={
             <>
-              {tasks.length > 0 && boardReleased && (
-                <SegmentedControl
-                  aria-label="Task view"
-                  className={css.viewSwitch}
-                  value={board ? "board" : "list"}
-                  onValueChange={(value) => {
-                    if (value === "list" || value === "board")
-                      onAddress({ ...address, mode: value });
-                  }}
-                >
-                  <SegmentedControlItem value="list">List</SegmentedControlItem>
-                  <SegmentedControlItem value="board">
-                    Board
-                  </SegmentedControlItem>
-                </SegmentedControl>
-              )}
+              {state !== "error" &&
+                (tasks.length > 0 || mapAvailable) &&
+                (boardReleased || mapAvailable) && (
+                  <TasksViewSwitch
+                    phone={phone}
+                    mode={viewMode}
+                    board={boardReleased}
+                    map={mapAvailable}
+                    onMode={(mode) => {
+                      const scroller =
+                        page.current && scrollContainer(page.current);
+                      positions.current.set(viewMode, scroller?.scrollTop ?? 0);
+                      restore.current = { from: viewMode, to: mode };
+                      onAddress({ ...address, mode });
+                    }}
+                  />
+                )}
               {!phone && !!tasks.length && promptAction}
             </>
           }

@@ -20,7 +20,7 @@
 .header[data-title-reflow] {
   container: page-header / inline-size;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: var(--space-header-title-columns, minmax(0, 1fr) auto);
 }
 @container page-header (width < 14rem) {
   .header[data-title-reflow] > div {

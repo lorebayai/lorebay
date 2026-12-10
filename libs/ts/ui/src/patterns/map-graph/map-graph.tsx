@@ -2,6 +2,11 @@ import { CircleDashed } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 import { Icon } from "../../icon";
 import { Figure, type FigureProps } from "../figure";
+import {
+  TreeLevels,
+  type MapGraphFooterItem,
+  type MapGraphNode,
+} from "./map-graph-tree";
 import styles from "./map-graph.module.css";
 
 export interface MapGraphCheck {
@@ -32,6 +37,8 @@ export interface MapGraphLabels {
   caption: string;
   columns: { check: string; state: string; tasks: string };
   noTasks: string;
+  treeCaption: string;
+  treeColumns: { name: string; detail: string; links: string };
 }
 
 export const mapGraphLabels: MapGraphLabels = {
@@ -42,20 +49,34 @@ export const mapGraphLabels: MapGraphLabels = {
   caption: "Each check and its tasks",
   columns: { check: "Check", state: "State", tasks: "Tasks" },
   noTasks: "None yet",
+  treeCaption: "Each node and its links",
+  treeColumns: { name: "Name", detail: "Detail", links: "Links" },
 };
 
-export type MapGraphProps = Omit<
+type MapGraphFigureProps = Omit<
   FigureProps,
   "children" | "legend" | "table"
 > & {
   root: ReactNode;
-  checks: readonly MapGraphCheck[];
-  tasks: readonly MapGraphTask[];
   variant?: "graph" | "outline";
-  /** Maximum tasks visible under each check before disclosure. Defaults to three. */
-  limit?: number;
   labels?: Partial<MapGraphLabels>;
 };
+
+export type MapGraphProps = MapGraphFigureProps &
+  (
+    | {
+        levels?: "checks";
+        checks: readonly MapGraphCheck[];
+        tasks: readonly MapGraphTask[];
+        /** Maximum tasks visible under each check before disclosure. Defaults to three. */
+        limit?: number;
+      }
+    | {
+        levels: "tree";
+        nodes: readonly MapGraphNode[];
+        footer?: { label: string; items: readonly MapGraphFooterItem[] };
+      }
+  );
 
 function NodeDetail({
   detail,
@@ -169,7 +190,8 @@ function CheckNode({
   );
 }
 
-export function MapGraph({
+function CheckLevels({
+  levels,
   root,
   checks,
   tasks,
@@ -177,7 +199,7 @@ export function MapGraph({
   limit = 3,
   labels,
   ...figure
-}: MapGraphProps) {
+}: Extract<MapGraphProps, { levels?: "checks" }>) {
   const text = { ...mapGraphLabels, ...labels };
   const branches = checks.map((check) => ({
     id: `check-${check.id}`,
@@ -240,7 +262,7 @@ export function MapGraph({
 
   return (
     <Figure {...figure} table={table}>
-      <div className={styles.map} data-variant={variant}>
+      <div className={styles.map} data-variant={variant} data-levels={levels}>
         <div className={styles.layout}>
           <div className={styles.root}>{root}</div>
           <ul className={styles.checks} role="list">
@@ -271,5 +293,13 @@ export function MapGraph({
         </div>
       </div>
     </Figure>
+  );
+}
+
+export function MapGraph(props: MapGraphProps) {
+  return props.levels === "tree" ? (
+    <TreeLevels {...props} />
+  ) : (
+    <CheckLevels {...props} />
   );
 }
