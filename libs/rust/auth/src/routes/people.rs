@@ -20,6 +20,13 @@ use crate::problem::{
     internal, not_found, person_only, person_problem, read_json, refused, tenant_problem,
 };
 
+pub(crate) const TENANT_PERSONAL_NAMESPACE: ErrorCode = ErrorCode {
+    code: "tenant.personal_namespace",
+    status: 409,
+    title: "Personal namespace",
+    exit_code: 1,
+};
+
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct PersonPath {
@@ -124,12 +131,6 @@ const PERSON_USERS_FILE: ErrorCode = ErrorCode {
     title: "Users file",
     exit_code: 1,
 };
-const TENANT_PERSONAL_NAMESPACE: ErrorCode = ErrorCode {
-    code: "tenant.personal_namespace",
-    status: 409,
-    title: "Personal namespace",
-    exit_code: 1,
-};
 
 fn validate_patch_body(
     object: Map<String, Value>,
@@ -215,7 +216,7 @@ fn invalid_field(
         .build()
 }
 
-fn person_response(
+pub(super) fn person_response(
     person: Person,
     role: Option<String>,
 ) -> Result<PersonResponse, ProblemResponse> {

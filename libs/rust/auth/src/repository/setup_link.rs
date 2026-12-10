@@ -1,9 +1,12 @@
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::{ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
+    QueryOrder, QuerySelect,
+};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::entity::setup_link::{Column, Entity, Model};
+use crate::entity::setup_link::{ActiveModel, Column, Entity, Model};
 
 pub(crate) const CODE_LABEL: &str = "setup-link";
 
@@ -33,6 +36,40 @@ impl<C: ConnectionTrait> SetupLinkRepository<'_, C> {
             .order_by_asc(Column::CreatedAt)
             .one(self.connection)
             .await
+    }
+
+    pub async fn lock_by_tenant_and_email_key(
+        &self,
+        tenant_id: Uuid,
+        email_key: &str,
+    ) -> Result<Option<Model>, DbErr> {
+        let query = Entity::find()
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::EmailKey.eq(email_key));
+        let query = if self.connection.get_database_backend() == DbBackend::Postgres {
+            query.lock_exclusive()
+        } else {
+            query
+        };
+        query.one(self.connection).await
+    }
+
+    pub async fn lock_in_tenant(&self, tenant_id: Uuid, id: Uuid) -> Result<Option<Model>, DbErr> {
+        let query = Entity::find_by_id(id).filter(Column::TenantId.eq(tenant_id));
+        let query = if self.connection.get_database_backend() == DbBackend::Postgres {
+            query.lock_exclusive()
+        } else {
+            query
+        };
+        query.one(self.connection).await
+    }
+
+    pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
+        model.insert(self.connection).await
+    }
+
+    pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {
+        model.update(self.connection).await
     }
 
     pub async fn delete_in_tenant(&self, tenant_id: Uuid) -> Result<(), DbErr> {

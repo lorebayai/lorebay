@@ -27,7 +27,7 @@ use crate::{AuthState, PeopleSource};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum OrgRole {
+pub enum OrgRole {
     Admin,
     Member,
 }
@@ -37,6 +37,14 @@ impl OrgRole {
         match self {
             Self::Admin => "admin",
             Self::Member => "member",
+        }
+    }
+
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        match value {
+            "admin" => Some(Self::Admin),
+            "member" => Some(Self::Member),
+            _ => None,
         }
     }
 }
@@ -180,7 +188,7 @@ impl WriteMode {
     }
 }
 
-enum ClaimedWrite {
+pub(crate) enum ClaimedWrite {
     Fresh(Option<FreshRun>),
     Recorded(RecordedOutcome),
 }
@@ -274,7 +282,7 @@ fn build_keyed_write(
         .build())
 }
 
-async fn begin_and_claim(
+pub(crate) async fn begin_and_claim(
     state: &AuthState,
     keyed: Option<&KeyedWrite>,
 ) -> Result<(DatabaseTransaction, ClaimedWrite), PeopleError> {
@@ -615,7 +623,7 @@ fn status_from_u16(status: u16) -> Result<StatusCode, PeopleError> {
         .map_err(|error| PeopleError::Internal(anyhow::anyhow!("invalid recorded status: {error}")))
 }
 
-async fn rollback(tx: DatabaseTransaction, action: &'static str) {
+pub(crate) async fn rollback(tx: DatabaseTransaction, action: &'static str) {
     if let Err(error) = tx.rollback().await {
         tracing::warn!(%error, action, "could not roll back transaction");
     }

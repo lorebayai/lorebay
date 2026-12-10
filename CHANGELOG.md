@@ -16,6 +16,11 @@ that depends on a crate under `libs/rust/` can observe.
 - Internal-only OAuth consent read at
   `GET /v1/me/sign-in-requests/authorize` and connect/cancel decisions at
   `POST /v1/namespaces/<namespace>/sign-ins`, behind `release.oauth`.
+- Setup links: `create_setup_link` gives or renews one for a tenant and address
+  (72 hours by default); `GET /v1/me/setup-links/by-code` reads one;
+  `POST /v1/namespaces/<namespace>/people` with `setup_link` accepts it.
+- `create_org` creates an org with its creator as admin and an optional
+  first space, in one entry.
 - Browser sessions and devices (`session` and `device` tables) with
   Internal-only `POST /v1/me/sessions` behind `release.sign_in`, checking
   `Lorebay-Device`, recording `CreateSession`, rotating refresh tokens on
@@ -410,6 +415,11 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** MCP `create_file` requires `size`; `complete_file` takes
   `store_id` and `sent`; `get_file_url` returns an authenticated `download`
   content address.
+- Core's `add_person_as` adds the caller as a person, asking the caller
+  policy and Entitlements.
+- **Breaking:** A later Core operation in a tenant created by the same write
+  entry reuses the first operation's caller-policy approval for the same
+  caller. Entitlements still checks each applicable operation.
 - **Breaking:** remove the legacy agent-file cleanup jobs, tables and
   operations, the server settings `abandoned_file_lifetime_seconds`,
   `orphaned_file_lifetime_seconds` and `file_cleanup_interval_seconds`,

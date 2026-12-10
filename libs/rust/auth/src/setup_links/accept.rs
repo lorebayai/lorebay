@@ -1,0 +1,495 @@
+use anyhow::anyhow;
+use aws_lc_rs::constant_time::verify_slices_are_equal;
+use axum::http::{Method, StatusCode};
+use chrono::{DateTime, Utc};
+use lorebay_core::{
+    Caller, CallerError, Person, PersonDetails, PersonError, TenantError, TenantKind, Write,
+    WriteOperation, lock_tenant_for_person_change, person_by_id, resolve_tenant_slug,
+};
+use lorebay_database::begin_read;
+use lorebay_http::{
+    FreshRun, IdempotencyCaller, IdempotencyKey, KeyedWrite, RecordedOutcome, RequestDigest,
+    RouteCall,
+};
+use lorebay_types::Secret;
+use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
+use thiserror::Error;
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use super::SetupLinkError;
+use crate::domain::access::{AccessError, tenant_kind};
+use crate::domain::account::{OrgJoin, add_linked_person};
+use crate::domain::account_change::read_personal_slug;
+use crate::domain::account_deletion::refuse_deleted_account;
+use crate::domain::people_admin::{ClaimedWrite, PeopleError, begin_and_claim, rollback};
+use crate::domain::primary_key;
+use crate::domain::stored::require_stored_id;
+use crate::domain::write::{PreparedWrite, finish_write};
+use crate::entity::{account, account_person, setup_link};
+use crate::repository::{
+    account::AccountRepository,
+    account_person::AccountPersonRepository,
+    setup_link::{CODE_LABEL, SetupLinkRepository},
+};
+use crate::{AccountFeature, AuthState, OrgRole};
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct Acceptance {
+    pub(crate) link: Uuid,
+    pub(crate) code: Option<Secret<String>>,
+    pub(crate) revision: i32,
+    pub(crate) key: Option<IdempotencyKey>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum Joined {
+    Added(Person),
+    AlreadyIn(Person),
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct Accepted {
+    pub(crate) joined: Joined,
+    pub(crate) org: String,
+    pub(crate) role: Option<String>,
+}
+
+impl Joined {
+    pub(crate) const fn status(&self) -> StatusCode {
+        match self {
+            Self::Added(_) => StatusCode::CREATED,
+            Self::AlreadyIn(_) => StatusCode::OK,
+        }
+    }
+
+    fn person(&self) -> &Person {
+        match self {
+            Self::Added(person) | Self::AlreadyIn(person) => person,
+        }
+    }
+}
+
+impl From<DbErr> for SetupLinkError {
+    fn from(error: DbErr) -> Self {
+        Self::Internal(error.into())
+    }
+}
+
+pub(crate) async fn accept_setup_link(
+    state: &AuthState,
+    account_id: Uuid,
+    namespace: &str,
+    acceptance: Acceptance,
+) -> Result<Accepted, SetupLinkError> {
+    let context = read_context(state, account_id, namespace).await?;
+    let keyed = acceptance
+        .key
+        .map(|key| keyed_acceptance(state, &context, acceptance.link, key))
+        .transpose()?;
+    let (transaction, claimed) = begin_and_claim(state, keyed.as_ref())
+        .await
+        .map_err(|error| match error {
+            PeopleError::Database(error) => error.into(),
+            PeopleError::Idempotency(error) => SetupLinkError::Idempotency(error),
+            error => SetupLinkError::Internal(error.into()),
+        })?;
+    match claimed {
+        ClaimedWrite::Fresh(run) => {
+            accept_fresh(state, transaction, &context, &acceptance, run).await
+        }
+        ClaimedWrite::Recorded(outcome) => replay(state, transaction, &context, outcome).await,
+    }
+}
+
+const ACCEPT_ROUTE: &str = "/v1/namespaces/{namespace}/people";
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct AcceptanceContext {
+    account_id: Uuid,
+    tenant_id: Uuid,
+    caller: Caller,
+}
+
+#[derive(Debug, Error)]
+enum AcceptanceExit {
+    #[error("No Core operation was needed")]
+    NoCoreOperation(Box<Accepted>),
+    #[error(transparent)]
+    Refused(#[from] SetupLinkError),
+}
+
+impl From<anyhow::Error> for AcceptanceExit {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Refused(error.into())
+    }
+}
+
+async fn read_context(
+    state: &AuthState,
+    account_id: Uuid,
+    namespace: &str,
+) -> Result<AcceptanceContext, SetupLinkError> {
+    // Namespace resolution and caller selection must see the same membership snapshot.
+    let transaction = begin_read(state.database.connection()).await?;
+    let tenant = resolve_tenant_slug(&transaction, namespace)
+        .await
+        .map_err(tenant_error)?;
+    if tenant_kind(&transaction, &tenant.id).await? == TenantKind::Personal {
+        return Err(SetupLinkError::PersonalNamespace { name: tenant.name });
+    }
+    if !state
+        .identity
+        .account_store
+        .capabilities()
+        .features
+        .contains(&AccountFeature::SetupLinks)
+    {
+        return Err(SetupLinkError::NotOffered { org: tenant.name });
+    }
+    let tenant_id = require_stored_id(&tenant.id)?;
+    let person_id = account_link(&transaction, account_id, tenant_id)
+        .await?
+        .map_or_else(primary_key, |link| link.person_id);
+    transaction.commit().await?;
+    Ok(AcceptanceContext::builder()
+        .account_id(account_id)
+        .tenant_id(tenant_id)
+        .caller(Caller {
+            person_id: person_id.to_string(),
+            agent_name: None,
+            tenant_id: tenant.id,
+            tenant_kind: TenantKind::Org,
+        })
+        .build())
+}
+
+fn keyed_acceptance(
+    state: &AuthState,
+    context: &AcceptanceContext,
+    link: Uuid,
+    key: IdempotencyKey,
+) -> Result<KeyedWrite, SetupLinkError> {
+    let call = RouteCall::builder()
+        .method(Method::POST.as_str())
+        .route(ACCEPT_ROUTE)
+        .tenant_id(Some(context.tenant_id))
+        .object_ids(vec![context.tenant_id, link])
+        .build();
+    let digest = RequestDigest::route_only(&call).map_err(anyhow::Error::from)?;
+    Ok(KeyedWrite::builder()
+        .caller(IdempotencyCaller::Account(context.account_id))
+        .key(key)
+        .call(call)
+        .digest(digest)
+        .received_at(state.clock.now())
+        .build())
+}
+
+async fn accept_fresh(
+    state: &AuthState,
+    transaction: DatabaseTransaction,
+    context: &AcceptanceContext,
+    acceptance: &Acceptance,
+    fresh: Option<FreshRun>,
+) -> Result<Accepted, SetupLinkError> {
+    let result = async {
+        let outcome = state
+            .library
+            .run_write_in_transaction(&transaction, async |write| {
+                apply_acceptance(write, state, context, acceptance).await
+            })
+            .await;
+        let prepared = match outcome {
+            Ok(outcome) => PreparedWrite::from(outcome),
+            Err(AcceptanceExit::NoCoreOperation(accepted)) => PreparedWrite::empty(*accepted),
+            Err(AcceptanceExit::Refused(error)) => return Err(error),
+        };
+        if let Some(run) = fresh {
+            let joined = &prepared.value.joined;
+            let outcome = RecordedOutcome::builder()
+                .status(joined.status().as_u16())
+                .result_ids(vec![require_stored_id(&joined.person().id)?])
+                .build();
+            run.record(&transaction, &outcome).await?;
+        }
+        Ok(prepared)
+    }
+    .await;
+    finish_write(&state.library, transaction, result, "setup link acceptance").await
+}
+
+async fn apply_acceptance(
+    write: &mut Write<'_>,
+    state: &AuthState,
+    context: &AcceptanceContext,
+    acceptance: &Acceptance,
+) -> Result<Accepted, AcceptanceExit> {
+    authorize(write, &context.caller).await?;
+    let account = lock_account(write.transaction(), context.account_id).await?;
+    let tenant = lock_tenant_for_person_change(write.transaction(), &context.caller.tenant_id)
+        .await
+        .map_err(tenant_error)?;
+    let link = lock_setup_link(write.transaction(), context.tenant_id, acceptance.link).await?;
+    let now = DateTime::<Utc>::from(state.clock.now());
+    check_offer(state, &link, acceptance, &account, now)?;
+    let (joined, role) = join_person(write, context, account, &link).await?;
+    use_link(write.transaction(), link, now).await?;
+    let is_added = matches!(&joined, Joined::Added(_));
+    let accepted = Accepted::builder()
+        .joined(joined)
+        .org(tenant.name)
+        .role(role)
+        .build();
+    if is_added {
+        Ok(accepted)
+    } else {
+        // Core expects a completed operation, but an active member only consumes the link.
+        Err(AcceptanceExit::NoCoreOperation(Box::new(accepted)))
+    }
+}
+
+async fn authorize(write: &mut Write<'_>, caller: &Caller) -> Result<(), SetupLinkError> {
+    write
+        .ask_caller_policy(caller, WriteOperation::AddPerson)
+        .await??;
+    Ok(())
+}
+
+async fn lock_account(
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+) -> Result<account::Model, SetupLinkError> {
+    let account = AccountRepository {
+        connection: transaction,
+    }
+    .lock_share(account_id)
+    .await?;
+    check_account_deletion(transaction, account_id).await?;
+    account.ok_or(SetupLinkError::NotFound)
+}
+
+async fn check_account_deletion(
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+) -> Result<(), SetupLinkError> {
+    refuse_deleted_account(transaction, account_id)
+        .await
+        .map_err(|error| match error {
+            AccessError::AccountDeleted => SetupLinkError::AccountDeleted,
+            error => SetupLinkError::Internal(error.into()),
+        })
+}
+
+async fn lock_setup_link(
+    transaction: &DatabaseTransaction,
+    tenant_id: Uuid,
+    link_id: Uuid,
+) -> Result<setup_link::Model, SetupLinkError> {
+    SetupLinkRepository {
+        connection: transaction,
+    }
+    .lock_in_tenant(tenant_id, link_id)
+    .await?
+    .ok_or(SetupLinkError::NotFound)
+}
+
+fn check_offer(
+    state: &AuthState,
+    link: &setup_link::Model,
+    acceptance: &Acceptance,
+    account: &account::Model,
+    now: DateTime<Utc>,
+) -> Result<(), SetupLinkError> {
+    if link.used_at.is_some() || link.expires_at <= now {
+        return Err(SetupLinkError::Ended);
+    }
+    if acceptance.revision < link.revision {
+        return Err(SetupLinkError::Changed);
+    }
+    if acceptance.revision > link.revision {
+        return Err(SetupLinkError::NotFound);
+    }
+    let eligible = if let Some(email_key) = &link.email_key {
+        account.email_key.as_ref() == Some(email_key) && account.email_verified_at.is_some()
+    } else {
+        acceptance.code.as_ref().is_some_and(|code| {
+            let hash = state
+                .identity
+                .hash_key
+                .keyed_hash(CODE_LABEL, code.expose());
+            verify_slices_are_equal(hash.as_bytes(), link.code_hash.as_bytes()).is_ok()
+        })
+    };
+    if eligible {
+        Ok(())
+    } else {
+        Err(SetupLinkError::NotFound)
+    }
+}
+
+async fn account_link(
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+    tenant_id: Uuid,
+) -> Result<Option<account_person::Model>, DbErr> {
+    AccountPersonRepository {
+        connection: transaction,
+    }
+    .by_account_and_tenant(account_id, tenant_id)
+    .await
+}
+
+async fn join_person(
+    write: &mut Write<'_>,
+    context: &AcceptanceContext,
+    account: account::Model,
+    link: &setup_link::Model,
+) -> Result<(Joined, Option<String>), SetupLinkError> {
+    let person_id = require_stored_id(context.caller.person_id())?;
+    let existing = account_link(write.transaction(), account.id, context.tenant_id).await?;
+    // The caller policy ruled on this person before the locks.
+    if existing
+        .as_ref()
+        .is_some_and(|link| link.person_id != person_id)
+    {
+        return Err(SetupLinkError::Changed);
+    }
+    let name = if let Some(existing) = &existing {
+        let person = person_by_id(
+            write.transaction(),
+            &context.caller.tenant_id,
+            context.caller.person_id(),
+        )
+        .await
+        .map_err(tenant_error)?
+        .ok_or_else(|| anyhow!("missing linked org person"))?;
+        if person.removed_at.is_none() {
+            return Ok((Joined::AlreadyIn(person), existing.role.clone()));
+        }
+        person.name
+    } else {
+        account.name
+    };
+    let username = read_personal_slug(write.transaction(), account.namespace_tenant_id).await?;
+    let role = OrgRole::parse(&link.role).ok_or_else(|| anyhow!("invalid setup-link role"))?;
+    let join = OrgJoin::builder()
+        .account_id(account.id)
+        .tenant_id(context.caller.tenant_id.as_str())
+        .person_id(person_id)
+        .details(PersonDetails::new(username, name)?)
+        .new_link_role(role)
+        .caller(Some(&context.caller))
+        .has_link(existing.is_some())
+        .build();
+    let person = add_linked_person(write, &join)
+        .await
+        .map_err(person_error)?;
+    if existing.is_some() {
+        AccountPersonRepository {
+            connection: write.transaction(),
+        }
+        .set_role(account.id, context.tenant_id, role.as_str())
+        .await?;
+    }
+    Ok((Joined::Added(person), Some(role.as_str().to_owned())))
+}
+
+async fn use_link(
+    transaction: &DatabaseTransaction,
+    link: setup_link::Model,
+    now: DateTime<Utc>,
+) -> Result<(), SetupLinkError> {
+    let mut link = link.into_active_model();
+    link.used_at = Set(Some(now.fixed_offset()));
+    link.updated_at = Set(now.fixed_offset());
+    SetupLinkRepository {
+        connection: transaction,
+    }
+    .update(link)
+    .await?;
+    Ok(())
+}
+
+async fn replay(
+    state: &AuthState,
+    transaction: DatabaseTransaction,
+    context: &AcceptanceContext,
+    outcome: RecordedOutcome,
+) -> Result<Accepted, SetupLinkError> {
+    let result = state
+        .library
+        .run_write_in_transaction(&transaction, async |write| {
+            let accepted = authorize_replay(write, context, outcome).await?;
+            Err::<(), _>(AcceptanceExit::NoCoreOperation(Box::new(accepted)))
+        })
+        .await;
+    rollback(transaction, "setup link replay").await;
+    match result {
+        Err(AcceptanceExit::NoCoreOperation(accepted)) => Ok(*accepted),
+        Err(AcceptanceExit::Refused(error)) => Err(error),
+        Ok(_) => Err(anyhow!("replay must exit without committing").into()),
+    }
+}
+
+async fn authorize_replay(
+    write: &mut Write<'_>,
+    context: &AcceptanceContext,
+    outcome: RecordedOutcome,
+) -> Result<Accepted, SetupLinkError> {
+    let [person_id] = outcome.result_ids.as_slice() else {
+        return Err(anyhow!("invalid setup-link replay result IDs").into());
+    };
+    let caller = Caller {
+        person_id: person_id.to_string(),
+        ..context.caller.clone()
+    };
+    authorize(write, &caller).await?;
+    let transaction = write.transaction();
+    lock_account(transaction, context.account_id).await?;
+    // The tenant lock keeps people changes from splitting the role and person reads.
+    let tenant = lock_tenant_for_person_change(transaction, &caller.tenant_id)
+        .await
+        .map_err(tenant_error)?;
+    let link = account_link(transaction, context.account_id, context.tenant_id)
+        .await?
+        .filter(|link| link.person_id == *person_id)
+        .ok_or(SetupLinkError::NotFound)?;
+    let person = person_by_id(transaction, &caller.tenant_id, caller.person_id())
+        .await
+        .map_err(tenant_error)?
+        .filter(|person| person.removed_at.is_none())
+        .ok_or(SetupLinkError::NotFound)?;
+    let joined = match StatusCode::from_u16(outcome.status) {
+        Ok(StatusCode::CREATED) => Joined::Added(person),
+        Ok(StatusCode::OK) => Joined::AlreadyIn(person),
+        _ => return Err(anyhow!("invalid setup-link replay status").into()),
+    };
+    Ok(Accepted::builder()
+        .joined(joined)
+        .org(tenant.name)
+        .role(link.role)
+        .build())
+}
+
+fn tenant_error(error: TenantError) -> SetupLinkError {
+    match error {
+        TenantError::NotFound => SetupLinkError::NotFound,
+        TenantError::Caller(error) => error.into(),
+        error => SetupLinkError::Internal(error.into()),
+    }
+}
+
+fn person_error(error: anyhow::Error) -> SetupLinkError {
+    match error.downcast::<PersonError>() {
+        Ok(PersonError::Caller(error)) => error.into(),
+        Ok(error) => error.into(),
+        Err(error) => match error.downcast::<CallerError>() {
+            Ok(error) => error.into(),
+            Err(error) => error.into(),
+        },
+    }
+}

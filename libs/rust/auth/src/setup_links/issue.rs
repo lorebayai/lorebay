@@ -1,0 +1,191 @@
+use std::time::Duration;
+
+use aws_lc_rs::rand::fill;
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use chrono::{DateTime, Utc};
+use lorebay_core::{TenantError, TenantKind, lock_tenant_for_person_change};
+use lorebay_types::{Bases, Secret};
+use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
+use url::form_urlencoded::Serializer;
+use uuid::Uuid;
+
+use super::{NewSetupLink, SetupLinkError, SetupLinkGiven};
+use crate::domain::access::tenant_kind;
+use crate::entity::setup_link::{ActiveModel, Model};
+use crate::repository::setup_link::{CODE_LABEL, SetupLinkRepository};
+use crate::sign_up_policy::address::{address_key, normalized_address};
+use crate::{AccountFeature, AuthState};
+
+/// Gives a setup link, or renews the live one for the same tenant and address in place.
+pub async fn create_setup_link(
+    state: &AuthState,
+    mut link: NewSetupLink,
+) -> Result<SetupLinkGiven, SetupLinkError> {
+    if link.lifetime.is_zero() || link.lifetime > SETUP_LINK_MAX_LIFETIME {
+        return Err(SetupLinkError::InvalidLifetime);
+    }
+    link.email = link
+        .email
+        .as_deref()
+        .map(|email| normalized_address(email).ok_or(SetupLinkError::InvalidEmail))
+        .transpose()?;
+    let email_key = link
+        .email
+        .as_deref()
+        .map(|email| address_key(&state.identity.hash_key, email));
+
+    let database = &state.database;
+    let transaction = database.begin_write().await.map_err(anyhow::Error::from)?;
+    lock_offering_org(state, &transaction, link.tenant_id).await?;
+    let given = give_link_in(state, &transaction, link, email_key).await?;
+    database
+        .commit_write(transaction)
+        .await
+        .map_err(anyhow::Error::from)?;
+    Ok(given)
+}
+
+/// Builds the web address for accepting the link by its code.
+pub fn setup_link_address(bases: &Bases, code: &Secret<String>) -> String {
+    let mut query = Serializer::new(String::new());
+    query.append_pair("code", code.expose());
+    let web = bases.web.as_str().trim_end_matches('/');
+    format!("{web}/sign-in/setup?{}", query.finish())
+}
+
+const SETUP_LINK_CODE_BYTES: usize = 32;
+const SETUP_LINK_MAX_LIFETIME: Duration = Duration::from_secs(30 * 24 * 3600);
+
+async fn give_link_in(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    link: NewSetupLink,
+    email_key: Option<String>,
+) -> Result<SetupLinkGiven, SetupLinkError> {
+    let links = SetupLinkRepository::builder()
+        .connection(transaction)
+        .build();
+    let existing = match email_key.as_deref() {
+        Some(key) => links
+            .lock_by_tenant_and_email_key(link.tenant_id, key)
+            .await
+            .map_err(anyhow::Error::from)?,
+        None => None,
+    };
+
+    let now = DateTime::<Utc>::from(state.clock.now());
+    let expires_at = now + link.lifetime;
+    let (row, code) = match existing {
+        Some(row) if row.used_at.is_none() && row.expires_at > now => {
+            let renewed = renew_link(row, &link, now, expires_at)?;
+            (
+                links.update(renewed).await.map_err(anyhow::Error::from)?,
+                None,
+            )
+        }
+        ended => {
+            if let Some(row) = ended {
+                let was_unused = row.used_at.is_none();
+                let mut retired = row.into_active_model();
+                retired.email = Set(None);
+                retired.email_key = Set(None);
+                retired.updated_at = Set(now.fixed_offset());
+                if was_unused {
+                    // The use timestamp also records replacement by a newer link.
+                    retired.used_at = Set(Some(now.fixed_offset()));
+                }
+                links.update(retired).await.map_err(anyhow::Error::from)?;
+            }
+            let mut bytes = [0; SETUP_LINK_CODE_BYTES];
+            fill(&mut bytes).map_err(|_| anyhow::anyhow!("generate setup-link code"))?;
+            let code = URL_SAFE_NO_PAD.encode(bytes);
+            let code_hash = state.identity.hash_key.keyed_hash(CODE_LABEL, &code);
+            let new = new_link(link, email_key, code_hash, now, expires_at);
+            (
+                links.insert(new).await.map_err(anyhow::Error::from)?,
+                Some(Secret::from(code)),
+            )
+        }
+    };
+    Ok(SetupLinkGiven::builder()
+        .id(row.id)
+        .code(code)
+        .revision(row.revision)
+        .expires_at(row.expires_at.to_utc())
+        .build())
+}
+
+async fn lock_offering_org(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    tenant_id: Uuid,
+) -> Result<(), SetupLinkError> {
+    let tenant_id = tenant_id.to_string();
+    let tenant = lock_tenant_for_person_change(transaction, &tenant_id)
+        .await
+        .map_err(|error| match error {
+            TenantError::NotFound => SetupLinkError::NotFound,
+            error => SetupLinkError::Internal(error.into()),
+        })?;
+    if tenant_kind(transaction, &tenant_id)
+        .await
+        .map_err(anyhow::Error::from)?
+        == TenantKind::Personal
+    {
+        return Err(SetupLinkError::PersonalNamespace { name: tenant.name });
+    }
+    if !state
+        .identity
+        .account_store
+        .capabilities()
+        .features
+        .contains(&AccountFeature::SetupLinks)
+    {
+        return Err(SetupLinkError::NotOffered { org: tenant.name });
+    }
+    Ok(())
+}
+
+fn renew_link(
+    row: Model,
+    link: &NewSetupLink,
+    now: DateTime<Utc>,
+    expires_at: DateTime<Utc>,
+) -> Result<ActiveModel, SetupLinkError> {
+    let revision = row.revision;
+    let mut renewed = row.into_active_model();
+    renewed.role = Set(link.role.as_str().into());
+    renewed.issued_by = Set(link.issued_by);
+    renewed.expires_at = Set(expires_at.fixed_offset());
+    renewed.updated_at = Set(now.fixed_offset());
+    if link.offer_changed {
+        renewed.revision = Set(revision
+            .checked_add(1)
+            .ok_or_else(|| anyhow::anyhow!("setup-link revision overflow"))?);
+    }
+    Ok(renewed)
+}
+
+fn new_link(
+    link: NewSetupLink,
+    email_key: Option<String>,
+    code_hash: String,
+    now: DateTime<Utc>,
+    expires_at: DateTime<Utc>,
+) -> ActiveModel {
+    ActiveModel {
+        id: Set(Uuid::now_v7()),
+        tenant_id: Set(link.tenant_id),
+        role: Set(link.role.as_str().into()),
+        email: Set(link.email),
+        email_key: Set(email_key),
+        issued_by: Set(link.issued_by),
+        code_hash: Set(code_hash),
+        revision: Set(1),
+        expires_at: Set(expires_at.fixed_offset()),
+        used_at: Set(None),
+        created_at: Set(now.fixed_offset()),
+        updated_at: Set(now.fixed_offset()),
+    }
+}

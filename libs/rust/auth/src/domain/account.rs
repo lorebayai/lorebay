@@ -4,10 +4,10 @@ use std::slice::from_ref;
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, FixedOffset};
 use lorebay_core::{
-    LibraryState, NewTenant, OperationWriteRecord, Person, PersonDetails, RecordRef, Refs,
+    Caller, LibraryState, NewTenant, OperationWriteRecord, Person, PersonDetails, RecordRef, Refs,
     TenantDetails, TenantKind, TenantSlug, Write, WriteOperation, WriteScope, add_person,
-    create_tenant, delete_memberships_by_accounts, lock_tenant_for_person_change, people_in_tenant,
-    person_by_id, remove_person,
+    add_person_as, create_tenant, delete_memberships_by_accounts, lock_tenant_for_person_change,
+    people_in_tenant, person_by_id, remove_person,
 };
 use lorebay_database::Database;
 use lorebay_types::unix_millis;
@@ -16,6 +16,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::account_change::read_personal_slug;
+use super::people_admin::OrgRole;
 use super::stored::stored_time;
 use super::tenant_deletion::delete_tenant_credentials;
 use super::users::{UsersFileAccountMap, UsersFileAccounts};
@@ -101,6 +102,20 @@ pub(crate) struct PersonalAccountIds {
     pub(crate) person_id: Uuid,
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct OrgJoin<'a> {
+    pub(crate) account_id: Uuid,
+    pub(crate) tenant_id: &'a str,
+    pub(crate) person_id: Uuid,
+    pub(crate) details: PersonDetails,
+    pub(crate) new_link_role: OrgRole,
+    /// Authorizes the add as this caller, who must identify the join's org and person.
+    #[builder(default = None)]
+    pub(crate) caller: Option<&'a Caller>,
+    pub(crate) has_link: bool,
+}
+
 /// Creates the Personal namespace, its person and the account rows in one write and returns the creation time.
 pub(crate) async fn write_personal_account(
     write: &mut Write<'_>,
@@ -143,6 +158,46 @@ pub(crate) fn account_scoped_record(
         kind,
         id,
     )
+}
+
+/// Adds and links the account's person in the org under the locks held by the caller.
+pub(crate) async fn add_linked_person(write: &mut Write<'_>, join: &OrgJoin<'_>) -> Result<Person> {
+    let details = join.details.clone();
+    let person = if let Some(caller) = join.caller {
+        if caller.tenant_kind != TenantKind::Org
+            || require_stored_id(&caller.tenant_id)? != require_stored_id(join.tenant_id)?
+            || require_stored_id(caller.person_id())? != join.person_id
+        {
+            return Err(anyhow::anyhow!(
+                "The caller must match the join's org and person"
+            ));
+        }
+        add_person_as(write, caller, details).await?
+    } else {
+        add_person(
+            write,
+            join.tenant_id,
+            TenantKind::Org,
+            &join.person_id.to_string(),
+            details,
+        )
+        .await?
+    };
+    if !join.has_link {
+        let model = account_person::Model {
+            account_id: join.account_id,
+            tenant_id: require_stored_id(join.tenant_id)?,
+            person_id: join.person_id,
+            role: Some(join.new_link_role.as_str().into()),
+        }
+        .into_active_model();
+        AccountPersonRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .insert(model)
+            .await?;
+    }
+    Ok(person)
 }
 
 type SyncSnapshot = (
@@ -320,26 +375,18 @@ async fn join_org(
         } else {
             (primary_key(), PersonDetails::new(username, account.name)?)
         };
+        let join = OrgJoin::builder()
+            .account_id(account_id)
+            .tenant_id(org_tenant_id)
+            .person_id(id)
+            .details(input)
+            .new_link_role(OrgRole::Member)
+            .caller(None)
+            .has_link(link.is_some())
+            .build();
         let outcome = state
             .run_write_in_transaction(&transaction, async |write| {
-                add_person(
-                    write,
-                    org_tenant_id,
-                    TenantKind::Org,
-                    &id.to_string(),
-                    input,
-                )
-                .await?;
-                if link.is_none() {
-                    let model = account_person::Model {
-                        account_id,
-                        tenant_id,
-                        person_id: id,
-                        role: Some("member".into()),
-                    }
-                    .into_active_model();
-                    links.insert(model).await?;
-                }
+                add_linked_person(write, &join).await?;
                 Ok::<_, anyhow::Error>(())
             })
             .await?;
