@@ -110,11 +110,23 @@ pub async fn mark_target_namespace(parts: &mut Parts) {
             ) else {
                 return;
             };
-            route
-                .as_str()
-                .split('/')
-                .zip(uri.0.path().split('/'))
-                .find_map(|(segment, value)| (segment == "{namespace}").then_some(value))
+            let mut path_segments = uri.0.path().split('/');
+            let mut namespace = None;
+            for segment in route.as_str().split('/') {
+                let Some(value) = path_segments.next() else {
+                    return;
+                };
+                if segment == "{namespace}" {
+                    namespace = Some(value);
+                } else if segment != value && !(segment.starts_with('{') && segment.ends_with('}'))
+                {
+                    return;
+                }
+            }
+            if path_segments.next().is_some() {
+                return;
+            }
+            namespace
                 .and_then(|value| percent_decode_str(value).decode_utf8().ok())
                 .map(Cow::into_owned)
         }

@@ -314,7 +314,11 @@ impl From<TaskError> for ApiProblem {
 
 impl From<KnowledgeInputError> for ApiProblem {
     fn from(error: KnowledgeInputError) -> Self {
-        Self::invalid(error.field(), "invalid", error.to_string())
+        let field = match error {
+            KnowledgeInputError::RollbackVersion => "from",
+            _ => error.field(),
+        };
+        Self::invalid(field, "invalid", error.to_string())
     }
 }
 
