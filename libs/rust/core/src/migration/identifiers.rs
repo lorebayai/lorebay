@@ -13,23 +13,6 @@ pub(super) enum SpacePerson {
 }
 
 #[derive(DeriveIden)]
-pub(super) enum SpaceCleanup {
-    Cursor,
-    CutoffAt,
-    Id,
-    Name,
-    Table,
-}
-
-#[derive(DeriveIden)]
-pub(super) enum SpaceCleanupFile {
-    CleanupId,
-    Id,
-    StorageKey,
-    Table,
-}
-
-#[derive(DeriveIden)]
 pub(super) enum SpaceAgentFile {
     AgentName,
     CompletedAt,

@@ -2,7 +2,7 @@ use lorebay_core::{
     AgentFileRegistered, Caller, CreatedTask, LibraryState, OperationWriteRecord, RecordRef, Refs,
     WriteOperation, WriteOutcome, WriteScope, add_checkpoint, complete_agent_file, create_task,
     delete_agent_file, delete_checkpoint, delete_task, list_tasks, plan_task,
-    prepare_agent_file_completion, read_space, register_agent_file, remove_orphaned_files,
+    prepare_agent_file_completion, read_space, register_agent_file,
 };
 use std::slice::from_ref;
 use std::{sync::Arc, time::Duration};
@@ -17,9 +17,9 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use super::helpers::{
-    Fixture, Gates, Pause, Records, SPACE, TIMEOUT, agent_file_input, assert_system_records,
-    backend_pid, complete, filters, finish_registration, known_file_refs, new_space,
-    observed_orphan_cleanup, page, register, target, title, with_postgres, with_sqlite,
+    Fixture, Gates, Pause, Records, SPACE, TIMEOUT, agent_file_input, backend_pid, complete,
+    filters, finish_registration, known_file_refs, new_space, page, register, target, title,
+    with_postgres, with_sqlite,
 };
 
 const BEGIN_BLOCKED: Duration = Duration::from_millis(200);
@@ -279,13 +279,10 @@ async fn run_write_finishes_when_handed_transaction_refuses_existing_task() {
         let task = fixture.task("Shared task").await;
         let transaction = fixture.database.begin().await.unwrap();
         let (report_pid, mut pids) = mpsc::unbounded_channel();
-        let state = fixture.state_with(
-            Gates {
-                report_pid: Some(report_pid),
-                ..Gates::default()
-            },
-            false,
-        );
+        let state = fixture.state_with(Gates {
+            report_pid: Some(report_pid),
+            ..Gates::default()
+        });
         let agent = fixture.agent.clone();
         let existing = task.clone();
         let (start, started) = oneshot::channel();
@@ -404,13 +401,10 @@ async fn run_write_in_transaction_commits_new_space_when_sqlite_writer_waits() {
             [WriteOperation::CreateSpace, WriteOperation::StartTask]
         );
         let begin_started = Arc::new(Notify::new());
-        let state = other.state_with(
-            Gates {
-                begin_started: Some(begin_started.clone()),
-                ..Gates::default()
-            },
-            false,
-        );
+        let state = other.state_with(Gates {
+            begin_started: Some(begin_started.clone()),
+            ..Gates::default()
+        });
         let agent = other.agent.clone();
         let (begun, mut begin_finished) = oneshot::channel();
         let concurrent = tokio::spawn(async move {
@@ -588,12 +582,6 @@ async fn handed_files(fixture: &Fixture, observer: &Fixture) {
     assert!(fixture.storage.contains(&location, b"result"));
     assert_eq!(fixture.storage.deletes(), 0);
     assert_eq!(fixture.read(&task).await.files.len(), 1);
-    fixture.storage.age();
-    assert_eq!(
-        remove_orphaned_files(&fixture.state).await.unwrap().removed,
-        0
-    );
-    assert!(fixture.storage.contains(&location, b"result"));
     reject_handed_file(fixture, &task, &file.key, &records).await;
     assert!(fixture.storage.contains(&location, b"result"));
     finish_handed_file(fixture, observer, &task, &file.key, &records).await;
@@ -602,7 +590,7 @@ async fn handed_files(fixture: &Fixture, observer: &Fixture) {
 
 #[expect(
     clippy::unwrap_used,
-    reason = "scenario verifies real checkpoint add/delete identity before file cleanup"
+    reason = "scenario verifies real checkpoint add/delete identity before file deletion"
 )]
 async fn checkpoint_records(
     fixture: &Fixture,
@@ -658,14 +646,11 @@ async fn checkpoint_records(
     reason = "scenario refuses the adapter commit while deletion bytes are pending"
 )]
 async fn reject_handed_file(fixture: &Fixture, task: &CreatedTask, key: &str, records: &Records) {
-    let state = fixture.state_with(
-        Gates {
-            commit_error: Some("commit refused"),
-            records: Some(records.clone()),
-            ..Gates::default()
-        },
-        false,
-    );
+    let state = fixture.state_with(Gates {
+        commit_error: Some("commit refused"),
+        records: Some(records.clone()),
+        ..Gates::default()
+    });
     let (transaction, outcome) = pending_delete(fixture, &state, task, key).await;
     let error = state
         .finish_write(
@@ -693,14 +678,11 @@ async fn finish_handed_file(
     records: &Records,
 ) {
     let gate = Pause::default();
-    let state = fixture.state_with(
-        Gates {
-            before_commit: Some(gate.gate()),
-            records: Some(records.clone()),
-            ..Gates::default()
-        },
-        false,
-    );
+    let state = fixture.state_with(Gates {
+        before_commit: Some(gate.gate()),
+        records: Some(records.clone()),
+        ..Gates::default()
+    });
     let (transaction, outcome) = pending_delete(fixture, &state, task, key).await;
     let finish = tokio::spawn(async move {
         state
@@ -756,42 +738,25 @@ async fn deletion_boundaries(fixture: &Fixture) {
     owned_and_omitted(fixture, &state, &task, &files).await;
     assert_file_deletions(&records, &expected[..2], &fixture.person);
     records.lock().unwrap().clear();
-    let (result, queued) = observed_orphan_cleanup(fixture, &state).await;
-    assert_eq!(result.removed, 1);
-    assert!(
-        !fixture
-            .storage
-            .contains(files[1].upload.url.expose(), b"result")
-    );
-    for file in &files[2..] {
-        assert!(
-            fixture
-                .storage
-                .contains(file.upload.url.expose(), b"result")
-        );
-    }
-    assert_system_records(
-        &records,
-        &queued,
-        (3, 2, 2),
-        WriteOperation::RemoveOrphanedFiles,
-        &[],
-    );
-    records.lock().unwrap().clear();
     state
         .run_write(async |write| delete_task(write, &fixture.person, target(&task)).await)
         .await
         .unwrap();
-    assert_eq!(fixture.storage.deletes(), 4);
+    assert_eq!(fixture.storage.deletes(), 3);
     assert!(known_file_refs(fixture).await.is_empty());
     assert!(persisted_ids(fixture).await.1.is_empty());
-    for file in &files {
+    for file in [&files[0], &files[2], &files[3]] {
         assert!(
             !fixture
                 .storage
                 .contains(file.upload.url.expose(), b"result")
         );
     }
+    assert!(
+        fixture
+            .storage
+            .contains(files[1].upload.url.expose(), b"result")
+    );
     assert_task_deletions(&records, &expected[2..], &fixture.person);
 }
 
@@ -831,7 +796,6 @@ async fn owned_and_omitted(
     );
     assert_eq!(fixture.storage.deletes(), 1);
     assert_eq!(fixture.read(task).await.files.len(), 2);
-    fixture.storage.age();
 }
 
 #[expect(

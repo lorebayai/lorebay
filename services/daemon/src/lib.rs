@@ -29,7 +29,6 @@ pub async fn run(
         .consent_pages(pages)
         .migrations(HostMigrations::of::<migration::Migrator>())
         .users_file_accounts(Arc::new(accounts::DaemonUsersFileAccounts))
-        .jobs(worker::jobs(&config))
         .run()
         .await
         .map_err(|error| migration_failure(&config, error))
@@ -67,4 +66,3 @@ mod entity;
 mod migration;
 mod pages;
 mod repository;
-mod worker;

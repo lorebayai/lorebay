@@ -60,17 +60,6 @@ pub struct ServerConfig {
     /// Maximum wait in seconds for the next upload chunk.
     #[builder(default = DEFAULT_UPLOAD_IDLE_TIMEOUT_SECONDS)]
     pub upload_idle_timeout_seconds: u64,
-    // TODO(#350): move abandoned file cleanup to BlobStore.
-    /// Cleanup age in seconds for abandoned files; must exceed the upload URL lifetime.
-    #[builder(default = DEFAULT_FILE_LIFETIME_SECONDS)]
-    pub abandoned_file_lifetime_seconds: u64,
-    // TODO(#350): move orphaned file cleanup to BlobStore.
-    /// Cleanup age in seconds for orphaned files; must exceed the upload URL lifetime.
-    #[builder(default = DEFAULT_FILE_LIFETIME_SECONDS)]
-    pub orphaned_file_lifetime_seconds: u64,
-
-    #[builder(default = DEFAULT_FILE_CLEANUP_INTERVAL_SECONDS)]
-    pub file_cleanup_interval_seconds: u64,
     #[builder(default = DEFAULT_CREDENTIAL_CLEANUP_INTERVAL_SECONDS)]
     pub credential_cleanup_interval_seconds: u64,
     pub audit: bool,
@@ -180,7 +169,6 @@ impl ServerConfig {
         self.validate_durations()?;
         self.timers.validate()?;
         self.validate_upload()?;
-        self.validate_agent_file_cleanup()?;
         self.validate_device()?;
         self.validate_registration()?;
         self.web_process_origin()?;
@@ -269,56 +257,13 @@ impl ServerConfig {
         Ok(())
     }
 
-    fn validate_agent_file_cleanup(&self) -> Result<(), SectionsError> {
-        for (key, value) in [
-            (
-                "file_cleanup_interval_seconds",
-                self.file_cleanup_interval_seconds,
-            ),
-            (
-                "upload_idle_timeout_seconds",
-                self.upload_idle_timeout_seconds,
-            ),
-            (
-                "abandoned_file_lifetime_seconds",
-                self.abandoned_file_lifetime_seconds,
-            ),
-            (
-                "orphaned_file_lifetime_seconds",
-                self.orphaned_file_lifetime_seconds,
-            ),
-        ] {
-            if !(1..=MAX_DURATION_SECONDS).contains(&value) {
-                return Err(invalid(key, "must be between 1 and 315360000 seconds"));
-            }
-        }
-        for (key, value) in [
-            (
-                "abandoned_file_lifetime_seconds",
-                self.abandoned_file_lifetime_seconds,
-            ),
-            (
-                "orphaned_file_lifetime_seconds",
-                self.orphaned_file_lifetime_seconds,
-            ),
-        ] {
-            if value <= self.upload_url_lifetime_seconds {
-                return Err(invalid(
-                    key,
-                    "must be longer than upload_url_lifetime_seconds",
-                ));
-            }
-        }
-        if self.orphaned_file_lifetime_seconds <= self.upload_idle_timeout_seconds {
+    fn validate_upload(&self) -> Result<(), SectionsError> {
+        if !(1..=MAX_DURATION_SECONDS).contains(&self.upload_idle_timeout_seconds) {
             return Err(invalid(
-                "orphaned_file_lifetime_seconds",
-                "must be longer than upload_idle_timeout_seconds",
+                "upload_idle_timeout_seconds",
+                "must be between 1 and 315360000 seconds",
             ));
         }
-        Ok(())
-    }
-
-    fn validate_upload(&self) -> Result<(), SectionsError> {
         if !(1..=MAX_DURATION_SECONDS).contains(&self.upload_url_lifetime_seconds) {
             return Err(invalid(
                 "upload_url_lifetime_seconds",
@@ -462,7 +407,6 @@ const DEFAULT_UPLOAD_URL_LIFETIME_SECONDS: u64 = 900;
 const MAX_UPLOAD_SIZE_BYTES: u64 = 5_000_000_000;
 const DEFAULT_UPLOAD_CONCURRENCY_LIMIT: u32 = 4;
 const DEFAULT_UPLOAD_IDLE_TIMEOUT_SECONDS: u64 = 30;
-const DEFAULT_FILE_LIFETIME_SECONDS: u64 = 86_400;
 
 const MAX_DURATION_SECONDS: u64 = 315_360_000;
 
@@ -477,7 +421,6 @@ fn process_roles<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Proce
         .collect()
 }
 
-const DEFAULT_FILE_CLEANUP_INTERVAL_SECONDS: u64 = 3600;
 const DEFAULT_CREDENTIAL_CLEANUP_INTERVAL_SECONDS: u64 = 300;
 
 fn invalid(key: impl Into<String>, reason: impl Into<String>) -> SectionsError {

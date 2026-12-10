@@ -12,10 +12,8 @@ use tokio::sync::{Barrier, mpsc};
 
 use helpers::{
     Gates, POSTGRES_CONNECTIONS, Pause, Records, SPACE, agent_file_input, append,
-    assert_system_records, cleanup as remove_abandoned_agent_files,
     complete as complete_agent_file, delete as remove_agent_file, filters, new_task, next_pid,
-    now_millis, observed_orphan_cleanup, page, register, spawn_completion, target,
-    wait_until_after, with_postgres,
+    now_millis, page, register, spawn_completion, target, wait_until_after, with_postgres,
 };
 
 #[expect(
@@ -23,7 +21,6 @@ use helpers::{
     reason = "integration fixture assertions must fail the scenario"
 )]
 mod agent_file_stores;
-mod cleanups;
 #[expect(
     clippy::unwrap_used,
     reason = "this integration target uses fixture assertions that must fail the scenario"
@@ -63,31 +60,10 @@ async fn complete_agent_file_refuses_registration_after_oversize_report() {
             .unwrap_err();
         assert_eq!(error.code(), "agent_file.refused");
         assert!(fixture.read(&task).await.files.is_empty());
-        let cleaner = fixture.state_with(Gates::default(), true);
-        wait_until_after(now_millis() + 2).await;
-        assert_eq!(remove_abandoned_agent_files(&cleaner).await.unwrap(), 0);
         let refusal = records.lock().unwrap()[0][0].clone();
         assert_eq!(refusal.operation, WriteOperation::RefuseAgentFile);
         assert_eq!(refusal.refs[0].record.as_ref().unwrap().kind, "file");
         assert_eq!(refusal.refs[0].outermost.as_ref().unwrap().kind, "task");
-        records.lock().unwrap().clear();
-        fixture.storage.age();
-        let (cleanup, queued) = observed_orphan_cleanup(fixture, &state).await;
-        assert_eq!(cleanup.removed, 1);
-        assert!(!fixture.storage.contains(&location, &[0; 101]));
-        assert_system_records(
-            &records,
-            &queued,
-            (3, 2, 2),
-            WriteOperation::RemoveOrphanedFiles,
-            &[],
-        );
-        fixture.storage.upload(&item, b"retry");
-        let error = complete_agent_file(&state, &fixture.agent, target(&task), &item.key)
-            .await
-            .unwrap_err();
-        assert_eq!(error.code(), "agent_file.refused");
-        assert!(fixture.storage.contains(&location, b"retry"));
     })
     .await;
 }
@@ -215,13 +191,10 @@ async fn add_checkpoint_fails_when_task_ends_concurrently() {
         fixture.space().await;
         let task = fixture.task("Close with append waiting").await;
         let held = Pause::default();
-        let closer = fixture.state_with(
-            Gates {
-                before_commit: Some(held.gate()),
-                ..Gates::default()
-            },
-            false,
-        );
+        let closer = fixture.state_with(Gates {
+            before_commit: Some(held.gate()),
+            ..Gates::default()
+        });
         let issuer = fixture.agent.clone();
         let closing = task.clone();
         let close = tokio::spawn(async move {
@@ -234,13 +207,10 @@ async fn add_checkpoint_fails_when_task_ends_concurrently() {
         held.reached().await;
 
         let (report_pid, mut pid) = mpsc::unbounded_channel();
-        let appender = fixture.state_with(
-            Gates {
-                report_pid: Some(report_pid),
-                ..Gates::default()
-            },
-            false,
-        );
+        let appender = fixture.state_with(Gates {
+            report_pid: Some(report_pid),
+            ..Gates::default()
+        });
         let writer = fixture.agent.clone();
         let appending = task.clone();
         let append = tokio::spawn(async move {
@@ -280,14 +250,11 @@ async fn complete_agent_file_keeps_last_activity_when_checkpoint_is_newer() {
         fixture.storage.upload(&agent_file, b"file");
         let complete_pause = Pause::default();
         let (report_pid, mut pid) = mpsc::unbounded_channel();
-        let completion_state = fixture.state_with(
-            Gates {
-                before_begin: Some(complete_pause.gate()),
-                report_pid: Some(report_pid),
-                ..Gates::default()
-            },
-            false,
-        );
+        let completion_state = fixture.state_with(Gates {
+            before_begin: Some(complete_pause.gate()),
+            report_pid: Some(report_pid),
+            ..Gates::default()
+        });
         let agent = fixture.agent.clone();
         let completing = task.clone();
         let complete = tokio::spawn(async move {
@@ -304,13 +271,10 @@ async fn complete_agent_file_keeps_last_activity_when_checkpoint_is_newer() {
         wait_until_after(older).await;
 
         let checkpoint_pause = Pause::default();
-        let checkpoint_state = fixture.state_with(
-            Gates {
-                before_commit: Some(checkpoint_pause.gate()),
-                ..Gates::default()
-            },
-            false,
-        );
+        let checkpoint_state = fixture.state_with(Gates {
+            before_commit: Some(checkpoint_pause.gate()),
+            ..Gates::default()
+        });
         let agent = fixture.agent.clone();
         let appending = task.clone();
         let checkpoint = tokio::spawn(async move {
@@ -326,51 +290,6 @@ async fn complete_agent_file_keeps_last_activity_when_checkpoint_is_newer() {
         let read = fixture.read(&task).await;
         assert_eq!(read.task.last_activity_at, checkpoint.time);
         assert_eq!(read.files.len(), 1);
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn remove_abandoned_agent_files_keeps_agent_file_when_completed_concurrently() {
-    with_postgres(async |fixture| {
-        fixture.space().await;
-        let task = fixture.task("Cleanup and completion").await;
-        let item = register(&fixture.state, &fixture.agent, &task).await;
-        let location = fixture.storage.upload(&item, b"kept");
-        let complete_pause = Pause::default();
-        let completer = fixture.state_with(
-            Gates {
-                before_commit: Some(complete_pause.gate()),
-                ..Gates::default()
-            },
-            false,
-        );
-        let agent = fixture.agent.clone();
-        let completing = task.clone();
-        let complete = tokio::spawn(async move {
-            complete_agent_file(&completer, &agent, target(&completing), &item.key).await
-        });
-        complete_pause.reached().await;
-        wait_until_after(now_millis() + 2).await;
-        let (report_pid, mut pid) = mpsc::unbounded_channel();
-        let cleaner = fixture.state_with(
-            Gates {
-                report_pid: Some(report_pid),
-                ..Gates::default()
-            },
-            true,
-        );
-        let cleanup = tokio::spawn(async move { remove_abandoned_agent_files(&cleaner).await });
-        next_pid(&mut pid).await;
-        fixture.wait_for_lock(next_pid(&mut pid).await).await;
-        complete_pause.release();
-        complete.await.unwrap().unwrap();
-        assert_eq!(cleanup.await.unwrap().unwrap(), 0);
-        let read = read_task(&fixture.state, &fixture.person, SPACE, &task.key, None)
-            .await
-            .unwrap();
-        assert_eq!(read.files[0].key, "F-1");
-        assert!(fixture.storage.contains(&location, b"kept"));
     })
     .await;
 }
@@ -524,23 +443,17 @@ async fn complete_agent_file_refuses_second_report_when_oversize_reports_race() 
         let item = register(&fixture.state, &fixture.agent, &task).await;
         let location = fixture.storage.upload(&item, &[0; 101]);
         let held = Pause::default();
-        let first = fixture.state_with(
-            Gates {
-                before_commit: Some(held.gate()),
-                ..Gates::default()
-            },
-            false,
-        );
+        let first = fixture.state_with(Gates {
+            before_commit: Some(held.gate()),
+            ..Gates::default()
+        });
         let report = spawn_completion(first, &fixture.agent, &task, &item.key);
         held.reached().await;
         let (report_pid, mut pid) = mpsc::unbounded_channel();
-        let second = fixture.state_with(
-            Gates {
-                report_pid: Some(report_pid),
-                ..Gates::default()
-            },
-            false,
-        );
+        let second = fixture.state_with(Gates {
+            report_pid: Some(report_pid),
+            ..Gates::default()
+        });
         let duplicate = spawn_completion(second, &fixture.agent, &task, &item.key);
         fixture.wait_for_lock(next_pid(&mut pid).await).await;
         held.release();
@@ -567,13 +480,10 @@ async fn complete_agent_file_preserves_replacement_when_refusal_delete_is_delaye
         let item = register(&fixture.state, &fixture.agent, &task).await;
         let location = fixture.storage.upload(&item, &[0; 101]);
         let pending = Pause::default();
-        let stale = fixture.state_with(
-            Gates {
-                before_begin: Some(pending.gate()),
-                ..Gates::default()
-            },
-            false,
-        );
+        let stale = fixture.state_with(Gates {
+            before_begin: Some(pending.gate()),
+            ..Gates::default()
+        });
         let stale = spawn_completion(stale, &fixture.agent, &task, &item.key);
         pending.reached().await;
         let deleting = Pause::default();
@@ -625,13 +535,10 @@ async fn register_agent_file_fails_when_task_is_deleted_concurrently() {
         fixture.space().await;
         let task = fixture.task("Delete before registration").await;
         let held = Pause::default();
-        let deleter = fixture.state_with(
-            Gates {
-                before_commit: Some(held.gate()),
-                ..Gates::default()
-            },
-            false,
-        );
+        let deleter = fixture.state_with(Gates {
+            before_commit: Some(held.gate()),
+            ..Gates::default()
+        });
         let person = fixture.person.clone();
         let deleting = task.clone();
         let deletion = tokio::spawn(async move {
@@ -641,13 +548,10 @@ async fn register_agent_file_fails_when_task_is_deleted_concurrently() {
         });
         held.reached().await;
         let (report_pid, mut pid) = mpsc::unbounded_channel();
-        let registrar = fixture.state_with(
-            Gates {
-                report_pid: Some(report_pid),
-                ..Gates::default()
-            },
-            false,
-        );
+        let registrar = fixture.state_with(Gates {
+            report_pid: Some(report_pid),
+            ..Gates::default()
+        });
         let agent = fixture.agent.clone();
         let registering = task.clone();
         let registration = tokio::spawn(async move {
@@ -685,13 +589,10 @@ async fn complete_agent_file_fails_when_agent_file_is_deleted_concurrently() {
         let item = register(&fixture.state, &fixture.agent, &task).await;
         let location = fixture.storage.upload(&item, b"file");
         let pending = Pause::default();
-        let first = fixture.state_with(
-            Gates {
-                before_commit: Some(pending.gate()),
-                ..Gates::default()
-            },
-            false,
-        );
+        let first = fixture.state_with(Gates {
+            before_commit: Some(pending.gate()),
+            ..Gates::default()
+        });
         let completion = spawn_completion(first, &fixture.agent, &task, &item.key);
         pending.reached().await;
         let error = remove_agent_file(&fixture.state, &fixture.person, target(&task), &item.key)
@@ -702,13 +603,10 @@ async fn complete_agent_file_fails_when_agent_file_is_deleted_concurrently() {
         pending.release();
         assert_eq!(completion.await.unwrap().unwrap().agent_file.key, item.key);
         let held = Pause::default();
-        let deleter = fixture.state_with(
-            Gates {
-                before_commit: Some(held.gate()),
-                ..Gates::default()
-            },
-            false,
-        );
+        let deleter = fixture.state_with(Gates {
+            before_commit: Some(held.gate()),
+            ..Gates::default()
+        });
         let person = fixture.person.clone();
         let deleting = task.clone();
         let key = item.key.clone();
@@ -717,13 +615,10 @@ async fn complete_agent_file_fails_when_agent_file_is_deleted_concurrently() {
         });
         held.reached().await;
         let (report_pid, mut pid) = mpsc::unbounded_channel();
-        let completer = fixture.state_with(
-            Gates {
-                report_pid: Some(report_pid),
-                ..Gates::default()
-            },
-            false,
-        );
+        let completer = fixture.state_with(Gates {
+            report_pid: Some(report_pid),
+            ..Gates::default()
+        });
         let completion = spawn_completion(completer, &fixture.agent, &task, &item.key);
         fixture.wait_for_lock(next_pid(&mut pid).await).await;
         held.release();
@@ -747,25 +642,19 @@ async fn complete_agent_file_records_caller_once_when_reports_race() {
         let location = fixture.storage.upload(&item, b"file");
         let records = Records::default();
         let held = Pause::default();
-        let first = fixture.state_with(
-            Gates {
-                before_commit: Some(held.gate()),
-                records: Some(records.clone()),
-                ..Gates::default()
-            },
-            false,
-        );
+        let first = fixture.state_with(Gates {
+            before_commit: Some(held.gate()),
+            records: Some(records.clone()),
+            ..Gates::default()
+        });
         let report = spawn_completion(first, &fixture.agent, &task, &item.key);
         held.reached().await;
         let (report_pid, mut pid) = mpsc::unbounded_channel();
-        let second = fixture.state_with(
-            Gates {
-                report_pid: Some(report_pid),
-                records: Some(records.clone()),
-                ..Gates::default()
-            },
-            false,
-        );
+        let second = fixture.state_with(Gates {
+            report_pid: Some(report_pid),
+            records: Some(records.clone()),
+            ..Gates::default()
+        });
         let duplicate = spawn_completion(second, &fixture.agent, &task, &item.key);
         fixture.wait_for_lock(next_pid(&mut pid).await).await;
         held.release();

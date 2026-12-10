@@ -238,9 +238,7 @@ const fn wire(operation: WriteOperation) -> (&'static str, Option<EventKind>) {
         WriteOperation::RegisterAgentFile => ("RegisterAgentFile", None),
         WriteOperation::RejectPersonRequest => ("RejectPersonRequest", Some(REQUEST_RESOLVED)),
         WriteOperation::ReleaseTask => ("ReleaseTask", None),
-        WriteOperation::RemoveAbandonedAgentFiles => ("RemoveAbandonedAgentFiles", None),
         WriteOperation::RemoveMember => ("RemoveMember", Some(MEMBER_REMOVED)),
-        WriteOperation::RemoveOrphanedFiles => ("RemoveOrphanedFiles", None),
         WriteOperation::RemovePerson => ("RemovePerson", Some(PERSON_REMOVED)),
         WriteOperation::RevisePersonRequest => ("RevisePersonRequest", Some(REQUEST_REVISED)),
         WriteOperation::RollBackKnowledgeEntry => {
@@ -279,7 +277,7 @@ fn write_event(
 ) -> Result<Option<Event>> {
     let (tenant_id, account_id) = match &record.scope {
         WriteScope::Account(id) => (None, Some(require_stored_id(id)?)),
-        WriteScope::Server | WriteScope::SystemCleanup => return Ok(None),
+        WriteScope::Server => return Ok(None),
         WriteScope::Tenant(id) => (Some(require_stored_id(id)?), None),
     };
     let actor = record.caller.as_ref().map(actor).transpose()?;

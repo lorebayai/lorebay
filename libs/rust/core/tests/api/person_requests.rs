@@ -25,25 +25,19 @@ async fn approve_person_request_decides_once_when_approved_concurrently() {
             .unwrap();
         let held = Pause::default();
         let records = Records::default();
-        let first = fixture.state_with(
-            Gates {
-                before_commit: Some(held.gate()),
-                records: Some(records.clone()),
-                ..Gates::default()
-            },
-            false,
-        );
+        let first = fixture.state_with(Gates {
+            before_commit: Some(held.gate()),
+            records: Some(records.clone()),
+            ..Gates::default()
+        });
         let person = fixture.person.clone();
         let approval = tokio::spawn(async move { approve(&first, &person).await });
         held.reached().await;
         let (report_pid, mut pid) = mpsc::unbounded_channel();
-        let second = fixture.state_with(
-            Gates {
-                report_pid: Some(report_pid),
-                ..Gates::default()
-            },
-            false,
-        );
+        let second = fixture.state_with(Gates {
+            report_pid: Some(report_pid),
+            ..Gates::default()
+        });
         let person = fixture.person.clone();
         let concurrent = tokio::spawn(async move { approve(&second, &person).await });
         fixture.wait_for_lock(next_pid(&mut pid).await).await;
@@ -89,25 +83,19 @@ async fn approve_person_request_refuses_outdated_request_when_entry_changes_conc
             .unwrap();
         let held = Pause::default();
         let records = Records::default();
-        let first = fixture.state_with(
-            Gates {
-                before_commit: Some(held.gate()),
-                records: Some(records.clone()),
-                ..Gates::default()
-            },
-            false,
-        );
+        let first = fixture.state_with(Gates {
+            before_commit: Some(held.gate()),
+            records: Some(records.clone()),
+            ..Gates::default()
+        });
         let person = fixture.person.clone();
         let changing = tokio::spawn(async move { change(&first, &person).await });
         held.reached().await;
         let (report_pid, mut pid) = mpsc::unbounded_channel();
-        let second = fixture.state_with(
-            Gates {
-                report_pid: Some(report_pid),
-                ..Gates::default()
-            },
-            false,
-        );
+        let second = fixture.state_with(Gates {
+            report_pid: Some(report_pid),
+            ..Gates::default()
+        });
         let person = fixture.person.clone();
         let approval = tokio::spawn(async move { approve(&second, &person).await });
         fixture.wait_for_lock(next_pid(&mut pid).await).await;
@@ -139,25 +127,19 @@ async fn submit_person_request_assigns_distinct_keys_when_submitted_concurrently
         let task = fixture.task("Concurrent requests").await;
         let held = Pause::default();
         let records = Records::default();
-        let first = fixture.state_with(
-            Gates {
-                before_commit: Some(held.gate()),
-                records: Some(records.clone()),
-                ..Gates::default()
-            },
-            false,
-        );
+        let first = fixture.state_with(Gates {
+            before_commit: Some(held.gate()),
+            records: Some(records.clone()),
+            ..Gates::default()
+        });
         let person = fixture.person.clone();
         let submission = tokio::spawn(async move { submit(&first, &person, "First").await });
         held.reached().await;
         let (report_pid, mut pid) = mpsc::unbounded_channel();
-        let second = fixture.state_with(
-            Gates {
-                report_pid: Some(report_pid),
-                ..Gates::default()
-            },
-            false,
-        );
+        let second = fixture.state_with(Gates {
+            report_pid: Some(report_pid),
+            ..Gates::default()
+        });
         let agent = fixture.agent.clone();
         let concurrent =
             tokio::spawn(async move { submit_agent(&second, &agent, task.task_id.expose()).await });

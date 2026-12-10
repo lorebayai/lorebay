@@ -14,13 +14,10 @@ async fn claim_task_allows_exactly_one_concurrent_claim_of_planned_task() {
             .await
             .unwrap();
         let held = Pause::default();
-        let first = fixture.state_with(
-            Gates {
-                before_commit: Some(held.gate()),
-                ..Gates::default()
-            },
-            false,
-        );
+        let first = fixture.state_with(Gates {
+            before_commit: Some(held.gate()),
+            ..Gates::default()
+        });
         let task = planned.clone();
         let caller = fixture.agent.clone();
         let winner = tokio::spawn(async move {
@@ -30,13 +27,10 @@ async fn claim_task_allows_exactly_one_concurrent_claim_of_planned_task() {
         });
         held.reached().await;
         let (report_pid, mut pid) = mpsc::unbounded_channel();
-        let second = fixture.state_with(
-            Gates {
-                report_pid: Some(report_pid),
-                ..Gates::default()
-            },
-            false,
-        );
+        let second = fixture.state_with(Gates {
+            report_pid: Some(report_pid),
+            ..Gates::default()
+        });
         let task = planned.clone();
         let mut caller = fixture.agent.clone();
         caller.agent_name = Some("other worker".to_owned());

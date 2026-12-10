@@ -37,13 +37,10 @@ use super::helpers::{
 async fn create_tenant_refuses_duplicate_slug_when_creates_race() {
     with_postgres(async |fixture| {
         let held = Pause::default();
-        let first = fixture.state_with(
-            Gates {
-                before_commit: Some(held.gate()),
-                ..Gates::default()
-            },
-            false,
-        );
+        let first = fixture.state_with(Gates {
+            before_commit: Some(held.gate()),
+            ..Gates::default()
+        });
         let winner = Caller {
             tenant_id: FIRST_TENANT_ID.to_owned(),
             ..fixture.person.clone()
@@ -105,13 +102,10 @@ async fn change_tenant_refuses_competing_claim_of_a_retained_slug() {
             .await
             .unwrap();
         let held = Pause::default();
-        let first = fixture.state_with(
-            Gates {
-                before_commit: Some(held.gate()),
-                ..Gates::default()
-            },
-            false,
-        );
+        let first = fixture.state_with(Gates {
+            before_commit: Some(held.gate()),
+            ..Gates::default()
+        });
         let input = details("Acme", "acme").unwrap();
         let reclaiming = tokio::spawn(async move {
             first
@@ -160,13 +154,10 @@ async fn change_tenant_refuses_competing_claim_of_a_retained_slug() {
 async fn create_space_refuses_taken_slug_when_creates_race_in_tenant() {
     with_postgres(async |fixture| {
         let held = Pause::default();
-        let first = fixture.state_with(
-            Gates {
-                before_commit: Some(held.gate()),
-                ..Gates::default()
-            },
-            false,
-        );
+        let first = fixture.state_with(Gates {
+            before_commit: Some(held.gate()),
+            ..Gates::default()
+        });
         let caller = fixture.person.clone();
         let creating = tokio::spawn(async move {
             first
@@ -175,13 +166,10 @@ async fn create_space_refuses_taken_slug_when_creates_race_in_tenant() {
         });
         held.reached().await;
         let (report_pid, mut pid) = mpsc::unbounded_channel();
-        let second = fixture.state_with(
-            Gates {
-                report_pid: Some(report_pid),
-                ..Gates::default()
-            },
-            false,
-        );
+        let second = fixture.state_with(Gates {
+            report_pid: Some(report_pid),
+            ..Gates::default()
+        });
         let caller = fixture.person.clone();
         let concurrent = tokio::spawn(async move {
             second
@@ -769,14 +757,11 @@ impl CallerPolicy for PersonWritePolicy {
 )]
 async fn changed_people(fixture: &Fixture, person: &Person, records: &super::helpers::Records) {
     let policy = Arc::new(PersonWritePolicy::default());
-    let state = fixture.state_with(
-        Gates {
-            records: Some(records.clone()),
-            caller_policy: Some(policy.clone()),
-            ..Gates::default()
-        },
-        false,
-    );
+    let state = fixture.state_with(Gates {
+        records: Some(records.clone()),
+        caller_policy: Some(policy.clone()),
+        ..Gates::default()
+    });
     assert_caller_policy_people_changes(fixture, &state, &policy, person).await;
     let removed = state
         .run_write(async |write| remove_person(write, TENANT_ID, &person.id).await)
@@ -1442,14 +1427,11 @@ async fn personal_add_race(fixture: &Fixture, other: &Fixture) -> anyhow::Result
     create(fixture, FIRST_TENANT_ID, "Alex", "alex-own").await?;
     let held = Pause::default();
     let records = Records::default();
-    let first = fixture.state_with(
-        Gates {
-            before_commit: Some(held.gate()),
-            records: Some(records.clone()),
-            ..Gates::default()
-        },
-        false,
-    );
+    let first = fixture.state_with(Gates {
+        before_commit: Some(held.gate()),
+        records: Some(records.clone()),
+        ..Gates::default()
+    });
     let first_id = Uuid::now_v7().to_string();
     let winner_id = first_id.clone();
     let adding = tokio::spawn(async move {
@@ -1461,14 +1443,11 @@ async fn personal_add_race(fixture: &Fixture, other: &Fixture) -> anyhow::Result
         super::helpers::sqlite_no_wait(&other.database).await?;
     }
     let (report_pid, mut pid) = mpsc::unbounded_channel();
-    let second = other.state_with(
-        Gates {
-            report_pid: postgres.then_some(report_pid),
-            records: Some(records.clone()),
-            ..Gates::default()
-        },
-        false,
-    );
+    let second = other.state_with(Gates {
+        report_pid: postgres.then_some(report_pid),
+        records: Some(records.clone()),
+        ..Gates::default()
+    });
     let competitor = second.clone();
     let id = Uuid::now_v7().to_string();
     let second_id = id.clone();
@@ -1510,7 +1489,6 @@ fn assert_single_person_commit(records: &Records) -> anyhow::Result<()> {
 
 #[derive(Clone, Copy)]
 enum CoreWriter {
-    Cleanup,
     Counter,
     Member,
     Person,
@@ -1552,21 +1530,11 @@ async fn tenant_lock_races(fixture: &Fixture, other: &Fixture) -> anyhow::Result
         (CoreWriter::Person, "FOR NO KEY UPDATE"),
         (CoreWriter::Task, "FOR KEY SHARE"),
     ];
-    for (writer, mode) in [(CoreWriter::Cleanup, "FOR KEY SHARE")]
-        .into_iter()
-        .chain(writers)
-    {
-        if matches!(writer, CoreWriter::Cleanup) {
-            super::helpers::register(&fixture.state, &fixture.agent, &task).await;
-            super::helpers::age_files(fixture).await;
-        }
+    for (writer, mode) in writers {
         for (order, mode) in [
             (RaceOrder::RenameFirst, mode),
             (RaceOrder::ChildFirst, "FOR NO KEY UPDATE"),
         ] {
-            if order == RaceOrder::ChildFirst && matches!(writer, CoreWriter::Cleanup) {
-                continue;
-            }
             active_lock_race(fixture, other, &task, &bob, (writer, order, mode)).await?;
         }
     }
@@ -1646,7 +1614,7 @@ async fn tenant_lock_races(fixture: &Fixture, other: &Fixture) -> anyhow::Result
         records: Some(records.clone()),
         ..Gates::default()
     };
-    let holder = fixture.state_with(gates, false);
+    let holder = fixture.state_with(gates);
     let caller = person.clone();
     let registry = fixture.registry.clone();
     let deleting = tokio::spawn(async move {
@@ -1797,7 +1765,7 @@ async fn active_lock_race(
         before_commit: Some(pause.gate()),
         ..Gates::default()
     };
-    let state = fixture.state_with(gates, false);
+    let state = fixture.state_with(gates);
     let username = format!("person-{bob}");
     let run = |state, actor| {
         spawn_active_writer(
@@ -1830,7 +1798,7 @@ async fn active_lock_race(
         return Ok(());
     } else if postgres {
         fixture
-            .wait_for_tenant_lock(waiting_pid(&mut pid, writer).await, mode)
+            .wait_for_tenant_lock(next_pid(&mut pid).await, mode)
             .await;
         assert!(!competing.is_finished());
         Some(competing)
@@ -1889,9 +1857,6 @@ async fn active_child_write(
 ) -> anyhow::Result<()> {
     use lorebay_core::{SpaceRole, TaskChanges, TaskTarget, change_space_member_role, change_task};
     match writer {
-        CoreWriter::Cleanup => {
-            lorebay_core::remove_abandoned_agent_files(state).await?;
-        }
         CoreWriter::Counter => {
             let slug = Uuid::now_v7().simple().to_string();
             state
@@ -1973,13 +1938,6 @@ async fn mixed_membership_removal(fixture: &Fixture, local: &str) -> anyhow::Res
     Ok(())
 }
 
-async fn waiting_pid(pid: &mut mpsc::UnboundedReceiver<i32>, writer: CoreWriter) -> i32 {
-    if matches!(writer, CoreWriter::Cleanup) {
-        next_pid(pid).await;
-    }
-    next_pid(pid).await
-}
-
 async fn seed_finite_space_limit(fixture: &Fixture) -> anyhow::Result<()> {
     let setting_table = Table::create()
         .table(Alias::new("server_setting"))
@@ -2018,13 +1976,10 @@ async fn bounded_space_creation_completes_under_key_share(
     seed_finite_space_limit(fixture).await?;
 
     let pause = Pause::default();
-    let held_state = fixture.state_with(
-        Gates {
-            before_commit: Some(pause.gate()),
-            ..Gates::default()
-        },
-        false,
-    );
+    let held_state = fixture.state_with(Gates {
+        before_commit: Some(pause.gate()),
+        ..Gates::default()
+    });
     let held = spawn_active_writer(
         held_state,
         &fixture.agent,
@@ -2034,13 +1989,10 @@ async fn bounded_space_creation_completes_under_key_share(
     );
     pause.reached().await;
 
-    let bounded = fixture.state_with(
-        Gates {
-            entitlements: Some(default_entitlements(AuditLog::Off)),
-            ..Gates::default()
-        },
-        false,
-    );
+    let bounded = fixture.state_with(Gates {
+        entitlements: Some(default_entitlements(AuditLog::Off)),
+        ..Gates::default()
+    });
     let creator = Caller {
         person_id: bob.to_owned(),
         ..fixture.person.clone()
@@ -2112,14 +2064,11 @@ async fn postgres_add_removal_race(
     records: &Records,
 ) -> anyhow::Result<(MemberAddition, Person, bool)> {
     let held = Pause::default();
-    let first = fixture.state_with(
-        Gates {
-            before_commit: Some(held.gate()),
-            records: Some(records.clone()),
-            ..Gates::default()
-        },
-        false,
-    );
+    let first = fixture.state_with(Gates {
+        before_commit: Some(held.gate()),
+        records: Some(records.clone()),
+        ..Gates::default()
+    });
     let owner = fixture.person.clone();
     let target = username.to_owned();
     let adding = tokio::spawn(async move {
@@ -2127,14 +2076,11 @@ async fn postgres_add_removal_race(
     });
     held.reached().await;
     let (report_pid, mut pid) = mpsc::unbounded_channel();
-    let second = fixture.state_with(
-        Gates {
-            report_pid: Some(report_pid),
-            records: Some(records.clone()),
-            ..Gates::default()
-        },
-        false,
-    );
+    let second = fixture.state_with(Gates {
+        report_pid: Some(report_pid),
+        records: Some(records.clone()),
+        ..Gates::default()
+    });
     let removing_id = bob.to_owned();
     let mut removing = tokio::spawn(async move {
         second

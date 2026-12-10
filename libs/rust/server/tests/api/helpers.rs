@@ -564,7 +564,7 @@ async fn test_interfaces(
 }
 
 fn build_test_library(interfaces: LibraryInterfaces) -> Result<LibraryState> {
-    LibraryState::new(
+    Ok(LibraryState::new(
         LibrarySettings::builder()
             .public_url("http://127.0.0.1:8080".to_owned())
             .mcp_path("/mcp".to_owned())
@@ -575,11 +575,9 @@ fn build_test_library(interfaces: LibraryInterfaces) -> Result<LibraryState> {
             .upload_url_lifetime(Duration::from_secs(30))
             .download_url_lifetime(Duration::from_secs(30))
             .inline_content_types(Vec::new())
-            .abandoned_agent_file_lifetime(Duration::from_secs(60))
-            .orphaned_file_lifetime(Duration::from_secs(60))
             .build(),
         interfaces,
-    )
+    ))
 }
 
 pub async fn wait_for_database_lock_waiters(

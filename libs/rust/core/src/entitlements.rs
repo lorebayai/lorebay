@@ -197,9 +197,7 @@ impl Entitlements for Unlimited {
             | WriteOperation::RegisterAgentFile
             | WriteOperation::RejectPersonRequest
             | WriteOperation::ReleaseTask
-            | WriteOperation::RemoveAbandonedAgentFiles
             | WriteOperation::RemoveMember
-            | WriteOperation::RemoveOrphanedFiles
             | WriteOperation::RemovePerson
             | WriteOperation::RevisePersonRequest
             | WriteOperation::RollBackKnowledgeEntry

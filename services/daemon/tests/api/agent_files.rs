@@ -1,12 +1,4 @@
-#[cfg(unix)]
-use std::ffi::OsStr;
-#[cfg(unix)]
-use std::fs::{self, File, FileTimes};
-#[cfg(unix)]
-use std::os::unix::{ffi::OsStrExt, fs::symlink};
 use std::time::Duration;
-#[cfg(unix)]
-use std::time::UNIX_EPOCH;
 
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
@@ -26,7 +18,6 @@ use helpers::*;
 
 pub(crate) mod helpers;
 
-mod cleanups;
 mod deletion;
 mod download;
 
@@ -639,70 +630,6 @@ async fn assert_refusals(
 }
 
 #[tokio::test]
-async fn complete_agent_file_fails_with_not_found_when_registration_was_abandoned() {
-    let server =
-        Server::configured(|config| config["file_cleanup_interval_seconds"] = json!(1)).await;
-    let (person, agent, task) = prepare(&server).await;
-    let abandoned = register(&server, &agent, &task).await;
-    let completed = register(&server, &agent, &task).await;
-    upload_ok(&server, &abandoned, "Abandoned file").await;
-    upload_ok(&server, &completed, "Complete file").await;
-    assert_eq!(
-        complete(&server, &agent, &task, &file_key(2))
-            .await
-            .status(),
-        StatusCode::OK
-    );
-    assert_problem(
-        upload(&server, &abandoned, "Retry").await,
-        StatusCode::PRECONDITION_FAILED,
-        "file.already_exists",
-    )
-    .await;
-    age_registration(&server, &file_key(2)).await;
-    age_registration(&server, &file_key(1)).await;
-    timeout(TEST_TIMEOUT, async {
-        loop {
-            let response = upload(&server, &abandoned, "Retry").await;
-            if response.status() == StatusCode::PRECONDITION_FAILED {
-                sleep(Duration::from_millis(20)).await;
-                continue;
-            }
-            assert_eq!(response.status(), StatusCode::CREATED);
-            break;
-        }
-    })
-    .await
-    .unwrap();
-    assert_problem(
-        complete(&server, &agent, &task, &file_key(1)).await,
-        StatusCode::NOT_FOUND,
-        "agent_file.not_found",
-    )
-    .await;
-    let fresh = register(&server, &agent, &task).await;
-    assert_eq!(fresh["key"], file_key(3));
-    upload_ok(&server, &fresh, "Fresh file").await;
-    assert_eq!(
-        complete(&server, &agent, &task, &file_key(3))
-            .await
-            .status(),
-        StatusCode::OK
-    );
-    let read_back = read(&server, &person, &task_key(1)).await;
-    assert_eq!(
-        read_back["files"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|agent_file| agent_file["key"].as_str().unwrap())
-            .collect::<Vec<_>>(),
-        [file_key(2), file_key(3)]
-    );
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn upload_file_releases_slot_when_upload_stalls() {
     let server = Server::configured(|config| {
         config["upload_concurrency_limit"] = json!(1);
@@ -806,60 +733,5 @@ async fn complete_agent_file_fails_when_file_exceeds_size_limit() {
         "agent_file.refused",
     )
     .await;
-    server.stop().await;
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn orphan_cleanup_removes_old_unreferenced_regular_files() {
-    let server =
-        Server::configured(|config| config["file_cleanup_interval_seconds"] = json!(1)).await;
-    let (person, agent, task) = prepare(&server).await;
-    let registration = register(&server, &agent, &task).await;
-    upload_ok(&server, &registration, "Referenced").await;
-    assert_eq!(
-        complete(&server, &agent, &task, &file_key(1))
-            .await
-            .status(),
-        StatusCode::OK
-    );
-    let stored = server.directory.path().join("data/agent_files");
-    let referenced = fs::read_dir(&stored)
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
-    let old_times = FileTimes::new().set_modified(UNIX_EPOCH);
-    File::open(&referenced)
-        .unwrap()
-        .set_times(old_times)
-        .unwrap();
-    let old_files = [
-        stored.join("41000000-0000-7000-8000-000000000001"),
-        stored.join("old-orphan.txt"),
-        stored.join(OsStr::from_bytes(b"orphan-\xff")),
-    ];
-    for orphan in &old_files {
-        File::create(orphan).unwrap().set_times(old_times).unwrap();
-    }
-    let young = stored.join("young-orphan.txt");
-    fs::write(&young, b"Young").unwrap();
-    let link = stored.join("orphan-link");
-    symlink(&referenced, &link).unwrap();
-    timeout(TEST_TIMEOUT, async {
-        while old_files.iter().any(|path| path.exists()) {
-            sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .unwrap();
-    assert_eq!(fs::read(young).unwrap(), b"Young");
-    assert!(fs::symlink_metadata(link).unwrap().is_symlink());
-    assert_eq!(fs::read(referenced).unwrap(), b"Referenced");
-    assert_eq!(
-        read(&server, &person, &task_key(1)).await["files"][0]["key"],
-        file_key(1)
-    );
     server.stop().await;
 }
