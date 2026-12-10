@@ -1,41 +1,68 @@
-use axum::Router;
 use axum::extract::{FromRef, Request, State};
-use axum::response::{IntoResponse, Response};
+use axum::http::header::ACCEPT;
+use axum::http::{Method, request::Parts};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{any, get};
+use axum::{Json, Router};
 
-use crate::{
-    MCP_PATH, McpState, authenticated, metadata_path, protected_resource,
-    resource_method_not_allowed,
-};
+use crate::address::address_slug;
+use crate::error::not_found_response;
+use crate::{McpState, protected_resource, resource_method_not_allowed, serve, verify_call};
 
-/// Serves MCP calls without mounting OAuth protected-resource metadata.
+/// Serves each namespace's MCP address at `/{namespace}`; mount it under the MCP base.
 pub fn transport_routes<S>() -> Router<S>
 where
     McpState: FromRef<S>,
     S: Clone + Send + Sync + 'static,
 {
-    Router::new().route(MCP_PATH, any(handle))
+    Router::new().route("/{namespace}", any(handle))
 }
 
-/// Serves unauthenticated OAuth protected-resource metadata without mounting MCP calls.
+/// Serves each namespace's OAuth protected-resource metadata at `/{namespace}`, without a credential; mount it under `/.well-known/oauth-protected-resource` and the MCP base's path.
 pub fn metadata_routes<S>() -> Router<S>
 where
     McpState: FromRef<S>,
     S: Clone + Send + Sync + 'static,
 {
     Router::new().route(
-        &metadata_path(MCP_PATH),
+        "/{namespace}",
         get(metadata).fallback(resource_method_not_allowed),
     )
 }
 
 async fn handle(State(state): State<McpState>, request: Request) -> Response {
-    authenticated(&state.library, request, async |request| {
-        state.transport.handle(request).await.into_response()
-    })
-    .await
+    let (mut parts, body) = request.into_parts();
+    if asks_for_html(&parts) {
+        return match address_slug(&mut parts).await {
+            Some(slug) => {
+                Redirect::to(&format!("{}agents?namespace={slug}", state.web)).into_response()
+            }
+            None => not_found_response(),
+        };
+    }
+    let caller = match verify_call(&state, &mut parts).await {
+        Ok(caller) => caller,
+        Err(response) => return response,
+    };
+    parts.extensions.insert(caller);
+    serve(&state, Request::from_parts(parts, body)).await
 }
 
-async fn metadata(State(state): State<McpState>) -> impl IntoResponse {
-    protected_resource(State(state.library)).await
+async fn metadata(State(state): State<McpState>, mut parts: Parts) -> Response {
+    match address_slug(&mut parts).await {
+        Some(slug) => Json(protected_resource(&state.library, &slug)).into_response(),
+        None => not_found_response(),
+    }
+}
+
+fn asks_for_html(parts: &Parts) -> bool {
+    parts.method == Method::GET
+        && parts
+            .headers
+            .get_all(ACCEPT)
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .flat_map(|value| value.split(','))
+            .filter_map(|range| range.split(';').next())
+            .any(|range| range.trim().eq_ignore_ascii_case("text/html"))
 }

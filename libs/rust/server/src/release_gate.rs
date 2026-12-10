@@ -1,12 +1,14 @@
 use axum::Router;
 use axum::extract::{FromRef, Request, State};
 use axum::http::header::AUTHORIZATION;
+use axum::http::{Extensions, HeaderMap};
 use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use lorebay_auth::MCP_SURFACE;
 use lorebay_core::CallerError;
 use lorebay_database::is_database_timeout;
 use lorebay_http::{ProblemResponse, feature_unsupported};
+use lorebay_mcp::McpState;
 use lorebay_types::{Released, Surface};
 use lorebay_web_api::{WebApiError, WebApiState};
 
@@ -39,53 +41,45 @@ async fn check(
         .and_then(|value| value.split_once(' '))
         .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("Bearer"));
     if bearer && let Some(verifier) = verifier {
-        let result = if verifier == MCP_SURFACE {
-            state
-                .library()
-                .resolve_caller(request.headers(), request.extensions())
+        let refused = if verifier == MCP_SURFACE {
+            let (mut parts, _) = request.into_parts();
+            lorebay_mcp::verify_call(&McpState::from_ref(&state), &mut parts)
                 .await
+                .err()
         } else {
-            state
-                .caller_resolver()
-                .resolve(request.headers(), request.extensions())
-                .await
+            web_api_refusal(&state, request.headers(), request.extensions()).await
         };
-        match result {
-            Ok(Some(_)) => {}
-            Ok(None) => {
-                return if verifier == MCP_SURFACE {
-                    lorebay_mcp::challenge(state.library())
-                } else {
-                    WebApiError::Unauthorized.into_response()
-                };
-            }
-            Err(error) => {
-                let error = match error.downcast::<CallerError>() {
-                    Ok(CallerError::AccountDeleted) => {
-                        return if verifier == MCP_SURFACE {
-                            lorebay_mcp::account_deleted(state.library())
-                        } else {
-                            WebApiError::from(CallerError::AccountDeleted).into_response()
-                        };
-                    }
-                    Ok(
-                        caller_error @ (CallerError::CliSignInEnded { .. }
-                        | CallerError::SessionEnded),
-                    ) => {
-                        return WebApiError::from(caller_error).into_response();
-                    }
-                    Ok(other) => anyhow::Error::from(other),
-                    Err(error) => error,
-                };
-                tracing::error!(%error, "release gate caller resolution failed");
-                return if is_database_timeout(error.as_ref()) {
-                    WebApiError::Timeout
-                } else {
-                    WebApiError::Internal
-                }
-                .into_response();
-            }
+        if let Some(response) = refused {
+            return response;
         }
     }
     ProblemResponse::from(feature_unsupported(surface.0)).into_response()
+}
+
+async fn web_api_refusal(
+    state: &AppState,
+    headers: &HeaderMap,
+    extensions: &Extensions,
+) -> Option<Response> {
+    let error = match state.caller_resolver().resolve(headers, extensions).await {
+        Ok(Some(_)) => return None,
+        Ok(None) => return Some(WebApiError::Unauthorized.into_response()),
+        Err(error) => error,
+    };
+    let error = match error.downcast::<CallerError>() {
+        Ok(
+            caller_error @ (CallerError::AccountDeleted
+            | CallerError::CliSignInEnded { .. }
+            | CallerError::SessionEnded),
+        ) => return Some(WebApiError::from(caller_error).into_response()),
+        Ok(other) => anyhow::Error::from(other),
+        Err(error) => error,
+    };
+    tracing::error!(%error, "release gate caller resolution failed");
+    let refusal = if is_database_timeout(error.as_ref()) {
+        WebApiError::Timeout
+    } else {
+        WebApiError::Internal
+    };
+    Some(refusal.into_response())
 }
