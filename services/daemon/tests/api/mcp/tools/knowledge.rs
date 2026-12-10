@@ -4,7 +4,7 @@ use tempfile::TempDir;
 
 use crate::helpers::{
     Server, TEST_PASSWORD, authorize_for, call, call_error, create_space, knowledge_key, list_page,
-    login, namespace_space_path, request, request_key,
+    login, namespace_space_path, request, request_key, with_millis,
 };
 use crate::knowledge::helpers::{self as knowledge, knowledge_path};
 use crate::person_requests::helpers as person_requests;
@@ -18,9 +18,10 @@ async fn call_list_knowledge_returns_top_level_when_prefix_is_missing() {
     knowledge::create(&server, &person, "Team/Deploy", "Deploy", "Steps").await;
     let mut arguments = json!({"space":SPACE, "page_size":1});
     let first = call(&server, &agent, "list_knowledge", arguments.clone()).await;
+    let web = list_page(&server, &person, &knowledge_path(), &[("limit", "1")]).await;
     assert_eq!(
-        first,
-        list_page(&server, &person, &knowledge_path(), &[("page_size", "1")]).await
+        (&first["data"], &first["meta"]["next_cursor"]),
+        (&web["items"], &web["next_cursor"])
     );
     assert_eq!(
         first["data"],
@@ -36,9 +37,10 @@ async fn call_list_knowledge_returns_top_level_when_prefix_is_missing() {
         json!({"space":SPACE, "prefix":"Team/"}),
     )
     .await;
+    let web = list_page(&server, &person, &knowledge_path(), &[("prefix", "Team/")]).await;
     assert_eq!(
-        nested,
-        list_page(&server, &person, &knowledge_path(), &[("prefix", "Team/")]).await
+        (&nested["data"], &nested["meta"]["next_cursor"]),
+        (&web["items"], &web["next_cursor"])
     );
     assert_eq!(nested["data"].as_array().unwrap().len(), 2);
     for extra in [
@@ -125,7 +127,7 @@ async fn call_read_knowledge_returns_latest_version_by_name_or_key() {
         arguments["space"] = json!(SPACE);
         assert_eq!(
             call(&server, &agent, "read_knowledge", arguments).await,
-            latest
+            with_millis(latest.clone())
         );
     }
     for target in [
@@ -202,7 +204,7 @@ async fn call_read_knowledge_returns_approved_content_to_another_agent() {
     .await;
     assert_eq!(
         entry,
-        person_requests::entry(&server, &charlie, &knowledge_key(1)).await
+        with_millis(person_requests::entry(&server, &charlie, &knowledge_key(1)).await)
     );
     assert_eq!(entry["content"], "Content");
     assert_eq!(entry["applied_by"], "bob");
@@ -226,7 +228,7 @@ async fn three_people_with_space() -> (Server, Value, Value, Value) {
     let owner = server.tokens().await;
     create_space(&server, &owner, "Team", "Shared").await;
     for person in ["bob", "charlie"] {
-        person_requests::data(
+        person_requests::body(
             request(
                 &server,
                 &owner,

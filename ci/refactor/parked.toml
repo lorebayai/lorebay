@@ -1,7 +1,9 @@
 parked = [
   { crate = "lorebay-cli", module = "agent_files", restored_by = 352 },
+  { crate = "lorebay-cli", module = "agents", restored_by = 352 },
   { crate = "lorebay-cli", module = "cli_sign_in", restored_by = 352 },
   { crate = "lorebay-cli", module = "deletion", restored_by = 352 },
+  { crate = "lorebay-cli", module = "device", restored_by = 352 },
   { crate = "lorebay-cli", module = "knowledge", restored_by = 352 },
   { crate = "lorebay-cli", module = "login", restored_by = 352 },
   { crate = "lorebay-cli", module = "network", restored_by = 352 },

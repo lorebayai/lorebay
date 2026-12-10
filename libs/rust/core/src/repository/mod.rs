@@ -2,9 +2,7 @@ pub(crate) use agent_file::AgentFileRepository;
 pub(crate) use checkpoint::CheckpointRepository;
 pub(crate) use cleanup::CleanupRepository;
 pub(crate) use cleanup_file::CleanupFileRepository;
-pub(crate) use knowledge::{
-    DeletedKnowledgeRow, KnowledgeListRequest, KnowledgeListRow, KnowledgeRepository,
-};
+pub(crate) use knowledge::{KnowledgeListRequest, KnowledgeListRow, KnowledgeRepository};
 pub(crate) use knowledge_version::{KnowledgeVersionRepository, KnowledgeVersionRow};
 pub(crate) use member::{MemberRecord, MemberRepository, RosterAfter};
 pub(crate) use person::PersonRepository;

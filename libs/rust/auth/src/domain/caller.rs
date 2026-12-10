@@ -1,6 +1,8 @@
-use lorebay_core::Caller;
-use sea_orm::{DatabaseConnection, TransactionTrait};
+use lorebay_core::{Caller, TenantError, resolve_tenant_slug};
+use lorebay_http::TargetNamespace;
+use sea_orm::{DatabaseConnection, DatabaseTransaction, TransactionTrait};
 use thiserror::Error;
+use uuid::Uuid;
 
 use super::access::{
     AccessError, AgentCaller, PersonCaller, PersonSignIn, linked_person, tenant_kind,
@@ -63,23 +65,18 @@ impl VerifiedCaller {
 pub(crate) async fn load_verified_caller(
     database: &DatabaseConnection,
     org_tenant: &OrgTenant,
+    target: Option<&TargetNamespace>,
     verified: Verified,
 ) -> Result<VerifiedCaller, AccessError> {
     let account_id = stored_id(&verified.account).ok_or(AccessError::Unauthorized)?;
     let session_id = stored_id(&verified.session).ok_or(AccessError::Unauthorized)?;
+    let transaction = database.begin().await?;
     let tenant_id = match verified.method.as_str() {
         AGENT_SIGN_IN_METHOD | CLI_SIGN_IN_METHOD => {
             verified.tenant.ok_or(AccessError::Unauthorized)?
         }
-        _ => {
-            // TODO(#349): resolve the browser caller's tenant from the target address.
-            org_tenant
-                .get()
-                .ok_or(AccessError::Unauthorized)?
-                .to_owned()
-        }
+        _ => browser_tenant(&transaction, account_id, org_tenant, target).await?,
     };
-    let transaction = database.begin().await?;
     let name = if verified.method == AGENT_SIGN_IN_METHOD {
         let sign_in = AgentSignInRepository::builder()
             .connection(&transaction)
@@ -123,4 +120,31 @@ pub(crate) async fn load_verified_caller(
             .sign_in(sign_in)
             .build(),
     ))
+}
+
+async fn browser_tenant(
+    transaction: &DatabaseTransaction,
+    account: Uuid,
+    org_tenant: &OrgTenant,
+    target: Option<&TargetNamespace>,
+) -> Result<String, AccessError> {
+    if let Some(TargetNamespace(slug)) = target {
+        let tenant = match resolve_tenant_slug(transaction, slug).await {
+            Ok(tenant) => Some(tenant),
+            Err(TenantError::NotFound) => None,
+            Err(error) => return Err(error.into()),
+        };
+        if let Some(tenant) = tenant
+            && linked_person(transaction, account, &tenant.id)
+                .await?
+                .is_some()
+        {
+            return Ok(tenant.id);
+        }
+    }
+    // Other addresses keep the bootstrap org, so the route still answers its own 401 or 404.
+    org_tenant
+        .get()
+        .map(str::to_owned)
+        .ok_or(AccessError::Unauthorized)
 }

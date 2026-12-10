@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::future::{Future, pending};
 use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
@@ -7,7 +8,11 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use axum::body::{Body, Bytes};
-use axum::extract::{DefaultBodyLimit, FromRequestParts, Request, State};
+use axum::extract::rejection::RawPathParamsRejection;
+use axum::extract::{
+    DefaultBodyLimit, FromRequestParts, MatchedPath, OriginalUri, RawPathParams, Request, State,
+};
+use axum::http::request::Parts;
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::{Error, Router};
@@ -15,11 +20,11 @@ use http::header::{
     CONNECTION, CONTENT_LENGTH, CONTENT_TYPE, COOKIE, FORWARDED, PROXY_AUTHORIZATION, TE, TRAILER,
     TRANSFER_ENCODING, UPGRADE,
 };
-use http::request::Parts;
 use http::{HeaderMap, HeaderName};
 use http_body::{Body as HttpBody, Frame};
 use ipnet::IpNet;
 use lorebay_problem::Problem;
+use percent_encoding::percent_decode_str;
 use pin_project_lite::pin_project;
 use tokio::sync::watch;
 use tokio::time::{Instant, Sleep, sleep, sleep_until, timeout};
@@ -54,6 +59,10 @@ pub enum ListenerKind {
     Render,
 }
 
+/// The namespace slug a request's address names, read by caller resolution for browser sessions.
+#[derive(Clone, Debug)]
+pub struct TargetNamespace(pub String);
+
 /// The client's address, for logs and abuse limits, never for authorization.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ClientIp(pub IpAddr);
@@ -84,6 +93,51 @@ impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
             .get::<Self>()
             .copied()
             .ok_or_else(|| server_internal().into())
+    }
+}
+
+/// Stores the matched route's `{namespace}` segment, when it has one, as a [`TargetNamespace`] extension.
+pub async fn mark_target_namespace(parts: &mut Parts) {
+    let slug = match RawPathParams::from_request_parts(parts, &()).await {
+        Ok(params) => params
+            .iter()
+            .find_map(|(name, slug)| (name == "namespace").then(|| slug.to_owned())),
+        Err(RawPathParamsRejection::InvalidUtf8InPathParam(_)) => {
+            // Axum discards all captures when any capture contains invalid UTF-8.
+            let (Some(route), Some(uri)) = (
+                parts.extensions.get::<MatchedPath>(),
+                parts.extensions.get::<OriginalUri>(),
+            ) else {
+                return;
+            };
+            let mut path_segments = uri.0.path().split('/');
+            let mut namespace = None;
+            for segment in route.as_str().split('/') {
+                let Some(value) = path_segments.next() else {
+                    return;
+                };
+                // Escaped braces prevent a direct comparison with the URI path.
+                if segment.contains("{{") || segment.contains("}}") {
+                    return;
+                }
+                if segment == "{namespace}" {
+                    namespace = Some(value);
+                } else if segment != value && !(segment.starts_with('{') && segment.ends_with('}'))
+                {
+                    return;
+                }
+            }
+            if path_segments.next().is_some() {
+                return;
+            }
+            namespace
+                .and_then(|value| percent_decode_str(value).decode_utf8().ok())
+                .map(Cow::into_owned)
+        }
+        Err(_) => None,
+    };
+    if let Some(slug) = slug {
+        parts.extensions.insert(TargetNamespace(slug));
     }
 }
 

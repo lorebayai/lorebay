@@ -285,6 +285,22 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** A path with no route answers 404 `not_found.generic`, and a
   method its path doesn't take answers 405 `validation.method_not_allowed`,
   each with `detail` and `exit_code`.
+- **Breaking:** Knowledge entries move under
+  `/v1/namespaces/<namespace>/spaces/<space>/knowledge`: `GET` and `POST`
+  on the list, `GET`, `PATCH` and `DELETE …/knowledge/<entry>`, where
+  `<entry>` is a key or an ID, `?r=<version>` for a past version,
+  `GET …/<entry>/history`, and `POST …/<entry>/restore` with
+  `{from, version}`: the version to restore and the version in force.
+  Nothing answers on `/v1/spaces/<space>/knowledge`, its `entry`,
+  `by-key`, `deleted`, `versions` or `rollback` routes, or the `?name=`
+  form.
+- **Breaking:** Agents move under `/v1/namespaces/<namespace>/agents`;
+  `POST …/agents/<agent>/disconnect` replaces `DELETE /v1/agents/<name>`
+  and answers 204. `created_at` is an RFC 3339 time.
+- **Breaking:** These routes answer lists as `items` and `next_cursor` with
+  `limit` and `cursor`, and refusals as problem documents.
+- A browser session acts in the namespace its address names when its
+  account has a person there; other addresses keep the bootstrap org.
 - **Breaking:** the `lorebayd` image runs on Node.js 26.13.1 (slim) and
   carries the web process, `@lorebay/app`'s standalone output. Docker
   Compose runs it from the same image as a second service, `web`, which
@@ -324,22 +340,25 @@ that depends on a crate under `libs/rust/` can observe.
   `server.timeout` with `Retry-After: 1` when acquisition times out.
 - `lorebay` allows 35 seconds for a server request so it can receive a pool
   timeout response, while connecting still gives up after 10 seconds.
-- Revoking an unknown agent (`DELETE /api/v1/agents/{name}` and
-  `lorebay agent revoke <name>`) returns 404 `agent.not_found` with a `name`
-  field error naming the agent and pointing to `lorebay agent list`, instead
-  of `http.not_found`. Another person's agent keeps the same answer as an
-  unknown name.
+- Disconnecting an unknown agent through the Web API returns 404
+  `not_found.generic`. Another person's agent receives the same answer.
 - A space change naming only values the space already holds records no write.
 
 ### Library
 
+- **Breaking:** `lorebay_http::ListQuery`, `lorebay_web_api::list_options` and
+  `lorebay_auth::list_options` are removed; list routes take `PageQuery`.
+  `lorebay_auth::AuthError` is removed.
+- **Breaking:** `lorebay_core::list_deleted_knowledge` and
+  `DeletedKnowledgeEntry` are removed.
+- `lorebay_http::TargetNamespace` and `mark_target_namespace` record the
+  namespace a request's address names, for caller resolution.
 - `lorebay_core::Write::begin_operation` and `Write::record` are public so
   callers outside `lorebay-core` can run caller-owned library operations
   through Core's `CallerPolicy` and `Entitlements` checks and record them.
 - **Breaking:** `lorebay_auth::routes()` drops the device approval routes and
   `cli_sign_in_routes()` exports `GET`/`POST /me/device-requests/{user_code}`;
-  `VerifiedCaller`'s rejection is `AuthProblem`; `AuthError` drops
-  `InvalidBody`, `PayloadTooLarge`, `RateLimited` and `Unauthorized`.
+  `VerifiedCaller`'s rejection is `AuthProblem`.
 - **Breaking:** `CallerError` adds `CliSignInEnded { device, host }` and
   `SessionEnded`; `WriteOperation` adds `CreateCliSignIn`;
   `TokenVerifier::verify` may return `CallerError::CliSignInEnded` or
@@ -355,8 +374,7 @@ that depends on a crate under `libs/rust/` can observe.
   `ListenerKind::Internal` for browser sessions;
   `PersonCaller.person_sign_in_id` is replaced by `sign_in: PersonSignIn`
   (`Cli` or `Session`); `CallerResolver::resolve` takes `&Extensions` beside
-  `&HeaderMap`; `CallerError::PersonRequired` and `AuthError::PersonRequired`
-  return `caller.person_only`.
+  `&HeaderMap`. `CallerError::PersonRequired` returns `caller.person_only`.
 - **Breaking:** `lorebay_storage::jobs` takes the blob store, the erasure
   registry, the root and a clock, and returns the purge job and the orphan
   scan. `ServerBuilder::build` re-applies the erasure journal before it
@@ -386,10 +404,11 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** Agent replacement, listing and revocation stay inside the
   caller's tenant: `POST /authorization-decision` with `replace_existing` now
   answers `agent_name: taken` when an active agent with that name belongs to
-  another org, `GET /agents` lists only the caller tenant's agents, and
-  `DELETE /agents/{name}` now answers `agent.not_found` for another org's
-  agent. Exchanging an authorization code at `POST /oauth/token` now guards
-  and checks the code's stored tenant instead of the endpoint's org handle.
+  another org, `GET /v1/namespaces/{namespace}/agents` lists only the caller
+  tenant's agents, and `POST /v1/namespaces/{namespace}/agents/{agent}/disconnect`
+  answers `not_found.generic` for another org's agent. Exchanging an
+  authorization code at `POST /oauth/token` now guards and checks the code's
+  stored tenant instead of the endpoint's org handle.
 - **Breaking:** access-token `sub` is the account ID and `sid` is the
   sign-in's or session's ID, and `aud` is the API base; tokens expire with 60
   seconds of leeway; `person_sign_in` and `agent_sign_in` drop their
@@ -404,8 +423,8 @@ that depends on a crate under `libs/rust/` can observe.
   recreate existing databases. **Breaking:** `AccountStore::delete` takes
   `&OutsideIdentity` instead of an account ID and must succeed for an identity
   already gone. **Breaking:** `WriteOperation` adds `DeleteAccount`;
-  `CallerError` adds `AccountDeleted`; `AuthError` and `ProfileError` add
-  `AccountDeleted`. New `lorebay_auth::delete_account` and
+  `CallerError` and `ProfileError` add `AccountDeleted`.
+  New `lorebay_auth::delete_account` and
   `lorebay_core::delete_personal_namespace` delete accounts, personal namespaces
   and scope keys and journal each erasure, while refusing deleted accounts'
   credentials with `caller.account_deleted` (401);
@@ -1002,7 +1021,7 @@ that depends on a crate under `libs/rust/` can observe.
   `VerifiedCaller`, per-surface caller resolvers, `MCP_SURFACE`,
   `WEB_API_SURFACE`, `OrgTenant`, `sync_people`, `list_options`,
   `ConsentPages` and `default_consent_pages`, `AgentCaller`, `PersonCaller`,
-  `PersonCallerError`, `Identity`, `UserStore`, `FileUserStore`, `AuthError`,
+  `PersonCallerError`, `Identity`, `UserStore`, `FileUserStore`,
   `hash_password`, `no_store_headers`, `CredentialCleanupError`,
   `RemovedCredentials` and `remove_expired_credentials`.
 - `lorebay-server` adds `consent_pages` on its builder and `LocalDirectory`,

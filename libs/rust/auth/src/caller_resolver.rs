@@ -6,7 +6,7 @@ use axum::http::{Extensions, HeaderMap};
 use futures_util::future::BoxFuture;
 use lorebay_core::{Caller, CallerError, CallerResolver};
 use lorebay_database::Database;
-use lorebay_http::ListenerKind;
+use lorebay_http::{ListenerKind, TargetNamespace};
 use lorebay_types::{Bases, Clock, Parts, Surface};
 use sea_orm::DatabaseConnection;
 use typed_builder::TypedBuilder;
@@ -174,7 +174,14 @@ pub(crate) async fn authenticate(
     {
         return Ok(None);
     }
-    match load_verified_caller(access.connection, access.org_tenant, verified).await {
+    match load_verified_caller(
+        access.connection,
+        access.org_tenant,
+        extensions.get::<TargetNamespace>(),
+        verified,
+    )
+    .await
+    {
         Ok(caller) => Ok(Some(caller)),
         Err(error) => map_verification_refusal(error),
     }

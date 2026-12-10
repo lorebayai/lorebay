@@ -100,7 +100,6 @@ impl Routers {
 /// Logical OSS route families; edits to OSS or health routes must update this list.
 pub(crate) const OSS_ROUTES: &[&str] = &[
     DISCOVERY_PATH,
-    "/v1/agents",
     "/v1/namespaces",
     "/v1/me/sessions",
     "/v1/me/device-requests",

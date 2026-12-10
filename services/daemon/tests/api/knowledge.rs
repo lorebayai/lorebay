@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 use crate::helpers::{
     assert_problem, authorize_for, create_space, knowledge_key, list, list_page, list_response,
-    login, namespace_path, request, space_path, two_people, walk,
+    login, namespace_path, namespace_space_path, request, two_people, walk,
 };
 use crate::tasks::helpers::space_member;
 
@@ -29,7 +29,7 @@ async fn list_knowledge_versions_returns_every_version_with_who_applied_it() {
     .await;
     let third = delete(&server, &owner, &by_key(&knowledge_key(1))).await;
     seed(&server, &owner, "Other").await;
-    let path = resource(&by_key(&knowledge_key(1)), "versions");
+    let path = resource(&by_key(&knowledge_key(1)), "history");
     let expected = vec![
         version_metadata(&third),
         version_metadata(&second),
@@ -38,33 +38,28 @@ async fn list_knowledge_versions_returns_every_version_with_who_applied_it() {
     for size in ["1", "2", "100"] {
         assert_eq!(walk(&server, &owner, &path, size, 3).await, expected);
     }
-    assert_eq!(
-        list(&server, &owner, &resource(&by_name("guide"), "versions")).await,
-        json!(expected)
-    );
-    let page = list_page(&server, &owner, &path, &[("page_size", "1")]).await;
-    let cursor = page["meta"]["next_cursor"].as_str().unwrap();
+    let page = list_page(&server, &owner, &path, &[("limit", "1")]).await;
+    let cursor = page["next_cursor"].as_str().unwrap();
     for (caller, other) in [
-        (&owner, resource(&by_key(&knowledge_key(2)), "versions")),
+        (&owner, resource(&by_key(&knowledge_key(2)), "history")),
         (&bob, path.clone()),
-        (&owner, format!("{}/deleted", knowledge_path())),
     ] {
         assert_problem(
             list_response(&other, &server, caller, &[("cursor", cursor)]).await,
-            StatusCode::BAD_REQUEST,
-            "request.invalid_query",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
         )
         .await;
     }
     for query in [
         vec![("cursor", "invalid")],
-        vec![("page_size", "0")],
-        vec![("page_size", "101")],
+        vec![("limit", "0")],
+        vec![("limit", "101")],
     ] {
         assert_problem(
             list_response(&path, &server, &owner, &query).await,
-            StatusCode::BAD_REQUEST,
-            "request.invalid_query",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
         )
         .await;
     }
@@ -80,21 +75,17 @@ async fn list_knowledge_versions_succeeds_when_caller_is_viewer() {
     let first = seed(&server, &owner, "Guide").await;
     let deleted = delete(&server, &owner, &by_key(&knowledge_key(1))).await;
     assert_eq!(
-        list(&server, &bob, &resource(&by_name("guide"), "versions")).await,
+        list(
+            &server,
+            &bob,
+            &resource(&by_key(&knowledge_key(1)), "history")
+        )
+        .await,
         json!([version_metadata(&deleted), version_metadata(&first)])
     );
     assert_eq!(
-        read(
-            &server,
-            &bob,
-            &resource(&by_key(&knowledge_key(1)), "versions/1")
-        )
-        .await,
+        read(&server, &bob, &format!("{}?r=1", by_key(&knowledge_key(1)))).await,
         first
-    );
-    assert_eq!(
-        list(&server, &bob, &format!("{}/deleted", knowledge_path())).await[0]["key"],
-        knowledge_key(1)
     );
     create_space(&server, &owner, "Private", "Other space").await;
     let agent = authorize_for(&server, &bob, "Reader").await;
@@ -103,25 +94,12 @@ async fn list_knowledge_versions_succeeds_when_caller_is_viewer() {
             &server,
             caller,
             &format!(
-                "{}/knowledge/by-key/{}",
-                space_path("private"),
+                "{}/knowledge/{}",
+                namespace_space_path("private"),
                 knowledge_key(1)
             ),
             StatusCode::NOT_FOUND,
-            "space.not_found",
-        )
-        .await;
-        assert_problem(
-            request(
-                &server,
-                caller,
-                Method::GET,
-                &format!("{}/knowledge/deleted", space_path("private")),
-                Value::Null,
-            )
-            .await,
-            StatusCode::NOT_FOUND,
-            "space.not_found",
+            "not_found.generic",
         )
         .await;
     }
@@ -132,36 +110,28 @@ async fn list_knowledge_versions_fails_when_caller_is_agent() {
     let (server, owner) = setup().await;
     let first = seed(&server, &owner, "Guide").await;
     let agent = authorize_for(&server, &owner, "Reader").await;
-    for target in [by_key(&knowledge_key(1)), by_name("Guide")] {
-        for suffix in ["versions", "versions/1"] {
-            assert_problem(
-                request(
-                    &server,
-                    &agent,
-                    Method::GET,
-                    &resource(&target, suffix),
-                    Value::Null,
-                )
-                .await,
-                StatusCode::FORBIDDEN,
-                "caller.person_only",
-            )
-            .await;
-        }
+    let target = by_key(&knowledge_key(1));
+    for path in [resource(&target, "history"), format!("{target}?r=1")] {
         assert_problem(
-            request(
-                &server,
-                &agent,
-                Method::POST,
-                &resource(&target, "rollback"),
-                json!({"version":1,"replaced_version":1}),
-            )
-            .await,
+            request(&server, &agent, Method::GET, &path, Value::Null).await,
             StatusCode::FORBIDDEN,
             "caller.person_only",
         )
         .await;
     }
+    assert_problem(
+        request(
+            &server,
+            &agent,
+            Method::POST,
+            &resource(&target, "restore"),
+            json!({"from":1,"version":1}),
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+        "caller.person_only",
+    )
+    .await;
     assert_eq!(
         read(&server, &agent, &by_key(&knowledge_key(1))).await,
         first
@@ -172,7 +142,7 @@ async fn list_knowledge_versions_fails_when_caller_is_agent() {
             &server,
             &agent,
             Method::GET,
-            &resource(&by_key(&knowledge_key(1)), "versions/1"),
+            &format!("{}?r=1", by_key(&knowledge_key(1))),
             Value::Null,
         )
         .await,
@@ -194,50 +164,31 @@ async fn read_knowledge_version_returns_old_content() {
         json!({"summary":"Changed","content":"New"}),
     )
     .await;
-    for target in [by_key(&knowledge_key(1)), by_name(name)] {
-        assert_eq!(
-            read(&server, &owner, &resource(&target, "versions/1")).await,
-            first
-        );
-        for version in ["0", "-1", "999"] {
-            assert_problem(
-                request(
-                    &server,
-                    &owner,
-                    Method::GET,
-                    &resource(&target, &format!("versions/{version}")),
-                    Value::Null,
-                )
-                .await,
-                StatusCode::NOT_FOUND,
-                "knowledge.version_not_found",
+    let target = by_key(&knowledge_key(1));
+    assert_eq!(read(&server, &owner, &format!("{target}?r=1")).await, first);
+    for version in ["0", "-1", "999"] {
+        assert_problem(
+            request(
+                &server,
+                &owner,
+                Method::GET,
+                &format!("{target}?r={version}"),
+                Value::Null,
             )
-            .await;
-        }
-    }
-    for target in [by_key(&knowledge_key(99)), by_name("Missing")] {
-        assert_history_target_error(
-            &server,
-            &owner,
-            &target,
+            .await,
             StatusCode::NOT_FOUND,
-            "knowledge.not_found",
+            "not_found.generic",
         )
         .await;
     }
-    for target in [
-        format!("{}/entry", knowledge_path()),
-        format!("{}?name=Guide", by_key(&knowledge_key(1))),
-    ] {
-        assert_history_target_error(
-            &server,
-            &owner,
-            &target,
-            StatusCode::BAD_REQUEST,
-            "request.invalid_body",
-        )
-        .await;
-    }
+    assert_history_target_error(
+        &server,
+        &owner,
+        &by_key(&knowledge_key(99)),
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
     assert_eq!(
         read(&server, &owner, &by_key(&knowledge_key(1))).await,
         second
@@ -248,90 +199,16 @@ async fn read_knowledge_version_returns_old_content() {
 async fn read_knowledge_version_returns_deletion_version() {
     let (server, owner) = setup().await;
     let first = seed(&server, &owner, "Guide").await;
-    let deleted = delete(&server, &owner, &by_name("Guide")).await;
-    for target in [by_key(&knowledge_key(1)), by_name("guide")] {
-        let old = read(&server, &owner, &resource(&target, "versions/2")).await;
-        assert_eq!(old, deleted);
-        assert_eq!(old["kind"], "deletion");
-        assert_eq!(old["applied_by"], "alice");
-        assert!(old["applied_at"].as_i64().unwrap() > 0);
-        assert!(old["summary"].is_null());
-        assert!(old["content"].is_null());
-        assert_eq!(
-            read(&server, &owner, &resource(&target, "versions/1")).await,
-            first
-        );
-    }
-}
-
-#[tokio::test]
-async fn list_deleted_knowledge_returns_deleted_entries_only() {
-    let server = two_people().await;
-    let owner = server.tokens().await;
-    create_space(&server, &owner, "Team", "Shared").await;
-    space_member(&server, &owner, Method::POST, "contributor").await;
-    space_member(&server, &owner, Method::PATCH, "admin").await;
-    let bob = login(&server, "bob").await;
-    let path = format!("{}/deleted", knowledge_path());
-    assert_eq!(list(&server, &owner, &path).await, json!([]));
-    for name in ["Zed", "Live", "Alpha", "Restored"] {
-        seed(&server, &owner, name).await;
-    }
-    let third = delete(&server, &owner, &by_key(&knowledge_key(3))).await;
-    let first = delete(&server, &bob, &by_key(&knowledge_key(1))).await;
-    delete(&server, &owner, &by_key(&knowledge_key(4))).await;
-    roll_back(&server, &owner, &by_key(&knowledge_key(4)), 1).await;
-    let expected = json!([
-        {"key":knowledge_key(1),"name":"Zed","deleted_by":"bob","deleted_at":first["applied_at"]},
-        {"key":knowledge_key(3),"name":"Alpha","deleted_by":"alice","deleted_at":third["applied_at"]}
-    ]);
-    for size in ["1", "100"] {
-        assert_eq!(json!(walk(&server, &owner, &path, size, 2).await), expected);
-    }
-    assert_eq!(
-        list(&server, &owner, &knowledge_path())
-            .await
-            .as_array()
-            .unwrap()
-            .len(),
-        2
-    );
-    let page = list_page(&server, &owner, &path, &[("page_size", "1")]).await;
-    let cursor = page["meta"]["next_cursor"].as_str().unwrap();
-    create_space(&server, &owner, "Second", "Other").await;
-    for other in [
-        resource(&by_key(&knowledge_key(1)), "versions"),
-        format!("{}/knowledge/deleted", space_path("second")),
-    ] {
-        assert_problem(
-            list_response(&other, &server, &owner, &[("cursor", cursor)]).await,
-            StatusCode::BAD_REQUEST,
-            "request.invalid_query",
-        )
-        .await;
-    }
-}
-
-#[tokio::test]
-async fn list_deleted_knowledge_fails_when_caller_is_agent() {
-    let (server, owner) = setup().await;
-    let agent = authorize_for(&server, &owner, "Reader").await;
-    let path = format!("{}/deleted", knowledge_path());
-    assert_problem(
-        request(&server, &agent, Method::GET, &path, Value::Null).await,
-        StatusCode::FORBIDDEN,
-        "caller.person_only",
-    )
-    .await;
-    seed(&server, &owner, "Guide").await;
-    delete(&server, &owner, &by_key(&knowledge_key(1))).await;
-    assert_problem(
-        request(&server, &agent, Method::GET, &path, Value::Null).await,
-        StatusCode::FORBIDDEN,
-        "caller.person_only",
-    )
-    .await;
-    assert_eq!(list(&server, &agent, &knowledge_path()).await, json!([]));
+    let target = by_key(&knowledge_key(1));
+    let deleted = delete(&server, &owner, &target).await;
+    let old = read(&server, &owner, &format!("{target}?r=2")).await;
+    assert_eq!(old, deleted);
+    assert_eq!(old["kind"], "deletion");
+    assert_eq!(old["applied_by"], "alice");
+    assert!(old["applied_at"].is_string());
+    assert!(old["summary"].is_null());
+    assert!(old["content"].is_null());
+    assert_eq!(read(&server, &owner, &format!("{target}?r=1")).await, first);
 }
 
 #[tokio::test]
@@ -364,20 +241,15 @@ async fn roll_back_knowledge_entry_adds_version_copying_old_content() {
     assert_eq!(rolled["content"], first["content"]);
     assert_eq!(rolled["summary"], first["summary"]);
     assert_eq!(rolled["applied_by"], "bob");
-    assert!(rolled["applied_at"].as_i64().unwrap() >= third["applied_at"].as_i64().unwrap());
+    assert!(rolled["applied_at"].as_str().unwrap() >= third["applied_at"].as_str().unwrap());
     assert_eq!(read(&server, &owner, &by_key(&key)).await, rolled);
     for (version, expected) in [(1, first.clone()), (2, second), (3, third)] {
         assert_eq!(
-            read(
-                &server,
-                &owner,
-                &resource(&by_key(&key), &format!("versions/{version}"))
-            )
-            .await,
+            read(&server, &owner, &format!("{}?r={version}", by_key(&key))).await,
             expected
         );
     }
-    let history = list(&server, &owner, &resource(&by_key(&key), "versions")).await;
+    let history = list(&server, &owner, &resource(&by_key(&key), "history")).await;
     assert_eq!(
         history
             .as_array()
@@ -399,7 +271,7 @@ async fn roll_back_knowledge_entry_restores_deleted_entry_as_new_version() {
     let (server, owner) = setup().await;
     let first = seed(&server, &owner, "K-99.txt").await;
     let deleted = delete(&server, &owner, &by_key(&knowledge_key(1))).await;
-    let rolled = roll_back(&server, &owner, &by_name("k-99.txt"), 1).await;
+    let rolled = roll_back(&server, &owner, &by_key(&knowledge_key(1)), 1).await;
     assert_eq!(rolled["version"], 3);
     assert_eq!(rolled["kind"], "content");
     assert_eq!(rolled["name"], "K-99.txt");
@@ -411,15 +283,16 @@ async fn roll_back_knowledge_entry_restores_deleted_entry_as_new_version() {
         rolled
     );
     assert_eq!(
-        list(&server, &owner, &format!("{}/deleted", knowledge_path())).await,
-        json!([])
-    );
-    assert_eq!(
         list(&server, &agent, &knowledge_path()).await[0]["key"],
         knowledge_key(1)
     );
     assert_eq!(
-        list(&server, &owner, &resource(&by_name("K-99.txt"), "versions")).await,
+        list(
+            &server,
+            &owner,
+            &resource(&by_key(&knowledge_key(1)), "history")
+        )
+        .await,
         json!([
             version_metadata(&rolled),
             version_metadata(&deleted),
@@ -442,11 +315,11 @@ async fn roll_back_knowledge_entry_keeps_current_name() {
     let page = list_page(
         &server,
         &owner,
-        &resource(&by_key(&knowledge_key(1)), "versions"),
-        &[("page_size", "1")],
+        &resource(&by_key(&knowledge_key(1)), "history"),
+        &[("limit", "1")],
     )
     .await;
-    let cursor = page["meta"]["next_cursor"].as_str().unwrap();
+    let cursor = page["next_cursor"].as_str().unwrap();
     change(
         &server,
         &owner,
@@ -457,32 +330,29 @@ async fn roll_back_knowledge_entry_keeps_current_name() {
     let next = list_page(
         &server,
         &owner,
-        &resource(&by_name("docs/New"), "versions"),
+        &resource(&by_key(&knowledge_key(1)), "history"),
         &[("cursor", cursor)],
     )
     .await;
-    assert_eq!(next["data"], json!([version_metadata(&first)]));
+    assert_eq!(next["items"], json!([version_metadata(&first)]));
     let rolled = roll_back(&server, &owner, &by_key(&knowledge_key(1)), 1).await;
     assert_eq!(rolled["name"], "docs/New");
     assert_eq!(rolled["key"], first["key"]);
     assert_eq!(rolled["version"], 3);
     assert_eq!(rolled["summary"], first["summary"]);
-    assert_eq!(read(&server, &owner, &by_name("docs/new")).await, rolled);
+    assert_eq!(
+        read(&server, &owner, &by_key(&knowledge_key(1))).await,
+        rolled
+    );
     assert_eq!(
         read(
             &server,
             &owner,
-            &resource(&by_name("docs/new"), "versions/1")
+            &format!("{}?r=1", by_key(&knowledge_key(1)))
         )
         .await["name"],
         "docs/New"
     );
-    assert_problem(
-        request(&server, &owner, Method::GET, &by_name("Old"), Value::Null).await,
-        StatusCode::NOT_FOUND,
-        "knowledge.not_found",
-    )
-    .await;
 }
 
 #[tokio::test]
@@ -490,19 +360,39 @@ async fn roll_back_knowledge_entry_fails_when_version_is_deletion() {
     let (server, owner) = setup().await;
     let first = seed(&server, &owner, "Guide").await;
     let deleted = delete(&server, &owner, &by_key(&knowledge_key(1))).await;
-    let path = resource(&by_key(&knowledge_key(1)), "rollback");
-    for body in [
-        json!({"version":2}),
-        json!({"version":999}),
-        json!({"version":0}),
-        json!({"version":-1}),
-        json!({}),
-        json!({"version":"1"}),
+    let path = resource(&by_key(&knowledge_key(1)), "restore");
+    for (input, status, code) in [
+        (
+            json!({"from":2,"version":2}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        ),
+        (
+            json!({"from":999,"version":2}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        ),
+        (
+            json!({"from":0,"version":2}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        ),
+        (
+            json!({"from":-1,"version":2}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        ),
+        (json!({}), StatusCode::BAD_REQUEST, "validation.malformed"),
+        (
+            json!({"from":"1","version":2}),
+            StatusCode::BAD_REQUEST,
+            "validation.malformed",
+        ),
     ] {
         assert_problem(
-            request(&server, &owner, Method::POST, &path, body).await,
-            StatusCode::BAD_REQUEST,
-            "request.invalid_body",
+            request(&server, &owner, Method::POST, &path, input).await,
+            status,
+            code,
         )
         .await;
     }
@@ -514,7 +404,7 @@ async fn roll_back_knowledge_entry_fails_when_version_is_deletion() {
         list(
             &server,
             &owner,
-            &resource(&by_key(&knowledge_key(1)), "versions")
+            &resource(&by_key(&knowledge_key(1)), "history")
         )
         .await,
         json!([version_metadata(&deleted), version_metadata(&first)])
@@ -532,7 +422,7 @@ async fn roll_back_knowledge_entry_fails_when_caller_is_contributor() {
     for role in ["contributor", "viewer"] {
         space_member(&server, &owner, Method::PATCH, role).await;
         assert_eq!(
-            read(&server, &bob, &resource(&by_name("Guide"), "versions/1")).await,
+            read(&server, &bob, &format!("{}?r=1", by_key(&knowledge_key(1)))).await,
             first
         );
         assert_problem(
@@ -540,12 +430,12 @@ async fn roll_back_knowledge_entry_fails_when_caller_is_contributor() {
                 &server,
                 &bob,
                 Method::POST,
-                &resource(&by_name("Guide"), "rollback"),
-                json!({"version":1,"replaced_version":1}),
+                &resource(&by_key(&knowledge_key(1)), "restore"),
+                json!({"from":1,"version":1}),
             )
             .await,
             StatusCode::FORBIDDEN,
-            "space.permission_required",
+            "access.role_not_allowed",
         )
         .await;
     }
@@ -557,7 +447,7 @@ async fn roll_back_knowledge_entry_fails_when_caller_is_contributor() {
         list(
             &server,
             &owner,
-            &resource(&by_key(&knowledge_key(1)), "versions")
+            &resource(&by_key(&knowledge_key(1)), "history")
         )
         .await,
         json!([version_metadata(&first)])
@@ -575,7 +465,7 @@ async fn create_knowledge_entry_returns_key_and_first_version() {
     assert_eq!(created["summary"], "Summary");
     assert_eq!(created["content"], "Content");
     assert_eq!(created["applied_by"], "alice");
-    assert!(created["applied_at"].as_i64().unwrap() > 0);
+    assert!(created["applied_at"].is_string());
     assert_eq!(
         read(&server, &owner, &by_key(&knowledge_key(1))).await,
         created
@@ -605,7 +495,7 @@ async fn create_knowledge_entry_fails_when_caller_is_contributor() {
             )
             .await,
             StatusCode::FORBIDDEN,
-            "space.permission_required",
+            "access.role_not_allowed",
         )
         .await;
     }
@@ -672,7 +562,7 @@ async fn create_knowledge_entry_fails_when_name_differs_only_in_case() {
         )
         .await,
         StatusCode::CONFLICT,
-        "knowledge.name_taken",
+        "knowledge.path_taken",
     )
     .await;
     assert_eq!(
@@ -696,11 +586,14 @@ async fn create_knowledge_entry_fails_when_name_belongs_to_deleted_entry() {
         )
         .await,
         StatusCode::CONFLICT,
-        "knowledge.name_taken",
+        "knowledge.path_taken",
     )
     .await;
-    assert!(error["title"].as_str().unwrap().contains("roll it back"));
-    assert_eq!(read(&server, &owner, &by_name("Guide")).await, deleted);
+    assert!(error["detail"].as_str().unwrap().contains("roll it back"));
+    assert_eq!(
+        read(&server, &owner, &by_key(&knowledge_key(1))).await,
+        deleted
+    );
 }
 
 #[tokio::test]
@@ -730,8 +623,8 @@ async fn create_knowledge_entry_fails_when_name_breaks_naming_rules() {
                 json!({"name":name, "summary":"Summary", "content":"Content"}),
             )
             .await,
-            StatusCode::BAD_REQUEST,
-            "request.invalid_body",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
         )
         .await;
     }
@@ -743,8 +636,8 @@ async fn create_knowledge_entry_fails_when_name_breaks_naming_rules() {
     ] {
         assert_problem(
             request(&server, &owner, Method::POST, &knowledge_path(), body).await,
-            StatusCode::BAD_REQUEST,
-            "request.invalid_body",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
         )
         .await;
     }
@@ -760,7 +653,7 @@ async fn create_knowledge_entry_accepts_content_at_size_limit() {
         "\\ud83d\\ude80".repeat(500),
         "\\u0061".repeat(CONTENT_LIMIT)
     );
-    let created = data(
+    let created = helpers::body(
         raw(
             &server,
             &owner,
@@ -783,7 +676,7 @@ async fn create_knowledge_entry_accepts_content_at_size_limit() {
         "{{\"version\":1,\"content\":\"{}\"}}",
         "\\u0062".repeat(CONTENT_LIMIT)
     );
-    let changed = data(
+    let changed = helpers::body(
         raw(
             &server,
             &owner,
@@ -818,8 +711,8 @@ async fn create_knowledge_entry_fails_when_content_exceeds_size_limit() {
                 json!({"name":"Guide","summary":"Summary","content":content}),
             )
             .await,
-            StatusCode::BAD_REQUEST,
-            "request.invalid_body",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
         )
         .await;
     }
@@ -827,7 +720,6 @@ async fn create_knowledge_entry_fails_when_content_exceeds_size_limit() {
     for (method, path) in [
         (Method::POST, knowledge_path()),
         (Method::PATCH, by_key(&knowledge_key(1))),
-        (Method::PATCH, by_name("Guide")),
     ] {
         let body = padded_body(
             json!({"name":"Guide","summary":"Summary","content":"a".repeat(CONTENT_LIMIT)})
@@ -837,7 +729,7 @@ async fn create_knowledge_entry_fails_when_content_exceeds_size_limit() {
         assert_problem(
             raw(&server, &owner, method, &path, body).await,
             StatusCode::PAYLOAD_TOO_LARGE,
-            "request.body_too_large",
+            "validation.payload_too_large",
         )
         .await;
     }
@@ -872,7 +764,7 @@ async fn change_knowledge_entry_adds_version_that_readers_see() {
     let changed = change(
         &server,
         &owner,
-        &by_name("guide"),
+        &by_key(&knowledge_key(1)),
         json!({"content":"New content", "summary":"New summary"}),
     )
     .await;
@@ -901,17 +793,29 @@ async fn change_knowledge_entry_keeps_field_left_out() {
     let second = change(
         &server,
         &owner,
-        &by_name("Guide"),
+        &by_key(&knowledge_key(1)),
         json!({"content":"New content"}),
     )
     .await;
     assert_eq!(second["summary"], "New summary");
     assert_eq!(second["version"], 3);
-    for body in [
-        json!({}),
-        json!({"summary":null}),
-        json!({"content":""}),
-        json!({"name":"a/../b"}),
+    for (input, status, code) in [
+        (json!({}), StatusCode::BAD_REQUEST, "validation.malformed"),
+        (
+            json!({"version":3,"summary":null}),
+            StatusCode::BAD_REQUEST,
+            "validation.malformed",
+        ),
+        (
+            json!({"version":3,"content":""}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        ),
+        (
+            json!({"version":3,"name":"a/../b"}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        ),
     ] {
         assert_problem(
             request(
@@ -919,11 +823,11 @@ async fn change_knowledge_entry_keeps_field_left_out() {
                 &owner,
                 Method::PATCH,
                 &by_key(&knowledge_key(1)),
-                body,
+                input,
             )
             .await,
-            StatusCode::BAD_REQUEST,
-            "request.invalid_body",
+            status,
+            code,
         )
         .await;
     }
@@ -949,26 +853,29 @@ async fn rename_knowledge_entry_keeps_key_and_adds_no_version() {
     assert_eq!(changed["content"], first["content"]);
     assert_eq!(changed["applied_at"], first["applied_at"]);
     assert_eq!(
-        read(&server, &owner, &by_name("docs/Guide.md")).await,
+        read(&server, &owner, &by_key(&knowledge_key(1))).await,
         changed
     );
-    assert_problem(
-        request(&server, &owner, Method::GET, &by_name("Guide"), Value::Null).await,
-        StatusCode::NOT_FOUND,
-        "knowledge.not_found",
-    )
-    .await;
 }
 
 #[tokio::test]
 async fn rename_knowledge_entry_succeeds_when_only_case_changes() {
     let (server, owner) = setup().await;
     seed(&server, &owner, "Guide").await;
-    let changed = change(&server, &owner, &by_name("GUIDE"), json!({"name":"GUIDE"})).await;
+    let changed = change(
+        &server,
+        &owner,
+        &by_key(&knowledge_key(1)),
+        json!({"name":"GUIDE"}),
+    )
+    .await;
     assert_eq!(changed["name"], "GUIDE");
     assert_eq!(changed["key"], knowledge_key(1));
     assert_eq!(changed["version"], 1);
-    assert_eq!(read(&server, &owner, &by_name("guide")).await, changed);
+    assert_eq!(
+        read(&server, &owner, &by_key(&knowledge_key(1))).await,
+        changed
+    );
 }
 
 #[tokio::test]
@@ -990,11 +897,11 @@ async fn rename_knowledge_entry_fails_when_name_belongs_to_another_entry() {
             )
             .await,
             StatusCode::CONFLICT,
-            "knowledge.name_taken",
+            "knowledge.path_taken",
         )
         .await;
         if deleted {
-            assert!(error["title"].as_str().unwrap().contains("roll it back"));
+            assert!(error["detail"].as_str().unwrap().contains("roll it back"));
         }
         assert_eq!(
             read(&server, &owner, &by_key(&knowledge_key(1))).await,
@@ -1012,7 +919,7 @@ async fn delete_knowledge_entry_hides_entry_from_agents() {
         read(&server, &agent, &by_key(&knowledge_key(1))).await["content"],
         "Content"
     );
-    let deleted = delete(&server, &owner, &by_name("Guide")).await;
+    let deleted = delete(&server, &owner, &by_key(&knowledge_key(1))).await;
     assert_eq!(deleted["kind"], "deletion");
     assert_eq!(deleted["version"], 2);
     assert_problem(
@@ -1025,7 +932,7 @@ async fn delete_knowledge_entry_hides_entry_from_agents() {
         )
         .await,
         StatusCode::NOT_FOUND,
-        "knowledge.not_found",
+        "not_found.generic",
     )
     .await;
     for method in [Method::PATCH, Method::DELETE] {
@@ -1044,7 +951,7 @@ async fn delete_knowledge_entry_hides_entry_from_agents() {
             )
             .await,
             StatusCode::NOT_FOUND,
-            "knowledge.not_found",
+            "not_found.generic",
         )
         .await;
     }
@@ -1058,22 +965,12 @@ async fn read_knowledge_entry_returns_deletion_when_person_reads_deleted_entry()
     seed(&server, &owner, "Guide").await;
     let deleted = delete(&server, &owner, &by_key(&knowledge_key(1))).await;
     assert_eq!(deleted["applied_by"], "alice");
-    assert!(deleted["applied_at"].as_i64().unwrap() > 0);
+    assert!(deleted["applied_at"].is_string());
     assert_eq!(deleted["summary"], Value::Null);
     assert_eq!(deleted["content"], Value::Null);
     assert_eq!(
         read(&server, &owner, &by_key(&knowledge_key(1))).await,
         deleted
-    );
-}
-
-#[tokio::test]
-async fn read_knowledge_entry_finds_entry_when_name_case_differs() {
-    let (server, owner) = setup().await;
-    let entry = seed(&server, &owner, "Deploy/Guide.md").await;
-    assert_eq!(
-        read(&server, &owner, &by_name("DEPLOY/guide.MD")).await,
-        entry
     );
 }
 
@@ -1090,20 +987,28 @@ async fn read_knowledge_entry_finds_entry_by_key() {
         read(&server, &owner, &by_key(&knowledge_key(2))).await,
         key_named
     );
-    assert_eq!(read(&server, &owner, &by_name("K-1.txt")).await, key_named);
-    for path in [
-        format!("{}/entry", knowledge_path()),
-        format!("{}?name=Guide", by_key(&knowledge_key(1))),
-        format!(
-            "{}/entry?name=Guide&key={}",
-            knowledge_path(),
-            knowledge_key(1)
+    let target = by_key(&knowledge_key(1));
+    for (path, status, code) in [
+        (
+            format!("{}/entry", knowledge_path()),
+            StatusCode::NOT_FOUND,
+            "not_found.generic",
+        ),
+        (
+            format!("{target}?name=Guide"),
+            StatusCode::BAD_REQUEST,
+            "validation.malformed",
+        ),
+        (
+            format!("{target}?name=Guide&key={}", knowledge_key(1)),
+            StatusCode::BAD_REQUEST,
+            "validation.malformed",
         ),
     ] {
         assert_problem(
             request(&server, &owner, Method::GET, &path, Value::Null).await,
-            StatusCode::BAD_REQUEST,
-            "request.invalid_body",
+            status,
+            code,
         )
         .await;
     }
@@ -1117,7 +1022,7 @@ async fn read_knowledge_entry_finds_entry_by_key() {
         )
         .await,
         StatusCode::NOT_FOUND,
-        "knowledge.not_found",
+        "not_found.generic",
     )
     .await;
 }
@@ -1145,14 +1050,14 @@ async fn read_knowledge_entry_fails_when_caller_is_not_in_space() {
             )
             .await,
             StatusCode::NOT_FOUND,
-            "space.not_found",
+            "not_found.generic",
         )
         .await;
     }
     assert_problem(
         list_response(&knowledge_path(), &server, &bob, &[]).await,
         StatusCode::NOT_FOUND,
-        "space.not_found",
+        "not_found.generic",
     )
     .await;
     space_member(&server, &owner, Method::POST, "viewer").await;
@@ -1188,7 +1093,7 @@ async fn list_knowledge_returns_entries_and_next_level_prefixes() {
     let prefix = root[2]["name"].as_str().unwrap();
     let level = list_page(&server, &owner, &knowledge_path(), &[("prefix", prefix)]).await;
     assert_eq!(
-        level["data"],
+        level["items"],
         json!([{"name":"deploy/deep/"},{"id":ids[1],"name":"deploy/one.md","key":knowledge_key(2),"summary":"Summary"}])
     );
     assert_eq!(
@@ -1199,13 +1104,13 @@ async fn list_knowledge_returns_entries_and_next_level_prefixes() {
         &server,
         &owner,
         &knowledge_path(),
-        &[("prefix", level["data"][0]["name"].as_str().unwrap())],
+        &[("prefix", level["items"][0]["name"].as_str().unwrap())],
     )
     .await;
-    assert_eq!(deeper["data"][0]["key"], knowledge_key(3));
+    assert_eq!(deeper["items"][0]["key"], knowledge_key(3));
     delete(&server, &owner, &by_key(&knowledge_key(3))).await;
     assert_eq!(
-        list_page(&server, &owner, &knowledge_path(), &[("prefix", prefix)]).await["data"]
+        list_page(&server, &owner, &knowledge_path(), &[("prefix", prefix)]).await["items"]
             .as_array()
             .unwrap()
             .len(),
@@ -1227,7 +1132,7 @@ async fn list_knowledge_merges_levels_that_differ_only_in_case() {
         json!([{"name":"Deploy/"}])
     );
     assert_eq!(
-        list_page(&server, &owner, &knowledge_path(), &[("prefix", "deploy/")]).await["data"],
+        list_page(&server, &owner, &knowledge_path(), &[("prefix", "deploy/")]).await["items"],
         json!([{"name":"DEPLOY/Other/"},{"name":"Deploy/Sub/"}])
     );
     delete(&server, &owner, &by_key(&knowledge_key(1))).await;
@@ -1251,24 +1156,18 @@ async fn list_knowledge_follows_cursor_through_level() {
             .collect::<Vec<_>>(),
         ["a", "b/", "C", "D"]
     );
-    let page = list_page(&server, &owner, &path, &[("page_size", "1")]).await;
-    let cursor = page["meta"]["next_cursor"].as_str().unwrap();
+    let page = list_page(&server, &owner, &path, &[("limit", "1")]).await;
+    let cursor = page["next_cursor"].as_str().unwrap();
     for extra in [("prefix", "b/"), ("keyword", "first")] {
         assert_problem(
             list_response(&path, &server, &owner, &[("cursor", cursor), extra]).await,
-            StatusCode::BAD_REQUEST,
-            "request.invalid_query",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
         )
         .await;
     }
-    let page = list_page(
-        &server,
-        &owner,
-        &path,
-        &[("prefix", "B/"), ("page_size", "1")],
-    )
-    .await;
-    let cursor = page["meta"]["next_cursor"].as_str().unwrap();
+    let page = list_page(&server, &owner, &path, &[("prefix", "B/"), ("limit", "1")]).await;
+    let cursor = page["next_cursor"].as_str().unwrap();
     let next = list_page(
         &server,
         &owner,
@@ -1276,15 +1175,9 @@ async fn list_knowledge_follows_cursor_through_level() {
         &[("prefix", "b"), ("cursor", cursor)],
     )
     .await;
-    assert_eq!(next["data"][0]["key"], knowledge_key(3));
-    let page = list_page(
-        &server,
-        &owner,
-        &path,
-        &[("keyword", "s"), ("page_size", "1")],
-    )
-    .await;
-    let cursor = page["meta"]["next_cursor"].as_str().unwrap();
+    assert_eq!(next["items"][0]["key"], knowledge_key(3));
+    let page = list_page(&server, &owner, &path, &[("keyword", "s"), ("limit", "1")]).await;
+    let cursor = page["next_cursor"].as_str().unwrap();
     assert_problem(
         list_response(
             &path,
@@ -1293,8 +1186,8 @@ async fn list_knowledge_follows_cursor_through_level() {
             &[("keyword", "first"), ("cursor", cursor)],
         )
         .await,
-        StatusCode::BAD_REQUEST,
-        "request.invalid_query",
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
     )
     .await;
 }
@@ -1322,13 +1215,13 @@ async fn list_knowledge_matches_keyword_in_name_summary_and_content() {
         &[("keyword", "\u{77e5}\u{8bc6}")],
     )
     .await;
-    assert_eq!(chinese["data"][0]["key"], knowledge_key(3));
-    assert_eq!(chinese["data"].as_array().unwrap().len(), 1);
+    assert_eq!(chinese["items"][0]["key"], knowledge_key(3));
+    assert_eq!(chinese["items"].as_array().unwrap().len(), 1);
     for keyword in ["".to_owned(), " ".to_owned(), "a".repeat(201)] {
         assert_problem(
             list_response(&knowledge_path(), &server, &owner, &[("keyword", &keyword)]).await,
-            StatusCode::BAD_REQUEST,
-            "request.invalid_query",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
         )
         .await;
     }
@@ -1341,8 +1234,8 @@ async fn list_knowledge_matches_keyword_literally_when_it_holds_wildcards() {
     create(&server, &owner, "wildcards", "AxxB/", "Exact other phrase").await;
     for keyword in ["%", "_", "\\", "a%_b\\", "Exact phrase"] {
         let page = list_page(&server, &owner, &knowledge_path(), &[("keyword", keyword)]).await;
-        assert_eq!(page["data"].as_array().unwrap().len(), 1);
-        assert_eq!(page["data"][0]["key"], knowledge_key(1));
+        assert_eq!(page["items"].as_array().unwrap().len(), 1);
+        assert_eq!(page["items"][0]["key"], knowledge_key(1));
     }
 }
 
@@ -1360,11 +1253,11 @@ async fn list_knowledge_ignores_old_versions_and_deleted_entries_when_searching(
     .await;
     delete(&server, &owner, &by_key(&knowledge_key(2))).await;
     assert_eq!(
-        list_page(&server, &owner, &knowledge_path(), &[("keyword", "needle")]).await["data"],
+        list_page(&server, &owner, &knowledge_path(), &[("keyword", "needle")]).await["items"],
         json!([])
     );
     assert_eq!(
-        list_page(&server, &owner, &knowledge_path(), &[("keyword", "new")]).await["data"][0]["key"],
+        list_page(&server, &owner, &knowledge_path(), &[("keyword", "new")]).await["items"][0]["key"],
         knowledge_key(1)
     );
 }
@@ -1381,15 +1274,15 @@ async fn list_knowledge_fails_when_prefix_and_keyword_are_both_given() {
             &[("prefix", "deploy"), ("keyword", "Guide")],
         )
         .await,
-        StatusCode::BAD_REQUEST,
-        "request.invalid_query",
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
     )
     .await;
     for prefix in ["deploy//", "/", "../deploy"] {
         assert_problem(
             list_response(&knowledge_path(), &server, &owner, &[("prefix", prefix)]).await,
-            StatusCode::BAD_REQUEST,
-            "request.invalid_query",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
         )
         .await;
     }

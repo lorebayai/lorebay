@@ -1,14 +1,15 @@
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
-use url::form_urlencoded::Serializer;
 
-use crate::helpers::{Server, assert_problem, create_space, list_page, request, space_path};
+use crate::helpers::{
+    Server, assert_problem, create_space, list_page, namespace_space_path, request,
+};
 
 pub const CONTENT_LIMIT: usize = 1024 * 1024;
 pub const ENTRY_BODY_LIMIT: usize = 6 * CONTENT_LIMIT + 12 * (200 + 500 + 200) + 6 + 1024;
 
 pub fn knowledge_path() -> String {
-    format!("{}/knowledge", space_path("team"))
+    format!("{}/knowledge", namespace_space_path("team"))
 }
 
 pub async fn setup() -> (Server, Value) {
@@ -18,12 +19,11 @@ pub async fn setup() -> (Server, Value) {
     (server, owner)
 }
 
-pub async fn data(response: Response, status: StatusCode) -> Value {
+pub async fn body(response: Response, status: StatusCode) -> Value {
     let observed = response.status();
     let body = response.json::<Value>().await.unwrap();
-    assert_eq!(observed, status, "{body}");
-    assert!(body["meta"].is_object());
-    body["data"].clone()
+    assert_eq!(observed, status);
+    body
 }
 
 pub async fn create(
@@ -33,7 +33,7 @@ pub async fn create(
     summary: &str,
     content: &str,
 ) -> Value {
-    data(
+    body(
         request(
             server,
             owner,
@@ -52,21 +52,11 @@ pub async fn seed(server: &Server, owner: &Value, name: &str) -> Value {
 }
 
 pub fn by_key(key: &str) -> String {
-    format!("{}/by-key/{key}", knowledge_path())
-}
-
-pub fn by_name(name: &str) -> String {
-    let query = Serializer::new(String::new())
-        .append_pair("name", name)
-        .finish();
-    format!("{}/entry?{query}", knowledge_path())
+    format!("{}/{key}", knowledge_path())
 }
 
 pub fn resource(path: &str, suffix: &str) -> String {
-    path.split_once('?').map_or_else(
-        || format!("{path}/{suffix}"),
-        |(path, query)| format!("{path}/{suffix}?{query}"),
-    )
+    format!("{path}/{suffix}")
 }
 
 pub fn version_metadata(entry: &Value) -> Value {
@@ -78,13 +68,13 @@ pub fn version_metadata(entry: &Value) -> Value {
 }
 
 pub async fn roll_back(server: &Server, caller: &Value, path: &str, version: i64) -> Value {
-    data(
+    body(
         request(
             server,
             caller,
             Method::POST,
-            &resource(path, "rollback"),
-            json!({"version": version, "replaced_version":read(server, caller, path).await["version"]}),
+            &resource(path, "restore"),
+            json!({"from": version, "version": read(server, caller, path).await["version"]}),
         )
         .await,
         StatusCode::OK,
@@ -99,20 +89,13 @@ pub async fn assert_history_target_error(
     status: StatusCode,
     code: &str,
 ) {
-    for (method, suffix) in [
-        (Method::GET, "versions"),
-        (Method::GET, "versions/1"),
-        (Method::POST, "rollback"),
+    for (method, path) in [
+        (Method::GET, resource(target, "history")),
+        (Method::GET, format!("{target}?r=1")),
+        (Method::POST, resource(target, "restore")),
     ] {
         assert_problem(
-            request(
-                server,
-                caller,
-                method,
-                &resource(target, suffix),
-                json!({"version":1,"replaced_version":1}),
-            )
-            .await,
+            request(server, caller, method, &path, json!({"from":1,"version":1})).await,
             status,
             code,
         )
@@ -126,7 +109,7 @@ pub fn padded_body(mut body: String, length: usize) -> String {
 }
 
 pub async fn read(server: &Server, caller: &Value, path: &str) -> Value {
-    data(
+    body(
         request(server, caller, Method::GET, path, Value::Null).await,
         StatusCode::OK,
     )
@@ -135,7 +118,7 @@ pub async fn read(server: &Server, caller: &Value, path: &str) -> Value {
 
 pub async fn change(server: &Server, owner: &Value, path: &str, mut changes: Value) -> Value {
     changes["version"] = read(server, owner, path).await["version"].clone();
-    data(
+    body(
         request(server, owner, Method::PATCH, path, changes).await,
         StatusCode::OK,
     )
@@ -144,9 +127,8 @@ pub async fn change(server: &Server, owner: &Value, path: &str, mut changes: Val
 
 pub async fn delete(server: &Server, owner: &Value, path: &str) -> Value {
     let version = read(server, owner, path).await["version"].as_i64().unwrap();
-    let separator = if path.contains('?') { '&' } else { '?' };
-    let path = format!("{path}{separator}version={version}");
-    data(
+    let path = format!("{path}?version={version}");
+    body(
         request(server, owner, Method::DELETE, &path, Value::Null).await,
         StatusCode::OK,
     )
@@ -162,16 +144,16 @@ pub async fn keyword_pages(
     let mut rows = Vec::new();
     let mut cursor: Option<String> = None;
     loop {
-        let mut query = vec![("keyword", keyword), ("page_size", "1")];
+        let mut query = vec![("keyword", keyword), ("limit", "1")];
         if let Some(cursor) = &cursor {
             query.push(("cursor", cursor));
         }
         let page = list_page(server, owner, &knowledge_path(), &query).await;
-        let items = page["data"].as_array().unwrap();
+        let items = page["items"].as_array().unwrap();
         assert!(items.len() <= 1);
         rows.extend(items.iter().cloned());
         assert!(rows.len() <= expected);
-        let Some(next) = page["meta"]["next_cursor"].as_str() else {
+        let Some(next) = page["next_cursor"].as_str() else {
             break;
         };
         assert_eq!(items.len(), 1);
@@ -185,10 +167,10 @@ pub async fn keyword_pages(
 pub async fn unicode_level(server: &Server, owner: &Value, prefix: &str) {
     let entry = seed(server, owner, &format!("{prefix}/Next/entry")).await;
     let page = list_page(server, owner, &knowledge_path(), &[("prefix", prefix)]).await;
-    assert_eq!(page["data"], json!([{"name":format!("{prefix}/Next/")} ]));
-    let next = page["data"][0]["name"].as_str().unwrap();
+    assert_eq!(page["items"], json!([{"name":format!("{prefix}/Next/")} ]));
+    let next = page["items"][0]["name"].as_str().unwrap();
     let page = list_page(server, owner, &knowledge_path(), &[("prefix", next)]).await;
-    assert_eq!(page["data"][0]["key"], entry["key"]);
+    assert_eq!(page["items"][0]["key"], entry["key"]);
 }
 
 pub async fn raw(

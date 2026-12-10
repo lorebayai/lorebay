@@ -1,89 +1,122 @@
-use axum::extract::rejection::{PathRejection, QueryRejection};
-use axum::extract::{Path, Query, State};
-use lorebay_http::{Envelope, ListQuery, Meta};
-use lorebay_problem::FieldError;
-use serde::Serialize;
+use axum::Json;
+use axum::extract::rejection::PathRejection;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::http::header::WWW_AUTHENTICATE;
+use axum::response::{IntoResponse, Response};
+use chrono::{DateTime, Datelike};
+use lorebay_core::{PageOptions, read_namespace};
+use lorebay_http::{
+    ApiTime, CALLER_ACCOUNT_DELETED, Page, PageQuery, ProblemResponse, invalid_cursor,
+    server_internal,
+};
+use lorebay_problem::Problem;
+use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 
 use crate::AuthState;
 use crate::domain::agents::{self, Agent, AgentError};
-use crate::domain::caller::VerifiedCaller;
-use crate::pagination::invalid_query;
-use crate::{AuthError, list_options};
+use crate::domain::caller::{PersonCallerError, VerifiedCaller};
+use crate::problem::{internal, not_found, person_only, tenant_problem};
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct AgentResponse {
     name: String,
     client_id: String,
-    created_at: i64,
+    created_at: ApiTime,
 }
 
-impl From<Agent> for AgentResponse {
-    fn from(agent: Agent) -> Self {
-        Self::builder()
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AgentPath {
+    namespace: String,
+    agent: String,
+}
+
+impl TryFrom<Agent> for AgentResponse {
+    type Error = ProblemResponse;
+
+    fn try_from(agent: Agent) -> Result<Self, Self::Error> {
+        let created_at = DateTime::from_timestamp_millis(agent.created_at)
+            .filter(|time| (0..=9999).contains(&time.year()))
+            .map(ApiTime)
+            .ok_or_else(|| {
+                tracing::error!(millis = agent.created_at, "stored time is out of range");
+                ProblemResponse::from(server_internal())
+            })?;
+        Ok(Self::builder()
             .name(agent.name)
             .client_id(agent.client_id)
-            .created_at(agent.created_at)
-            .build()
-    }
-}
-
-impl From<AgentError> for AuthError {
-    fn from(error: AgentError) -> Self {
-        match error {
-            AgentError::AccountDeleted => Self::AccountDeleted,
-            AgentError::Tenant(error) => error.into(),
-            AgentError::Caller(error) => error.into(),
-            AgentError::InvalidCursor => invalid_query("cursor"),
-            AgentError::NotFound(name) => Self::AgentNotFound(vec![
-                FieldError::builder()
-                    .field("name")
-                    .code("not_found")
-                    .message(format!(
-                        "No agent named '{name}'. Run `lorebay agent list` to see your agents."
-                    ))
-                    .build(),
-            ]),
-            error @ AgentError::Database(_) => Self::internal(&error, "agent operation failed"),
-        }
+            .created_at(created_at)
+            .build())
     }
 }
 
 pub(crate) async fn list(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
-    query: Result<Query<ListQuery>, QueryRejection>,
-) -> Result<Envelope<Vec<AgentResponse>>, AuthError> {
-    let Query(query) = query.map_err(|_| invalid_query("query"))?;
-    let page = agents::list(state.database.connection(), &caller, list_options(query)?).await?;
-    Ok(Envelope::builder()
-        .data(
-            page.items
-                .into_iter()
-                .map(AgentResponse::from)
-                .collect::<Vec<_>>(),
-        )
-        .meta(Meta::builder().next_cursor(page.next_cursor).build())
-        .build())
+    path: Result<Path<String>, PathRejection>,
+    page: Result<PageQuery, ProblemResponse>,
+) -> Result<Json<Page<AgentResponse>>, Response> {
+    let Path(namespace) = path.map_err(|_| not_found().into_response())?;
+    read_namespace(&state.library, &caller.library_caller(), &namespace)
+        .await
+        .map_err(|error| tenant_problem(error).into_response())?;
+    let page = page.map_err(IntoResponse::into_response)?;
+    let options = PageOptions::builder()
+        .page_size(u64::from(page.limit()))
+        .cursor(page.cursor().map(str::to_owned))
+        .build();
+    let listed = agents::list(state.database.connection(), &caller, options)
+        .await
+        .map_err(agent_problem)?;
+    let items = listed
+        .items
+        .into_iter()
+        .map(AgentResponse::try_from)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(IntoResponse::into_response)?;
+    Ok(Json(
+        Page::builder()
+            .items(items)
+            .next_cursor(listed.next_cursor)
+            .build(),
+    ))
 }
 
-pub(crate) async fn revoke(
+pub(crate) async fn disconnect(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
-    name: Result<Path<String>, PathRejection>,
-) -> Result<Envelope<()>, AuthError> {
-    let Path(name) = name.map_err(invalid_name_path)?;
-    agents::revoke(&state.database, &caller, &name).await?;
-    Ok(Envelope::builder().data(()).build())
+    path: Result<Path<AgentPath>, PathRejection>,
+) -> Result<StatusCode, Response> {
+    let Path(path) = path.map_err(|_| not_found().into_response())?;
+    read_namespace(&state.library, &caller.library_caller(), &path.namespace)
+        .await
+        .map_err(|error| tenant_problem(error).into_response())?;
+    agents::revoke(&state.database, &caller, &path.agent)
+        .await
+        .map_err(agent_problem)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
-fn invalid_name_path(_error: PathRejection) -> AuthError {
-    AuthError::InvalidPath(vec![
-        FieldError::builder()
-            .field("name")
-            .code("invalid")
-            .message("Expected a valid UTF-8 agent name.")
-            .build(),
-    ])
+fn agent_problem(error: AgentError) -> Response {
+    match error {
+        // RFC 9110 requires an authentication challenge on a 401 response.
+        AgentError::AccountDeleted => (
+            [(WWW_AUTHENTICATE, "Bearer")],
+            ProblemResponse::from(
+                Problem::builder()
+                    .code(CALLER_ACCOUNT_DELETED)
+                    .detail(error.to_string())
+                    .build(),
+            ),
+        )
+            .into_response(),
+        AgentError::Caller(PersonCallerError::PersonRequired) => person_only().into_response(),
+        error @ AgentError::Database(_) => internal(&error, "agent operation").into_response(),
+        AgentError::InvalidCursor => invalid_cursor().into_response(),
+        AgentError::NotFound(_) => not_found().into_response(),
+        AgentError::Tenant(error) => tenant_problem(error).into_response(),
+    }
 }

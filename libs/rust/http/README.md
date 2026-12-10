@@ -1,9 +1,9 @@
 # lorebay-http
 
-`lorebay-http` exports HTTP serving, readiness probes, `Envelope` responses
-and `ListQuery` data. Its Web API contract layer provides Hosts with list
-pages, problem responses, route limits, listener layers, and full and public
-OpenAPI documents. Hosts use `idempotency_layer` to read idempotency headers
+`lorebay-http` exports HTTP serving, readiness probes and `Envelope` responses.
+Its Web API contract layer provides Hosts with list pages, problem responses,
+route limits, listener layers, and full and public OpenAPI documents. Hosts
+use `idempotency_layer` to read idempotency headers
 and `claim_write` to record or replay committed writes. `register_bulk_run`
 registers a bulk run's items, and `claim_item` records or replays their writes.
 The `RateLimitStore` port supports fixed windows and optional doubling waits.

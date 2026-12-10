@@ -1,6 +1,7 @@
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use lorebay_core::{Caller, CallerError, TenantError};
+use lorebay_http::mark_target_namespace;
 
 use crate::{WebApiError, WebApiState};
 
@@ -12,6 +13,7 @@ impl<S: WebApiState> FromRequestParts<S> for ApiCaller {
     type Rejection = WebApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        mark_target_namespace(parts).await;
         state
             .caller_resolver()
             .resolve(&parts.headers, &parts.extensions)

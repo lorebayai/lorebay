@@ -44,7 +44,7 @@ async fn submit_person_request_returns_pending_person_request_with_key() {
         .await;
     }
     assert_eq!(
-        list_page(&server, &owner, &knowledge_path(), &[]).await["data"],
+        list_page(&server, &owner, &knowledge_path(), &[]).await["items"],
         json!([])
     );
 }
@@ -453,12 +453,12 @@ async fn read_person_request_marks_outdated_when_entry_has_newer_version() {
         json!({"action":"change","target_key":knowledge_key(1),"content":"Proposed"}),
     )
     .await;
-    data(
+    body(
         request(
             &server,
             &owner,
             Method::PATCH,
-            &format!("{}/by-key/{}", knowledge_path(), knowledge_key(1)),
+            &format!("{}/{}", knowledge_path(), knowledge_key(1)),
             json!({"version":1,"name":"Renamed"}),
         )
         .await,
@@ -469,12 +469,12 @@ async fn read_person_request_marks_outdated_when_entry_has_newer_version() {
         read(&server, &owner, &request_key(1)).await["outdated"],
         true
     );
-    data(
+    body(
         request(
             &server,
             &owner,
             Method::PATCH,
-            &format!("{}/by-key/{}", knowledge_path(), knowledge_key(1)),
+            &format!("{}/{}", knowledge_path(), knowledge_key(1)),
             json!({"version":1,"summary":"Changed"}),
         )
         .await,
@@ -507,12 +507,12 @@ async fn read_person_request_marks_outdated_when_create_name_exists() {
         read(&server, &owner, &request_key(1)).await["outdated"],
         true
     );
-    data(
+    body(
         request(
             &server,
             &owner,
             Method::DELETE,
-            &format!("{}/by-key/{}?version=1", knowledge_path(), knowledge_key(1)),
+            &format!("{}/{}?version=1", knowledge_path(), knowledge_key(1)),
             Value::Null,
         )
         .await,
@@ -617,7 +617,7 @@ async fn approve_person_request_succeeds_when_another_contributor_approves() {
     let owner = server.tokens().await;
     create_space(&server, &owner, "Team", "Shared").await;
     for person in ["bob", "charlie"] {
-        data(
+        body(
             request(
                 &server,
                 &owner,
@@ -715,12 +715,12 @@ async fn approve_person_request_fails_when_rename_target_belongs_to_another_entr
     .await;
     for deleted in [false, true] {
         if deleted {
-            data(
+            body(
                 request(
                     &server,
                     &owner,
                     Method::DELETE,
-                    &format!("{}/by-key/{}?version=1", knowledge_path(), knowledge_key(2)),
+                    &format!("{}/{}?version=1", knowledge_path(), knowledge_key(2)),
                     Value::Null,
                 )
                 .await,
@@ -817,7 +817,7 @@ async fn reject_person_request_keeps_person_request_with_reason() {
     let bob = login(&server, "bob").await;
     assert_eq!(read(&server, &bob, &request_key(1)).await, rejected);
     assert_eq!(
-        list_page(&server, &owner, &knowledge_path(), &[]).await["data"],
+        list_page(&server, &owner, &knowledge_path(), &[]).await["items"],
         json!([])
     );
 }
@@ -892,7 +892,7 @@ async fn reject_person_request_withdraws_own_partys_person_request() {
         assert_eq!(read(&server, &agent, &key).await["decided_by"], "bob");
     }
     assert_eq!(
-        list_page(&server, &owner, &knowledge_path(), &[]).await["data"],
+        list_page(&server, &owner, &knowledge_path(), &[]).await["items"],
         json!([])
     );
 }
@@ -1040,16 +1040,6 @@ async fn approve_person_request_restores_deleted_entry_with_person_request_conte
         &history.as_array().unwrap()[1..],
         before_rename.as_array().unwrap()
     );
-    assert_eq!(
-        list_page(
-            &server,
-            &owner,
-            &format!("{}/deleted", knowledge_path()),
-            &[]
-        )
-        .await["data"],
-        json!([])
-    );
 }
 
 #[tokio::test]
@@ -1108,15 +1098,15 @@ async fn approve_person_request_renames_entry_without_version() {
         assert_eq!(renamed[field], original[field]);
     }
     assert_eq!(versions(&server, &owner, &knowledge_key(1)).await, before);
-    let by_name = list_page(
+    let page = list_page(
         &server,
         &owner,
-        &format!("{}/entry/versions", knowledge_path()),
-        &[("name", "docs/Guide")],
+        &format!("{}/{}/history", knowledge_path(), knowledge_key(1)),
+        &[],
     )
     .await;
-    assert_eq!(by_name["data"], before);
-    assert_version(&by_name["data"][0], 1, "content", "alice", None);
+    assert_eq!(page["items"], before);
+    assert_version(&page["items"][0], 1, "content", "alice", None);
 }
 
 #[tokio::test]
@@ -1149,12 +1139,12 @@ async fn approve_person_request_deletes_entry_when_action_is_delete() {
             &server,
             &agent,
             Method::GET,
-            &format!("{}/by-key/{}", knowledge_path(), knowledge_key(1)),
+            &format!("{}/{}", knowledge_path(), knowledge_key(1)),
             Value::Null,
         )
         .await,
         StatusCode::NOT_FOUND,
-        "knowledge.not_found",
+        "not_found.generic",
     )
     .await;
     let second = submit(
@@ -1171,7 +1161,7 @@ async fn approve_person_request_deletes_entry_when_action_is_delete() {
     assert_eq!(versions(&server, &owner, &knowledge_key(1)).await, history);
     assert_eq!(entry(&server, &owner, &knowledge_key(1)).await, deleted);
     assert_eq!(
-        list_page(&server, &owner, &knowledge_path(), &[]).await["data"],
+        list_page(&server, &owner, &knowledge_path(), &[]).await["items"],
         json!([])
     );
 }

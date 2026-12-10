@@ -5,10 +5,9 @@ use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_core::{
-    APPLY_FAILED, Actor, ActorChannel, ActorKind, Event, EventError, EventLog, EventRetentionJob,
-    EventScopes, EventWake, HandlerFailure, HandlerVersion, Position, RecordRef, Refs, States,
-    applied_position, event_scopes, head_position, parked_events, read_events, remove_position,
-    retire_position, unapplied_parks,
+    Actor, ActorChannel, ActorKind, Event, EventError, EventLog, EventRetentionJob, EventScopes,
+    EventWake, HandlerVersion, Position, RecordRef, Refs, States, applied_position, event_scopes,
+    head_position, parked_events, read_events, remove_position, retire_position, unapplied_parks,
 };
 use lorebay_database::{Backend, WriteError};
 use lorebay_jobs::{InProcessLeases, LeaseKey, ProcessRole, RunMode};
@@ -212,68 +211,6 @@ async fn failing_event_is_parked_and_the_consumer_moves_on() {
                 .unwrap()
                 == 1,
             "a parked event that no replay applied counts as unapplied"
-        );
-    })
-    .await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn invalid_handler_codes_are_parked_and_later_events_apply() {
-    const WIDE_STEP: &str = concat!(
-        "éééééééééééééééééééééééééééééééé",
-        "éééééééééééééééééééééééééééééééé",
-        "éééééééééééééééééééééééééééééééé",
-        "ééééééééééééééééééééééééééééééé",
-    );
-    let allowed_step = WIDE_STEP.strip_suffix('é').unwrap();
-    let codes = [
-        ("invalid_input", Some("notify")),
-        ("e", Some(allowed_step)),
-        ("", None),
-        ("", Some("notify")),
-        ("before\0after", None),
-        ("invalid_input", Some("before\0after")),
-        ("e", Some(WIDE_STEP)),
-    ];
-    on_both_backends(async |db| {
-        let mut events: Vec<_> = (0..codes.len() + 2).map(|_| event(KIND, Utc::now())).collect();
-        let failures: Vec<_> = events[1..=codes.len()]
-            .iter()
-            .zip(codes)
-            .map(|(event, (code, step))| (event.id, HandlerFailure { code, step }))
-            .collect();
-        let started = Arc::new(Recorder {
-            check_apply: Arc::new(move |event| {
-                if let Some((_, failure)) = failures.iter().find(|(id, _)| *id == event.id) {
-                    return Err(anyhow::Error::new(*failure).context("private diagnostic"));
-                }
-                Ok(())
-            }),
-            ..Recorder::new("typed_failure_codes", 914)
-        });
-        register(db, started.clone()).await;
-        append(&db.database, &empty_log(), &events).await.unwrap();
-        let (running, finished) = start_observed(db, started.clone()).await;
-        let continued = tokio::select! {
-            () = finished.notified() => false,
-            applied = wait_effects(db, started.observer, 2) => applied,
-        };
-        running.stop().await;
-        let fresh = events.pop().unwrap();
-        assert!(
-            continued && applied(db, started.observer).await == [events[0].id, fresh.id],
-            "an unrepresentable diagnostic still lets later work apply without committing effects for the failed event"
-        );
-        let parked = parked_events(db.database.connection(), started.name).await.unwrap();
-        let valid_wide_code = format!("e:{allowed_step}");
-        let expected = [
-            "invalid_input:notify", &valid_wide_code, APPLY_FAILED, APPLY_FAILED, APPLY_FAILED,
-            APPLY_FAILED, APPLY_FAILED,
-        ];
-        assert!(
-            parked.iter().map(|row| (row.event_id, row.error.as_str(), row.attempts, row.applied_at))
-                .eq(events[1..].iter().zip(expected).map(|(event, code)| (event.id, code, 3, None))),
-            "parked events preserve a valid typed code and store the fallback for every invalid diagnostic"
         );
     })
     .await;

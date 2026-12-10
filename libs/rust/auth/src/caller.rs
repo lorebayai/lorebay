@@ -1,6 +1,7 @@
 use axum::extract::{FromRef, FromRequestParts};
 use axum::http::{HeaderMap, header, request::Parts};
 use lorebay_core::{CallerError, TenantError};
+use lorebay_http::mark_target_namespace;
 use lorebay_types::Secret;
 
 use crate::AuthState;
@@ -16,6 +17,7 @@ where
     type Rejection = AuthProblem;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        mark_target_namespace(parts).await;
         let state = AuthState::from_ref(state);
         let access = CallerAccess::builder()
             .token_verifier(state.token_verifier.as_ref())
