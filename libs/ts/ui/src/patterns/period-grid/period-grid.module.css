@@ -1,3 +1,7 @@
+.figure {
+  --figure-loading-delay: var(--duration-loading-delay);
+}
+
 .gridContent,
 .listContent {
   display: grid;
@@ -181,7 +185,6 @@
 }
 
 .list > .row + .row,
-.earlier,
 .earlier .row {
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
@@ -260,74 +263,166 @@
 @container period-grid-list (width >= 460px) {
   .row {
     grid-template-areas: "name line chip";
-    grid-template-columns: minmax(120px, 0.8fr) minmax(0, 1.4fr) auto;
+    grid-template-columns:
+      var(--period-grid-row-label-width)
+      minmax(0, 1fr)
+      auto;
   }
 }
 
-.earlier > summary {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-block-size: var(--space-row-table);
-  border-radius: var(--radius-sm);
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
-  cursor: pointer;
-  list-style: none;
-  user-select: none;
-}
-
-.earlier > summary::-webkit-details-marker {
+.earlier[hidden] {
   display: none;
 }
 
-.earlier > summary:focus-visible {
+.earlierButton[data-variant="ghost"] {
+  --button-ghost-text-color: var(--color-on-surface-muted);
+
+  inline-size: 100%;
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: 0;
+  font: var(--type-body-sm);
+}
+
+.tableFrame {
+  position: relative;
+  min-inline-size: 0;
+}
+
+.tableFrame[data-overflow-start]:not([data-pinned])::before,
+.tableFrame[data-overflow-end]::after {
+  position: absolute;
+  z-index: 1;
+  inset-block: 0;
+  inline-size: var(--space-border);
+  background: var(--color-outline);
+  pointer-events: none;
+  content: "";
+}
+
+.tableFrame[data-overflow-start]:not([data-pinned])::before {
+  inset-inline-start: 0;
+}
+
+.tableFrame[data-overflow-end]::after {
+  inset-inline-end: 0;
+}
+
+.tableScroll {
+  --period-grid-current-available: 100cqi;
+
+  container-type: inline-size;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+
+.tableFrame[data-pinned] > .tableScroll {
+  --period-grid-current-available: calc(
+    100cqi - var(--period-grid-row-label-width)
+  );
+}
+
+.tableScroll:focus-visible {
   outline: var(--space-focus-ring) solid var(--color-primary);
   outline-offset: var(--space-focus-offset);
 }
 
-.chevron[data-size] {
-  inline-size: var(--period-grid-indicator-sm-size);
-  block-size: var(--period-grid-indicator-sm-size);
-  transition: rotate var(--duration-figure-tip) var(--easing-out);
+.table {
+  inline-size: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
 }
 
-.earlier[open] .chevron {
-  rotate: 180deg;
+.table > :is(thead, tbody) > tr > :is(th, td) {
+  padding: var(--space-xs);
+  overflow-wrap: anywhere;
+  text-align: start;
+  vertical-align: top;
 }
 
-.earlier[open] .show,
-.earlier:not([open]) .hide {
-  display: none;
+.table > :is(thead, tbody) > tr > th {
+  font: var(--type-label-sm);
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .earlier > summary:hover {
-    color: var(--color-on-surface);
-  }
+.table > thead > tr > td,
+.table > tbody > tr > th {
+  inline-size: var(--period-grid-row-label-width);
+  min-inline-size: var(--period-grid-row-label-width);
+  text-wrap: balance;
 }
 
-@media (pointer: coarse) {
-  .earlier > summary {
-    position: relative;
-  }
-
-  .earlier > summary::before {
-    position: absolute;
-    inset-block-start: 50%;
-    inset-inline: 0;
-    block-size: var(--space-target-touch);
-    translate: 0 -50%;
-    content: "";
-  }
+.tableFrame[data-pinned] .table > thead > tr > td,
+.tableFrame[data-pinned] .table > tbody > tr > th {
+  position: sticky;
+  z-index: 1;
+  inset-inline-start: 0;
+  background: var(--figure-surface, var(--color-surface));
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .chevron[data-size] {
-    transition: none;
-  }
+.tableFrame[data-pinned][data-overflow-start] .table > thead > tr > td::after,
+.tableFrame[data-pinned][data-overflow-start] .table > tbody > tr > th::after {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  inline-size: var(--space-border);
+  background: var(--color-outline);
+  pointer-events: none;
+  content: "";
 }
 
-:global([data-motion="reduce"]) .chevron[data-size] {
-  transition: none;
+.table > thead > tr > th,
+.table > tbody > tr > td {
+  min-inline-size: var(--period-grid-period-width);
+}
+
+.table > thead > tr > th[data-current],
+.table > tbody > tr > td[data-current] {
+  min-inline-size: min(
+    var(--period-grid-current-period-width),
+    var(--period-grid-current-available)
+  );
+  max-inline-size: var(--period-grid-current-available);
+  border-inline: var(--period-grid-current-width) solid var(--color-primary);
+}
+
+.table > thead > tr > th[data-current] {
+  border-block-start: var(--period-grid-current-width) solid
+    var(--color-primary);
+  border-start-start-radius: var(--period-grid-current-rounded);
+  border-start-end-radius: var(--period-grid-current-rounded);
+}
+
+.table > tbody:not(:has(~ tbody > tr)) > tr:last-child > td[data-current],
+.table:not(:has(> tbody > tr)) > thead > tr > th[data-current] {
+  border-block-end: var(--period-grid-current-width) solid var(--color-primary);
+  border-end-start-radius: var(--period-grid-current-rounded);
+  border-end-end-radius: var(--period-grid-current-rounded);
+}
+
+.table > tbody + tbody > tr:first-child > :is(th, td) {
+  border-block-start: var(--space-border) solid var(--color-outline);
+}
+
+.table > tbody > tr > td[data-alert] {
+  font: var(--type-label-md);
+}
+
+.table > tbody > tr > th[data-eyebrow] {
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-label);
+  letter-spacing: var(--type-mono-label-tracking);
+  text-transform: uppercase;
+}
+
+.tableNote {
+  display: block;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.tableMark {
+  display: inline-flex;
+  margin-inline-end: var(--space-2xs);
+  vertical-align: middle;
 }

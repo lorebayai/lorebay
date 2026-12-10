@@ -12,11 +12,13 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import {
+  isValidElement,
   useCallback,
   useId,
   useLayoutEffect,
   useRef,
   useState,
+  type ReactElement,
   type ReactNode,
 } from "react";
 import { Icon } from "../../icon";
@@ -75,7 +77,8 @@ export type FigureProps = Omit<
   continuation?: ReactNode;
   takeawayPosition?: "above" | "footnote";
   legend?: ReactNode;
-  table?: FigureTableData;
+  /** Data or a prebuilt table with its own caption and scrolling. */
+  table?: FigureTableData | ReactElement;
   defaultTableOpen?: boolean;
   state?: FigureState;
   labels?: Partial<FigureLabels>;
@@ -86,10 +89,11 @@ function FigureTable({
   defaultOpen,
   labels,
 }: {
-  data: FigureTableData;
+  data: NonNullable<FigureProps["table"]>;
   defaultOpen: boolean;
   labels: FigureLabels;
 }) {
+  const prebuilt = isValidElement(data);
   const captionId = useId();
   const scrollRef = useRef<HTMLDivElement>(null);
   const tableRef = useRef<HTMLTableElement>(null);
@@ -110,7 +114,7 @@ function FigureTable({
     return () => {
       observer.disconnect();
     };
-  }, [measure]);
+  }, [measure, prebuilt]);
 
   return (
     <details className={styles.twin} open={defaultOpen} onToggle={measure}>
@@ -119,39 +123,43 @@ function FigureTable({
         <span className={styles.showTable}>{labels.showTable}</span>
         <span className={styles.hideTable}>{labels.hideTable}</span>
       </summary>
-      <div
-        ref={scrollRef}
-        className={styles.tableScroll}
-        tabIndex={overflowing ? 0 : undefined}
-        role={overflowing ? "region" : undefined}
-        aria-labelledby={overflowing ? captionId : undefined}
-      >
-        <table ref={tableRef} className={styles.table}>
-          <VisuallyHidden id={captionId} render={<caption />}>
-            {data.caption}
-          </VisuallyHidden>
-          <thead>
-            <tr>
-              {data.columns.map(({ id, label, numeric }) => (
-                <th scope="col" key={id} data-numeric={numeric || undefined}>
-                  {label}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {data.rows.map(({ id, cells }) => (
-              <tr key={id}>
-                {data.columns.map(({ id: column, numeric }) => (
-                  <td key={column} data-numeric={numeric || undefined}>
-                    {cells[column]}
-                  </td>
+      {prebuilt ? (
+        data
+      ) : (
+        <div
+          ref={scrollRef}
+          className={styles.tableScroll}
+          tabIndex={overflowing ? 0 : undefined}
+          role={overflowing ? "region" : undefined}
+          aria-labelledby={overflowing ? captionId : undefined}
+        >
+          <table ref={tableRef} className={styles.table}>
+            <VisuallyHidden id={captionId} render={<caption />}>
+              {data.caption}
+            </VisuallyHidden>
+            <thead>
+              <tr>
+                {data.columns.map(({ id, label, numeric }) => (
+                  <th scope="col" key={id} data-numeric={numeric || undefined}>
+                    {label}
+                  </th>
                 ))}
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {data.rows.map(({ id, cells }) => (
+                <tr key={id}>
+                  {data.columns.map(({ id: column, numeric }) => (
+                    <td key={column} data-numeric={numeric || undefined}>
+                      {cells[column]}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </details>
   );
 }
@@ -336,9 +344,11 @@ export function Figure({
             )}
             {state.kind === "empty" && (
               <div className={styles.empty}>
-                <div aria-hidden="true">
-                  {state.illustration ?? <DraftBars />}
-                </div>
+                {state.illustration !== false && (
+                  <div aria-hidden="true">
+                    {state.illustration ?? <DraftBars />}
+                  </div>
+                )}
                 <p>{state.message ?? text.empty}</p>
               </div>
             )}

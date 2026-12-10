@@ -120,39 +120,30 @@ spend are missing and that no report ran.
 
 ## Standing goal period grid
 
-G-5 ↻ as a grid of periods against its checks and the tasks it runs each
-period, with identical held weeks folded, under the same header and Rhythm
-line as its road.
+G-5 Keep refunds under 48 h as a grid of periods against its spine, its
+checks, the tasks it runs each period and what was asked and decided, under
+the same header and Rhythm line as its road. Grid is the third choice in the
+header's switch, on a phone too. Quiet held weeks fold, as wk 1–7 does; week
+8's failed check, failed batches and spend over budget and week 10's missing
+report break out. The Periods line shows each period above the grid, and its
+words alone when the periods don't fit. On a phone the periods list newest
+first. The desktop grid and Show as table on the phone list provide the
+period range and details for the Periods line.
 
-```text
-Goals › G-5 › Live view                 Copy link · Outline | Canvas · Pause live view · Comments 0
-G-5 ↻ Keep refunds under 48 h        ✓ On track · ◐●○ · week 12 of weekly · Spend $41 of $60 this week  ›
-Harbor (Claude) for Sam · working on G-5 since Sep 1 · Owned by Dana · ▸ More
-Rhythm  held 9 of 11 periods · wk 8 failed · wk 10 update missing, no report run · spend 90% of this week's pace
-Since you looked 13 d ago  2 updates · 1 plan revision · 14 results · wk 10 missed  [ Step through ]  Mark all seen
-Periods  ■■■■■■■╳■░■ ▌12 now · 2 h ago · update due Nov 23     ▴ you were here     Zoom  Overview · Chapters · Detail     (Sam) here
-┌──────────────┬────────────┬─────────────┬─────────┬─────────┬─────────┬──────────────────────────────┐
-│              │ wk 1–7     │ wk 8        │ wk 9    │ wk 10   │ wk 11   │ 12 now · since Nov 17        │
-│ SPINE        │ held ×7    │ failed      │ held    │ update  │ held    │ "Drafting the weekly report" │
-│              │ $38–55/wk  │ $71 over    │ $52     │ missing │ $57     │ $41 so far                   │
-├──────────────┼────────────┼─────────────┼─────────┼─────────┼─────────┼──────────────────────────────┤
-│ C-1 Median   │ ● ×7       │ ✕ 61 h      │ ● 40 h  │ ● 44 h  │ ● 41 h  │ ◐ 39 h so far · Harbor       │
-│   under 48 h │            │             │         │         │         │                              │
-│ C-2 Over-cap │ ● ×7       │ ●           │ ●       │ ●       │ ●       │ ● Dana checked this · Nov 18 │
-│   approved   │            │             │         │         │         │                              │
-│ C-3 Report   │ ● ×7       │ ●           │ ●       │ ○       │ ●       │ ○ due Nov 23                 │
-│   sent       │            │             │         │         │         │                              │
-├──────────────┼────────────┼─────────────┼─────────┼─────────┼─────────┼──────────────────────────────┤
-│ Daily batch  │ 35 runs    │ 5 · 2 failed│ 5       │ 5       │ 5       │ ▮▮ ▌T-311 ▭▭▭                │
-│ Weekly report│ 7          │ 1           │ 1       │ 0 runs  │ 1       │ ▌T-315 Report wk 12          │
-│ One-off      │ 4          │ 1           │         │         │         │ ▭ T-318 Fix the CSV export   │
-├──────────────┼────────────┼─────────────┼─────────┼─────────┼─────────┼──────────────────────────────┤
-│ ASKED &      │ 4 decisions│ 2 decisions │ 1       │         │ 1       │ R-30 (Dana) Ask before:      │
-│ DECIDED      │ 2 dead ends│ 1 dead end  │         │         │         │   a $720 refund · 1 h        │
-│              │            │ Pull Friday │         │         │         │ Skip Sunday batches          │
-│              │            │ batches     │         │         │         │   ⊣ hourly: "no new orders"  │
-└──────────────┴────────────┴─────────────┴─────────┴─────────┴─────────┴──────────────────────────────┘
-```
+On a phone, More sits beside the title. Canvas, Outline, and Grid share
+the full row below it in equal segments. Show N earlier weeks follows
+the newest weeks. It reveals the earlier weeks above the same control,
+which then reads Show fewer.
+
+Show as table opens the desktop period table below the phone list.
+An overflowing table opens at its trailing end, with the current
+period in view. Row labels stay pinned while they fit within half
+the available width.
+
+Stories in Storybook
+
+- Standing goal period grid
+- Standing goal period grid on a phone
 
 ## Catch-up briefs
 

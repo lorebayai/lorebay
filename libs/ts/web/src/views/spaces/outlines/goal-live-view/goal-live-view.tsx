@@ -57,6 +57,10 @@ import { NowCard } from "./now-card";
 import { ChapterRecords } from "./chapter-panel";
 import { Opened } from "./panels";
 import {
+  StandingPeriodGrid,
+  type ProjectedStandingGrid,
+} from "./period-grid-view";
+import {
   findThing,
   linkedTo,
   liveChapter,
@@ -71,12 +75,15 @@ import {
   type GoalLiveViewProps,
   type LiveView,
   type Open,
+  type StandingGrid,
   type StandingLive,
 } from "./view-model";
 import local from "./layout.module.css";
 
 export type { GoalLiveViewProps, StandingLive } from "./view-model";
 export type { LiveViewAddress } from "./address";
+
+type ProjectedStandingLive = StandingLive & { grid?: ProjectedStandingGrid };
 
 export function GoalLiveView(props: GoalLiveViewProps) {
   const frameBase = useContext(FrameWebBase);
@@ -205,10 +212,71 @@ export function GoalLiveView(props: GoalLiveViewProps) {
         },
       ];
     });
-  const projectStanding = (standing?: StandingLive) =>
+  const projectGrid = (
+    grid?: StandingGrid,
+  ): ProjectedStandingGrid | undefined => {
+    const latest = props.standing?.grid;
+    if (!grid || !latest) return undefined;
+    if (grid === latest) return grid;
+
+    const latestCheckIds = new Set(latest.checks.map(({ id }) => id));
+    const checks = grid.checks.filter(({ id }) => latestCheckIds.has(id));
+    const checkIds = new Set(checks.map(({ id }) => id));
+    const latestPeriods = new Map(
+      latest.periods.map((period) => [period.id, period]),
+    );
+    const current = grid.current;
+    const currentChecks = Object.fromEntries(
+      Object.entries(current?.checks ?? {}).filter(([id]) => checkIds.has(id)),
+    );
+    const latestCurrent = latest.current;
+    const samePeriod = current?.id === latestCurrent?.id;
+    const closedCurrent =
+      current && !samePeriod ? latestPeriods.get(current.id) : undefined;
+    let projectedCurrent: StandingGrid["current"];
+    if (current && latestCurrent && samePeriod) {
+      const workKeys = new Set(latestCurrent.work.map(({ key }) => key));
+      const requestIds = new Set(latestCurrent.requests.map(({ id }) => id));
+      projectedCurrent = {
+        ...current,
+        checks: currentChecks,
+        work: current.work.filter(({ key }) => workKeys.has(key)),
+        requests: current.requests.filter(({ id }) => requestIds.has(id)),
+      };
+    }
+
+    return {
+      ...grid,
+      checks,
+      periods: grid.periods
+        .filter(({ id }) => latestPeriods.has(id))
+        .map((period) => ({
+          ...period,
+          checks: Object.fromEntries(
+            Object.entries(period.checks).filter(([id]) => checkIds.has(id)),
+          ),
+        })),
+      current: projectedCurrent,
+      // Closed periods establish period visibility but supply no work or request IDs.
+      rolledOver: current &&
+        closedCurrent && {
+          id: current.id,
+          number: current.number,
+          state: closedCurrent.state,
+          headline: current.headline,
+          spend: current.spend,
+          checks: currentChecks,
+        },
+      now: samePeriod ? grid.now : "",
+    };
+  };
+  const projectStanding = (
+    standing?: StandingLive,
+  ): ProjectedStandingLive | undefined =>
     standing && {
       ...standing,
       earlierPeriods: chapters(standing.earlierPeriods),
+      grid: projectGrid(standing.grid),
     };
   const asks = projectAsks(scene.asks);
   const otherAsks = projectAsks(scene.otherAsks ?? []);
@@ -681,8 +749,11 @@ function LiveSurface({
   focusedCapture: DecisionCapture;
   rawScene: Scene;
   rawStanding?: StandingLive;
+  standing?: ProjectedStandingLive;
   projectScene: (scene: Scene) => Scene;
-  projectStanding: (standing?: StandingLive) => StandingLive | undefined;
+  projectStanding: (
+    standing?: StandingLive,
+  ) => ProjectedStandingLive | undefined;
 }) {
   const copy = useLiveLinkCopy(incoming.liveHref, onCopyLink);
   const [manualStandalone, setManualStandalone] = useState<string>();
@@ -706,6 +777,7 @@ function LiveSurface({
   const sameAddress =
     heldSnapshot &&
     heldSnapshot.scene.id === incoming.id &&
+    heldSnapshot.scene.readerId === incoming.readerId &&
     heldSnapshot.version === address.version &&
     heldSnapshot.writable === writable &&
     heldSnapshot.scene.surface === incoming.surface &&
@@ -745,6 +817,8 @@ function LiveSurface({
     () => (snapshot ? projectStanding(snapshot.standing) : incomingStanding),
     [snapshot, projectStanding, incomingStanding],
   );
+  const grid = standing?.grid;
+  const gridShown = !!grid && address.view === "grid";
   const roadScene = useMemo(() => {
     const scene = snapshot ? projectScene(snapshot.scene) : incoming;
     return standing ? { ...scene, periodEnd: standing.periodEnd } : scene;
@@ -1043,13 +1117,24 @@ function LiveSurface({
       data-large-text={largeText || undefined}
     >
       <span ref={textProbe} className={local.textProbe} aria-hidden="true" />
-      {outlined && phone && !handoff && !loading && (
+      {(outlined || gridShown) && phone && !handoff && !loading && (
         <div className={local.phoneRequest}>{bar}</div>
       )}
       {scene.goalHref ? (
         <LiveHeader
           scene={scene}
           standingRhythm={standing?.rhythm}
+          grid={
+            grid && {
+              shown: gridShown,
+              onShow: (shown) => {
+                onAddressChange((current) => ({
+                  ...current,
+                  view: shown ? "grid" : undefined,
+                }));
+              },
+            }
+          }
           pin={pin}
           actorByName={(name) => actors[name] ?? { name }}
           phone={phone}
@@ -1098,6 +1183,11 @@ function LiveSurface({
                 />
                 <Button
                   onClick={() => {
+                    if (address.view === "grid")
+                      onAddressChange((current) => ({
+                        ...current,
+                        view: undefined,
+                      }));
                     setMode(outlined ? "canvas" : "outline");
                   }}
                 >
@@ -1164,6 +1254,15 @@ function LiveSurface({
                 }}
                 onNavigate={onNavigate}
               />
+            ) : gridShown ? (
+              <div className={local.gridArea}>
+                {!phone && bar}
+                <StandingPeriodGrid
+                  grid={grid}
+                  agent={scene.agent}
+                  phone={phone}
+                />
+              </div>
             ) : outlined ? (
               <div
                 className={local.outlineArea}

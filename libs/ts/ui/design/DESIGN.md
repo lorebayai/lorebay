@@ -1413,6 +1413,14 @@ here.
   and 20px pitches beyond that. Lead with the oldest period, underline the
   current cell and label both ends. When the available width cannot fit every
   cell, show the word summary alone. Keep the table disclosure in both forms.
+  In the standing goal PeriodGrid, the desktop grid and the phone list's
+  Show as table supply the period labels and table in place of the strip's
+  endpoint labels and disclosure.
+- **PeriodGrid.** The table form puts periods in columns, oldest first,
+  against sections of rows. Adjacent quiet periods fold into one column with
+  their count, alert cells set in heavier type, and the current period is
+  outlined. Row labels stay in view while the table scrolls sideways. Phones
+  use the week list.
 - **CountStrip.** In a widget, counts lead above a thin split in segment
   order. Subsets and age follow beneath it. On a list page, a grid of
   count tiles sits above the list. A phone summary can show the total,
@@ -3046,6 +3054,9 @@ components:
   period-grid-week-min: {width: 26px}
   period-grid-month: {height: 11px}
   period-grid-current: {rounded: 8px, width: 1.5px}
+  period-grid-period: {width: 96px}
+  period-grid-current-period: {width: 220px}
+  period-grid-row-label: {width: 132px}
   period-grid-focus: {size: 22px}
   period-grid-indicator-sm: {size: 14px}
   period-grid-indicator-lg: {size: 18px}

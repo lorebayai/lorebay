@@ -13,12 +13,14 @@ import { space, world } from "../story-data/world";
 const scout = world.agents.find(({ id }) => id === "scout");
 const title = `Weekly close · ${space("ops")?.name ?? "Ops & support"}`;
 
+type WeekGridProps = Exclude<PeriodGridProps, { variant: "table" }>;
+
 const renderCheck: PeriodGridProps["renderCheck"] = (state, size) =>
   state === "missing" ? null : (
     <CheckPip state={state} size={size} aria-hidden="true" />
   );
 
-const renderWeekState: PeriodGridProps["renderWeekState"] = (state) =>
+const renderWeekState: WeekGridProps["renderWeekState"] = (state) =>
   state === "missing" ? <StatusLabel object="goal" state="missing" /> : null;
 
 const meta = {
@@ -37,7 +39,7 @@ const meta = {
       }}
     />
   ),
-} satisfies Meta<typeof PeriodGrid>;
+} satisfies Meta<WeekGridProps>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;

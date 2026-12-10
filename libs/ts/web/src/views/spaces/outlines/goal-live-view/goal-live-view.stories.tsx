@@ -862,6 +862,17 @@ export const StandingPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const StandingGrid: Story = {
+  name: "Standing goal period grid",
+  args: { state: "standing-grid" },
+};
+
+export const StandingGridPhone: Story = {
+  name: "Standing goal period grid on a phone",
+  args: { state: "standing-grid-phone", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const StandingCatchUp: Story = {
   name: "Standing goal catch-up after 13 days",
   args: { state: "standing-catch-up" },

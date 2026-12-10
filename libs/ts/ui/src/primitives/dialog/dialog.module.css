@@ -18,6 +18,8 @@
 }
 
 .content {
+  --figure-surface: var(--dialog-background-color);
+
   display: flex;
   flex-direction: column;
   gap: var(--space-md);
@@ -32,7 +34,7 @@
   border: var(--space-border) solid var(--color-outline-subtle);
   border-radius: var(--dialog-rounded);
   padding: var(--dialog-padding);
-  background: var(--dialog-background-color);
+  background: var(--figure-surface);
   color: var(--dialog-text-color);
   font: var(--type-body-md);
   box-shadow: var(--shadow-float);
@@ -141,6 +143,7 @@
 
 .content[data-presentation="sheet"] {
   --dialog-safe-inline-end: env(safe-area-inset-right);
+  --figure-surface: var(--color-surface-raised);
 
   width: auto;
   max-width: none;
@@ -150,7 +153,6 @@
   padding-right: max(var(--space-sm), env(safe-area-inset-right));
   padding-bottom: max(var(--phone-sheet-padding), env(safe-area-inset-bottom));
   padding-left: max(var(--space-sm), env(safe-area-inset-left));
-  background: var(--color-surface-raised);
   color: var(--sheet-text-color);
 }
 

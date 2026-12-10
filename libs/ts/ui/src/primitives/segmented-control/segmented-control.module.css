@@ -30,12 +30,16 @@
   cursor: pointer;
   touch-action: manipulation;
   transition:
-    transform var(--duration-fast) var(--easing-out),
-    background-color var(--duration-fast) var(--easing-out),
-    color var(--duration-fast) var(--easing-out);
+    transform var(--segmented-control-item-duration, var(--duration-fast))
+      var(--easing-out),
+    background-color
+      var(--segmented-control-item-duration, var(--duration-fast))
+      var(--easing-out),
+    color var(--segmented-control-item-duration, var(--duration-fast))
+      var(--easing-out);
 }
 .item:active:not([data-disabled], [data-readonly]) {
-  transform: scale(var(--scale-press));
+  transform: scale(var(--segmented-control-press-scale, var(--scale-press)));
 }
 .item:focus-visible:not([data-focus-origin="pointer"]) {
   position: relative;
@@ -43,9 +47,15 @@
   outline-offset: 0;
 }
 .item[data-checked] {
-  background: var(--segmented-control-selected-background-color);
+  background: var(
+    --segmented-control-item-checked-background,
+    var(--segmented-control-selected-background-color)
+  );
   color: var(--segmented-control-selected-text-color);
-  box-shadow: var(--shadow-control);
+  box-shadow: var(
+    --segmented-control-item-checked-shadow,
+    var(--shadow-control)
+  );
 }
 .item[data-disabled] {
   color: var(--color-on-surface-muted);
@@ -62,7 +72,10 @@
     min-height: calc(
       var(--space-target-touch) - var(--segmented-control-padding) * 2
     );
-    min-width: var(--space-target-touch);
+    min-width: var(
+      --segmented-control-item-min-width,
+      var(--space-target-touch)
+    );
   }
   .item::before {
     content: "";
@@ -92,7 +105,7 @@
   }
 
   .root[data-orientation="horizontal"]:not([data-variant]) > .item {
-    overflow-wrap: normal;
+    overflow-wrap: var(--segmented-control-item-overflow-wrap, normal);
   }
 }
 
@@ -150,12 +163,12 @@
 }
 
 .root[data-size][data-orientation="horizontal"]:not([data-variant]) > .item {
-  overflow-wrap: normal;
+  overflow-wrap: var(--segmented-control-item-overflow-wrap, normal);
 }
 
 @media (width >= 640px) {
   .root[data-size][data-orientation="horizontal"]:not([data-variant]) > .item {
-    min-inline-size: min-content;
+    min-inline-size: var(--segmented-control-item-min-width, min-content);
   }
 }
 
@@ -167,7 +180,7 @@
 
   .root[data-wrap-choices][data-orientation="horizontal"] > .item {
     flex-basis: 0;
-    min-inline-size: min-content;
+    min-inline-size: var(--segmented-control-item-min-width, min-content);
   }
 }
 
