@@ -25,6 +25,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { Icon } from "@lorebay/ui/icon";
 import { Input } from "@lorebay/ui/input";
 import { MarkdownView } from "@lorebay/ui/markdown-view";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import {
   Agent,
   Dock,
@@ -729,7 +730,7 @@ export function EntryConfirmation({
         })) ?? undefined,
     );
   }
-  const outcome = submission.outcome?.message;
+  const outcome = submission.outcome;
   const close = (open: boolean) => {
     if (!open) onClose();
   };
@@ -748,12 +749,11 @@ export function EntryConfirmation({
         variant="type-to-confirm"
         title="Erase for good?"
         description={
-          outcome ??
-          (disabled
+          disabled
             ? "This entry is read-only."
             : proposal
               ? "Lorebay erases the proposal’s text, rationale and difference. Its decision record stays."
-              : undefined)
+              : undefined
         }
         consequences={
           <p>
@@ -783,7 +783,9 @@ export function EntryConfirmation({
         onConfirm={() => {
           confirm();
         }}
-      />
+      >
+        <OutcomeLine outcome={outcome} />
+      </ConfirmDialog>
     );
   }
   if (dialog === "remove" || dialog === "discard") {
@@ -796,10 +798,9 @@ export function EntryConfirmation({
         onOpenChange={close}
         title={removing ? "Remove this entry?" : "Discard unsaved changes?"}
         description={
-          outcome ??
-          (removing
+          removing
             ? "The entry leaves Knowledge. Its History stays at this address."
-            : "Your edits have not been saved.")
+            : "Your edits have not been saved."
         }
         confirmLabel={removing ? "Remove" : "Discard changes"}
         cancelLabel={removing ? "Keep entry" : "Keep editing"}
@@ -833,6 +834,7 @@ export function EntryConfirmation({
             )}
           </>
         )}
+        <OutcomeLine outcome={outcome} />
       </ConfirmDialog>
     );
   }
@@ -905,7 +907,6 @@ export function EntryConfirmation({
         confirm(normalizedPath || undefined);
       }}
     >
-      {outcome && <p role="status">{outcome}</p>}
       {publishing && (
         <div className={css.revision}>
           <b>
@@ -960,6 +961,7 @@ export function EntryConfirmation({
           <MarkdownView markdown={target.body} />
         </EntryFold>
       )}
+      <OutcomeLine outcome={outcome} />
     </form>
   );
 

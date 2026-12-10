@@ -131,7 +131,6 @@ export interface SamplePromptActionLabels {
   copied: string;
   retry: string;
   copiedAnnouncement: string;
-  failedAnnouncement: string;
   /** Names the prompt text shown for copying by hand. */
   manual: string;
 }
@@ -141,7 +140,6 @@ const defaultPromptLabels: SamplePromptActionLabels = {
   copied: "Copied",
   retry: "Try again",
   copiedAnnouncement: "Prompt copied",
-  failedAnnouncement: "Couldn't copy the prompt. Try again.",
   manual: "Prompt to copy by hand",
 };
 
@@ -164,6 +162,7 @@ function CopyPrompt({
 }: SamplePromptActionProps) {
   const labels = { ...defaultPromptLabels, ...customLabels };
   const [feedback, setFeedback] = useState<"copied" | "failed">();
+  const [manualAttempt, setManualAttempt] = useState(0);
   const pending = useRef<object | null>(null);
   const timer = useRef<number | undefined>(undefined);
 
@@ -191,6 +190,7 @@ function CopyPrompt({
     if (pending.current !== request) return;
     setFeedback(outcome);
     if (outcome === "failed") {
+      setManualAttempt((attempt) => attempt + 1);
       pending.current = null;
       return;
     }
@@ -217,14 +217,10 @@ function CopyPrompt({
             : labels.copy(agentName)}
       </Button>
       <VisuallyHidden role="status">
-        {feedback === "copied"
-          ? labels.copiedAnnouncement
-          : feedback === "failed"
-            ? labels.failedAnnouncement
-            : ""}
+        {feedback === "copied" ? labels.copiedAnnouncement : ""}
       </VisuallyHidden>
       {feedback === "failed" && (
-        <ManualCopy value={prompt} label={labels.manual} />
+        <ManualCopy key={manualAttempt} value={prompt} label={labels.manual} />
       )}
     </>
   );

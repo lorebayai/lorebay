@@ -10,11 +10,8 @@
 }
 
 .content {
-  display: inline-flex;
+  display: inline-grid;
   min-width: 0;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
 }
 
 .icon,
@@ -27,6 +24,13 @@
   width: var(--space-icon-sm);
   height: var(--space-icon-sm);
   place-items: center;
+}
+
+.labels > span {
+  display: inline-flex;
+  align-items: center;
+  justify-self: center;
+  gap: 6px;
 }
 
 .icon > svg,
@@ -91,7 +95,7 @@
 }
 
 .labels > [data-label="failed"] {
-  display: none;
+  visibility: hidden;
 }
 
 .button[data-copy-state="copied"] [data-label="copied"] {
@@ -104,7 +108,7 @@
 }
 
 .button[data-copy-state="failed"] [data-label="failed"] {
-  display: block;
+  visibility: visible;
 }
 
 @media (prefers-reduced-motion: reduce) {

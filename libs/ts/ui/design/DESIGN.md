@@ -2078,6 +2078,35 @@ here.
   numbered list, quote, and code actions move into More formats. On phones
   the view control spans the width above the editor and the 44px format
   buttons scroll horizontally.
+- **ManualCopy.** When the clipboard refuses a value the page doesn't show,
+  put the value under the action that failed, in CopyField's prompt block,
+  at most eight lines tall and scrolling past that. Select it without moving
+  focus. One muted line above names the platform's copy keys in a keycap, or
+  says to touch and hold on a touch screen. The failure is read aloud once.
+- **OutcomeLine.** Put a write's outcome in the form or dialog it answers,
+  after the fields and before the actions; the actions and typed text stay.
+  A refusal shows the server's sentence with the danger icon. An unknown
+  outcome shows a warning and asks the reader to reload, since the page's
+  reads show whether it happened. A pending outcome the server reports shows
+  the clock; a call in flight shows only its action's loading state. A read
+  that failed ends its line with Try again. Focus stays on the action, and
+  the line is read aloud once. In a comment composer the line replaces the
+  composer's own failed-send line.
+- **LoadMore.** A list read in order, such as a feed, an inbox, comments or
+  a roster, grows a page at a time from a secondary button centered under
+  its last row that names what it loads; on a phone it spans the width.
+  While loading, the button keeps focus and says what is loading. When a
+  page fails, the button reads Try again and a danger line under it says
+  what failed. A list that doesn't show its total ends with “End of list.”
+  Lists never load on scroll. A list readers sort, filter or search to find
+  one record, such as members, the audit log or a table, uses ListPage's
+  range with previous and next instead.
+- **CapabilityLine.** When the server doesn't offer a feature, or the
+  reader can't change a record, put one muted inline line where the missing
+  content or actions would be: the info icon for a feature, the lock for
+  read-only, then one sentence. A feature the server doesn't support uses
+  the server's sentence, “This Lorebay server doesn't support &lt;feature&gt;.”
+  The line renders with the page and isn't announced.
 
 ```yaml
 components:
@@ -3442,6 +3471,7 @@ components:
   cta-section: {backgroundColor: "{colors.surface-sunken}", rounded: "{rounded.xl}", padding: "{spacing.xl}"}
   pricing-section-card: {width: 256px}
   site-footer-group: {width: 160px}
+  manual-copy: {height: 176px}
 ```
 
 ## Marketing pages

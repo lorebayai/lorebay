@@ -13,6 +13,7 @@ import type { GoalDecisionResult } from "../../goals/confirm-achieved/confirm-ac
 import { knowledgeAddress } from "../health/health-model";
 import { Button } from "@lorebay/ui/button";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { QueueRow } from "@lorebay/ui/queue-row";
 import {
   SegmentedControl,
@@ -99,10 +100,7 @@ export function ReviewView(props: ReviewViewProps) {
           setResults((current) => new Map(current).set(target, answer));
         } catch {
           setResults((current) =>
-            new Map(current).set(target, {
-              kind: "unknown",
-              message: "The review outcome is unknown.",
-            }),
+            new Map(current).set(target, { kind: "unknown" }),
           );
         }
       }
@@ -411,7 +409,7 @@ function KnowledgeReview({
         <AgeLine hours={waits} phone={phone} />
       </header>
       {spaceBanner}
-      {outcome?.message && <p role="status">{outcome.message}</p>}
+      <OutcomeLine outcome={outcome} />
       <div className={css.split} data-single={!current || undefined}>
         <div className={css.queue}>
           {!hasWaiting && !current && (

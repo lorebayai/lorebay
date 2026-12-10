@@ -741,6 +741,10 @@ export const FileFailed: Story = {
   ...story("file", "failed"),
   name: "File failed",
 };
+export const FileNoAnswer: Story = {
+  ...story("file", "no-answer"),
+  name: "File, comment with no answer",
+};
 export const FileLength: Story = {
   ...story("file", "length"),
   name: "File length",

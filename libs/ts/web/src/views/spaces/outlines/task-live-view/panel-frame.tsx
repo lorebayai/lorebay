@@ -75,6 +75,7 @@ export function useLiveLinkCopy(
   onCopy: (href: string) => void,
 ) {
   const [manual, setManual] = useState<{ href: string; value: string }>();
+  const [manualAttempt, setManualAttempt] = useState(0);
   return {
     copy: (href: string) => {
       if (!liveHref || href !== liveHref) return;
@@ -83,19 +84,19 @@ export function useLiveLinkCopy(
         .then(
           () => {
             setManual(undefined);
+            onCopy(href);
           },
           () => {
+            setManualAttempt((attempt) => attempt + 1);
             setManual({ href, value });
           },
         )
-        .finally(() => {
-          onCopy(href);
-        })
         .catch(() => {});
     },
     manual:
       manual && manual.href === liveHref ? (
         <ManualCopy
+          key={manualAttempt}
           label="Live view link to copy by hand"
           value={manual.value}
         />

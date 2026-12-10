@@ -432,6 +432,10 @@
   --notice-overflow-wrap: normal;
 }
 
+.refusal[hidden] {
+  display: none;
+}
+
 .composer[data-variant="docked"] .footer {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

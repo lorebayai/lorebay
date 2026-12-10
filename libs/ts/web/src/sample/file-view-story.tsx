@@ -616,7 +616,16 @@ function FileRecordStory({
     );
   const fileRouteScope = intersectSampleRouteScope(scope, routedFrame);
   const fileNavigation = sampleNavigation(
-    { ...base, ...fileFrame, ...fileRouteScope },
+    {
+      ...base,
+      ...fileFrame,
+      ...fileRouteScope,
+      ...(state === "previews-off" && {
+        released: new Set(
+          [...base.released].filter((surface) => surface !== "previews"),
+        ),
+      }),
+    },
     navigatePublished,
     canWrite,
   );

@@ -11,6 +11,7 @@ import type { GoalDecisionResult } from "../../goals/confirm-achieved/confirm-ac
 import { Button } from "@lorebay/ui/button";
 import { Checkbox, CheckboxIndicator } from "@lorebay/ui/checkbox";
 import { Icon } from "@lorebay/ui/icon";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import {
   PhoneSheet,
   PhoneSheetAction,
@@ -151,10 +152,7 @@ function useHealthMarks() {
       try {
         outcome = await onMark();
       } catch {
-        outcome = {
-          kind: "unknown",
-          message: "The outcome of marking these entries is unknown.",
-        };
+        outcome = { kind: "unknown" };
       }
       for (const { key, cycle } of targets)
         claims.current.set(key, { cycle, sending: false, outcome });
@@ -299,14 +297,17 @@ function HealthContents({
   const markLocked = dueSelection.some((target) =>
     isMarkLocked(marks.attempts.get(target.key), target),
   );
-  const markMessage = dueSelection
+  const markOutcome = dueSelection
     .map((target) => {
       const attempt = marks.attempts.get(target.key);
       return attempt?.cycle === target.cycle || isMarkLocked(attempt, target)
-        ? attempt?.outcome?.message
+        ? attempt?.outcome
         : undefined;
     })
-    .find(Boolean);
+    .find(
+      (outcome) =>
+        outcome && (outcome.kind !== "pending" || Boolean(outcome.message)),
+    );
   const selectFlag = (value: string) => {
     setFlag(value);
     onFlagChange?.(value);
@@ -468,7 +469,7 @@ function HealthContents({
                 </PhoneSheet>
               )}
             </header>
-            {markMessage && <p role="status">{markMessage}</p>}
+            <OutcomeLine outcome={markOutcome} />
             {flagged.length ? (
               <ul>
                 {flagged.map(({ entry, part }) => {

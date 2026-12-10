@@ -28,6 +28,7 @@ export function TitleTools({ view }: { view: TaskView }) {
   const [sent, setSent] = useState(false);
   const [copied, setCopied] = useState(false);
   const [manual, setManual] = useState<{ link: string; value: string }>();
+  const [manualAttempt, setManualAttempt] = useState(0);
   const menu = useRef<HTMLButtonElement>(null);
   const sponsorName = scene.sponsor.split(" ")[0] ?? scene.sponsor;
   const link = verdictOnly ? undefined : (view.shortLink ?? view.taskHref);
@@ -214,6 +215,7 @@ export function TitleTools({ view }: { view: TaskView }) {
                     },
                     () => {
                       setCopied(false);
+                      setManualAttempt((attempt) => attempt + 1);
                       setManual({ link, value: url });
                     },
                   );
@@ -238,7 +240,11 @@ export function TitleTools({ view }: { view: TaskView }) {
     <>
       {tools}
       {manual && manual.link === link && (
-        <ManualCopy value={manual.value} label="Task link to copy by hand" />
+        <ManualCopy
+          key={manualAttempt}
+          value={manual.value}
+          label="Task link to copy by hand"
+        />
       )}
       <OverlayPresence selection={stop}>
         {(shown, lifecycle) =>

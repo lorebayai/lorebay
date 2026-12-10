@@ -70,6 +70,10 @@ export const NoPreviewPhone: Story = {
   ...story("no-preview", true),
   name: "No preview on a phone",
 };
+export const PreviewsOff: Story = {
+  ...story("previews-off"),
+  name: "Previews off on this server",
+};
 export const OlderVersion: Story = {
   ...story("older-version"),
   name: "Older file version",
@@ -207,7 +211,7 @@ export const ComparisonCopyRefused: Story = {
     );
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(await page.findByText("Copy link"));
-    const selected = await page.findByLabelText("File link");
+    const selected = await page.findByLabelText("File link to copy by hand");
     const expected = new URL(
       comparisonBase + faq + "?compare=1..2",
       selected.ownerDocument.location.origin,
@@ -497,7 +501,10 @@ export const RefusedStaleRestore: Story = {
     await offerRestore(context);
     const page = within(canvasElement.ownerDocument.body);
     await waitFor(async () => {
-      await expect(page.getByText("The change was refused.")).toBeVisible();
+      const dialog = within(
+        page.getByRole("alertdialog", { name: "Restore file v1?" }),
+      );
+      await expect(dialog.getByText("The change was refused.")).toBeVisible();
     });
     await expect(page.queryByText("Restored v1 as v3")).not.toBeInTheDocument();
   },
@@ -551,11 +558,15 @@ export const HeldCopyAfterFileChange: Story = {
         resolve();
       });
     });
-    await expect(canvas.queryByLabelText("File link")).not.toBeInTheDocument();
+    await expect(
+      canvas.queryByLabelText("File link to copy by hand"),
+    ).not.toBeInTheDocument();
     await userEvent.click(
       canvas.getByRole("button", { name: "Return to the older copy" }),
     );
-    await expect(canvas.queryByLabelText("File link")).not.toBeInTheDocument();
+    await expect(
+      canvas.queryByLabelText("File link to copy by hand"),
+    ).not.toBeInTheDocument();
     await expect(heldClipboard.writes).toEqual([expected]);
   },
 };

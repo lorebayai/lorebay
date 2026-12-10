@@ -107,7 +107,7 @@ export const RecordedLinkCopyRefused: Story = {
       canvas.getByRole("button", { name: "More link actions" }),
     );
     await userEvent.click(await page.findByText("Copy link"));
-    const manual = await page.findByText(recorded.href, { selector: "code" });
+    const manual = await page.findByLabelText("Recorded link to copy by hand");
     await expect(manual).toHaveTextContent(recorded.href);
     await expect(clipboard.writes).toEqual([recorded.href]);
     await expect(manual.ownerDocument.getSelection()?.toString()).toBe(
@@ -126,7 +126,7 @@ export const RecordedTextCopyRefused: Story = {
     await userEvent.click(
       await page.findByRole("button", { name: "Copy text" }),
     );
-    const manual = await page.findByLabelText("Recorded text");
+    const manual = await page.findByLabelText("Recorded text to copy by hand");
     const expected = recorded.sampleCopy.join("\n");
     await expect(clipboard.writes).toEqual([expected]);
     await expect(manual.ownerDocument.getSelection()?.toString()).toBe(
@@ -338,7 +338,7 @@ export const RefusedStaleReport: Story = {
       canvas.getByRole("button", { name: "I can't open this" }),
     );
     await expect(
-      await canvas.findByText("The report change was refused."),
+      await canvas.findByText("The change was refused."),
     ).toBeVisible();
     await expect(
       canvas.queryByRole("button", { name: "Withdraw my report" }),

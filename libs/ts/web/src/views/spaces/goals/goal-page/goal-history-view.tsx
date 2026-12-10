@@ -66,6 +66,7 @@ export function GoalHistoryView(props: GoalHistoryViewProps) {
     href: string;
     value: string;
   }>();
+  const [manualAttempt, setManualAttempt] = useState(0);
   const base = props.webBase ?? frameBase;
   const { navigation, spaceId, goalKey } = props;
   if (!sceneRouteHref(base, props, "goal_history", goalKey))
@@ -136,9 +137,18 @@ export function GoalHistoryView(props: GoalHistoryViewProps) {
   const everyLink = all.every(
     (chapter) => chapter.href && chapter.events.every(({ href }) => href),
   );
-  const focusedChapter = all.find(({ id }) => id === props.selection);
+  const copyFallback = (chapter: GoalHistoryChapter) =>
+    manual && manual.scope === scope && manual.href === chapter.href ? (
+      <ManualCopy
+        key={manualAttempt}
+        className={css.manualCopy}
+        hidden={chapter.id !== props.selection}
+        label="Chapter link to copy by hand"
+        value={manual.value}
+      />
+    ) : undefined;
   const chapterRow = (chapter: GoalHistoryChapter) => (
-    <article key={chapter.id}>
+    <article className={css.plainChapter} key={chapter.id}>
       <Button
         variant="ghost"
         aria-expanded={chapter.id === props.selection}
@@ -160,7 +170,10 @@ export function GoalHistoryView(props: GoalHistoryViewProps) {
             <CopyButton
               text={chapter.href}
               label="Copy link"
+              failureAnnouncement=""
               onResult={(result) => {
+                if (result === "failed")
+                  setManualAttempt((attempt) => attempt + 1);
                 setManual(
                   result === "failed"
                     ? { scope, href: chapter.href, value: chapter.href }
@@ -169,33 +182,36 @@ export function GoalHistoryView(props: GoalHistoryViewProps) {
               }}
             />
           )}
-          <ul>
-            {chapter.events.map((event) => (
-              <li key={event.id}>
-                {event.time} ·{" "}
-                {event.href ? (
-                  <Link
-                    href={event.href}
-                    onClick={(click) => {
-                      followRouteLink(click, event.href, navigation.onNavigate);
-                    }}
-                  >
-                    {event.text}
-                  </Link>
-                ) : (
-                  event.text
-                )}
-                {event.terms && <> · {event.terms}</>}
-                {event.quote && (
-                  <>
-                    {" "}
-                    · <q>{event.quote}</q>
-                  </>
-                )}
-              </li>
-            ))}
-          </ul>
         </>
+      )}
+      {copyFallback(chapter)}
+      {chapter.id === props.selection && (
+        <ul>
+          {chapter.events.map((event) => (
+            <li key={event.id}>
+              {event.time} ·{" "}
+              {event.href ? (
+                <Link
+                  href={event.href}
+                  onClick={(click) => {
+                    followRouteLink(click, event.href, navigation.onNavigate);
+                  }}
+                >
+                  {event.text}
+                </Link>
+              ) : (
+                event.text
+              )}
+              {event.terms && <> · {event.terms}</>}
+              {event.quote && (
+                <>
+                  {" "}
+                  · <q>{event.quote}</q>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
       )}
     </article>
   );
@@ -244,22 +260,21 @@ export function GoalHistoryView(props: GoalHistoryViewProps) {
           earlier={earlier}
           selected={props.selection}
           onSelect={props.onSelect}
+          renderCopyFallback={copyFallback}
           onCopyChapter={(address) => {
             const href = chapterHref(address);
             if (!href) return;
             const value = new URL(href, document.baseURI).href;
-            void copyText(value)
-              .then(
-                () => {
-                  setManual(undefined);
-                },
-                () => {
-                  setManual({ scope, href, value });
-                },
-              )
-              .finally(() => {
+            void copyText(value).then(
+              () => {
+                setManual(undefined);
                 props.onCopyChapter(href);
-              });
+              },
+              () => {
+                setManualAttempt((attempt) => attempt + 1);
+                setManual({ scope, href, value });
+              },
+            );
           }}
           initialChapterRef={props.initialChapterRef}
         />
@@ -281,15 +296,9 @@ export function GoalHistoryView(props: GoalHistoryViewProps) {
           ))}
         </section>
       )}
-      {manual &&
-        manual.scope === scope &&
-        manual.href === focusedChapter?.href && (
-          <ManualCopy
-            label="Chapter link to copy by hand"
-            value={manual.value}
-          />
-        )}
-      <span role="status">{props.receipt}</span>
+      <span role="status">
+        {manual?.scope === scope ? undefined : props.receipt}
+      </span>
     </div>
   );
 }

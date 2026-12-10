@@ -1,5 +1,6 @@
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import { OfflineNotice } from "../../../../shell/state-view";
+import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import type { RefObject } from "react";
@@ -120,8 +121,8 @@ export function TaskAvailability({
       </OfflineNotice>
     );
   return (
-    <p className={css.availability} role="status">
+    <CapabilityLine cause="read-only">
       This space is read-only. You can still read the task.
-    </p>
+    </CapabilityLine>
   );
 }

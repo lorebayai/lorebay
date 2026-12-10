@@ -521,10 +521,6 @@
   overflow-wrap: anywhere;
 }
 
-.readMore {
-  justify-self: start;
-}
-
 .thread[data-variant="phone"] .actions {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

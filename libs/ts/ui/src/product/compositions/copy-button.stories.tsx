@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Bot } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Card } from "../../primitives/card";
 import { CopyButton } from "../../primitives/copy-button";
 import { ExampleAgentRow } from "../../primitives/copy-button/copy-button.examples";
@@ -22,7 +22,6 @@ import {
 } from "../story-data/agent-join-prompt";
 import { agent, space, world } from "../story-data/world";
 import styles from "./interactive-phone-stories.module.css";
-import manualCopyStyles from "./manual-copy-stories.module.css";
 import { PhoneToastShell } from "./toast.examples";
 
 function CopyButtonComposition({
@@ -36,7 +35,7 @@ function CopyButtonComposition({
 }) {
   const [toaster] = useState(createToaster);
   const [failed, setFailed] = useState(false);
-  const failureToast = useRef<string>(undefined);
+  const [manualAttempt, setManualAttempt] = useState(0);
   useEffect(() => {
     if (copied) {
       toaster.success("Copied the join prompt", {
@@ -62,14 +61,7 @@ function CopyButtonComposition({
   );
   const promptLabel = "Copy the join prompt";
 
-  function dismissFailure() {
-    if (!failureToast.current) return;
-    toaster.dismiss(failureToast.current);
-    failureToast.current = undefined;
-  }
-
   function beginCopy() {
-    dismissFailure();
     setFailed(false);
   }
 
@@ -77,25 +69,13 @@ function CopyButtonComposition({
     text: prompt,
     persistFailure: true,
     onClick: beginCopy,
-    onResult: (result: "copied" | "failed", retry: () => void) => {
-      dismissFailure();
+    onResult: (result: "copied" | "failed") => {
       if (phone) toaster.dismiss();
+      if (result === "failed") setManualAttempt((attempt) => attempt + 1);
       setFailed(result === "failed");
       if (result === "copied") {
         toaster.success("Copied the join prompt", {
           description: "Paste it in your agent's chat.",
-        });
-      } else {
-        failureToast.current = toaster.error("Couldn't copy the join prompt", {
-          description: "Copy the selected prompt by hand.",
-          duration: Infinity,
-          action: {
-            label: "Try again",
-            onAction: () => {
-              beginCopy();
-              retry();
-            },
-          },
         });
       }
     },
@@ -173,7 +153,7 @@ function CopyButtonComposition({
       )}
       {failed && (
         <ManualCopy
-          className={manualCopyStyles.manualCopy}
+          key={manualAttempt}
           value={prompt}
           label="Join prompt to copy by hand"
         />

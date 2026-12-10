@@ -65,23 +65,25 @@ function checkStates(goal: HomeGoal): readonly CheckState[] {
 
 function CopyGoalPrompt({ prompt }: { prompt: string }) {
   const [failed, setFailed] = useState(false);
+  const [manualAttempt, setManualAttempt] = useState(0);
   return (
     <>
       <CopyButton
         text={prompt}
         label="Copy goal prompt"
         persistFailure
-        failureAnnouncement="Couldn't copy. The prompt is selected for copying by hand."
+        failureAnnouncement=""
         onClick={() => {
           setFailed(false);
         }}
         onResult={(result) => {
+          if (result === "failed") setManualAttempt((attempt) => attempt + 1);
           setFailed(result === "failed");
         }}
       />
       {failed && (
         <ManualCopy
-          className={css.manualCopy}
+          key={manualAttempt}
           value={prompt}
           label="Goal prompt to copy by hand"
         />

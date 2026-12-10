@@ -374,7 +374,9 @@ export function History({
   }, [request]);
 
   const [manual, setManual] = useState<{ link: string; value: string }>();
+  const [manualAttempt, setManualAttempt] = useState(0);
   const [manualFollowUp, setManualFollowUp] = useState<string>();
+  const [manualFollowUpAttempt, setManualFollowUpAttempt] = useState(0);
   if (!chapters?.length) return null;
   const selected = chapters.findIndex(
     ({ number }) => number === request?.chapter,
@@ -463,6 +465,7 @@ export function History({
                       setManual(undefined);
                     },
                     () => {
+                      setManualAttempt((attempt) => attempt + 1);
                       setManual({ link, value: absolute });
                     },
                   );
@@ -476,6 +479,7 @@ export function History({
       </div>
       {manual && manual.link === link && (
         <ManualCopy
+          key={manualAttempt}
           value={manual.value}
           label="Checkpoint link to copy by hand"
         />
@@ -501,7 +505,10 @@ export function History({
             text={followUpPrompt}
             label="Start a follow-up from here"
             copiedLabel="Copied prompt"
+            failureAnnouncement=""
             onResult={(result) => {
+              if (result === "failed")
+                setManualFollowUpAttempt((attempt) => attempt + 1);
               setManualFollowUp(
                 result === "failed" ? followUpPrompt : undefined,
               );
@@ -509,6 +516,7 @@ export function History({
           />
           {manualFollowUp === followUpPrompt && (
             <ManualCopy
+              key={manualFollowUpAttempt}
               label="Checkpoint follow-up prompt to copy by hand"
               value={manualFollowUp}
             />
