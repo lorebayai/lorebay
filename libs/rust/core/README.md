@@ -59,10 +59,11 @@ file's real refs; later cleanup records only database bookkeeping in system
 scope.
 
 People retain their first-added time and historical names after removal.
-Only active usernames are unique in a tenant. Rejoining the same identity
-preserves that history and clears `left`; administrative removal sets it
-false. Username filters prefer an active person, otherwise a sole historical
-identity. Several historical matches give no single-person match.
+Only active usernames are unique in a tenant. Rejoining the same person ID
+and name preserves that history, takes the username the Host passes and
+clears `left`; administrative removal sets it false. Username filters
+prefer an active person, otherwise a sole historical identity. Several
+historical matches give no single-person match.
 Hosts supply `Caller.tenant_kind` and the target kind to `add_person`.
 A personal namespace keeps one person ID, even after removal. Hosts take
 `lock_tenant_for_person_change` before selecting restoration candidates;

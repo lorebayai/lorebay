@@ -113,7 +113,8 @@ impl PersonDetails {
     }
 }
 
-/// The product supplies a stable person ID; adding that same removed person restores only their record.
+/// The product supplies a stable person ID; re-adding a removed person restores only their record.
+/// A returning person keeps their name and takes the given username.
 pub async fn add_person(
     write: &mut Write<'_>,
     tenant: &str,
@@ -137,16 +138,7 @@ pub async fn add_person(
         return Err(TenantError::PersonalNamespace { name: target.name }.into());
     }
     if let Some(existing) = repository.lock_by_id(tenant, id).await? {
-        if existing.username != input.username || existing.name != input.name {
-            return Err(PersonError::IdTaken);
-        }
-        if existing.removed_at.is_none() {
-            write.finish_without_record();
-            return Ok(existing.into());
-        }
-        let model = restore_person(&repository, existing).await?;
-        record_person(write, WriteOperation::AddPerson, &model);
-        return Ok(model.into());
+        return add_existing_person(write, existing, input).await;
     }
     if repository
         .active_by_username(tenant, &input.username)
@@ -179,16 +171,6 @@ pub async fn add_person(
     }
     record_person(write, WriteOperation::AddPerson, &model);
     Ok(model.into())
-}
-
-async fn restore_person<C: ConnectionTrait>(
-    repository: &PersonRepository<'_, C>,
-    person: space_person::Model,
-) -> Result<space_person::Model, PersonError> {
-    let mut model = person.into_active_model();
-    model.removed_at = Set(None);
-    model.left = Set(false);
-    repository.update(model).await.map_err(person_update_error)
 }
 
 /// Products authorize this feed operation and commit their own effects in the handed transaction.
@@ -398,6 +380,40 @@ pub(super) async fn people_names<C: ConnectionTrait>(
         .into_iter()
         .map(|person| (person.id.to_string(), person.name))
         .collect())
+}
+
+async fn add_existing_person(
+    write: &mut Write<'_>,
+    existing: space_person::Model,
+    input: PersonDetails,
+) -> Result<Person, PersonError> {
+    let active = existing.removed_at.is_none();
+    // Renames skip removed people, so a returning person may come back under a newer username.
+    if existing.name != input.name || (active && existing.username != input.username) {
+        return Err(PersonError::IdTaken);
+    }
+    if active {
+        write.finish_without_record();
+        return Ok(existing.into());
+    }
+    let repository = PersonRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let model = restore_person(&repository, existing, input.username).await?;
+    record_person(write, WriteOperation::AddPerson, &model);
+    Ok(model.into())
+}
+
+async fn restore_person<C: ConnectionTrait>(
+    repository: &PersonRepository<'_, C>,
+    person: space_person::Model,
+    username: String,
+) -> Result<space_person::Model, PersonError> {
+    let mut model = person.into_active_model();
+    model.removed_at = Set(None);
+    model.left = Set(false);
+    model.username = Set(username);
+    repository.update(model).await.map_err(person_update_error)
 }
 
 #[derive(Clone, Copy)]

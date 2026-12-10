@@ -343,6 +343,13 @@ that depends on a crate under `libs/rust/` can observe.
 - Disconnecting an unknown agent through the Web API returns 404
   `not_found.generic`. Another person's agent receives the same answer.
 - A space change naming only values the space already holds records no write.
+- Password sign-ins run at most one password check per CPU at once in each
+  process; the rest wait for a free slot. Holding a slot, a sign-in checks
+  the sign-in limits again and, while either waits, answers `sign_in.locked`
+  without checking the password, so a concurrent batch counts at most the
+  slot count less one failures past a limit. A sign-in whose client goes
+  away keeps its slot until its password check ends, and a wrong password
+  still counts.
 
 ### Library
 
@@ -1708,6 +1715,11 @@ Version 0.1.0, the first version, not yet tagged.
   `PersonRequestEntry`, `PersonRequestSpace`, `AgentFile` and
   `AgentFileRegistered` gain `id`, and `KnowledgeListItem` gains an optional
   `id`, none on a folder row.
+- **Breaking:** `add_person` restores a removed person under the username it
+  is given, where it answered `PersonError::IdTaken` for a username other
+  than the stored one; another name still answers `IdTaken`. Users-file
+  synchronization brings a removed person back under their account's
+  current username, keeping their person ID and name.
 
 ## 0.1.4
 
