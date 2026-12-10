@@ -698,8 +698,9 @@ function TermWords({ value, none }: { value: TermValue; none?: string }) {
 }
 
 /** Keeps each part's author or "inferred" mark as emphasis, which a redline compares as one word. */
-function termText(value: TermValue) {
-  if (typeof value === "string" || value === null) return value ?? "";
+function termText(value: TermValue, none: string) {
+  if (value === null) return none;
+  if (typeof value === "string") return value;
   return value.parts
     .map((part) =>
       "quoted" in part
@@ -740,9 +741,9 @@ function TermDifference({
 }) {
   const term = field.toLowerCase();
   const dated = term === "deadline";
-  const none = term === "budget" ? noBudget : undefined;
-  const oldText = termText(before);
-  const newText = termText(after);
+  const none = term === "budget" ? noBudget : noneStated;
+  const oldText = termText(before, none);
+  const newText = termText(after, none);
   if (
     oldText === newText ||
     ![before, after].some(
@@ -789,7 +790,9 @@ const cadences = {
 const noBudget = "No budget";
 
 function budgetAmount({ amount, unit }: { amount: number; unit: string }) {
-  return unit === "usd" ? money(amount) : `${amount.toLocaleString()} ${unit}`;
+  return unit === "usd"
+    ? money(amount)
+    : `${amount.toLocaleString("en-US")} ${unit}`;
 }
 
 const goalHealth = {
