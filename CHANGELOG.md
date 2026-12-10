@@ -12,10 +12,10 @@ that depends on a crate under `libs/rust/` can observe.
   OpenAPI document merged from the Web API and auth documents. While
   `api_reference` is released, `GET <api base>/v1/openapi.json` on Public
   and `GET /v1/openapi.json` on Internal serve the public document, which
-  omits Internal-only operations. These routes need no credentials. Each
-  operation lists its problem codes. Operations with catalog entries use
-  their catalog names as `operationId`, with a step suffix for subsequent
-  routes of an operation such as `upload_file_content`.
+  omits Internal-only operations and unused schemas. These routes need no
+  credentials. Each operation lists its problem codes. Operations with catalog
+  entries use their catalog names as `operationId`, with a step suffix for
+  subsequent routes such as `upload_file_content` and `create_cli_sign_in_decide`.
 - `GET /v1/namespaces/<namespace>/inbox/counts` reads unread counts for
   browser sessions on Internal, behind `web_api` and `inbox`, including
   account updates and space removals while excluding inaccessible spaces.
@@ -416,7 +416,8 @@ that depends on a crate under `libs/rust/` can observe.
 ### Library
 
 - `lorebay_web_api::openapi()` and `lorebay_auth::openapi()` return the
-  crates' OpenAPI documents.
+  crates' OpenAPI documents with a bearer security scheme. Hosts can use
+  `lorebay_http::set_openapi_bearer_auth` to apply the same document default.
 - **Breaking:** `lorebay_web_api::WebApiError` removes the variants
   `InvalidBody`, `InvalidPath`, `InvalidQuery`, `PayloadTooLarge`,
   `SpaceMemberAlreadyExists`, `SpaceMemberNotFound` and `UserNotFound`.

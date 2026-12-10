@@ -48,6 +48,7 @@ pub(crate) struct SpaceMemberResponse {
     username: String,
     role: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
     agent_name: Option<String>,
 }
 

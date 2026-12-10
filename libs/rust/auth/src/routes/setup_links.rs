@@ -3,7 +3,10 @@ use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use lorebay_http::{CALLER_ACCOUNT_DELETED, IdempotencyError, IdempotencyKey, ProblemResponse};
+use lorebay_core::Tenant;
+use lorebay_http::{
+    ApiTime, CALLER_ACCOUNT_DELETED, IdempotencyError, IdempotencyKey, ProblemResponse,
+};
 use lorebay_problem::{Problem, ProblemDocument};
 use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
@@ -20,7 +23,7 @@ use crate::problem::{
 use crate::setup_links::{
     Acceptance, Joined, SetupLinkError, SetupLinkView, accept_setup_link, read_by_code,
 };
-use crate::{AccountStoreError, AuthState, no_store_headers};
+use crate::{AccountStoreError, AuthState, OrgRole, no_store_headers};
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -101,7 +104,7 @@ pub(super) async fn accept(
     security(()),
     params(("code" = String, Query, min_length = 1, description = "The setup link's code")),
     responses(
-        (status = 200, body = SetupLinkView,
+        (status = 200, body = SetupLinkResponse,
             headers(("Cache-Control" = String, description = "no-store"), ("Pragma" = String, description = "no-cache"))
         ),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
@@ -125,7 +128,7 @@ pub(super) async fn read(
     let view = read_by_code(&state, &Secret::from(code))
         .await
         .map_err(setup_link_problem)?;
-    Ok((no_store_headers(), Json(view)).into_response())
+    Ok((no_store_headers(), Json(SetupLinkResponse::from(view))).into_response())
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
@@ -146,6 +149,68 @@ struct AcceptResponse {
     outcome: &'static str,
     person: PersonResponse,
     message: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[schema(as = SetupLinkView)]
+struct SetupLinkResponse {
+    #[schema(value_type = String, format = "uuid")]
+    id: Uuid,
+    revision: i32,
+    expires_at: ApiTime,
+    names_address: bool,
+    tenant: SetupLinkTenantResponse,
+    role: SetupLinkRole,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[schema(as = SetupLinkTenant)]
+struct SetupLinkTenantResponse {
+    id: String,
+    name: String,
+    slug: String,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, ToSchema)]
+#[schema(as = OrgRole)]
+#[serde(rename_all = "lowercase")]
+enum SetupLinkRole {
+    Admin,
+    Member,
+}
+
+impl From<SetupLinkView> for SetupLinkResponse {
+    fn from(view: SetupLinkView) -> Self {
+        Self::builder()
+            .id(view.id)
+            .revision(view.revision)
+            .expires_at(ApiTime(view.expires_at))
+            .names_address(view.names_address)
+            .tenant(SetupLinkTenantResponse::from(view.tenant))
+            .role(SetupLinkRole::from(view.role))
+            .build()
+    }
+}
+
+impl From<Tenant> for SetupLinkTenantResponse {
+    fn from(tenant: Tenant) -> Self {
+        Self::builder()
+            .id(tenant.id)
+            .name(tenant.name)
+            .slug(tenant.slug)
+            .build()
+    }
+}
+
+impl From<OrgRole> for SetupLinkRole {
+    fn from(role: OrgRole) -> Self {
+        match role {
+            OrgRole::Admin => Self::Admin,
+            OrgRole::Member => Self::Member,
+        }
+    }
 }
 
 async fn read_acceptance(

@@ -101,11 +101,14 @@ pub(crate) enum ApiKnowledgeVersionKind {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct KnowledgeListItemResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
     id: Option<String>,
     name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
     key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
     summary: Option<String>,
 }
 

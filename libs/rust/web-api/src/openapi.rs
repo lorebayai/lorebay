@@ -1,3 +1,4 @@
+use lorebay_http::set_openapi_bearer_auth;
 use utoipa::OpenApi;
 use utoipa::openapi::OpenApi as Document;
 
@@ -44,5 +45,7 @@ struct WebApiDocument;
 
 /// Returns the Web API routes under the API base, with the problem codes each answers.
 pub fn openapi() -> Document {
-    WebApiDocument::openapi()
+    let mut document = WebApiDocument::openapi();
+    set_openapi_bearer_auth(&mut document);
+    document
 }

@@ -145,6 +145,7 @@ pub(crate) struct PersonRequestListItemResponse {
     revised_at: Option<ApiTime>,
     revision: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
     outdated: Option<bool>,
     #[schema(required = true)]
     target: Option<PersonRequestEntryResponse>,
@@ -182,6 +183,7 @@ pub(crate) struct SubmittedResponse {
     #[serde(flatten)]
     request: PersonRequestResponse,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
     task_title: Option<String>,
 }
 

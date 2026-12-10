@@ -1,36 +1,24 @@
 use chrono::{DateTime, Utc};
 use lorebay_core::{Tenant, tenants_by_id};
 use lorebay_database::begin_read;
-use lorebay_http::ApiTime;
 use lorebay_types::Secret;
 use sea_orm::DatabaseTransaction;
-use serde::Serialize;
 use typed_builder::TypedBuilder;
-use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::SetupLinkError;
 use crate::repository::setup_link::{CODE_LABEL, SetupLinkRepository};
 use crate::{AccountFeature, AuthState, OrgRole};
 
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct SetupLinkView {
-    #[schema(value_type = String, format = "uuid")]
-    id: Uuid,
-    revision: i32,
-    expires_at: ApiTime,
-    names_address: bool,
-    tenant: SetupLinkTenant,
-    role: OrgRole,
-}
-
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub(crate) struct SetupLinkTenant {
-    id: String,
-    name: String,
-    slug: String,
+    pub(crate) id: Uuid,
+    pub(crate) revision: i32,
+    pub(crate) expires_at: DateTime<Utc>,
+    pub(crate) names_address: bool,
+    pub(crate) tenant: Tenant,
+    pub(crate) role: OrgRole,
 }
 
 pub(crate) async fn read_by_code(
@@ -80,15 +68,9 @@ pub(crate) async fn read_by_code(
     Ok(SetupLinkView::builder()
         .id(link.id)
         .revision(link.revision)
-        .expires_at(ApiTime(link.expires_at.to_utc()))
+        .expires_at(link.expires_at.to_utc())
         .names_address(link.email.is_some())
-        .tenant(
-            SetupLinkTenant::builder()
-                .id(tenant.id)
-                .name(tenant.name)
-                .slug(tenant.slug)
-                .build(),
-        )
+        .tenant(tenant)
         .role(role)
         .build())
 }

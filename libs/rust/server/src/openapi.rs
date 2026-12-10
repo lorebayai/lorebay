@@ -10,7 +10,8 @@ static FULL: LazyLock<OpenApi> = LazyLock::new(|| {
         .title(env!("CARGO_PKG_NAME"))
         .version(env!("CARGO_PKG_VERSION"))
         .description(Some(
-            "An unsupported method on a recognized path returns 405 `validation.method_not_allowed`. An unknown path normally returns 404 `not_found.generic`.",
+            "An unsupported method on a recognized path returns 405 `validation.method_not_allowed`. An unknown path normally returns 404 `not_found.generic`.\n\n\
+             For the operations in this document, 401 responses send `WWW-Authenticate: Bearer` and 503 responses send `Retry-After`. Write requests accept optional `Idempotency-Key` (a UUIDv7) and `Idempotency-Item` (a decimal index from 0 to 2147483647). Replay protection depends on the operation.",
         ))
         .build();
     document
@@ -27,7 +28,7 @@ pub(crate) fn full() -> OpenApi {
     FULL.clone()
 }
 
-/// The full document without the operations marked for the Internal listener.
+/// The public routes and the schemas their document references.
 pub(crate) fn public() -> OpenApi {
     PUBLIC.clone()
 }

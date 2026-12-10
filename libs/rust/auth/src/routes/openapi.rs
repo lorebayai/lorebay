@@ -1,42 +1,34 @@
+use lorebay_http::set_openapi_bearer_auth;
 use utoipa::OpenApi;
 use utoipa::openapi::OpenApi as Document;
-use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
 
-use super::{agents, authorization, people, sessions, setup_links, username, users};
+use super::{
+    agents, authorization, device_sign_in, people, sessions, setup_links, username, users,
+};
 use crate::me;
 
 #[derive(OpenApi)]
-#[openapi(
-    paths(
-        users::list,
-        setup_links::accept,
-        people::change,
-        people::remove,
-        agents::list,
-        agents::disconnect,
-        sessions::create,
-        setup_links::read,
-        username::accept,
-        me::read,
-        authorization::get_sign_in_request,
-        authorization::create_sign_in,
-    ),
-    security(("bearer" = [])),
-)]
+#[openapi(paths(
+    users::list,
+    setup_links::accept,
+    people::change,
+    people::remove,
+    agents::list,
+    agents::disconnect,
+    sessions::create,
+    setup_links::read,
+    username::accept,
+    me::read,
+    device_sign_in::read,
+    device_sign_in::decide,
+    authorization::get_sign_in_request,
+    authorization::create_sign_in,
+))]
 struct AuthDocument;
 
-/// The contract for people, agents, the account profile, and Internal session, setup-link and consent routes.
+/// The contract for people, agents, the account profile, and Internal sign-in and setup routes.
 pub fn openapi() -> Document {
     let mut document = AuthDocument::openapi();
-    let bearer = HttpBuilder::new()
-        .scheme(HttpAuthScheme::Bearer)
-        .description(Some(
-            "Send a bearer token in the Authorization header. Browser session bearer tokens are accepted only on the Internal listener.",
-        ))
-        .build();
-    document
-        .components
-        .get_or_insert_default()
-        .add_security_scheme("bearer", SecurityScheme::Http(bearer));
+    set_openapi_bearer_auth(&mut document);
     document
 }

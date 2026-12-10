@@ -70,7 +70,7 @@ pub(crate) struct FinishTaskRequest {
 #[serde(deny_unknown_fields)]
 pub(crate) struct CancelTaskRequest {
     #[serde(default, deserialize_with = "present_string")]
-    #[schema(nullable = false)]
+    #[schema(required = true, nullable = false)]
     reason: Option<String>,
 }
 
@@ -171,8 +171,10 @@ pub(crate) struct TaskResponse {
     ended_at: Option<ApiTime>,
     files: Vec<AgentFileResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
     outline: Option<Page<CheckpointResponse>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
     results: Option<Page<TaskResultVersionResponse>>,
 }
 
