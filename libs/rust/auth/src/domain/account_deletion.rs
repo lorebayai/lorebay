@@ -85,6 +85,23 @@ pub(crate) async fn refuse_deleted_account<C: ConnectionTrait>(
     Ok(())
 }
 
+pub(crate) async fn refuse_deleted_identity<C: ConnectionTrait>(
+    connection: &C,
+    issuer: &str,
+    subject: &str,
+) -> Result<(), AccessError> {
+    // The pair marker outlives the local account while outside identity deletion is pending.
+    if AccountDeletionRepository::builder()
+        .connection(connection)
+        .build()
+        .has_pair(issuer, subject)
+        .await?
+    {
+        return Err(AccessError::AccountDeleted);
+    }
+    Ok(())
+}
+
 pub(super) async fn run_deletion_step(
     context: &JobContext,
     state: &AuthState,

@@ -77,9 +77,22 @@ that depends on a crate under `libs/rust/` can observe.
   rename requires the account store's `username_change` capability and
   updates the profile timestamp. If the store keeps usernames fixed, the
   endpoint returns 409 `profile.username_fixed` for a later rename.
+- Tokens from outside OIDC issuers in `identity.issuers`, checked against each
+  issuer's published ES256 or RS256 verification keys, cached for up to 10
+  minutes. Failed key fetches have a 30-second retry cooldown. The issuer,
+  subject and outside session identifier identify the recorded browser session.
+- `POST /v1/me/sessions` with `method` `hosted` starts a browser session from an
+  outside platform's session, making its account on first use. First use
+  takes the earliest timed `amr` entry or falls back to `auth_time`. It
+  requires a four-digit UTC year and a time within the past 24 hours or up to
+  60 seconds ahead. A live recorded session keeps its original sign-in and
+  new-device values. Ended and idle-expired sessions return `session.ended`.
 
 ### Changed
 
+- **Breaking:** the create-accounts migration adds an outside-session index
+  and records first-sign-in and new-device history. Recreate disposable
+  databases that already applied the earlier auth schema.
 - **Breaking:** the device authorization answer names
   `<web base>/sign-in/code` and `…?code=<user code>`, the app's code page;
   `lorebayd` serves no device verification page.

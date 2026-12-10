@@ -2931,6 +2931,7 @@ dependencies = [
  "lorebay-storage",
  "lorebay-testkit",
  "lorebay-types",
+ "reqwest",
  "sea-orm",
  "sea-orm-migration",
  "serde",

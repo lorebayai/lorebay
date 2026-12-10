@@ -507,7 +507,7 @@ async fn schema_has_account_table() {
     for (table, columns) in [
         (
             "account",
-            "id namespace_tenant_id name time_zone created_at updated_at email? email_key? email_verified_at? username_confirmed_at? photo_object_id? signed_out_before?",
+            "id namespace_tenant_id name time_zone created_at updated_at email? email_key? email_verified_at? username_confirmed_at? photo_object_id? signed_in_before signed_out_before?",
         ),
         ("account_identity", "account_id issuer subject linked_at"),
         ("account_person", "account_id tenant_id person_id role?"),

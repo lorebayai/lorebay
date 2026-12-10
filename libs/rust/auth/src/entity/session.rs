@@ -7,18 +7,24 @@ use sea_orm::entity::prelude::*;
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
+    #[sea_orm(unique_key = "session_account_id_outside_session_key")]
     pub account_id: Uuid,
     #[sea_orm(column_type = "Text")]
     pub method: String,
     #[sea_orm(column_type = "Text")]
     pub device_hash: String,
+    pub new_device: bool,
     pub signed_in_at: DateTimeWithTimeZone,
     pub last_used_at: DateTimeWithTimeZone,
     pub ended_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "Text", nullable)]
     pub end_reason: Option<String>,
     pub second_step_passed_at: Option<DateTimeWithTimeZone>,
-    #[sea_orm(column_type = "Text", nullable)]
+    #[sea_orm(
+        column_type = "Text",
+        nullable,
+        unique_key = "session_account_id_outside_session_key"
+    )]
     pub outside_session: Option<String>,
     pub qualifying_signed_in_at: DateTimeWithTimeZone,
     #[sea_orm(column_type = "Text")]

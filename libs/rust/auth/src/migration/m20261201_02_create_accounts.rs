@@ -1,6 +1,6 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    big_integer, text, text_null, text_uniq, timestamp_with_time_zone,
+    big_integer, boolean, text, text_null, text_uniq, timestamp_with_time_zone,
     timestamp_with_time_zone_null, uuid, uuid_null,
 };
 
@@ -28,6 +28,17 @@ impl MigrationTrait for Migration {
             .await?;
         manager.create_table(device_sign_in_request()).await?;
         manager.create_table(session()).await?;
+        manager
+            .create_index(
+                index(
+                    "session_account_id_outside_session_key",
+                    Session::Table,
+                    [Session::AccountId, Session::OutsideSession],
+                )
+                .unique()
+                .to_owned(),
+            )
+            .await?;
         manager
             .create_index(index(
                 "session_last_used_at_idx",
@@ -136,6 +147,7 @@ fn account() -> TableCreateStatement {
         .col(timestamp_with_time_zone_null(Account::UsernameConfirmedAt))
         .col(text(Account::TimeZone))
         .col(uuid_null(Account::PhotoObjectId))
+        .col(boolean(Account::SignedInBefore))
         .col(timestamp_with_time_zone_null(Account::SignedOutBefore))
         .col(timestamp_with_time_zone(Account::CreatedAt))
         .col(timestamp_with_time_zone(Account::UpdatedAt))
@@ -291,6 +303,7 @@ fn session() -> TableCreateStatement {
         .col(uuid(Session::AccountId))
         .col(text(Session::Method))
         .col(text(Session::DeviceHash))
+        .col(boolean(Session::NewDevice))
         .col(timestamp_with_time_zone(Session::SignedInAt))
         .col(timestamp_with_time_zone(Session::LastUsedAt))
         .col(timestamp_with_time_zone_null(Session::EndedAt))
