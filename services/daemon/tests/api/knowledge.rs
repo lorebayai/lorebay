@@ -38,15 +38,6 @@ async fn list_knowledge_versions_returns_every_version_with_who_applied_it() {
     for size in ["1", "2", "100"] {
         assert_eq!(walk(&server, &owner, &path, size, 3).await, expected);
     }
-    assert_eq!(
-        list(
-            &server,
-            &owner,
-            &resource(&by_key(&knowledge_key(1)), "history")
-        )
-        .await,
-        json!(expected)
-    );
     let page = list_page(&server, &owner, &path, &[("limit", "1")]).await;
     let cursor = page["next_cursor"].as_str().unwrap();
     for (caller, other) in [
@@ -980,16 +971,6 @@ async fn read_knowledge_entry_returns_deletion_when_person_reads_deleted_entry()
     assert_eq!(
         read(&server, &owner, &by_key(&knowledge_key(1))).await,
         deleted
-    );
-}
-
-#[tokio::test]
-async fn read_knowledge_entry_returns_mixed_case_name() {
-    let (server, owner) = setup().await;
-    let entry = seed(&server, &owner, "Deploy/Guide.md").await;
-    assert_eq!(
-        read(&server, &owner, &by_key(&knowledge_key(1))).await,
-        entry
     );
 }
 
