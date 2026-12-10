@@ -38,8 +38,8 @@ def login(person, wrong=False, origin=None, home=None, refused=False):
     return CLIENTS.login(person, wrong, origin, home, refused)
 
 
-def download(space, key):
-    return CLIENTS.download(cli("file", "url", space, key)["url"])
+def download(space, key, agent):
+    return CLIENTS.download(agent.call("get_file_url", space=space, key=key)["download"], agent.token)
 
 
 def journeys():
@@ -54,7 +54,7 @@ def large():
     agent = Agent(CLIENTS, 0, "Deployment probe")
     state = {"space": space, "agent": agent.token}
     task = agent.call("create_task", space=space, title="Large file persistence")
-    size = 1073741825
+    size = 100_000_000
     payload = Path("/work/large.bin")
     try:
         with payload.open("wb") as stream:
@@ -63,12 +63,12 @@ def large():
         with payload.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
         registered = agent.call("create_file", task_id=task["task_id"], file_name="large.bin",
-                                summary="Streaming probe")
+                                summary="Streaming probe", size=size)
         with payload.open("rb") as stream:
-            CLIENTS.upload(registered, stream)
-        file = agent.call("complete_file", task_id=task["task_id"], key=registered["key"])
+            CLIENTS.upload(registered, stream, agent.token)
+        file = agent.call("complete_file", store_id=registered["id"], sent=size)
         require(file["size"] == size, "Large file size changed")
-        require(download(space, file["key"]) == (size, digest), "Large file bytes changed")
+        require(download(space, file["key"], agent) == (size, digest), "Large file bytes changed")
         STATE.write_text(json.dumps(state | {"file": file["key"], "size": size, "sha256": digest}))
         STATE.chmod(0o600)
         print(f"PASS large_file_round_trips {size} bytes SHA256 {digest}", flush=True)
@@ -80,7 +80,9 @@ def persist():
     state = json.loads(STATE.read_text())
     require(cli("space", "show", state["space"])["slug"] == state["space"], "Space did not persist")
     require(
-        download(state["space"], state["file"]) == (state["size"], state["sha256"]), "Persistent file bytes changed"
+        download(state["space"], state["file"], Agent(CLIENTS, 0, "Deployment probe", token=state["agent"]))
+        == (state["size"], state["sha256"]),
+        "Persistent file bytes changed",
     )
     print("PASS restart_preserves_sign_in_space_and_file_bytes", flush=True)
 
@@ -183,7 +185,7 @@ def readyz_check():
 
 def slow_body():
     held = [open_partial_post("/api/v1/sign-in", 100) for _ in range(3)]
-    held += [open_partial_post("/files/not/a/location", 100) for _ in range(3)]
+    held += [open_partial_post("/api/v1/namespaces/team/spaces/probe/files/probe/upload/nested", 100) for _ in range(3)]
     try:
         hold_until_released()
         held[0].sendall(b'"x":1}' + b" " * 93)
@@ -203,7 +205,7 @@ def wrong_host_file():
     stream = CONTEXT.wrap_socket(raw, server_hostname=parsed.hostname)
     try:
         stream.sendall(
-            b"GET /files/wrong-host-probe?expires=123&signature=wrong-host-marker HTTP/1.1\r\n"
+            b"GET /api/v1/namespaces/team/spaces/probe/files/probe/content?store=wrong-host-marker HTTP/1.1\r\n"
             b"Host: wrong.test\r\nConnection: close\r\n\r\n"
         )
         status, _, _ = read_http_head(stream)

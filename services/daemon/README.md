@@ -55,8 +55,8 @@ The device request lifetime and poll interval each accept 1..315360000 seconds.
 | `data_directory` | `data` | Nonempty directory for signing keys and local files |
 | `users_file` | Unset | Optional nonempty YAML or JSON users file |
 | `web_process_url` | None | HTTP(S) upstream origin (default ports normalize) for streamed Public web fallback; unset forwards nothing; native consent page, health and API/MCP win; Internal/Render never forward |
-| `bases.web` | `http://127.0.0.1:8080` | Public web and signed-file base; omission logs one notice; a web prefix also requires moving nginx's `/files/` upload location |
-| `bases.api` | Web origin + `/api` | Web API `/v1`, OAuth protocol and issuer base; must share the web origin while serving embedded consent pages; stock Docker/native nginx covers default bases only: custom API prefixes require updating the login, registration, device and verification per-caller maps in [nginx.conf.in](../../deploy/common/nginx.conf.in), then validating with `nginx -t` and reloading nginx |
+| `bases.web` | `http://127.0.0.1:8080` | Public web base; omission logs one notice |
+| `bases.api` | Web origin + `/api` | Web API `/v1`, OAuth protocol and issuer base; must share the web origin while serving embedded consent pages; stock Docker/native nginx covers default bases only: custom API prefixes require updating the content upload location and the login, registration, device and verification per-caller maps in [nginx.conf.in](../../deploy/common/nginx.conf.in), then validating with `nginx -t` and reloading nginx |
 | `bases.mcp` | Web origin + `/mcp` | MCP endpoint and allowed Origin |
 | `bases.previews` | None | Optional preview base; omission serves native `/previews` beneath web |
 | `org.name` | `Team` | 1..100 characters, with at least one non-whitespace character |
@@ -80,20 +80,17 @@ The device request lifetime and poll interval each accept 1..315360000 seconds.
 | `telemetry.log_filter`, `telemetry.log_format` | `info`, `json` | Tracing filter and `json` or `text` stdout logs |
 | `telemetry.otlp_endpoint`, `telemetry.export_interval_ms` | Unset, `10000` | Optional collector URL and positive export interval |
 | `notifier`, `notifications`, `previews`, `live` | Empty | Owning crate's configuration |
-| `upload_url_lifetime_seconds` | `900` | Positive upload and download URL lifetime |
-| `upload_size_limit_bytes` | `5000000000` | 1..5000000000 bytes |
-| `upload_concurrency_limit`, `upload_idle_timeout_seconds` | `4`, `30` | Positive concurrent upload limit and wait for an upload chunk |
 | `credential_cleanup_interval_seconds` | `300` | Credential cleanup job interval in seconds |
 | `timers.<name>` | `claim_lease=30m`, `quiet=4h`, `quiet_early=30m`, `request_reminder=4h`, `lapse=24h`, `digest=24h`, `sign_in_unused=45d`, `sign_in_disconnect=90d`, `oauth_client_unused=7d` | Whole durations with `s`, `m`, `h` or `d`; 1 second to 3650 days |
 
 `LOREBAY__ROLES=serve,work` sets roles in dotenv or the environment. Each
 process on a shared host needs distinct listener addresses. A changed org name
 or slug renames the org at next start. Set `bases` to the addresses clients
-reach. Use HTTPS beyond loopback. Use reserved first segments; only root web may
-overlap. Rate limits group IPv4 peers and IPv6 /64s; untrusted proxies share one
-budget. Logs omit config and credentials. Startup creates the data directory,
-`uploads/` and `agent_files/` as `0700`. Local storage adds `blobs/` as `0700`
-only at its default path. New SQLite files use `0600`; existing modes don't
-change. `keys` unwraps the database token-signing key (loss refuses start until
-that key's row is deleted). `file-url-signing.key` signs file URLs; loss ends
-them. Keys are `0600`; readers can forge. Stop and back up the data directory.
+reach. Use HTTPS beyond loopback. Use reserved first segments; only root web
+may overlap. Rate limits group IPv4 peers and IPv6 /64s; untrusted proxies
+share one budget. Logs omit config and credentials. Startup creates the data
+directory as `0700`. Local storage adds `blobs/` as `0700` only at its default
+path. New SQLite files use `0600`; existing modes don't change. `keys` unwraps
+the database token-signing key (loss refuses start until that key's row is
+deleted). Keys are `0600`; readers can forge. Stop and back up the data
+directory.

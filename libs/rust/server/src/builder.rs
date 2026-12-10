@@ -17,8 +17,8 @@ use lorebay_auth::{
 };
 use lorebay_core::{
     AllowAll, AuditLog, CallerPolicy, ChangeConsumer, Entitlements, EventWake, EventWakeJob,
-    LibraryState, default_entitlements, file_location_owners, file_purge_functions, log_jobs,
-    register_positions,
+    FileStreams, LibraryState, default_entitlements, file_location_owners, file_purge_functions,
+    log_jobs, register_positions,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, MigrateError, migrate};
 use lorebay_http::{DatabaseRateLimitStore, RateLimitStore, default_rate_limit_store};
@@ -31,8 +31,8 @@ use lorebay_mcp::McpTool;
 use lorebay_notifications::{NotificationType, TypeRegistry, core_types, default_notifier};
 use lorebay_renderer::default_preview_renderer;
 use lorebay_storage::{
-    BlobStore, ErasureRegistry, KeyProvider, PurgeFunction, Root, StorageError, default_blob_store,
-    default_key_provider, purge_functions, reapply_journal,
+    BlobStore, ErasureRegistry, KeyProvider, PurgeFunction, Root, ScopeKeys, StorageError,
+    default_blob_store, default_key_provider, purge_functions, reapply_journal,
 };
 use lorebay_telemetry::LogFormat;
 use lorebay_types::{Bases, Clock, Parts, Surface, SystemClock};
@@ -54,8 +54,8 @@ use crate::refusals::{check_public_routes, check_routes, check_server_jobs};
 use crate::release_gates::released;
 use crate::router::Routers;
 use crate::{
-    AllowlistAction, AppState, HostRoute, LocalDirectory, MigrationRefusal, OrgDirectory,
-    OssMigrator, ServerCommand, ServerConfig, ServerError, default_org_directory,
+    AllowlistAction, AppState, HostRoute, MigrationRefusal, OrgDirectory, OssMigrator,
+    ServerCommand, ServerConfig, ServerError, default_org_directory,
 };
 use crate::{discovery, server_setting};
 
@@ -432,11 +432,12 @@ impl ServerBuilder {
             .parts
             .get::<ErasureRegistry>()
             .context("missing ErasureRegistry")?;
-        self.build_jobs(&blobs, &erasure, root)?;
+        self.build_jobs(&blobs, &erasure, root.clone())?;
         self.parts.insert(blobs.clone());
         let database = Database::connect(&options).await?;
         self.parts.insert(database.clone());
         self.parts.insert(database.connection().clone());
+        self.insert_file_streams(&database, blobs.clone(), root)?;
         let result = async {
             reapply_journal(&database, blobs.as_ref(), &erasure)
                 .await
@@ -477,6 +478,28 @@ impl ServerBuilder {
                 Err(error)
             }
         }
+    }
+
+    fn insert_file_streams(
+        &mut self,
+        database: &Database,
+        blobs: Arc<dyn BlobStore>,
+        root: Root,
+    ) -> Result<()> {
+        let provider = self
+            .parts
+            .get::<Arc<dyn KeyProvider>>()
+            .context("missing KeyProvider")?;
+        let clock = self
+            .parts
+            .get::<Arc<dyn Clock>>()
+            .context("missing Clock")?;
+        self.parts.insert(FileStreams::new(
+            blobs,
+            ScopeKeys::new(database.clone(), provider, clock),
+            root,
+        ));
+        Ok(())
     }
 
     fn build_jobs(
@@ -587,19 +610,8 @@ impl ServerBuilder {
             self.parts.insert(default_consent_pages());
         }
         let bases = self.parts.get::<Bases>().context("missing Bases")?;
-        let settings = library_settings(&self.config, &bases, &self.mcp_server_name);
-        let storage = Arc::new(
-            LocalDirectory::open_with_web(&self.config, settings.upload_size_limit, &bases.web)
-                .await
-                .with_context(|| {
-                    format!(
-                        "could not open the local file store in {}",
-                        self.config.data_directory.display()
-                    )
-                })?,
-        );
-        let library = library_state(settings, database, &self.parts, storage.clone())?;
-        self.parts.insert(storage);
+        let settings = library_settings(&bases, &self.mcp_server_name);
+        let library = library_state(settings, database, &self.parts)?;
         self.parts.insert(library);
         Ok(())
     }

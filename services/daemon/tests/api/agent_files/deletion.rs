@@ -7,7 +7,7 @@ use crate::helpers::{
 };
 use crate::tasks::helpers::{SPACE, create, read, setup, space_member};
 
-use super::helpers::{complete, register, set_status};
+use super::helpers::{complete, content, register, set_status};
 
 #[tokio::test]
 async fn delete_agent_file_removes_agent_file_from_task_and_its_file() {
@@ -22,14 +22,20 @@ async fn delete_agent_file_removes_agent_file_from_task_and_its_file() {
             .len(),
         2
     );
-    assert_exists(&server, &agent_file).await;
+    assert_exists(&server, &agent, &agent_file).await;
     let before = set_status(&server, &agent, &task, "done").await;
     assert_deleted(remove(&server, &person, SPACE, &task, &file_key(1)).await).await;
     let mut expected = before;
     expected["files"].as_array_mut().unwrap().remove(0);
     assert_eq!(read(&server, &person, &task_key(1)).await, expected);
-    upload_ok(&server, &agent_file, "Removed file location").await;
-    assert_exists(&server, &retained).await;
+    assert_eq!(
+        content(&server, &person, &agent_file).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        content(&server, &person, &retained).await.status(),
+        StatusCode::OK
+    );
     assert_problem(
         remove(&server, &person, SPACE, &task, &file_key(1)).await,
         StatusCode::NOT_FOUND,
@@ -55,7 +61,7 @@ async fn delete_agent_file_fails_when_caller_is_agent() {
         .await;
     }
     assert_eq!(read(&server, &person, &task_key(1)).await, before);
-    assert_exists(&server, &agent_file).await;
+    assert_exists(&server, &agent, &agent_file).await;
     server.stop().await;
 }
 
@@ -82,7 +88,10 @@ async fn delete_agent_file_fails_when_agent_file_belongs_to_another_person() {
         read(&server, &owner, &task_key(2)).await["files"],
         json!([])
     );
-    upload_ok(&server, &own_agent_file, "Owner removed file").await;
+    assert_eq!(
+        content(&server, &owner, &own_agent_file).await.status(),
+        StatusCode::NOT_FOUND
+    );
     space_member(&server, &owner, Method::DELETE, "").await;
     create_space(&server, &bob, "Other", "Bob space").await;
     for (space, code) in [("other", "task.not_found"), (SPACE, "space.not_found")] {
@@ -94,7 +103,7 @@ async fn delete_agent_file_fails_when_agent_file_belongs_to_another_person() {
         .await;
     }
     assert_eq!(read(&server, &owner, &task_key(1)).await, before);
-    assert_exists(&server, &agent_file).await;
+    assert_exists(&server, &agent, &agent_file).await;
     space_member(&server, &owner, Method::POST, "contributor").await;
     space_member(&server, &owner, Method::PATCH, "admin").await;
     assert_deleted(remove(&server, &bob, SPACE, &task, &file_key(1)).await).await;
@@ -102,7 +111,10 @@ async fn delete_agent_file_fails_when_agent_file_belongs_to_another_person() {
         read(&server, &owner, &task_key(1)).await["files"],
         json!([])
     );
-    upload_ok(&server, &agent_file, "Admin removed file").await;
+    assert_eq!(
+        content(&server, &bob, &agent_file).await.status(),
+        StatusCode::NOT_FOUND
+    );
     server.stop().await;
 }
 
@@ -123,11 +135,14 @@ async fn delete_agent_file_fails_when_person_became_viewer() {
     )
     .await;
     assert_eq!(read(&server, &bob, &task_key(1)).await, before);
-    assert_exists(&server, &agent_file).await;
+    assert_exists(&server, &agent, &agent_file).await;
     space_member(&server, &owner, Method::PATCH, "contributor").await;
     assert_deleted(remove(&server, &bob, SPACE, &task, &file_key(1)).await).await;
     assert_eq!(read(&server, &bob, &task_key(1)).await["files"], json!([]));
-    upload_ok(&server, &agent_file, "Contributor removed file").await;
+    assert_eq!(
+        content(&server, &bob, &agent_file).await.status(),
+        StatusCode::NOT_FOUND
+    );
     server.stop().await;
 }
 
@@ -138,8 +153,8 @@ async fn delete_agent_file_fails_when_agent_file_is_in_another_task() {
     let first_agent_file = uploaded(&server, &agent, &first).await;
     let second = create(&server, &agent, SPACE, "Second task").await;
     uploaded(&server, &agent, &second).await;
-    let pending = register(&server, &agent, &second).await;
-    upload_ok(&server, &pending, "Unreported upload").await;
+    let pending = register(&server, &agent, &second, 17).await;
+    upload_ok(&server, &agent, &pending, "Unreported upload").await;
     let before = read(&server, &person, &task_key(2)).await;
     for key in [
         &*file_key(1),
@@ -156,13 +171,16 @@ async fn delete_agent_file_fails_when_agent_file_is_in_another_task() {
         .await;
     }
     assert_eq!(read(&server, &person, &task_key(2)).await, before);
-    assert_exists(&server, &first_agent_file).await;
-    assert_exists(&server, &pending).await;
+    assert_exists(&server, &agent, &first_agent_file).await;
     assert_eq!(
-        complete(&server, &agent, &second, &file_key(3))
+        upload(&server, &agent, &pending, "Unreported upload")
             .await
             .status(),
         StatusCode::OK
+    );
+    assert_eq!(
+        complete(&server, &agent, &pending).await.status(),
+        StatusCode::CREATED
     );
     assert_eq!(
         read(&server, &person, &task_key(2)).await["files"]
@@ -184,20 +202,24 @@ async fn register_agent_file_takes_new_key_when_earlier_agent_file_was_deleted()
         read(&server, &person, &task_key(1)).await["files"],
         json!([])
     );
-    assert_eq!(register(&server, &agent, &task).await["key"], file_key(2));
+    assert_eq!(
+        register(&server, &agent, &task, 10).await["key"],
+        file_key(2)
+    );
     let next = create(&server, &agent, SPACE, "Another task").await;
-    assert_eq!(register(&server, &agent, &next).await["key"], file_key(3));
+    assert_eq!(
+        register(&server, &agent, &next, 10).await["key"],
+        file_key(3)
+    );
     server.stop().await;
 }
 
 async fn uploaded(server: &Server, agent: &Value, task: &Value) -> Value {
-    let agent_file = register(server, agent, task).await;
-    upload_ok(server, &agent_file, "File bytes").await;
+    let agent_file = register(server, agent, task, 10).await;
+    upload_ok(server, agent, &agent_file, "File bytes").await;
     assert_eq!(
-        complete(server, agent, task, agent_file["key"].as_str().unwrap())
-            .await
-            .status(),
-        StatusCode::OK
+        complete(server, agent, &agent_file).await.status(),
+        StatusCode::CREATED
     );
     agent_file
 }
@@ -225,11 +247,9 @@ async fn assert_deleted(response: Response) {
     );
 }
 
-async fn assert_exists(server: &Server, agent_file: &Value) {
-    assert_problem(
-        upload(server, agent_file, "Existing file").await,
-        StatusCode::PRECONDITION_FAILED,
-        "file.already_exists",
-    )
-    .await;
+async fn assert_exists(server: &Server, caller: &Value, agent_file: &Value) {
+    assert_eq!(
+        content(server, caller, agent_file).await.status(),
+        StatusCode::OK
+    );
 }

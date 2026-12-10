@@ -118,7 +118,7 @@ fn check_native_paths(
         if *key == "web" || base.origin() != web.origin() {
             continue;
         }
-        for native in ["/oauth/authorize", "/sign-in/code", "/files/{location}"]
+        for native in ["/oauth/authorize", "/sign-in/code"]
             .into_iter()
             .chain(implicit_previews.then_some("/previews"))
         {

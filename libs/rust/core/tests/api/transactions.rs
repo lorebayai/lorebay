@@ -1,8 +1,7 @@
 use lorebay_core::{
-    AgentFileRegistered, Caller, CreatedTask, LibraryState, OperationWriteRecord, RecordRef, Refs,
-    WriteOperation, WriteOutcome, WriteScope, add_checkpoint, complete_agent_file, create_task,
-    delete_agent_file, delete_checkpoint, delete_task, list_tasks, plan_task,
-    prepare_agent_file_completion, read_space, register_agent_file,
+    CreatedTask, LibraryState, RecordRef, Refs, WriteOperation, WriteOutcome, WriteScope,
+    add_checkpoint, create_task, delete_agent_file, delete_checkpoint, list_tasks, plan_task,
+    read_space, start_agent_file_store,
 };
 use std::slice::from_ref;
 use std::{sync::Arc, time::Duration};
@@ -17,9 +16,9 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use super::helpers::{
-    Fixture, Gates, Pause, Records, SPACE, TIMEOUT, agent_file_input, backend_pid, complete,
-    filters, finish_registration, known_file_refs, new_space, page, register, target, title,
-    with_postgres, with_sqlite,
+    Fixture, Gates, Pause, Records, SPACE, TIMEOUT, agent_file_store_input, backend_pid, complete,
+    filters, finish_registration, new_space, page, put, register, target, title, with_postgres,
+    with_sqlite,
 };
 
 const BEGIN_BLOCKED: Duration = Duration::from_millis(200);
@@ -97,16 +96,22 @@ async fn run_write_in_transaction_leaves_no_writes_when_second_operation_fails()
 async fn run_write_in_transaction_rejects_caught_registration_error() {
     with_postgres(async |fixture| {
         fixture.space().await;
+        let streams = fixture.streams.clone();
         let task = fixture.task("Existing task").await;
         let transaction = fixture.database.begin().await.unwrap();
         let outcome = fixture
             .state
             .run_write_in_transaction(&transaction, async |write| {
                 new_space(write, &fixture.person, "second-team").await?;
-                let error =
-                    register_agent_file(write, &fixture.person, target(&task), agent_file_input())
-                        .await
-                        .unwrap_err();
+                let error = start_agent_file_store(
+                    write,
+                    &streams,
+                    &fixture.person,
+                    target(&task),
+                    agent_file_store_input(),
+                )
+                .await
+                .unwrap_err();
                 assert_eq!(error.code(), "auth.agent_required");
                 Ok::<_, anyhow::Error>(())
             })
@@ -154,15 +159,10 @@ async fn ordered_records(fixture: &Fixture) {
     assert_eq!(outcome.records.len(), 3);
     assert!(records.lock().unwrap().is_empty());
     state
-        .finish_write(
-            transaction,
-            &outcome.records,
-            Some(outcome.pending_deletions),
-        )
+        .finish_write(transaction, &outcome.records)
         .await
         .unwrap();
     assert_ordered_records(fixture, &records, &space.id).await;
-    assert_eq!(fixture.storage.deletes(), 0);
     assert_committed_tasks(fixture, planned, started).await;
 }
 
@@ -172,67 +172,22 @@ async fn run_write_in_transaction_preserves_files_until_product_commits() {
 }
 
 #[tokio::test]
-async fn run_write_in_transaction_keeps_files_when_post_commit_deletion_is_omitted() {
-    with_postgres(async |fixture| deletion_boundaries(fixture).await).await;
-}
-
-#[tokio::test]
-async fn run_write_in_transaction_omits_record_when_completed_upload_is_reported_again() {
-    with_postgres(async |fixture| {
-        fixture.space().await;
-        let task = fixture.task("No duplicate record").await;
-        let file = register(&fixture.state, &fixture.agent, &task).await;
-        fixture.storage.upload(&file, b"result");
-        complete(&fixture.state, &fixture.agent, target(&task), &file.key)
-            .await
-            .unwrap();
-        let prepared =
-            prepare_agent_file_completion(&fixture.state, &fixture.agent, target(&task), &file.key)
-                .await
-                .unwrap();
-        let transaction = fixture.database.begin().await.unwrap();
-        let outcome = fixture
-            .state
-            .run_write_in_transaction(&transaction, async |write| {
-                complete_agent_file(write, &fixture.agent, target(&task), prepared).await
-            })
-            .await
-            .unwrap();
-        assert!(outcome.records.is_empty());
-        assert_eq!(
-            outcome.value.into_result().unwrap().agent_file.key,
-            file.key
-        );
-        fixture
-            .state
-            .finish_write(
-                transaction,
-                &outcome.records,
-                Some(outcome.pending_deletions),
-            )
-            .await
-            .unwrap();
-        assert_eq!(fixture.storage.deletes(), 0);
-        assert_eq!(fixture.read(&task).await.files.len(), 1);
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn run_write_in_transaction_finishes_when_handed_transactions_overlap() {
     with_postgres(async |fixture| {
         fixture.space().await;
+        let streams = fixture.streams.clone();
         let first_task = fixture.task("First task").await;
         let second_task = fixture.task("Second task").await;
         let transaction = fixture.database.begin().await.unwrap();
         let first = fixture
             .state
             .run_write_in_transaction(&transaction, async |write| {
-                register_agent_file(
+                start_agent_file_store(
                     write,
+                    &streams,
                     &fixture.agent,
                     target(&first_task),
-                    agent_file_input(),
+                    agent_file_store_input(),
                 )
                 .await
             })
@@ -248,7 +203,14 @@ async fn run_write_in_transaction_finishes_when_handed_transactions_overlap() {
             report.send(backend_pid(&transaction).await).unwrap();
             let outcome = state
                 .run_write_in_transaction(&transaction, async |write| {
-                    register_agent_file(write, &agent, target(&existing), agent_file_input()).await
+                    start_agent_file_store(
+                        write,
+                        &streams,
+                        &agent,
+                        target(&existing),
+                        agent_file_store_input(),
+                    )
+                    .await
                 })
                 .await
                 .unwrap();
@@ -276,6 +238,7 @@ async fn run_write_in_transaction_finishes_when_handed_transactions_overlap() {
 async fn run_write_finishes_when_handed_transaction_refuses_existing_task() {
     with_postgres(async |fixture| {
         fixture.space().await;
+        let streams = fixture.streams.clone();
         let task = fixture.task("Shared task").await;
         let transaction = fixture.database.begin().await.unwrap();
         let (report_pid, mut pids) = mpsc::unbounded_channel();
@@ -290,7 +253,14 @@ async fn run_write_finishes_when_handed_transaction_refuses_existing_task() {
             started.await.unwrap();
             state
                 .run_write(async |write| {
-                    register_agent_file(write, &agent, target(&existing), agent_file_input()).await
+                    start_agent_file_store(
+                        write,
+                        &streams,
+                        &agent,
+                        target(&existing),
+                        agent_file_store_input(),
+                    )
+                    .await
                 })
                 .await
                 .unwrap()
@@ -315,7 +285,6 @@ async fn run_write_finishes_when_handed_transaction_refuses_existing_task() {
         );
         transaction.rollback().await.unwrap();
         let file = timeout(TIMEOUT, registration).await.unwrap().unwrap();
-        let file = file.issue_upload(&fixture.state).await.unwrap();
         assert_eq!(file.key, "F-1");
         assert!(fixture.read(&task).await.outline.unwrap().items.is_empty());
         assert_eq!(fixture.task("Counter restored").await.key, "T-2");
@@ -564,28 +533,25 @@ async fn handed_files(fixture: &Fixture, observer: &Fixture) {
     let state = fixture.recording_state(&records);
     checkpoint_records(fixture, &state, &task, &records).await;
     records.lock().unwrap().clear();
-    let file = register(&fixture.state, &fixture.agent, &task).await;
-    let location = fixture.storage.upload(&file, b"result");
-    complete(&fixture.state, &fixture.agent, target(&task), &file.key)
-        .await
-        .unwrap();
-    let presentation = lorebay_core::check_agent_file_download(&fixture.state, &location)
-        .await
-        .unwrap();
-    assert_eq!(presentation.file_name, "report.txt");
+    let file = register(&fixture.state, &fixture.streams, &fixture.agent, &task).await;
+    put(fixture, &file, b"result").await;
+    complete(
+        &fixture.state,
+        &fixture.streams,
+        &fixture.agent,
+        target(&task),
+        &file.id,
+    )
+    .await
+    .unwrap();
     let (transaction, outcome) = pending_delete(fixture, &state, &task, &file.key).await;
-    assert!(fixture.storage.contains(&location, b"result"));
     assert_eq!(observer.read(&task).await.files.len(), 1);
     transaction.rollback().await.unwrap();
     drop(outcome);
     assert!(records.lock().unwrap().is_empty());
-    assert!(fixture.storage.contains(&location, b"result"));
-    assert_eq!(fixture.storage.deletes(), 0);
     assert_eq!(fixture.read(&task).await.files.len(), 1);
     reject_handed_file(fixture, &task, &file.key, &records).await;
-    assert!(fixture.storage.contains(&location, b"result"));
     finish_handed_file(fixture, observer, &task, &file.key, &records).await;
-    assert!(!fixture.storage.contains(&location, b"result"));
 }
 
 #[expect(
@@ -653,15 +619,10 @@ async fn reject_handed_file(fixture: &Fixture, task: &CreatedTask, key: &str, re
     });
     let (transaction, outcome) = pending_delete(fixture, &state, task, key).await;
     let error = state
-        .finish_write(
-            transaction,
-            &outcome.records,
-            Some(outcome.pending_deletions),
-        )
+        .finish_write(transaction, &outcome.records)
         .await
         .unwrap_err();
     assert!(error.to_string().contains("commit refused"));
-    assert_eq!(fixture.storage.deletes(), 0);
     assert_eq!(fixture.read(task).await.files.len(), 1);
     assert!(records.lock().unwrap().is_empty());
 }
@@ -684,22 +645,13 @@ async fn finish_handed_file(
         ..Gates::default()
     });
     let (transaction, outcome) = pending_delete(fixture, &state, task, key).await;
-    let finish = tokio::spawn(async move {
-        state
-            .finish_write(
-                transaction,
-                &outcome.records,
-                Some(outcome.pending_deletions),
-            )
-            .await
-    });
+    let finish =
+        tokio::spawn(async move { state.finish_write(transaction, &outcome.records).await });
     gate.reached().await;
-    assert_eq!(fixture.storage.deletes(), 0);
     assert_eq!(observer.read(task).await.files.len(), 1);
     gate.release();
     finish.await.unwrap().unwrap();
     assert!(fixture.read(task).await.files.is_empty());
-    assert_eq!(fixture.storage.deletes(), 1);
     assert_eq!(records.lock().unwrap().len(), 1);
 }
 
@@ -708,149 +660,4 @@ fn expected_ref(kind: &str, id: Uuid, space: Uuid) -> Refs {
         .space_id(Some(space))
         .record(Some(RecordRef::builder().kind(kind).id(id).build()))
         .build()
-}
-
-#[tokio::test]
-async fn run_write_in_transaction_keeps_files_when_post_commit_deletion_is_omitted_sqlite() {
-    with_sqlite(async |fixture, _| deletion_boundaries(fixture).await).await;
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario verifies all deletion boundaries with four uploads belonging to one task"
-)]
-async fn deletion_boundaries(fixture: &Fixture) {
-    fixture.space().await;
-    let task = fixture.task("Deletion boundaries").await;
-    let records = Records::default();
-    let state = fixture.recording_state(&records);
-    let mut files = Vec::new();
-    for _ in 0..4 {
-        let file = register(&state, &fixture.agent, &task).await;
-        fixture.storage.upload(&file, b"result");
-        complete(&state, &fixture.agent, target(&task), &file.key)
-            .await
-            .unwrap();
-        files.push(file);
-    }
-    let expected = known_file_refs(fixture).await;
-    records.lock().unwrap().clear();
-    owned_and_omitted(fixture, &state, &task, &files).await;
-    assert_file_deletions(&records, &expected[..2], &fixture.person);
-    records.lock().unwrap().clear();
-    state
-        .run_write(async |write| delete_task(write, &fixture.person, target(&task)).await)
-        .await
-        .unwrap();
-    assert_eq!(fixture.storage.deletes(), 3);
-    assert!(known_file_refs(fixture).await.is_empty());
-    assert!(persisted_ids(fixture).await.1.is_empty());
-    for file in [&files[0], &files[2], &files[3]] {
-        assert!(
-            !fixture
-                .storage
-                .contains(file.upload.url.expose(), b"result")
-        );
-    }
-    assert!(
-        fixture
-            .storage
-            .contains(files[1].upload.url.expose(), b"result")
-    );
-    assert_task_deletions(&records, &expected[2..], &fixture.person);
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario distinguishes owned deletion from a handed commit omitting byte deletion"
-)]
-async fn owned_and_omitted(
-    fixture: &Fixture,
-    state: &LibraryState,
-    task: &CreatedTask,
-    files: &[AgentFileRegistered],
-) {
-    state
-        .run_write(async |write| {
-            delete_agent_file(write, &fixture.person, target(task), &files[0].key).await
-        })
-        .await
-        .unwrap();
-    assert_eq!(fixture.storage.deletes(), 1);
-    assert!(
-        !fixture
-            .storage
-            .contains(files[0].upload.url.expose(), b"result")
-    );
-    assert_eq!(fixture.read(task).await.files.len(), 3);
-    let (transaction, outcome) = pending_delete(fixture, state, task, &files[1].key).await;
-    state
-        .finish_write(transaction, &outcome.records, None)
-        .await
-        .unwrap();
-    drop(outcome);
-    assert!(
-        fixture
-            .storage
-            .contains(files[1].upload.url.expose(), b"result")
-    );
-    assert_eq!(fixture.storage.deletes(), 1);
-    assert_eq!(fixture.read(task).await.files.len(), 2);
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario compares both deletion commits to the actual database file identities"
-)]
-fn assert_file_deletions(records: &Records, expected: &[(String, Refs)], caller: &Caller) {
-    let operation = WriteOperation::DeleteAgentFile;
-    let committed = records.lock().unwrap();
-    assert_eq!(committed.len(), 2);
-    for (records, (tenant, refs)) in committed.iter().zip(expected) {
-        assert_eq!(records.len(), 1);
-        assert_deletion(&records[0], operation, tenant, refs, caller);
-    }
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario requires the task and every remaining file in the same owned commit"
-)]
-fn assert_task_deletions(records: &Records, expected: &[(String, Refs)], caller: &Caller) {
-    let operation = WriteOperation::DeleteTask;
-    let committed = records.lock().unwrap();
-    assert_eq!(committed.len(), 1);
-    let records = &committed[0];
-    assert_eq!(records.len(), 3);
-    let mut expected: Vec<_> = expected.iter().collect();
-    expected.sort_by_key(|(_, refs)| refs.record.as_ref().unwrap().id);
-    let (tenant, file) = expected[0];
-    let task = Refs::builder()
-        .space_id(file.space_id)
-        .record(file.outermost.clone())
-        .build();
-    assert_deletion(&records[0], operation, tenant, &task, caller);
-    for (record, (tenant, refs)) in records[1..].iter().zip(expected) {
-        assert_deletion(record, operation, tenant, refs, caller);
-    }
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario verifies actor attribution on every record in a multi-file commit"
-)]
-fn assert_deletion(
-    record: &OperationWriteRecord,
-    operation: WriteOperation,
-    tenant: &str,
-    refs: &Refs,
-    expected: &Caller,
-) {
-    assert_eq!(record.operation, operation);
-    assert_eq!(record.scope, WriteScope::Tenant(tenant.to_owned()));
-    assert_eq!(record.refs.as_slice(), from_ref(refs));
-    let caller = record.caller.as_ref().unwrap();
-    assert_eq!(caller.person_id, expected.person_id);
-    assert_eq!(caller.agent_name, expected.agent_name);
-    assert_eq!(caller.tenant_id, expected.tenant_id);
 }

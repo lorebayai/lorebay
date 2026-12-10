@@ -24,7 +24,7 @@ use lorebay_core::{
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read};
 use lorebay_http::ClientIp;
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode};
-use lorebay_server::{LocalDirectory, Server, ServerBuilder, ServerCommand, ServerConfig};
+use lorebay_server::{Server, ServerBuilder, ServerCommand, ServerConfig};
 use lorebay_testkit::database::{PostgresDatabase, SqliteFile, postgres, sqlite};
 use lorebay_types::{Clock, Secret};
 use sea_orm::prelude::DateTimeWithTimeZone;
@@ -546,7 +546,7 @@ pub async fn observed_library(
 }
 
 async fn test_interfaces(
-    fixture: &Fixture,
+    _fixture: &Fixture,
     database: &Database,
     records: Records,
     commit: Commit,
@@ -559,7 +559,6 @@ async fn test_interfaces(
             database: database.clone(),
             records,
         }))
-        .storage(Arc::new(LocalDirectory::open(&fixture.config, 100).await?))
         .build())
 }
 
@@ -571,10 +570,6 @@ fn build_test_library(interfaces: LibraryInterfaces) -> Result<LibraryState> {
             .server_name("test".to_owned())
             .server_version("0".to_owned())
             .authorization_server("http://127.0.0.1:8080/api".to_owned())
-            .upload_size_limit(100_u64)
-            .upload_url_lifetime(Duration::from_secs(30))
-            .download_url_lifetime(Duration::from_secs(30))
-            .inline_content_types(Vec::new())
             .build(),
         interfaces,
     ))

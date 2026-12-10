@@ -78,9 +78,7 @@ what nginx serves; failure retains or restores the previous pair. For a nonstand
 host HTTPS port, use `--connect` with nginx's reachable container address on port 443.
 
 ## Configuration
-
-All supplied paths are absolute. Every bind refuses a missing source.
-
+All supplied paths are absolute; every bind refuses a missing source.
 | Env key | Value |
 | --- | --- |
 | `HASH_KEY` | Required 64 lowercase hex characters: generate once with `openssl rand -hex 32`, share across processes and keep with backups |
@@ -95,7 +93,8 @@ All supplied paths are absolute. Every bind refuses a missing source.
 | `HTTPS_SUFFIX` | Empty for `443`; otherwise `:<HTTPS_PORT>` for the public origin |
 
 nginx forwards IPs and limits callers; three app budgets are raised. Custom API
-prefixes update login, registration, device and verification maps; web moves
-`/files/`. Change fixed subnet in `compose.yml` and `lorebayd.json` together.
-Match uploads to `upload_size_limit_bytes`; run `nginx -t` in nginx, reload,
-`moon run deploy:check`; [keys](../../services/daemon/README.md#configuration).
+prefixes update the upload location and login, registration, device and
+verification maps. Change the subnet in `compose.yml` and `lorebayd.json`
+together. nginx's 9 MiB body limit covers fixed 8 MiB parts. Run `nginx -t`,
+reload, then `moon run deploy:check`;
+[keys](../../services/daemon/README.md#configuration).

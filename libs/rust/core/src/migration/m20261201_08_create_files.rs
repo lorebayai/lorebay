@@ -35,6 +35,9 @@ fn agent_file() -> TableCreateStatement {
         .col(big_integer(SpaceAgentFile::Number))
         .col(text(SpaceAgentFile::FileName))
         .col(text(SpaceAgentFile::Summary))
+        .col(text(SpaceAgentFile::Role).default("requested"))
+        .col(text_null(SpaceAgentFile::Text))
+        .check(Expr::col(SpaceAgentFile::Role).is_in(["requested", "supporting"]))
         .col(text_uniq(SpaceAgentFile::StorageKey))
         .col(big_integer_null(SpaceAgentFile::Size))
         .col(timestamp_with_time_zone(SpaceAgentFile::CreatedAt))
@@ -79,10 +82,10 @@ fn agent_file() -> TableCreateStatement {
 fn store_columns(table: &mut TableCreateStatement) {
     table
         .col(boolean(SpaceAgentFile::Scanned).default(false))
-        .col(big_integer_null(SpaceAgentFile::DeclaredSize))
+        .col(big_integer(SpaceAgentFile::DeclaredSize))
         .col(big_integer(SpaceAgentFile::Received).default(0))
         .col(json_binary_null(SpaceAgentFile::Multipart))
-        .col(timestamp_with_time_zone_null(SpaceAgentFile::ExpiresAt))
+        .col(timestamp_with_time_zone(SpaceAgentFile::ExpiresAt))
         .col(text_null(SpaceAgentFile::EndCode))
         .check((
             "space_agent_file_end_code_check",
@@ -103,8 +106,6 @@ fn store_columns(table: &mut TableCreateStatement) {
         ))
         .check((
             "space_agent_file_declared_size_check",
-            Expr::col(SpaceAgentFile::DeclaredSize)
-                .is_null()
-                .or(Expr::col(SpaceAgentFile::DeclaredSize).gte(0)),
+            Expr::col(SpaceAgentFile::DeclaredSize).gte(0),
         ));
 }

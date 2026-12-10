@@ -1,7 +1,7 @@
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 
-use crate::helpers::{Server, authorize_for, call, create_space, request, space_path};
+use crate::helpers::{Server, authorize_for, call, create_space, namespace_space_path, request};
 use crate::tasks::helpers::{SPACE, create, read, tasks_path};
 
 pub async fn prepare(server: &Server) -> (Value, Value, Value) {
@@ -39,17 +39,19 @@ pub async fn set_status(server: &Server, tokens: &Value, task: &Value, status: &
     task
 }
 
-pub async fn register(server: &Server, agent: &Value, task: &Value) -> Value {
+pub async fn register(server: &Server, agent: &Value, task: &Value, size: usize) -> Value {
     let response = registration(
         server,
         agent,
         SPACE,
         task["task_id"].as_str().unwrap(),
-        json!({"file_name":"report.txt", "summary":"The report"}),
+        json!({"name":"report.txt", "description":"The report", "size":size}),
     )
     .await;
     assert_eq!(response.status(), StatusCode::CREATED);
-    response.json::<Value>().await.unwrap()["data"].clone()
+    let mut store = response.json::<Value>().await.unwrap();
+    store["key"] = store["file"]["key"].clone();
+    store
 }
 
 pub async fn registration(
@@ -63,29 +65,40 @@ pub async fn registration(
         server,
         agent,
         Method::POST,
-        &format!("{}/tasks/{task}/files", space_path(space)),
+        &format!("{}/tasks/{task}/upload", namespace_space_path(space)),
         body,
     )
     .await
 }
 
-pub async fn complete(server: &Server, agent: &Value, task: &Value, key: &str) -> Response {
-    completion(server, agent, SPACE, task["task_id"].as_str().unwrap(), key).await
+pub async fn complete(server: &Server, agent: &Value, store: &Value) -> Response {
+    server
+        .client
+        .post(format!(
+            "{}&sent={}",
+            store["upload"].as_str().unwrap(),
+            store["declared_size"]
+        ))
+        .bearer_auth(agent["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap()
 }
 
-pub async fn completion(
-    server: &Server,
-    agent: &Value,
-    space: &str,
-    task: &str,
-    key: &str,
-) -> Response {
-    request(
-        server,
-        agent,
-        Method::POST,
-        &format!("{}/tasks/{task}/files/{key}/complete", space_path(space)),
-        Value::Null,
-    )
-    .await
+pub async fn content(server: &Server, caller: &Value, store: &Value) -> Response {
+    server
+        .client
+        .get(
+            store["upload"]
+                .as_str()
+                .unwrap()
+                .split('?')
+                .next()
+                .unwrap()
+                .replace("/upload", "/content"),
+        )
+        .bearer_auth(caller["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap()
 }

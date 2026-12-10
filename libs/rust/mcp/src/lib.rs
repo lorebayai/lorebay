@@ -23,8 +23,8 @@ use typed_builder::TypedBuilder;
 use url::Url;
 
 use lorebay_core::{
-    Caller, CallerError, KNOWLEDGE_FIELDS_MAX_JSON_BYTES, KNOWLEDGE_NAME_MAX_CHARACTERS,
-    LibraryState, TenantError,
+    Caller, CallerError, FileStreams, KNOWLEDGE_FIELDS_MAX_JSON_BYTES,
+    KNOWLEDGE_NAME_MAX_CHARACTERS, LibraryState, TenantError,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{CALLER_ACCOUNT_DELETED, ProblemResponse};
@@ -56,6 +56,7 @@ const SUPPORTED_VERSIONS: &[ProtocolVersion] = &[
 #[derive(Clone, Debug)]
 struct McpServer {
     state: LibraryState,
+    streams: FileStreams,
     request_card: Arc<str>,
     tools: Arc<ToolRegistry>,
     released: Released,
@@ -204,7 +205,7 @@ impl McpServer {
                     return Err(ToolError::invalid_body());
                 }
                 let arguments = Arguments::parse(*name, &tool.definition, request.arguments)?;
-                tools::call(&self.state, &caller, *name, arguments).await
+                tools::call(&self.state, &self.streams, &caller, *name, arguments).await
             }
             ToolHandler::Host(host) => {
                 let arguments = Value::Object(request.arguments.unwrap_or_default());
@@ -219,6 +220,7 @@ impl McpServer {
 
 fn transport(
     state: &LibraryState,
+    streams: FileStreams,
     tools: Arc<ToolRegistry>,
     released: Released,
     display_name: &str,
@@ -243,6 +245,7 @@ fn transport(
         move || {
             Ok(McpServer {
                 state: server_state.clone(),
+                streams: streams.clone(),
                 request_card: Arc::clone(&request_card),
                 tools: Arc::clone(&tools),
                 released: released.clone(),

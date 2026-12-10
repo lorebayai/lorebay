@@ -28,11 +28,10 @@ use lorebay_auth::{
     token_verifier,
 };
 use lorebay_core::{
-    Caller, CallerResolver, DatabaseTransactions, DownloadRequest, DownloadSpec, FileStorage,
-    LibraryInterfaces, LibrarySettings, LibraryState, NewTenant, OperationWriteRecord, Person,
-    RecordRef, Refs, Tenant, TenantDetails, TenantKind, TenantSlug, UploadRequest, UploadSpec,
-    WriteOperation, WriteRecord, WriteScope, create_tenant, delete_tenant, people_in_tenant,
-    resolve_tenant_slug,
+    Caller, CallerResolver, DatabaseTransactions, LibraryInterfaces, LibrarySettings, LibraryState,
+    NewTenant, OperationWriteRecord, Person, RecordRef, Refs, Tenant, TenantDetails, TenantKind,
+    TenantSlug, WriteOperation, WriteRecord, WriteScope, create_tenant, delete_tenant,
+    people_in_tenant, resolve_tenant_slug,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read, migrate};
 use lorebay_http::{
@@ -1259,9 +1258,6 @@ struct RecordingTransactions {
 #[derive(Clone, Copy, Debug, Default)]
 struct NoIdentity;
 
-#[derive(Clone, Copy, Debug, Default)]
-struct NoStorage;
-
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
@@ -1353,27 +1349,6 @@ impl CallerResolver for NoIdentity {
     }
 }
 
-impl FileStorage for NoStorage {
-    fn upload_url<'a>(&'a self, _upload: UploadSpec<'a>) -> BoxFuture<'a, Result<UploadRequest>> {
-        Box::pin(async { anyhow::bail!("storage unused in auth tests") })
-    }
-
-    fn download_url<'a>(
-        &'a self,
-        _download: DownloadSpec<'a>,
-    ) -> BoxFuture<'a, Result<DownloadRequest>> {
-        Box::pin(async { anyhow::bail!("storage unused in auth tests") })
-    }
-
-    fn size<'a>(&'a self, _location: &'a str) -> BoxFuture<'a, Result<Option<u64>>> {
-        Box::pin(async { Ok(None) })
-    }
-
-    fn delete<'a>(&'a self, _location: &'a str) -> BoxFuture<'a, Result<()>> {
-        Box::pin(async { Ok(()) })
-    }
-}
-
 async fn open_database(
     url: Secret<String>,
     leases: Arc<dyn JobLeases>,
@@ -1412,10 +1387,6 @@ fn build_library_state(
             .server_name("test")
             .server_version("0")
             .authorization_server("http://127.0.0.1:8080/api")
-            .upload_size_limit(100_u64)
-            .upload_url_lifetime(Duration::from_secs(30))
-            .download_url_lifetime(Duration::from_secs(30))
-            .inline_content_types(Vec::new())
             .build(),
         LibraryInterfaces::builder()
             .caller(Arc::new(NoIdentity))
@@ -1426,7 +1397,6 @@ fn build_library_state(
                     .hold(hold)
                     .build(),
             ))
-            .storage(Arc::new(NoStorage))
             .build(),
     ))
 }

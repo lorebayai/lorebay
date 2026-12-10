@@ -1,6 +1,5 @@
 use std::error::Error as StdError;
 
-use axum::extract::rejection::JsonRejection;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
@@ -10,9 +9,7 @@ use lorebay_core::{
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::SERVER_TIMEOUT;
-use lorebay_problem::{
-    ABOUT_BLANK, BodyRejection, FieldError, ProblemDetails, invalid_json as body_rejection,
-};
+use lorebay_problem::{ABOUT_BLANK, FieldError, ProblemDetails};
 use thiserror::Error;
 
 use super::invalid_query;
@@ -177,9 +174,7 @@ impl From<AgentFileError> for WebApiError {
             AgentFileError::Caller(error) => return error.into(),
             AgentFileError::Tenant(error) => return error.into(),
             AgentFileError::NotFound => StatusCode::NOT_FOUND,
-            AgentFileError::NotUploaded | AgentFileError::Refused | AgentFileError::TooLarge => {
-                StatusCode::CONFLICT
-            }
+            AgentFileError::NotUploaded => StatusCode::CONFLICT,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
         Self::library(status, error.code(), error)
@@ -354,13 +349,6 @@ impl IntoResponse for WebApiError {
                 .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
         }
         response
-    }
-}
-
-pub(crate) fn invalid_json(error: JsonRejection) -> WebApiError {
-    match body_rejection(error) {
-        BodyRejection::InvalidBody(errors) => WebApiError::InvalidBody(errors),
-        BodyRejection::PayloadTooLarge => WebApiError::PayloadTooLarge,
     }
 }
 

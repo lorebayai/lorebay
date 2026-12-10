@@ -1,9 +1,10 @@
-use super::people::people_names;
-use super::people::person_by_username;
+use std::time::SystemTime;
+
 use std::collections::HashMap;
 use std::iter::{empty, once};
 use std::slice::from_ref;
 
+use lorebay_storage::{PurgeClass, record_bytes, take_bytes};
 use lorebay_types::Secret;
 use lorebay_types::{decode_cursor, encode_cursor};
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
@@ -12,6 +13,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 
 use super::agent_files::agent_file_refs;
+use super::people::{people_names, person_by_username};
 use crate::domain::stored::{require_stored_id, stored_time, valid_wire_time, wire_time};
 use crate::entity::{space, space_checkpoint as checkpoint, space_task as task};
 use crate::operation::OperationAccess;
@@ -406,8 +408,7 @@ pub async fn delete_task(
     refs.version = (task.result_version > 0).then_some(task.result_version);
     write.record(WriteOperation::DeleteTask, &caller.tenant_id, vec![refs]);
     for file in files {
-        if file.declared_size.is_some() && file.completed_at.is_none() && file.refused_at.is_none()
-        {
+        if file.completed_at.is_none() && file.refused_at.is_none() {
             write.settle_store(file.id, None).await?;
         }
         write.record(
@@ -415,7 +416,22 @@ pub async fn delete_task(
             &caller.tenant_id,
             vec![agent_file_refs(&file)],
         );
-        write.delete.push(file.storage_key);
+        if let Some(location) = super::agent_file_stores::version_location(&file.storage_key)
+            .map_err(anyhow::Error::from)?
+        {
+            // Storage retention APIs take one location at a time; no bulk form exists.
+            take_bytes(write.transaction(), &location)
+                .await
+                .map_err(anyhow::Error::from)?;
+            record_bytes(
+                write.transaction(),
+                &location,
+                PurgeClass::Hour,
+                SystemTime::now(),
+            )
+            .await
+            .map_err(anyhow::Error::from)?;
+        }
     }
     Ok(())
 }

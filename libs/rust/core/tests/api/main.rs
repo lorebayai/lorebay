@@ -2,10 +2,10 @@ use std::collections::BTreeSet;
 
 use futures_util::future::join_all;
 use lorebay_core::{
-    Caller, CheckpointContent, CreatedTask, LibraryState, TaskChanges, TaskInclude, TaskResult,
-    TaskState, WriteOperation, add_checkpoint, change_task,
-    complete_agent_file as record_completion, delete_task, get_agent_file_download_url, list_tasks,
-    prepare_agent_file_completion, read_task, register_agent_file, resolve_space,
+    Caller, CheckpointContent, CreatedTask, FileContentRead, LibraryState, NewAgentFileStore,
+    TaskChanges, TaskInclude, TaskResult, TaskState, WriteOperation, add_checkpoint, change_task,
+    delete_task, list_tasks, read_agent_file_content, read_task, resolve_space,
+    start_agent_file_store,
 };
 use sea_orm::TransactionTrait;
 use tokio::sync::{Barrier, mpsc};
@@ -13,7 +13,7 @@ use tokio::sync::{Barrier, mpsc};
 use helpers::{
     Gates, POSTGRES_CONNECTIONS, Pause, Records, SPACE, agent_file_input, append,
     complete as complete_agent_file, delete as remove_agent_file, filters, new_task, next_pid,
-    now_millis, page, register, spawn_completion, target, wait_until_after, with_postgres,
+    now_millis, page, put, register, spawn_completion, target, wait_until_after, with_postgres,
 };
 
 #[expect(
@@ -39,34 +39,6 @@ mod person_requests;
 mod task_claims;
 mod tenants;
 mod transactions;
-
-#[tokio::test]
-async fn complete_agent_file_refuses_registration_after_oversize_report() {
-    with_postgres(async |fixture| {
-        fixture.space().await;
-        let task = fixture.task("Final oversize refusal").await;
-        let item = register(&fixture.state, &fixture.agent, &task).await;
-        let location = fixture.storage.upload(&item, &[0; 101]);
-        fixture.storage.fail_next_delete();
-        let records = Records::default();
-        let state = fixture.recording_state(&records);
-        let error = complete_agent_file(&state, &fixture.agent, target(&task), &item.key)
-            .await
-            .unwrap_err();
-        assert_eq!(error.code(), "agent_file.too_large");
-        assert!(fixture.storage.contains(&location, &[0; 101]));
-        let error = complete_agent_file(&state, &fixture.agent, target(&task), &item.key)
-            .await
-            .unwrap_err();
-        assert_eq!(error.code(), "agent_file.refused");
-        assert!(fixture.read(&task).await.files.is_empty());
-        let refusal = records.lock().unwrap()[0][0].clone();
-        assert_eq!(refusal.operation, WriteOperation::RefuseAgentFile);
-        assert_eq!(refusal.refs[0].record.as_ref().unwrap().kind, "file");
-        assert_eq!(refusal.refs[0].outermost.as_ref().unwrap().kind, "task");
-    })
-    .await;
-}
 
 #[tokio::test]
 async fn create_task_assigns_distinct_keys_when_created_concurrently() {
@@ -98,7 +70,7 @@ async fn create_task_assigns_distinct_keys_when_created_concurrently() {
 }
 
 #[tokio::test]
-async fn create_agent_file_assigns_distinct_keys_when_registered_concurrently() {
+async fn start_agent_file_store_assigns_distinct_keys_when_started_concurrently() {
     with_postgres(async |fixture| {
         fixture.space().await;
         let tasks = join_all(
@@ -111,16 +83,25 @@ async fn create_agent_file_assigns_distinct_keys_when_registered_concurrently() 
             let barrier = &barrier;
             async move {
                 barrier.wait().await;
-                (task, register(&fixture.state, &fixture.agent, task).await)
+                (
+                    task,
+                    register(&fixture.state, &fixture.streams, &fixture.agent, task).await,
+                )
             }
         }))
         .await;
         assert_consecutive(registrations.iter().map(|(_, item)| item.key.clone()), "F");
         for (task, item) in registrations {
-            fixture.storage.upload(&item, b"result");
-            complete_agent_file(&fixture.state, &fixture.agent, target(task), &item.key)
-                .await
-                .unwrap();
+            put(fixture, &item, b"result").await;
+            complete_agent_file(
+                &fixture.state,
+                &fixture.streams,
+                &fixture.agent,
+                target(task),
+                &item.id,
+            )
+            .await
+            .unwrap();
         }
         let mut keys = Vec::new();
         for task in tasks {
@@ -242,12 +223,12 @@ async fn add_checkpoint_fails_when_task_ends_concurrently() {
 }
 
 #[tokio::test]
-async fn complete_agent_file_keeps_last_activity_when_checkpoint_is_newer() {
+async fn report_agent_file_keeps_last_activity_when_checkpoint_is_newer() {
     with_postgres(async |fixture| {
         fixture.space().await;
         let task = fixture.task("Completion and newer checkpoint").await;
-        let agent_file = register(&fixture.state, &fixture.agent, &task).await;
-        fixture.storage.upload(&agent_file, b"file");
+        let agent_file = register(&fixture.state, &fixture.streams, &fixture.agent, &task).await;
+        put(fixture, &agent_file, b"result").await;
         let complete_pause = Pause::default();
         let (report_pid, mut pid) = mpsc::unbounded_channel();
         let completion_state = fixture.state_with(Gates {
@@ -257,12 +238,14 @@ async fn complete_agent_file_keeps_last_activity_when_checkpoint_is_newer() {
         });
         let agent = fixture.agent.clone();
         let completing = task.clone();
+        let streams = fixture.streams.clone();
         let complete = tokio::spawn(async move {
             complete_agent_file(
                 &completion_state,
+                &streams,
                 &agent,
                 target(&completing),
-                &agent_file.key,
+                &agent_file.id,
             )
             .await
         });
@@ -286,7 +269,7 @@ async fn complete_agent_file_keeps_last_activity_when_checkpoint_is_newer() {
         checkpoint_pause.release();
         let checkpoint = checkpoint.await.unwrap();
         assert!(checkpoint.time > older);
-        assert_eq!(complete.await.unwrap().unwrap().agent_file.size, 4);
+        assert_eq!(complete.await.unwrap().unwrap().agent_file.size, 6);
         let read = fixture.read(&task).await;
         assert_eq!(read.task.last_activity_at, checkpoint.time);
         assert_eq!(read.files.len(), 1);
@@ -357,22 +340,13 @@ async fn delete_task_keeps_rows_and_files_when_product_rolls_back() {
             "Keep this checkpoint",
         )
         .await;
-        let agent_file = register(&fixture.state, &fixture.agent, &task).await;
-        let location = fixture.storage.upload(&agent_file, b"keep");
-        complete_agent_file(
-            &fixture.state,
-            &fixture.agent,
-            target(&task),
-            &agent_file.key,
-        )
-        .await
-        .unwrap();
+        let registration = register(&fixture.state, &fixture.streams, &fixture.agent, &task).await;
+        let agent_file = helpers::finish_registration(fixture, &task, registration).await;
 
         let outcome: anyhow::Result<()> = fixture
             .state
             .run_write(async |write| {
                 delete_task(write, &fixture.person, target(&task)).await?;
-                assert!(fixture.storage.contains(&location, b"keep"));
                 anyhow::bail!("product deliberately abandoned the write");
             })
             .await;
@@ -395,12 +369,19 @@ async fn delete_task_keeps_rows_and_files_when_product_rolls_back() {
         assert_eq!(outline.items[0].time, checkpoint.time);
         assert_eq!(outline.items[0].content, "Keep this checkpoint");
         assert_eq!(read.files[0].key, agent_file.key);
-        let download =
-            get_agent_file_download_url(&fixture.state, &fixture.person, SPACE, &agent_file.key)
-                .await
-                .unwrap();
-        assert_eq!(download.url.expose(), &location);
-        assert!(fixture.storage.contains(&location, b"keep"));
+        let content = read_agent_file_content(
+            &fixture.state,
+            &fixture.streams,
+            &fixture.person,
+            FileContentRead {
+                space: SPACE,
+                key: &agent_file.key,
+                range: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(agent_file_stores::support::bytes(content).await, b"result");
     })
     .await;
 }
@@ -436,101 +417,7 @@ async fn get_task_fails_as_not_found_when_space_has_another_tenant() {
 }
 
 #[tokio::test]
-async fn complete_agent_file_refuses_second_report_when_oversize_reports_race() {
-    with_postgres(async |fixture| {
-        fixture.space().await;
-        let task = fixture.task("Concurrent oversize reports").await;
-        let item = register(&fixture.state, &fixture.agent, &task).await;
-        let location = fixture.storage.upload(&item, &[0; 101]);
-        let held = Pause::default();
-        let first = fixture.state_with(Gates {
-            before_commit: Some(held.gate()),
-            ..Gates::default()
-        });
-        let report = spawn_completion(first, &fixture.agent, &task, &item.key);
-        held.reached().await;
-        let (report_pid, mut pid) = mpsc::unbounded_channel();
-        let second = fixture.state_with(Gates {
-            report_pid: Some(report_pid),
-            ..Gates::default()
-        });
-        let duplicate = spawn_completion(second, &fixture.agent, &task, &item.key);
-        fixture.wait_for_lock(next_pid(&mut pid).await).await;
-        held.release();
-        assert_eq!(
-            report.await.unwrap().unwrap_err().code(),
-            "agent_file.too_large"
-        );
-        assert_eq!(
-            duplicate.await.unwrap().unwrap_err().code(),
-            "agent_file.refused"
-        );
-        assert_eq!(fixture.storage.deletes(), 1);
-        assert!(!fixture.storage.contains(&location, &[0; 101]));
-        assert!(fixture.read(&task).await.files.is_empty());
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn complete_agent_file_preserves_replacement_when_refusal_delete_is_delayed() {
-    with_postgres(async |fixture| {
-        fixture.space().await;
-        let task = fixture.task("Delayed refusal deletion").await;
-        let item = register(&fixture.state, &fixture.agent, &task).await;
-        let location = fixture.storage.upload(&item, &[0; 101]);
-        let pending = Pause::default();
-        let stale = fixture.state_with(Gates {
-            before_begin: Some(pending.gate()),
-            ..Gates::default()
-        });
-        let stale = spawn_completion(stale, &fixture.agent, &task, &item.key);
-        pending.reached().await;
-        let deleting = Pause::default();
-        fixture.storage.pause_delete(deleting.gate());
-        let first = fixture.state.clone();
-        let report = spawn_completion(first, &fixture.agent, &task, &item.key);
-        deleting.reached().await;
-        pending.release();
-        assert_eq!(
-            stale.await.unwrap().unwrap_err().code(),
-            "agent_file.refused"
-        );
-        let replacement = register(&fixture.state, &fixture.agent, &task).await;
-        let replacement_location = fixture.storage.upload(&replacement, b"valid");
-        assert_ne!(replacement_location, location);
-        let completed = complete_agent_file(
-            &fixture.state,
-            &fixture.agent,
-            target(&task),
-            &replacement.key,
-        )
-        .await
-        .unwrap();
-        assert_eq!(completed.agent_file.size, 5);
-        deleting.release();
-        assert_eq!(
-            report.await.unwrap().unwrap_err().code(),
-            "agent_file.too_large"
-        );
-        let read = fixture.read(&task).await;
-        assert_eq!(read.files.len(), 1);
-        assert_eq!(read.files[0].key, replacement.key);
-        assert_eq!(read.files[0].size, 5);
-        let download =
-            get_agent_file_download_url(&fixture.state, &fixture.person, SPACE, &replacement.key)
-                .await
-                .unwrap();
-        assert_eq!(download.url.expose(), &replacement_location);
-        assert!(fixture.storage.contains(&replacement_location, b"valid"));
-        assert!(!fixture.storage.contains(&location, &[0; 101]));
-        assert_eq!(fixture.storage.deletes(), 1);
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn register_agent_file_fails_when_task_is_deleted_concurrently() {
+async fn start_agent_file_store_fails_when_task_is_deleted_concurrently() {
     with_postgres(async |fixture| {
         fixture.space().await;
         let task = fixture.task("Delete before registration").await;
@@ -554,11 +441,21 @@ async fn register_agent_file_fails_when_task_is_deleted_concurrently() {
         });
         let agent = fixture.agent.clone();
         let registering = task.clone();
+        let streams = fixture.streams.clone();
         let registration = tokio::spawn(async move {
             registrar
                 .run_write(async |write| {
-                    register_agent_file(write, &agent, target(&registering), agent_file_input())
-                        .await
+                    start_agent_file_store(
+                        write,
+                        &streams,
+                        &agent,
+                        target(&registering),
+                        NewAgentFileStore {
+                            file: agent_file_input(),
+                            size: 6,
+                        },
+                    )
+                    .await
                 })
                 .await
         });
@@ -576,30 +473,28 @@ async fn register_agent_file_fails_when_task_is_deleted_concurrently() {
                 .code(),
             "task.not_found"
         );
-        assert_eq!(fixture.storage.deletes(), 0);
     })
     .await;
 }
 
 #[tokio::test]
-async fn complete_agent_file_fails_when_agent_file_is_deleted_concurrently() {
+async fn report_agent_file_fails_when_agent_file_is_deleted_concurrently() {
     with_postgres(async |fixture| {
         fixture.space().await;
         let task = fixture.task("Delete before repeat completion").await;
-        let item = register(&fixture.state, &fixture.agent, &task).await;
-        let location = fixture.storage.upload(&item, b"file");
+        let item = register(&fixture.state, &fixture.streams, &fixture.agent, &task).await;
+        put(fixture, &item, b"result").await;
         let pending = Pause::default();
         let first = fixture.state_with(Gates {
             before_commit: Some(pending.gate()),
             ..Gates::default()
         });
-        let completion = spawn_completion(first, &fixture.agent, &task, &item.key);
+        let completion = spawn_completion(first, &fixture.streams, &fixture.agent, &task, &item.id);
         pending.reached().await;
         let error = remove_agent_file(&fixture.state, &fixture.person, target(&task), &item.key)
             .await
             .unwrap_err();
         assert_eq!(error.code(), "agent_file.not_found");
-        assert!(fixture.storage.contains(&location, b"file"));
         pending.release();
         assert_eq!(completion.await.unwrap().unwrap().agent_file.key, item.key);
         let held = Pause::default();
@@ -619,7 +514,8 @@ async fn complete_agent_file_fails_when_agent_file_is_deleted_concurrently() {
             report_pid: Some(report_pid),
             ..Gates::default()
         });
-        let completion = spawn_completion(completer, &fixture.agent, &task, &item.key);
+        let completion =
+            spawn_completion(completer, &fixture.streams, &fixture.agent, &task, &item.id);
         fixture.wait_for_lock(next_pid(&mut pid).await).await;
         held.release();
         deletion.await.unwrap().unwrap();
@@ -628,18 +524,17 @@ async fn complete_agent_file_fails_when_agent_file_is_deleted_concurrently() {
             "agent_file.not_found"
         );
         assert!(fixture.read(&task).await.files.is_empty());
-        assert!(!fixture.storage.contains(&location, b"file"));
     })
     .await;
 }
 
 #[tokio::test]
-async fn complete_agent_file_records_caller_once_when_reports_race() {
+async fn report_agent_file_records_caller_once_when_reports_race() {
     with_postgres(async |fixture| {
         fixture.space().await;
         let task = fixture.task("One completion record").await;
-        let item = register(&fixture.state, &fixture.agent, &task).await;
-        let location = fixture.storage.upload(&item, b"file");
+        let item = register(&fixture.state, &fixture.streams, &fixture.agent, &task).await;
+        put(fixture, &item, b"result").await;
         let records = Records::default();
         let held = Pause::default();
         let first = fixture.state_with(Gates {
@@ -647,7 +542,7 @@ async fn complete_agent_file_records_caller_once_when_reports_race() {
             records: Some(records.clone()),
             ..Gates::default()
         });
-        let report = spawn_completion(first, &fixture.agent, &task, &item.key);
+        let report = spawn_completion(first, &fixture.streams, &fixture.agent, &task, &item.id);
         held.reached().await;
         let (report_pid, mut pid) = mpsc::unbounded_channel();
         let second = fixture.state_with(Gates {
@@ -655,7 +550,7 @@ async fn complete_agent_file_records_caller_once_when_reports_race() {
             records: Some(records.clone()),
             ..Gates::default()
         });
-        let duplicate = spawn_completion(second, &fixture.agent, &task, &item.key);
+        let duplicate = spawn_completion(second, &fixture.streams, &fixture.agent, &task, &item.id);
         fixture.wait_for_lock(next_pid(&mut pid).await).await;
         held.release();
         let first = report.await.unwrap().unwrap();
@@ -680,81 +575,8 @@ async fn complete_agent_file_records_caller_once_when_reports_race() {
         transaction.commit().await.unwrap();
         assert_eq!(record.space_id.as_deref(), Some(space.id.as_str()));
         assert_eq!(fixture.read(&task).await.files.len(), 1);
-        assert!(fixture.storage.contains(&location, b"file"));
     })
     .await;
-}
-
-#[tokio::test]
-async fn run_write_preserves_registration_and_refusal_atomicity_when_product_abandons() {
-    with_postgres(async |fixture| {
-        fixture.space().await;
-        let task = fixture.task("Compose file writes").await;
-        let records = Records::default();
-        let state = fixture.recording_state(&records);
-        let registration: anyhow::Result<()> = state
-            .run_write(async |write| {
-                register_agent_file(write, &fixture.agent, target(&task), agent_file_input())
-                    .await?;
-                anyhow::bail!("product abandoned registration");
-            })
-            .await;
-        assert_eq!(
-            registration.unwrap_err().to_string(),
-            "product abandoned registration"
-        );
-        let item = register(&fixture.state, &fixture.agent, &task).await;
-        assert_eq!(item.key, "F-1");
-        let location = fixture.storage.upload(&item, &[0; 101]);
-        let prepared =
-            prepare_agent_file_completion(&state, &fixture.agent, target(&task), &item.key)
-                .await
-                .unwrap();
-        let refusal: anyhow::Result<()> = state
-            .run_write(async |write| {
-                let outcome =
-                    record_completion(write, &fixture.agent, target(&task), prepared).await?;
-                assert_eq!(
-                    outcome.into_result().unwrap_err().code(),
-                    "agent_file.too_large"
-                );
-                anyhow::bail!("product abandoned refusal");
-            })
-            .await;
-        assert_eq!(
-            refusal.unwrap_err().to_string(),
-            "product abandoned refusal"
-        );
-        assert!(records.lock().unwrap().is_empty());
-        assert!(fixture.storage.contains(&location, &[0; 101]));
-        assert_eq!(fixture.storage.deletes(), 0);
-        let error = complete_agent_file(&fixture.state, &fixture.agent, target(&task), &item.key)
-            .await
-            .unwrap_err();
-        assert_eq!(error.code(), "agent_file.too_large");
-        assert!(!fixture.storage.contains(&location, &[0; 101]));
-        assert!(fixture.read(&task).await.files.is_empty());
-    })
-    .await;
-}
-
-fn assert_consecutive(keys: impl IntoIterator<Item = String>, prefix: &str) {
-    let keys: Vec<_> = keys.into_iter().collect();
-    assert_eq!(keys.len(), POSTGRES_CONNECTIONS);
-    let expected: BTreeSet<_> = (1..=POSTGRES_CONNECTIONS)
-        .map(|number| format!("{prefix}-{number}"))
-        .collect();
-    assert_eq!(keys.into_iter().collect::<BTreeSet<_>>(), expected);
-}
-
-fn ended() -> TaskChanges {
-    TaskChanges {
-        title: None,
-        state: Some(TaskState::Done),
-        state_reason: None,
-        result_version: None,
-        result: None,
-    }
 }
 
 #[tokio::test]
@@ -834,4 +656,23 @@ async fn report_task(
 #[tokio::test]
 async fn change_task_preserves_fields_on_noop_and_records_real_versions_sqlite() {
     helpers::with_sqlite(async |fixture, _| task_report_records(fixture).await).await;
+}
+
+fn assert_consecutive(keys: impl IntoIterator<Item = String>, prefix: &str) {
+    let keys: Vec<_> = keys.into_iter().collect();
+    assert_eq!(keys.len(), POSTGRES_CONNECTIONS);
+    let expected: BTreeSet<_> = (1..=POSTGRES_CONNECTIONS)
+        .map(|number| format!("{prefix}-{number}"))
+        .collect();
+    assert_eq!(keys.into_iter().collect::<BTreeSet<_>>(), expected);
+}
+
+fn ended() -> TaskChanges {
+    TaskChanges {
+        title: None,
+        state: Some(TaskState::Done),
+        state_reason: None,
+        result_version: None,
+        result: None,
+    }
 }

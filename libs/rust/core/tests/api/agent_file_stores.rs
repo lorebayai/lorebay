@@ -5,10 +5,11 @@ use std::time::{Duration, SystemTime};
 
 use futures_util::TryStreamExt;
 use lorebay_core::{
-    AgentFileError, AgentFileStore, CreatedTask, FileStreams, LibraryState, NewSpace,
-    PART_MIN_SIZE, PART_SIZE_LIMIT, STORE_SIZE_LIMIT, StorePart, TenantDetails, WriteOperation,
-    change_tenant, create_space, create_task, delete_task, put_agent_file_part, read_task,
-    tenants_by_id,
+    AgentFileError, AgentFileStore, ByteRange, CreatedTask, FileAt, FileStreams, LibraryState,
+    NewSpace, PART_MIN_SIZE, PART_SIZE_LIMIT, STORE_SIZE_LIMIT, StorePart, StoreReport,
+    TenantDetails, TenantKind, WriteOperation, change_tenant, create_space, create_task,
+    delete_agent_file, delete_task, delete_tenant, put_agent_file_part, read_task,
+    report_agent_file, tenants_by_id,
 };
 use lorebay_jobs::{InProcessLeases, Job, JobRunner, ProcessRole, RunnerSettings};
 use lorebay_storage::{
@@ -20,7 +21,8 @@ use sea_orm::TransactionTrait;
 use tokio::time::{sleep, timeout};
 
 use super::helpers::{
-    Fixture, Gates, Records, SPACE, TENANT_ID, target, with_blob_stores, with_postgres, with_sqlite,
+    Fixture, Gates, Records, SPACE, TENANT_ID, new_task, target, with_blob_stores, with_postgres,
+    with_sqlite,
 };
 use support::{
     FixedClock, LostPart, StoreFixture, StoresRecorded, body, bytes, data, download, erase_scope,
@@ -99,18 +101,27 @@ async fn download_streams_ranges() {
             0..input.len() as u64,
         ] {
             assert_eq!(
-                bytes(download(store, &file, Some(range.clone())).await.unwrap()).await,
+                bytes(
+                    download(
+                        store,
+                        &file,
+                        Some(ByteRange::FromTo(range.start, range.end - 1))
+                    )
+                    .await
+                    .unwrap()
+                )
+                .await,
                 input[range.start as usize..range.end as usize]
             );
         }
-        assert_eq!(
-            download(store, &file, Some(0..input.len() as u64 + 1))
-                .await
-                .err()
-                .unwrap()
-                .code(),
-            "server.internal"
-        );
+        for range in [
+            ByteRange::FromTo(0, input.len() as u64 + 1),
+            ByteRange::Suffix(input.len() as u64 + 1),
+            ByteRange::From(input.len() as u64),
+        ] {
+            let content = download(store, &file, Some(range)).await.unwrap();
+            assert_eq!(bytes(content).await, input);
+        }
         erase_scope(
             store,
             Scope {
@@ -238,12 +249,12 @@ async fn uploaded(store: &StoreFixture, task: &CreatedTask, input: &[u8]) -> Age
 }
 
 #[tokio::test]
-async fn saved_files_survive_orphan_scan_and_erased_tenant_bytes_are_purged() {
+async fn orphan_scan_keeps_saved_files() {
     with_blob_stores(async |store| {
         store.fixture.space().await;
         let task = store.fixture.task("Owned bytes").await;
         let input = data(1000);
-        let file = upload_with_unpublished_object(store, &task, &input).await;
+        let (file, _) = upload_with_unpublished_object(store, &task, &input).await;
         let orphan = Location::new(
             &Root::new("lorebay").unwrap(),
             &Scope {
@@ -283,19 +294,6 @@ async fn saved_files_survive_orphan_scan_and_erased_tenant_bytes_are_purged() {
             bytes(download(store, &file, None).await.unwrap()).await,
             input
         );
-        erase_scope(
-            store,
-            Scope {
-                kind: ScopeKind::Tenant,
-                id: TENANT_ID.parse().unwrap(),
-            },
-        )
-        .await;
-        assert_eq!(
-            download(store, &file, None).await.err().unwrap().code(),
-            "not_found.generic"
-        );
-        wait_for_listing(store, &format!("lorebay/tenants/{TENANT_ID}/"), &[]).await;
         runner.stop().await;
     })
     .await;
@@ -646,7 +644,7 @@ async fn assert_caps(
         .unwrap();
 }
 
-async fn assert_part_retry(store: &StoreFixture, task: &CreatedTask, file: &AgentFileStore) {
+async fn assert_part_retry(store: &StoreFixture, _task: &CreatedTask, file: &AgentFileStore) {
     let wrapper = Arc::new(LostPart {
         inner: store.blobs.clone(),
         fail: AtomicBool::new(true),
@@ -660,8 +658,11 @@ async fn assert_part_retry(store: &StoreFixture, task: &CreatedTask, file: &Agen
         store.streams.root.clone(),
     );
     let part = || StorePart {
-        target: target(task),
-        key: &file.key,
+        at: FileAt {
+            space: SPACE,
+            file: &file.id,
+        },
+        store: &file.id,
         offset: 0,
     };
     assert!(
@@ -704,13 +705,16 @@ async fn assert_part_retry(store: &StoreFixture, task: &CreatedTask, file: &Agen
 }
 
 async fn wait_for_listing(store: &StoreFixture, prefix: &str, expected: &[String]) {
-    timeout(Duration::from_secs(20), async {
+    let waited = timeout(Duration::from_secs(20), async {
         while listing(store, prefix).await != expected {
             sleep(Duration::from_millis(20)).await;
         }
     })
-    .await
-    .unwrap();
+    .await;
+    assert!(
+        waited.is_ok(),
+        "storage jobs did not remove the expected bytes: {waited:?}"
+    );
 }
 
 async fn assert_abandoned(
@@ -746,7 +750,7 @@ async fn assert_abandoned(
 async fn assert_size_ending(
     store: &StoreFixture,
     state: &LibraryState,
-    task: &CreatedTask,
+    _task: &CreatedTask,
     b: &AgentFileStore,
 ) {
     assert_eq!(
@@ -755,8 +759,11 @@ async fn assert_size_ending(
             &store.streams,
             &store.fixture.agent,
             StorePart {
-                target: target(task),
-                key: &b.key,
+                at: FileAt {
+                    space: SPACE,
+                    file: &b.id
+                },
+                store: &b.id,
                 offset: (5 * MIB) as u64
             },
             body(vec![1; 200 * 1024])
@@ -794,8 +801,11 @@ async fn assert_claim_abort(store: &StoreFixture, task: &CreatedTask) {
         &streams,
         &store.fixture.agent,
         StorePart {
-            target: target(task),
-            key: &file.key,
+            at: FileAt {
+                space: SPACE,
+                file: &file.id,
+            },
+            store: &file.id,
             offset: 0,
         },
         body(vec![1; 100]),
@@ -811,7 +821,8 @@ async fn upload_with_unpublished_object(
     store: &StoreFixture,
     task: &CreatedTask,
     input: &[u8],
-) -> AgentFileStore {
+) -> (AgentFileStore, AgentFileStore) {
+    let before = listing(store, "lorebay/tenants/").await.len();
     let saved = uploaded(store, task, input).await;
     let state = store.fixture.state_on(
         &store.fixture.database,
@@ -833,8 +844,8 @@ async fn upload_with_unpublished_object(
         "server.internal"
     );
     assert_eq!(store.fixture.read(task).await.files.len(), 1);
-    assert_eq!(listing(store, "lorebay/tenants/").await.len(), 2);
-    saved
+    assert_eq!(listing(store, "lorebay/tenants/").await.len(), before + 2);
+    (saved, file)
 }
 
 async fn assert_task_store_settled(
@@ -851,4 +862,205 @@ async fn assert_task_store_settled(
         .await
         .unwrap();
     assert_eq!(*entitlements.settled.lock().unwrap(), expected);
+}
+
+#[tokio::test]
+async fn deleted_tenant_bytes_are_purged_by_row() {
+    with_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Deleted tenant bytes").await;
+        let file = uploaded(store, &task, b"Tenant file").await;
+        let prefix = format!("lorebay/tenants/{TENANT_ID}/");
+        assert_eq!(listing(store, &prefix).await.len(), 1);
+        fixture
+            .state
+            .run_write(async |write| {
+                delete_tenant(write, None, TENANT_ID, TenantKind::Org, &registry()).await
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            download(store, &file, None).await.unwrap_err().code(),
+            "not_found.generic"
+        );
+        let jobs = lorebay_storage::jobs(
+            store.blobs.clone(),
+            registry(),
+            Root::new("lorebay").unwrap(),
+            Arc::new(FixedClock(
+                SystemTime::now() + Duration::from_secs(2 * 24 * 3600),
+            )),
+        );
+        let runner = run_jobs(store, &fixture.state, jobs).await;
+        wait_for_listing(store, &prefix, &[]).await;
+        runner.stop().await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn delete_file_and_task_purge_bytes_by_row() {
+    with_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let records = Records::default();
+        let state = fixture.recording_state(&records);
+        let first = new_task(&state, &fixture.agent, "Delete file").await;
+        let second = new_task(&state, &fixture.agent, "Delete task").await;
+        let task_ids = {
+            let created = records.lock().unwrap();
+            [
+                created[0][0].refs[0].record.as_ref().unwrap().id,
+                created[1][0].refs[0].record.as_ref().unwrap().id,
+            ]
+        };
+        records.lock().unwrap().clear();
+        let a = uploaded(store, &first, b"File A").await;
+        let (b, unfinished) = upload_with_unpublished_object(store, &second, b"File B").await;
+        let prefix = format!("lorebay/tenants/{TENANT_ID}/");
+        assert_eq!(listing(store, &prefix).await.len(), 3);
+        state
+            .run_write(async |write| {
+                delete_agent_file(write, &fixture.person, target(&first), &a.key).await
+            })
+            .await
+            .unwrap();
+        state
+            .run_write(async |write| delete_task(write, &fixture.person, target(&second)).await)
+            .await
+            .unwrap();
+        assert_eq!(
+            download(store, &a, None).await.unwrap_err().code(),
+            "agent_file.not_found"
+        );
+        assert_eq!(
+            download(store, &b, None).await.unwrap_err().code(),
+            "agent_file.not_found"
+        );
+        assert_delete_records(&records, fixture, &a, &[b, unfinished], task_ids);
+        let runner = run_jobs(
+            store,
+            &fixture.state,
+            lorebay_storage::jobs(
+                store.blobs.clone(),
+                registry(),
+                Root::new("lorebay").unwrap(),
+                Arc::new(FixedClock(
+                    SystemTime::now() + Duration::from_secs(2 * 3600),
+                )),
+            ),
+        )
+        .await;
+        wait_for_listing(store, &prefix, &[]).await;
+        runner.stop().await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn put_agent_file_part_refuses_other_store() {
+    with_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Store address").await;
+        let a = start(store, &fixture.state, &task, 4).await.unwrap();
+        let b = start(store, &fixture.state, &task, 4).await.unwrap();
+        for (file, store_id) in [(&a.id, &b.id), (&b.key, &a.id)] {
+            let at = FileAt { space: SPACE, file };
+            let error = put_agent_file_part(
+                &fixture.state,
+                &store.streams,
+                &fixture.agent,
+                StorePart {
+                    at: at.clone(),
+                    store: store_id,
+                    offset: 0,
+                },
+                body(b"file".to_vec()),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(error.code(), "agent_file.not_found");
+            assert_eq!(
+                report_agent_file(
+                    &fixture.state,
+                    &store.streams,
+                    &fixture.agent,
+                    StoreReport {
+                        at: Some(at),
+                        store: store_id,
+                        sent: 4
+                    }
+                )
+                .await
+                .unwrap_err()
+                .code(),
+                "agent_file.not_found"
+            );
+        }
+        assert!(listing(store, "lorebay/").await.is_empty());
+        assert_eq!(
+            put(store, &task, &a, 0, b"file".to_vec())
+                .await
+                .unwrap()
+                .received,
+            4
+        );
+        assert_eq!(
+            report(store, &fixture.state, &task, &a, 4)
+                .await
+                .unwrap()
+                .agent_file
+                .size,
+            4
+        );
+    })
+    .await;
+}
+
+fn assert_delete_records(
+    records: &Records,
+    fixture: &Fixture,
+    a: &AgentFileStore,
+    files: &[AgentFileStore],
+    tasks: [uuid::Uuid; 2],
+) {
+    let [first_task, task] = tasks;
+    let records = records.lock().unwrap();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0].len(), 1);
+    assert_eq!(records[1].len(), files.len() + 1);
+    for batch in records.iter() {
+        for record in batch {
+            assert_eq!(record.caller.as_ref(), Some(&fixture.person));
+            assert_eq!(record.refs.len(), 1);
+            assert!(
+                matches!(&record.scope, lorebay_core::WriteScope::Tenant(tenant) if tenant == TENANT_ID)
+            );
+            assert!(record.refs[0].space_id.is_some());
+        }
+    }
+    let first = &records[0][0];
+    assert_eq!(first.operation, WriteOperation::DeleteAgentFile);
+    assert_eq!(
+        first.refs[0].record.as_ref().unwrap().id,
+        a.id.parse::<uuid::Uuid>().unwrap()
+    );
+    assert_eq!(first.refs[0].outermost.as_ref().unwrap().kind, "task");
+    assert_eq!(first.refs[0].outermost.as_ref().unwrap().id, first_task);
+    assert_eq!(first.refs[0].record.as_ref().unwrap().kind, "file");
+    let task_record = &records[1][0];
+    assert_eq!(task_record.operation, WriteOperation::DeleteTask);
+    assert_eq!(task_record.refs[0].record.as_ref().unwrap().id, task);
+    assert_eq!(task_record.refs[0].record.as_ref().unwrap().kind, "task");
+    for (record, file) in records[1][1..].iter().zip(files) {
+        assert_eq!(record.refs[0].record.as_ref().unwrap().kind, "file");
+        assert_eq!(record.operation, WriteOperation::DeleteTask);
+        assert_eq!(
+            record.refs[0].record.as_ref().unwrap().id,
+            file.id.parse::<uuid::Uuid>().unwrap()
+        );
+        assert_eq!(record.refs[0].outermost.as_ref().unwrap().id, task);
+    }
 }

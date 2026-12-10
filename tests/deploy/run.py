@@ -497,22 +497,26 @@ class Suite:
             def run(*args):
                 return self.execute(self.native, *args)
 
-        directories = run("stat", "-c", mode_format, data / "uploads", data / "agent_files").stdout.splitlines()
+        directories = run("stat", "-c", mode_format, data / "blobs").stdout.splitlines()
         require(
-            directories == [f"{owner} 700", f"{owner} 700"],
+            directories == [f"{owner} 700"],
             f"Upload directory modes are not private: {directories}",
         )
+        modes = run(
+            "find", data / "blobs", "-type", "d", "-exec", "stat", "-c", mode_format, "{}", "+"
+        ).stdout.splitlines()
+        require(all(line == f"{owner} 700" for line in modes), f"Blob directory modes are not private: {modes}")
         self.say("PASS upload_directories_have_private_modes " + self.method)
-        non_files = run("find", data / "agent_files", "-mindepth", "1", "!", "-type", "f").stdout.splitlines()
-        require(not non_files, f"Unexpected non-regular entry in agent_files: {non_files}")
+        non_files = run("find", data / "blobs", "!", "-type", "f", "!", "-type", "d").stdout.splitlines()
+        require(not non_files, f"Unexpected non-regular entry in blobs: {non_files}")
         files = run(
-            "find", data / "agent_files", "-type", "f", "-exec", "stat", "-c", mode_format, "{}", "+"
+            "find", data / "blobs", "-type", "f", "-exec", "stat", "-c", mode_format, "{}", "+"
         ).stdout.splitlines()
         require(
             bool(files) and all(line == f"{owner} 600" for line in files),
             f"Stored file modes are not private: {files}",
         )
-        self.say("PASS agent_files_have_private_modes " + self.method)
+        self.say("PASS blobs_have_private_modes " + self.method)
 
     def body_and_log_checks(self):
         self.stage = self.method + ": access logs"
@@ -547,11 +551,27 @@ class Suite:
             self.say("PASS compose_access_log_omits_loopback_readyz_and_logs_client_readyz")
         else:
             logs = self.execute(self.native, "cat", "/var/log/nginx/access.log").stdout
-        require(re.search(r'"PUT /files/[^"?\s]+ HTTP/1\.1" 201\b', logs) is not None, "Upload access log missing")
-        require(re.search(r'"GET /files/[^"?\s]+ HTTP/1\.1" 200\b', logs) is not None, "Download access log missing")
         require(
-            "expires=" not in logs and "signature=" not in logs and "wrong-host-marker" not in logs,
-            "Signed URL query leaked into access log",
+            re.search(
+                r'"POST /api/v1/namespaces/[^"?\s]+/spaces/[^"?\s]+/files/[^"?\s]+'
+                r'/upload HTTP/1\.1" (200|201)\b',
+                logs,
+            ) is not None,
+            "Upload access log missing",
+        )
+        require(
+            re.search(
+                r'"GET /api/v1/namespaces/[^"?\s]+/spaces/[^"?\s]+/files/[^"?\s]+'
+                r'/content HTTP/1\.1" 200\b',
+                logs,
+            ) is not None,
+            "Download access log missing",
+        )
+        require(
+            all(marker not in logs for marker in (
+                "store=", "offset=", "sent=", "wrong-host-marker", "Bearer ", "Authorization"
+            )),
+            "Upload query or Authorization value leaked into access log",
         )
         self.say("PASS access_log_omits_query_strings " + self.method)
 

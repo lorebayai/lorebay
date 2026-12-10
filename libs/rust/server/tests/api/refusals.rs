@@ -8,7 +8,7 @@ use lorebay_auth::NoAccounts;
 use lorebay_config::SectionsError;
 use lorebay_jobs::{Job, ProcessRole};
 use lorebay_notifications::core_types;
-use lorebay_server::{HostRoute, Listener, LocalDirectory, Server, ServerConfig, ServerError};
+use lorebay_server::{HostRoute, Listener, Server, ServerConfig, ServerError};
 use lorebay_storage::purge_functions;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -29,7 +29,6 @@ const MOUNTED_PATHS: &[&str] = &[
     "/.well-known/oauth-authorization-server",
     "/mcp",
     "/.well-known/oauth-protected-resource/mcp",
-    "/files/probe",
     "/healthz",
     "/readyz",
 ];
@@ -357,15 +356,6 @@ async fn base_that_is_not_https_fails_startup_with_its_key() {
             );
             assert!(!fixture.directory.path().join("refused").exists());
         }
-    }
-    let mut invalid = fixture.config.clone();
-    invalid.bases.web = Some("http://lorebay.test".into());
-    let error = LocalDirectory::open(&invalid, 100).await.unwrap_err();
-    assert!(
-        matches!(error.downcast_ref::<SectionsError>(), Some(SectionsError::Invalid { key, .. }) if key == "bases.web")
-    );
-    for path in ["agent_files", "uploads", "file-url-signing.key"] {
-        assert!(!fixture.directory.path().join(path).exists());
     }
     for value in ["http://localhost", "http://127.0.0.2:9", "http://[::1]:9"] {
         let mut config: ServerConfig =

@@ -1,737 +1,418 @@
-use std::time::Duration;
-
+use base64::Engine;
+use base64::prelude::BASE64_STANDARD;
+use lorebay_testkit::object_store::object_store;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::task::yield_now;
-use tokio::time::{sleep, timeout};
-use url::Url;
 
 use crate::helpers::{
-    Server, TEST_PASSWORD, TEST_TIMEOUT, assert_problem, authorize_for, create_space, file_key,
-    held_upload, login, millis, raw_upload, read_headers, request, space_path, task_key, upload,
-    upload_ok,
+    Server, assert_problem, held_upload, namespace_space_path, raw_upload, read_headers, request,
+    upload,
 };
-use crate::tasks::helpers::{SPACE, append, create, read, setup, space_member};
+use crate::tasks::helpers::{SPACE, create, read, setup};
 
-use helpers::*;
-
-pub(crate) mod helpers;
+use helpers::{complete, content, prepare, register, registration};
 
 mod deletion;
 mod download;
+pub(crate) mod helpers;
+
+const MIB: usize = 1024 * 1024;
 
 #[tokio::test]
-async fn register_agent_file_returns_key_upload_url_and_headers() {
+async fn upload_file_stores_parts_and_downloads_attachment() {
     let (server, person, agent) = setup().await;
-    let task = create(&server, &agent, SPACE, "File title").await;
-    let first = register(&server, &agent, &task).await;
-    assert_eq!(first["key"], file_key(1));
-    assert_eq!(first["task_title"], "File title");
-    assert_eq!(first["method"], "PUT");
-    assert_eq!(first["headers"], json!({"If-None-Match":"*"}));
-    let url = Url::parse(first["upload_url"].as_str().unwrap()).unwrap();
-    assert_eq!(url.origin().ascii_serialization(), server.public_url);
-    assert!(url.path().starts_with("/files/"));
-    assert!(!url.path().contains("report.txt"));
-    let (second, third) = tokio::join!(
-        register(&server, &agent, &task),
-        register(&server, &agent, &task)
-    );
-    let mut keys = [
-        second["key"].as_str().unwrap(),
-        third["key"].as_str().unwrap(),
-    ];
-    keys.sort_unstable();
-    assert_eq!(keys, [file_key(2), file_key(3)]);
-    assert!(second["upload_url"] != third["upload_url"]);
-    create_space(&server, &person, "Other", "Other work").await;
-    let other = create(&server, &agent, "other", "Other task").await;
-    let response = registration(
-        &server,
-        &agent,
-        "other",
-        other["task_id"].as_str().unwrap(),
-        json!({"file_name":"report.txt", "summary":"Other"}),
-    )
-    .await;
-    assert_eq!(
-        response.json::<Value>().await.unwrap()["data"]["key"],
-        file_key(1)
-    );
-    upload_ok(&server, &first, "Persisted file").await;
-    let directory = server.stop().await;
-    let server = Server::restart_with_users(
-        directory,
-        &[("alice", TEST_PASSWORD), ("bob", TEST_PASSWORD)],
-    )
-    .await;
-    assert_eq!(
-        complete(&server, &agent, &task, &file_key(1))
-            .await
-            .status(),
-        StatusCode::OK
-    );
-    assert_eq!(register(&server, &agent, &task).await["key"], file_key(4));
+    round_trip(&server, &person, &agent).await;
     server.stop().await;
 }
 
 #[tokio::test]
-async fn complete_agent_file_lists_agent_file_on_task_with_size() {
-    let (server, person, agent) = setup().await;
-    let task = create(&server, &agent, SPACE, "File title").await;
-    let registered = register(&server, &agent, &task).await;
-    let before = read(&server, &person, &task_key(1)).await;
-    assert_eq!(before["files"], json!([]));
-    upload_ok(&server, &registered, "The file").await;
-    assert_eq!(
-        read(&server, &person, &task_key(1)).await["files"],
-        json!([])
-    );
-    let other = authorize_for(&server, &person, "Completing agent").await;
-    let key = file_key(1);
-    let (first, concurrent) = tokio::join!(
-        complete(&server, &other, &task, &key),
-        complete(&server, &agent, &task, &key)
-    );
-    assert_eq!(first.status(), StatusCode::OK);
-    assert_eq!(concurrent.status(), StatusCode::OK);
-    let completed = first.json::<Value>().await.unwrap()["data"].clone();
-    assert_eq!(concurrent.json::<Value>().await.unwrap()["data"], completed);
-    assert_eq!(completed["size"], 8);
-    assert_eq!(completed["task_title"], "File title");
-    assert!(
-        completed["completed_at"].as_i64().unwrap() >= completed["created_at"].as_i64().unwrap()
-    );
-    let after = read(&server, &person, &task_key(1)).await;
-    assert!(after["last_activity_at"].as_str() >= before["last_activity_at"].as_str());
-    assert_eq!(
-        millis(&after["last_activity_at"]),
-        completed["completed_at"]
-    );
-    assert_eq!(after["files"][0]["file_name"], "report.txt");
-    assert_eq!(after["files"][0]["summary"], "The report");
-    append(&server, &agent, &task, "Later activity").await;
-    append(&server, &agent, &task, "Still later").await;
-    let after = read(&server, &person, &task_key(1)).await;
-    assert!(millis(&after["last_activity_at"]).as_i64() > completed["completed_at"].as_i64());
-    assert_eq!(
-        complete(&server, &agent, &task, &file_key(1))
-            .await
-            .json::<Value>()
-            .await
-            .unwrap()["data"],
-        completed
-    );
-    assert_eq!(read(&server, &person, &task_key(1)).await, after);
-    let bob = login(&server, "bob").await;
-    space_member(&server, &person, Method::POST, "viewer").await;
-    assert_eq!(read(&server, &bob, &task_key(1)).await, after);
-    let bob_agent = authorize_for(&server, &bob, "Reader").await;
-    assert_eq!(read(&server, &bob_agent, &task_key(1)).await, after);
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn upload_file_fails_with_forbidden_when_headers_are_missing() {
-    let server = Server::start().await;
-    let (_, agent, task) = prepare(&server).await;
-    let registered = register(&server, &agent, &task).await;
-    let url = registered["upload_url"].as_str().unwrap();
-    for header in [None, Some("anything")] {
-        let mut request = server.client.put(url).body("bytes");
-        if let Some(header) = header {
-            request = request.header("If-None-Match", header);
-        }
-        assert_problem(
-            request.send().await.unwrap(),
-            StatusCode::FORBIDDEN,
-            "file.headers_required",
-        )
-        .await;
-    }
-    assert_problem(
-        server
-            .client
-            .put(url)
-            .header("If-None-Match", "*")
-            .header("Content-Encoding", "identity")
-            .body("bytes")
-            .send()
-            .await
-            .map_err(|_| "upload request failed")
-            .unwrap(),
-        StatusCode::UNSUPPORTED_MEDIA_TYPE,
-        "file.content_encoding",
-    )
-    .await;
-    upload_ok(&server, &registered, "bytes").await;
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn upload_file_fails_with_precondition_failed_when_file_already_uploaded() {
-    let server = Server::start().await;
-    let (_, agent, task) = prepare(&server).await;
-    let registered = register(&server, &agent, &task).await;
-    let (first, second) = tokio::join!(
-        upload(&server, &registered, "first"),
-        upload(&server, &registered, "second")
-    );
-    let (success, rejected, size) = if first.status() == StatusCode::CREATED {
-        (first, second, 5)
-    } else {
-        (second, first, 6)
-    };
-    assert_eq!(success.status(), StatusCode::CREATED);
-    assert_problem(
-        rejected,
-        StatusCode::PRECONDITION_FAILED,
-        "file.already_exists",
-    )
-    .await;
-    assert_problem(
-        upload(&server, &registered, "overwrite").await,
-        StatusCode::PRECONDITION_FAILED,
-        "file.already_exists",
-    )
-    .await;
-    assert_eq!(
-        complete(&server, &agent, &task, &file_key(1))
-            .await
-            .json::<Value>()
-            .await
-            .unwrap()["data"]["size"],
-        size
-    );
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn upload_file_succeeds_on_retry_when_first_attempt_was_interrupted() {
-    let server = Server::configured(|config| config["upload_concurrency_limit"] = json!(1)).await;
-    let (_, agent, task) = prepare(&server).await;
-    let registered = register(&server, &agent, &task).await;
-    let mut stream = held_upload(&server, &registered).await;
-    stream.write_all(b"a").await.unwrap();
-    drop(stream);
-    timeout(TEST_TIMEOUT, async {
-        loop {
-            let response = upload(&server, &registered, "retry").await;
-            if response.status() == StatusCode::SERVICE_UNAVAILABLE {
-                yield_now().await;
-                continue;
-            }
-            assert_eq!(response.status(), StatusCode::CREATED);
-            break;
-        }
-    })
-    .await
-    .unwrap();
-    assert_eq!(
-        complete(&server, &agent, &task, &file_key(1))
-            .await
-            .json::<Value>()
-            .await
-            .unwrap()["data"]["size"],
-        5
-    );
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn upload_file_fails_when_file_exceeds_size_limit() {
-    let server = Server::configured(|config| config["upload_size_limit_bytes"] = json!(4)).await;
-    let (_, agent, task) = prepare(&server).await;
-    let registered = register(&server, &agent, &task).await;
-    let url = registered["upload_url"].as_str().unwrap();
-    let mut declared = raw_upload(&server, url, "Content-Length: 5\r\n").await;
-    assert!(
-        read_headers(&mut declared)
-            .await
-            .starts_with("HTTP/1.1 413")
-    );
-    drop(declared);
-    assert_problem(
-        upload(&server, &registered, "large").await,
-        StatusCode::PAYLOAD_TOO_LARGE,
-        "file.too_large",
-    )
-    .await;
-    let mut chunked = raw_upload(&server, url, "Transfer-Encoding: chunked\r\n").await;
-    assert!(
-        read_headers(&mut chunked)
-            .await
-            .starts_with("HTTP/1.1 100 Continue")
-    );
-    chunked
-        .write_all(b"3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n")
-        .await
-        .unwrap();
-    let headers = read_headers(&mut chunked).await;
-    assert!(headers.starts_with("HTTP/1.1 413"));
-    assert!(headers.contains("application/problem+json"));
-    drop(chunked);
-    assert_problem(
-        complete(&server, &agent, &task, &file_key(1)).await,
-        StatusCode::CONFLICT,
-        "agent_file.not_uploaded",
-    )
-    .await;
-    upload_ok(&server, &registered, "fits").await;
-    assert_eq!(
-        complete(&server, &agent, &task, &file_key(1))
-            .await
-            .json::<Value>()
-            .await
-            .unwrap()["data"]["size"],
-        4
-    );
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn upload_file_fails_when_url_is_expired() {
-    let server =
-        Server::configured(|config| config["upload_url_lifetime_seconds"] = json!(1)).await;
-    let (_, agent, task) = prepare(&server).await;
-    let registered = register(&server, &agent, &task).await;
-    let url = registered["upload_url"].as_str().unwrap();
-    let altered = format!("{url}x");
-    let mut stream = raw_upload(&server, &altered, "Content-Length: 1000\r\n").await;
-    assert!(read_headers(&mut stream).await.starts_with("HTTP/1.1 403"));
-    drop(stream);
-    assert_problem(
-        server
-            .client
-            .put(&altered)
-            .header("If-None-Match", "*")
-            .body("bytes")
-            .send()
-            .await
-            .map_err(|_| "upload request failed")
-            .unwrap(),
-        StatusCode::FORBIDDEN,
-        "file.url_invalid",
-    )
-    .await;
-    let other = register(&server, &agent, &task).await;
-    let other_url = Url::parse(other["upload_url"].as_str().unwrap()).unwrap();
-    let mut changed = Url::parse(url).unwrap();
-    changed.set_path(other_url.path());
-    assert_problem(
-        server
-            .client
-            .put(changed)
-            .header("If-None-Match", "*")
-            .body("bytes")
-            .send()
-            .await
-            .map_err(|_| "upload request failed")
-            .unwrap(),
-        StatusCode::FORBIDDEN,
-        "file.url_invalid",
-    )
-    .await;
-    sleep(Duration::from_millis(1100)).await;
-    assert_problem(
-        upload(&server, &registered, "bytes").await,
-        StatusCode::FORBIDDEN,
-        "file.url_expired",
-    )
-    .await;
-    assert_problem(
-        complete(&server, &agent, &task, &file_key(1)).await,
-        StatusCode::CONFLICT,
-        "agent_file.not_uploaded",
-    )
-    .await;
-    let directory = server.stop().await;
-    let server = Server::restart(directory).await;
-    let fresh = register(&server, &agent, &task).await;
-    upload_ok(&server, &fresh, "fresh").await;
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn upload_file_fails_when_too_many_uploads_are_in_progress() {
-    let server = Server::configured(|config| config["upload_concurrency_limit"] = json!(1)).await;
-    let (_, agent, task) = prepare(&server).await;
-    let first = register(&server, &agent, &task).await;
-    let second = register(&server, &agent, &task).await;
-    let mut stream = held_upload(&server, &first).await;
-    let refused = upload(&server, &second, "wait").await;
-    assert_eq!(refused.headers()["Retry-After"], "1");
-    assert_problem(
-        refused,
-        StatusCode::SERVICE_UNAVAILABLE,
-        "file.upload_limit",
-    )
-    .await;
-    stream.write_all(b"done").await.unwrap();
-    assert!(read_headers(&mut stream).await.starts_with("HTTP/1.1 201"));
-    drop(stream);
-    upload_ok(&server, &second, "next").await;
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn complete_agent_file_fails_when_file_was_not_uploaded() {
-    let server = Server::start().await;
-    let (_, agent, task) = prepare(&server).await;
-    register(&server, &agent, &task).await;
-    assert_problem(
-        complete(&server, &agent, &task, &file_key(1)).await,
-        StatusCode::CONFLICT,
-        "agent_file.not_uploaded",
-    )
-    .await;
-    for key in [&*file_key(999), "F-01", &*task_key(1)] {
-        assert_problem(
-            complete(&server, &agent, &task, key).await,
-            StatusCode::NOT_FOUND,
-            "agent_file.not_found",
-        )
-        .await;
-    }
-    let second = create(&server, &agent, SPACE, "Second task").await;
-    let agent_file = register(&server, &agent, &second).await;
-    assert_eq!(agent_file["key"], file_key(2));
-    assert_problem(
-        complete(&server, &agent, &task, &file_key(2)).await,
-        StatusCode::NOT_FOUND,
-        "agent_file.not_found",
-    )
-    .await;
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn register_agent_file_fails_with_reopen_hint_when_task_is_done() {
-    let (server, person, agent) = setup().await;
-    let task = create(&server, &agent, SPACE, "Paused file work").await;
-    let registered = register(&server, &agent, &task).await;
-    let ended = set_status(&server, &agent, &task, "done").await;
-    let refusal = assert_problem(
+async fn upload_file_stores_inline_content() {
+    let (server, _, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Inline files").await;
+    assert_inline_files(&server, &agent, &task).await;
+    assert_inline_refusals(&server, &agent, &task).await;
+    let problem = assert_problem(
         registration(
             &server,
             &agent,
             SPACE,
             task["task_id"].as_str().unwrap(),
-            json!({"file_name":"rejected.txt", "summary":"Rejected upload"}),
+            json!({"name":"capture.png","size":0,"description":"Capture","capture":true}),
         )
         .await,
-        StatusCode::CONFLICT,
-        "task.state_invalid",
+        StatusCode::NOT_IMPLEMENTED,
+        "server.feature_unsupported",
     )
     .await;
+    assert_eq!(problem["exit_code"], 7);
     assert_eq!(
-        refusal["title"],
-        "Operation is not allowed while the task is done; reopen it first"
+        problem["detail"],
+        "This Lorebay server doesn't support evidence copies."
     );
-    assert_eq!(read(&server, &person, &task_key(1)).await, ended);
-    upload_ok(&server, &registered, "Before ending").await;
-    let response = complete(&server, &agent, &task, &file_key(1)).await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let completed = response.json::<Value>().await.unwrap()["data"].clone();
-    assert_eq!(completed["key"], file_key(1));
-    assert_eq!(completed["task_title"], "Paused file work");
-    assert_eq!(completed["size"], 13);
-    let after = read(&server, &person, &task_key(1)).await;
-    assert_eq!(after["state"], "done");
-    assert_eq!(after["ended_at"], ended["ended_at"]);
-    assert_eq!(after["files"][0]["key"], file_key(1));
-    assert_eq!(
-        millis(&after["files"][0]["completed_at"]),
-        completed["completed_at"]
-    );
-    let reopened = set_status(&server, &agent, &task, "working").await;
-    assert_eq!(reopened["files"], after["files"]);
-    assert_eq!(read(&server, &person, &task_key(1)).await, reopened);
-    assert_eq!(register(&server, &agent, &task).await["key"], file_key(2));
+    let store = register(&server, &agent, &task, 1).await;
+    assert_problem(
+        server
+            .client
+            .post(format!("{}&sent=1", store["upload"].as_str().unwrap()))
+            .bearer_auth(agent["access_token"].as_str().unwrap())
+            .header("content-type", "application/octet-stream")
+            .body("x")
+            .send()
+            .await
+            .unwrap(),
+        StatusCode::BAD_REQUEST,
+        "validation.malformed",
+    )
+    .await;
     server.stop().await;
 }
 
 #[tokio::test]
-async fn register_agent_file_fails_when_caller_is_person() {
-    let (server, person, agent) = setup().await;
-    let task = create(&server, &agent, SPACE, "Agent only").await;
-    let bob = login(&server, "bob").await;
-    for tokens in [&person, &bob] {
-        for space in [SPACE, "missing"] {
-            assert_problem(
-                registration(
-                    &server,
-                    tokens,
-                    space,
-                    task["task_id"].as_str().unwrap(),
-                    json!({"file_name":"a", "summary":"b"}),
-                )
-                .await,
-                StatusCode::FORBIDDEN,
-                "auth.agent_required",
-            )
-            .await;
-            assert_problem(
-                completion(
-                    &server,
-                    tokens,
-                    space,
-                    task["task_id"].as_str().unwrap(),
-                    &file_key(1),
-                )
-                .await,
-                StatusCode::FORBIDDEN,
-                "auth.agent_required",
-            )
-            .await;
-        }
+async fn upload_part_refuses_fifth_open_upload() {
+    let (server, _, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Concurrent parts").await;
+    let mut held = Vec::new();
+    for _ in 0..4 {
+        let store = register(&server, &agent, &task, 4).await;
+        held.push(held_upload(&server, &agent, &store).await);
     }
+    let store = register(&server, &agent, &task, 4).await;
+    let response = upload(&server, &agent, &store, "next").await;
+    assert_eq!(response.headers()["retry-after"], "1");
+    assert_problem(
+        response,
+        StatusCode::TOO_MANY_REQUESTS,
+        "request.too_many_uploads",
+    )
+    .await;
+    let mut released = held.pop().unwrap();
+    released.write_all(b"done").await.unwrap();
+    assert!(
+        read_headers(&mut released)
+            .await
+            .starts_with("HTTP/1.1 200 ")
+    );
+    assert_eq!(
+        upload(&server, &agent, &store, "next").await.status(),
+        StatusCode::OK
+    );
+    drop(held);
     server.stop().await;
 }
 
 #[tokio::test]
-async fn register_agent_file_fails_when_file_name_is_too_long() {
+async fn upload_file_refuses_bad_parts_and_reports() {
+    let (server, _, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Refused stores").await;
+    assert_problem(
+        registration(
+            &server,
+            &agent,
+            SPACE,
+            task["task_id"].as_str().unwrap(),
+            json!({"name":"huge.bin","size":100_000_001,"description":"Too large"}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "file.too_large",
+    )
+    .await;
+    let store = register(&server, &agent, &task, 20 * MIB).await;
+    assert_part_limit(&server, &agent, &store).await;
+    assert_problem(
+        part(&server, &agent, &store, 0, vec![0; 65537]).await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "file.part_misaligned",
+    )
+    .await;
+    let small = register(&server, &agent, &task, 4).await;
+    assert_problem(
+        upload(&server, &agent, &small, "oversized").await,
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "file.larger_than_declared",
+    )
+    .await;
+    assert_problem(
+        upload(&server, &agent, &small, "next").await,
+        StatusCode::CONFLICT,
+        "file.store_ended",
+    )
+    .await;
+    let problem = assert_problem(
+        complete(&server, &agent, &store).await,
+        StatusCode::CONFLICT,
+        "file.store_incomplete",
+    )
+    .await;
+    assert!(problem["detail"].as_str().unwrap().contains("0 bytes"));
+    assert!(problem.get("received").is_none());
+    assert_wrong_store(&server, &agent, &task, &store).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn content_routes_take_namespace_callers_only() {
     let server = Server::start().await;
-    let (_, agent, task) = prepare(&server).await;
-    for (file, summary, field, code) in [
-        ("a".repeat(256), "Valid".to_owned(), "file_name", "too_long"),
-        (String::new(), "Valid".to_owned(), "file_name", "required"),
-        ("a".to_owned(), " ".to_owned(), "summary", "required"),
-        ("a".to_owned(), "x".repeat(501), "summary", "too_long"),
-        (
-            "\u{754c}".repeat(86),
-            "Valid".to_owned(),
-            "file_name",
-            "too_long",
-        ),
+    let (person, agent, task) = prepare(&server).await;
+    let store = register(&server, &agent, &task, 4).await;
+    assert_eq!(
+        upload(&server, &agent, &store, "next").await.status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        complete(&server, &agent, &store).await.status(),
+        StatusCode::CREATED
+    );
+    for caller in [&person, &agent] {
+        assert_eq!(
+            content(&server, caller, &store).await.status(),
+            StatusCode::OK
+        );
+    }
+    assert_other_namespace(&server, &person, &task, &store).await;
+    assert_eq!(
+        server
+            .client
+            .get(
+                store["upload"]
+                    .as_str()
+                    .unwrap()
+                    .split('?')
+                    .next()
+                    .unwrap()
+                    .replace("/upload", "/content")
+            )
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn upload_file_round_trips_on_s3() {
+    let object = object_store().await.unwrap();
+    let server = Server::configured(|config| {
+        config["storage"] = json!({"blob_store":"s3","s3":{"bucket":object.bucket(),"endpoint":object.endpoint(),
+            "region":object.region(),"access_key_id":object.access_key_id(),"secret_access_key":object.secret_access_key()}});
+    }).await;
+    let (person, agent, _) = prepare(&server).await;
+    round_trip(&server, &person, &agent).await;
+    server.stop().await;
+}
+
+async fn round_trip(server: &Server, person: &Value, agent: &Value) {
+    let task = create(server, agent, SPACE, "Multipart attachment").await;
+    let bytes = (0..11 * MIB + 100)
+        .map(|i| (i % 251) as u8)
+        .collect::<Vec<_>>();
+    let store = register(server, agent, &task, bytes.len()).await;
+    assert_eq!(store["outcome"], "done");
+    assert_eq!(store["state"], "open");
+    assert_eq!(store["version"], 1);
+    chrono::DateTime::parse_from_rfc3339(store["expires_at"].as_str().unwrap()).unwrap();
+    assert!(
+        store["upload"]
+            .as_str()
+            .unwrap()
+            .contains("/api/v1/namespaces/team/spaces/")
+    );
+    for offset in [0, 5 * MIB, 10 * MIB] {
+        let end = (offset + 5 * MIB).min(bytes.len());
+        let response = part(server, agent, &store, offset, bytes[offset..end].to_vec()).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.json::<Value>().await.unwrap()["received"], end);
+    }
+    let response = complete(server, agent, &store).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let file = response.json::<Value>().await.unwrap();
+    assert_eq!(file["size"], bytes.len());
+    assert_eq!(file["scanned"], false);
+    assert_eq!(
+        read(server, person, task["key"].as_str().unwrap()).await["files"][0]["id"],
+        file["id"]
+    );
+    let response = content(server, person, &store).await;
+    download::assert_attachment(&response, "application/octet-stream", bytes.len());
+    assert_eq!(response.bytes().await.unwrap(), bytes);
+}
+
+async fn part(
+    server: &Server,
+    agent: &Value,
+    store: &Value,
+    offset: usize,
+    bytes: Vec<u8>,
+) -> reqwest::Response {
+    server
+        .client
+        .post(format!(
+            "{}&offset={offset}",
+            store["upload"].as_str().unwrap()
+        ))
+        .bearer_auth(agent["access_token"].as_str().unwrap())
+        .header("content-type", "application/octet-stream")
+        .body(bytes)
+        .send()
+        .await
+        .unwrap()
+}
+
+async fn assert_inline_files(server: &Server, agent: &Value, task: &Value) {
+    for (name, bytes, encoding) in [
+        ("report.txt", b"hello".to_vec(), "utf-8"),
+        ("image.png", vec![7; MIB], "base64"),
     ] {
+        let encoded = if encoding == "utf-8" {
+            String::from_utf8(bytes.clone()).unwrap()
+        } else {
+            BASE64_STANDARD.encode(&bytes)
+        };
+        let response = registration(server, agent, SPACE, task["task_id"].as_str().unwrap(),
+            json!({"name":name,"size":bytes.len(),"description":"Inline","role":"supporting","text":"A rendition","content":encoded,"encoding":encoding})).await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let file = response.json::<Value>().await.unwrap();
+        assert_eq!(file["role"], "supporting");
+        assert_eq!(file["text"], "A rendition");
+        let response = request(
+            server,
+            agent,
+            Method::GET,
+            &format!(
+                "{}/files/{}/content",
+                namespace_space_path(SPACE),
+                file["id"].as_str().unwrap()
+            ),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(response.bytes().await.unwrap(), bytes);
+    }
+}
+
+async fn assert_inline_refusals(server: &Server, agent: &Value, task: &Value) {
+    for (fields, field) in [
+        (
+            json!({"content":BASE64_STANDARD.encode(vec![0;MIB+1]),"encoding":"base64","size":MIB+1}),
+            "content",
+        ),
+        (json!({"content":"?","encoding":"base64"}), "content"),
+        (json!({"content":"x"}), "encoding"),
+        (json!({"encoding":"utf-8"}), "content"),
+        (json!({"content":"x","encoding":"hex"}), "encoding"),
+        (json!({"content":"long","encoding":"utf-8"}), "content"),
+    ] {
+        let mut body = json!({"name":"bad.txt","size":1,"description":"Invalid inline"});
+        body.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
         let problem = assert_problem(
             registration(
-                &server,
-                &agent,
+                server,
+                agent,
                 SPACE,
                 task["task_id"].as_str().unwrap(),
-                json!({"file_name":file, "summary":summary}),
+                body,
             )
             .await,
-            StatusCode::BAD_REQUEST,
-            "request.invalid_body",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
         )
         .await;
         assert_eq!(problem["errors"][0]["field"], field);
-        assert_eq!(problem["errors"][0]["code"], code);
     }
-    let response = registration(
-        &server,
-        &agent,
-        SPACE,
-        task["task_id"].as_str().unwrap(),
-        json!({"file_name":"\u{754c}".repeat(85), "summary":"\u{754c}".repeat(500)}),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::CREATED);
-    let registered = response.json::<Value>().await.unwrap()["data"].clone();
-    upload_ok(&server, &registered, "").await;
-    assert_eq!(
-        complete(&server, &agent, &task, &file_key(1))
-            .await
-            .json::<Value>()
-            .await
-            .unwrap()["data"]["size"],
-        0
-    );
-    server.stop().await;
 }
 
-#[tokio::test]
-async fn register_agent_file_fails_when_task_belongs_to_another_party() {
-    let (server, person, agent) = setup().await;
-    let task = create(&server, &agent, SPACE, "Alice task").await;
-    register(&server, &agent, &task).await;
-    let bob = login(&server, "bob").await;
-    let bob_agent = authorize_for(&server, &bob, "Bob agent").await;
-    space_member(&server, &person, Method::POST, "contributor").await;
-    assert_refusals(
-        &server,
-        &bob_agent,
-        SPACE,
-        &task,
-        (StatusCode::FORBIDDEN, "space.permission_required"),
-    )
-    .await;
-    let own = create(&server, &bob_agent, SPACE, "Bob task").await;
-    space_member(&server, &person, Method::PATCH, "viewer").await;
-    assert_refusals(
-        &server,
-        &bob_agent,
-        SPACE,
-        &own,
-        (StatusCode::FORBIDDEN, "space.permission_required"),
-    )
-    .await;
-    space_member(&server, &person, Method::DELETE, "").await;
-    create_space(&server, &bob, "Other", "Bob space").await;
-    assert_refusals(
-        &server,
-        &bob_agent,
-        "other",
-        &task,
-        (StatusCode::NOT_FOUND, "task.not_found"),
-    )
-    .await;
-    assert_refusals(
-        &server,
-        &bob_agent,
-        "other",
-        &own,
-        (StatusCode::NOT_FOUND, "task.not_found"),
-    )
-    .await;
-    assert_refusals(
-        &server,
-        &bob_agent,
-        SPACE,
-        &task,
-        (StatusCode::NOT_FOUND, "space.not_found"),
-    )
-    .await;
-    server.stop().await;
-}
-
-async fn assert_refusals(
-    server: &Server,
-    tokens: &Value,
-    space: &str,
-    task: &Value,
-    expected: (StatusCode, &str),
-) {
-    let (status, code) = expected;
-    let id = task["task_id"].as_str().unwrap();
-    assert_problem(
-        registration(
-            server,
-            tokens,
-            space,
-            id,
-            json!({"file_name":"a", "summary":"b"}),
-        )
-        .await,
-        status,
-        code,
-    )
-    .await;
-    assert_problem(
-        completion(server, tokens, space, id, &file_key(1)).await,
-        status,
-        code,
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn upload_file_releases_slot_when_upload_stalls() {
-    let server = Server::configured(|config| {
-        config["upload_concurrency_limit"] = json!(1);
-        config["upload_idle_timeout_seconds"] = json!(3);
-    })
-    .await;
-    let (_, agent, task) = prepare(&server).await;
-    let first = register(&server, &agent, &task).await;
-    let second = register(&server, &agent, &task).await;
-    let mut stalled = raw_upload(
-        &server,
-        first["upload_url"].as_str().unwrap(),
-        "Content-Length: 4\r\nConnection: close\r\n",
-    )
-    .await;
-    assert!(
-        read_headers(&mut stalled)
-            .await
-            .starts_with("HTTP/1.1 100 Continue")
-    );
-    stalled.write_all(b"a").await.unwrap();
-    assert_problem(
-        upload(&server, &second, "next").await,
-        StatusCode::SERVICE_UNAVAILABLE,
-        "file.upload_limit",
-    )
-    .await;
-    let mut response = String::new();
-    timeout(TEST_TIMEOUT, stalled.read_to_string(&mut response))
-        .await
+async fn assert_wrong_store(server: &Server, agent: &Value, task: &Value, store: &Value) {
+    let other = register(server, agent, task, 4).await;
+    let wrong = store["upload"]
+        .as_str()
         .unwrap()
-        .unwrap();
-    assert!(response.starts_with("HTTP/1.1 400"));
-    assert!(response.contains("application/problem+json"));
-    assert_eq!(
-        serde_json::from_str::<Value>(response.split_once("\r\n\r\n").unwrap().1).unwrap()["code"],
-        "file.interrupted"
+        .replace(store["id"].as_str().unwrap(), other["id"].as_str().unwrap());
+    let wrong = wrong.replace(
+        &format!("store={}", other["id"].as_str().unwrap()),
+        &format!("store={}", store["id"].as_str().unwrap()),
     );
-    upload_ok(&server, &second, "next").await;
-    upload_ok(&server, &first, "done").await;
-    assert_eq!(
-        complete(&server, &agent, &task, &file_key(1))
-            .await
-            .status(),
-        StatusCode::OK
-    );
-    assert_eq!(
-        complete(&server, &agent, &task, &file_key(2))
-            .await
-            .status(),
-        StatusCode::OK
-    );
-    assert_eq!(
-        read(&server, &agent, &task_key(1)).await["files"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2
-    );
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn complete_agent_file_fails_when_file_exceeds_size_limit() {
-    let server = Server::start().await;
-    let (person, agent, task) = prepare(&server).await;
-    let registration = register(&server, &agent, &task).await;
-    upload_ok(&server, &registration, "12345").await;
-
-    let directory = server.stop().await;
-    let server = Server::restart_configured(directory, |config| {
-        config["upload_size_limit_bytes"] = json!(4)
-    })
-    .await;
     assert_problem(
-        complete(&server, &agent, &task, &file_key(1)).await,
-        StatusCode::CONFLICT,
-        "agent_file.too_large",
+        server
+            .client
+            .post(format!("{wrong}&offset=0"))
+            .bearer_auth(agent["access_token"].as_str().unwrap())
+            .header("content-type", "application/octet-stream")
+            .body("next")
+            .send()
+            .await
+            .unwrap(),
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
     )
     .await;
-    assert_eq!(
-        read(&server, &person, &task_key(1)).await["files"],
-        json!([])
-    );
+}
+
+async fn assert_other_namespace(server: &Server, person: &Value, task: &Value, store: &Value) {
+    let outside = store["upload"]
+        .as_str()
+        .unwrap()
+        .replace("/namespaces/team/", "/namespaces/alice/");
+    for (url, body) in [
+        (format!("{outside}&offset=0"), Some("next")),
+        (
+            outside
+                .split('?')
+                .next()
+                .unwrap()
+                .replace("/upload", "/content"),
+            None,
+        ),
+    ] {
+        let response = if let Some(body) = body {
+            server
+                .client
+                .post(url)
+                .header("content-type", "application/octet-stream")
+                .body(body)
+        } else {
+            server.client.get(url)
+        }
+        .bearer_auth(person["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+        assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
+    }
     assert_problem(
         request(
-            &server,
-            &person,
-            Method::GET,
-            &format!("{}/files/{}/url", space_path("team"), file_key(1)),
-            Value::Null,
+            server,
+            person,
+            Method::POST,
+            &format!(
+                "/v1/namespaces/alice/spaces/{SPACE}/tasks/{}/upload",
+                task["task_id"].as_str().unwrap()
+            ),
+            json!({"name":"x","size":0,"description":"Other namespace"}),
         )
         .await,
         StatusCode::NOT_FOUND,
-        "agent_file.not_found",
+        "not_found.generic",
     )
     .await;
-    assert_problem(
-        complete(&server, &agent, &task, &file_key(1)).await,
-        StatusCode::CONFLICT,
-        "agent_file.refused",
+}
+
+async fn assert_part_limit(server: &Server, agent: &Value, store: &Value) {
+    let mut stream = raw_upload(
+        server,
+        agent,
+        store["upload"].as_str().unwrap(),
+        "Content-Length: 8388609\r\nConnection: close\r\n",
     )
     .await;
-    server.stop().await;
+    let headers = read_headers(&mut stream).await;
+    assert!(headers.starts_with("HTTP/1.1 413 "), "{headers}");
+    let mut body = Vec::new();
+    stream.read_to_end(&mut body).await.unwrap();
+    let problem: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(problem["code"], "validation.payload_too_large");
 }

@@ -1,8 +1,8 @@
 use lorebay_core::{
-    Caller, CheckpointContent, LibraryState, Page, TaskRead, TaskTarget, TaskTitle, add_checkpoint,
-    change_task, claim_task, complete_agent_file, create_task, get_agent_file_download_url,
-    list_spaces, list_tasks, plan_task, prepare_agent_file_completion, read_task,
-    register_agent_file, release_task,
+    Caller, CheckpointContent, FileStreams, LibraryState, NewAgentFileStore, Page, StoreReport,
+    TaskRead, TaskTarget, TaskTitle, add_checkpoint, change_task, claim_task, create_task,
+    get_agent_file_download, list_spaces, list_tasks, plan_task, read_task, release_task,
+    report_agent_file, start_agent_file_store,
 };
 use rmcp::model::CallToolResult;
 use serde::Serialize;
@@ -16,6 +16,7 @@ mod knowledge;
 
 pub(super) async fn call(
     state: &LibraryState,
+    streams: &FileStreams,
     caller: &Caller,
     name: ToolName,
     arguments: Arguments,
@@ -46,10 +47,10 @@ pub(super) async fn call(
             )
         }
         ToolName::AddCheckpoint => append(state, caller, &arguments).await,
-        ToolName::CreateAgentFile => register(state, caller, &arguments).await,
-        ToolName::CompleteAgentFile => complete(state, caller, &arguments).await,
+        ToolName::CreateAgentFile => register(state, streams, caller, &arguments).await,
+        ToolName::CompleteAgentFile => complete(state, streams, caller, &arguments).await,
         ToolName::GetAgentFileUrl => value(
-            get_agent_file_download_url(
+            get_agent_file_download(
                 state,
                 caller,
                 &arguments.string("space")?,
@@ -73,31 +74,44 @@ pub(super) async fn call(
 
 async fn register(
     state: &LibraryState,
+    streams: &FileStreams,
     caller: &Caller,
     arguments: &Arguments,
 ) -> Result<Value, ToolError> {
     let task_id = arguments.string("task_id")?;
-    let input = arguments.agent_file()?;
-    let registration = state
-        .run_write(async |write| register_agent_file(write, caller, target(&task_id), input).await)
+    let input = NewAgentFileStore {
+        file: arguments.agent_file()?,
+        size: arguments.unsigned("size")?,
+    };
+    let store = state
+        .run_write(async |write| {
+            start_agent_file_store(write, streams, caller, target(&task_id), input).await
+        })
         .await?;
-    value(registration.issue_upload(state).await?)
+    value(store)
 }
 
 async fn complete(
     state: &LibraryState,
+    streams: &FileStreams,
     caller: &Caller,
     arguments: &Arguments,
 ) -> Result<Value, ToolError> {
-    let task_id = arguments.string("task_id")?;
-    let key = arguments.string("key")?;
-    let prepared = prepare_agent_file_completion(state, caller, target(&task_id), &key).await?;
-    let completion = state
-        .run_write(async |write| {
-            complete_agent_file(write, caller, target(&task_id), prepared).await
-        })
-        .await?;
-    value(completion.into_result()?)
+    let store = arguments.string("store_id")?;
+    let sent = arguments.unsigned("sent")?;
+    value(
+        report_agent_file(
+            state,
+            streams,
+            caller,
+            StoreReport {
+                at: None,
+                store: &store,
+                sent,
+            },
+        )
+        .await?,
+    )
 }
 
 async fn create(

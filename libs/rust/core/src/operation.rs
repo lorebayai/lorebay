@@ -2,7 +2,6 @@ use std::collections::HashSet;
 use std::fmt;
 use std::result::Result;
 use std::sync::Arc;
-use std::time::Duration;
 
 use anyhow::Result as InterfaceResult;
 use futures_util::future::BoxFuture;
@@ -13,9 +12,9 @@ use uuid::Uuid;
 
 use crate::{
     AllowAll, Allowance, CallContext, CallOperation, CallTarget, CallerError, CallerPolicy,
-    Entitlements, EventLog, EventWake, FileStorage, OperationWriteRecord, PendingFileDeletions,
-    RecordRef, Refs, SpaceRole, StoreAsk, TenantError, TenantKind, WriteAsk, WriteOutcome,
-    append_write_events, lock_tenant_for_write, require_live_tenant, space_of_target,
+    Entitlements, EventLog, EventWake, OperationWriteRecord, RecordRef, Refs, SpaceRole, StoreAsk,
+    TenantError, TenantKind, WriteAsk, WriteOutcome, append_write_events, lock_tenant_for_write,
+    require_live_tenant, space_of_target,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
@@ -79,10 +78,6 @@ pub struct LibrarySettings {
     pub server_name: String,
     pub server_version: String,
     pub authorization_server: String,
-    pub upload_size_limit: u64,
-    pub upload_url_lifetime: Duration,
-    pub download_url_lifetime: Duration,
-    pub inline_content_types: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -93,7 +88,6 @@ pub struct LibraryState {
     database: Arc<dyn DatabaseTransactions>,
     entitlements: Arc<dyn Entitlements>,
     events: EventLog,
-    pub(crate) storage: Arc<dyn FileStorage>,
 }
 
 impl LibraryState {
@@ -105,7 +99,6 @@ impl LibraryState {
             database: interfaces.database,
             entitlements: interfaces.entitlements,
             events: interfaces.events,
-            storage: interfaces.storage,
         }
     }
 
@@ -146,21 +139,15 @@ impl LibraryState {
                 return Err(error);
             }
         };
-        self.finish_write(
-            transaction,
-            &outcome.records,
-            Some(outcome.pending_deletions),
-        )
-        .await?;
+        self.finish_write(transaction, &outcome.records).await?;
         Ok(outcome.value)
     }
 
-    /// Appends the records' events, commits the host's original transaction, then performs its pending byte deletions; a failed append abandons the transaction.
+    /// Appends the records' events and commits the host's original transaction; a failed append abandons the transaction.
     pub async fn finish_write(
         &self,
         transaction: DatabaseTransaction,
         records: &[OperationWriteRecord],
-        pending: Option<PendingFileDeletions>,
     ) -> InterfaceResult<()> {
         if let Err(error) = append_write_events(self, &transaction, records).await {
             if let Err(cause) = self.database.abandon_write(transaction).await {
@@ -173,13 +160,6 @@ impl LibraryState {
             .map(OperationWriteRecord::as_record)
             .collect();
         self.database.commit_write(transaction, &records).await?;
-        if let Some(pending) = pending {
-            for location in pending.locations {
-                if let Err(cause) = self.storage.delete(&location).await {
-                    tracing::warn!(%cause, %location, "could not delete stored file");
-                }
-            }
-        }
         Ok(())
     }
 
@@ -200,7 +180,6 @@ impl LibraryState {
             caller: None,
             caller_policy_asked: None,
             records: Vec::new(),
-            delete: Vec::new(),
         };
         let value = write(&mut context).await?;
         if !matches!(context.progress, WriteProgress::Completed) {
@@ -209,9 +188,6 @@ impl LibraryState {
         Ok(WriteOutcome {
             value,
             records: context.records,
-            pending_deletions: PendingFileDeletions {
-                locations: context.delete,
-            },
         })
     }
 
@@ -310,7 +286,6 @@ pub struct LibraryInterfaces {
     pub entitlements: Arc<dyn Entitlements>,
     #[builder(default = EventLog::new(Vec::new(), EventWake::default()))]
     pub events: EventLog,
-    pub storage: Arc<dyn FileStorage>,
 }
 
 #[derive(Clone, Copy)]
@@ -396,7 +371,6 @@ pub struct Write<'a> {
     records: Vec<OperationWriteRecord>,
     caller: Option<Caller>,
     caller_policy_asked: Option<AskedCall>,
-    pub(crate) delete: Vec<String>,
 }
 
 impl Write<'_> {

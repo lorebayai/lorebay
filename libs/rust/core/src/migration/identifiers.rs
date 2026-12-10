@@ -26,6 +26,7 @@ pub(super) enum SpaceAgentFile {
     Number,
     Received,
     RefusedAt,
+    Role,
     Scanned,
     Size,
     SpaceId,
@@ -33,6 +34,7 @@ pub(super) enum SpaceAgentFile {
     Summary,
     Table,
     TaskId,
+    Text,
 }
 
 #[derive(DeriveIden)]

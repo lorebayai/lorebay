@@ -142,7 +142,7 @@ fn public_families(bases: &Bases) -> Vec<(&Url, String)> {
         })
         .map(|path| (&bases.api, join(&bases.api, path)))
         .chain(
-            ["/oauth/authorize", "/sign-in/code", "/files/{location}"]
+            ["/oauth/authorize", "/sign-in/code"]
                 .into_iter()
                 .map(|path| (&bases.web, join(&bases.web, path))),
         )

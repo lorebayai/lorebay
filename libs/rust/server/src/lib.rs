@@ -5,8 +5,6 @@ pub use builder::*;
 pub use command::*;
 pub use config::*;
 pub use host_route::*;
-// TODO(#350): replace the URL-based store with BlobStore.
-pub use local_files::*;
 pub use migration::*;
 pub use migrations::*;
 pub use org_directory::*;
@@ -34,7 +32,6 @@ mod host_route;
 mod jobs;
 mod library;
 mod listeners;
-mod local_files;
 mod migration;
 mod migrations;
 mod org_directory;

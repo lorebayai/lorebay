@@ -17,7 +17,7 @@ on, it creates or renames the org at start, with or without a users file.
 Org changes commit through Core's `finish_write` with their full records; an
 unchanged org forwards an empty batch. A `users_file` requires
 `users_file_accounts` (and no custom `account_store`) to provision and sync.
-`consent_pages` gives embedded host pages; `LocalDirectory` stores files by URL.
+`consent_pages` gives embedded host pages. Shared `FileStreams` seal content.
 `jobs` adds host jobs using configured leases and opened parts from the context.
 `mcp_server_name` sets the MCP server name, which defaults to `Lorebay`.
 
@@ -56,7 +56,7 @@ moon run libs/rust/server:entities-check
 | `database_url` | Required | Secret file-backed SQLite or Postgres URL (TCP host or Unix socket) |
 | `data_directory` | `data` | Signing keys and local file storage |
 | `web_process_url` | None | HTTP(S) upstream origin (default ports normalize) for streamed Public web fallback; unset forwards nothing; native consent page, health and API/MCP win; Internal/Render never forward |
-| `bases.web` | `http://127.0.0.1:8080` | Public web and signed-file base; omission logs one notice |
+| `bases.web` | `http://127.0.0.1:8080` | Public web base; omission logs one notice |
 | `bases.api` | Web origin + `/api` | Web API `/v1`, OAuth protocol and issuer base |
 | `bases.mcp` | Web origin + `/mcp` | MCP endpoint and allowed Origin |
 | `bases.previews` | None | Optional preview base; omission serves native `/previews` beneath web |
@@ -64,9 +64,6 @@ moon run libs/rust/server:entities-check
 | `org.name`, `org.slug` | `Team`, `team` | Name and slug of the bootstrap org |
 | `org.bootstrap` | `true` | Creates or renames the org at start; off refuses a users file |
 | `identity` | 900s access tokens, 2592000s refresh tokens | Required `hash_key` (64 lowercase hex characters, shared across processes); token lifetimes, sign-in and registration limits |
-| `upload_url_lifetime_seconds` | `900` | Upload and download URL lifetime |
-| `upload_size_limit_bytes` | `5000000000` | Maximum upload size |
-| `upload_concurrency_limit`, `upload_idle_timeout_seconds` | `4`, `30` | Concurrent uploads and upload read timeout |
 | `release.<surface>` | On, except `personal_spaces` | Overrides for Core and host surfaces; unknown names are ignored and logged |
 | `audit` | `false` | On keeps an audit log for every org; a Personal namespace keeps none |
 | `storage` | Local key file under the data directory | Key file, object root and S3 settings |

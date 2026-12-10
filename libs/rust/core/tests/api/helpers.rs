@@ -1,7 +1,6 @@
-use std::collections::HashMap;
 use std::env;
 use std::panic::{AssertUnwindSafe, resume_unwind};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -10,30 +9,28 @@ use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
-    AgentFileCompleted, AgentFileError, AgentFileRegistered, AgentFileRegistration, AllowAll,
+    AgentFileCompleted, AgentFileError, AgentFileName, AgentFileStore, AgentFileSummary, AllowAll,
     Caller, CallerPolicy, CallerResolver, CheckpointAdded, CreatedTask, DatabaseTransactions,
-    DownloadRequest, DownloadSpec, Entitlements, FileStorage, LibraryInterfaces, LibrarySettings,
-    LibraryState, NewAgentFile, NewSpace, NewTenant, OperationWriteRecord, PageOptions,
-    PersonDetails, RecordRef, Refs, Space, SpaceError, SpaceReference, TaskFilters, TaskInclude,
-    TaskRead, TaskTarget, TaskTitle, Tenant, TenantDetails, TenantError, TenantKind, UploadRequest,
-    UploadSpec, Write, WriteRecord, WriteScope, add_checkpoint, add_person, complete_agent_file,
-    create_space, create_task, create_tenant, delete_agent_file, prepare_agent_file_completion,
-    read_task, register_agent_file,
+    Entitlements, FileAt, FileStreams, LibraryInterfaces, LibrarySettings, LibraryState,
+    NewAgentFile, NewAgentFileStore, NewSpace, NewTenant, OperationWriteRecord, PageOptions,
+    PersonDetails, Space, SpaceError, SpaceReference, StorePart, StoreReport, TaskFilters,
+    TaskInclude, TaskRead, TaskTarget, TaskTitle, Tenant, TenantDetails, TenantError, TenantKind,
+    Write, WriteRecord, WriteScope, add_checkpoint, add_person, create_space, create_task,
+    create_tenant, delete_agent_file, put_agent_file_part, read_task, report_agent_file,
+    start_agent_file_store,
 };
 use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions};
 use lorebay_storage::{ErasureRegistry, purge_functions};
 use lorebay_testkit::database::{postgres, sqlite};
-use lorebay_types::Secret;
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, JoinType, Query};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DatabaseTransaction,
-    IsolationLevel, Order, SqliteTransactionMode, TransactionOptions, TransactionTrait,
+    IsolationLevel, SqliteTransactionMode, TransactionOptions, TransactionTrait,
 };
 use sea_orm_migration::{MigrationTrait, MigratorTrait, SchemaManager, async_trait};
 use tokio::sync::{Notify, Semaphore, mpsc};
 use tokio::task::{JoinHandle, yield_now};
 use tokio::time::{sleep, timeout};
-use uuid::Uuid;
 
 use super::agent_file_stores::support::{StoreFixture, blob_streams};
 
@@ -54,7 +51,8 @@ pub const POSTGRES_CONNECTIONS: usize = 6;
 pub struct Fixture {
     pub database: DatabaseConnection,
     pub state: LibraryState,
-    pub storage: Arc<Files>,
+    pub streams: FileStreams,
+    _directory: super::agent_file_stores::support::Directory,
     pub registry: ErasureRegistry,
     pub agent: Caller,
     pub person: Caller,
@@ -96,7 +94,7 @@ impl Fixture {
     }
 
     pub fn state_with(&self, gates: Gates) -> LibraryState {
-        state(self.database.clone(), self.storage.clone(), gates)
+        state(self.database.clone(), gates)
     }
 
     pub fn recording_state(&self, records: &Records) -> LibraryState {
@@ -107,7 +105,7 @@ impl Fixture {
     }
 
     pub fn state_on(&self, database: &DatabaseConnection, gates: Gates) -> LibraryState {
-        state(database.clone(), self.storage.clone(), gates)
+        state(database.clone(), gates)
     }
 
     pub fn state_reporting_pid(&self) -> (LibraryState, mpsc::UnboundedReceiver<i32>) {
@@ -263,7 +261,7 @@ pub async fn with_postgres(run: impl AsyncFnOnce(&Fixture)) {
         .unwrap();
         let result = AssertUnwindSafe(async {
             Migrator::up(&database, None).await.unwrap();
-            let fixture = fixture(database.clone());
+            let fixture = fixture(database.clone(), &test_database.url()).await;
             initialize_tenant(&fixture).await;
             run(&fixture).await;
         })
@@ -298,9 +296,21 @@ pub async fn with_sqlite(run: impl AsyncFnOnce(&Fixture, &Fixture)) {
     let other = Database::connect(options).await.unwrap();
     Migrator::up(&database, None).await.unwrap();
     let result = AssertUnwindSafe(async {
-        let fixture = fixture(database.clone());
+        let fixture = fixture(
+            database.clone(),
+            &format!("sqlite://{}?mode=rwc", file.path().display()),
+        )
+        .await;
         initialize_tenant(&fixture).await;
-        run(&fixture, &self::fixture(other.clone())).await;
+        run(
+            &fixture,
+            &self::fixture(
+                other.clone(),
+                &format!("sqlite://{}?mode=rwc", file.path().display()),
+            )
+            .await,
+        )
+        .await;
     })
     .catch_unwind()
     .await;
@@ -445,99 +455,6 @@ impl Gate {
 
 pub type Records = Arc<Mutex<Vec<Vec<OperationWriteRecord>>>>;
 
-#[derive(Default)]
-pub struct Files {
-    files: Mutex<HashMap<String, Vec<u8>>>,
-    delete_gate: Mutex<Option<Arc<Gate>>>,
-    fail_delete: AtomicBool,
-    deletes: AtomicUsize,
-}
-
-impl Files {
-    pub fn pause_delete(&self, gate: Arc<Gate>) {
-        *self.delete_gate.lock().unwrap() = Some(gate);
-    }
-
-    pub fn fail_next_delete(&self) {
-        self.fail_delete.store(true, Ordering::Relaxed);
-    }
-
-    pub fn deletes(&self) -> usize {
-        self.deletes.load(Ordering::Relaxed)
-    }
-
-    pub fn upload(&self, registration: &AgentFileRegistered, bytes: &[u8]) -> String {
-        let location = registration.upload.url.expose().clone();
-        let old = self
-            .files
-            .lock()
-            .unwrap()
-            .insert(location.clone(), bytes.to_vec());
-        assert!(old.is_none());
-        location
-    }
-
-    pub fn contains(&self, location: &str, bytes: &[u8]) -> bool {
-        self.files
-            .lock()
-            .unwrap()
-            .get(location)
-            .is_some_and(|stored| stored == bytes)
-    }
-}
-
-impl FileStorage for Files {
-    fn upload_url<'a>(&'a self, request: UploadSpec<'a>) -> BoxFuture<'a, Result<UploadRequest>> {
-        Box::pin(async move {
-            Ok(UploadRequest {
-                method: "PUT".to_owned(),
-                url: Secret::from(request.location.to_owned()),
-                headers: [("If-None-Match".to_owned(), "*".to_owned())].into(),
-                expires_at: 0,
-            })
-        })
-    }
-
-    fn download_url<'a>(
-        &'a self,
-        request: DownloadSpec<'a>,
-    ) -> BoxFuture<'a, Result<DownloadRequest>> {
-        Box::pin(async move {
-            Ok(DownloadRequest {
-                url: Secret::from(request.location.to_owned()),
-                expires_at: 0,
-            })
-        })
-    }
-
-    fn size<'a>(&'a self, location: &'a str) -> BoxFuture<'a, Result<Option<u64>>> {
-        Box::pin(async move {
-            Ok(self
-                .files
-                .lock()
-                .unwrap()
-                .get(location)
-                .map(|bytes| bytes.len() as u64))
-        })
-    }
-
-    fn delete<'a>(&'a self, location: &'a str) -> BoxFuture<'a, Result<()>> {
-        Box::pin(async move {
-            self.deletes.fetch_add(1, Ordering::Relaxed);
-            let gate = self.delete_gate.lock().unwrap().take();
-            if let Some(gate) = gate {
-                gate.hold().await?;
-            }
-            anyhow::ensure!(
-                !self.fail_delete.swap(false, Ordering::Relaxed),
-                "storage deletion failed"
-            );
-            self.files.lock().unwrap().remove(location);
-            Ok(())
-        })
-    }
-}
-
 struct NoIdentity;
 
 impl CallerResolver for NoIdentity {
@@ -660,71 +577,110 @@ pub async fn new_task(state: &LibraryState, caller: &Caller, title: &str) -> Cre
 
 pub async fn register(
     state: &LibraryState,
+    streams: &FileStreams,
     caller: &Caller,
     task: &CreatedTask,
-) -> AgentFileRegistered {
+) -> AgentFileStore {
     state
         .run_write(async |write| {
-            register_agent_file(
+            start_agent_file_store(
                 write,
+                streams,
                 caller,
                 target(task),
-                NewAgentFile {
-                    file_name: "report.txt".to_owned().try_into().unwrap(),
-                    summary: "Result".to_owned().try_into().unwrap(),
+                NewAgentFileStore {
+                    file: agent_file_input(),
+                    size: 6,
                 },
             )
             .await
         })
         .await
         .unwrap()
-        .issue_upload(state)
-        .await
-        .unwrap()
+}
+
+pub async fn put(fixture: &Fixture, file: &AgentFileStore, bytes: &[u8]) {
+    put_agent_file_part(
+        &fixture.state,
+        &fixture.streams,
+        &fixture.agent,
+        StorePart {
+            at: FileAt {
+                space: SPACE,
+                file: &file.id,
+            },
+            store: &file.id,
+            offset: 0,
+        },
+        super::agent_file_stores::support::body(bytes.to_vec()),
+    )
+    .await
+    .unwrap();
 }
 
 pub async fn finish_registration(
     fixture: &Fixture,
     task: &CreatedTask,
-    registration: AgentFileRegistration,
-) -> AgentFileRegistered {
-    let file = registration.issue_upload(&fixture.state).await.unwrap();
-    fixture.storage.upload(&file, b"result");
-    complete(&fixture.state, &fixture.agent, target(task), &file.key)
-        .await
-        .unwrap();
+    file: AgentFileStore,
+) -> AgentFileStore {
+    put(fixture, &file, b"result").await;
+    complete(
+        &fixture.state,
+        &fixture.streams,
+        &fixture.agent,
+        target(task),
+        &file.id,
+    )
+    .await
+    .unwrap();
     file
 }
 
 pub async fn complete(
     state: &LibraryState,
+    streams: &FileStreams,
     caller: &Caller,
-    target: TaskTarget<'_>,
-    key: &str,
+    _target: TaskTarget<'_>,
+    store: &str,
 ) -> Result<AgentFileCompleted, AgentFileError> {
-    let prepared = prepare_agent_file_completion(state, caller, target, key).await?;
-    state
-        .run_write(async |write| complete_agent_file(write, caller, target, prepared).await)
-        .await?
-        .into_result()
+    report_agent_file(
+        state,
+        streams,
+        caller,
+        StoreReport {
+            at: None,
+            store,
+            sent: 6,
+        },
+    )
+    .await
 }
 
 pub fn spawn_completion(
     state: LibraryState,
+    streams: &FileStreams,
     caller: &Caller,
     task: &CreatedTask,
-    key: &str,
+    store: &str,
 ) -> JoinHandle<Result<AgentFileCompleted, AgentFileError>> {
+    let streams = streams.clone();
     let caller = caller.clone();
     let task = task.clone();
-    let key = key.to_owned();
-    tokio::spawn(async move { complete(&state, &caller, target(&task), &key).await })
+    let store = store.to_owned();
+    tokio::spawn(async move { complete(&state, &streams, &caller, target(&task), &store).await })
 }
 
 pub fn agent_file_input() -> NewAgentFile {
-    NewAgentFile {
-        file_name: "report.txt".to_owned().try_into().unwrap(),
-        summary: "Result".to_owned().try_into().unwrap(),
+    NewAgentFile::builder()
+        .file_name(AgentFileName::try_from("report.txt".to_owned()).unwrap())
+        .summary(AgentFileSummary::try_from("Result".to_owned()).unwrap())
+        .build()
+}
+
+pub fn agent_file_store_input() -> NewAgentFileStore {
+    NewAgentFileStore {
+        file: agent_file_input(),
+        size: 6,
     }
 }
 
@@ -825,8 +781,12 @@ async fn connect(url: &str, connections: u32) -> Result<DatabaseConnection> {
     Ok(Database::connect(options).await?)
 }
 
-fn fixture(database: DatabaseConnection) -> Fixture {
-    let storage = Arc::new(Files::default());
+async fn fixture(database: DatabaseConnection, url: &str) -> Fixture {
+    let runtime =
+        RuntimeDatabase::connect(&DatabaseOptions::from_url(url.to_owned().into()).unwrap())
+            .await
+            .unwrap();
+    let (streams, directory, _service) = blob_streams(&runtime, "local").await;
     let person = Caller {
         person_id: PERSON_ID.to_owned(),
         agent_name: None,
@@ -837,19 +797,19 @@ fn fixture(database: DatabaseConnection) -> Fixture {
         agent_name: Some("research".to_owned()),
         ..person.clone()
     };
-    let state = state(database.clone(), storage.clone(), Gates::default());
+    let state = state(database.clone(), Gates::default());
     Fixture {
         database,
         state,
-        storage,
+        streams,
+        _directory: directory,
         registry: ErasureRegistry::new(purge_functions(), Vec::new()).unwrap(),
         agent,
         person,
     }
 }
 
-fn state(database: DatabaseConnection, storage: Arc<Files>, mut gates: Gates) -> LibraryState {
-    let lifetime = Duration::from_secs(30);
+fn state(database: DatabaseConnection, mut gates: Gates) -> LibraryState {
     let caller_policy = gates
         .caller_policy
         .take()
@@ -867,7 +827,6 @@ fn state(database: DatabaseConnection, storage: Arc<Files>, mut gates: Gates) ->
             commits: AtomicUsize::new(0),
         }))
         .entitlements(entitlements)
-        .storage(storage)
         .build();
     LibraryState::new(
         LibrarySettings::builder()
@@ -876,10 +835,6 @@ fn state(database: DatabaseConnection, storage: Arc<Files>, mut gates: Gates) ->
             .server_name("test".to_owned())
             .server_version("0".to_owned())
             .authorization_server("http://localhost".to_owned())
-            .upload_size_limit(100_u64)
-            .upload_url_lifetime(lifetime)
-            .download_url_lifetime(lifetime)
-            .inline_content_types(Vec::new())
             .build(),
         interfaces,
     )
@@ -905,46 +860,6 @@ pub fn assert_record_refs(records: &Records, tenant: &str, kind: &str) {
     assert_eq!(record.scope, WriteScope::Tenant(tenant.to_owned()));
     assert_eq!(record.refs[0].record.as_ref().unwrap().kind, kind);
     assert!(record.refs[0].space_id.is_some());
-}
-
-pub async fn known_file_refs(fixture: &Fixture) -> Vec<(String, Refs)> {
-    let file = Alias::new("space_agent_file");
-    let space = Alias::new("space");
-    let rows = fixture
-        .database
-        .query_all(
-            Query::select()
-                .columns(
-                    ["id", "space_id", "task_id"].map(|column| (file.clone(), Alias::new(column))),
-                )
-                .column((space.clone(), Alias::new("tenant_id")))
-                .from(file.clone())
-                .join(
-                    JoinType::InnerJoin,
-                    space.clone(),
-                    Expr::col((file.clone(), Alias::new("space_id")))
-                        .equals((space, Alias::new("id"))),
-                )
-                .order_by((file, Alias::new("number")), Order::Asc),
-        )
-        .await
-        .unwrap();
-    rows.into_iter()
-        .map(|row| {
-            let id = row.try_get_by_index::<Uuid>(0).unwrap();
-            let space = row.try_get_by_index::<Uuid>(1).unwrap();
-            let task = row.try_get_by_index::<Uuid>(2).unwrap();
-            let tenant = row.try_get_by_index::<Uuid>(3).unwrap();
-            (
-                tenant.to_string(),
-                Refs::builder()
-                    .space_id(Some(space))
-                    .record(Some(RecordRef::builder().kind("file").id(id).build()))
-                    .outermost(Some(RecordRef::builder().kind("task").id(task).build()))
-                    .build(),
-            )
-        })
-        .collect()
 }
 
 #[expect(
@@ -1008,7 +923,7 @@ async fn with_blob_store(backend: &str, kind: &str, run: &impl AsyncFn(&StoreFix
     for migration in lorebay_jobs::migrations() {
         migration.up(&manager).await.unwrap();
     }
-    let fixture = fixture(connection.clone());
+    let fixture = fixture(connection.clone(), &url).await;
     initialize_tenant(&fixture).await;
     let runtime = RuntimeDatabase::connect(&DatabaseOptions::from_url(url.into()).unwrap())
         .await

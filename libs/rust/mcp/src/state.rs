@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use rmcp::transport::StreamableHttpService;
 use rmcp::transport::streamable_http_server::session::never::NeverSessionManager;
 
-use lorebay_core::LibraryState;
+use lorebay_core::{FileStreams, LibraryState};
 use lorebay_types::{Parts, Released};
 
 use crate::registry::ToolRegistry;
@@ -32,7 +32,14 @@ pub fn state(parts: &Parts) -> Result<McpState> {
     let released = parts.get::<Released>().context("missing Released")?;
     let host_tools = parts.get::<Vec<McpTool>>().unwrap_or_default();
     let tools = Arc::new(ToolRegistry::new(host_tools)?);
-    let transport = transport(&library, tools, released, REQUEST_CARD_DISPLAY_NAME)?;
+    let streams = parts.get::<FileStreams>().context("missing FileStreams")?;
+    let transport = transport(
+        &library,
+        streams,
+        tools,
+        released,
+        REQUEST_CARD_DISPLAY_NAME,
+    )?;
     Ok(McpState { library, transport })
 }
 

@@ -128,6 +128,15 @@ impl ToolError {
 
 impl From<AgentFileError> for ToolError {
     fn from(error: AgentFileError) -> Self {
+        if let Some(retry_after) = error.retry_after() {
+            return Self::operation(
+                "storage.keys_unavailable",
+                format!(
+                    "Couldn't open this file. Try again in a moment. Retry after {} seconds.",
+                    retry_after.as_secs()
+                ),
+            );
+        }
         Self::from_operation(error.code(), error)
     }
 }

@@ -51,11 +51,11 @@ host descriptor before operations. The runner owns locking, commit and rollback.
 The root [CHANGELOG.md](../../../CHANGELOG.md) lists what changed.
 
 `run_write` runs one operation and forwards its complete ordered records. For a
-handed transaction, retain the outcome and call `finish_write` with its records
-and pending deletions; a host with no Core change passes empty collections. The
-finalizer deletes bytes only after commit. Records carry the target scope and
-per-object containment; true no-ops give none. File-row deletion records each
-file's real refs.
+handed transaction, retain the outcome and call `finish_write` with its records;
+a host with no Core change passes an empty collection. File and task deletions
+record durable bytes rows in the deleting write; storage jobs purge them.
+Records carry the target scope and per-object containment; true no-ops give
+none. File-row deletion records each file's real refs.
 
 People retain their first-added time and historical names after removal.
 Only active usernames are unique in a tenant. Rejoining the same person ID

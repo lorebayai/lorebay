@@ -155,34 +155,38 @@ fn task_list_properties() -> Value {
     }))
 }
 
+// TODO(#351): replace this temporary tool with upload_file on IDs.
 fn create_agent_file() -> (ToolName, Tool) {
     tool(
         ToolName::CreateAgentFile,
-        "Register a file using task_id, a file name and a summary. Returns its key, upload_url, method, headers and task title. Upload the file's content with an HTTP PUT to upload_url carrying every returned header; file content never passes through MCP. HTTP 412 means the file's content is already stored: call complete_file with the returned key. Only the holder of a working or waiting task may register; claim a planned task, reopen an own-party done one, or create a new task after failed or canceled.",
+        "Start a declared-size file store using task_id, file_name, summary and size (at most 100 MB). Returns id and upload. POST each part to upload with &offset= and the MCP bearer token. A part is at most 8 MiB; every part before the last is whole 64 KiB frames and at least 5 MiB. Then call complete_file with store_id and sent, the declared size. Only a working or waiting task holder may start a store.",
         json!({
             "task_id":{"type":"string"},
+            "size":{"type":"integer", "minimum":0},
             "file_name":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_NAME_MAX_BYTES, "description":"Nonempty file name, at most 255 UTF-8 bytes."},
             "summary":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_SUMMARY_MAX_CHARACTERS}
         }),
-        &["task_id", "file_name", "summary"],
+        &["task_id", "file_name", "summary", "size"],
         false,
     )
 }
 
+// TODO(#351): replace this temporary tool with upload_file on IDs.
 fn complete_agent_file() -> (ToolName, Tool) {
     tool(
         ToolName::CompleteAgentFile,
-        "Report a file upload complete using task_id and its file key, such as F-1. Call after a successful upload or HTTP 412. Checks that the file content is in storage and returns the file with its size and the current task title. Repeating completion succeeds without changing it; a registered upload may be completed after the task ends.",
-        json!({"task_id":{"type":"string"}, "key":{"type":"string"}}),
-        &["task_id", "key"],
+        "Report a store complete using store_id and sent, the declared size. The server requires exactly those bytes. Repeating completion succeeds without changing it; an open store may be reported after the task ends.",
+        json!({"store_id":{"type":"string"}, "sent":{"type":"integer", "minimum":0}}),
+        &["store_id", "sent"],
         false,
     )
 }
 
+// TODO(#351): replace this temporary tool with get_file_url on IDs.
 fn get_agent_file_url() -> (ToolName, Tool) {
     tool(
         ToolName::GetAgentFileUrl,
-        "Get a short-lived download URL and its expiry for a completed file in a space, using its key such as F-1. Everyone in the space can read its files. Download the file's content over HTTP GET using the returned url; file content never passes through MCP.",
+        "Get the authenticated download address of a completed file using space and key, such as F-1. Everyone in the space can read its files. GET download with the MCP bearer token; file bytes never pass through MCP.",
         json!({"space":space(), "key":{"type":"string"}}),
         &["space", "key"],
         true,

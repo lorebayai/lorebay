@@ -1,15 +1,12 @@
 use axum::http::header::{self, InvalidHeaderValue};
 use axum::http::{HeaderMap, HeaderValue};
 
-use lorebay_core::DownloadPresentation;
-
 pub(super) fn download_headers(
-    presentation: &DownloadPresentation,
+    file_name: &str,
     size: u64,
 ) -> Result<HeaderMap, InvalidHeaderValue> {
-    let disposition = presentation.disposition;
-    let content_type = presentation.content_type;
-    let file_name = &presentation.file_name;
+    let disposition = "attachment";
+    let content_type = content_type(file_name);
     let file_name: String = file_name
         .chars()
         .filter(|character| !character.is_control())
@@ -51,4 +48,19 @@ fn encode_file_name(file_name: &str) -> String {
         }
     }
     encoded
+}
+
+fn content_type(file_name: &str) -> &'static str {
+    match file_name
+        .rsplit_once('.')
+        .map(|(_, extension)| extension.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("gif") => "image/gif",
+        Some("jpeg" | "jpg") => "image/jpeg",
+        Some("pdf") => "application/pdf",
+        Some("png") => "image/png",
+        Some("webp") => "image/webp",
+        _ => "application/octet-stream",
+    }
 }
