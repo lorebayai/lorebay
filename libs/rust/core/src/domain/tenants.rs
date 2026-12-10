@@ -522,7 +522,7 @@ pub async fn require_live_tenant<C: ConnectionTrait>(
     Ok(())
 }
 
-/// Hold through commit, before any child lock; creating a space takes `lock_by_id` instead.
+/// Hold through commit, before any child lock; creating a space takes `lock_for_person_change` instead.
 pub async fn lock_tenant_for_write(
     transaction: &DatabaseTransaction,
     id: &str,

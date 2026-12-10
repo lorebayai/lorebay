@@ -353,6 +353,10 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** `create_space`, `create_space_as_owner` and `Unlimited`'s
+  bounded-space allowance check lock the tenant `FOR NO KEY UPDATE` on
+  Postgres rather than `FOR UPDATE`, so concurrent `FOR KEY SHARE` writes and
+  foreign-key checks do not wait.
 - **Breaking:** `lorebay_http::ListQuery`, `lorebay_web_api::list_options` and
   `lorebay_auth::list_options` are removed; list routes take `PageQuery`.
   `lorebay_auth::AuthError` is removed.

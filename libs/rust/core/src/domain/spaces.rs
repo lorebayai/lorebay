@@ -210,7 +210,7 @@ pub(crate) async fn create_begun_space(
     TenantRepository::builder()
         .connection(write.transaction())
         .build()
-        .lock_by_id(&caller.tenant_id)
+        .lock_for_person_change(&caller.tenant_id)
         .await?
         .ok_or(TenantError::NotFound)?;
     let caller_person = PersonRepository::builder()

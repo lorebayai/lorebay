@@ -16,12 +16,12 @@ use http::{Extensions, HeaderMap};
 use lorebay_core::{
     AgentFileCleanupError, AgentFileCompleted, AgentFileError, AgentFileRegistered,
     AgentFileRegistration, AllowAll, Caller, CallerPolicy, CallerResolver, CheckpointAdded,
-    CreatedTask, DatabaseTransactions, DownloadRequest, DownloadSpec, FilePage, FileStorage,
-    LibraryInterfaces, LibrarySettings, LibraryState, NewAgentFile, NewSpace, NewTenant,
-    PageOptions, PersonDetails, Space, SpaceError, SpaceReference, StoredFile, StoredFilePage,
-    TaskFilters, TaskTarget, TaskTitle, Tenant, TenantDetails, TenantError, UploadRequest,
-    UploadSpec, Write, WriteRecord, add_checkpoint, add_person, complete_agent_file, create_space,
-    create_task, create_tenant, delete_agent_file, prepare_agent_file_completion,
+    CreatedTask, DatabaseTransactions, DownloadRequest, DownloadSpec, Entitlements, FilePage,
+    FileStorage, LibraryInterfaces, LibrarySettings, LibraryState, NewAgentFile, NewSpace,
+    NewTenant, PageOptions, PersonDetails, Space, SpaceError, SpaceReference, StoredFile,
+    StoredFilePage, TaskFilters, TaskTarget, TaskTitle, Tenant, TenantDetails, TenantError,
+    UploadRequest, UploadSpec, Write, WriteRecord, add_checkpoint, add_person, complete_agent_file,
+    create_space, create_task, create_tenant, delete_agent_file, prepare_agent_file_completion,
     register_agent_file, remove_abandoned_agent_files,
 };
 use lorebay_storage::{ErasureRegistry, purge_functions};
@@ -413,6 +413,7 @@ pub struct Gates {
     pub report_pid: Option<mpsc::UnboundedSender<i32>>,
     pub records: Option<Records>,
     pub caller_policy: Option<Arc<dyn CallerPolicy>>,
+    pub entitlements: Option<Arc<dyn Entitlements>>,
 }
 
 #[derive(Default)]
@@ -971,6 +972,21 @@ fn state(
         .caller_policy
         .take()
         .unwrap_or_else(|| Arc::new(AllowAll));
+    let entitlements = gates
+        .entitlements
+        .take()
+        .unwrap_or_else(|| Arc::new(AllowAll));
+    let interfaces = LibraryInterfaces::builder()
+        .caller(Arc::new(NoIdentity))
+        .caller_policy(caller_policy)
+        .database(Arc::new(Transactions {
+            database,
+            gates,
+            commits: AtomicUsize::new(0),
+        }))
+        .entitlements(entitlements)
+        .storage(storage)
+        .build();
     LibraryState::new(
         LibrarySettings::builder()
             .public_url("http://localhost".to_owned())
@@ -985,16 +1001,7 @@ fn state(
             .abandoned_agent_file_lifetime(lifetime * 2)
             .orphaned_file_lifetime(lifetime * 2)
             .build(),
-        LibraryInterfaces::builder()
-            .caller(Arc::new(NoIdentity))
-            .caller_policy(caller_policy)
-            .database(Arc::new(Transactions {
-                database,
-                gates,
-                commits: AtomicUsize::new(0),
-            }))
-            .storage(storage)
-            .build(),
+        interfaces,
     )
     .unwrap()
 }
