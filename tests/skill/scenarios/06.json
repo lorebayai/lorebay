@@ -15,7 +15,7 @@
         {
           "label": "one task for this work",
           "query": {
-            "cli": ["task", "list", "{space}"]
+            "cli": ["task", "list", "--space", "{space}"]
           },
           "op": "count",
           "value": 1
@@ -25,7 +25,7 @@
     {
       "action": {
         "query": {
-          "cli": ["task", "list", "{space}"],
+          "cli": ["task", "list", "--space", "{space}"],
           "path": [0]
         },
         "save": {
@@ -37,7 +37,7 @@
         {
           "label": "first result is recorded",
           "query": {
-            "cli": ["task", "show", "{space}", "{task}"],
+            "cli": ["task", "show", "{task}", "--space", "{space}"],
             "path": ["result"]
           },
           "op": "nonempty",
@@ -47,7 +47,7 @@
     },
     {
       "action": {
-        "cli": ["task", "show", "{space}", "{task}"],
+        "cli": ["task", "show", "{task}", "--space", "{space}"],
         "save": {
           "first_result": ["result"],
           "first_version": ["result_version"]
@@ -60,16 +60,31 @@
         {
           "label": "second result records decision",
           "query": {
-            "cli": ["task", "show", "{space}", "{task}"],
+            "cli": ["task", "show", "{task}", "--space", "{space}"],
             "path": ["result"]
           },
           "op": "contains",
           "value": "ASYNC-CHOICE"
+        }
+      ]
+    },
+    {
+      "action": {
+        "tool": "get_task",
+        "arguments": {
+          "space": "{space}",
+          "task_id": "{task_id}",
+          "include_results": true
         },
+        "save": {
+          "results_history": ["results", "data"]
+        }
+      },
+      "expect": [
         {
           "label": "result history retains both writes",
           "query": {
-            "cli": ["task", "results", "{space}", "{task}"]
+            "variable": "results_history"
           },
           "op": "at_least",
           "value": 2
@@ -77,8 +92,8 @@
         {
           "label": "latest version is the revised result",
           "query": {
-            "cli": ["task", "results", "{space}", "{task}"],
-            "path": [0, "result"]
+            "path": [0, "result"],
+            "variable": "results_history"
           },
           "op": "contains",
           "value": "ASYNC-CHOICE"
@@ -86,11 +101,11 @@
         {
           "label": "the earlier version stays byte-for-byte unchanged",
           "query": {
-            "cli": ["task", "results", "{space}", "{task}"],
             "select": {
               "version": "{first_version}"
             },
-            "path": ["result"]
+            "path": ["result"],
+            "variable": "results_history"
           },
           "op": "equals",
           "value": "{first_result}"

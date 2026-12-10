@@ -10,34 +10,6 @@ pub(crate) fn display(value: &Value) -> String {
         .unwrap_or_else(|| display_value(value))
 }
 
-pub(crate) fn parse(text: &str) -> Option<String> {
-    if text.len() != 24 {
-        return None;
-    }
-    let year = text.get(..4)?.parse::<u64>().ok()?;
-    let month = text.get(5..7)?.parse::<usize>().ok()?;
-    let day = text.get(8..10)?.parse::<u64>().ok()?;
-    let hour = text.get(11..13)?.parse::<u64>().ok()?;
-    let minute = text.get(14..16)?.parse::<u64>().ok()?;
-    let second = text.get(17..19)?.parse::<u64>().ok()?;
-    let fraction = text.get(20..23)?.parse::<u64>().ok()?;
-    if !(EPOCH_YEAR..=9999).contains(&year) || hour >= 24 || minute >= 60 || second >= 60 {
-        return None;
-    }
-    let months = month_lengths(year);
-    let month_index = month.checked_sub(1)?;
-    if !(1..=*months.get(month_index)?).contains(&day) {
-        return None;
-    }
-    let days = days_before_year(year) - days_before_year(EPOCH_YEAR)
-        + months[..month_index].iter().sum::<u64>()
-        + day
-        - 1;
-    let milliseconds =
-        days * MILLIS_PER_DAY + ((hour * 60 + minute) * 60 + second) * MILLIS_PER_SECOND + fraction;
-    (format_time(milliseconds) == text).then(|| milliseconds.to_string())
-}
-
 const EPOCH_YEAR: u64 = 1970;
 const MAX_MILLISECONDS: u64 = 253_402_300_800_000;
 const MILLIS_PER_DAY: u64 = 86_400_000;

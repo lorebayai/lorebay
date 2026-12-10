@@ -6,6 +6,10 @@ that depends on a crate under `libs/rust/` can observe.
 
 ## Unreleased
 
+- CLI space, member and task commands use namespace and space references,
+  JSON lines and cursor paging; task checkpoints read through `task outline`.
+  Task and checkpoint deletion and task result-history commands are removed.
+
 ### Added
 
 - With the `serve` role, `GET /openapi.json` on Internal serves the full

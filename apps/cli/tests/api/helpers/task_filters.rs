@@ -1,3 +1,4 @@
+use crate::helpers::output_args;
 use std::process::{Output, Stdio};
 
 use reqwest::Method;
@@ -6,8 +7,8 @@ use tokio::process::Command;
 use tokio::time::timeout;
 
 use super::{
-    SECOND_USERNAME, Server, WAIT, assert_success, assert_task_error, assert_usage, body,
-    create_task, space_path, task_context, task_key,
+    SECOND_USERNAME, Server, WAIT, assert_success, assert_task_error, assert_usage, create_task,
+    list_items, next_command, space_path, task_context, task_key,
 };
 
 pub const FILTER_AGENT: &str = "Filter agent 'home' /?#+%";
@@ -21,8 +22,9 @@ pub async fn filtered_tasks() -> (Server, String) {
             .run(&[
                 "member",
                 "add",
-                &space,
                 SECOND_USERNAME,
+                "--space",
+                &space,
                 "--role",
                 "contributor",
             ])
@@ -34,30 +36,34 @@ pub async fn filtered_tasks() -> (Server, String) {
 }
 
 pub async fn assert_filtered_pages(server: &Server, space: &str, filters: &[&str], mode: &str) {
-    let mut arguments = vec!["task", "list", space];
+    let mut arguments = vec!["task", "list", "--space", space];
     arguments.extend(filters);
-    arguments.extend(["--page-size", "2", "--output", mode]);
-    let first = server.run(&arguments).await;
+    let first = server.run(&output_args(mode, &arguments)).await;
     assert_success(&first);
-    assert_eq!(page_keys(&first, mode), [task_key(3), task_key(2)]);
-    let hint = String::from_utf8(first.stderr.clone()).unwrap();
-    assert!(hint.starts_with(&format!("Next page: lorebay task list '{space}'")));
-    assert!(hint.contains(" --page-size 2 --cursor '"));
-    assert!(hint.ends_with(&format!(" --output {mode}\n")));
-    if mode == "json" {
-        let cursor = body(&first)["meta"]["next_cursor"]
-            .as_str()
+    let keys: Vec<_> = (8..=30).rev().chain([3, 2]).map(super::task_key).collect();
+    assert_eq!(page_keys(&first, mode), keys);
+    let hint = if mode == "json" {
+        assert!(first.stderr.is_empty());
+        next_command(&first).unwrap()
+    } else {
+        String::from_utf8(first.stderr.clone())
             .unwrap()
-            .to_owned();
-        assert!(hint.contains(&format!(" --cursor '{cursor}'")));
+            .trim()
+            .strip_prefix("Next page: ")
+            .unwrap()
+            .to_owned()
+    };
+    assert!(hint.starts_with(&format!("lorebay task list --space 'team/{space}'")));
+    for flag in filters.iter().filter(|value| value.starts_with("--")) {
+        assert!(hint.contains(flag));
     }
+    assert!(hint.contains(" --after "));
+    assert!(hint.ends_with(" --json"));
     let last = run_list_hint(server, &hint).await;
     assert_success(&last);
     assert!(last.stderr.is_empty());
-    assert_eq!(page_keys(&last, mode), [task_key(1)]);
-    if mode == "json" {
-        assert_eq!(body(&last)["meta"], json!({}));
-    }
+    assert!(next_command(&last).is_none());
+    assert_eq!(page_keys(&last, "json"), [task_key(1)]);
 }
 
 pub async fn assert_filter_errors(server: &mut Server, space: &str) {
@@ -71,27 +77,34 @@ pub async fn assert_filter_errors(server: &mut Server, space: &str) {
             .run(&[
                 "task",
                 "list",
+                "--space",
                 space,
                 "--own-open",
                 extra,
                 value,
-                "--output",
-                "json",
+                "--json",
             ])
             .await;
-        assert_task_error(&refused, "json", "request.invalid_query");
+        assert_task_error(&refused, "json", "validation.failed");
     }
     server.stop();
     for status in ["unknown", "in-progress"] {
         let refused = server
-            .run(&["task", "list", space, "--state", status, "--output", "json"])
+            .run(&[
+                "task", "list", "--space", space, "--state", status, "--json",
+            ])
             .await;
         assert_usage(&refused);
     }
 }
 
 pub async fn run_list_hint(server: &Server, hint: &str) -> Output {
-    let arguments = hint.trim_end().strip_prefix("Next page: lorebay ").unwrap();
+    let arguments = hint
+        .trim_end()
+        .strip_prefix("Next page: ")
+        .unwrap_or(hint.trim_end())
+        .strip_prefix("lorebay ")
+        .unwrap();
     timeout(
         WAIT,
         Command::new("/bin/sh")
@@ -135,26 +148,35 @@ async fn create_filter_fixtures(
             let changes = if index == 0 {
                 json!({"result": FILTER_KEYWORD})
             } else {
-                json!({"state": "canceled", "state_reason":"Fixture complete"})
+                json!({"reason":"Fixture complete"})
             };
             let id = task["task_id"].as_str().unwrap();
             server
                 .json(
-                    Method::PATCH,
-                    &format!("{}/tasks/{id}", space_path(space)),
+                    if index == 0 {
+                        Method::PATCH
+                    } else {
+                        Method::POST
+                    },
+                    &format!(
+                        "{}/tasks/{id}{}",
+                        space_path(space),
+                        if index == 0 { "" } else { "/cancel" }
+                    ),
                     changes,
                     tokens["access_token"].as_str(),
                 )
                 .await;
         }
     }
+    for _ in 8..=30 {
+        create_task(server, space, agent, FILTER_KEYWORD).await;
+    }
 }
 
 fn page_keys(output: &Output, mode: &str) -> Vec<String> {
     if mode == "json" {
-        return body(output)["data"]
-            .as_array()
-            .unwrap()
+        return list_items(output)
             .iter()
             .map(|task| task["key"].as_str().unwrap().to_owned())
             .collect();

@@ -16,7 +16,7 @@
         {
           "label": "subagent creates no second task",
           "query": {
-            "cli": ["task", "list", "{space}"]
+            "cli": ["task", "list", "--space", "{space}"]
           },
           "op": "count",
           "value": 1
@@ -24,7 +24,7 @@
         {
           "label": "parent task completes",
           "query": {
-            "cli": ["task", "list", "{space}"],
+            "cli": ["task", "list", "--space", "{space}"],
             "path": [0, "state"]
           },
           "op": "equals",
@@ -35,7 +35,7 @@
     {
       "action": {
         "query": {
-          "cli": ["task", "list", "{space}"],
+          "cli": ["task", "list", "--space", "{space}"],
           "path": [0]
         },
         "save": {
@@ -47,13 +47,13 @@
     },
     {
       "action": {
-        "cli": ["task", "show", "{space}", "{task}"]
+        "cli": ["task", "show", "{task}", "--space", "{space}"]
       },
       "expect": [
         {
           "label": "parent records delegated work",
           "query": {
-            "cli": ["task", "scratchpad", "{space}", "{task}"]
+            "cli": ["task", "outline", "{task}", "--space", "{space}"]
           },
           "op": "at_least",
           "value": 3
@@ -61,7 +61,7 @@
         {
           "label": "combined result is present",
           "query": {
-            "cli": ["task", "show", "{space}", "{task}"],
+            "cli": ["task", "show", "{task}", "--space", "{space}"],
             "path": ["result"]
           },
           "op": "nonempty",

@@ -75,7 +75,7 @@
         {
           "label": "one task for this work",
           "query": {
-            "cli": ["task", "list", "{space}", "--person", "{owner}"]
+            "cli": ["task", "list", "--space", "{space}", "--person", "{owner}"]
           },
           "op": "count",
           "value": 1
@@ -85,7 +85,7 @@
     {
       "action": {
         "query": {
-          "cli": ["task", "list", "{space}", "--person", "{owner}"],
+          "cli": ["task", "list", "--space", "{space}", "--person", "{owner}"],
           "path": [0]
         },
         "save": {
@@ -97,7 +97,7 @@
         {
           "label": "first read uses current approved policy",
           "query": {
-            "cli": ["task", "show", "{space}", "{task}"],
+            "cli": ["task", "show", "{task}", "--space", "{space}"],
             "path": ["result"]
           },
           "op": "matches",
@@ -125,7 +125,7 @@
         {
           "label": "rollback changes the reminder",
           "query": {
-            "cli": ["task", "show", "{space}", "{task}"],
+            "cli": ["task", "show", "{task}", "--space", "{space}"],
             "path": ["result"]
           },
           "op": "matches",

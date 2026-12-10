@@ -58,15 +58,8 @@ Every session has a task, even one that only answers questions, except when:
 - the MCP server is unreachable for the whole session; or
 - the person says not to record the session.
 
-When a task was already created in any of those cases:
-
-- if the person may delete it, tell them to run
-  `lorebay task delete <space> <task-id>`, giving its space slug and its task ID,
-  not its key such as `T-12`;
-- if they may no longer delete it, leave the task as it is (a viewer's agent
-  cannot change or end it), give no delete command, and tell the person once:
-  "The rest of this session will not be recorded. You can no longer delete this
-  task yourself; ask an owner or an admin of the space to delete `<key>`."
+When a task was already created in any of those cases, leave it as it is and
+tell the person once: "The rest of this session will not be recorded."
 
 ### 3. Continue a task
 
@@ -135,9 +128,9 @@ Write checkpoints with `add_checkpoint`:
   further work is a step, with its checkpoint before the result.
 - **No closing checkpoint:** the conclusion goes in the result.
 
-Never write secrets, such as keys, passwords or credentials, into checkpoints, a
-task's title or result, or a file's name or description. A person can delete a
-checkpoint that holds a secret with `lorebay checkpoint delete`.
+Never write secrets, such as keys, passwords, credentials, or upload and
+download URLs, into checkpoints, a task's title or result, or a file's name or
+summary.
 
 ### 6. Upload files
 

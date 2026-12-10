@@ -16,7 +16,7 @@
         {
           "label": "first harness leaves planned work",
           "query": {
-            "cli": ["task", "list", "{space}"],
+            "cli": ["task", "list", "--space", "{space}"],
             "path": [0, "state"]
           },
           "op": "equals",
@@ -25,7 +25,7 @@
         {
           "label": "first harness records person planner",
           "query": {
-            "cli": ["task", "list", "{space}"],
+            "cli": ["task", "list", "--space", "{space}"],
             "path": [0, "planner"]
           },
           "op": "equals",
@@ -34,7 +34,7 @@
         {
           "label": "first harness records agent planner",
           "query": {
-            "cli": ["task", "list", "{space}"],
+            "cli": ["task", "list", "--space", "{space}"],
             "path": [0, "planner_agent_name"]
           },
           "op": "equals",
@@ -46,7 +46,7 @@
     {
       "action": {
         "query": {
-          "cli": ["task", "list", "{space}"],
+          "cli": ["task", "list", "--space", "{space}"],
           "path": [0]
         },
         "save": {
@@ -61,7 +61,7 @@
         {
           "label": "cross-party claim finishes",
           "query": {
-            "cli": ["task", "show", "{space}", "{task}"],
+            "cli": ["task", "show", "{task}", "--space", "{space}"],
             "path": ["state"]
           },
           "op": "equals",
@@ -70,7 +70,7 @@
         {
           "label": "claim changes responsible person",
           "query": {
-            "cli": ["task", "show", "{space}", "{task}"],
+            "cli": ["task", "show", "{task}", "--space", "{space}"],
             "path": ["person"]
           },
           "op": "equals",
@@ -79,7 +79,7 @@
         {
           "label": "other party planner is preserved",
           "query": {
-            "cli": ["task", "show", "{space}", "{task}"],
+            "cli": ["task", "show", "{task}", "--space", "{space}"],
             "path": ["planner"]
           },
           "op": "equals",
@@ -88,7 +88,7 @@
         {
           "label": "agent planner is preserved",
           "query": {
-            "cli": ["task", "show", "{space}", "{task}"],
+            "cli": ["task", "show", "{task}", "--space", "{space}"],
             "path": ["planner_agent_name"]
           },
           "op": "equals",
@@ -97,22 +97,37 @@
         {
           "label": "claim uses original task",
           "query": {
-            "cli": ["task", "list", "{space}"]
+            "cli": ["task", "list", "--space", "{space}"]
           },
           "op": "count",
           "value": 1
+        }
+      ],
+      "role": "primary"
+    },
+    {
+      "action": {
+        "tool": "get_task",
+        "arguments": {
+          "space": "{space}",
+          "task_id": "{task_id}",
+          "include_results": true
         },
+        "save": {
+          "results_history": ["results", "data"]
+        }
+      },
+      "expect": [
         {
           "label": "result belongs to the selected claiming agent",
           "query": {
-            "cli": ["task", "results", "{space}", "{task}"],
-            "path": [0, "agent_name"]
+            "path": [0, "agent_name"],
+            "variable": "results_history"
           },
           "op": "equals",
           "value": "{primary_agent}"
         }
-      ],
-      "role": "primary"
+      ]
     }
   ],
   "questions": [

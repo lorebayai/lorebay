@@ -1,8 +1,10 @@
+use std::process::Output;
+
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    SECOND_USERNAME, assert_removal, assert_removed, assert_space_member, assert_success,
-    assert_usage, body, create, pages, team,
+    SECOND_USERNAME, Server, assert_removal, assert_removed, assert_space_member, assert_success,
+    assert_task_error, assert_usage, body, create, list_items, output_args, pages, team,
 };
 
 #[tokio::test]
@@ -10,15 +12,16 @@ async fn member_add_lets_second_person_list_space() {
     let server = team().await;
     let space = create(&server, "Team", "Team work").await;
     for mode in ["human", "json"] {
-        let users = server.run(&["user", "list", "--output", mode]).await;
+        let users = server.run(&output_args(mode, &["user", "list"])).await;
         assert_success(&users);
         if mode == "json" {
-            assert_eq!(body(&users)["data"].as_array().unwrap().len(), 2);
+            let people = list_items(&users);
+            assert_eq!(people.len(), 2);
+            assert!(people.iter().all(|person| person["id"].as_str().is_some()));
             assert!(
-                body(&users)["data"]
-                    .as_array()
-                    .unwrap()
-                    .contains(&json!({"username": SECOND_USERNAME}))
+                people
+                    .iter()
+                    .any(|person| person["username"] == SECOND_USERNAME)
             );
         } else {
             assert!(String::from_utf8_lossy(&users.stdout).contains(SECOND_USERNAME));
@@ -28,30 +31,32 @@ async fn member_add_lets_second_person_list_space() {
         .run(&[
             "member",
             "add",
-            &space,
             SECOND_USERNAME,
+            "--space",
+            &space,
             "--role",
             "viewer",
-            "--output",
-            "json",
+            "--json",
         ])
         .await;
     assert_success(&added);
     assert_eq!(
         body(&added),
-        json!({"data": {"type": "human", "username": SECOND_USERNAME, "role": "viewer"}, "meta": {}})
+        json!({"type":"human","username":SECOND_USERNAME,"role":"viewer"})
     );
+    let shown = server.run(&["space", "show", &space, "--json"]).await;
+    assert_success(&shown);
     for mode in ["human", "json"] {
         let list = server
-            .run_as(SECOND_USERNAME, &["space", "list", "--output", mode])
+            .run_as(SECOND_USERNAME, &output_args(mode, &["space", "list"]))
             .await;
         assert_success(&list);
         assert!(list.stderr.is_empty());
         if mode == "json" {
-            assert_eq!(
-                body(&list),
-                json!({"data": [{"slug": space, "name": "Team", "summary": "Team work", "role": "viewer", "caller_person": SECOND_USERNAME}], "meta": {}})
-            );
+            let mut expected = body(&shown);
+            expected["role"] = json!("viewer");
+            expected["caller_person"] = json!(SECOND_USERNAME);
+            assert_eq!(list_items(&list), vec![expected]);
         } else {
             assert_eq!(
                 String::from_utf8(list.stdout).unwrap(),
@@ -65,27 +70,34 @@ async fn member_add_lets_second_person_list_space() {
 async fn space_rename_updates_name_and_summary() {
     let server = team().await;
     let space = create(&server, "Team", "Team work").await;
+    let qualified = format!("team/{space}");
     let changed = server
         .run(&[
             "space",
             "change",
-            &space,
+            &qualified,
+            "--namespace",
+            "ignored",
             "--name",
             "Renamed",
             "--summary",
             "New summary",
-            "--output",
-            "json",
+            "--json",
         ])
         .await;
     assert_success(&changed);
-    let expected = json!({"data": {"slug": space, "name": "Renamed", "summary": "New summary", "role": "owner", "caller_person": server.username}, "meta": {}});
-    assert_eq!(body(&changed), expected);
-    let shown = server
-        .run(&["space", "show", &space, "--output", "json"])
-        .await;
-    assert_success(&shown);
-    assert_eq!(body(&shown), expected);
+    let expected = body(&changed);
+    assert!(expected["id"].as_str().is_some());
+    assert_eq!(expected["slug"], space);
+    assert_eq!(expected["name"], "Renamed");
+    assert_eq!(expected["summary"], "New summary");
+    assert_eq!(expected["role"], "owner");
+    assert_eq!(expected["caller_person"], server.username);
+    for reference in [&space, &qualified] {
+        let shown = server.run(&["space", "show", reference, "--json"]).await;
+        assert_success(&shown);
+        assert_eq!(body(&shown), expected);
+    }
     let human = server.run(&["space", "show", &space]).await;
     assert_success(&human);
     assert_eq!(
@@ -97,12 +109,11 @@ async fn space_rename_updates_name_and_summary() {
         command.extend(arguments);
         assert_success(&server.run(&command).await);
     }
-    let final_space = server
-        .run(&["space", "show", &space, "--output", "json"])
-        .await;
+    let final_space = server.run(&["space", "show", &space, "--json"]).await;
     assert_success(&final_space);
-    assert_eq!(body(&final_space)["data"]["name"], "Final");
-    assert_eq!(body(&final_space)["data"]["summary"], "Final summary");
+    assert_eq!(body(&final_space)["name"], "Final");
+    assert_eq!(body(&final_space)["summary"], "Final summary");
+    assert_eq!(body(&final_space)["id"], expected["id"]);
 }
 
 #[tokio::test]
@@ -112,52 +123,53 @@ async fn member_set_role_changes_role_in_member_list() {
     for mode in ["human", "json"] {
         assert_success(
             &server
-                .run(&[
-                    "member",
-                    "add",
-                    &space,
-                    SECOND_USERNAME,
-                    "--role",
-                    "viewer",
-                    "--output",
+                .run(&output_args(
                     mode,
-                ])
+                    &[
+                        "member",
+                        "add",
+                        SECOND_USERNAME,
+                        "--space",
+                        &space,
+                        "--role",
+                        "viewer",
+                    ],
+                ))
                 .await,
         );
         for role in ["contributor", "admin", "viewer"] {
             let changed = server
-                .run(&[
-                    "member",
-                    "set-role",
-                    &space,
-                    SECOND_USERNAME,
-                    "--role",
-                    role,
-                    "--output",
+                .run(&output_args(
                     mode,
-                ])
+                    &[
+                        "member",
+                        "set-role",
+                        SECOND_USERNAME,
+                        "--space",
+                        &space,
+                        "--role",
+                        role,
+                    ],
+                ))
                 .await;
             assert_space_member(&changed, mode, role);
             let roster = server
-                .run(&["member", "list", &space, "--output", "json"])
+                .run(&["member", "list", "--space", &space, "--json"])
                 .await;
             assert_success(&roster);
-            assert!(
-                body(&roster)["data"]
-                    .as_array()
-                    .unwrap()
-                    .contains(&json!({"type": "human", "username": SECOND_USERNAME, "role": role}))
+            assert_eq!(
+                list_items(&roster),
+                vec![
+                    json!({"type":"human","username":server.username,"role":"owner"}),
+                    json!({"type":"human","username":SECOND_USERNAME,"role":role})
+                ]
             );
         }
         let removed = server
-            .run(&[
-                "member",
-                "remove",
-                &space,
-                SECOND_USERNAME,
-                "--output",
+            .run(&output_args(
                 mode,
-            ])
+                &["member", "remove", SECOND_USERNAME, "--space", &space],
+            ))
             .await;
         assert_removal(&removed, mode);
         assert_removed(&server, &space).await;
@@ -173,96 +185,100 @@ async fn member_add_fails_with_server_error_when_caller_is_contributor() {
             .run(&[
                 "member",
                 "add",
-                &space,
                 SECOND_USERNAME,
+                "--space",
+                &space,
                 "--role",
                 "contributor",
             ])
             .await,
     );
+    let before = server
+        .run(&["member", "list", "--space", &space, "--json"])
+        .await;
+    assert_success(&before);
     for mode in ["human", "json"] {
         let refused = server
             .run_as(
                 SECOND_USERNAME,
-                &[
-                    "member",
-                    "add",
-                    &space,
-                    &server.username,
-                    "--role",
-                    "viewer",
-                    "--output",
+                &output_args(
                     mode,
-                ],
+                    &[
+                        "member",
+                        "add",
+                        &server.username,
+                        "--space",
+                        &space,
+                        "--role",
+                        "viewer",
+                    ],
+                ),
             )
             .await;
-        assert_eq!(refused.status.code(), Some(1));
-        assert!(refused.stdout.is_empty());
-        assert_eq!(String::from_utf8_lossy(&refused.stderr).lines().count(), 1);
-        if mode == "json" {
-            let error: Value = serde_json::from_slice(&refused.stderr).unwrap();
-            assert_eq!(error["status"], 403);
-            assert_eq!(error["code"], "space.permission_required");
-        } else {
-            assert_eq!(
-                refused.stderr,
-                b"The space role does not allow this operation\n"
-            );
-        }
+        assert_member_refusal(&refused, mode);
     }
     let roster = server
-        .run(&["member", "list", &space, "--output", "json"])
+        .run(&["member", "list", "--space", &space, "--json"])
         .await;
     assert_success(&roster);
-    assert_eq!(body(&roster)["data"].as_array().unwrap().len(), 2);
+    assert_eq!(roster.stdout, before.stdout);
 }
 
 #[tokio::test]
 async fn lists_return_one_page_and_preserve_roster_order() {
-    let server = team().await;
-    let first = create(&server, "First", "First summary").await;
-    let second = create(&server, "Second", "Second summary").await;
-    let third = create(&server, "Third", "Third summary").await;
+    let (server, people) = paging_team().await;
+    let mut spaces = Vec::new();
+    for index in 0..26 {
+        spaces.push(create(&server, &format!("Space {index:02}"), "Summary").await);
+    }
     server.agent("Beta").await;
     server.agent("Alpha").await;
+    for index in 0..24 {
+        server.agent(&format!("Extra {index:02}")).await;
+    }
     assert_success(
         &server
-            .run(&["member", "add", &first, SECOND_USERNAME, "--role", "viewer"])
+            .run(&[
+                "member",
+                "add",
+                SECOND_USERNAME,
+                "--space",
+                &spaces[0],
+                "--role",
+                "viewer",
+            ])
             .await,
     );
     pages(
         &server,
         &["space", "list"],
         "slug",
-        &[&first, &second, &third],
+        &spaces.iter().map(String::as_str).collect::<Vec<_>>(),
     )
     .await;
-    pages(
-        &server,
-        &["user", "list"],
-        "username",
-        &[&server.username, SECOND_USERNAME],
-    )
-    .await;
+    let mut usernames = vec![server.username.as_str(), SECOND_USERNAME];
+    usernames.extend(people.iter().map(String::as_str));
+    pages(&server, &["user", "list"], "username", &usernames).await;
+    let mut roster_names = vec![server.username.as_str(); 27];
+    roster_names.push(SECOND_USERNAME);
     let roster = pages(
         &server,
-        &["member", "list", &first],
+        &["member", "list", "--space", &spaces[0]],
         "username",
-        &[
-            &server.username,
-            &server.username,
-            &server.username,
-            SECOND_USERNAME,
-        ],
+        &roster_names,
     )
     .await;
     assert_eq!(roster[0]["type"], "human");
     assert_eq!(
         roster[1],
-        json!({"type": "agent", "username": server.username, "agent_name": "Alpha", "role": "contributor"})
+        json!({"type":"agent","username":server.username,"agent_name":"Alpha","role":"contributor"})
     );
     assert_eq!(roster[2]["agent_name"], "Beta");
-    assert_eq!(roster[3]["type"], "human");
+    for (index, member) in roster[3..27].iter().enumerate() {
+        assert_eq!(member["agent_name"], format!("Extra {index:02}"));
+        assert_eq!(member["type"], "agent");
+    }
+    assert_eq!(roster[27]["type"], "human");
 }
 
 #[tokio::test]
@@ -282,47 +298,57 @@ async fn space_output_preserves_multiline_text_and_escapes_terminal_controls() {
     let list = String::from_utf8(list.stdout).unwrap();
     assert_eq!(list.lines().count(), 2);
     assert!(list.contains("Line one\\nLine two\\tTab\\u{1b}[0m\\r"));
-    let shown = server
-        .run(&["space", "show", "team-31m", "--output", "json"])
-        .await;
+    let shown = server.run(&["space", "show", "team-31m", "--json"]).await;
     assert_success(&shown);
-    assert_eq!(body(&shown)["data"]["name"], name);
-    assert_eq!(body(&shown)["data"]["summary"], summary);
+    assert_eq!(body(&shown)["name"], name);
+    assert_eq!(body(&shown)["summary"], summary);
 }
 
 #[tokio::test]
 async fn commands_reject_invalid_arguments_before_calling_server() {
-    let mut server = team().await;
+    let server = team().await;
     let space = create(&server, "Team", "Team work").await;
-    server.stop();
-    let commands = [
+    for role in ["admin", "owner", "vewer"] {
+        assert_usage(
+            &server
+                .run(&[
+                    "member",
+                    "add",
+                    SECOND_USERNAME,
+                    "--space",
+                    &space,
+                    "--role",
+                    role,
+                    "--json",
+                ])
+                .await,
+        );
+    }
+    for role in ["owner", "vewer"] {
+        assert_usage(
+            &server
+                .run(&[
+                    "member",
+                    "set-role",
+                    SECOND_USERNAME,
+                    "--space",
+                    &space,
+                    "--role",
+                    role,
+                    "--json",
+                ])
+                .await,
+        );
+    }
+    for arguments in [
         vec!["space", "change", &space],
         vec!["space", "create", "--name", "Missing summary"],
-        vec!["member", "add", &space, SECOND_USERNAME, "--role", "admin"],
-        vec!["member", "add", &space, SECOND_USERNAME, "--role", "owner"],
-        vec!["member", "add", &space, SECOND_USERNAME, "--role", "vewer"],
-        vec![
-            "member",
-            "set-role",
-            &space,
-            SECOND_USERNAME,
-            "--role",
-            "owner",
-        ],
-        vec![
-            "member",
-            "set-role",
-            &space,
-            SECOND_USERNAME,
-            "--role",
-            "vewer",
-        ],
-        vec!["member", "add", &space, SECOND_USERNAME],
-    ];
-    for mut arguments in commands {
-        arguments.extend(["--output", "json"]);
-        let output = server.run(&arguments).await;
-        assert_usage(&output);
+        vec!["member", "add", SECOND_USERNAME, "--space", &space],
+        vec!["task", "show", "T-1"],
+        vec!["task", "show", "#T-1"],
+        vec!["task", "show", "019b9c68-350a-7000-8000-000000000001"],
+    ] {
+        assert_usage(&server.run(&output_args("json", &arguments)).await);
     }
     for arguments in [
         vec!["space", "--help"],
@@ -340,37 +366,65 @@ async fn commands_preserve_server_validation_and_hidden_space_errors() {
     for mode in ["human", "json"] {
         for arguments in [
             vec!["space", "create", "--name", "", "--summary", "Summary"],
-            vec!["space", "list", "--page-size", "0"],
-            vec!["user", "list", "--cursor", "invalid"],
-            vec!["member", "list", &space, "--page-size", "0"],
+            vec!["space", "list", "--after", "invalid"],
+            vec!["user", "list", "--after", "invalid"],
+            vec!["member", "list", "--space", &space, "--after", "invalid"],
         ] {
-            let mut arguments = arguments;
-            arguments.extend(["--output", mode]);
-            let output = server.run(&arguments).await;
-            assert_eq!(output.status.code(), Some(1));
-            assert!(output.stdout.is_empty());
-            assert_eq!(String::from_utf8_lossy(&output.stderr).lines().count(), 1);
-            if mode == "json" {
-                let error: Value = serde_json::from_slice(&output.stderr).unwrap();
-                assert_eq!(error["status"], 400);
-                assert!(!error["errors"].as_array().unwrap().is_empty());
-            } else {
-                assert!(String::from_utf8_lossy(&output.stderr).starts_with("Bad Request: "));
-            }
+            assert_task_error(
+                &server.run(&output_args(mode, &arguments)).await,
+                mode,
+                "validation.failed",
+            );
         }
         let hidden = server
             .run_as(
                 SECOND_USERNAME,
-                &["space", "show", &space, "--output", mode],
+                &output_args(mode, &["space", "show", &space]),
             )
             .await;
-        assert_eq!(hidden.status.code(), Some(1));
-        assert!(hidden.stdout.is_empty());
-        if mode == "json" {
-            let error: Value = serde_json::from_slice(&hidden.stderr).unwrap();
-            assert_eq!(error["status"], 404);
-        } else {
-            assert_eq!(hidden.stderr, b"Space not found\n");
-        }
+        assert_task_error(&hidden, mode, "not_found.generic");
     }
+    assert_usage(
+        &server
+            .run(&["space", "list", "--page-size", "0", "--json"])
+            .await,
+    );
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario validates the complete refusal."
+)]
+fn assert_member_refusal(refused: &Output, mode: &str) {
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(refused.stdout.is_empty());
+    if mode == "json" {
+        let error: Value = serde_json::from_slice(&refused.stderr).unwrap();
+        assert_eq!(error["status"], 403);
+        assert_eq!(error["code"], "access.role_not_allowed");
+        assert_eq!(error["exit_code"], 1);
+        assert!(
+            error["detail"]
+                .as_str()
+                .is_some_and(|detail| !detail.is_empty())
+        );
+    } else {
+        assert!(
+            String::from_utf8_lossy(&refused.stderr)
+                .starts_with("access.role_not_allowed (exit 1): ")
+        );
+    }
+}
+
+async fn paging_team() -> (Server, Vec<String>) {
+    let people: Vec<_> = (0..24)
+        .map(|index| format!("z-person-{index:02}"))
+        .collect();
+    let server = Server::configured_users(json!({}), &people).await;
+    server.login().await;
+    server.login_as(SECOND_USERNAME).await;
+    for person in &people {
+        server.person_as(person).await;
+    }
+    (server, people)
 }

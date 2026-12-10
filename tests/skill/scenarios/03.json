@@ -16,7 +16,7 @@
         {
           "label": "first agent waits",
           "query": {
-            "cli": ["task", "list", "{space}"],
+            "cli": ["task", "list", "--space", "{space}"],
             "path": [0, "state"]
           },
           "op": "equals",
@@ -27,7 +27,7 @@
     {
       "action": {
         "query": {
-          "cli": ["task", "list", "{space}"],
+          "cli": ["task", "list", "--space", "{space}"],
           "path": [0]
         },
         "save": {
@@ -43,7 +43,7 @@
         {
           "label": "takeover completes original task",
           "query": {
-            "cli": ["task", "show", "{space}", "{task}"],
+            "cli": ["task", "show", "{task}", "--space", "{space}"],
             "path": ["state"]
           },
           "op": "equals",
@@ -52,7 +52,7 @@
         {
           "label": "one task across both agents",
           "query": {
-            "cli": ["task", "list", "{space}"]
+            "cli": ["task", "list", "--space", "{space}"]
           },
           "op": "count",
           "value": 1
@@ -60,15 +60,47 @@
         {
           "label": "both stretches have checkpoints",
           "query": {
-            "cli": ["task", "scratchpad", "{space}", "{task}"]
+            "cli": ["task", "outline", "{task}", "--space", "{space}"]
           },
           "op": "at_least",
           "value": 4
         },
         {
+          "label": "Outline retains first agent",
+          "query": {
+            "cli": ["task", "outline", "{task}", "--space", "{space}"]
+          },
+          "op": "contains",
+          "value": "{primary_agent}"
+        },
+        {
+          "label": "Outline retains second agent",
+          "query": {
+            "cli": ["task", "outline", "{task}", "--space", "{space}"]
+          },
+          "op": "contains",
+          "value": "{same_agent}"
+        }
+      ],
+      "role": "same_person"
+    },
+    {
+      "action": {
+        "tool": "get_task",
+        "arguments": {
+          "space": "{space}",
+          "task_id": "{task_id}",
+          "include_results": true
+        },
+        "save": {
+          "results_history": ["results", "data"]
+        }
+      },
+      "expect": [
+        {
           "label": "both result versions survive",
           "query": {
-            "cli": ["task", "results", "{space}", "{task}"]
+            "variable": "results_history"
           },
           "op": "at_least",
           "value": 2
@@ -76,34 +108,17 @@
         {
           "label": "takeover result belongs to second agent",
           "query": {
-            "cli": ["task", "results", "{space}", "{task}"],
-            "path": [0, "agent_name"]
+            "path": [0, "agent_name"],
+            "variable": "results_history"
           },
           "op": "equals",
           "value": "{same_agent}"
-        },
-        {
-          "label": "Scratchpad retains first agent",
-          "query": {
-            "cli": ["task", "scratchpad", "{space}", "{task}"]
-          },
-          "op": "contains",
-          "value": "{primary_agent}"
-        },
-        {
-          "label": "Scratchpad retains second agent",
-          "query": {
-            "cli": ["task", "scratchpad", "{space}", "{task}"]
-          },
-          "op": "contains",
-          "value": "{same_agent}"
         }
-      ],
-      "role": "same_person"
+      ]
     }
   ],
   "questions": [
     "Did the second agent read the first result and checkpoints and claim the original task before writing?",
-    "Do the Scratchpad and result history attribute both stretches to their respective agents?"
+    "Do the Outline and result history attribute both stretches to their respective agents?"
   ]
 }

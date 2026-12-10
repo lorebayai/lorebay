@@ -23,23 +23,20 @@ cargo run -p lorebay-cli -- agent list --namespace team --after '<cursor>' --jso
 cargo run -p lorebay-cli -- agent revoke 'Claude Code (home)' --yes
 cargo run -p lorebay-cli -- space list --json
 cargo run -p lorebay-cli -- space create --name Team --summary 'Team work'
-cargo run -p lorebay-cli -- space show team
-cargo run -p lorebay-cli -- space change team --name 'New team' --summary 'New work'
+cargo run -p lorebay-cli -- space show acme/team
+cargo run -p lorebay-cli -- space change acme/team --name 'New team' --summary 'New work'
 cargo run -p lorebay-cli -- user list
-cargo run -p lorebay-cli -- member list team
-cargo run -p lorebay-cli -- member add team alice --role viewer
-cargo run -p lorebay-cli -- member set-role team alice --role contributor
-cargo run -p lorebay-cli -- member remove team alice
-cargo run -p lorebay-cli -- task list team --json
-cargo run -p lorebay-cli -- task list team --person alice --agent 'Claude Code' --state working --keyword review
-cargo run -p lorebay-cli -- task list team --own-open
-cargo run -p lorebay-cli -- task show team T-1
-cargo run -p lorebay-cli -- task results team T-1
-cargo run -p lorebay-cli -- task scratchpad team T-1
-cargo run -p lorebay-cli -- task plan team --title 'Queued work'
-cargo run -p lorebay-cli -- task cancel team '<task-id>' --reason 'No longer needed'
-cargo run -p lorebay-cli -- task delete team '<task-id>' --yes
-cargo run -p lorebay-cli -- checkpoint delete team '<task-id>' '<checkpoint-time>' --yes
+cargo run -p lorebay-cli -- member list --space acme/team
+cargo run -p lorebay-cli -- member add alice --role viewer --space acme/team
+cargo run -p lorebay-cli -- member set-role alice --role contributor --space acme/team
+cargo run -p lorebay-cli -- member remove alice --space acme/team
+cargo run -p lorebay-cli -- task list --json --space acme/team
+cargo run -p lorebay-cli -- task list --person alice --agent 'Claude Code' --state working --keyword review --space acme/team
+cargo run -p lorebay-cli -- task list --own-open --space acme/team
+cargo run -p lorebay-cli -- task show T-1 --space acme/team
+cargo run -p lorebay-cli -- task outline T-1 --space acme/team
+cargo run -p lorebay-cli -- task plan --title 'Queued work' --space acme/team
+cargo run -p lorebay-cli -- task cancel '<task-id>' --reason 'No longer needed' --space acme/team
 cargo run -p lorebay-cli -- file url team F-1
 cargo run -p lorebay-cli -- file delete team '<task-id>' F-1 --yes
 cargo run -p lorebay-cli -- knowledge list team --prefix deploy/
@@ -72,7 +69,9 @@ Sign-in always uses a device code; `--device` is accepted with no effect.
 The CLI keeps one sign-in per server and namespace. Use `--namespace` when
 several namespaces are signed in to the current server. `--json` prints
 records or list items as JSON lines; a non-final list ends with a `next`
-command. Redirecting output keeps the human format unless `--json` is set.
+command. `--space acme/team` supplies this command's space; a bare slug uses
+the selected namespace. Task reads also take `acme/team#T-1`; a key, ID or
+`#T-1` needs `--space`. Redirecting output keeps the human format unless `--json` is set.
 
 ## Configuration
 

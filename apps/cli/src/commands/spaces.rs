@@ -1,12 +1,12 @@
 use reqwest::Method;
 use serde_json::{Value, json};
 
+use crate::addressing::{self, Space};
 use crate::args::SpaceCommand;
-use crate::constants::DATA;
 use crate::credentials::Store;
 use crate::error::Result;
 use crate::http::Http;
-use crate::output::{Field, Fields, Outcome};
+use crate::output::{Field, Fields, Outcome, shell_word};
 
 use super::{Listing, api_path, list_page};
 
@@ -23,8 +23,15 @@ pub(super) async fn run(command: SpaceCommand, store: &Store) -> Result<Outcome>
                 store,
                 page,
                 Listing::builder()
-                    .path(api_path(&[SPACES])?)
-                    .command("space list")
+                    .path(api_path(&[
+                        "namespaces",
+                        &addressing::namespace(store, "space")?,
+                        SPACES,
+                    ])?)
+                    .command(format!(
+                        "space list --namespace {}",
+                        shell_word(&addressing::namespace(store, "space")?)
+                    ))
                     .columns(vec!["Slug", "Name", "Summary", "Role"])
                     .fields(vec!["slug", "name", "summary", "role"])
                     .build(),
@@ -43,6 +50,7 @@ async fn change(
     name: Option<String>,
     summary: Option<String>,
 ) -> Result<Outcome> {
+    let space = Space::resolve(store, space, "space")?;
     let mut request = json!({});
     if let Some(name) = name {
         request["name"] = json!(name);
@@ -52,9 +60,9 @@ async fn change(
     }
     let body = Http::new()?
         .authorized(
-            store,
+            &space.store,
             Method::PATCH,
-            &api_path(&[SPACES, space])?,
+            &space.path(&[])?,
             Some(&request),
         )
         .await?;
@@ -62,11 +70,12 @@ async fn change(
 }
 
 async fn create(store: &Store, name: String, summary: String) -> Result<Outcome> {
+    let namespace = addressing::namespace(store, "space")?;
     let body = Http::new()?
         .authorized(
             store,
             Method::POST,
-            &api_path(&[SPACES])?,
+            &api_path(&["namespaces", &namespace, SPACES])?,
             Some(&json!({"name": name, "summary": summary})),
         )
         .await?;
@@ -74,8 +83,9 @@ async fn create(store: &Store, name: String, summary: String) -> Result<Outcome>
 }
 
 async fn show(store: &Store, space: &str) -> Result<Outcome> {
+    let space = Space::resolve(store, space, "space")?;
     let body = Http::new()?
-        .authorized(store, Method::GET, &api_path(&[SPACES, space])?, None)
+        .authorized(&space.store, Method::GET, &space.path(&[])?, None)
         .await?;
     Ok(space_output(body))
 }
@@ -91,7 +101,7 @@ fn space_output(body: Value) -> Outcome {
             ]
             .into_iter()
             .map(|(label, field)| {
-                let value = body[DATA][field].as_str().unwrap_or_default().to_owned();
+                let value = body[field].as_str().unwrap_or_default().to_owned();
                 if field == "summary" {
                     Field::Multiline(label, value)
                 } else {

@@ -51,11 +51,6 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: AgentFileCommand,
     },
-    /// Delete a task's checkpoints.
-    Checkpoint {
-        #[command(subcommand)]
-        command: CheckpointCommand,
-    },
     /// Read and change a space's Knowledge.
     Knowledge {
         #[command(subcommand)]
@@ -193,24 +188,6 @@ pub(crate) enum KnowledgeCommand {
     },
 }
 
-#[derive(Clone, Debug, Subcommand)]
-pub(crate) enum CheckpointCommand {
-    /// Delete a checkpoint named by the time printed in its Scratchpad.
-    Delete {
-        #[arg(help = "Space containing the task")]
-        space: String,
-        #[arg(help = "Task ID containing the checkpoint")]
-        task_id: String,
-        #[arg(
-            allow_negative_numbers = true,
-            help = "Checkpoint time printed in the Scratchpad"
-        )]
-        checkpoint: String,
-        #[arg(long, help = "Confirm deletion without prompting")]
-        yes: bool,
-    },
-}
-
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum OutputMode {
     Human,
@@ -221,7 +198,7 @@ pub(crate) enum OutputMode {
 pub(crate) enum MemberCommand {
     /// Add a person as a contributor or viewer.
     Add {
-        #[arg(help = "Space to add the person to")]
+        #[arg(long, help = "Space to add the person to")]
         space: String,
         #[arg(help = "Username of the person to add")]
         username: String,
@@ -230,21 +207,21 @@ pub(crate) enum MemberCommand {
     },
     /// List one page of people and their agents.
     List {
-        #[arg(help = "Space to list members from")]
+        #[arg(long, help = "Space to list members from")]
         space: String,
         #[command(flatten)]
         page: Page,
     },
     /// Remove a person and their agents without confirmation.
     Remove {
-        #[arg(help = "Space to remove the person from")]
+        #[arg(long, help = "Space to remove the person from")]
         space: String,
         #[arg(help = "Username of the person to remove")]
         username: String,
     },
     /// Change a person's role.
     SetRole {
-        #[arg(help = "Space containing the member")]
+        #[arg(long, help = "Space containing the member")]
         space: String,
         #[arg(help = "Username of the member")]
         username: String,
@@ -393,63 +370,45 @@ pub(crate) enum UserCommand {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum TaskCommand {
-    /// Cancel a task named by its task ID, with a one-line reason.
+    /// Cancel a task named by its key, ID or text reference, with a one-line reason.
     Cancel {
-        #[arg(help = "Space containing the task")]
-        space: String,
-        #[arg(help = "Task ID to cancel")]
+        #[arg(long, help = "Space containing the task")]
+        space: Option<String>,
+        #[arg(help = "Task key, ID or text reference to cancel")]
         task_id: String,
         #[arg(long, help = "One-line reason for canceling the task")]
         reason: String,
     },
-    /// Delete a task, its checkpoints, files and their content.
-    Delete {
-        #[arg(help = "Space containing the task")]
-        space: String,
-        #[arg(help = "Task ID to delete")]
-        task_id: String,
-        #[arg(long, help = "Confirm deletion without prompting")]
-        yes: bool,
-    },
     /// List one page of tasks, newest activity first.
     List {
-        #[arg(help = "Space to list tasks from")]
+        #[arg(long, help = "Space to list tasks from")]
         space: String,
         #[command(flatten)]
         page: Page,
         #[command(flatten)]
         filters: TaskFilters,
     },
+    /// Read one page of checkpoints with their writing agents in time order.
+    Outline {
+        #[arg(long, help = "Space containing the task")]
+        space: Option<String>,
+        #[arg(help = "Task key, ID or text reference")]
+        task: String,
+        #[command(flatten)]
+        page: Page,
+    },
     /// Plan a task for an agent to claim later.
     Plan {
-        #[arg(help = "Space to plan the task in")]
+        #[arg(long, help = "Space to plan the task in")]
         space: String,
         #[arg(long, help = "One sentence naming the work to plan")]
         title: String,
     },
-    /// Read one page of result versions with their writers and times, newest first.
-    Results {
-        #[arg(help = "Space containing the task")]
-        space: String,
-        #[arg(help = "Task key, such as T-1, or task ID")]
-        task: String,
-        #[command(flatten)]
-        page: Page,
-    },
-    /// Read one page of checkpoints with their writing agents in time order.
-    Scratchpad {
-        #[arg(help = "Space containing the task")]
-        space: String,
-        #[arg(help = "Task key, such as T-1, or task ID")]
-        task: String,
-        #[command(flatten)]
-        page: Page,
-    },
     /// Show task fields, result version, state attribution and files with their agents.
     Show {
-        #[arg(help = "Space containing the task")]
-        space: String,
-        #[arg(help = "Task key, such as T-1, or task ID")]
+        #[arg(long, help = "Space containing the task")]
+        space: Option<String>,
+        #[arg(help = "Task key, ID or text reference")]
         task: String,
     },
 }

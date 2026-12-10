@@ -1,3 +1,4 @@
+use crate::helpers::output_args;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
@@ -14,10 +15,11 @@ use tokio::sync::Mutex;
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{Instant, sleep, timeout};
 use typed_builder::TypedBuilder;
+use url::form_urlencoded;
 
 use crate::helpers::{
-    CREDENTIALS_FILE, DeviceSigningIn, Server, SigningIn, WAIT, api, assert_success, assert_usage,
-    body, create, oauth, path_commands,
+    CREDENTIALS_FILE, DeviceSigningIn, SECOND_USERNAME, Server, WAIT, api, assert_success,
+    assert_usage, body, create, list_items, oauth, path_commands,
 };
 
 #[tokio::test]
@@ -30,12 +32,12 @@ async fn path_arguments_fail_without_request_when_segment_is_empty_or_dot() {
     let original = fs::read(&path).unwrap();
     let mut saved = proxy.server.credentials();
     saved["expires_at"] = json!(0);
-    fs::write(&path, saved.to_string()).unwrap();
+    proxy.server.save_credentials(&saved);
     let unchanged = fs::read(&path).unwrap();
     let calls = proxy.calls.load(Ordering::SeqCst);
     for mode in ["human", "json"] {
         for mut arguments in ["..", ".", ""].into_iter().flat_map(path_commands) {
-            arguments.extend(["--output", mode]);
+            arguments.extend(output_args(mode, &[]));
             let output = proxy.server.run(&arguments).await;
             assert_eq!(output.status.code(), Some(2), "{arguments:?}");
             assert!(output.stdout.is_empty());
@@ -48,20 +50,15 @@ async fn path_arguments_fail_without_request_when_segment_is_empty_or_dot() {
         }
     }
     assert_eq!(fs::read(&path).unwrap(), unchanged);
-    fs::write(&path, original).unwrap();
-    let shown = proxy
-        .server
-        .run(&["space", "show", &space, "--output", "json"])
-        .await;
+    fs::write(&path, &original).unwrap();
+    assert_context_refusals(&proxy, &space).await;
+    let shown = proxy.server.run(&["space", "show", &space, "--json"]).await;
     assert_success(&shown);
-    assert_eq!(body(&shown)["data"]["name"], "Keep team");
-    assert_eq!(body(&shown)["data"]["summary"], "Keep summary");
-    let agents = proxy
-        .server
-        .run(&["agent", "list", "--output", "json"])
-        .await;
+    assert_eq!(body(&shown)["name"], "Keep team");
+    assert_eq!(body(&shown)["summary"], "Keep summary");
+    let agents = proxy.server.run(&["agent", "list", "--json"]).await;
     assert_success(&agents);
-    assert_eq!(body(&agents)["data"][0]["name"], "Keep agent");
+    assert_eq!(list_items(&agents)[0]["name"], "Keep agent");
 }
 
 #[tokio::test]
@@ -77,11 +74,7 @@ async fn space_create_repeats_json_body_when_sign_in_refreshes_after_unauthorize
     let (claims, signature) = access.rsplit_once('.').unwrap();
     let first = if signature.starts_with('A') { "B" } else { "A" };
     saved["access_token"] = json!(format!("{claims}.{first}{}", &signature[1..]));
-    fs::write(
-        proxy.server.home().join(CREDENTIALS_FILE),
-        saved.to_string(),
-    )
-    .unwrap();
+    proxy.server.save_credentials(&saved);
     let output = proxy
         .server
         .run(&[
@@ -91,33 +84,28 @@ async fn space_create_repeats_json_body_when_sign_in_refreshes_after_unauthorize
             "Retry team",
             "--summary",
             "Real body",
-            "--output",
-            "json",
+            "--json",
         ])
         .await;
     assert_success(&output);
-    let expected = json!({"data": {"slug": "retry-team", "name": "Retry team", "summary": "Real body", "role": "owner", "caller_person": proxy.server.username}, "meta": {}});
-    assert_eq!(body(&output), expected);
-    let requests = proxy.requests.lock().await;
-    assert_eq!(requests.len(), 2);
-    for request in requests.iter() {
-        assert_eq!(
-            serde_json::from_str::<Value>(request["body"].as_str().unwrap()).unwrap(),
-            json!({"name": "Retry team", "summary": "Real body"})
-        );
-        assert_eq!(request["content_type"], "application/json");
-    }
-    assert_eq!(requests[0]["status"], 401);
-    assert_eq!(requests[1]["status"], 201);
-    drop(requests);
+    let expected = body(&output);
+    assert!(expected["id"].as_str().is_some());
+    assert_eq!(expected["slug"], "retry-team");
+    assert_eq!(expected["name"], "Retry team");
+    assert_eq!(expected["summary"], "Real body");
+    assert_eq!(expected["role"], "owner");
+    assert_eq!(expected["caller_person"], proxy.server.username);
+    assert_retried_write(&proxy).await;
     assert_eq!(proxy.refreshes.load(Ordering::SeqCst), 1);
     assert!(proxy.server.credentials()["refresh_token"] != previous_refresh);
     let shown = proxy
         .server
-        .run(&["space", "show", "retry-team", "--output", "json"])
+        .run(&["space", "show", "retry-team", "--json"])
         .await;
     assert_success(&shown);
     assert_eq!(body(&shown), expected);
+    assert_space_write_keys(&proxy).await;
+    assert_retryable_write_key(&proxy).await;
 }
 
 #[tokio::test]
@@ -129,12 +117,9 @@ async fn agent_list_reports_delayed_pool_timeout_without_retry() {
     let calls = proxy.calls.load(Ordering::SeqCst);
     proxy.fault.store(DELAYED_POOL_TIMEOUT, Ordering::SeqCst);
 
-    let output = proxy
-        .server
-        .run(&["agent", "list", "--output", "json"])
-        .await;
+    let output = proxy.server.run(&["agent", "list", "--json"]).await;
 
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(8));
     assert!(output.stdout.is_empty());
     let problem: Value = serde_json::from_slice(&output.stderr).unwrap();
     assert_eq!(problem["code"], "server.timeout");
@@ -152,15 +137,15 @@ async fn agent_revoke_sends_no_request_body() {
     proxy.server.agent("No body").await;
     let output = proxy
         .server
-        .run(&["agent", "revoke", "No body", "--yes", "--output", "json"])
+        .run(&["agent", "revoke", "No body", "--yes", "--json"])
         .await;
     assert_success(&output);
-    assert_eq!(body(&output), json!({"data": null, "meta": {}}));
+    assert_eq!(body(&output), json!({"detail":"Agent revoked."}));
     let requests = proxy.requests.lock().await;
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0]["body"], "");
     assert_eq!(requests[0]["content_type"], "");
-    assert_eq!(requests[0]["status"], 200);
+    assert_eq!(requests[0]["status"], 204);
 }
 
 #[tokio::test]
@@ -169,25 +154,15 @@ async fn agent_list_requires_new_login_when_refresh_response_was_lost() {
     proxy.login().await;
     let mut saved = proxy.server.credentials();
     saved["expires_at"] = json!(0);
-    fs::write(
-        proxy.server.home().join(CREDENTIALS_FILE),
-        saved.to_string(),
-    )
-    .unwrap();
+    proxy.server.save_credentials(&saved);
     let before = fs::read(proxy.server.home().join(CREDENTIALS_FILE)).unwrap();
     proxy.fault.store(LOSE_REFRESH, Ordering::SeqCst);
-    let first = proxy
-        .server
-        .run(&["agent", "list", "--output", "json"])
-        .await;
-    assert_eq!(first.status.code(), Some(1));
+    let first = proxy.server.run(&["agent", "list", "--json"]).await;
+    assert_eq!(first.status.code(), Some(8));
     assert_eq!(proxy.refreshes.load(Ordering::SeqCst), 1);
     assert!(before == fs::read(proxy.server.home().join(CREDENTIALS_FILE)).unwrap());
-    let retry = proxy
-        .server
-        .run(&["agent", "list", "--output", "json"])
-        .await;
-    assert_eq!(retry.status.code(), Some(4));
+    let retry = proxy.server.run(&["agent", "list", "--json"]).await;
+    assert_eq!(retry.status.code(), Some(3));
     assert_eq!(proxy.refreshes.load(Ordering::SeqCst), 2);
     assert!(!proxy.server.home().join(CREDENTIALS_FILE).exists());
     let error: Value = serde_json::from_slice(&retry.stderr).unwrap();
@@ -207,11 +182,8 @@ async fn agent_list_refuses_redirect_to_another_server() {
     )
     .unwrap();
     proxy.fault.store(REDIRECT_CALL, Ordering::SeqCst);
-    let output = proxy
-        .server
-        .run(&["agent", "list", "--output", "json"])
-        .await;
-    assert_eq!(output.status.code(), Some(1));
+    let output = proxy.server.run(&["agent", "list", "--json"]).await;
+    assert_eq!(output.status.code(), Some(8));
     assert!(output.stdout.is_empty());
     assert!(
         timeout(Duration::from_millis(100), trap.accept())
@@ -230,9 +202,9 @@ async fn login_refuses_metadata_endpoint_on_another_server() {
     proxy.fault.store(CHANGE_METADATA, Ordering::SeqCst);
     let output = proxy
         .server
-        .run(&["login", &proxy.url, "--no-browser", "--output", "json"])
+        .run(&["login", &proxy.url, "--no-browser", "--json"])
         .await;
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(8));
     assert!(output.stdout.is_empty());
     assert!(!String::from_utf8_lossy(&output.stderr).contains("Open this URL"));
     assert!(!proxy.server.home().join(CREDENTIALS_FILE).exists());
@@ -337,9 +309,9 @@ async fn login_device_refuses_metadata_endpoint_on_another_server() {
     proxy.fault.store(CHANGE_DEVICE_METADATA, Ordering::SeqCst);
     let output = proxy
         .server
-        .run(&["login", &proxy.url, "--device", "--output", "json"])
+        .run(&["login", &proxy.url, "--device", "--json"])
         .await;
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(8));
     assert!(output.stdout.is_empty());
     assert!(!String::from_utf8_lossy(&output.stderr).contains("Open this address"));
     assert!(!proxy.server.home().join(CREDENTIALS_FILE).exists());
@@ -351,14 +323,17 @@ async fn server_failure_escapes_control_characters_in_human_output() {
     proxy.login().await;
     for mode in ["human", "json"] {
         proxy.fault.store(CONTROL_CHARACTERS, Ordering::SeqCst);
-        let output = proxy.server.run(&["agent", "list", "--output", mode]).await;
-        assert_eq!(output.status.code(), Some(1));
+        let output = proxy
+            .server
+            .run(&output_args(mode, &["agent", "list"]))
+            .await;
+        assert_eq!(output.status.code(), Some(2));
         assert!(output.stdout.is_empty());
         assert_eq!(String::from_utf8_lossy(&output.stderr).lines().count(), 1);
         if mode == "human" {
             assert_eq!(
                 output.stderr,
-                b"Refused\\n\\u{1b}[31m: Detail\\n\\t\\r\\u{7}\\u{202e}: Message\\n\n"
+                b"validation.failed (exit 2): Refused\\n\\u{1b}[31m: Detail\\n\\t\\r\\u{7}\\u{202e}\n"
             );
         } else {
             assert_eq!(
@@ -375,7 +350,10 @@ async fn agent_list_prints_rfc3339_times_at_calendar_boundaries() {
     proxy.login().await;
     for mode in ["human", "json"] {
         proxy.fault.store(CALENDAR_TIMES, Ordering::SeqCst);
-        let output = proxy.server.run(&["agent", "list", "--output", mode]).await;
+        let output = proxy
+            .server
+            .run(&output_args(mode, &["agent", "list"]))
+            .await;
         assert_success(&output);
         assert!(output.stderr.is_empty());
         if mode == "human" {
@@ -385,7 +363,10 @@ async fn agent_list_prints_rfc3339_times_at_calendar_boundaries() {
             }
             assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
         } else {
-            assert_eq!(body(&output), calendar_body());
+            assert_eq!(
+                list_items(&output),
+                calendar_body()["items"].as_array().unwrap().clone()
+            );
         }
     }
 }
@@ -418,6 +399,7 @@ const DEVICE_RATE_LIMIT_PAST_DATE: u8 = 15;
 const CONTROL_CHARACTERS: u8 = 16;
 const CALENDAR_TIMES: u8 = 17;
 const DELAYED_POOL_TIMEOUT: u8 = 18;
+const WRITE_UNAVAILABLE: u8 = 19;
 const POOL_TIMEOUT_DELAY: Duration = Duration::from_secs(11);
 const HTTP_DEADLINE: Duration = Duration::from_secs(8);
 
@@ -506,7 +488,7 @@ impl Proxy {
     async fn device_login(&self) -> DeviceSigningIn {
         let child = self
             .server
-            .cli(&["login", &self.url, "--device", "--output", "json"])
+            .cli(&["login", &self.url, "--device", "--json"])
             .spawn()
             .unwrap();
         DeviceSigningIn::start(child).await
@@ -526,19 +508,11 @@ impl Proxy {
         .unwrap();
     }
 
-    #[expect(
-        clippy::unwrap_used,
-        reason = "The scenario fails immediately when its CLI cannot start."
-    )]
     async fn login(&self) {
-        let child = self
-            .server
-            .cli(&["login", &self.url, "--no-browser"])
-            .spawn()
-            .unwrap();
-        let login = SigningIn::start(child).await;
-        self.server.decide(&login.link, "approve").await;
+        let login = self.device_login().await;
+        self.server.decide_device(&login, "confirm").await;
         assert_success(&login.finish().await);
+        self.requests.lock().await.clear();
     }
 }
 
@@ -547,7 +521,7 @@ async fn approved_device_polls(identity: Value, fault: u8, polls: usize) -> Vec<
     proxy.fault.store(fault, Ordering::SeqCst);
     let login = proxy.device_login().await;
     proxy.wait_for_polls(polls).await;
-    proxy.server.decide_device(&login, "approve").await;
+    proxy.server.decide_device(&login, "confirm").await;
     assert_success(&login.finish().await);
     assert_success(&proxy.server.run(&["agent", "list"]).await);
     proxy.requests.lock().await.clone()
@@ -580,15 +554,25 @@ async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
     let (request, headers, body) = read_request(&mut socket).await?;
     state.calls.fetch_add(1, Ordering::SeqCst);
     let refresh = headers.starts_with(&format!("POST {} ", oauth("/token")))
-        && body.starts_with(b"grant_type=refresh_token");
+        && form_value(&body, "grant_type").as_deref() == Some("refresh_token");
     if refresh {
         state.refreshes.fetch_add(1, Ordering::SeqCst);
     }
     let device = headers.starts_with(&format!("POST {} ", oauth("/token")))
-        && body.starts_with(b"grant_type=urn");
+        && form_value(&body, "grant_type").is_some_and(|grant| grant.starts_with("urn:"));
     let started = Instant::now();
     if headers.starts_with(&format!("POST {} ", oauth("/device"))) {
         *state.last_poll.lock().await = Some(started);
+    }
+    if headers.starts_with("POST /api/v1/namespaces/team/spaces ")
+        && take_fault(&state.fault, WRITE_UNAVAILABLE)
+    {
+        let problem =
+            json!({"code":"server.timeout","detail":"Try this write again.","exit_code":8})
+                .to_string();
+        let response = format!("HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/problem+json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{problem}", problem.len()).into_bytes();
+        record_request(&state.requests, &headers, &body, &response).await;
+        return socket.write_all(&response).await;
     }
     let response = upstream(&state.upstream, &request, &body).await?;
     if state.fault.load(Ordering::SeqCst) == DELAYED_POOL_TIMEOUT {
@@ -728,27 +712,27 @@ fn server_error_response(fault: &AtomicU8) -> Option<Vec<u8>> {
 }
 
 fn change_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> io::Result<Vec<u8>> {
-    if headers.starts_with(&format!("GET /api{}", api("/agents")))
+    if headers.starts_with(&format!("GET /api{}", api("/namespaces/team/agents")))
         && take_fault(&state.fault, DELAYED_POOL_TIMEOUT)
     {
         let body = json!({"type": "about:blank", "code": "server.timeout",
-            "title": "Server busy", "status": 503, "errors": []})
+            "title": "Server busy", "status": 503, "detail":"The server is busy.", "exit_code":8, "errors": []})
         .to_string();
         return Ok(format!("HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/problem+json\r\nRetry-After: 1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes());
     }
-    if headers.starts_with(&format!("GET /api{}", api("/agents")))
+    if headers.starts_with(&format!("GET /api{}", api("/namespaces/team/agents")))
         && take_fault(&state.fault, CALENDAR_TIMES)
     {
         let body = calendar_body().to_string();
         return Ok(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes());
     }
-    if headers.starts_with(&format!("GET /api{}", api("/agents")))
+    if headers.starts_with(&format!("GET /api{}", api("/namespaces/team/agents")))
         && take_fault(&state.fault, CONTROL_CHARACTERS)
     {
         let body = control_character_error().to_string();
         return Ok(format!("HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes());
     }
-    if headers.starts_with(&format!("GET /api{}", api("/agents")))
+    if headers.starts_with(&format!("GET /api{}", api("/namespaces/team/agents")))
         && take_fault(&state.fault, REDIRECT_CALL)
     {
         let location = fs::read_to_string(&state.redirect_path)?;
@@ -776,16 +760,15 @@ fn change_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> io::
 }
 
 fn calendar_body() -> Value {
-    let rows: Vec<_> = CALENDAR_CASES.iter().map(|(time, _)| {
+    let rows: Vec<_> = CALENDAR_CASES.iter().map(|(_, time)| {
         json!({"name":"Calendar agent", "client_id":"calendar-client", "created_at":time})
     }).collect();
-    json!({"data":rows, "meta":{}})
+    json!({"items":rows, "next_cursor":null})
 }
 
 fn control_character_error() -> Value {
-    json!({"title":"Refused\n\u{1b}[31m", "status":400, "code":"request.invalid_query",
-        "errors":[{"field":"page_size", "message":"Detail\n\t\r\u{7}\u{202e}"}],
-        "message":"Message\n"})
+    json!({"detail":"Refused\n\u{1b}[31m", "status":422, "code":"validation.failed", "exit_code":2,
+        "errors":[{"field":"cursor", "detail":"Detail\n\t\r\u{7}\u{202e}"}]})
 }
 
 fn take_fault(fault: &AtomicU8, value: u8) -> bool {
@@ -795,8 +778,10 @@ fn take_fault(fault: &AtomicU8, value: u8) -> bool {
 }
 
 async fn record_request(requests: &Mutex<Vec<Value>>, headers: &str, body: &[u8], response: &[u8]) {
-    if headers.starts_with(&format!("DELETE /api{}", api("/agents/")))
-        || headers.starts_with(&format!("POST /api{} ", api("/spaces")))
+    if headers.starts_with(&format!("POST /api{}", api("/namespaces/team/agents/")))
+        || ["POST", "PATCH", "DELETE"]
+            .iter()
+            .any(|method| headers.starts_with(&format!("{method} /api/v1/namespaces/team/spaces")))
     {
         let status = String::from_utf8_lossy(response)
             .split_whitespace()
@@ -811,7 +796,8 @@ async fn record_request(requests: &Mutex<Vec<Value>>, headers: &str, body: &[u8]
             .lock()
             .await
             .push(json!({"body": String::from_utf8_lossy(body),
-            "content_type": content_type, "status": status}));
+            "content_type": content_type, "status": status, "path":headers.lines().next(),
+            "key": headers.lines().find_map(|line| line.strip_prefix("idempotency-key: ")).unwrap_or_default()}));
     }
 }
 
@@ -836,4 +822,234 @@ async fn read_request(socket: &mut TcpStream) -> io::Result<(Vec<u8>, String, Ve
     let mut body = vec![0; length.min(65536)];
     socket.read_exact(&mut body).await?;
     Ok((request, headers, body))
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario observes its saved sign-ins and refusals."
+)]
+async fn assert_context_refusals(proxy: &Proxy, space: &str) {
+    let path = proxy.server.home().join(CREDENTIALS_FILE);
+    let original = fs::read(&path).unwrap();
+    let calls = proxy.calls.load(Ordering::SeqCst);
+    for reference in [
+        "T-1",
+        "#T-1",
+        "019b9c68-350a-7000-8000-000000000001",
+        "team#T-1",
+        "team/a/b#T-1",
+        "/a#T-1",
+        "team/#T-1",
+        "team/a#",
+        "#",
+        "team/a#T-1#T-2",
+    ] {
+        assert_usage(
+            &proxy
+                .server
+                .run(&["task", "show", reference, "--json"])
+                .await,
+        );
+    }
+    let full = format!("team/{space}#T-1");
+    assert_usage(
+        &proxy
+            .server
+            .run(&["task", "show", &full, "--space", "another", "--json"])
+            .await,
+    );
+    let mut saved: Value = serde_json::from_slice(&original).unwrap();
+    let mut other = saved["sign_ins"][0].clone();
+    other["id"] = json!(uuid::Uuid::now_v7());
+    other["namespace"] = json!("another");
+    saved["sign_ins"].as_array_mut().unwrap().push(other);
+    fs::write(&path, saved.to_string()).unwrap();
+    let ambiguous = proxy.server.run(&["space", "list", "--json"]).await;
+    assert_usage(&ambiguous);
+    let detail = String::from_utf8(ambiguous.stderr).unwrap();
+    assert!(detail.contains("team") && detail.contains("another"));
+    fs::write(&path, &original).unwrap();
+    let mut selected = proxy.server.credentials();
+    selected["surfaces"] = json!([]);
+    proxy.server.save_credentials(&selected);
+    assert_missing_surfaces(proxy, space, &full).await;
+    assert_eq!(proxy.calls.load(Ordering::SeqCst), calls);
+    assert_eq!(proxy.refreshes.load(Ordering::SeqCst), 0);
+    fs::write(path, original).unwrap();
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario validates captured requests and persisted keys."
+)]
+async fn assert_retried_write(proxy: &Proxy) {
+    let requests = proxy.requests.lock().await;
+    assert_eq!(requests.len(), 2);
+    for request in requests.iter() {
+        assert_eq!(
+            serde_json::from_str::<Value>(request["body"].as_str().unwrap()).unwrap(),
+            json!({"name": "Retry team", "summary": "Real body"})
+        );
+        assert_eq!(request["content_type"], "application/json");
+    }
+    assert_eq!(requests[0]["key"], requests[1]["key"]);
+    assert_eq!(
+        uuid::Uuid::parse_str(requests[0]["key"].as_str().unwrap())
+            .unwrap()
+            .get_version_num(),
+        7
+    );
+    assert!(pending_writes(proxy).is_empty());
+    assert_eq!(requests[0]["status"], 401);
+    assert_eq!(requests[1]["status"], 201);
+    drop(requests);
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario validates the complete CLI problem."
+)]
+async fn assert_missing_surfaces(proxy: &Proxy, space: &str, full: &str) {
+    for args in [
+        vec!["space", "list"],
+        vec!["user", "list"],
+        vec!["member", "list", "--space", space],
+        vec!["task", "show", full],
+    ] {
+        let output = proxy.server.run(&output_args("json", &args)).await;
+        assert_eq!(output.status.code(), Some(7));
+        assert!(output.stdout.is_empty());
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["exit_code"], 7);
+        assert!(error["detail"].as_str().unwrap().contains(args[0]));
+    }
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario validates captured headers from each actual writer."
+)]
+async fn assert_space_write_keys(proxy: &Proxy) {
+    let commands = [
+        vec!["space", "change", "team/retry-team", "--summary", "Changed"],
+        vec![
+            "member",
+            "add",
+            SECOND_USERNAME,
+            "--space",
+            "team/retry-team",
+            "--role",
+            "viewer",
+        ],
+        vec![
+            "member",
+            "set-role",
+            SECOND_USERNAME,
+            "--space",
+            "team/retry-team",
+            "--role",
+            "contributor",
+        ],
+        vec![
+            "member",
+            "remove",
+            SECOND_USERNAME,
+            "--space",
+            "team/retry-team",
+        ],
+        vec![
+            "task",
+            "plan",
+            "--space",
+            "team/retry-team",
+            "--title",
+            "Queued work",
+        ],
+        vec![
+            "task",
+            "cancel",
+            "team/retry-team#T-1",
+            "--reason",
+            "Stopped",
+        ],
+    ];
+    proxy.server.login_as(SECOND_USERNAME).await;
+    for arguments in commands {
+        let before = proxy.requests.lock().await.len();
+        assert_success(&proxy.server.run(&output_args("json", &arguments)).await);
+        let requests = proxy.requests.lock().await;
+        assert_eq!(requests.len(), before + 1);
+        assert_eq!(
+            uuid::Uuid::parse_str(requests[before]["key"].as_str().unwrap())
+                .unwrap()
+                .get_version_num(),
+            7
+        );
+        assert!(pending_writes(proxy).is_empty());
+    }
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario compares the retained key with real retry and refusal headers."
+)]
+async fn assert_retryable_write_key(proxy: &Proxy) {
+    let arguments = [
+        "space",
+        "create",
+        "--name",
+        "Retryable",
+        "--summary",
+        "Body",
+        "--json",
+    ];
+    proxy.fault.store(WRITE_UNAVAILABLE, Ordering::SeqCst);
+    let unavailable = proxy.server.run(&arguments).await;
+    assert_eq!(unavailable.status.code(), Some(8));
+    let pending = proxy.server.credentials()["pending"][0]["key"].clone();
+    assert_eq!(pending_writes(proxy).len(), 1);
+    assert_success(&proxy.server.run(&arguments).await);
+    let requests = proxy.requests.lock().await;
+    assert_eq!(requests[requests.len() - 2]["status"], 503);
+    assert_eq!(requests[requests.len() - 2]["key"], pending);
+    assert_eq!(requests[requests.len() - 1]["key"], pending);
+    assert_eq!(
+        requests[requests.len() - 2]["body"],
+        requests[requests.len() - 1]["body"]
+    );
+    drop(requests);
+    assert!(pending_writes(proxy).is_empty());
+    let refused = proxy
+        .server
+        .run(&[
+            "space",
+            "create",
+            "--name",
+            "",
+            "--summary",
+            "Body",
+            "--json",
+        ])
+        .await;
+    assert_eq!(refused.status.code(), Some(2));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&refused.stderr).unwrap()["code"],
+        "validation.failed"
+    );
+    assert!(pending_writes(proxy).is_empty());
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario inspects its pending writes."
+)]
+fn pending_writes(proxy: &Proxy) -> Vec<Value> {
+    proxy.server.credentials()["pending"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+fn form_value(body: &[u8], key: &str) -> Option<String> {
+    form_urlencoded::parse(body).find_map(|(name, value)| (name == key).then(|| value.into_owned()))
 }

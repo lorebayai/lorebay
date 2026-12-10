@@ -9,7 +9,7 @@ pub fn agents_path(namespace: &str) -> String {
 }
 
 pub fn space_path(space: impl Display) -> String {
-    api(&format!("/spaces/{space}"))
+    api(&format!("/namespaces/team/spaces/{space}"))
 }
 
 pub fn task_key(number: impl Display) -> String {

@@ -8,6 +8,7 @@ use crate::args::{Cli, Command, OutputMode};
 use crate::constants::WEB_API_SURFACE;
 use crate::error::{Failure, Result};
 
+mod addressing;
 mod args;
 mod commands;
 mod constants;
@@ -80,7 +81,11 @@ fn help_command() -> clap::Command {
             .iter()
             .any(|surface| surface == WEB_API_SURFACE)
     }) {
-        command.mut_subcommand("agent", |command| command.hide(true))
+        ["agent", "space", "member", "task", "user"]
+            .into_iter()
+            .fold(command, |command, name| {
+                command.mut_subcommand(name, |command| command.hide(true))
+            })
     } else {
         command
     }
