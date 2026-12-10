@@ -32,6 +32,7 @@ import {
   type StepUpQuestion,
   type StepUpRequest,
 } from "./model";
+import { keepTogether } from "../../space-words";
 import css from "./step-up.module.css";
 
 export function PersonMark({ person }: { person: Person }) {
@@ -213,14 +214,12 @@ export function ProofCheck({
         </strong>
         <div className={css.checkDetails}>
           <div className={css.checkSource}>
-            {check.state_line} · {check.source}
+            {keepTogether(`${check.state_line} · ${check.source}`)}
           </div>
           {"corroboration" in check && check.corroboration && (
             <p>{check.corroboration}</p>
           )}
-          {check.state === "passed" && !evidence.length && (
-            <div>no evidence linked</div>
-          )}
+          {!evidence.length && <div>no evidence linked</div>}
           {evidence.map(({ label, link, attached }, index) => {
             return (
               <div key={index}>
