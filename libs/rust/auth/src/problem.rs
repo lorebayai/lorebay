@@ -328,7 +328,7 @@ pub(crate) fn not_found() -> ProblemResponse {
 }
 
 pub(crate) fn tenant_problem(error: TenantError) -> ProblemResponse {
-    tenant_problem_inner(error, "people namespace lookup").into()
+    tenant_problem_inner(error, "namespace lookup").into()
 }
 
 pub(crate) fn person_only() -> ProblemResponse {

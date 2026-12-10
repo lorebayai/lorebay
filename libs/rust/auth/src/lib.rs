@@ -18,7 +18,6 @@ pub use domain::{
     users::{UsersFileAccountMap, UsersFileAccounts},
 };
 
-pub use error::*;
 pub use inbound::*;
 pub use jobs::*;
 pub use migration::*;
@@ -48,7 +47,6 @@ mod domain;
     reason = "sea-orm-cli emits column enums in database column order"
 )]
 mod entity;
-mod error;
 mod inbound;
 mod jobs;
 mod migration;

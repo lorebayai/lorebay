@@ -348,8 +348,7 @@ that depends on a crate under `libs/rust/` can observe.
 
 - **Breaking:** `lorebay_http::ListQuery`, `lorebay_web_api::list_options` and
   `lorebay_auth::list_options` are removed; list routes take `PageQuery`.
-  `lorebay_auth::AuthError::{AgentNotFound, InvalidPath, InvalidQuery}` are
-  removed.
+  `lorebay_auth::AuthError` is removed.
 - **Breaking:** `lorebay_core::list_deleted_knowledge` and
   `DeletedKnowledgeEntry` are removed.
 - `lorebay_http::TargetNamespace` and `mark_target_namespace` record the
