@@ -3,6 +3,7 @@ use lorebay_core::{
     WriteOperation, WriteScope, read_task, remove_orphaned_files,
 };
 use std::collections::HashMap;
+use std::env;
 use std::panic::{AssertUnwindSafe, resume_unwind};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -24,6 +25,7 @@ use lorebay_core::{
     create_space, create_task, create_tenant, delete_agent_file, prepare_agent_file_completion,
     register_agent_file, remove_abandoned_agent_files,
 };
+use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions};
 use lorebay_storage::{ErasureRegistry, purge_functions};
 use lorebay_testkit::database::{postgres, sqlite};
 use lorebay_types::Secret;
@@ -32,11 +34,13 @@ use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DatabaseTransaction,
     IsolationLevel, Order, SqliteTransactionMode, TransactionOptions, TransactionTrait,
 };
-use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
+use sea_orm_migration::{MigrationTrait, MigratorTrait, SchemaManager, async_trait};
 use tokio::sync::{Notify, Semaphore, mpsc};
 use tokio::task::{JoinHandle, yield_now};
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
+
+use super::agent_file_stores::support::{StoreFixture, blob_streams};
 
 mod sqlite_busy;
 
@@ -1197,4 +1201,78 @@ pub async fn age_files(fixture: &Fixture) {
         ))
         .await
         .unwrap();
+}
+
+pub async fn with_blob_stores(run: impl AsyncFn(&StoreFixture)) {
+    for backend in ["sqlite", "postgres"] {
+        if env::var("LOREBAY_TEST_DATABASE").is_ok_and(|selected| selected != backend) {
+            continue;
+        }
+        for kind in ["local", "s3"] {
+            if env::var("LOREBAY_TEST_BLOB_STORE").is_ok_and(|selected| selected != kind) {
+                continue;
+            }
+            with_blob_store(backend, kind, &run).await;
+        }
+    }
+}
+
+async fn with_blob_store(backend: &str, kind: &str, run: &impl AsyncFn(&StoreFixture)) {
+    let _slot = DATABASE_SLOTS.acquire().await.unwrap();
+    let postgres = if backend == "postgres" {
+        Some(postgres().await.unwrap())
+    } else {
+        None
+    };
+    let sqlite = if backend == "sqlite" {
+        Some(sqlite().unwrap())
+    } else {
+        None
+    };
+    let url = postgres.as_ref().map_or_else(
+        || {
+            format!(
+                "sqlite://{}?mode=rwc",
+                sqlite.as_ref().unwrap().path().display()
+            )
+        },
+        |db| db.url(),
+    );
+    let connection = connect(
+        &url,
+        if backend == "sqlite" {
+            1
+        } else {
+            POSTGRES_CONNECTIONS.try_into().unwrap()
+        },
+    )
+    .await
+    .unwrap();
+    Migrator::up(&connection, None).await.unwrap();
+    let manager = SchemaManager::new(&connection);
+    for migration in lorebay_jobs::migrations() {
+        migration.up(&manager).await.unwrap();
+    }
+    let fixture = fixture(connection.clone());
+    initialize_tenant(&fixture).await;
+    let runtime = RuntimeDatabase::connect(&DatabaseOptions::from_url(url.into()).unwrap())
+        .await
+        .unwrap();
+    let (streams, _directory, _service) = blob_streams(&runtime, kind).await;
+    let blobs = streams.blobs.clone();
+    let store = StoreFixture {
+        fixture,
+        runtime,
+        blobs,
+        streams,
+    };
+    let result = AssertUnwindSafe(run(&store)).catch_unwind().await;
+    store.runtime.connection().clone().close().await.unwrap();
+    connection.close().await.unwrap();
+    if let Some(postgres) = postgres {
+        postgres.remove().await.unwrap();
+    }
+    if let Err(cause) = result {
+        resume_unwind(cause);
+    }
 }

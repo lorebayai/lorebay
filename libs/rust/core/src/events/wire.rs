@@ -233,6 +233,7 @@ const fn wire(operation: WriteOperation) -> (&'static str, Option<EventKind>) {
         WriteOperation::DeleteTask => ("DeleteTask", None),
         WriteOperation::DeleteTenant => ("DeleteTenant", Some(TENANT_DELETED)),
         WriteOperation::DeleteUnusedClients => ("DeleteUnusedClients", None),
+        WriteOperation::EndAbandonedStores => ("EndAbandonedStores", Some(FILE_STORE_ENDED)),
         WriteOperation::RefuseAgentFile => ("RefuseAgentFile", Some(FILE_STORE_ENDED)),
         WriteOperation::RegisterAgentFile => ("RegisterAgentFile", None),
         WriteOperation::RejectPersonRequest => ("RejectPersonRequest", Some(REQUEST_RESOLVED)),

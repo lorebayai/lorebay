@@ -6,7 +6,8 @@ The local disk store is the default, writes once by hard link and stages
 under `<root>/.writes/`.
 `LocalKeyFile` wraps keys in a private master-key file. `ScopeKeys` stores
 key chains with zeroed-on-drop material and a five-minute root cache.
-`seal`, `open` and `open_range` stream location-bound AES-256-GCM frames.
+`seal`, `seal_part`, `open` and `open_range` stream location-bound AES-256-GCM
+frames; aligned parts share one object header.
 `S3BlobStore` keeps blobs in an S3-compatible bucket, and `write` streams
 bytes into any blob store. `erase` commits permanent tombstones, erased
 keys and purge obligations in a caller's write. `PurgeJob` clears those

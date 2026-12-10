@@ -3,8 +3,9 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use lorebay_storage::{
-    FRAME_LEN, Location, ObjectKind, PART_LEN, Root, Scope, ScopeChain, ScopeKey, ScopeKeys,
-    ScopeKind, StorageError, open, open_range, seal, sealed_len, write,
+    FRAME_LEN, Location, ObjectHeader, ObjectKind, PART_LEN, PartBounds, Root, Scope, ScopeChain,
+    ScopeKey, ScopeKeys, ScopeKind, SealedPart, StorageError, open, open_range, seal, seal_part,
+    sealed_len, write,
 };
 use uuid::Uuid;
 
@@ -311,4 +312,183 @@ fn assert_checked_locations_and_chains(scopes: &[Scope]) {
         Location::new(&root, &scopes[0], ObjectKind::Photos, Uuid::now_v7()),
         Err(StorageError::InvalidLocation(_))
     ));
+}
+
+#[tokio::test]
+async fn seal_part_opens_split_object() {
+    let fixture = KeyDatabase::new().await;
+    let keys = ScopeKeys::new(
+        fixture.runtime.clone(),
+        fixture.provider(),
+        Arc::new(TestClock::new()),
+    );
+    let key = keys.for_write(&chain(&version_scopes())).await.unwrap();
+    let location = Location::ext("ext/parts/version").unwrap();
+    let header = ObjectHeader::new().unwrap();
+    let sizes = [5 * 1024 * 1024, 5 * 1024 * 1024 + FRAME_LEN, 100];
+    let plain = bytes_of(sizes.iter().sum());
+    let sealed = sealed_pieces(&key, &location, &header, &plain, sizes).await;
+    assert_eq!(
+        read_all(open(
+            &key,
+            &location,
+            sealed.len() as u64,
+            chunks(sealed.clone(), 8192)
+        ))
+        .await
+        .unwrap(),
+        plain
+    );
+    assert_ranges(&key, &location, &plain, &sealed).await;
+    assert_part_ranges(
+        &key,
+        &location,
+        &plain,
+        &sealed,
+        [sizes[0], sizes[0] + sizes[1]],
+    )
+    .await;
+    assert_part_boundaries(&key, &location, &header).await;
+    let wrong = seal_piece(
+        &key,
+        &location,
+        &header,
+        (sizes[0], sizes[0] + sizes[1]),
+        plain[sizes[0]..sizes[0] + sizes[1]].to_vec(),
+    )
+    .await
+    .unwrap();
+    let mut tampered = sealed;
+    let start = 37 + sizes[0] + sizes[0] / FRAME_LEN * 16;
+    tampered[start..start + wrong.bytes.len()].copy_from_slice(&wrong.bytes);
+    assert_refused(&key, &location, &tampered).await;
+    fixture.close().await;
+}
+
+async fn seal_piece(
+    key: &ScopeKey,
+    location: &Location,
+    header: &ObjectHeader,
+    bounds: (usize, usize),
+    bytes: Vec<u8>,
+) -> Result<SealedPart, StorageError> {
+    seal_part(
+        key,
+        location,
+        header,
+        PartBounds {
+            offset: bounds.0 as u64,
+            object_len: bounds.1 as u64,
+        },
+        chunks(bytes, 8192),
+    )
+    .await
+}
+
+async fn assert_part_boundaries(key: &ScopeKey, location: &Location, header: &ObjectHeader) {
+    for (offset, end, size) in [
+        (0, FRAME_LEN * 2, 1),
+        (1, FRAME_LEN * 2, FRAME_LEN),
+        (0, FRAME_LEN, FRAME_LEN + 1),
+    ] {
+        assert!(matches!(
+            seal_piece(key, location, header, (offset, end), vec![1; size]).await,
+            Err(StorageError::InvalidRange { .. })
+        ));
+    }
+    let empty = seal_piece(key, location, header, (0, 0), Vec::new())
+        .await
+        .unwrap();
+    assert_eq!(empty.bytes.len(), 53);
+    assert!(
+        read_all(open(key, location, 53, chunks(empty.bytes.to_vec(), 10)))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let bytes = bytes_of(2 * FRAME_LEN);
+    let whole = seal_piece(key, location, header, (0, bytes.len()), bytes.clone())
+        .await
+        .unwrap();
+    let first = seal_piece(
+        key,
+        location,
+        header,
+        (0, bytes.len()),
+        bytes[..FRAME_LEN].to_vec(),
+    )
+    .await
+    .unwrap();
+    let last = seal_piece(
+        key,
+        location,
+        header,
+        (FRAME_LEN, bytes.len()),
+        bytes[FRAME_LEN..].to_vec(),
+    )
+    .await
+    .unwrap();
+    let split = [first.bytes.as_ref(), last.bytes.as_ref()].concat();
+    assert_eq!(whole.bytes.as_ref(), split);
+    assert_eq!(split.len() as u64, sealed_len(bytes.len() as u64));
+    assert_eq!(
+        read_all(open(key, location, split.len() as u64, chunks(split, 77)))
+            .await
+            .unwrap(),
+        bytes
+    );
+}
+
+async fn assert_part_ranges(
+    key: &ScopeKey,
+    location: &Location,
+    plain: &[u8],
+    sealed: &[u8],
+    boundaries: [usize; 2],
+) {
+    for boundary in boundaries {
+        let range = open_range(
+            key,
+            location,
+            sealed.len() as u64,
+            boundary as u64 - 10..boundary as u64 + 10,
+        )
+        .unwrap();
+        let frames = sealed[range.frames.start as usize..range.frames.end as usize].to_vec();
+        assert_eq!(
+            read_all(range.open(Bytes::copy_from_slice(&sealed[..37]), chunks(frames, 31)))
+                .await
+                .unwrap(),
+            plain[boundary - 10..boundary + 10]
+        );
+    }
+}
+
+async fn sealed_pieces(
+    key: &ScopeKey,
+    location: &Location,
+    header: &ObjectHeader,
+    plain: &[u8],
+    sizes: [usize; 3],
+) -> Vec<u8> {
+    let mut sealed = Vec::new();
+    let mut offset = 0;
+    for size in sizes {
+        let bytes = plain[offset..offset + size].to_vec();
+        let part = seal_piece(key, location, header, (offset, plain.len()), bytes.clone())
+            .await
+            .unwrap();
+        let again = seal_piece(key, location, header, (offset, plain.len()), bytes)
+            .await
+            .unwrap();
+        assert_eq!(part.bytes, again.bytes);
+        assert_eq!(part.fingerprint, again.fingerprint);
+        let changed = seal_piece(key, location, header, (offset, plain.len()), vec![7; size])
+            .await
+            .unwrap();
+        assert_ne!(part.fingerprint, changed.fingerprint);
+        sealed.extend_from_slice(&part.bytes);
+        offset += size;
+    }
+    sealed
 }

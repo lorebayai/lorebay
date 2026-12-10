@@ -1,0 +1,380 @@
+use std::ops::Range;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
+use std::{env, fs};
+
+use chrono::{DateTime, Utc};
+use futures_util::{FutureExt, StreamExt, TryStream, TryStreamExt, future::BoxFuture, stream};
+use lorebay_core::{AgentFileCompleted, CreatedTask, file_location_owners, file_purge_functions};
+use lorebay_core::{
+    AgentFileContent, AgentFileError, AgentFileStore, AllowAll, Allowance, Caller, Entitlements,
+    EntitlementsCapabilities, FileContentRead, FileStreams, FreedBytes, LibraryState,
+    NewAgentFileStore, StoreAsk, StorePart, StoreProgress, StoreReport, WriteAsk,
+    put_agent_file_part, read_agent_file_content, report_agent_file, start_agent_file_store,
+};
+use lorebay_database::Database;
+use lorebay_storage::{
+    BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, Erasure, ErasureCause, ErasureParts,
+    ErasureRegistry, JournalPage, Part, PurgeClass, Scope, StorageError, Upload, erase,
+    purge_functions,
+};
+use lorebay_storage::{
+    BlobStoreKind, Config, LocalKeyFile, Root, S3Config, ScopeKeys, default_blob_store,
+};
+use lorebay_testkit::object_store::{TestObjectStore, object_store};
+use lorebay_types::Clock;
+use lorebay_types::SystemClock;
+use sea_orm::{DatabaseConnection, DatabaseExecutor, DatabaseTransaction, TransactionTrait};
+use uuid::Uuid;
+
+use crate::helpers::{Fixture, SPACE, TENANT_ID, agent_file_input, target};
+
+pub struct Directory(pub PathBuf);
+pub struct StoreFixture {
+    pub fixture: Fixture,
+    pub runtime: Database,
+    pub blobs: Arc<dyn BlobStore>,
+    pub streams: FileStreams,
+}
+
+#[derive(Default)]
+pub struct StoresRecorded {
+    pub fail_settle: bool,
+    pub checked: Mutex<Vec<(Uuid, u64, Caller)>>,
+    pub settled: Mutex<Vec<(Uuid, Option<u64>)>>,
+}
+pub struct FixedClock(pub SystemTime);
+pub struct LostPart {
+    pub inner: Arc<dyn BlobStore>,
+    pub fail: AtomicBool,
+    pub calls: AtomicUsize,
+    pub aborts: AtomicUsize,
+    pub erase_on_create: Option<(DatabaseConnection, Scope)>,
+}
+impl Directory {
+    pub fn new() -> Self {
+        let path = env::temp_dir().join(format!("lorebay-files-{}", Uuid::now_v7()));
+        fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+}
+impl Drop for Directory {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+impl Entitlements for StoresRecorded {
+    fn allow<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        ask: &'a WriteAsk<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
+        AllowAll.allow(tx, ask)
+    }
+    fn audit_enabled<'a>(
+        &'a self,
+        db: &'a DatabaseExecutor<'a>,
+        tenant: Uuid,
+        at: DateTime<Utc>,
+    ) -> BoxFuture<'a, anyhow::Result<bool>> {
+        AllowAll.audit_enabled(db, tenant, at)
+    }
+    fn capabilities(&self) -> EntitlementsCapabilities {
+        AllowAll.capabilities()
+    }
+    fn check_store<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        ask: &'a StoreAsk<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
+        self.checked
+            .lock()
+            .unwrap()
+            .push((ask.store_id, ask.size, ask.caller.clone()));
+        async { Ok(Allowance::Allowed) }.boxed()
+    }
+    fn settle_store<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        id: Uuid,
+        size: Option<u64>,
+    ) -> BoxFuture<'a, anyhow::Result<()>> {
+        if self.fail_settle {
+            return async { anyhow::bail!("settlement unavailable") }.boxed();
+        }
+        self.settled.lock().unwrap().push((id, size));
+        async { Ok(()) }.boxed()
+    }
+    fn free_bytes<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        bytes: &'a [FreedBytes],
+    ) -> BoxFuture<'a, anyhow::Result<()>> {
+        AllowAll.free_bytes(tx, bytes)
+    }
+}
+
+impl Clock for FixedClock {
+    fn now(&self) -> SystemTime {
+        self.0
+    }
+}
+
+impl BlobStore for LostPart {
+    fn capabilities(&self) -> BlobStoreCapabilities {
+        self.inner.capabilities()
+    }
+    fn abort<'a>(&'a self, upload: &'a Upload) -> BoxFuture<'a, Result<(), StorageError>> {
+        self.aborts.fetch_add(1, Ordering::SeqCst);
+        self.inner.abort(upload)
+    }
+    fn append_journal<'a>(
+        &'a self,
+        name: &'a str,
+        bytes: BlobBytes,
+    ) -> BoxFuture<'a, Result<(), StorageError>> {
+        self.inner.append_journal(name, bytes)
+    }
+    fn complete<'a>(
+        &'a self,
+        upload: &'a Upload,
+        parts: Vec<Part>,
+    ) -> BoxFuture<'a, Result<(), StorageError>> {
+        self.inner.complete(upload, parts)
+    }
+    fn create<'a>(
+        &'a self,
+        location: &'a str,
+        bytes: BlobBytes,
+    ) -> BoxFuture<'a, Result<(), StorageError>> {
+        self.inner.create(location, bytes)
+    }
+    fn create_multipart<'a>(
+        &'a self,
+        location: &'a str,
+    ) -> BoxFuture<'a, Result<Upload, StorageError>> {
+        async move {
+            let upload = self.inner.create_multipart(location).await?;
+            if let Some((database, scope)) = &self.erase_on_create {
+                erase_on(database, *scope).await?;
+            }
+            Ok(upload)
+        }
+        .boxed()
+    }
+    fn delete<'a>(&'a self, location: &'a str) -> BoxFuture<'a, Result<(), StorageError>> {
+        self.inner.delete(location)
+    }
+    fn list<'a>(
+        &'a self,
+        prefix: &'a str,
+        cursor: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<BlobPage, StorageError>> {
+        self.inner.list(prefix, cursor)
+    }
+    fn list_journal<'a>(
+        &'a self,
+        after: &'a str,
+        cursor: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<JournalPage, StorageError>> {
+        self.inner.list_journal(after, cursor)
+    }
+    fn put_part<'a>(
+        &'a self,
+        upload: &'a Upload,
+        number: u32,
+        bytes: BlobBytes,
+    ) -> BoxFuture<'a, Result<Part, StorageError>> {
+        async move {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let receipt = self.inner.put_part(upload, number, bytes).await?;
+            if self.fail.swap(false, Ordering::SeqCst) {
+                return Err(StorageError::Other(anyhow::anyhow!("part response lost")));
+            }
+            Ok(receipt)
+        }
+        .boxed()
+    }
+    fn read<'a>(
+        &'a self,
+        location: &'a str,
+        range: Option<Range<u64>>,
+        max_bytes: u64,
+    ) -> BoxFuture<'a, Result<ByteStream<'static>, StorageError>> {
+        self.inner.read(location, range, max_bytes)
+    }
+}
+
+pub fn body(bytes: Vec<u8>) -> ByteStream<'static> {
+    stream::once(async move { Ok(bytes.into()) }).boxed()
+}
+pub async fn bytes(content: AgentFileContent) -> Vec<u8> {
+    content
+        .bytes
+        .try_fold(Vec::new(), |mut all, chunk| async move {
+            all.extend_from_slice(&chunk);
+            Ok(all)
+        })
+        .await
+        .unwrap()
+}
+pub fn data(size: usize) -> Vec<u8> {
+    (0..size).map(|i| (i % 251) as u8).collect()
+}
+pub async fn start(
+    store: &StoreFixture,
+    state: &LibraryState,
+    task: &CreatedTask,
+    size: u64,
+) -> Result<AgentFileStore, AgentFileError> {
+    state
+        .run_write(async |write| {
+            start_agent_file_store(
+                write,
+                &store.streams,
+                &store.fixture.agent,
+                target(task),
+                NewAgentFileStore {
+                    file: agent_file_input(),
+                    size,
+                },
+            )
+            .await
+        })
+        .await
+}
+pub async fn put(
+    store: &StoreFixture,
+    task: &CreatedTask,
+    file: &AgentFileStore,
+    offset: u64,
+    bytes: Vec<u8>,
+) -> Result<StoreProgress, AgentFileError> {
+    put_agent_file_part(
+        &store.fixture.state,
+        &store.streams,
+        &store.fixture.agent,
+        StorePart {
+            target: target(task),
+            key: &file.key,
+            offset,
+        },
+        body(bytes),
+    )
+    .await
+}
+pub async fn report(
+    store: &StoreFixture,
+    state: &LibraryState,
+    task: &CreatedTask,
+    file: &AgentFileStore,
+    sent: u64,
+) -> Result<AgentFileCompleted, AgentFileError> {
+    report_agent_file(
+        state,
+        &store.streams,
+        &store.fixture.agent,
+        StoreReport {
+            target: target(task),
+            key: &file.key,
+            sent,
+        },
+    )
+    .await
+}
+pub async fn download(
+    store: &StoreFixture,
+    file: &AgentFileStore,
+    range: Option<Range<u64>>,
+) -> Result<AgentFileContent, AgentFileError> {
+    read_agent_file_content(
+        &store.fixture.state,
+        &store.streams,
+        &store.fixture.person,
+        FileContentRead {
+            space: SPACE,
+            key: &file.key,
+            range,
+        },
+    )
+    .await
+}
+pub async fn listing(store: &StoreFixture, prefix: &str) -> Vec<String> {
+    let mut result = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = store.blobs.list(prefix, cursor.as_deref()).await.unwrap();
+        result.extend(page.objects.into_iter().map(|object| object.location));
+        cursor = page.cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    result.sort();
+    result
+}
+pub fn registry() -> ErasureRegistry {
+    ErasureRegistry::new(
+        [purge_functions(), file_purge_functions()].concat(),
+        file_location_owners(),
+    )
+    .unwrap()
+}
+pub async fn erase_scope(store: &StoreFixture, scope: Scope) {
+    erase_on(&store.fixture.database, scope).await.unwrap();
+}
+
+pub async fn blob_streams(
+    runtime: &Database,
+    kind: &str,
+) -> (FileStreams, Directory, Option<TestObjectStore>) {
+    let directory = Directory::new();
+    let service = if kind == "s3" {
+        Some(object_store().await.unwrap())
+    } else {
+        None
+    };
+    let mut config = Config::builder().path(directory.0.join("blobs")).build();
+    if let Some(service) = &service {
+        config.blob_store = BlobStoreKind::S3;
+        config.s3 = S3Config::builder()
+            .bucket(service.bucket().to_owned())
+            .endpoint(service.endpoint().to_owned())
+            .region(service.region().to_owned())
+            .access_key_id(service.access_key_id().to_owned())
+            .secret_access_key(service.secret_access_key().to_owned())
+            .build();
+    }
+    let blobs = default_blob_store(&config).await.unwrap();
+    let keys = ScopeKeys::new(
+        runtime.clone(),
+        Arc::new(LocalKeyFile::new(Some(directory.0.join("keys")))),
+        Arc::new(SystemClock),
+    );
+    let streams = FileStreams::new(blobs.clone(), keys, Root::new("lorebay").unwrap());
+    (streams, directory, service)
+}
+// The stream's item type keeps the BlobStore wrapper on the existing public port.
+type BlobBytes = <ByteStream<'static> as TryStream>::Ok;
+
+async fn erase_on(database: &DatabaseConnection, scope: Scope) -> Result<(), StorageError> {
+    let tx = database.begin().await.map_err(anyhow::Error::from)?;
+    erase(
+        &tx,
+        &registry(),
+        &[Erasure {
+            scope,
+            tenant_id: Some(TENANT_ID.parse().unwrap()),
+            space_id: None,
+            cause: ErasureCause::Deletion,
+            class: PurgeClass::Hour,
+        }],
+        &ErasureParts::new(),
+    )
+    .await?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok(())
+}

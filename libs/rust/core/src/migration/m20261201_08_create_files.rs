@@ -1,7 +1,7 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    big_integer, big_integer_null, text, text_null, text_uniq, timestamp_with_time_zone,
-    timestamp_with_time_zone_null, uuid,
+    big_integer, big_integer_null, boolean, json_binary_null, text, text_null, text_uniq,
+    timestamp_with_time_zone, timestamp_with_time_zone_null, uuid,
 };
 
 use super::identifiers::*;
@@ -38,7 +38,7 @@ impl MigrationTrait for Migration {
 }
 
 fn agent_file() -> TableCreateStatement {
-    Table::create()
+    let mut table = Table::create()
         .table(SpaceAgentFile::Table)
         .col(uuid(SpaceAgentFile::Id).primary_key())
         .col(uuid(SpaceAgentFile::SpaceId))
@@ -83,7 +83,42 @@ fn agent_file() -> TableCreateStatement {
                 .to(SpaceTask::Table, (SpaceTask::Id, SpaceTask::SpaceId))
                 .on_delete(ForeignKeyAction::Cascade),
         )
-        .to_owned()
+        .to_owned();
+    store_columns(&mut table);
+    table
+}
+
+fn store_columns(table: &mut TableCreateStatement) {
+    table
+        .col(boolean(SpaceAgentFile::Scanned).default(false))
+        .col(big_integer_null(SpaceAgentFile::DeclaredSize))
+        .col(big_integer(SpaceAgentFile::Received).default(0))
+        .col(json_binary_null(SpaceAgentFile::Multipart))
+        .col(timestamp_with_time_zone_null(SpaceAgentFile::ExpiresAt))
+        .col(text_null(SpaceAgentFile::EndCode))
+        .check((
+            "space_agent_file_end_code_check",
+            Expr::col(SpaceAgentFile::EndCode)
+                .is_null()
+                .or(Expr::col(SpaceAgentFile::EndCode)
+                    .is_in(["file.larger_than_declared", "file.store_ended"])),
+        ))
+        .check((
+            "space_agent_file_end_code_refused_at_check",
+            Expr::col(SpaceAgentFile::EndCode)
+                .is_null()
+                .or(Expr::col(SpaceAgentFile::RefusedAt).is_not_null()),
+        ))
+        .check((
+            "space_agent_file_received_check",
+            Expr::col(SpaceAgentFile::Received).gte(0),
+        ))
+        .check((
+            "space_agent_file_declared_size_check",
+            Expr::col(SpaceAgentFile::DeclaredSize)
+                .is_null()
+                .or(Expr::col(SpaceAgentFile::DeclaredSize).gte(0)),
+        ));
 }
 
 fn cleanup() -> TableCreateStatement {

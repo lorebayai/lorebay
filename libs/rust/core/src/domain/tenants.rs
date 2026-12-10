@@ -3,7 +3,7 @@ use std::slice::from_ref;
 
 use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, ErasureRecord, ErasureRegistry, PurgeClass, Scope,
-    ScopeKind, erase,
+    ScopeKind, covering_tombstones, erase,
 };
 use lorebay_types::is_reserved;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
@@ -164,6 +164,7 @@ pub async fn change_tenant(
         .lock_for_person_change(tenant_id)
         .await?
         .ok_or(TenantError::NotFound)?;
+    refuse_erased_tenant(write.transaction(), tenant_id).await?;
     if tenant.name == input.name && tenant.slug == input.slug.0 {
         write.finish_without_record();
         return Ok(tenant.into());
@@ -325,12 +326,14 @@ pub async fn tenants_by_id(
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
+    let erased = erased_tenants(transaction, &ids).await?;
     Ok(TenantRepository::builder()
         .connection(transaction)
         .build()
         .by_ids(&ids)
         .await?
         .into_iter()
+        .filter(|model| !erased.contains(&model.id))
         .map(|model| (model.id.to_string(), model.into()))
         .collect())
 }
@@ -339,12 +342,22 @@ pub async fn tenants_by_id(
 pub async fn tenants_without_creator(
     transaction: &DatabaseTransaction,
 ) -> Result<Vec<Tenant>, TenantError> {
-    Ok(TenantRepository::builder()
+    let rows = TenantRepository::builder()
         .connection(transaction)
         .build()
         .without_creator()
-        .await?
+        .await?;
+    let erased = erased_tenants(
+        transaction,
+        &rows
+            .iter()
+            .map(|row| row.id.to_string())
+            .collect::<Vec<_>>(),
+    )
+    .await?;
+    Ok(rows
         .into_iter()
+        .filter(|row| !erased.contains(&row.id))
         .map(Into::into)
         .collect())
 }
@@ -471,13 +484,15 @@ pub async fn lock_tenant_for_person_change(
     transaction: &DatabaseTransaction,
     id: &str,
 ) -> Result<Tenant, TenantError> {
-    Ok(TenantRepository::builder()
+    let tenant = TenantRepository::builder()
         .connection(transaction)
         .build()
         .lock_for_person_change(id)
         .await?
         .ok_or(TenantError::NotFound)?
-        .into())
+        .into();
+    refuse_erased_tenant(transaction, id).await?;
+    Ok(tenant)
 }
 
 /// Hold through commit when renaming a personal namespace before taking account-change locks.
@@ -485,13 +500,15 @@ pub async fn lock_tenant_for_rename(
     transaction: &DatabaseTransaction,
     id: &str,
 ) -> Result<Tenant, TenantError> {
-    Ok(TenantRepository::builder()
+    let tenant = TenantRepository::builder()
         .connection(transaction)
         .build()
         .lock_for_person_change(id)
         .await?
         .ok_or(TenantError::NotFound)?
-        .into())
+        .into();
+    refuse_erased_tenant(transaction, id).await?;
+    Ok(tenant)
 }
 
 /// Hold through commit when deleting a live tenant before taking account-change locks.
@@ -519,6 +536,7 @@ pub async fn require_live_tenant<C: ConnectionTrait>(
         .by_id(id)
         .await?
         .ok_or(TenantError::NotFound)?;
+    refuse_erased_tenant(connection, id).await?;
     Ok(())
 }
 
@@ -533,6 +551,7 @@ pub async fn lock_tenant_for_write(
         .lock_for_write(id)
         .await?
         .ok_or(TenantError::NotFound)?;
+    refuse_erased_tenant(transaction, id).await?;
     Ok(())
 }
 
@@ -547,4 +566,37 @@ async fn begin_tenant_write(
             .await??),
         None => Ok(write.begin_server_operation()?),
     }
+}
+
+pub(crate) async fn refuse_erased_tenant<C: ConnectionTrait>(
+    connection: &C,
+    id: &str,
+) -> Result<(), TenantError> {
+    if !erased_tenants(connection, &[id.to_owned()])
+        .await?
+        .is_empty()
+    {
+        return Err(TenantError::NotFound);
+    }
+    Ok(())
+}
+
+async fn erased_tenants<C: ConnectionTrait>(
+    connection: &C,
+    ids: &[String],
+) -> Result<HashSet<Uuid>, TenantError> {
+    let scopes: Vec<_> = ids
+        .iter()
+        .filter_map(|id| id.parse().ok())
+        .map(|id| Scope {
+            kind: ScopeKind::Tenant,
+            id,
+        })
+        .collect();
+    Ok(covering_tombstones(connection, &scopes)
+        .await
+        .map_err(|error| TenantError::Internal(error.into()))?
+        .into_iter()
+        .map(|tombstone| tombstone.scope.id)
+        .collect())
 }

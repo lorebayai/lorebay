@@ -1,5 +1,6 @@
 pub use agent_file_cleanup::*;
 pub use agent_file_input::*;
+pub use agent_file_stores::*;
 pub use agent_files::*;
 pub use knowledge::*;
 pub use knowledge_error::*;
@@ -69,6 +70,7 @@ impl CallerError {
 
 mod agent_file_cleanup;
 mod agent_file_input;
+mod agent_file_stores;
 mod agent_files;
 pub(crate) mod id;
 pub(crate) mod key;
