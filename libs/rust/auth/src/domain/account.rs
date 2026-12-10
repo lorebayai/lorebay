@@ -278,7 +278,7 @@ async fn provision_account(
     finish_write(&state.library, transaction, result, "account provisioning").await
 }
 
-pub(super) fn scoped_record(
+pub(crate) fn scoped_record(
     operation: WriteOperation,
     scope: WriteScope,
     kind: &'static str,

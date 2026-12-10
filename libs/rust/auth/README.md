@@ -33,8 +33,8 @@ root OAuth and authorization metadata. Converted auth routes and
 `VerifiedCaller` answer contract problems without the `data` envelope.
 `ConsentPages` supplies the authorization page and defaults to 501.
 
-`create_setup_link` gives a link or renews the live one for the same org and
-address, with a default lifetime of 72 hours. Only a new link returns a code.
+`create_setup_link` gives or renews a live link by org and address (72 hours
+by default) and records `CreateSetupLink`. Only new links return a code.
 `setup_link_address` builds the web URL. In one Core write entry, `create_org`
 creates the org with its creator as admin and owner of an optional first space.
 

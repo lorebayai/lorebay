@@ -179,6 +179,7 @@ impl Entitlements for Unlimited {
             | WriteOperation::CreateCliSignIn
             | WriteOperation::CreateKnowledgeEntry
             | WriteOperation::CreateSession
+            | WriteOperation::CreateSetupLink
             | WriteOperation::CreateTask
             | WriteOperation::CreateTenant
             | WriteOperation::DeleteAccount

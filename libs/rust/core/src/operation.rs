@@ -578,6 +578,7 @@ pub enum WriteOperation {
     CreateCliSignIn,
     CreateKnowledgeEntry,
     CreateSession,
+    CreateSetupLink,
     CreateSpace,
     CreateTask,
     CreateTenant,

@@ -16,9 +16,9 @@ that depends on a crate under `libs/rust/` can observe.
 - Internal-only OAuth consent read at
   `GET /v1/me/sign-in-requests/authorize` and connect/cancel decisions at
   `POST /v1/namespaces/<namespace>/sign-ins`, behind `release.oauth`.
-- Setup links: `create_setup_link` gives or renews one for a tenant and address
-  (72 hours by default); `GET /v1/me/setup-links/by-code` reads one;
-  `POST /v1/namespaces/<namespace>/people` with `setup_link` accepts it.
+- `create_setup_link` gives or renews a setup link for a tenant and address
+  (72 hours by default). `GET /v1/me/setup-links/by-code` reads it with its org
+  ID. `POST /v1/namespaces/<namespace>/people` with `setup_link` accepts it.
 - `create_org` creates an org with its creator as admin and an optional
   first space, in one entry.
 - Browser sessions and devices (`session` and `device` tables) with
@@ -417,6 +417,8 @@ that depends on a crate under `libs/rust/` can observe.
   content address.
 - Core's `add_person_as` adds the caller as a person, asking the caller
   policy and Entitlements.
+- **Breaking:** Core adds `WriteOperation::CreateSetupLink`. Giving or renewing
+  a setup link records its ID through the Host's transaction adapter.
 - **Breaking:** A later Core operation in a tenant created by the same write
   entry reuses the first operation's caller-policy approval for the same
   caller. Entitlements still checks each applicable operation.

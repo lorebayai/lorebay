@@ -215,6 +215,7 @@ const fn wire(operation: WriteOperation) -> (&'static str, Option<EventKind>) {
         WriteOperation::CreateCliSignIn => ("CreateCliSignIn", None),
         WriteOperation::CreateKnowledgeEntry => ("CreateKnowledgeEntry", Some(KNOWLEDGE_WRITTEN)),
         WriteOperation::CreateSession => ("CreateSession", None),
+        WriteOperation::CreateSetupLink => ("CreateSetupLink", None),
         WriteOperation::CreateSpace => ("CreateSpace", Some(SPACE_CREATED)),
         WriteOperation::CreateTask => ("CreateTask", Some(TASK_PLANNED)),
         WriteOperation::CreateTenant => ("CreateTenant", Some(TENANT_CREATED)),

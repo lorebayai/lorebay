@@ -26,6 +26,7 @@ pub(crate) struct SetupLinkView {
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct SetupLinkTenant {
+    id: String,
     name: String,
     slug: String,
 }
@@ -81,6 +82,7 @@ pub(crate) async fn read_by_code(
         .names_address(link.email.is_some())
         .tenant(
             SetupLinkTenant::builder()
+                .id(tenant.id)
                 .name(tenant.name)
                 .slug(tenant.slug)
                 .build(),

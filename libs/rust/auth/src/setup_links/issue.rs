@@ -4,7 +4,9 @@ use aws_lc_rs::rand::fill;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, Utc};
-use lorebay_core::{TenantError, TenantKind, lock_tenant_for_person_change};
+use lorebay_core::{
+    TenantError, TenantKind, WriteOperation, WriteScope, lock_tenant_for_person_change,
+};
 use lorebay_types::{Bases, Secret};
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 use url::form_urlencoded::Serializer;
@@ -12,12 +14,15 @@ use uuid::Uuid;
 
 use super::{NewSetupLink, SetupLinkError, SetupLinkGiven};
 use crate::domain::access::tenant_kind;
+use crate::domain::account::scoped_record;
+use crate::domain::write::{PreparedWrite, finish_write};
 use crate::entity::setup_link::{ActiveModel, Model};
 use crate::repository::setup_link::{CODE_LABEL, SetupLinkRepository};
 use crate::sign_up_policy::address::{address_key, normalized_address};
 use crate::{AccountFeature, AuthState};
 
 /// Gives a setup link, or renews the live one for the same tenant and address in place.
+/// Commits a `CreateSetupLink` record through the host's transaction adapter.
 pub async fn create_setup_link(
     state: &AuthState,
     mut link: NewSetupLink,
@@ -35,15 +40,25 @@ pub async fn create_setup_link(
         .as_deref()
         .map(|email| address_key(&state.identity.hash_key, email));
 
-    let database = &state.database;
-    let transaction = database.begin_write().await.map_err(anyhow::Error::from)?;
-    lock_offering_org(state, &transaction, link.tenant_id).await?;
-    let given = give_link_in(state, &transaction, link, email_key).await?;
-    database
-        .commit_write(transaction)
+    let tenant_id = link.tenant_id;
+    let transaction = state
+        .database
+        .begin_write()
         .await
         .map_err(anyhow::Error::from)?;
-    Ok(given)
+    let result = async {
+        lock_offering_org(state, &transaction, tenant_id).await?;
+        let given = give_link_in(state, &transaction, link, email_key).await?;
+        let record = scoped_record(
+            WriteOperation::CreateSetupLink,
+            WriteScope::Tenant(tenant_id.to_string()),
+            "setup_link",
+            given.id,
+        );
+        Ok(PreparedWrite::records(given, vec![record]))
+    }
+    .await;
+    finish_write(&state.library, transaction, result, "setup link issuance").await
 }
 
 /// Builds the web address for accepting the link by its code.
