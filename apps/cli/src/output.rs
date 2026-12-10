@@ -5,7 +5,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 
-use crate::constants::CLI_CANCELLED;
+use crate::constants::{CLI_CANCELLED, DETAIL};
 
 use crate::args::OutputMode;
 use crate::error::{Failure, Result};
@@ -76,7 +76,7 @@ impl Outcome {
 
     pub fn completion(message: &'static str) -> Self {
         Self::new(
-            json!({"detail": message}),
+            json!({(DETAIL): message}),
             Completion::builder().message(message).build(),
         )
     }

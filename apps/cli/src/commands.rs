@@ -1,6 +1,6 @@
 use reqwest::Method;
 
-use crate::constants::{CLIENT_ID_FIELD, FEATURE_UNSUPPORTED};
+use crate::constants::{CLIENT_ID_FIELD, FEATURE_UNSUPPORTED, WEB_API_SURFACE};
 
 use crate::args::{AgentCommand, Command, Page};
 use crate::credentials::Store;
@@ -80,7 +80,11 @@ const AGENTS: &str = "agents";
 
 fn agent_namespace(store: &Store) -> Result<String> {
     let entry = store.load()?.ok_or_else(Failure::login_required)?;
-    if !entry.surfaces.iter().any(|surface| surface == "web_api") {
+    if !entry
+        .surfaces
+        .iter()
+        .any(|surface| surface == WEB_API_SURFACE)
+    {
         return Err(unsupported(&["agent".to_owned()]));
     }
     Ok(entry.namespace)

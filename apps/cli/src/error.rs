@@ -7,7 +7,8 @@ use thiserror::Error;
 
 use crate::constants::{
     CLI_CANCELLED, CLI_CONNECTION, CLI_CREDENTIALS, CLI_LOGIN_REQUIRED, CLI_USAGE, CODE,
-    FEATURE_UNSUPPORTED, LOGIN_HINT,
+    CONNECTION_EXIT, DETAIL, EXIT_CODE, FAILURE_EXIT, FEATURE_UNSUPPORTED, LOGIN_HINT,
+    LOGIN_REQUIRED_EXIT, UNSUPPORTED_EXIT, USAGE_EXIT,
 };
 
 pub(crate) type Result<T> = StdResult<T, Failure>;
@@ -26,10 +27,10 @@ pub(crate) enum Failure {
 
 impl Failure {
     pub fn server(body: Value) -> Self {
-        let exit = body["exit_code"]
+        let exit = body[EXIT_CODE]
             .as_u64()
             .and_then(|exit| u8::try_from(exit).ok())
-            .unwrap_or(1);
+            .unwrap_or(FAILURE_EXIT);
         Self::Server { body, exit }
     }
 
@@ -64,32 +65,32 @@ impl Failure {
             | Self::Local {
                 code: CLI_USAGE | CLI_CANCELLED,
                 ..
-            } => 2,
+            } => USAGE_EXIT,
             Self::Local {
                 code: CLI_LOGIN_REQUIRED,
                 ..
-            } => 3,
+            } => LOGIN_REQUIRED_EXIT,
             Self::Local {
                 code: FEATURE_UNSUPPORTED,
                 ..
-            } => 7,
+            } => UNSUPPORTED_EXIT,
             Self::Local {
                 code: CLI_CONNECTION,
                 ..
-            } => 8,
+            } => CONNECTION_EXIT,
             Self::Server { exit, .. } => *exit,
-            _ => 1,
+            _ => FAILURE_EXIT,
         }
     }
 
     pub fn body(&self) -> Value {
         let mut body = match self {
-            Self::Usage(detail) => json!({(CODE): CLI_USAGE, "detail": detail}),
-            Self::Credentials(_) => json!({(CODE): CLI_CREDENTIALS, "detail": self.to_string()}),
-            Self::Local { code, detail } => json!({(CODE): code, "detail": detail}),
+            Self::Usage(detail) => json!({(CODE): CLI_USAGE, (DETAIL): detail}),
+            Self::Credentials(_) => json!({(CODE): CLI_CREDENTIALS, (DETAIL): self.to_string()}),
+            Self::Local { code, detail } => json!({(CODE): code, (DETAIL): detail}),
             Self::Server { body, .. } => body.clone(),
         };
-        body["exit_code"] = json!(self.exit_code());
+        body[EXIT_CODE] = json!(self.exit_code());
         body
     }
 
@@ -99,7 +100,7 @@ impl Failure {
             "{} (exit {}): {}",
             body[CODE].as_str().unwrap_or(CLI_CONNECTION),
             self.exit_code(),
-            body["detail"]
+            body[DETAIL]
                 .as_str()
                 .unwrap_or("The server refused the operation.")
         )];
@@ -107,7 +108,7 @@ impl Failure {
             parts.extend(
                 errors
                     .iter()
-                    .filter_map(|error| error["detail"].as_str())
+                    .filter_map(|error| error[DETAIL].as_str())
                     .map(str::to_owned),
             );
         }
@@ -123,18 +124,21 @@ impl Failure {
 
     pub fn require_login(self) -> Self {
         let mut body = self.context(LOGIN_HINT).body();
-        body["exit_code"] = json!(3);
-        Self::Server { body, exit: 3 }
+        body[EXIT_CODE] = json!(LOGIN_REQUIRED_EXIT);
+        Self::Server {
+            body,
+            exit: LOGIN_REQUIRED_EXIT,
+        }
     }
 
     pub fn context(self, context: &str) -> Self {
         let exit = self.exit_code();
         let mut body = self.body();
-        let detail = body["detail"].as_str().map_or_else(
+        let detail = body[DETAIL].as_str().map_or_else(
             || context.to_owned(),
             |detail| format!("{detail} {context}"),
         );
-        body["detail"] = json!(detail);
+        body[DETAIL] = json!(detail);
         Self::Server { body, exit }
     }
 }

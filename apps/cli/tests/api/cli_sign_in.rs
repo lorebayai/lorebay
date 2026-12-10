@@ -8,8 +8,9 @@ use tokio::time::{sleep, timeout};
 
 use crate::helpers::CREDENTIALS_FILE;
 use crate::helpers::{
-    Server, WAIT, add_namespace, agents_path, api, assert_ended_sign_in, assert_refresh_resource,
-    assert_server_sign_in_ended, assert_success, body, list_items,
+    Server, WAIT, add_namespace, agents_path, api, assert_ended_sign_in,
+    assert_logout_unauthorized, assert_refresh_resource, assert_server_sign_in_ended,
+    assert_success, body, list_items,
 };
 
 #[tokio::test]
@@ -205,6 +206,8 @@ async fn logout_succeeds_when_server_sign_in_has_already_ended() {
         .await;
     assert_success(&server.run(&["logout"]).await);
     assert!(!server.home().join(CREDENTIALS_FILE).exists());
+    server.login().await;
+    assert_logout_unauthorized(&server).await;
 }
 
 #[tokio::test]

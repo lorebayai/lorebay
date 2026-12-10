@@ -11,7 +11,8 @@ use tokio::time::{Instant, sleep, timeout_at};
 use typed_builder::TypedBuilder;
 
 use crate::constants::{
-    CLI_CANCELLED, CLI_CONNECTION, CLIENT_ID_FIELD, CODE, DETAIL, DEVICE_CODE, GRANT_TYPE,
+    CLI_CANCELLED, CLI_CONNECTION, CLIENT_ID_FIELD, CODE, DETAIL, DEVICE_CODE, EXIT_CODE,
+    FAILURE_EXIT, GRANT_TYPE, RESOURCE,
 };
 use crate::credentials::Store;
 use crate::error::{Failure, Result};
@@ -119,7 +120,7 @@ async fn poll(
             .client
             .post(&metadata.token_endpoint)
             .form(&[
-                ("resource", resource),
+                (RESOURCE, resource),
                 (GRANT_TYPE, DEVICE_GRANT),
                 (CLIENT_ID_FIELD, CLIENT_ID),
                 (DEVICE_CODE, request.device_code.expose().as_str()),
@@ -159,7 +160,7 @@ async fn poll(
                 Some(SLOW_DOWN) => interval = interval.saturating_add(SLOW_DOWN_INCREMENT),
                 Some(ACCESS_DENIED) => {
                     return Err(Failure::server(json!({
-                        (CODE): ACCESS_DENIED, "exit_code": 1, (DETAIL): "Sign-in was declined."
+                        (CODE): ACCESS_DENIED, (EXIT_CODE): FAILURE_EXIT, (DETAIL): "Sign-in was declined."
                     })));
                 }
                 Some(EXPIRED_TOKEN) => return Err(expired()),
@@ -196,7 +197,7 @@ fn default_interval() -> u64 {
 
 fn expired() -> Failure {
     Failure::server(
-        json!({(CODE): EXPIRED_TOKEN, "exit_code": 1, (DETAIL): "Device sign-in expired; run `lorebay login` again."}),
+        json!({(CODE): EXPIRED_TOKEN, (EXIT_CODE): FAILURE_EXIT, (DETAIL): "Device sign-in expired; run `lorebay login` again."}),
     )
 }
 

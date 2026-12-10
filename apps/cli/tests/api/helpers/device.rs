@@ -1,17 +1,15 @@
 use std::fs;
 use std::process::Output;
 use std::str;
-
 use std::time::Duration;
-use url::form_urlencoded;
-
-use uuid::Uuid;
 
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::timeout;
+use url::form_urlencoded;
+use uuid::Uuid;
 
 use super::{CLIENT_ID, CREDENTIALS_FILE, Server, WAIT, agents_path, assert_success, oauth};
 
@@ -77,17 +75,7 @@ pub async fn assert_refresh_resource(server: &Server) {
     entry["expires_at"] = json!(0);
     restore_sign_in(server, entry);
     let reply = async {
-        let (socket, _) = listener.accept().await.unwrap();
-        let captured = respond(
-            socket,
-            "POST /api/oauth/token ",
-            "200 OK",
-            json!({
-                "access_token":"refreshed-access", "refresh_token":"refreshed-token",
-                "token_type":"Bearer", "expires_in":900
-            }),
-        )
-        .await;
+        let captured = respond_refresh(&listener).await;
         assert_resource(&captured, &api);
         assert!(captured.contains("grant_type=refresh_token"));
         let (socket, _) = listener.accept().await.unwrap();
@@ -108,67 +96,35 @@ pub async fn assert_refresh_resource(server: &Server) {
     restore_sign_in(server, original);
 }
 
-fn device_answer(error: &str) -> (&'static str, Value) {
-    if !error.starts_with("namespace_") {
-        return ("400 Bad Request", json!({"error": error}));
-    }
-    let mut tokens = json!({"access_token":"unused-access", "refresh_token":"unused-refresh", "token_type":"Bearer", "expires_in":900});
-    if error == "namespace_empty" {
-        tokens["namespace"] = json!("");
-    }
-    ("200 OK", tokens)
-}
-
-async fn respond(socket: TcpStream, request: &str, status: &str, body: Value) -> String {
-    let mut socket = BufReader::new(socket);
-    let captured = read_request(&mut socket).await;
-    assert!(
-        captured.starts_with(request),
-        "Unexpected request: {captured}"
-    );
-    let body = body.to_string();
-    let response = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    socket
-        .get_mut()
-        .write_all(response.as_bytes())
-        .await
-        .unwrap();
-    captured
-}
-
-async fn read_request(socket: &mut BufReader<TcpStream>) -> String {
-    let mut line = String::new();
-    let mut captured = String::new();
-    let mut length = 0;
-    loop {
-        line.clear();
-        assert!(socket.read_line(&mut line).await.unwrap() > 0);
-        captured.push_str(&line);
-        if line == "\r\n" {
-            break;
-        }
-        if let Some((name, value)) = line.split_once(':')
-            && name.eq_ignore_ascii_case("content-length")
-        {
-            length = value.trim().parse::<usize>().unwrap();
-        }
-    }
-    let mut body = vec![0; length];
-    socket.read_exact(&mut body).await.unwrap();
-    captured.push_str(str::from_utf8(&body).unwrap());
-    captured
-}
-
-fn assert_resource(request: &str, expected: &str) {
-    let body = request.split("\r\n\r\n").nth(1).unwrap();
-    let form: Vec<_> = form_urlencoded::parse(body.as_bytes()).collect();
-    assert!(
-        form.iter()
-            .any(|(key, value)| key == "resource" && value == expected)
-    );
+pub async fn assert_logout_unauthorized(server: &Server) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = format!("http://{}/api", listener.local_addr().unwrap());
+    let mut entry = server.credentials();
+    entry["bases"]["api"] = json!(api);
+    entry["token_endpoint"] = json!(format!("{api}/oauth/token"));
+    entry["expires_at"] = json!(0);
+    restore_sign_in(server, entry);
+    let reply = async {
+        respond_refresh(&listener).await;
+        let (socket, _) = listener.accept().await.unwrap();
+        respond(
+            socket,
+            "DELETE /api/v1/sign-in ",
+            "401 Unauthorized",
+            json!({
+                "code":"auth.unauthorized", "exit_code":3, "status":401,
+                "detail":"The sign-in has ended."
+            }),
+        )
+        .await;
+    };
+    let (output, ()) = timeout(WAIT, async {
+        tokio::join!(server.run(&["logout", "--json"]), reply)
+    })
+    .await
+    .unwrap();
+    assert_success(&output);
+    assert!(!server.home().join(CREDENTIALS_FILE).exists());
 }
 
 pub async fn assert_write_retries(server: &Server) {
@@ -228,65 +184,6 @@ pub async fn assert_write_retries(server: &Server) {
     assert_newer_write_survives(server, &listener).await;
     assert_write_timeout(server, &listener).await;
     restore_sign_in(server, original);
-}
-
-async fn assert_newer_write_survives(server: &Server, listener: &TcpListener) {
-    let child = server
-        .cli(&["agent", "revoke", "Retry", "--yes", "--json"])
-        .spawn()
-        .unwrap();
-    let (socket, _) = listener.accept().await.unwrap();
-    let mut socket = BufReader::new(socket);
-    let captured = read_request(&mut socket).await;
-    assert!(captured.contains("idempotency-key:"));
-    let path = server.home().join(CREDENTIALS_FILE);
-    let mut saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    let newer = Uuid::now_v7().to_string();
-    saved["sign_ins"][0]["pending"][0]["key"] = json!(newer);
-    fs::write(&path, saved.to_string()).unwrap();
-    socket
-        .get_mut()
-        .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
-        .await
-        .unwrap();
-    drop(socket);
-    assert_success(
-        &timeout(WAIT, child.wait_with_output())
-            .await
-            .unwrap()
-            .unwrap(),
-    );
-    let saved: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-    assert_eq!(saved["sign_ins"][0]["pending"][0]["key"], newer);
-}
-
-async fn assert_write_timeout(server: &Server, listener: &TcpListener) {
-    let child = server
-        .cli(&["agent", "revoke", "Retry", "--yes", "--json"])
-        .spawn()
-        .unwrap();
-    let (socket, _) = listener.accept().await.unwrap();
-    let mut socket = BufReader::new(socket);
-    read_request(&mut socket).await;
-    let output = timeout(Duration::from_secs(45), child.wait_with_output())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(8));
-    let error: Value = serde_json::from_slice(&output.stderr).unwrap();
-    assert_eq!(error["code"], "cli.connection");
-    assert_eq!(error["exit_code"], 8);
-    let saved: Value =
-        serde_json::from_slice(&fs::read(server.home().join(CREDENTIALS_FILE)).unwrap()).unwrap();
-    assert_eq!(saved["sign_ins"][0]["pending"].as_array().unwrap().len(), 1);
-}
-
-fn restore_sign_in(server: &Server, original: Value) {
-    let path = server.home().join(CREDENTIALS_FILE);
-    let mut document: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    document["current_server"] = original["bases"]["api"].clone();
-    document["sign_ins"][0] = original;
-    fs::write(path, document.to_string()).unwrap();
 }
 
 pub async fn assert_namespace_refusals(server: &Server) {
@@ -423,4 +320,140 @@ pub async fn assert_server_sign_in_ended(server: &Server, saved: &Value) {
             .status(),
         StatusCode::BAD_REQUEST
     );
+}
+
+fn device_answer(error: &str) -> (&'static str, Value) {
+    if !error.starts_with("namespace_") {
+        return ("400 Bad Request", json!({"error": error}));
+    }
+    let mut tokens = json!({"access_token":"unused-access", "refresh_token":"unused-refresh", "token_type":"Bearer", "expires_in":900});
+    if error == "namespace_empty" {
+        tokens["namespace"] = json!("");
+    }
+    ("200 OK", tokens)
+}
+
+async fn respond(socket: TcpStream, request: &str, status: &str, body: Value) -> String {
+    let mut socket = BufReader::new(socket);
+    let captured = read_request(&mut socket).await;
+    assert!(
+        captured.starts_with(request),
+        "Unexpected request: {captured}"
+    );
+    let body = body.to_string();
+    let response = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    socket
+        .get_mut()
+        .write_all(response.as_bytes())
+        .await
+        .unwrap();
+    captured
+}
+
+async fn read_request(socket: &mut BufReader<TcpStream>) -> String {
+    let mut line = String::new();
+    let mut captured = String::new();
+    let mut length = 0;
+    loop {
+        line.clear();
+        assert!(socket.read_line(&mut line).await.unwrap() > 0);
+        captured.push_str(&line);
+        if line == "\r\n" {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':')
+            && name.eq_ignore_ascii_case("content-length")
+        {
+            length = value.trim().parse::<usize>().unwrap();
+        }
+    }
+    let mut body = vec![0; length];
+    socket.read_exact(&mut body).await.unwrap();
+    captured.push_str(str::from_utf8(&body).unwrap());
+    captured
+}
+
+fn assert_resource(request: &str, expected: &str) {
+    let body = request.split("\r\n\r\n").nth(1).unwrap();
+    let form: Vec<_> = form_urlencoded::parse(body.as_bytes()).collect();
+    assert!(
+        form.iter()
+            .any(|(key, value)| key == "resource" && value == expected)
+    );
+}
+
+async fn assert_newer_write_survives(server: &Server, listener: &TcpListener) {
+    let child = server
+        .cli(&["agent", "revoke", "Retry", "--yes", "--json"])
+        .spawn()
+        .unwrap();
+    let (socket, _) = listener.accept().await.unwrap();
+    let mut socket = BufReader::new(socket);
+    let captured = read_request(&mut socket).await;
+    assert!(captured.contains("idempotency-key:"));
+    let path = server.home().join(CREDENTIALS_FILE);
+    let mut saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let newer = Uuid::now_v7().to_string();
+    saved["sign_ins"][0]["pending"][0]["key"] = json!(newer);
+    fs::write(&path, saved.to_string()).unwrap();
+    socket
+        .get_mut()
+        .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+        .await
+        .unwrap();
+    drop(socket);
+    assert_success(
+        &timeout(WAIT, child.wait_with_output())
+            .await
+            .unwrap()
+            .unwrap(),
+    );
+    let saved: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(saved["sign_ins"][0]["pending"][0]["key"], newer);
+}
+
+async fn assert_write_timeout(server: &Server, listener: &TcpListener) {
+    let child = server
+        .cli(&["agent", "revoke", "Retry", "--yes", "--json"])
+        .spawn()
+        .unwrap();
+    let (socket, _) = listener.accept().await.unwrap();
+    let mut socket = BufReader::new(socket);
+    read_request(&mut socket).await;
+    let output = timeout(Duration::from_secs(45), child.wait_with_output())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(8));
+    let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["code"], "cli.connection");
+    assert_eq!(error["exit_code"], 8);
+    let saved: Value =
+        serde_json::from_slice(&fs::read(server.home().join(CREDENTIALS_FILE)).unwrap()).unwrap();
+    assert_eq!(saved["sign_ins"][0]["pending"].as_array().unwrap().len(), 1);
+}
+
+fn restore_sign_in(server: &Server, original: Value) {
+    let path = server.home().join(CREDENTIALS_FILE);
+    let mut document: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    document["current_server"] = original["bases"]["api"].clone();
+    document["sign_ins"][0] = original;
+    fs::write(path, document.to_string()).unwrap();
+}
+
+async fn respond_refresh(listener: &TcpListener) -> String {
+    let (socket, _) = listener.accept().await.unwrap();
+    respond(
+        socket,
+        "POST /api/oauth/token ",
+        "200 OK",
+        json!({
+            "access_token":"refreshed-access", "refresh_token":"refreshed-token",
+            "token_type":"Bearer", "expires_in":900
+        }),
+    )
+    .await
 }

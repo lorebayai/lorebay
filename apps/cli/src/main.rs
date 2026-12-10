@@ -5,6 +5,7 @@ use clap::error::ErrorKind;
 use clap::{CommandFactory, FromArgMatches};
 
 use crate::args::{Cli, Command, OutputMode};
+use crate::constants::WEB_API_SURFACE;
 use crate::error::{Failure, Result};
 
 mod args;
@@ -73,7 +74,12 @@ fn help_command() -> clap::Command {
             .rev()
             .find(|entry| Some(&entry.bases.api) == saved.current_server.as_ref())
     });
-    if sign_in.is_some_and(|entry| !entry.surfaces.iter().any(|surface| surface == "web_api")) {
+    if sign_in.is_some_and(|entry| {
+        !entry
+            .surfaces
+            .iter()
+            .any(|surface| surface == WEB_API_SURFACE)
+    }) {
         command.mut_subcommand("agent", |command| command.hide(true))
     } else {
         command

@@ -3,6 +3,7 @@ use std::env;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use crate::constants::CONNECTION_EXIT;
 use crate::credentials::{CliSignIn, PendingWrite, Store, now};
 use crate::error::{Failure, Result};
 
@@ -57,7 +58,7 @@ impl WriteKey {
     }
 
     pub async fn finish(&self, store: &Store, exit: u8) -> Result<()> {
-        if exit == 8 {
+        if exit == CONNECTION_EXIT {
             return Ok(());
         }
         let _lock = store.lock().await?;

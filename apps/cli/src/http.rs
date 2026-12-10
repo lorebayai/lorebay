@@ -14,7 +14,8 @@ use uuid::Uuid;
 
 use crate::constants::{
     CLI_CONNECTION, CLI_CREDENTIALS, CLI_USAGE, CLIENT_ID_FIELD, CODE, DETAIL, DEVICE_CODE,
-    DISCOVERY_PATH, ERROR, GRANT_TYPE, REFRESH_TOKEN, SIGN_IN_PATH,
+    DISCOVERY_PATH, ERROR, EXIT_CODE, FAILURE_EXIT, GRANT_TYPE, IDEMPOTENCY_KEY, INVALID_GRANT,
+    LOGIN_REQUIRED_EXIT, REFRESH_TOKEN, RESOURCE, SIGN_IN_PATH,
 };
 
 use crate::credentials::{Bases, CliSignIn, Store, now};
@@ -140,7 +141,7 @@ impl Http {
             .map_err(Failure::connection)?;
         let secrets: Vec<_> = form
             .iter()
-            .filter(|(key, _)| matches!(*key, CODE | DEVICE_CODE | REFRESH_TOKEN))
+            .filter(|(key, _)| matches!(*key, DEVICE_CODE | REFRESH_TOKEN))
             .map(|(_, value)| *value)
             .collect();
         tokens_from_value(decode(response, &secrets).await?)
@@ -187,7 +188,11 @@ impl Http {
         }
         let result = self.call(&sign_in, request).await;
         let result = match result {
-            Err(error) if error.body()["status"] == 401 && !error.is_ended() && !refreshed => {
+            Err(error)
+                if error.body()["status"] == StatusCode::UNAUTHORIZED.as_u16()
+                    && !error.is_ended()
+                    && !refreshed =>
+            {
                 sign_in = self.refresh_latest(store, &sign_in).await?;
                 self.call(&sign_in, request).await
             }
@@ -222,7 +227,7 @@ impl Http {
             .tokens(
                 &sign_in.token_endpoint,
                 &[
-                    ("resource", sign_in.bases.api.as_str()),
+                    (RESOURCE, sign_in.bases.api.as_str()),
                     (GRANT_TYPE, REFRESH_TOKEN),
                     (CLIENT_ID_FIELD, CLIENT_ID),
                     (REFRESH_TOKEN, sign_in.refresh_token.expose().as_str()),
@@ -231,7 +236,7 @@ impl Http {
             .await;
         let tokens = match result {
             Ok(tokens) => tokens,
-            Err(error) if error.is_ended() || error.body()[CODE] == "invalid_grant" => {
+            Err(error) if error.is_ended() || error.body()[CODE] == INVALID_GRANT => {
                 store.remove_sign_in(&sign_in)?;
                 return Err(error.require_login());
             }
@@ -255,7 +260,7 @@ impl Http {
             request = request.json(body);
         }
         if let Some(write) = call.write {
-            request = request.header("Idempotency-Key", write.key.to_string());
+            request = request.header(IDEMPOTENCY_KEY, write.key.to_string());
         }
         decode(
             request.send().await.map_err(Failure::connection)?,
@@ -295,7 +300,13 @@ pub(crate) async fn logout(store: &Store) -> Result<()> {
     store.remove_sign_in(&sign_in)?;
     match result {
         Ok(_) => Ok(()),
-        Err(error) if error.is_ended() || error.body()[CODE] == "invalid_grant" => Ok(()),
+        Err(error)
+            if error.exit_code() == LOGIN_REQUIRED_EXIT
+                || error.is_ended()
+                || error.body()[CODE] == INVALID_GRANT =>
+        {
+            Ok(())
+        }
         Err(error) => {
             Err(error
                 .context("Local credentials removed; the sign-in was not ended on the server."))
@@ -372,7 +383,7 @@ pub(crate) fn decode_body(status: StatusCode, body: Value, secrets: &[&str]) -> 
         return Ok(body);
     }
     let mut body = if let Some(code) = body[ERROR].as_str() {
-        json!({(CODE): code, "exit_code": 1, (DETAIL): body["error_description"].as_str().unwrap_or("OAuth request failed.")})
+        json!({(CODE): code, (EXIT_CODE): FAILURE_EXIT, (DETAIL): body["error_description"].as_str().unwrap_or("OAuth request failed.")})
     } else {
         body
     };
