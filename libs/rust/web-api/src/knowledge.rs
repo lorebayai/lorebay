@@ -10,8 +10,10 @@ use lorebay_core::{
     read_knowledge_entry, read_knowledge_version, roll_back_knowledge_entry,
 };
 use lorebay_http::{ApiTime, Page, PageQuery};
+use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Deserializer, Serialize};
 use typed_builder::TypedBuilder;
+use utoipa::{IntoParams, ToSchema};
 
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
@@ -24,7 +26,7 @@ use crate::times::api_time;
 pub(crate) const KNOWLEDGE_BODY_MAX_BYTES: usize =
     KNOWLEDGE_FIELDS_MAX_JSON_BYTES + KNOWLEDGE_NAME_MAX_CHARACTERS * 12 + 1024;
 
-#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CreateRequest {
@@ -33,20 +35,23 @@ pub(crate) struct CreateRequest {
     content: String,
 }
 
-#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ChangeRequest {
     version: i64,
     #[serde(default, deserialize_with = "present_string")]
+    #[schema(nullable = false)]
     name: Option<String>,
     #[serde(default, deserialize_with = "present_string")]
+    #[schema(nullable = false)]
     summary: Option<String>,
     #[serde(default, deserialize_with = "present_string")]
+    #[schema(nullable = false)]
     content: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RestoreRequest {
@@ -61,49 +66,94 @@ pub(crate) struct EntryPath {
     entry: String,
 }
 
-#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
+#[into_params(parameter_in = Query)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct KnowledgeListQuery {
     prefix: Option<String>,
     keyword: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
+#[into_params(parameter_in = Query)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ReadQuery {
     r: Option<i64>,
 }
 
-#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
+#[into_params(parameter_in = Query)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RemoveQuery {
     version: i64,
 }
 
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[derive(Clone, Copy, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum ApiKnowledgeVersionKind {
+    Content,
+    Deletion,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct KnowledgeListItemResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    summary: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct KnowledgeEntryResponse {
     id: String,
     key: String,
     name: String,
     version: i64,
-    kind: KnowledgeVersionKind,
+    kind: ApiKnowledgeVersionKind,
+    #[schema(required = true)]
     summary: Option<String>,
+    #[schema(required = true)]
     content: Option<String>,
     applied_by: String,
     applied_at: ApiTime,
 }
 
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct KnowledgeVersionResponse {
     version: i64,
-    kind: KnowledgeVersionKind,
+    kind: ApiKnowledgeVersionKind,
     applied_by: String,
     applied_at: ApiTime,
+    #[schema(required = true)]
     request_key: Option<String>,
+}
+
+impl From<KnowledgeVersionKind> for ApiKnowledgeVersionKind {
+    fn from(kind: KnowledgeVersionKind) -> Self {
+        match kind {
+            KnowledgeVersionKind::Content => Self::Content,
+            KnowledgeVersionKind::Deletion => Self::Deletion,
+        }
+    }
+}
+
+impl From<KnowledgeListItem> for KnowledgeListItemResponse {
+    fn from(item: KnowledgeListItem) -> Self {
+        Self::builder()
+            .id(item.id)
+            .name(item.name)
+            .key(item.key)
+            .summary(item.summary)
+            .build()
+    }
 }
 
 impl EntryPath {
@@ -160,13 +210,36 @@ impl TryFrom<KnowledgeVersion> for KnowledgeVersionResponse {
     }
 }
 
+#[utoipa::path(
+    get,
+    path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge",
+    operation_id = "list_knowledge",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("space" = String, Path, description = "The space's slug or ID"),
+        PageQuery,
+        KnowledgeListQuery,
+    ),
+    responses(
+        (status = 200, body = Page<KnowledgeListItemResponse>),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended. Caller verification returns type, title, status, code, and errors.", body = Object, content_type = "application/problem+json"),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "A refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+    )
+)]
 pub(crate) async fn list<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<SpacePath>,
     page: PageQuery,
     ApiQuery(query): ApiQuery<KnowledgeListQuery>,
-) -> Result<Json<Page<KnowledgeListItem>>, ApiProblem> {
+) -> Result<Json<Page<KnowledgeListItemResponse>>, ApiProblem> {
     let filters = KnowledgeFilters::new(query.prefix, query.keyword)?;
     let page = list_knowledge(
         state.library(),
@@ -178,12 +251,42 @@ pub(crate) async fn list<S: WebApiState>(
     .await?;
     Ok(Json(
         Page::builder()
-            .items(page.items)
+            .items(
+                page.items
+                    .into_iter()
+                    .map(KnowledgeListItemResponse::from)
+                    .collect::<Vec<_>>(),
+            )
             .next_cursor(page.next_cursor)
             .build(),
     ))
 }
 
+#[utoipa::path(
+    post,
+    path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge",
+    operation_id = "write_knowledge",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("space" = String, Path, description = "The space's slug or ID"),
+    ),
+    request_body = CreateRequest,
+    responses(
+        (status = 201, body = KnowledgeEntryResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended. Caller verification returns type, title, status, code, and errors.", body = Object, content_type = "application/problem+json"),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 409, description = "knowledge.path_taken", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+    )
+)]
 pub(crate) async fn create<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
@@ -198,6 +301,28 @@ pub(crate) async fn create<S: WebApiState>(
     Ok((StatusCode::CREATED, Json(entry.try_into()?)))
 }
 
+#[utoipa::path(
+    get,
+    path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}",
+    operation_id = "get_knowledge",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("space" = String, Path, description = "The space's slug or ID"),
+        ("entry" = String, Path, description = "The entry's key or ID"),
+        ReadQuery,
+    ),
+    responses(
+        (status = 200, body = KnowledgeEntryResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended. Caller verification returns type, title, status, code, and errors.", body = Object, content_type = "application/problem+json"),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only (reading a past version with r requires a person); a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+    )
+)]
 pub(crate) async fn read<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
@@ -214,6 +339,32 @@ pub(crate) async fn read<S: WebApiState>(
     Ok(Json(entry.try_into()?))
 }
 
+#[utoipa::path(
+    patch,
+    path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}",
+    operation_id = "edit_knowledge",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("space" = String, Path, description = "The space's slug or ID"),
+        ("entry" = String, Path, description = "The entry's key or ID"),
+    ),
+    request_body = ChangeRequest,
+    responses(
+        (status = 200, body = KnowledgeEntryResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended. Caller verification returns type, title, status, code, and errors.", body = Object, content_type = "application/problem+json"),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 409, description = "knowledge.path_taken; knowledge.version_changed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+    )
+)]
 pub(crate) async fn change<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
@@ -231,6 +382,30 @@ pub(crate) async fn change<S: WebApiState>(
     Ok(Json(entry.try_into()?))
 }
 
+#[utoipa::path(
+    delete,
+    path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}",
+    operation_id = "remove_knowledge",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("space" = String, Path, description = "The space's slug or ID"),
+        ("entry" = String, Path, description = "The entry's key or ID"),
+        RemoveQuery,
+    ),
+    responses(
+        (status = 200, description = "Removal version", body = KnowledgeEntryResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended. Caller verification returns type, title, status, code, and errors.", body = Object, content_type = "application/problem+json"),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 409, description = "knowledge.version_changed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+    )
+)]
 pub(crate) async fn remove<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
@@ -245,6 +420,29 @@ pub(crate) async fn remove<S: WebApiState>(
     Ok(Json(entry.try_into()?))
 }
 
+#[utoipa::path(
+    get,
+    path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/history",
+    operation_id = "get_knowledge_history",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("space" = String, Path, description = "The space's slug or ID"),
+        ("entry" = String, Path, description = "The entry's key or ID"),
+        PageQuery,
+    ),
+    responses(
+        (status = 200, body = Page<KnowledgeVersionResponse>),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended. Caller verification returns type, title, status, code, and errors.", body = Object, content_type = "application/problem+json"),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+    )
+)]
 pub(crate) async fn history<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
@@ -262,6 +460,32 @@ pub(crate) async fn history<S: WebApiState>(
     Ok(Json(api_page(page)?))
 }
 
+#[utoipa::path(
+    post,
+    path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/restore",
+    operation_id = "restore_knowledge",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("space" = String, Path, description = "The space's slug or ID"),
+        ("entry" = String, Path, description = "The entry's key or ID"),
+    ),
+    request_body = RestoreRequest,
+    responses(
+        (status = 200, body = KnowledgeEntryResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended. Caller verification returns type, title, status, code, and errors.", body = Object, content_type = "application/problem+json"),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 409, description = "knowledge.version_changed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+    )
+)]
 pub(crate) async fn restore<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,

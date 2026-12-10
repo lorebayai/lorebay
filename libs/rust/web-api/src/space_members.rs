@@ -7,8 +7,10 @@ use lorebay_core::{
     remove_space_member,
 };
 use lorebay_http::{Page, PageQuery};
+use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
 
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, NamespaceCaller};
@@ -16,7 +18,7 @@ use crate::pagination::page_options;
 use crate::problems::ApiProblem;
 use crate::spaces::SpacePath;
 
-#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AddMemberRequest {
@@ -24,7 +26,7 @@ pub(crate) struct AddMemberRequest {
     role: String,
 }
 
-#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RoleRequest {
@@ -38,7 +40,7 @@ pub(crate) struct MemberPath {
     member: String,
 }
 
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct SpaceMemberResponse {
     #[serde(rename = "type")]
@@ -64,6 +66,28 @@ impl From<SpaceMember> for SpaceMemberResponse {
     }
 }
 
+#[utoipa::path(
+    get,
+    path = "/v1/namespaces/{namespace}/spaces/{space}/members",
+    operation_id = "list_members",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("space" = String, Path, description = "The space's slug or ID"),
+        PageQuery,
+    ),
+    responses(
+        (status = 200, body = Page<SpaceMemberResponse>),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended. Caller verification returns type, title, status, code, and errors.", body = Object, content_type = "application/problem+json"),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "A refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+    )
+)]
 pub(crate) async fn list<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
@@ -85,6 +109,32 @@ pub(crate) async fn list<S: WebApiState>(
     ))
 }
 
+#[utoipa::path(
+    post,
+    path = "/v1/namespaces/{namespace}/spaces/{space}/members",
+    operation_id = "add_member",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("space" = String, Path, description = "The space's slug or ID"),
+    ),
+    request_body = AddMemberRequest,
+    responses(
+        (status = 200, description = "Person is already a space member", body = SpaceMemberResponse),
+        (status = 201, description = "Person added to the space", body = SpaceMemberResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended. Caller verification returns type, title, status, code, and errors.", body = Object, content_type = "application/problem+json"),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 409, description = "member.not_in_tenant", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+    )
+)]
 pub(crate) async fn add<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
@@ -102,6 +152,31 @@ pub(crate) async fn add<S: WebApiState>(
     Ok((status, Json(SpaceMemberResponse::from(addition.member))))
 }
 
+#[utoipa::path(
+    patch,
+    path = "/v1/namespaces/{namespace}/spaces/{space}/members/{member}",
+    operation_id = "change_member",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("space" = String, Path, description = "The space's slug or ID"),
+        ("member" = String, Path, description = "The member's username"),
+    ),
+    request_body = RoleRequest,
+    responses(
+        (status = 200, body = SpaceMemberResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended. Caller verification returns type, title, status, code, and errors.", body = Object, content_type = "application/problem+json"),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+    )
+)]
 pub(crate) async fn change<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
@@ -114,6 +189,27 @@ pub(crate) async fn change<S: WebApiState>(
     Ok(Json(member.into()))
 }
 
+#[utoipa::path(
+    delete,
+    path = "/v1/namespaces/{namespace}/spaces/{space}/members/{member}",
+    operation_id = "remove_member",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("space" = String, Path, description = "The space's slug or ID"),
+        ("member" = String, Path, description = "The member's username"),
+    ),
+    responses(
+        (status = 204, description = "Member removed"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended. Caller verification returns type, title, status, code, and errors.", body = Object, content_type = "application/problem+json"),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+    )
+)]
 pub(crate) async fn remove<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,

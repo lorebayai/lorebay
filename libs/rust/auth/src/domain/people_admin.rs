@@ -15,6 +15,7 @@ use sea_orm::{DatabaseTransaction, DbErr};
 use serde::Serialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::access::{PersonCaller, active_linked_person};
@@ -25,7 +26,7 @@ use crate::repository::account::AccountRepository;
 use crate::repository::account_person::AccountPersonRepository;
 use crate::{AuthState, PeopleSource};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum OrgRole {
     Admin,

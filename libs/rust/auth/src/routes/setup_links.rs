@@ -4,10 +4,11 @@ use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use lorebay_http::{CALLER_ACCOUNT_DELETED, IdempotencyError, IdempotencyKey, ProblemResponse};
-use lorebay_problem::Problem;
+use lorebay_problem::{Problem, ProblemDocument};
 use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::people::{PersonResponse, TENANT_PERSONAL_NAMESPACE, person_response};
@@ -16,7 +17,9 @@ use crate::problem::{
     AuthProblem, PERSON_SETUP_LINK_CHANGED, SETUP_LINK_ENDED, field_problem, internal, not_found,
     person_problem, read_json,
 };
-use crate::setup_links::{Acceptance, Joined, SetupLinkError, accept_setup_link, read_by_code};
+use crate::setup_links::{
+    Acceptance, Joined, SetupLinkError, SetupLinkView, accept_setup_link, read_by_code,
+};
 use crate::{AccountStoreError, AuthState, no_store_headers};
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -25,6 +28,43 @@ pub(super) struct CodeQuery {
     code: Option<String>,
 }
 
+#[utoipa::path(
+    post,
+    path = "/v1/namespaces/{namespace}/people",
+    operation_id = "add_person",
+    description = "Accept a setup link with a browser session bearer token whose audience includes the API base. The route is mounted on both listeners, and browser session tokens are accepted only on the Internal listener. A matching idempotency key replays the recorded status after checking that the person is still active and the caller is still authorized.",
+    params(
+        ("namespace" = String, Path, description = "The namespace's current or retained slug"),
+        ("Idempotency-Key" = Option<String>, Header, nullable = false, description = "UUIDv7 for retrying acceptance of the same setup link in the same namespace as the same account"),
+    ),
+    request_body(
+        content = AcceptRequest,
+        description = "Send the setup link ID and the revision returned by the by-code read. An addressed link requires the account's verified address to match. For an addressless link, send its code. Additional fields are rejected.",
+    ),
+    responses(
+        (status = 200, description = "The account was already an active member", body = AcceptResponse,
+            headers(("Cache-Control" = String, description = "no-store"), ("Pragma" = String, description = "no-cache"))
+        ),
+        (status = 201, description = "The person joined or rejoined the namespace", body = AcceptResponse,
+            headers(("Cache-Control" = String, description = "no-store"), ("Pragma" = String, description = "no-cache"))
+        ),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized, caller.account_deleted, cli_sign_in.ended, or session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json",
+            headers(("WWW-Authenticate" = String, description = "Bearer"))
+        ),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.browser_only, or a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic, including a link outside the namespace, a revision ahead of the stored revision, or a missing or mismatched code or verified address", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "person.setup_link_changed for a stale revision or a concurrent membership change. setup_link.ended for a used or expired link. Also returns person.username_taken, setup_link.not_offered, or tenant.personal_namespace.", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed for missing or null setup_link or revision, or malformed idempotency headers. Also returns idempotency.key_expired or idempotency.key_reused.", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout or idempotency.in_progress. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+    ),
+    extensions(("x-internal" = json!(true))),
+)]
 pub(super) async fn accept(
     State(state): State<AuthState>,
     caller: SignedInAccount,
@@ -53,6 +93,26 @@ pub(super) async fn accept(
     Ok((status, no_store_headers(), Json(body)).into_response())
 }
 
+#[utoipa::path(
+    get,
+    path = "/v1/me/setup-links/by-code",
+    operation_id = "get_setup_link_by_code",
+    description = "Read a setup link before signing in. The response indicates whether the link names an address without revealing that address.",
+    security(()),
+    params(("code" = String, Query, min_length = 1, description = "The setup link's code")),
+    responses(
+        (status = 200, body = SetupLinkView,
+            headers(("Cache-Control" = String, description = "no-store"), ("Pragma" = String, description = "no-cache"))
+        ),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "setup_link.ended for a used or expired link, or setup_link.not_offered", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed on field code when the query cannot be decoded or code is missing or empty", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json"),
+    ),
+    extensions(("x-internal" = json!(true))),
+)]
 pub(super) async fn read(
     State(state): State<AuthState>,
     query: Result<Query<CodeQuery>, QueryRejection>,
@@ -68,18 +128,21 @@ pub(super) async fn read(
     Ok((no_store_headers(), Json(view)).into_response())
 }
 
-#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 struct AcceptRequest {
+    #[schema(value_type = Option<String>, format = "uuid", required = true, nullable = false)]
     setup_link: Option<Uuid>,
     code: Option<String>,
+    #[schema(required = true, nullable = false)]
     revision: Option<i32>,
 }
 
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct AcceptResponse {
+    /// Always `done`.
     outcome: &'static str,
     person: PersonResponse,
     message: String,

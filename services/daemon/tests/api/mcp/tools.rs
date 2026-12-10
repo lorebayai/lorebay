@@ -169,7 +169,7 @@ async fn call_add_checkpoint_returns_task_title() {
         assert!(result["time"].as_i64().unwrap() > 0);
         let key = created["key"].as_str().unwrap();
         assert_eq!(
-            with_millis(tasks::scratchpad(&server, &person, key).await),
+            with_millis(tasks::outline(&server, &person, key).await),
             json!([{"time":result["time"], "agent_name":"Other agent in same party", "content":"Work recorded"}])
         );
         assert_eq!(
@@ -210,7 +210,7 @@ async fn call_add_checkpoint_fails_when_content_is_invalid() {
         assert_eq!(with_message(&problem["errors"]), error["errors"]);
     }
     assert_eq!(
-        tasks::scratchpad(&server, &person, &task_key(1)).await,
+        tasks::outline(&server, &person, &task_key(1)).await,
         json!([])
     );
     server.stop().await;
@@ -258,7 +258,7 @@ async fn call_add_checkpoint_fails_when_task_id_does_not_exist() {
         unknown
     );
     assert_eq!(
-        tasks::scratchpad(&server, &person, &task_key(1)).await,
+        tasks::outline(&server, &person, &task_key(1)).await,
         json!([])
     );
     server.stop().await;
@@ -293,11 +293,11 @@ async fn call_add_checkpoint_fails_when_task_belongs_to_another_party() {
         "space.permission_required"
     );
     assert_eq!(
-        tasks::scratchpad(&server, &person, &task_key(1)).await,
+        tasks::outline(&server, &person, &task_key(1)).await,
         json!([])
     );
     assert_eq!(
-        tasks::scratchpad(&server, &person, &task_key(2)).await,
+        tasks::outline(&server, &person, &task_key(2)).await,
         json!([])
     );
     server.stop().await;
@@ -346,7 +346,7 @@ async fn call_list_tasks_returns_tasks_with_reusable_ids() {
     .await;
     assert_eq!(checkpoint["task_title"], "Third");
     assert_eq!(
-        tasks::scratchpad(&server, &person, &task_key(3)).await[0]["content"],
+        tasks::outline(&server, &person, &task_key(3)).await[0]["content"],
         "Recovered ID"
     );
     server.stop().await;

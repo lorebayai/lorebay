@@ -17,7 +17,8 @@ An outside identity adapter uses `AccountInbound::new(state)` to run
 `add_account_event` and `get_sign_up_policy` in-process as the server.
 `state(&Parts)` assembles `AuthState` and reports missing parts, including
 `Arc<dyn TokenVerifier>` and `Arc<dyn SignUpPolicy>`. `profile_routes()` serves
-`GET /me/profile` behind `profile`. Unprefixed `routes()` serves browser
+`GET /me/profile` behind `profile`. `openapi()` documents the contract routes.
+Unprefixed `routes()` serves browser
 `POST /namespaces/{namespace}/people` with `setup_link` and `revision`.
 Addressed links need a verified address match. Addressless links need `code`.
 `session_routes()` exports Internal `POST /me/username/accept`,
@@ -37,7 +38,6 @@ root OAuth and authorization metadata. Converted auth routes and
 by default) and records `CreateSetupLink`. Only new links return a code.
 `setup_link_address` builds the web URL. In one Core write entry, `create_org`
 creates the org with its creator as admin and owner of an optional first space.
-
 `token_verifier(&Parts)` needs `Database`, `DatabaseConnection`, `Arc<Identity>`
 and `Arc<dyn Clock>`. It checks all three local token kinds and reports their
 audiences and bound tenant. `Identity` matches `identity.issuers` token issuer,

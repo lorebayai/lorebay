@@ -6,15 +6,17 @@ use lorebay_types::Secret;
 use sea_orm::DatabaseTransaction;
 use serde::Serialize;
 use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::SetupLinkError;
 use crate::repository::setup_link::{CODE_LABEL, SetupLinkRepository};
 use crate::{AccountFeature, AuthState, OrgRole};
 
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct SetupLinkView {
+    #[schema(value_type = String, format = "uuid")]
     id: Uuid,
     revision: i32,
     expires_at: ApiTime,
@@ -23,7 +25,7 @@ pub(crate) struct SetupLinkView {
     role: OrgRole,
 }
 
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct SetupLinkTenant {
     id: String,
