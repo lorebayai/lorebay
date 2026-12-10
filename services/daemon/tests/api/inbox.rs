@@ -108,10 +108,7 @@ async fn assert_inbox_nonbrowser_callers(server: &Server) {
 }
 
 async fn assert_inbox_release_gate(server: Server, access: &str) {
-    let server = Server::restart_configured(server.stop().await, |config| {
-        config["release"]["inbox"] = json!(false);
-    })
-    .await;
+    let server = Server::restart(server.stop().await).await;
     for (bearer, status, code) in [
         (
             access,
