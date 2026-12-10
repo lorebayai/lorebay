@@ -17,6 +17,7 @@ mod events;
 mod sessions;
 mod usernames;
 
+pub(crate) use events::{AccountEvent, AccountEventKind, append_account_event};
 pub use events::{LinkedEvent, SignInEvent};
 pub use sessions::{EndedSessions, SessionsEnd};
 

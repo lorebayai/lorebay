@@ -6,6 +6,7 @@ use lorebay_core::tenants_by_id;
 use lorebay_database::begin_read;
 use lorebay_http::ApiTime;
 use serde::Serialize;
+use serde_json::Value;
 use typed_builder::TypedBuilder;
 
 use crate::domain::stored::stored_id;
@@ -13,15 +14,16 @@ use crate::problem::{AuthProblem, internal_problem};
 use crate::repository::account::AccountRepository;
 use crate::{AuthState, VerifiedCaller};
 
+/// An account's profile, with its Personal namespace slug as the username.
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct ProfileResponse {
+pub(crate) struct AccountRecord {
     id: String,
     name: String,
     username: String,
     username_confirmed: bool,
     email: Option<String>,
-    email_change: Option<String>,
+    email_change: Option<Value>,
     time_zone: String,
     photo: Option<String>,
     updated_at: ApiTime,
@@ -30,7 +32,7 @@ pub(crate) struct ProfileResponse {
 pub(crate) async fn read(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
-) -> Result<Json<ProfileResponse>, AuthProblem> {
+) -> Result<Json<AccountRecord>, AuthProblem> {
     caller.person()?;
     let id = stored_id(caller.account_id()).ok_or_else(AuthProblem::unauthorized)?;
     // One snapshot prevents a concurrent rename from pairing the new name with the old username.
@@ -58,7 +60,7 @@ pub(crate) async fn read(
         .await
         .map_err(|error| internal_problem(&error, "profile read"))?;
     Ok(Json(
-        ProfileResponse::builder()
+        AccountRecord::builder()
             .id(account.id.to_string())
             .name(account.name)
             .username(personal.slug)

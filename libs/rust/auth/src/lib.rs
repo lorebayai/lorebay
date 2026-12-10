@@ -23,6 +23,7 @@ pub use jobs::*;
 pub use me::profile_routes;
 pub use migration::*;
 pub use oauth::{no_store_headers, oauth_routes};
+pub use oidc_verifier::OutsideTokens;
 pub use org_write::*;
 pub use problem::AuthProblem;
 pub use retention::*;
@@ -48,11 +49,13 @@ mod domain;
     reason = "sea-orm-cli emits column enums in database column order"
 )]
 mod entity;
+mod hosted;
 mod inbound;
 mod jobs;
 mod me;
 mod migration;
 mod oauth;
+mod oidc_verifier;
 mod org_write;
 mod problem;
 mod rate_limit;

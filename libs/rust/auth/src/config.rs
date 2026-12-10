@@ -1,7 +1,11 @@
+use std::collections::HashSet;
+use std::net::{Ipv4Addr, Ipv6Addr};
+
 use lorebay_config::SectionsError;
 use lorebay_types::Secret;
 use serde::Deserialize;
 use typed_builder::TypedBuilder;
+use url::{Host, Url};
 
 use crate::SignUpMode;
 
@@ -58,10 +62,42 @@ pub struct Config {
     /// Who may make an account: `open`, `invite_only`, `allowlist` or `closed`.
     #[builder(default = SignUpMode::InviteOnly)]
     pub sign_up: SignUpMode,
+    /// Outside issuers whose tokens the server takes beside its own.
+    #[builder(default = Vec::new())]
+    pub issuers: Vec<IssuerConfig>,
+}
+
+/// Configures trust in one outside token issuer.
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub struct IssuerConfig {
+    /// The `iss` its tokens carry, exactly.
+    pub issuer: String,
+    /// Where its signing keys are published.
+    pub jwks_uri: String,
+    /// The `aud` its tokens must hold.
+    pub audience: String,
+    #[serde(default)]
+    #[builder(default = ClaimsConfig::default())]
+    pub claims: ClaimsConfig,
+}
+
+/// Maps outside token claims to the session and authentication methods.
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(default, deny_unknown_fields)]
+pub struct ClaimsConfig {
+    /// The claim naming the platform's session.
+    #[builder(default = "sid".to_owned())]
+    pub session: String,
+    /// The claim holding `amr`: strings, or objects with `method` and `timestamp`.
+    #[builder(default = "amr".to_owned())]
+    pub amr: String,
 }
 
 impl Config {
-    /// Refuses a missing or malformed identity.hash_key without revealing its value.
+    /// Checks the shared hash key and outside issuer settings without revealing their values.
     pub fn validate(&self) -> Result<(), SectionsError> {
         let key = self.hash_key.as_ref().map(Secret::expose);
         if !key.is_some_and(|key| {
@@ -75,7 +111,39 @@ impl Config {
                 reason: "a shared key of 64 lowercase hexadecimal characters is required".into(),
             });
         }
+
+        let mut issuers = HashSet::new();
+        for (index, issuer) in self.issuers.iter().enumerate() {
+            let invalid = |field, reason: &str| SectionsError::Invalid {
+                key: format!("identity.issuers[{index}].{field}"),
+                reason: reason.into(),
+            };
+            let url =
+                validate_issuer_url(&issuer.issuer).map_err(|reason| invalid("issuer", reason))?;
+            if url.query().is_some() {
+                return Err(invalid("issuer", "must omit the URL query"));
+            }
+            validate_issuer_url(&issuer.jwks_uri).map_err(|reason| invalid("jwks_uri", reason))?;
+            for (field, value) in [
+                ("audience", &issuer.audience),
+                ("claims.session", &issuer.claims.session),
+                ("claims.amr", &issuer.claims.amr),
+            ] {
+                if value.is_empty() {
+                    return Err(invalid(field, "must be nonempty"));
+                }
+            }
+            if !issuers.insert(issuer.issuer.as_str()) {
+                return Err(invalid("issuer", "must be unique among outside issuers"));
+            }
+        }
         Ok(())
+    }
+}
+
+impl Default for ClaimsConfig {
+    fn default() -> Self {
+        Self::builder().build()
     }
 }
 
@@ -99,3 +167,24 @@ const DEFAULT_DEVICE_RATE_LIMIT: u32 = 10;
 const DEFAULT_DEVICE_RATE_WINDOW_SECONDS: u64 = 60;
 const DEFAULT_DEVICE_VERIFICATION_RATE_LIMIT: u32 = 10;
 const DEFAULT_DEVICE_VERIFICATION_RATE_WINDOW_SECONDS: u64 = 60;
+
+fn validate_issuer_url(value: &str) -> Result<Url, &'static str> {
+    let url = Url::parse(value).map_err(|_| "must be a valid URL")?;
+    let host = url.host().ok_or("must have a host")?;
+    let loopback = match host {
+        Host::Domain("localhost") => true,
+        Host::Ipv4(address) => address == Ipv4Addr::LOCALHOST,
+        Host::Ipv6(address) => address == Ipv6Addr::LOCALHOST,
+        _ => false,
+    };
+    if !(url.scheme() == "https" || url.scheme() == "http" && loopback) {
+        return Err("must use HTTPS or HTTP with a loopback host (127.0.0.1, ::1, or localhost)");
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("must omit the URL username and password");
+    }
+    if url.fragment().is_some() {
+        return Err("must omit the URL fragment");
+    }
+    Ok(url)
+}

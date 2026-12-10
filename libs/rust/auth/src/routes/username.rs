@@ -5,13 +5,13 @@ use lorebay_core::{CallerError, TenantError, TenantInputError, TenantSlug};
 use lorebay_http::ApiTime;
 use lorebay_problem::Problem;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use typed_builder::TypedBuilder;
 use url::Position;
 
 use crate::AuthState;
 use crate::caller::SignedInAccount;
 use crate::domain::profile::{ProfileChange, ProfileError, change_profile, read_profile};
+use crate::me::AccountRecord;
 use crate::oauth::no_store_headers;
 use crate::problem::{
     AuthProblem, PROFILE_USERNAME_FIXED, field_problem, internal_problem, not_found_problem,
@@ -23,21 +23,6 @@ use crate::problem::{
 #[serde(deny_unknown_fields)]
 pub(crate) struct AcceptUsernameRequest {
     username: Option<String>,
-}
-
-/// An account's profile, with its Personal namespace slug as the username.
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub(crate) struct AccountRecord {
-    id: String,
-    name: String,
-    username: String,
-    username_confirmed: bool,
-    email: Option<String>,
-    email_change: Option<Value>,
-    time_zone: String,
-    photo: Option<String>,
-    updated_at: ApiTime,
 }
 
 pub(crate) async fn accept(

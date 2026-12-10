@@ -68,6 +68,15 @@ impl From<AccessError> for SessionError {
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct DeviceSignIn<'a> {
+    pub account_id: Uuid,
+    pub device_id: &'a str,
+    pub client_agent: Option<&'a str>,
+    pub signed_in_at: DateTimeWithTimeZone,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct PasswordSessionInput<'a> {
     pub address: IpAddr,
     pub client_agent: Option<&'a str>,
@@ -101,6 +110,10 @@ pub(crate) fn session_idle_cutoff(now: i64) -> Result<DateTimeWithTimeZone, DbEr
     stored_time(now - SESSION_IDLE_MILLIS)
 }
 
+pub(crate) fn session_is_live(row: &session::Model, now: i64) -> Result<bool, DbErr> {
+    Ok(row.ended_at.is_none() && row.last_used_at > session_idle_cutoff(now)?)
+}
+
 pub(crate) fn valid_device_id(value: &str) -> bool {
     value.len() == DEVICE_ID_CHARS
         && URL_SAFE_NO_PAD
@@ -117,6 +130,28 @@ pub(crate) fn parse_client_agent(
     };
     let bounded = &agent[..agent.floor_char_boundary(CLIENT_AGENT_MAX_BYTES)];
     (parse_browser(bounded), parse_system(bounded))
+}
+
+pub(crate) async fn record_device(
+    transaction: &DatabaseTransaction,
+    device: &DeviceSignIn<'_>,
+) -> Result<(String, bool), DbErr> {
+    let device_hash = sha256_hex(device.device_id);
+    let (browser, system) = parse_client_agent(device.client_agent);
+    let new_device = DeviceRepository::builder()
+        .connection(transaction)
+        .build()
+        .upsert(
+            DeviceUpsert::builder()
+                .account_id(device.account_id)
+                .device_hash(device_hash.clone())
+                .browser(browser)
+                .system(system)
+                .signed_in_at(device.signed_in_at)
+                .build(),
+        )
+        .await?;
+    Ok((device_hash, new_device))
 }
 
 pub(crate) async fn create_password_session(
@@ -162,9 +197,8 @@ async fn write_session_and_device(
     account_id: Uuid,
     input: &PasswordSessionInput<'_>,
 ) -> Result<SessionCreated, SessionError> {
-    let account = AccountRepository::builder()
-        .connection(transaction)
-        .build()
+    let accounts = AccountRepository::builder().connection(transaction).build();
+    let account = accounts
         .lock_for_no_key_update(account_id)
         .await?
         .ok_or(SessionError::Failed)?;
@@ -173,21 +207,13 @@ async fn write_session_and_device(
     let signed_in_at = stored_time(now)?;
     let last_used_at = stored_time(truncate_hour(now))?;
     let session_id = primary_key();
-    let device_hash = sha256_hex(input.device_id);
-    let (browser, system) = parse_client_agent(input.client_agent);
-    let new_device = DeviceRepository::builder()
-        .connection(transaction)
-        .build()
-        .upsert(
-            DeviceUpsert::builder()
-                .account_id(account.id)
-                .device_hash(device_hash.clone())
-                .browser(browser)
-                .system(system)
-                .signed_in_at(signed_in_at)
-                .build(),
-        )
-        .await?;
+    let device = DeviceSignIn::builder()
+        .account_id(account.id)
+        .device_id(input.device_id)
+        .client_agent(input.client_agent)
+        .signed_in_at(signed_in_at)
+        .build();
+    let (device_hash, new_device) = record_device(transaction, &device).await?;
     let created = build_session_created(state, session_id, account.id, new_device, now)?;
     SessionRepository::builder()
         .connection(transaction)
@@ -197,6 +223,7 @@ async fn write_session_and_device(
             account_id: Set(account.id),
             method: Set("password".to_owned()),
             device_hash: Set(device_hash),
+            new_device: Set(new_device),
             signed_in_at: Set(signed_in_at),
             last_used_at: Set(last_used_at),
             ended_at: Set(None),
@@ -208,6 +235,7 @@ async fn write_session_and_device(
             refresh_token_hash: Set(Some(sha256_hex(created.refresh_token.expose()))),
         })
         .await?;
+    accounts.mark_signed_in(&account).await?;
     Ok(created)
 }
 

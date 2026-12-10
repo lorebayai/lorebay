@@ -20,6 +20,7 @@ pub struct Model {
     #[sea_orm(column_type = "Text")]
     pub time_zone: String,
     pub photo_object_id: Option<Uuid>,
+    pub signed_in_before: bool,
     pub signed_out_before: Option<DateTimeWithTimeZone>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,

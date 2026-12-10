@@ -9,12 +9,11 @@ use crate::begin_org_write;
 use crate::domain::account::{
     NewAccountRow, PersonalAccountIds, account_scoped_record, write_personal_account,
 };
-use crate::domain::account_deletion::refuse_deleted_account;
+use crate::domain::account_deletion::{refuse_deleted_account, refuse_deleted_identity};
 use crate::domain::primary_key;
 use crate::domain::write::{PreparedWrite, finish_write};
 use crate::entity::{account, account_identity};
 use crate::repository::account::AccountRepository;
-use crate::repository::account_deletion::AccountDeletionRepository;
 use crate::repository::account_identity::AccountIdentityRepository;
 use crate::sign_up_policy::address::{address_key, normalized_address};
 use crate::sign_up_policy::check_sign_up;
@@ -154,15 +153,7 @@ async fn account_id_for(
         return Ok(Some(identity.account_id));
     }
 
-    // The deletion job removes the local account before it removes the outside identity.
-    let pending_deletion = AccountDeletionRepository::builder()
-        .connection(transaction)
-        .build()
-        .has_pair(&outside.issuer, &outside.subject)
-        .await?;
-    if pending_deletion {
-        return Err(InboundError::AccountDeleted);
-    }
+    refuse_deleted_identity(transaction, &outside.issuer, &outside.subject).await?;
     Ok(None)
 }
 

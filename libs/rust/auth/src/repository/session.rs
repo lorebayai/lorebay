@@ -66,6 +66,19 @@ impl<C: ConnectionTrait> SessionRepository<'_, C> {
         Entity::find_by_id(id).one(self.connection).await
     }
 
+    /// Includes ended sessions so the caller can distinguish them from missing sessions.
+    pub async fn by_outside_session(
+        &self,
+        account_id: Uuid,
+        outside_session: &str,
+    ) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::AccountId.eq(account_id))
+            .filter(Column::OutsideSession.eq(outside_session))
+            .one(self.connection)
+            .await
+    }
+
     pub async fn live_session(
         &self,
         id: Uuid,
@@ -76,6 +89,16 @@ impl<C: ConnectionTrait> SessionRepository<'_, C> {
             .filter(Column::LastUsedAt.gt(cutoff))
             .one(self.connection)
             .await
+    }
+
+    /// Stores the caller's hour in `last_used_at`.
+    pub async fn touch(&self, id: Uuid, hour: DateTimeWithTimeZone) -> Result<(), DbErr> {
+        Entity::update_many()
+            .col_expr(Column::LastUsedAt, Expr::value(hour))
+            .filter(Column::Id.eq(id))
+            .exec(self.connection)
+            .await?;
+        Ok(())
     }
 
     pub async fn end(

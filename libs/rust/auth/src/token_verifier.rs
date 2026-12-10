@@ -1,3 +1,4 @@
+use std::iter::once;
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -8,18 +9,20 @@ use typed_builder::TypedBuilder;
 
 use crate::caller_resolver::{VerifierParts, map_verification_refusal};
 use crate::domain::access::{PersonSignIn, verify_agent};
-use crate::domain::account_deletion::refuse_deleted_account;
+use crate::domain::account_deletion::{refuse_deleted_account, refuse_deleted_identity};
 use crate::domain::person_sign_in::{self, LoginError};
-use crate::domain::session::session_idle_cutoff;
-use crate::domain::stored::stored_id;
+use crate::domain::session::{session_idle_cutoff, session_is_live};
+use crate::domain::stored::{stored_id, stored_time, truncate_hour, wire_time};
 use crate::domain::token::{Claims, TokenKind};
+use crate::oidc_verifier::OutsideToken;
+use crate::repository::account_identity::AccountIdentityRepository;
 use crate::repository::session::SessionRepository;
 
 /// Checks a bearer token and names its account and session.
 pub trait TokenVerifier: Send + Sync {
     fn capabilities(&self) -> TokenVerifierCapabilities;
 
-    /// Returns `Ok(Some)` with the verified account, session, method, audiences and bound tenant for a live token, `Ok(None)` for any other token, or `Err` carrying `CallerError::AccountDeleted`, `CallerError::CliSignInEnded`, `CallerError::SessionEnded`, `TenantError`, or an unavailable database.
+    /// Returns `Ok(Some)` with the verified account, session, method, audiences and bound tenant for a live token, `Ok(None)` for any other token, or `Err` carrying `CallerError::AccountDeleted`, `CallerError::CliSignInEnded`, `CallerError::SessionEnded`, `TenantError`, or a dependency failure.
     fn verify<'a>(&'a self, bearer: &'a Secret<String>) -> BoxFuture<'a, Result<Option<Verified>>>;
 }
 
@@ -36,7 +39,7 @@ pub struct Verified {
     pub session: String,
     /// How the session was signed in.
     pub method: String,
-    /// The bases the token was issued for.
+    /// The bases the token is good for: a local token's `aud`; for an outside token, the API base once its own audience matched config.
     pub audiences: Vec<String>,
     /// The tenant the sign-in is bound to; none for a browser session.
     pub tenant: Option<String>,
@@ -45,7 +48,7 @@ pub struct Verified {
 /// Requires `Database`, `DatabaseConnection`, `Arc<Identity>` and `Arc<dyn Clock>` in `Parts`.
 pub fn token_verifier(parts: &Parts) -> Result<Arc<dyn TokenVerifier>> {
     Ok(Arc::new(
-        LocalTokenVerifier::builder()
+        ServerTokenVerifier::builder()
             .parts(VerifierParts::from_parts(parts)?)
             .build(),
     ))
@@ -56,38 +59,37 @@ pub(crate) const CLI_SIGN_IN_METHOD: &str = "cli_sign_in";
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-struct LocalTokenVerifier {
+struct ServerTokenVerifier {
     parts: VerifierParts,
 }
 
-impl TokenVerifier for LocalTokenVerifier {
+impl TokenVerifier for ServerTokenVerifier {
     fn capabilities(&self) -> TokenVerifierCapabilities {
-        TokenVerifierCapabilities {
-            issuers: vec![self.parts.identity.tokens.issuer().to_owned()],
-        }
+        let identity = &self.parts.identity;
+        let issuers = once(identity.tokens.issuer())
+            .chain(identity.outside_tokens.issuers())
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        TokenVerifierCapabilities::builder()
+            .issuers(issuers)
+            .build()
     }
 
     fn verify<'a>(&'a self, bearer: &'a Secret<String>) -> BoxFuture<'a, Result<Option<Verified>>> {
         Box::pin(async move {
-            let Ok(claims) = self
-                .parts
-                .identity
-                .tokens
-                .decode(bearer.expose(), self.parts.clock.as_ref())
-            else {
-                return Ok(None);
+            let identity = &self.parts.identity;
+            let clock = self.parts.clock.as_ref();
+            let Ok(claims) = identity.tokens.decode(bearer.expose(), clock) else {
+                let Some(token) = identity.outside_tokens.verify(bearer, clock).await? else {
+                    return Ok(None);
+                };
+                return verify_outside_session(&self.parts, token).await;
             };
             match claims.kind {
                 TokenKind::PersonSignIn => verify_person_token(&self.parts, claims).await,
                 TokenKind::AgentSignIn => verify_agent_token(&self.parts, claims).await,
                 TokenKind::BrowserSession => {
-                    match verify_browser_session(
-                        &self.parts.connection,
-                        claims,
-                        self.parts.clock.as_ref(),
-                    )
-                    .await
-                    {
+                    match verify_browser_session(&self.parts.connection, claims, clock).await {
                         Ok(verified) => Ok(Some(verified)),
                         Err(error) => map_verification_refusal(error),
                     }
@@ -95,6 +97,65 @@ impl TokenVerifier for LocalTokenVerifier {
             }
         })
     }
+}
+
+async fn verify_outside_session(
+    parts: &VerifierParts,
+    token: OutsideToken,
+) -> Result<Option<Verified>> {
+    let Some(session_key) = token.session_key else {
+        return Ok(None);
+    };
+    let transaction = parts.connection.begin().await?;
+    let Some(identity) = AccountIdentityRepository::builder()
+        .connection(&transaction)
+        .build()
+        .by_pair(&token.issuer, &token.subject)
+        .await?
+    else {
+        if let Err(error) =
+            refuse_deleted_identity(&transaction, &token.issuer, &token.subject).await
+        {
+            return map_verification_refusal(error);
+        }
+        return Ok(None);
+    };
+    let account = identity.account_id;
+    if let Err(error) = refuse_deleted_account(&transaction, account).await {
+        return map_verification_refusal(error);
+    }
+    let Some(session) = SessionRepository::builder()
+        .connection(&transaction)
+        .build()
+        .by_outside_session(account, &session_key)
+        .await?
+    else {
+        return Ok(None);
+    };
+    transaction.commit().await?;
+    let now = unix_millis(parts.clock.now())?;
+    if !session_is_live(&session, now)? {
+        return map_verification_refusal(LoginError::SessionEnded);
+    }
+    let current_hour = truncate_hour(now);
+    if truncate_hour(wire_time(session.last_used_at)) != current_hour {
+        let write = parts.database.begin_write().await?;
+        SessionRepository::builder()
+            .connection(&write)
+            .build()
+            .touch(session.id, stored_time(current_hour)?)
+            .await?;
+        parts.database.commit_write(write).await?;
+    }
+    Ok(Some(
+        Verified::builder()
+            .account(account.to_string())
+            .session(session.id.to_string())
+            .method(session.method)
+            .audiences(vec![parts.identity.tokens.issuer().to_owned()])
+            .tenant(None)
+            .build(),
+    ))
 }
 
 async fn verify_person_token(parts: &VerifierParts, claims: Claims) -> Result<Option<Verified>> {

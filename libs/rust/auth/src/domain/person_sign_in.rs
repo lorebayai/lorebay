@@ -8,6 +8,7 @@ use std::time::Duration;
 use uuid::Uuid;
 
 use anyhow::Context;
+use lorebay_config::SectionsError;
 use lorebay_core::{Person, TenantError};
 use lorebay_database::Database;
 use lorebay_http::{ApiTime, RateLimitStore, address_key};
@@ -48,7 +49,7 @@ use crate::repository::person_sign_in::PersonSignInRepository;
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
 use crate::repository::session::SessionRepository;
 use crate::state::rate_window;
-use crate::{AccountStore, AuthState, Config, OrgTenant};
+use crate::{AccountStore, AuthState, Config, OrgTenant, OutsideTokens};
 
 pub(super) const CLI_INACTIVITY_MILLIS: i64 = 90 * DAY_MILLIS;
 const REFRESH_REUSED_REASON: &str = "refresh_reused";
@@ -101,6 +102,7 @@ pub struct Identity {
     pub(crate) org_tenant: OrgTenant,
     pub(crate) account_store: Arc<dyn AccountStore>,
     pub(crate) tokens: LocalTokens,
+    pub(crate) outside_tokens: Arc<OutsideTokens>,
     pub(crate) rate_limits: Arc<dyn RateLimitStore>,
     pub(crate) hash_key: HashKey,
     pub(crate) registration_window: FixedRateLimit,
@@ -135,6 +137,17 @@ impl Identity {
             .context("missing KeyProvider")?;
         let clock = parts.get::<Arc<dyn Clock>>().context("missing Clock")?;
         let tokens = LocalTokens::open(&database, keys.as_ref(), issuer, clock.as_ref()).await?;
+        if let Some(index) = config
+            .issuers
+            .iter()
+            .position(|outside| outside.issuer == tokens.issuer())
+        {
+            return Err(SectionsError::Invalid {
+                key: format!("identity.issuers[{index}].issuer"),
+                reason: "must differ from the local token issuer".into(),
+            }
+            .into());
+        }
         Ok(Self::builder()
             .hash_key(hash_key)
             .org_tenant(org_tenant)
@@ -144,6 +157,7 @@ impl Identity {
                     .context("missing AccountStore")?,
             )
             .tokens(tokens)
+            .outside_tokens(Arc::new(OutsideTokens::new(config)?))
             .rate_limits(
                 parts
                     .get::<Arc<dyn RateLimitStore>>()
