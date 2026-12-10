@@ -2107,6 +2107,14 @@ here.
   read-only, then one sentence. A feature the server doesn't support uses
   the server's sentence, “This Lorebay server doesn't support &lt;feature&gt;.”
   The line renders with the page and isn't announced.
+- **Namespace and server entries.** The rail and the phone header show the
+  namespace's dark letter tile, or its logo, with its name on one line. A
+  longer name ends in an ellipsis and shows in full on hover. A server's
+  entries follow Core's on the rail and follow Me on the phone's tab bar.
+  With an entry, the rail scrolls by itself. When the tabs don't fit, the bar
+  stays put and its row scrolls: each tab keeps a 44px target and its whole
+  label on one line, and the current tab and one focused from the keyboard
+  sit clear of the fade. Only a label wider than the bar ends in an ellipsis.
 
 ```yaml
 components:
