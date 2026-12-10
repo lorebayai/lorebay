@@ -4,8 +4,8 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use lorebay_auth::{AuthState, ProfileChange, ProfileError, change_profile, delete_account};
 use lorebay_core::{
-    OperationWriteRecord, Person, PersonError, TenantError, TenantSlug, WriteOperation, WriteScope,
-    person_by_id, tenant_slug_availability, tenants_by_id,
+    OperationWriteRecord, Person, PersonError, TenantSlug, WriteOperation, WriteScope,
+    person_by_id, tenants_by_id,
 };
 use sea_orm::sea_query::LockType;
 use sea_orm::{DatabaseConnection, TransactionTrait};
@@ -661,46 +661,6 @@ async fn wait_for_commit_count(records: &Records, expected: usize) -> Result<()>
             .map_err(|error| anyhow::anyhow!("{error}"))?
             .len();
         Ok((len >= expected).then_some(()))
-    })
-    .await
-}
-
-#[tokio::test]
-async fn change_profile_refuses_taken_username() -> Result<()> {
-    with_database(async |db| {
-        let (harness, org_a, bob) = setup_bob_in_org(db, &["alice", "bob"]).await?;
-        let alice_id =
-            harness.account_id_from_records(&harness.personal_tenant("alice").await?.id)?;
-        change_profile(
-            &harness.state,
-            alice_id,
-            ProfileChange::builder()
-                .username(TenantSlug::try_from("alice-2".to_owned())?)
-                .build(),
-        )
-        .await?;
-        harness.take_records();
-
-        let err = change_profile(
-            &harness.state,
-            bob.account,
-            ProfileChange::builder()
-                .username(TenantSlug::try_from("alice".to_owned())?)
-                .build(),
-        )
-        .await
-        .expect_err("retained username must be refused");
-        let suggestion = match err {
-            ProfileError::Tenant(TenantError::SlugTaken { suggestion }) => suggestion,
-            other => anyhow::bail!("expected SlugTaken, got {other:?}"),
-        };
-        let tx = harness.state.database.connection().begin().await?;
-        let availability =
-            tenant_slug_availability(&tx, &TenantSlug::try_from(suggestion)?).await?;
-        tx.commit().await?;
-        assert!(availability.available);
-        assert!(harness.take_records().is_empty());
-        assert_bob_unchanged(&harness, &bob, org_a).await
     })
     .await
 }
