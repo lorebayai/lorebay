@@ -96,7 +96,12 @@
   font: var(--type-body-xs);
 }
 
+.copyFallback {
+  margin-block-start: var(--space-xs);
+}
+
 .banner {
+  container: connection-note-banner / inline-size;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -146,8 +151,16 @@
 }
 
 .banner > .action {
-  flex: none;
+  --manual-copy-fill: var(--manual-copy-sunken-background-color);
+
+  flex: 0 1 auto;
   margin-inline-start: calc(var(--connection-note-banner-mark-size) + 14px);
+}
+
+@container connection-note-banner (width < 270px) {
+  .banner > .action {
+    margin-inline-start: 0;
+  }
 }
 
 .container[data-variant="phone"] .note {

@@ -476,9 +476,12 @@ export const ResultReviewDuplicateRefused: Story = {
     await userEvent.click(
       review.getByRole("button", { name: "Decline result" }),
     );
-    await expect(await review.findByRole("alert")).toHaveTextContent(
-      "Choose a reason and enter another task in this space for a duplicate.",
-    );
+    await expect(
+      await review.findByText(
+        "Choose a reason and enter another task in this space for a duplicate.",
+        { selector: "[data-outcome='refused'] *" },
+      ),
+    ).toBeVisible();
     const stored = new URLSearchParams(
       sessionStorage.getItem(homeReviewStorage) ?? "",
     );

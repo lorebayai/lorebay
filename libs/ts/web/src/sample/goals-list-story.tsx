@@ -713,7 +713,7 @@ function GoalsListScenario({
             : goals.map((goal) => ({
                 ...goal,
                 mayCheck: false,
-                prompt: undefined,
+                prompt: availability === "offline" ? goal.prompt : undefined,
                 request: goal.request && { ...goal.request, mayDecide: false },
               }))
         }
