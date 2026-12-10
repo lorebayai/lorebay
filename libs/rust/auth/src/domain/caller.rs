@@ -2,15 +2,25 @@ use lorebay_core::{Caller, TenantError, resolve_tenant_slug};
 use lorebay_http::TargetNamespace;
 use sea_orm::{DatabaseConnection, DatabaseTransaction, TransactionTrait};
 use thiserror::Error;
+use typed_builder::TypedBuilder;
+use url::Url;
 use uuid::Uuid;
 
 use super::access::{
     AccessError, AgentCaller, PersonCaller, PersonSignIn, linked_person, tenant_kind,
 };
+use super::person_sign_in::cli_host;
 use super::stored::stored_id;
 use crate::OrgTenant;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::token_verifier::{AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD, Verified};
+
+#[derive(Clone, Debug, Error, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[error("This runs only in a browser signed in to {host}.")]
+pub struct BrowserCallerError {
+    pub host: String,
+}
 
 #[derive(Debug, Error)]
 pub enum PersonCallerError {
@@ -51,6 +61,17 @@ impl VerifiedCaller {
         match self {
             Self::Agent(caller) => &caller.account_id,
             Self::Person(caller) => &caller.account_id,
+        }
+    }
+
+    pub fn web_session(&self, web: &Url) -> Result<&PersonCaller, BrowserCallerError> {
+        match self {
+            Self::Person(caller) if matches!(caller.sign_in, PersonSignIn::Session(_)) => {
+                Ok(caller)
+            }
+            _ => Err(BrowserCallerError {
+                host: cli_host(web.as_str()),
+            }),
         }
     }
 

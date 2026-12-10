@@ -21,6 +21,7 @@ pub use registry::*;
 pub(crate) use requests::{
     WAITING_KEY, is_question, is_request_type, is_waiting_question, stored_kind_word,
 };
+pub(crate) use spaces::SPACES_REMOVED;
 
 /// Releases the account's sign-in and security settings.
 pub const SIGN_IN_SECURITY: Surface = Surface("sign_in_security");

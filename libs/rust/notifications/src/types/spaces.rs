@@ -11,10 +11,12 @@ use super::{
     TypeHandler, UpdateKind, moments,
 };
 
+pub(crate) const SPACES_REMOVED: &str = "spaces.removed";
+
 pub(super) fn types() -> [NotificationType; 2] {
     [
         ("spaces.added", "member.added", SpaceNotice::Added),
-        ("spaces.removed", "member.removed", SpaceNotice::Removed),
+        (SPACES_REMOVED, "member.removed", SpaceNotice::Removed),
     ]
     .map(|(key, moment, notice)| {
         NotificationType::builder()

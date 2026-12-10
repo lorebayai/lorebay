@@ -33,13 +33,13 @@ The digest skips accounts undergoing deletion and covers one namespace.
 Held-only relay copies are due at the end of the decision's local day.
 Each copy has 24 hours to send from its original slot.
 
-Use `list_inbox` and `unread_count` for tenant and account-wide candidates.
-Listing uses a descending ID cursor and exact space, raw kind key and
-agent filters. Stored kind keys remain readable after declaration removal.
-`find_update` uses an account and canonical code across its namespaces. Check
-account, namespace and update access before exposing candidates or counts or
-marking updates. Render the type key and fields in `RenderContext` with current
-names, filled from kept facts by `with_moment_facts`, the reader's Profile zone,
+`list_inbox` lists tenant and account candidates by descending ID, with exact
+space, kind key and agent filters. Stored kinds outlive their declarations.
+`unread_count` takes visible spaces, with account updates and space removals;
+`inbox_routes()` serves the count for browser sessions. `find_update` finds
+an account's canonical code across namespaces. Check account, namespace and
+update access before exposing or marking updates. Render fields in
+`RenderContext` with names from `with_moment_facts`, the reader's Profile zone,
 release gates, email capability, optional web base and namespace slugs.
 
 Use `mark_read` and `mark_unread` with the account, update IDs and bus.

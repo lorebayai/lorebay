@@ -4,7 +4,11 @@ layer: "library"
 fileGroups:
   rust:
     - "templates/**/*"
+    - "/libs/rust/auth/src/**/*"
+    - "/libs/rust/config/src/**/*"
     - "/libs/rust/core/src/**/*"
+    - "/libs/rust/http/src/**/*"
+    - "/libs/rust/problem/src/**/*"
     - "/libs/rust/database/src/**/*"
     - "/libs/rust/jobs/src/**/*"
     - "/libs/rust/live/src/**/*"

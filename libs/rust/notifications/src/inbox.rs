@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -12,6 +12,7 @@ use uuid::Uuid;
 use crate::pipeline::{BusPublish, publish};
 use crate::repository::notification::{NotificationRows, StoredUpdate};
 use crate::repository::notification_read::NotificationReadRows;
+use crate::types::SPACES_REMOVED;
 use crate::{Fields, INBOX_KIND};
 
 /// Selects stored Inbox candidates for the account in one namespace.
@@ -147,16 +148,26 @@ pub async fn mark_unread(
     mark(database, bus, account_id, ids, ReadState::Unread).await
 }
 
-/// Counts unread active candidates for the account in the namespace.
+/// Counts unread updates in the namespace with no space, a visible space, or removal from a space.
 /// The caller checks account and namespace access before exposing a count.
 pub async fn unread_count(
     connection: &impl ConnectionTrait,
     account_id: Uuid,
     tenant_id: Uuid,
+    visible: &HashSet<Uuid>,
 ) -> Result<u64, DbErr> {
     NotificationRows::new(connection)
         .unread_count(account_id, tenant_id)
-        .await
+        .await?
+        .into_iter()
+        .filter(|(space, key, _)| {
+            space.is_none_or(|id| visible.contains(&id)) || key == SPACES_REMOVED
+        })
+        .try_fold(0_u64, |total, (_, _, count)| {
+            u64::try_from(count)
+                .map(|count| total + count)
+                .map_err(|error| DbErr::Type(error.to_string()))
+        })
 }
 
 // Leave room for ownership, generation and timestamp parameters under SQLite's bind limit.
