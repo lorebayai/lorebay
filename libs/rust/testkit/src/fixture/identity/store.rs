@@ -6,7 +6,7 @@ macro_rules! __identity_store {
             use ::std::collections::BTreeMap;
             use ::std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-            use ::anyhow::{Context as _, Result};
+            use ::anyhow::{Context as _, Result, anyhow};
             use ::axum::extract::{Path, State};
             use ::axum::http::StatusCode;
             use ::axum::routing::post;
@@ -33,12 +33,6 @@ macro_rules! __identity_store {
                 identities: Arc<Mutex<BTreeMap<String, String>>>,
             }
 
-            #[derive(Clone, Debug, Default, TypedBuilder)]
-            #[builder(field_defaults(setter(into)))]
-            pub struct CredentialState {
-                state: Arc<Mutex<ProviderState>>,
-            }
-
             impl FakeHostedStore {
                 pub fn new(url: String) -> Self {
                     Self::builder()
@@ -52,7 +46,7 @@ macro_rules! __identity_store {
                 pub fn bind(&self, inbound: AccountInbound) -> Result<()> {
                     self.inbound
                         .set(inbound)
-                        .map_err(|_| ::anyhow::anyhow!("adapter already bound"))
+                        .map_err(|_| anyhow!("adapter already bound"))
                 }
 
                 pub async fn request(&self, action: &str, body: Value) -> Result<Value> {
@@ -105,13 +99,13 @@ macro_rules! __identity_store {
                 fn capabilities(&self) -> AccountStoreCapabilities {
                     AccountStoreCapabilities::builder()
                         .features(vec![
-                            AccountFeature::SignUp,
-                            AccountFeature::Password,
-                            AccountFeature::Recovery,
                             AccountFeature::EmailChange,
                             AccountFeature::EmailVerified,
-                            AccountFeature::UsernameChange,
+                            AccountFeature::Password,
+                            AccountFeature::Recovery,
                             AccountFeature::SetupLinks,
+                            AccountFeature::SignUp,
+                            AccountFeature::UsernameChange,
                         ])
                         .build()
                 }
@@ -220,14 +214,10 @@ macro_rules! __identity_store {
                 }
             }
 
-            impl CredentialState {
-                pub fn requests(&self) -> Vec<String> {
-                    self.state
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .requests
-                        .clone()
-                }
+            #[derive(Clone, Debug, Default, TypedBuilder)]
+            #[builder(field_defaults(setter(into)))]
+            pub(super) struct CredentialState {
+                state: Arc<Mutex<ProviderState>>,
             }
 
             pub(super) fn credential_routes(state: CredentialState) -> Router {
@@ -240,7 +230,6 @@ macro_rules! __identity_store {
             #[builder(field_defaults(setter(into)))]
             struct ProviderState {
                 accounts: BTreeMap<String, Value>,
-                requests: Vec<String>,
             }
 
             async fn credential_request(
@@ -249,7 +238,6 @@ macro_rules! __identity_store {
                 Json(body): Json<Value>,
             ) -> Result<Json<Value>, StatusCode> {
                 let mut state = state.state.lock().unwrap_or_else(PoisonError::into_inner);
-                state.requests.push(action.clone());
                 let output = match action.as_str() {
                     "check" => state
                         .accounts
@@ -298,6 +286,5 @@ macro_rules! __identity_store {
                 Ok(value.clone())
             }
         }
-        pub use store::FakeHostedStore;
     };
 }

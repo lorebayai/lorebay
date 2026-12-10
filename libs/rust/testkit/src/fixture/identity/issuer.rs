@@ -17,8 +17,10 @@ macro_rules! __identity_issuer {
             use ::lorebay_auth::{ClaimsConfig, IssuerConfig};
             use ::lorebay_http::serve;
             use ::lorebay_types::Secret;
+            use ::reqwest::Client;
             use ::serde_json::{Value, json};
             use ::tokio::net::TcpListener;
+            use ::tokio::spawn;
             use ::tokio::sync::watch;
             use ::tokio::task::JoinHandle;
             use ::typed_builder::TypedBuilder;
@@ -30,7 +32,6 @@ macro_rules! __identity_issuer {
             pub struct FakeIssuer {
                 pub url: String,
                 state: Arc<Mutex<IssuerState>>,
-                pub credentials: CredentialState,
             }
 
             // A server has one shutdown sender and one join handle, owned until finish.
@@ -59,13 +60,9 @@ macro_rules! __identity_issuer {
                         .with_state(state.clone())
                         .merge(credential_routes(credentials.clone()));
                     let (stopped, receiver) = watch::channel(false);
-                    let task = ::tokio::spawn(serve(listener, router, receiver));
+                    let task = spawn(serve(listener, router, receiver));
                     Ok((
-                        Self::builder()
-                            .url(url)
-                            .state(state)
-                            .credentials(credentials)
-                            .build(),
+                        Self::builder().url(url).state(state).build(),
                         IssuerGuard { stopped, task },
                     ))
                 }
@@ -74,7 +71,7 @@ macro_rules! __identity_issuer {
                     IssuerConfig::builder()
                         .issuer(self.url.clone())
                         .jwks_uri(format!("{}/jwks", self.url))
-                        .audience("identity-conformance")
+                        .audience(AUDIENCE)
                         .claims(claims)
                         .build()
                 }
@@ -105,7 +102,7 @@ macro_rules! __identity_issuer {
                     key: &TestSigningKey,
                     claims: &Value,
                 ) -> Result<Secret<String>> {
-                    ::reqwest::Client::new()
+                    Client::new()
                         .post(format!("{}/accounts/identity", self.url))
                         .json(&json!({"subject": claims["sub"]}))
                         .send()
@@ -150,6 +147,8 @@ macro_rules! __identity_issuer {
                 }
             }
 
+            const AUDIENCE: &str = "identity-conformance";
+
             #[derive(Clone, Debug, Default, TypedBuilder)]
             #[builder(field_defaults(setter(into)))]
             struct IssuerState {
@@ -169,6 +168,5 @@ macro_rules! __identity_issuer {
                 Ok(Json(json!({"keys": state.keys})))
             }
         }
-        pub use issuer::{FakeIssuer, IssuerGuard, TestSigningKey};
     };
 }

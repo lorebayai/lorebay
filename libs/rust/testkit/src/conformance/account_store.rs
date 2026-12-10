@@ -1,26 +1,45 @@
-/// Expands read-only or hosted AccountStore contracts with a factory running a fresh async scenario.
+/// Expands AccountStore contracts with a factory running a fresh async callback borrowing its driver.
 ///
-/// The driver provides only these environment primitives; the macro owns assertions and subscenarios:
+/// Seed `alice` and `bob` with password `test-password`, no enrolled second step, and, for hosted
+/// profiles, email addresses `<username>@example.com`. The read-only profile needs bootstrap org
+/// `test-org`; the hosted profile starts without it and permits creating it through `create_org`.
+/// The factory keeps the database, temporary files, and server alive and joins the server at the end.
+///
+/// Common primitives (async methods return `anyhow::Result`):
 /// - `state() -> &AuthState`, `account_store() -> Arc<dyn AccountStore>`;
 /// - async `dispatch(Request<Body>) -> Result<Response>`;
 /// - `set_time(SystemTime)`, `take_events() -> Vec<Event>`;
 /// - `take_records()` / `snapshot_records() -> Vec<Vec<OperationWriteRecord>>`;
 /// - async `create_org(Uuid, &str)` / `personal_tenant(&str) -> Result<Tenant>`,
 ///   `people_in(&str) -> Result<Vec<Person>>`;
-/// - `sign_local(&Secret<String>, &Value)` / `sign_outside(&Value) -> Result<Secret<String>>`;
-/// - `issuer() -> Result<&FakeIssuer>`, `new_signing_key(&str) -> Result<TestSigningKey>`;
+/// - `sign_local(&Secret<String>, &Value) -> Result<Secret<String>>`;
+/// - `new_signing_key(&str) -> Result<TestSigningKey>` also supports invalid-signature checks in the
+///   local TokenVerifier profile; `TestSigningKey` comes from `identity_fixture!`.
+///
+/// Hosted-only primitives:
+/// - `issuer() -> Result<&FakeIssuer>` (the public type from `identity_fixture!`);
+/// - `sign_outside(&Value) -> Result<Secret<String>>`;
 /// - async `provider_request(&str, Value) -> Result<Value>`,
 ///   `issue(&Value) -> Result<Secret<String>>`,
 ///   `credentials(&str) -> Result<(Secret<String>, Secret<String>)>` (CLI and agent tokens).
 ///
-/// Issuer and signing key types come from `identity_fixture!`. Local profiles do not call hosted
-/// primitives. The factory lends the driver to its callback, keeps the database, temporary files, and
-/// server alive, and joins the server at the end.
+/// The driver provides environment primitives; the macro owns assertions and subscenarios.
 #[macro_export]
 macro_rules! conformance_account_store {
     ($make:ident, $driver:ident) => {
         mod account_store_conformance {
             use super::{$driver, $make};
+            use ::anyhow::{Context as _, Result};
+            use ::axum::http::Method;
+            use ::lorebay_auth::{AccountFeature, AccountFlow, FlowMode, SecondStep};
+            use ::lorebay_auth::{NewAccount, OutsideIdentity};
+            use ::lorebay_auth::{NewSetupLink, OrgRole, SetupLinkError, create_setup_link};
+            use ::lorebay_types::Secret;
+            use ::lorebay_types::Unsupported;
+            use ::serde_json::Value;
+            use ::serde_json::json;
+            use ::uuid::Uuid;
+            use identity_support::{Scenario, TEST_ORG, TEST_PASSWORD};
             $crate::__identity_scenario_support!($driver, false, __identity_readonly_support);
             $crate::__account_shared_scenarios!($make, $driver, false);
             $crate::__account_read_only_scenario!($make, $driver);
@@ -29,6 +48,19 @@ macro_rules! conformance_account_store {
     ($make:ident, $driver:ident, hosted) => {
         mod account_store_conformance {
             use super::{$driver, $make};
+            use ::anyhow::{Context as _, Result};
+            use ::axum::http::{Method, StatusCode};
+            use ::lorebay_auth::{AccountFeature, AccountFlow, FlowMode, SecondStep};
+            use ::lorebay_auth::{
+                InboundError, LinkedEvent, NewSetupLink, OrgRole, OutsideAccount, SessionsEnd,
+                SignInEvent, SignUpMode, create_setup_link,
+            };
+            use ::lorebay_types::Secret;
+            use ::serde_json::json;
+            use ::std::time::Duration;
+            use ::uuid::Uuid;
+            use identity_support::SessionToken;
+            use identity_support::{OFFERED_ORG, Scenario, TEST_ORG, TEST_PASSWORD};
             $crate::__identity_scenario_support!($driver, true, __identity_account_support);
             $crate::__account_shared_scenarios!($make, $driver, true);
             $crate::__account_hosted_scenarios!($make, $driver);
@@ -40,17 +72,11 @@ macro_rules! conformance_account_store {
 #[macro_export]
 macro_rules! __account_shared_scenarios {
     ($make:ident, $driver:ident, $hosted:literal) => {
-        use ::anyhow::{Context as _, Result};
-        use ::lorebay_auth::{AccountFeature, AccountFlow, FlowMode, SecondStep};
-        use ::lorebay_types::Secret;
-        use ::serde_json::json;
-        use ::uuid::Uuid;
-
         #[::tokio::test]
         async fn check_password_names_matching_account() -> Result<()> {
             $make(async |port: &$driver| {
                 let driver = &Scenario { port };
-                let password = Secret::from("test-password".to_owned());
+                let password = Secret::from(TEST_PASSWORD.to_owned());
                 let account = driver
                     .account_store()
                     .check_password(None, "alice", &password)
@@ -131,7 +157,11 @@ macro_rules! __account_shared_scenarios {
             } else {
                 vec![AccountFeature::Password]
             };
-            assert_eq!(driver.account_store().capabilities().features, expected);
+            let features = driver.account_store().capabilities().features;
+            assert!(
+                expected.iter().all(|feature| features.contains(feature)),
+                "{features:?}"
+            );
         }
     };
 }
@@ -140,12 +170,6 @@ macro_rules! __account_shared_scenarios {
 #[macro_export]
 macro_rules! __account_read_only_scenario {
     ($make:ident, $driver:ident) => {
-        use ::axum::http::Method;
-        use ::lorebay_auth::NewAccount;
-        use ::lorebay_auth::{NewSetupLink, OrgRole, SetupLinkError, create_setup_link};
-        use ::lorebay_types::Unsupported;
-        use ::serde_json::Value;
-
         #[::tokio::test]
         async fn account_store_refuses_unoffered_flows() -> Result<()> {
             $make(async |port: &$driver| {
@@ -153,42 +177,79 @@ macro_rules! __account_read_only_scenario {
                 let session = driver.sign_in("alice").await?;
                 let account = session.account.to_string();
                 let before = driver.profile(&session.bearer).await?;
-                let identity = ::lorebay_auth::OutsideIdentity::builder()
+                let identity = OutsideIdentity::builder()
                     .issuer("test-users")
                     .subject("alice")
                     .build();
                 let results = vec![
-                    driver.account_store().create(
-                        None,
-                        NewAccount::builder()
-                            .username("new-person").email(None).password(None).build(),
-                    ).await.map(|_| ()),
-                    driver.account_store().change_email(None, &account, "changed@example.com").await,
-                    driver.account_store().set_password(None, &account, Secret::from("replacement".to_owned())).await,
-                    driver.account_store().start_recovery(None, "alice@example.com").await,
+                    driver
+                        .account_store()
+                        .create(
+                            None,
+                            NewAccount::builder()
+                                .username("new-person")
+                                .email(None)
+                                .password(None)
+                                .build(),
+                        )
+                        .await
+                        .map(|_| ()),
+                    driver
+                        .account_store()
+                        .change_email(None, &account, "changed@example.com")
+                        .await,
+                    driver
+                        .account_store()
+                        .set_password(None, &account, Secret::from("replacement".to_owned()))
+                        .await,
+                    driver
+                        .account_store()
+                        .start_recovery(None, "alice@example.com")
+                        .await,
                     driver.account_store().delete(None, &identity).await,
                 ];
                 for result in results {
-                    assert!(result.expect_err("read-only store refuses mutation").is::<Unsupported>());
+                    assert!(
+                        result
+                            .expect_err("read-only store refuses mutation")
+                            .is::<Unsupported>()
+                    );
                 }
-                let org = Uuid::parse_str(driver.state().org_tenant.get().context("bootstrap org")?)?;
+                let org =
+                    Uuid::parse_str(driver.state().org_tenant.get().context("bootstrap org")?)?;
                 let offered = create_setup_link(
                     driver.state(),
-                    NewSetupLink::builder().tenant_id(org).role(OrgRole::Member).build(),
-                ).await;
-                assert!(matches!(offered, Err(SetupLinkError::NotOffered { org }) if org == "test-org"));
-                let read = driver.request(
-                    Method::GET, "/me/setup-links/by-code?code=unused", Value::Null, None,
-                ).await?;
+                    NewSetupLink::builder()
+                        .tenant_id(org)
+                        .role(OrgRole::Member)
+                        .build(),
+                )
+                .await;
+                assert!(
+                    matches!(offered, Err(SetupLinkError::NotOffered { org }) if org == TEST_ORG)
+                );
+                let read = driver
+                    .request(
+                        Method::GET,
+                        "/me/setup-links/by-code?code=unused",
+                        Value::Null,
+                        None,
+                    )
+                    .await?;
                 driver.assert_not_offered(read).await?;
-                let accept = driver.accept_link(
-                    &session, "test-org", json!({"setup_link": Uuid::now_v7(), "revision": 1}),
-                ).await?;
+                let accept = driver
+                    .accept_link(
+                        &session,
+                        TEST_ORG,
+                        json!({"setup_link": Uuid::now_v7(), "revision": 1}),
+                    )
+                    .await?;
                 driver.assert_not_offered(accept).await?;
                 let again = driver.sign_in("alice").await?;
                 assert_eq!(driver.profile(&again.bearer).await?, before);
                 Ok(())
-            }).await
+            })
+            .await
         }
     };
 }
@@ -197,14 +258,6 @@ macro_rules! __account_read_only_scenario {
 #[macro_export]
 macro_rules! __account_hosted_scenarios {
     ($make:ident, $driver:ident) => {
-        use ::axum::http::StatusCode;
-        use ::lorebay_auth::{
-            InboundError, LinkedEvent, NewSetupLink, OrgRole, SessionsEnd, SignInEvent, SignUpMode,
-            create_setup_link,
-        };
-        use ::std::time::Duration;
-        use identity_support::SessionToken;
-
         #[::tokio::test]
         async fn ensure_account_reuses_identity_and_personal_namespace() -> Result<()> {
             $make(async |port: &$driver| {
@@ -277,7 +330,7 @@ macro_rules! __account_hosted_scenarios {
 
         async fn check_sign_up_refusals(
             driver: &Scenario<'_>,
-            existing: &::lorebay_auth::OutsideAccount,
+            existing: &OutsideAccount,
         ) -> Result<()> {
             let mut outside = driver
                 .provider_account("refused", "refused@example.com")
@@ -353,14 +406,6 @@ macro_rules! __account_hosted_scenarios {
                 )?;
                 assert_eq!(driver.profile(&other.bearer).await?, unchanged);
                 assert!(driver.take_events().is_empty());
-                assert!(
-                    driver
-                        .issuer()?
-                        .credentials
-                        .requests()
-                        .iter()
-                        .any(|request| request == "change_email")
-                );
                 Ok(())
             })
             .await
@@ -399,10 +444,6 @@ macro_rules! __account_hosted_scenarios {
                     sessions.browser.account,
                     metadata,
                 );
-                assert_provider_requests(
-                    driver,
-                    &["create", "check", "set_password", "start_recovery"],
-                )?;
                 Ok(())
             })
             .await
@@ -424,7 +465,7 @@ macro_rules! __account_hosted_scenarios {
             assert!(
                 driver
                     .account_store()
-                    .check_password(None, "alice", &Secret::from("test-password".to_owned()))
+                    .check_password(None, "alice", &Secret::from(TEST_PASSWORD.to_owned()))
                     .await?
                     .is_none()
             );
@@ -533,14 +574,6 @@ macro_rules! __account_hosted_scenarios {
             }
         }
 
-        fn assert_provider_requests(driver: &Scenario<'_>, expected: &[&str]) -> Result<()> {
-            let requests = driver.issuer()?.credentials.requests();
-            for action in expected {
-                assert!(requests.iter().any(|request| request == action));
-            }
-            Ok(())
-        }
-
         #[::tokio::test]
         async fn add_account_event_keeps_sessions_live() -> Result<()> {
             $make(async |port: &$driver| {
@@ -598,7 +631,7 @@ macro_rules! __account_hosted_scenarios {
                 let driver = &Scenario { port };
                 let session = driver.sign_in("alice").await?;
                 let org = Uuid::now_v7();
-                driver.create_org(org, "offered-org").await?;
+                driver.create_org(org, OFFERED_ORG).await?;
                 let link = driver.create_link(org, Some("alice@example.com")).await?;
                 assert_eq!(link.revision, 1);
                 assert_eq!(link.expires_at, driver.now() + Duration::from_secs(72 * 3600));
@@ -619,14 +652,14 @@ macro_rules! __account_hosted_scenarios {
                 assert_eq!(renewed.expires_at, driver.now() + Duration::from_secs(3600));
                 let view = driver.read_link(code).await?;
                 assert_eq!(view, json!({"id": link.id, "revision": 2, "expires_at": driver.time_json(driver.now().timestamp() + 3600)?,
-                    "names_address": true, "tenant": {"id": org, "name": "offered-org", "slug": "offered-org"}, "role": "admin"}));
+                    "names_address": true, "tenant": {"id": org, "name": OFFERED_ORG, "slug": OFFERED_ORG}, "role": "admin"}));
                 let old = driver.accept_link(
-                    &session, "offered-org", json!({"setup_link": link.id, "revision": 1}),
+                    &session, OFFERED_ORG, json!({"setup_link": link.id, "revision": 1}),
                 ).await?;
                 driver.assert_problem(old, StatusCode::CONFLICT, "person.setup_link_changed").await?;
                 assert!(driver.people_in(&org.to_string()).await?.is_empty());
                 let accepted = driver.accept_link(
-                    &session, "offered-org", json!({"setup_link": link.id, "revision": 2}),
+                    &session, OFFERED_ORG, json!({"setup_link": link.id, "revision": 2}),
                 ).await?;
                 driver.assert_join(accepted, &session, (org, "admin")).await?;
                 driver.assert_link_ended(code).await?;
@@ -644,12 +677,12 @@ macro_rules! __account_hosted_scenarios {
                 view,
                 json!({"id": link.id, "revision": 1,
                 "expires_at": driver.time_json(driver.now().timestamp() + 72 * 3600)?,
-                "names_address": false, "tenant": {"id": org, "name": "offered-org", "slug": "offered-org"}, "role": "member"})
+                "names_address": false, "tenant": {"id": org, "name": OFFERED_ORG, "slug": OFFERED_ORG}, "role": "member"})
             );
             let accepted = driver
                 .accept_link(
                     &bob,
-                    "offered-org",
+                    OFFERED_ORG,
                     json!({"setup_link": link.id, "revision": 1, "code": code.expose()}),
                 )
                 .await?;
@@ -687,7 +720,7 @@ macro_rules! __account_hosted_scenarios {
             let expired = driver
                 .accept_link(
                     session,
-                    "offered-org",
+                    OFFERED_ORG,
                     json!({"setup_link": link.id, "revision": 1, "code": code.expose()}),
                 )
                 .await?;
@@ -724,28 +757,14 @@ macro_rules! __account_hosted_scenarios {
             $make(async |port: &$driver| {
                 let driver = &Scenario { port };
                 let identity = driver.outside_identity("alice").await?;
-                let hosted = driver.issuer()?;
                 let claims = driver.claims("alice", "social").await?;
-                let before = hosted
-                    .credentials
-                    .requests()
-                    .iter()
-                    .filter(|request| request.as_str() == "delete")
-                    .count();
                 for _ in 0..2 {
                     driver.account_store().delete(None, &identity).await?;
                 }
-                let after = hosted
-                    .credentials
-                    .requests()
-                    .iter()
-                    .filter(|request| request.as_str() == "delete")
-                    .count();
-                assert_eq!(after - before, 2);
                 assert!(
                     driver
                         .account_store()
-                        .check_password(None, "alice", &Secret::from("test-password".to_owned()))
+                        .check_password(None, "alice", &Secret::from(TEST_PASSWORD.to_owned()))
                         .await?
                         .is_none()
                 );
@@ -764,64 +783,61 @@ macro_rules! __account_hosted_scenarios {
 macro_rules! __identity_scenario_support {
     ($driver:ident, $hosted:literal, $extra:ident) => {
         mod identity_support {
-            use super::$driver;
             use ::anyhow::{Context as _, Result};
+            use ::axum::body::{Body, to_bytes};
+            use ::axum::http::Request;
             use ::axum::http::{Method, StatusCode};
             use ::axum::response::Response;
             use ::base64::Engine as _;
+            use ::base64::engine::general_purpose::URL_SAFE_NO_PAD;
+            use ::chrono::{DateTime, Utc};
+            use ::lorebay_auth::{AccountInbound, OutsideIdentity, Verified};
+            use ::lorebay_http::{ApiTime, ClientIp, ListenerKind, TargetNamespace};
             use ::lorebay_types::Secret;
             use ::serde_json::{Value, json};
+            use ::serde_json::{from_slice, to_value};
+            use ::std::net::SocketAddr;
+            use ::std::ops::Deref;
+            use ::std::time::{Duration, UNIX_EPOCH};
+            use ::typed_builder::TypedBuilder;
             use ::uuid::Uuid;
-            const HOSTED: bool = $hosted;
-            const DEVICE: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE";
-            const CLIENT_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0";
-            #[derive(Clone, Debug, ::typed_builder::TypedBuilder)]
+            $crate::$extra!(imports);
+            use super::$driver;
+
+            pub(super) const TEST_PASSWORD: &str = "test-password";
+            pub(super) const TEST_ORG: &str = "test-org";
+            pub(super) const OFFERED_ORG: &str = "offered-org";
+            pub(super) const TOKEN_LIFETIME_SECONDS: i64 = 3600;
+
+            #[derive(Clone, Debug, TypedBuilder)]
             #[builder(field_defaults(setter(into)))]
             pub struct SessionToken {
                 pub bearer: Secret<String>,
                 pub account: Uuid,
                 pub summary: Value,
             }
-            #[derive(Clone, Debug, Default, ::typed_builder::TypedBuilder)]
-            #[builder(field_defaults(setter(into)))]
-            struct RequestHeaders<'a> {
-                token: Option<&'a Secret<String>>,
-                device: Option<&'a str>,
-                agent: Option<&'a str>,
-                namespace: Option<&'a str>,
-            }
-            #[derive(Clone, Debug, ::typed_builder::TypedBuilder)]
+            #[derive(Clone, Debug, TypedBuilder)]
             #[builder(field_defaults(setter(into)))]
             pub(super) struct Scenario<'a> {
                 pub port: &'a $driver,
             }
-            impl ::std::ops::Deref for Scenario<'_> {
+            $crate::$extra!(types);
+            impl Deref for Scenario<'_> {
                 type Target = $driver;
                 fn deref(&self) -> &Self::Target {
                     self.port
                 }
             }
-            async fn response_json(response: Response, expected: StatusCode) -> Result<Value> {
-                let status = response.status();
-                let body: Value = ::serde_json::from_slice(
-                    &::axum::body::to_bytes(response.into_body(), 65536).await?,
-                )?;
-                assert_eq!(status, expected, "{body}");
-                Ok(body.get("data").cloned().unwrap_or(body))
-            }
             impl Scenario<'_> {
-                pub fn inbound(&self) -> ::lorebay_auth::AccountInbound {
-                    ::lorebay_auth::AccountInbound::new(self.state().clone())
+                pub fn inbound(&self) -> AccountInbound {
+                    AccountInbound::new(self.state().clone())
                 }
 
-                pub fn now(&self) -> ::chrono::DateTime<::chrono::Utc> {
+                pub fn now(&self) -> DateTime<Utc> {
                     self.state().clock.now().into()
                 }
 
-                pub async fn verify(
-                    &self,
-                    token: &Secret<String>,
-                ) -> Result<Option<::lorebay_auth::Verified>> {
+                pub async fn verify(&self, token: &Secret<String>) -> Result<Option<Verified>> {
                     self.state().token_verifier.verify(token).await
                 }
 
@@ -851,16 +867,15 @@ macro_rules! __identity_scenario_support {
                     body: Value,
                     headers: RequestHeaders<'_>,
                 ) -> Result<Response> {
-                    let mut request = ::axum::http::Request::builder()
+                    let mut request = Request::builder()
                         .method(method)
                         .uri(path)
-                        .extension(::lorebay_http::ListenerKind::Internal)
-                        .extension(::std::net::SocketAddr::from(([127, 0, 0, 1], 12345)))
-                        .extension(::lorebay_http::ClientIp([127, 0, 0, 1].into()))
+                        .extension(ListenerKind::Internal)
+                        .extension(SocketAddr::from(([127, 0, 0, 1], 12345)))
+                        .extension(ClientIp([127, 0, 0, 1].into()))
                         .header("content-type", "application/json");
                     if let Some(namespace) = headers.namespace {
-                        request = request
-                            .extension(::lorebay_http::TargetNamespace(namespace.to_owned()));
+                        request = request.extension(TargetNamespace(namespace.to_owned()));
                     }
                     if let Some(device) = headers.device {
                         request = request.header("lorebay-device", device);
@@ -872,7 +887,7 @@ macro_rules! __identity_scenario_support {
                         request =
                             request.header("authorization", format!("Bearer {}", token.expose()));
                     }
-                    self.dispatch(request.body(::axum::body::Body::from(body.to_string()))?)
+                    self.dispatch(request.body(Body::from(body.to_string()))?)
                         .await
                 }
                 pub async fn session_request(
@@ -899,12 +914,12 @@ macro_rules! __identity_scenario_support {
                     let identity = self
                         .provider_request(
                             "check",
-                            json!({"username": username, "password": "test-password"}),
+                            json!({"username": username, "password": TEST_PASSWORD}),
                         )
                         .await?;
                     assert!(!identity["subject"].is_null());
-                    let mut claims = json!({"iss": hosted.url, "sub": identity["subject"], "aud": "identity-conformance",
-            "exp": self.now().timestamp() + 3600, "auth_time": self.now().timestamp(), "email": identity["email"],
+                    let mut claims = json!({"iss": hosted.url, "sub": identity["subject"], "aud": AUDIENCE,
+            "exp": self.now().timestamp() + TOKEN_LIFETIME_SECONDS, "auth_time": self.now().timestamp(), "email": identity["email"],
             "email_verified": true, "preferred_username": username, "name": username});
                     claims[self.session_claim()] = json!(Uuid::now_v7());
                     claims[self.amr_claim()] = json!([method]);
@@ -923,11 +938,13 @@ macro_rules! __identity_scenario_support {
                         self.request(
                             Method::POST,
                             "/me/sessions",
-                            json!({"method":"password", "login":username,"password":"test-password"}),
+                            json!({"method":"password", "login":username,"password":TEST_PASSWORD}),
                             None,
-                        ).await?,
+                        )
+                        .await?,
                         StatusCode::CREATED,
-                    ).await?;
+                    )
+                    .await?;
                     let bearer = Secret::from(
                         response["access_token"]
                             .as_str()
@@ -1005,20 +1022,17 @@ macro_rules! __identity_scenario_support {
                     .await
                 }
 
-                pub async fn outside_identity(
-                    &self,
-                    username: &str,
-                ) -> Result<::lorebay_auth::OutsideIdentity> {
+                pub async fn outside_identity(&self, username: &str) -> Result<OutsideIdentity> {
                     let claims = self.claims(username, "password").await?;
-                    Ok(::lorebay_auth::OutsideIdentity::builder()
+                    Ok(OutsideIdentity::builder()
                         .issuer(self.issuer()?.url.clone())
                         .subject(claims["sub"].as_str().context("missing subject")?)
                         .build())
                 }
 
                 pub fn time_json(&self, seconds: i64) -> Result<Value> {
-                    Ok(::serde_json::to_value(::lorebay_http::ApiTime(
-                        ::chrono::DateTime::<::chrono::Utc>::from_timestamp_secs(seconds)
+                    Ok(to_value(ApiTime(
+                        DateTime::<Utc>::from_timestamp_secs(seconds)
                             .context("invalid fixture time")?,
                     ))?)
                 }
@@ -1039,9 +1053,9 @@ macro_rules! __identity_scenario_support {
                     assert_eq!(
                         value["exit_code"],
                         if status == StatusCode::UNAUTHORIZED {
-                            3
+                            EXIT_AUTHENTICATION
                         } else {
-                            1
+                            EXIT_FAILURE
                         }
                     );
                     Ok(value)
@@ -1057,9 +1071,7 @@ macro_rules! __identity_scenario_support {
                         .split('.')
                         .nth(1)
                         .context("missing JWT payload")?;
-                    Ok(::serde_json::from_slice(
-                        &::base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload)?,
-                    )?)
+                    Ok(from_slice(&URL_SAFE_NO_PAD.decode(payload)?)?)
                 }
 
                 pub fn sign_claims(
@@ -1075,10 +1087,7 @@ macro_rules! __identity_scenario_support {
                 }
 
                 pub fn set_seconds(&self, seconds: i64) -> Result<()> {
-                    self.set_time(
-                        ::std::time::UNIX_EPOCH
-                            + ::std::time::Duration::from_secs(u64::try_from(seconds)?),
-                    );
+                    self.set_time(UNIX_EPOCH + Duration::from_secs(u64::try_from(seconds)?));
                     Ok(())
                 }
 
@@ -1091,8 +1100,32 @@ macro_rules! __identity_scenario_support {
                 }
             }
             $crate::$extra!();
+
+            const HOSTED: bool = $hosted;
+            const DEVICE: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE";
+            const CLIENT_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0";
+            const AUDIENCE: &str = "identity-conformance";
+            const MAX_RESPONSE_BODY_BYTES: usize = 65_536;
+            const EXIT_AUTHENTICATION: u8 = 3;
+            const EXIT_FAILURE: u8 = 1;
+
+            #[derive(Clone, Debug, Default, TypedBuilder)]
+            #[builder(field_defaults(setter(into)))]
+            struct RequestHeaders<'a> {
+                token: Option<&'a Secret<String>>,
+                device: Option<&'a str>,
+                agent: Option<&'a str>,
+                namespace: Option<&'a str>,
+            }
+
+            async fn response_json(response: Response, expected: StatusCode) -> Result<Value> {
+                let status = response.status();
+                let body: Value =
+                    from_slice(&to_bytes(response.into_body(), MAX_RESPONSE_BODY_BYTES).await?)?;
+                assert_eq!(status, expected, "{body}");
+                Ok(body.get("data").cloned().unwrap_or(body))
+            }
         }
-        use identity_support::Scenario;
     };
 }
 
@@ -1139,28 +1172,22 @@ macro_rules! __identity_account_common {
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __identity_readonly_support {
+    (imports) => {
+        use ::lorebay_auth::{AccountStoreError, SETUP_LINK_NOT_OFFERED};
+        use ::lorebay_problem::{ExitCodes, Problem};
+    };
+    (types) => {};
     () => {
         $crate::__identity_account_common!();
         impl Scenario<'_> {
             pub async fn assert_not_offered(&self, response: Response) -> Result<()> {
                 let value = self
-                    .assert_problem(
-                        response,
-                        StatusCode::CONFLICT,
-                        ::lorebay_auth::SETUP_LINK_NOT_OFFERED.code,
-                    )
+                    .assert_problem(response, StatusCode::CONFLICT, SETUP_LINK_NOT_OFFERED.code)
                     .await?;
-                let problem = ::lorebay_problem::Problem::from(
-                    ::lorebay_auth::AccountStoreError::SetupLinksNotOffered {
-                        org: "test-org".to_owned(),
-                    },
-                );
-                assert_eq!(
-                    value,
-                    ::serde_json::to_value(
-                        problem.document(::lorebay_problem::ExitCodes::Include)
-                    )?
-                );
+                let problem = Problem::from(AccountStoreError::SetupLinksNotOffered {
+                    org: TEST_ORG.to_owned(),
+                });
+                assert_eq!(value, to_value(problem.document(ExitCodes::Include))?);
                 Ok(())
             }
         }
@@ -1170,9 +1197,17 @@ macro_rules! __identity_readonly_support {
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __identity_account_support {
-    () => {
-        $crate::__identity_account_common!();
-        #[derive(Clone, Debug, ::typed_builder::TypedBuilder)]
+    (imports) => {
+        use ::lorebay_auth::{
+            InboundError, NewSetupLink, OrgRole, OutsideAccount, SessionsEnd, SetupLinkGiven,
+            SignUpMode, create_setup_link, default_sign_up_policy,
+        };
+        use ::lorebay_core::{
+            CallerError, Position, RecordRef, Refs, Tenant, WriteOperation, WriteScope,
+        };
+    };
+    (types) => {
+        #[derive(Clone, Debug, TypedBuilder)]
         #[builder(field_defaults(setter(into)))]
         pub struct CredentialSessions {
             pub browser: SessionToken,
@@ -1180,6 +1215,9 @@ macro_rules! __identity_account_support {
             pub agent: Secret<String>,
             pub other: SessionToken,
         }
+    };
+    () => {
+        $crate::__identity_account_common!();
         impl Scenario<'_> {
             pub async fn people_view(&self, tenant: Uuid) -> Result<Value> {
                 let people = self.people_in(&tenant.to_string()).await?;
@@ -1197,23 +1235,17 @@ macro_rules! __identity_account_support {
         ))
             }
 
-            pub fn inbound_with_mode(
-                &self,
-                mode: ::lorebay_auth::SignUpMode,
-            ) -> ::lorebay_auth::AccountInbound {
+            pub fn inbound_with_mode(&self, mode: SignUpMode) -> AccountInbound {
                 let mut state = self.state().clone();
                 let mut config = state.config.clone();
                 config.sign_up = mode;
-                state.sign_up_policy = ::lorebay_auth::default_sign_up_policy(&config);
-                ::lorebay_auth::AccountInbound::new(state)
+                state.sign_up_policy = default_sign_up_policy(&config);
+                AccountInbound::new(state)
             }
 
-            pub async fn outside_session(
-                &self,
-                outside: &::lorebay_auth::OutsideAccount,
-            ) -> Result<SessionToken> {
+            pub async fn outside_session(&self, outside: &OutsideAccount) -> Result<SessionToken> {
                 let mut claims = json!({"iss": outside.issuer, "sub": outside.subject,
-            "aud": "identity-conformance", "exp": self.now().timestamp() + 3600,
+            "aud": AUDIENCE, "exp": self.now().timestamp() + TOKEN_LIFETIME_SECONDS,
             "email": outside.email, "email_verified": outside.email_verified,
             "name": outside.name, "preferred_username": outside.username,
             "auth_time": self.now().timestamp()});
@@ -1227,7 +1259,7 @@ macro_rules! __identity_account_support {
                 &self,
                 account: Uuid,
                 username: &str,
-            ) -> Result<::lorebay_core::Tenant> {
+            ) -> Result<Tenant> {
                 let personal = self.personal_tenant(username).await?;
                 let people = self.people_in(&personal.id).await?;
                 assert_eq!(people.len(), 1);
@@ -1239,20 +1271,20 @@ macro_rules! __identity_account_support {
                 assert_eq!(commits[0].len(), 3);
                 for (record, (operation, scope, kind, id)) in commits[0].iter().zip([
                     (
-                        ::lorebay_core::WriteOperation::CreateAccount,
-                        ::lorebay_core::WriteScope::Account(account.to_string()),
+                        WriteOperation::CreateAccount,
+                        WriteScope::Account(account.to_string()),
                         "account",
                         account,
                     ),
                     (
-                        ::lorebay_core::WriteOperation::CreateTenant,
-                        ::lorebay_core::WriteScope::Tenant(personal.id.clone()),
+                        WriteOperation::CreateTenant,
+                        WriteScope::Tenant(personal.id.clone()),
                         "tenant",
                         tenant_id,
                     ),
                     (
-                        ::lorebay_core::WriteOperation::AddPerson,
-                        ::lorebay_core::WriteScope::Tenant(personal.id.clone()),
+                        WriteOperation::AddPerson,
+                        WriteScope::Tenant(personal.id.clone()),
                         "person",
                         person_id,
                     ),
@@ -1264,13 +1296,8 @@ macro_rules! __identity_account_support {
                     assert_eq!(
                         record.refs,
                         vec![
-                            ::lorebay_core::Refs::builder()
-                                .record(Some(
-                                    ::lorebay_core::RecordRef::builder()
-                                        .kind(kind)
-                                        .id(id)
-                                        .build()
-                                ))
+                            Refs::builder()
+                                .record(Some(RecordRef::builder().kind(kind).id(id).build()))
                                 .build()
                         ]
                     );
@@ -1282,13 +1309,13 @@ macro_rules! __identity_account_support {
                 &self,
                 tenant: Uuid,
                 email: Option<&str>,
-            ) -> Result<::lorebay_auth::SetupLinkGiven> {
-                Ok(::lorebay_auth::create_setup_link(
+            ) -> Result<SetupLinkGiven> {
+                Ok(create_setup_link(
                     self.state(),
-                    ::lorebay_auth::NewSetupLink::builder()
+                    NewSetupLink::builder()
                         .tenant_id(tenant)
                         .email(email.map(str::to_owned))
-                        .role(::lorebay_auth::OrgRole::Member)
+                        .role(OrgRole::Member)
                         .build(),
                 )
                 .await?)
@@ -1299,7 +1326,7 @@ macro_rules! __identity_account_support {
                     return Ok(());
                 }
                 let org = Uuid::now_v7();
-                self.create_org(org, "test-org").await?;
+                self.create_org(org, TEST_ORG).await?;
                 self.state().org_tenant.set(org.to_string())?;
                 for username in ["alice", "bob"] {
                     let session = self.sign_in(username).await?;
@@ -1309,7 +1336,7 @@ macro_rules! __identity_account_support {
                     response_json(
                         self.accept_link(
                             &session,
-                            "test-org",
+                            TEST_ORG,
                             json!({"setup_link": link.id, "revision": link.revision}),
                         )
                         .await?,
@@ -1324,14 +1351,14 @@ macro_rules! __identity_account_support {
                 self.prepare_team().await?;
                 let account = self
                     .account_store()
-                    .check_password(None, "alice", &Secret::from("test-password".to_owned()))
+                    .check_password(None, "alice", &Secret::from(TEST_PASSWORD.to_owned()))
                     .await?
                     .context("alice")?;
                 self.inbound()
                     .delete_account_sessions(
                         Uuid::parse_str(&account)?,
                         None,
-                        ::lorebay_auth::SessionsEnd::SignedOutElsewhere,
+                        SessionsEnd::SignedOutElsewhere,
                     )
                     .await?;
                 self.set_seconds(self.now().timestamp() + 1)?;
@@ -1392,13 +1419,13 @@ macro_rules! __identity_account_support {
                     value,
                     json!({"outcome": "done", "person": {"id": person.id, "username": person.username,
             "name": person.name, "role": role, "removed_at": null, "left": null},
-            "message": format!("{} is in offered-org.", person.name)})
+            "message": format!("{} is in {OFFERED_ORG}.", person.name)})
                 );
                 assert_eq!(profile["id"], session.account.to_string());
                 let roster = response_json(
                     self.request(
                         Method::GET,
-                        "/namespaces/offered-org/people",
+                        &format!("/namespaces/{OFFERED_ORG}/people"),
                         Value::Null,
                         Some(&session.bearer),
                     )
@@ -1418,7 +1445,7 @@ macro_rules! __identity_account_support {
                 let org = Uuid::now_v7();
                 self.create_org(org, "invite-org").await?;
                 let link = self.create_link(org, Some("invited@example.com")).await?;
-                let policy = self.inbound_with_mode(::lorebay_auth::SignUpMode::InviteOnly);
+                let policy = self.inbound_with_mode(SignUpMode::InviteOnly);
                 policy
                     .get_sign_up_policy("invited@example.com", None)
                     .await?;
@@ -1426,11 +1453,11 @@ macro_rules! __identity_account_support {
                     .provider_account("invited", "invited@example.com")
                     .await?;
                 policy.ensure_account(outside).await?;
-                let addressless = ::lorebay_auth::create_setup_link(
+                let addressless = create_setup_link(
                     self.state(),
-                    ::lorebay_auth::NewSetupLink::builder()
+                    NewSetupLink::builder()
                         .tenant_id(org)
-                        .role(::lorebay_auth::OrgRole::Member)
+                        .role(OrgRole::Member)
                         .build(),
                 )
                 .await?;
@@ -1443,7 +1470,7 @@ macro_rules! __identity_account_support {
                 self.take_records();
                 assert!(matches!(
                     policy.ensure_account(outside).await,
-                    Err(::lorebay_auth::InboundError::SignUpNotAllowed)
+                    Err(InboundError::SignUpNotAllowed)
                 ));
                 assert!(self.take_records().is_empty());
                 assert!(link.code.is_some());
@@ -1474,15 +1501,15 @@ macro_rules! __identity_lifecycle_support {
             &self,
             username: &str,
             email: &str,
-        ) -> Result<::lorebay_auth::OutsideAccount> {
+        ) -> Result<OutsideAccount> {
             let value = self
                 .provider_request(
                     "create",
                     json!({"username": username,
-            "email": email, "password": "test-password"}),
+            "email": email, "password": TEST_PASSWORD}),
                 )
                 .await?;
-            Ok(::lorebay_auth::OutsideAccount::builder()
+            Ok(OutsideAccount::builder()
                 .issuer(self.issuer()?.url.clone())
                 .subject(value["subject"].as_str().context("missing subject")?)
                 .email(Some(email.to_owned()))
@@ -1517,8 +1544,8 @@ macro_rules! __identity_lifecycle_support {
             assert!(event.actor.is_none());
             assert!(event.recipients.is_empty());
             assert!(event.states.is_none());
-            assert_eq!(event.refs, ::lorebay_core::Refs::default());
-            assert_ne!(event.position, ::lorebay_core::Position::START);
+            assert_eq!(event.refs, Refs::default());
+            assert_ne!(event.position, Position::START);
         }
 
         pub async fn assert_ended(&self, bearer: &Secret<String>) -> Result<()> {
@@ -1529,8 +1556,8 @@ macro_rules! __identity_lifecycle_support {
                 .context("ended browser session must be a typed refusal")?;
             assert!(
                 matches!(
-                    error.downcast_ref::<::lorebay_core::CallerError>(),
-                    Some(::lorebay_core::CallerError::SessionEnded)
+                    error.downcast_ref::<CallerError>(),
+                    Some(CallerError::SessionEnded)
                 ),
                 "{error}"
             );

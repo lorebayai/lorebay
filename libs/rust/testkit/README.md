@@ -1,57 +1,17 @@
 # lorebay-testkit
 
-`lorebay-testkit` holds helpers for tests. `database::sqlite` gives a fresh
-SQLite file and `database::postgres` a fresh database in a Postgres 18.7
-container (Docker required). The test kit starts Postgres on demand and
-keeps each process's container running while it has open database handles.
-`object_store::object_store` gives a fresh bucket on an
-S3-compatible test service, SeaweedFS, which one test run shares in a Docker
-container. Crates take it as a dev-dependency only.
-`TestObjectStore::locked_bucket` makes a bucket with Object Lock retention.
-`conformance_key_provider!`, `conformance_blob_store!`,
-`conformance_job_leases!`, `conformance_rate_limiter!` and
-`conformance_live_bus!` expand, in a test target, to the scenarios every
-adapter of that port passes, given the name of an async function that builds
-the adapter; the job leases, rate limiter and live bus sets take two
-processes' adapters.
-
-`identity_fixture!()` defines the public test types `FakeIssuer`,
-`TestSigningKey`, `FakeHostedStore`, and a server guard in the calling crate.
-The issuer serves JWKS and credentials over real HTTP. Bind the hosted
-store to `AccountInbound` before returning it, then call the guard's
-`finish` after the scenario to stop and join the HTTP server.
-
-`conformance_account_store!(factory, Driver)` selects read-only password
-accounts; add `hosted` for inbound operations and setup links.
-`conformance_token_verifier!(factory, Driver)` selects local tokens; add
-`oidc` for JWKS rotation, retention boundaries, and fetch failures. Each
-factory runs an async callback borrowing its driver in a fresh database
-environment and keeps the database and server alive for that callback.
-Callers implement environment primitives and invoke the macro; the macros
-own contract assertions, request contents, and subscenarios.
-
-The driver uses these public types; async operations return `anyhow::Result`:
-
-| Primitive | Return type or contract |
-| --- | --- |
-| `state()`, `account_store()` | `&AuthState`, `Arc<dyn AccountStore>` |
-| Async `dispatch(Request<Body>)` | `Result<Response>`; dispatches through real auth routes |
-| `set_time(SystemTime)` | Sets the time returned by `state().clock` |
-| `take_events()` | `Vec<Event>`; drains the scenario's observed events |
-| `take_records()`, `snapshot_records()` | `Vec<Vec<OperationWriteRecord>>`; drains or copies commits |
-| Async `create_org(Uuid, &str)`, `personal_tenant(&str)` | `Result<Tenant>` |
-| Async `people_in(&str)` | `Result<Vec<Person>>`; reads through Core's public API |
-| `sign_local(&Secret<String>, &Value)` | `Result<Secret<String>>`; preserves the original token's header |
-| `sign_outside(&Value)` | `Result<Secret<String>>`; signs with the initial issuer key |
-| `issuer()`, `new_signing_key(&str)` | `Result<&FakeIssuer>`, `Result<TestSigningKey>` |
-| Async `provider_request(&str, Value)` | `Result<Value>`; calls the credentials HTTP endpoint |
-| Async `issue(&Value)` | `Result<Secret<String>>`; uses the issuer's real token issuance endpoint |
-| Async `credentials(&str)` | `Result<(Secret<String>, Secret<String>)>`; CLI and agent tokens |
-
-Local profiles do not call hosted primitives. The fixture and macros expand
-in the consuming crate, so testkit depends on neither auth nor Core. The
-macro doc comments also list this interface; callers need no access to a
-crate's private harness and do not reimplement assertions.
+`lorebay-testkit` provides database and object-store fixtures and shared
+adapter conformance scenarios for dev-dependencies. `database::sqlite`
+creates a fresh SQLite file; `database::postgres` creates a fresh database
+in Postgres 18.7 (Docker required). `object_store::object_store` supplies a
+fresh S3-compatible bucket in a shared SeaweedFS service;
+`TestObjectStore::locked_bucket` enables Object Lock retention. The
+conformance macros cover key providers, blob stores, job leases, rate
+limiters, live buses, accounts, and tokens. See the rustdoc for
+[`identity_fixture!`](src/fixture/identity/mod.rs),
+[`conformance_account_store!`](src/conformance/account_store.rs), and
+[`conformance_token_verifier!`](src/conformance/token_verifier.rs) for
+fixture lifecycles, profiles, and the driver primitive contract.
 
 ## Usage
 

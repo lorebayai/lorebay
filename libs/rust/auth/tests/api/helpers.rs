@@ -37,7 +37,7 @@ use lorebay_core::{
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read, migrate};
 use lorebay_http::{
-    ClientIp, ListenerKind, ProblemSettings, RateLimitStore, TargetNamespace, apply_problems,
+    ClientIp, ListenerKind, ProblemSettings, RateLimitStore, apply_problems,
     default_rate_limit_store,
 };
 use lorebay_jobs::{
@@ -84,17 +84,13 @@ pub(super) type RecordFields = (
     Vec<Refs>,
 );
 
-#[derive(Clone, Debug, Default, TypedBuilder)]
+#[derive(Clone, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(super) struct AuthHeaders<'a> {
+pub(super) struct KeySource {
     #[builder(default = None)]
-    pub token: Option<&'a str>,
+    pub file: Option<PathBuf>,
     #[builder(default = None)]
-    pub device: Option<&'a str>,
-    #[builder(default = None)]
-    pub agent: Option<&'a str>,
-    #[builder(default = None)]
-    pub namespace: Option<&'a str>,
+    pub provider: Option<Arc<dyn KeyProvider>>,
 }
 
 #[derive(Clone, TypedBuilder)]
@@ -396,6 +392,15 @@ impl AccountStore for RecordingAccountStore {
     }
 }
 
+impl Debug for KeySource {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
+        formatter
+            .debug_struct("KeySource")
+            .field("file", &self.file)
+            .finish_non_exhaustive()
+    }
+}
+
 impl AuthHarness {
     pub async fn new(db: &TestDatabase) -> Result<Self> {
         Self::open_with(db, None, default_bases()?, None, None).await
@@ -408,18 +413,25 @@ impl AuthHarness {
         account_store: Option<Arc<dyn AccountStore>>,
         org_id: Option<Uuid>,
     ) -> Result<Self> {
-        Self::open_with_keys(db, (key_file, None), bases, account_store, org_id).await
+        Self::open_with_keys(
+            db,
+            KeySource::builder().file(key_file).build(),
+            bases,
+            account_store,
+            org_id,
+        )
+        .await
     }
 
     pub async fn open_with_keys(
         db: &TestDatabase,
-        key_source: (Option<PathBuf>, Option<Arc<dyn KeyProvider>>),
+        key_source: KeySource,
         bases: Bases,
         account_store: Option<Arc<dyn AccountStore>>,
         org_id: Option<Uuid>,
     ) -> Result<Self> {
         let dir = Arc::new(tempfile::tempdir()?);
-        let key_file = key_source.0.unwrap_or_else(|| dir.path().join("keys"));
+        let key_file = key_source.file.unwrap_or_else(|| dir.path().join("keys"));
         let records = Records::default();
         let hold = Arc::new(CommitHold::default());
         let map = Arc::new(InMemoryAccountMap::default());
@@ -454,7 +466,7 @@ impl AuthHarness {
         let clock = Arc::new(SettableClock::default());
         parts.insert(clock.clone() as Arc<dyn Clock>);
         let keys: Arc<dyn KeyProvider> = Arc::new(LocalKeyFile::new(Some(key_file.clone())));
-        parts.insert(key_source.1.unwrap_or(keys));
+        parts.insert(key_source.provider.unwrap_or(keys));
         parts.insert(bases.clone());
         parts.insert(store.clone() as Arc<dyn AccountStore>);
         parts.insert(default_rate_limit_store(&lorebay_http::Config::default()));
@@ -978,27 +990,6 @@ pub(super) async fn auth_request(
     body: Value,
     token: Option<&str>,
 ) -> Result<Response> {
-    let device = URL_SAFE_NO_PAD.encode([1_u8; 32]);
-    auth_request_with_headers(
-        state,
-        method,
-        path,
-        body,
-        AuthHeaders::builder()
-            .token(token)
-            .device((path == "/me/sessions").then_some(device.as_str()))
-            .build(),
-    )
-    .await
-}
-
-pub(super) async fn auth_request_with_headers(
-    state: &AuthState,
-    method: Method,
-    path: &str,
-    body: Value,
-    headers: AuthHeaders<'_>,
-) -> Result<Response> {
     let (content_type, body) = if matches!(path, "/oauth/token" | "/oauth/device") {
         let mut encoded = form_urlencoded::Serializer::new(String::new());
         for (key, value) in body.as_object().context("missing form")? {
@@ -1015,16 +1006,10 @@ pub(super) async fn auth_request_with_headers(
         .extension(SocketAddr::from(([127, 0, 0, 1], 12345)))
         .extension(ClientIp([127, 0, 0, 1].into()))
         .header("content-type", content_type);
-    if let Some(namespace) = headers.namespace {
-        request = request.extension(TargetNamespace(namespace.to_owned()));
+    if path == "/me/sessions" {
+        request = request.header("lorebay-device", URL_SAFE_NO_PAD.encode([1_u8; 32]));
     }
-    if let Some(device) = headers.device {
-        request = request.header("lorebay-device", device);
-    }
-    if let Some(agent) = headers.agent {
-        request = request.header("lorebay-client-agent", agent);
-    }
-    if let Some(token) = headers.token {
+    if let Some(token) = token {
         request = request.header("authorization", format!("Bearer {token}"));
     }
     Ok(auth_router(state)

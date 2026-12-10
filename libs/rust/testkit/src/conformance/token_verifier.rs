@@ -1,13 +1,24 @@
-/// Expands local or OIDC TokenVerifier contracts using the factory and driver of `conformance_account_store!`.
+/// Expands local or OIDC TokenVerifier contracts with the seeded fixture of `conformance_account_store!`.
 ///
-/// Shared scenarios verify tokens through `state().token_verifier` and use `dispatch` to record sessions
-/// and read profiles. The OIDC profile controls JWKS and signatures through the public FakeIssuer and
-/// TestSigningKey types and advances Tokio time. The driver owns the environment and signing, while
-/// the macro owns contract assertions; the factory's callback only borrows the driver.
+/// Both profiles need `new_signing_key` for invalid-signature checks, including the local profile.
+/// The OIDC profile additionally uses the hosted-only primitives. Shared scenarios verify tokens
+/// through `state().token_verifier` and use `dispatch` to record sessions and read profiles. OIDC
+/// scenarios control JWKS through FakeIssuer and advance Tokio time; the driver clock stays separate.
 #[macro_export]
 macro_rules! conformance_token_verifier {
     ($make:ident, $driver:ident) => {
         mod token_verifier_conformance {
+            use ::anyhow::{Context as _, Result};
+            use ::axum::http::{Method, StatusCode};
+            use ::lorebay_auth::SessionsEnd;
+            use ::lorebay_types::SESSION_ENDED_CODE;
+            use ::lorebay_types::Secret;
+            use ::serde_json::{Value, json};
+            use ::uuid::Uuid;
+            use identity_support::{Scenario, TOKEN_LIFETIME_SECONDS};
+
+            const HOSTED: bool = false;
+            const SECOND_DEVICE: &str = "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI";
             use super::{$make, $driver};
             $crate::__identity_scenario_support!(
                 $driver,
@@ -23,9 +34,24 @@ macro_rules! conformance_token_verifier {
     };
     ($make:ident, $driver:ident, oidc) => {
         mod token_verifier_conformance {
-            use super::{$make, $driver};
+            use ::anyhow::{Context as _, Result};
+            use ::axum::http::{Method, StatusCode};
+            use ::lorebay_auth::SessionsEnd;
+            use ::lorebay_types::SESSION_ENDED_CODE;
+            use ::lorebay_types::Secret;
+            use ::serde_json::{Value, json};
             use ::std::time::Duration;
             use ::tokio::time::{Instant, advance, pause, resume};
+            use ::uuid::Uuid;
+            use identity_support::{Scenario, TOKEN_LIFETIME_SECONDS};
+
+            const HOSTED: bool = true;
+            const SECOND_DEVICE: &str = "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI";
+            const JWKS_CACHE_TTL: Duration = Duration::from_secs(600);
+            const REFETCH_COOLDOWN_WAIT: Duration = Duration::from_secs(31);
+            const RETENTION_MARGIN: Duration = Duration::from_secs(5);
+            const EXPIRY_MARGIN: Duration = Duration::from_secs(1);
+            use super::{$make, $driver};
             $crate::__identity_scenario_support!(
                 $driver,
                 true,
@@ -44,8 +70,9 @@ macro_rules! conformance_token_verifier {
                     let claims = driver.claims("alice", "password").await?;
                     let hosted = driver.issuer()?;
                     let old = driver.sign_outside(&claims)?;
+                    let before_record = Instant::now();
                     driver.record(&old, driver.device()).await?;
-                    let published_at = Instant::now();
+                    let after_record = Instant::now();
                     let before = hosted.requests();
                     let new = driver.new_signing_key("rotated")?;
                     hosted.publish(&[&new]);
@@ -54,14 +81,15 @@ macro_rules! conformance_token_verifier {
                     assert_eq!(hosted.requests(), before + 1);
                     assert!(driver.verify(&old).await?.is_some(), "a previously accepted token stays valid after its key leaves JWKS");
                     let retention = Duration::from_secs(driver.state().config.access_token_lifetime_seconds)
-                        .saturating_add(Duration::from_secs(600));
-                    let remaining = retention.saturating_sub(published_at.elapsed());
+                        .saturating_add(JWKS_CACHE_TTL);
+                    let before_expiry = before_record + retention - RETENTION_MARGIN;
                     pause();
-                    advance(remaining.saturating_sub(Duration::from_secs(2))).await;
+                    advance(before_expiry.saturating_duration_since(Instant::now())).await;
                     resume();
                     assert!(driver.verify(&old).await?.is_some());
                     pause();
-                    advance(Duration::from_secs(4)).await;
+                    let after_expiry = after_record + retention + EXPIRY_MARGIN;
+                    advance(after_expiry.saturating_duration_since(Instant::now())).await;
                     resume();
                     assert!(
                         driver.verify(&old).await?.is_none(),
@@ -75,12 +103,12 @@ macro_rules! conformance_token_verifier {
 
             async fn check_cache_lifecycle(
                 driver: &Scenario<'_>,
-                claims: &::serde_json::Value,
-                token: &::lorebay_types::Secret<String>,
+                claims: &Value,
+                token: &Secret<String>,
             ) -> Result<()> {
                 let hosted = driver.issuer()?;
                 pause();
-                advance(Duration::from_secs(31)).await;
+                advance(REFETCH_COOLDOWN_WAIT).await;
                 resume();
                 let unknown = driver.new_signing_key("unknown")?.sign(claims)?;
                 let before = hosted.requests();
@@ -91,14 +119,14 @@ macro_rules! conformance_token_verifier {
                 assert!(driver.take_records().is_empty());
                 assert!(driver.take_events().is_empty());
                 pause();
-                advance(Duration::from_secs(600)).await;
+                advance(JWKS_CACHE_TTL).await;
                 resume();
                 let before = hosted.requests();
                 assert!(driver.verify(token).await?.is_some());
                 assert_eq!(hosted.requests(), before + 1);
                 hosted.unavailable(true);
                 pause();
-                advance(Duration::from_secs(600)).await;
+                advance(JWKS_CACHE_TTL).await;
                 resume();
                 assert!(
                     driver.verify(token).await.is_err(),
@@ -106,7 +134,7 @@ macro_rules! conformance_token_verifier {
                 );
                 hosted.unavailable(false);
                 pause();
-                advance(Duration::from_secs(31)).await;
+                advance(REFETCH_COOLDOWN_WAIT).await;
                 resume();
                 assert!(driver.verify(token).await?.is_some());
                 Ok(())
@@ -119,13 +147,6 @@ macro_rules! conformance_token_verifier {
 #[macro_export]
 macro_rules! __token_shared_scenarios {
     ($make:ident, $driver:ident, $hosted:literal) => {
-        const HOSTED: bool = $hosted;
-        use ::anyhow::{Context as _, Result};
-        use ::axum::http::{Method, StatusCode};
-        use ::lorebay_auth::SessionsEnd;
-        use ::serde_json::{Value, json};
-        use ::uuid::Uuid;
-
         #[::tokio::test]
         async fn verify_names_recorded_account_and_session() -> Result<()> {
             $make(async |port: &$driver| {
@@ -269,11 +290,7 @@ macro_rules! __token_shared_scenarios {
                     )
                     .await?;
                 driver
-                    .assert_problem(
-                        profile,
-                        StatusCode::UNAUTHORIZED,
-                        ::lorebay_types::SESSION_ENDED_CODE,
-                    )
+                    .assert_problem(profile, StatusCode::UNAUTHORIZED, SESSION_ENDED_CODE)
                     .await?;
                 if HOSTED {
                     driver
@@ -319,7 +336,7 @@ macro_rules! __token_shared_scenarios {
 
         async fn check_hosted_devices(
             driver: &Scenario<'_>,
-            bearer: &::lorebay_types::Secret<String>,
+            bearer: &Secret<String>,
             account: Uuid,
         ) -> Result<()> {
             let before = driver.snapshot_records().len();
@@ -329,10 +346,7 @@ macro_rules! __token_shared_scenarios {
             assert_eq!(repeated["outcome"], "done");
             assert_eq!(driver.snapshot_records().len(), before);
             assert!(driver.take_events().is_empty());
-            for (device, new_device) in [
-                (driver.device(), false),
-                ("AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI", true),
-            ] {
+            for (device, new_device) in [(driver.device(), false), (SECOND_DEVICE, true)] {
                 let mut claims = driver.claims("bob", "password").await?;
                 let signed_in_at = driver.now().timestamp() - 30;
                 claims["auth_time"] = json!(signed_in_at);
@@ -354,7 +368,7 @@ macro_rules! __token_shared_scenarios {
         async fn check_hosted_refusals(
             driver: &Scenario<'_>,
             account: Uuid,
-            bearer: &::lorebay_types::Secret<String>,
+            bearer: &Secret<String>,
         ) -> Result<()> {
             for offset in [-86401, 61] {
                 let mut claims = driver.claims("alice", "password").await?;
@@ -365,7 +379,7 @@ macro_rules! __token_shared_scenarios {
                             .session_request(&driver.sign_outside(&claims)?, driver.device())
                             .await?,
                         StatusCode::UNAUTHORIZED,
-                        ::lorebay_types::SESSION_ENDED_CODE,
+                        SESSION_ENDED_CODE,
                     )
                     .await?;
             }
@@ -380,7 +394,7 @@ macro_rules! __token_shared_scenarios {
                         .session_request(&driver.sign_outside(&claims)?, driver.device())
                         .await?,
                     StatusCode::UNAUTHORIZED,
-                    ::lorebay_types::SESSION_ENDED_CODE,
+                    SESSION_ENDED_CODE,
                 )
                 .await?;
             let claims = driver.claims("alice", "password").await?;
@@ -396,14 +410,14 @@ macro_rules! __token_shared_scenarios {
                 .assert_problem(
                     driver.session_request(&unrecorded, driver.device()).await?,
                     StatusCode::UNAUTHORIZED,
-                    ::lorebay_types::SESSION_ENDED_CODE,
+                    SESSION_ENDED_CODE,
                 )
                 .await?;
             driver
                 .assert_problem(
                     driver.session_request(bearer, driver.device()).await?,
                     StatusCode::UNAUTHORIZED,
-                    ::lorebay_types::SESSION_ENDED_CODE,
+                    SESSION_ENDED_CODE,
                 )
                 .await?;
             assert!(driver.verify(&unrecorded).await?.is_none());
@@ -416,7 +430,7 @@ macro_rules! __token_shared_scenarios {
             let idle_bearer = driver.sign_outside(&idle)?;
             driver.record(&idle_bearer, driver.device()).await?;
             driver.set_seconds(cutoff + 401 * 86400)?;
-            idle["exp"] = json!(driver.now().timestamp() + 3600);
+            idle["exp"] = json!(driver.now().timestamp() + TOKEN_LIFETIME_SECONDS);
             let idle_bearer = driver.sign_outside(&idle)?;
             driver.assert_ended(&idle_bearer).await?;
             driver
@@ -425,18 +439,24 @@ macro_rules! __token_shared_scenarios {
                         .session_request(&idle_bearer, driver.device())
                         .await?,
                     StatusCode::UNAUTHORIZED,
-                    ::lorebay_types::SESSION_ENDED_CODE,
+                    SESSION_ENDED_CODE,
                 )
                 .await?;
             Ok(())
         }
-
     };
 }
 
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __identity_token_support {
+    (imports) => {
+        use ::jsonwebtoken::decode_header;
+        use ::lorebay_auth::{OutsideAccount, SessionsEnd, delete_account};
+        use ::lorebay_core::{CallerError, Position, Refs};
+        use ::lorebay_types::CALLER_ACCOUNT_DELETED_CODE;
+    };
+    (types) => {};
     () => {
         impl Scenario<'_> {
             pub async fn read_session(&self, response: Response) -> Result<Value> {
@@ -463,20 +483,20 @@ macro_rules! __identity_token_support {
                 account: Uuid,
                 bearer: &Secret<String>,
             ) -> Result<()> {
-                ::lorebay_auth::delete_account(self.state(), account).await?;
+                delete_account(self.state(), account).await?;
                 let error = self
                     .verify(bearer)
                     .await
                     .err()
                     .context("deleted account must be a typed refusal")?;
                 assert!(matches!(
-                    error.downcast_ref::<::lorebay_core::CallerError>(),
-                    Some(::lorebay_core::CallerError::AccountDeleted)
+                    error.downcast_ref::<CallerError>(),
+                    Some(CallerError::AccountDeleted)
                 ));
                 self.assert_problem(
                     self.session_request(bearer, DEVICE).await?,
                     StatusCode::UNAUTHORIZED,
-                    ::lorebay_types::CALLER_ACCOUNT_DELETED_CODE,
+                    CALLER_ACCOUNT_DELETED_CODE,
                 )
                 .await?;
                 Ok(())
@@ -484,7 +504,7 @@ macro_rules! __identity_token_support {
 
             pub fn invalid_tokens(&self, session: &SessionToken) -> Result<Vec<Secret<String>>> {
                 let claims = self.token_claims(&session.bearer)?;
-                let header = ::jsonwebtoken::decode_header(session.bearer.expose())?;
+                let header = decode_header(session.bearer.expose())?;
                 let bad_key =
                     self.new_signing_key(header.kid.as_deref().context("missing kid")?)?;
                 let mut tokens = vec![bad_key.sign(&claims)?, Secret::from("malformed".to_owned())];
@@ -506,11 +526,7 @@ macro_rules! __identity_token_support {
                 Ok(tokens)
             }
 
-            pub fn assert_verified(
-                &self,
-                verified: &::lorebay_auth::Verified,
-                session: &SessionToken,
-            ) {
+            pub fn assert_verified(&self, verified: &Verified, session: &SessionToken) {
                 assert_eq!(verified.account, session.account.to_string());
                 assert_eq!(json!(verified.session), session.summary["id"]);
                 assert_eq!(json!(verified.method), session.summary["method"]);
@@ -530,11 +546,7 @@ macro_rules! __identity_token_support {
 
             pub async fn end(&self, session: &SessionToken) -> Result<()> {
                 self.inbound()
-                    .delete_account_sessions(
-                        session.account,
-                        None,
-                        ::lorebay_auth::SessionsEnd::SignedOutElsewhere,
-                    )
+                    .delete_account_sessions(session.account, None, SessionsEnd::SignedOutElsewhere)
                     .await?;
                 self.assert_ended(&session.bearer).await
             }

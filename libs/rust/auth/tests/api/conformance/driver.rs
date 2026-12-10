@@ -9,6 +9,7 @@ use axum::body::Body;
 use axum::http::Request;
 use axum::response::Response;
 use futures_util::future::BoxFuture;
+use jsonwebtoken::{EncodingKey, decode_header, encode};
 use lorebay_auth::{
     AccountInbound, AccountStore, AuthState, ClaimsConfig, Config, NewAccount, SignUpMode,
 };
@@ -18,11 +19,13 @@ use lorebay_types::Secret;
 use sea_orm::DatabaseTransaction;
 use serde_json::Value;
 use tempfile::TempDir;
+use tower::ServiceExt as _;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::super::helpers::{
-    AuthHarness, InMemoryAccountMap, TestDatabase, default_bases, load_users_into,
+    AuthHarness, InMemoryAccountMap, KeySource, TestDatabase, agent_sign_in, auth_router,
+    cli_sign_in, default_bases, load_users_into, token,
 };
 use super::identity_fixture::{FakeHostedStore, FakeIssuer, IssuerGuard, TestSigningKey};
 use super::keys::CapturingKeys;
@@ -92,7 +95,7 @@ impl IdentityDriver {
             files.path(),
             &AtomicUsize::new(0),
             Arc::new(InMemoryAccountMap::default()),
-            "test-org",
+            TEST_ORG,
             &["alice", "bob"],
         )
         .await?;
@@ -106,7 +109,7 @@ impl IdentityDriver {
         )
         .await?;
         let org = Uuid::now_v7();
-        driver.harness.create_org(org, "test-org").await?;
+        driver.harness.create_org(org, TEST_ORG).await?;
         driver.harness.state.org_tenant.set(org.to_string())?;
         store.apply(&driver.harness.state, &org.to_string()).await?;
         driver.events.take();
@@ -140,7 +143,7 @@ impl IdentityDriver {
                     NewAccount::builder()
                         .username(username)
                         .email(Some(format!("{username}@example.com")))
-                        .password(Some(Secret::from("test-password".to_owned())))
+                        .password(Some(Secret::from(TEST_PASSWORD.to_owned())))
                         .build(),
                 )
                 .await?;
@@ -162,10 +165,10 @@ impl IdentityDriver {
             .build();
         let mut harness = AuthHarness::open_with_keys(
             db,
-            (
-                Some(files.path().join("keys")),
-                Some(Arc::new(captured_keys.clone())),
-            ),
+            KeySource::builder()
+                .file(Some(files.path().join("keys")))
+                .provider(Some(Arc::new(captured_keys.clone()) as Arc<dyn KeyProvider>))
+                .build(),
             default_bases()?,
             None,
             None,
@@ -231,10 +234,7 @@ impl IdentityDriver {
     }
 
     pub async fn dispatch(&self, request: Request<Body>) -> Result<Response> {
-        use tower::ServiceExt as _;
-        Ok(super::super::helpers::auth_router(self.state())
-            .oneshot(request)
-            .await?)
+        Ok(auth_router(self.state()).oneshot(request).await?)
     }
 
     pub fn issuer(&self) -> Result<&FakeIssuer> {
@@ -278,15 +278,14 @@ impl IdentityDriver {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let key = keys.as_ref().context("missing captured signing key")?;
-        Ok(Secret::from(jsonwebtoken::encode(
-            &jsonwebtoken::decode_header(bearer.expose())?,
+        Ok(Secret::from(encode(
+            &decode_header(bearer.expose())?,
             claims,
-            &jsonwebtoken::EncodingKey::from_ec_der(key.expose()),
+            &EncodingKey::from_ec_der(key.expose()),
         )?))
     }
 
     pub async fn credentials(&self, username: &str) -> Result<(Secret<String>, Secret<String>)> {
-        use super::super::helpers::{agent_sign_in, cli_sign_in, token};
         let cli = cli_sign_in(self.state(), username).await?;
         let (_, agent) = agent_sign_in(
             self.state(),
@@ -300,3 +299,6 @@ impl IdentityDriver {
         ))
     }
 }
+
+const TEST_ORG: &str = "test-org";
+const TEST_PASSWORD: &str = "test-password";
