@@ -147,7 +147,7 @@ export interface AppFrameProps {
   };
   title?: ReactNode;
   onInboxKey?: (key: string) => boolean;
-  initialPanel?: "spaces" | "search" | "shortcuts";
+  initialPanel?: "spaces" | "search" | "shortcuts" | "namespace";
   initialSearch?: string;
   singleKeyShortcuts: boolean;
   /** The last change to the switch wasn't saved; the shortcuts list says so. */
@@ -437,6 +437,8 @@ export function AppFrame({
   const chord = useRef<{ key: string; time: number }>(undefined);
   const searchOrigin = useRef<HTMLElement>(null);
   const phoneSearchTrigger = useRef<HTMLButtonElement>(null);
+  const phoneNamespaceTrigger = useRef<HTMLButtonElement>(null);
+  const namespaceDismissedOutside = useRef(false);
   const personalLinks = accountLinks?.personal;
   const allowedRoute = (id: RouteId) =>
     isReleased(routes[id].surface, released) &&
@@ -705,8 +707,8 @@ export function AppFrame({
           (restrictedTo != null || !showMe || id !== "agents"),
       )
       .map((item) => (item.id === "spaces" ? phoneSpaceTab(item) : item)),
-    ...hostItems,
     ...(showMe ? [meTab] : []),
+    ...hostItems,
   ];
 
   const scopeFor = (entry: FrameSpace): AppShellScope => ({
@@ -834,10 +836,13 @@ export function AppFrame({
               }
             : { letter: namespace.initial })}
           size={compact ? "phone" : "md"}
+          tone="inverse"
           variant="label"
         />
         {/* Keeps the visible text "R Name", which the trigger's label starts with. */}{" "}
-        <span className={css.namespaceName}>{namespace.name}</span>
+        <span className={css.namespaceName} title={namespace.name}>
+          {namespace.name}
+        </span>
       </>
     );
     if (!filled(namespaceMenuEnd)) {
@@ -851,8 +856,30 @@ export function AppFrame({
       );
     }
     return (
-      <Menu presentation={compact ? "sheet" : undefined}>
+      <Menu
+        defaultOpen={initialPanel === "namespace"}
+        presentation={compact ? "sheet" : undefined}
+        onOpenChange={
+          compact
+            ? (open, { reason }) => {
+                namespaceDismissedOutside.current =
+                  !open && reason === "outside-press";
+              }
+            : undefined
+        }
+        onOpenChangeComplete={
+          compact
+            ? (open) => {
+                if (!open && namespaceDismissedOutside.current) {
+                  namespaceDismissedOutside.current = false;
+                  phoneNamespaceTrigger.current?.focus({ preventScroll: true });
+                }
+              }
+            : undefined
+        }
+      >
         <MenuTrigger
+          ref={compact ? phoneNamespaceTrigger : undefined}
           aria-label={`${namespace.initial} ${namespace.name} menu`}
           className={[css.namespaceIdentity, css.namespaceTrigger].join(" ")}
           data-compact={compact || undefined}
@@ -862,7 +889,7 @@ export function AppFrame({
         </MenuTrigger>
         <MenuContent
           aria-label={namespace.name}
-          side={compact ? "bottom" : "right"}
+          side={compact ? "bottom" : "end"}
         >
           {namespaceMenuEnd}
         </MenuContent>
@@ -1075,7 +1102,9 @@ export function AppFrame({
         className={taskRecordReader ? css.taskShell : undefined}
         areas={[...navigation, ...hostItems]}
         scrollPhoneWorkspace={taskRecordReader || scrollPhoneWorkspace}
-        scrollDesktopNavigation={scrollDesktopNavigation}
+        scrollDesktopNavigation={
+          scrollDesktopNavigation || hostItems.length > 0
+        }
         hideDesktopHeader={hideDesktopHeader}
         phoneWorkspaceFooter={phoneWorkspaceFooter}
         phoneTabs={phoneTabs}
