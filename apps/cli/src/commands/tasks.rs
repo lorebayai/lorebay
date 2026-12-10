@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 
 use crate::addressing::Space;
 use crate::args::{Page, TaskCommand, TaskFilters};
+use crate::constants::TASK_GROUP;
 use crate::credentials::Store;
 use crate::error::Result;
 use crate::http::Http;
@@ -21,7 +22,7 @@ pub(super) async fn run(command: TaskCommand, store: &Store) -> Result<Outcome> 
             cancel(&space, &task, &reason).await
         }
         TaskCommand::Plan { space, title } => {
-            let space = Space::resolve(store, &space, "task")?;
+            let space = Space::resolve(store, &space, TASK_GROUP)?;
             plan(&space, &title).await
         }
         TaskCommand::List {
@@ -29,7 +30,7 @@ pub(super) async fn run(command: TaskCommand, store: &Store) -> Result<Outcome> 
             page,
             filters,
         } => {
-            let space = Space::resolve(store, &space, "task")?;
+            let space = Space::resolve(store, &space, TASK_GROUP)?;
             list(&space, page, filters).await
         }
         TaskCommand::Outline { space, task, page } => {
@@ -40,7 +41,7 @@ pub(super) async fn run(command: TaskCommand, store: &Store) -> Result<Outcome> 
             let (space, task) = Space::task(store, space.as_deref(), &task)?;
             let body = Http::new()?
                 .authorized(
-                    &space.store,
+                    &space.session,
                     Method::GET,
                     &space.path(&[TASKS, &task])?,
                     None,
@@ -58,7 +59,7 @@ const TASKS: &str = "tasks";
 async fn cancel(space: &Space, task_id: &str, reason: &str) -> Result<Outcome> {
     let body = Http::new()?
         .authorized(
-            &space.store,
+            &space.session,
             Method::POST,
             &space.path(&[TASKS, task_id, "cancel"])?,
             Some(&json!({"reason":reason})),
@@ -78,7 +79,7 @@ async fn list(space: &Space, page: Page, filters: TaskFilters) -> Result<Outcome
         }
     }
     list_page(
-        &space.store,
+        &space.session,
         page,
         Listing::builder()
             .path(space.path(&[TASKS])?)
@@ -115,7 +116,7 @@ async fn list(space: &Space, page: Page, filters: TaskFilters) -> Result<Outcome
 
 async fn outline(space: &Space, task: &str, page: Page) -> Result<Outcome> {
     list_page(
-        &space.store,
+        &space.session,
         page,
         Listing::builder()
             .path(space.path(&[TASKS, task, OUTLINE])?)
@@ -237,7 +238,7 @@ fn task_files(files: &Value) -> String {
 async fn plan(space: &Space, title: &str) -> Result<Outcome> {
     let body = Http::new()?
         .authorized(
-            &space.store,
+            &space.session,
             Method::POST,
             &space.path(&[TASKS])?,
             Some(&json!({"title":title,"planned":true})),

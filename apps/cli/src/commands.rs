@@ -1,6 +1,6 @@
 use reqwest::Method;
 
-use crate::constants::{CLIENT_ID_FIELD, FEATURE_UNSUPPORTED};
+use crate::constants::{AGENT_GROUP, CLIENT_ID_FIELD, FEATURE_UNSUPPORTED, NAMESPACES};
 
 use crate::addressing;
 use crate::args::{AgentCommand, Command, Page};
@@ -54,13 +54,14 @@ pub(crate) async fn run(command: Command, namespace: Option<String>) -> Result<O
         Command::Agent {
             command: AgentCommand::Revoke { name, yes },
         } => {
-            let namespace = addressing::namespace(&store, "agent")?;
-            let path = api_path(&["namespaces", &namespace, AGENTS, &name, "disconnect"])?;
+            let session = addressing::resolve_sign_in(&store, AGENT_GROUP)?;
+            let namespace = &session.sign_in.namespace;
+            let path = api_path(&[NAMESPACES, namespace, AGENTS, &name, "disconnect"])?;
             if !yes {
                 output::confirm("Revoke agent", &name)?;
             }
             Http::new()?
-                .authorized(&store, Method::POST, &path, None)
+                .authorized(&session, Method::POST, &path, None)
                 .await?;
             Ok(Outcome::completion("Agent revoked."))
         }
@@ -78,15 +79,16 @@ pub(crate) fn unsupported(arguments: &[String]) -> Failure {
 const AGENTS: &str = "agents";
 
 async fn list(store: &Store, page: Page) -> Result<Outcome> {
-    let namespace = addressing::namespace(store, "agent")?;
+    let session = addressing::resolve_sign_in(store, AGENT_GROUP)?;
+    let namespace = &session.sign_in.namespace;
     list_page(
-        store,
+        &session,
         page,
         Listing::builder()
-            .path(api_path(&["namespaces", &namespace, AGENTS])?)
+            .path(api_path(&[NAMESPACES, namespace, AGENTS])?)
             .command(format!(
                 "agent list --namespace {}",
-                output::shell_word(&namespace)
+                output::shell_word(namespace)
             ))
             .columns(vec!["Name", "Client ID", "Created at"])
             .fields(vec!["name", CLIENT_ID_FIELD, "created_at"])

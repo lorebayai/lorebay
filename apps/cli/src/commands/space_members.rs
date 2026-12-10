@@ -3,12 +3,13 @@ use serde_json::{Value, json};
 
 use crate::addressing::Space;
 use crate::args::MemberCommand;
+use crate::constants::MEMBER_GROUP;
 use crate::credentials::Store;
 use crate::error::Result;
 use crate::http::Http;
 use crate::output::{Outcome, Table};
 
-use super::{Listing, list_page};
+use super::{Listing, api_path, list_page};
 
 pub(super) async fn run(command: MemberCommand, store: &Store) -> Result<Outcome> {
     match command {
@@ -18,9 +19,9 @@ pub(super) async fn run(command: MemberCommand, store: &Store) -> Result<Outcome
             role,
         } => add(store, &space, &username, role.as_str()).await,
         MemberCommand::List { space, page } => {
-            let space = Space::resolve(store, &space, "member")?;
+            let space = Space::resolve(store, &space, MEMBER_GROUP)?;
             list_page(
-                &space.store,
+                &space.session,
                 page,
                 Listing::builder()
                     .path(space.path(&[SPACE_MEMBERS])?)
@@ -45,10 +46,10 @@ const FIELDS: [&str; 4] = ["type", "username", "agent_name", "role"];
 const SPACE_MEMBERS: &str = "members";
 
 async fn add(store: &Store, space: &str, username: &str, role: &str) -> Result<Outcome> {
-    let space = Space::resolve(store, space, "member")?;
+    let space = Space::resolve(store, space, MEMBER_GROUP)?;
     let body = Http::new()?
         .authorized(
-            &space.store,
+            &space.session,
             Method::POST,
             &space.path(&[SPACE_MEMBERS])?,
             Some(&json!({"person": username, "role": role})),
@@ -58,10 +59,11 @@ async fn add(store: &Store, space: &str, username: &str, role: &str) -> Result<O
 }
 
 async fn remove(store: &Store, space: &str, username: &str) -> Result<Outcome> {
-    let space = Space::resolve(store, space, "member")?;
+    api_path(&[username])?;
+    let space = Space::resolve(store, space, MEMBER_GROUP)?;
     Http::new()?
         .authorized(
-            &space.store,
+            &space.session,
             Method::DELETE,
             &space.path(&[SPACE_MEMBERS, username])?,
             None,
@@ -71,10 +73,11 @@ async fn remove(store: &Store, space: &str, username: &str) -> Result<Outcome> {
 }
 
 async fn set_role(store: &Store, space: &str, username: &str, role: &str) -> Result<Outcome> {
-    let space = Space::resolve(store, space, "member")?;
+    api_path(&[username])?;
+    let space = Space::resolve(store, space, MEMBER_GROUP)?;
     let body = Http::new()?
         .authorized(
-            &space.store,
+            &space.session,
             Method::PATCH,
             &space.path(&[SPACE_MEMBERS, username])?,
             Some(&json!({"role": role})),

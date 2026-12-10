@@ -5,11 +5,10 @@ use url::{Position, Url};
 
 use crate::args::Page;
 use crate::constants::{CLI_CONNECTION, CLI_USAGE};
-use crate::credentials::Store;
+use crate::credentials::Session;
 use crate::error::{Failure, Result};
 use crate::http::Http;
 use crate::output::{self, Outcome, Table};
-use crate::time;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -45,7 +44,7 @@ pub(crate) fn api_path(segments: &[&str]) -> Result<String> {
     Ok(url.path().to_owned())
 }
 
-pub(crate) async fn list_page(store: &Store, page: Page, listing: Listing) -> Result<Outcome> {
+pub(crate) async fn list_page(session: &Session, page: Page, listing: Listing) -> Result<Outcome> {
     let mut url = Url::parse(API_ROOT)
         .and_then(|url| url.join(&listing.path))
         .map_err(|_| Failure::local(CLI_USAGE, "Could not construct the list path."))?;
@@ -56,7 +55,7 @@ pub(crate) async fn list_page(store: &Store, page: Page, listing: Listing) -> Re
         url.query_pairs_mut().append_pair("cursor", cursor);
     }
     let body = Http::new()?
-        .authorized(store, Method::GET, &url[Position::BeforePath..], None)
+        .authorized(session, Method::GET, &url[Position::BeforePath..], None)
         .await?;
     let items = body["items"]
         .as_array()
@@ -88,11 +87,7 @@ pub(crate) async fn list_page(store: &Store, page: Page, listing: Listing) -> Re
 }
 
 pub(crate) fn display_field(item: &Value, field: &str) -> String {
-    if field.ends_with("_at") || field == "time" {
-        time::display(&item[field])
-    } else {
-        display_value(&item[field])
-    }
+    display_value(&item[field])
 }
 
 pub(crate) fn display_value(value: &Value) -> String {

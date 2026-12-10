@@ -118,7 +118,7 @@ async fn create(
 
 async fn deleted(store: &Store, space: &str, page: Page) -> Result<Outcome> {
     list_page(
-        store,
+        &store.session()?,
         page,
         Listing::builder()
             .path(api_path(&[SPACES, space, KNOWLEDGE, "deleted"])?)
@@ -132,7 +132,7 @@ async fn deleted(store: &Store, space: &str, page: Page) -> Result<Outcome> {
 
 async fn history(store: &Store, space: &str, entry: &str, page: Page) -> Result<Outcome> {
     list_page(
-        store,
+        &store.session()?,
         page,
         Listing::builder()
             .path(entry_path(space, entry, &["versions"])?)
@@ -175,7 +175,7 @@ async fn list(
         command.push_str(&format!(" --{name} {}", output::shell_word(value)));
     }
     list_page(
-        store,
+        &store.session()?,
         page,
         Listing::builder()
             .path(api_path(&[SPACES, space, KNOWLEDGE])?)
@@ -243,7 +243,9 @@ async fn request(
     path: &str,
     body: Option<&Value>,
 ) -> Result<Outcome> {
-    let body = Http::new()?.authorized(store, method, path, body).await?;
+    let body = Http::new()?
+        .authorized(&store.session()?, method, path, body)
+        .await?;
     let values = [
         ("Name", "name"),
         ("Key", "key"),

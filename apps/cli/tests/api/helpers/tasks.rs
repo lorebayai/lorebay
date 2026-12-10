@@ -1,10 +1,9 @@
-use crate::helpers::output_args;
 use std::process::Output;
 
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use super::{Server, create, mcp_path, space_path};
+use super::{Server, create, mcp_path, output_args, space_path};
 
 pub const AGENT_FILE_BYTES: &str = "Scenario file\n";
 
@@ -53,6 +52,7 @@ pub async fn task_pages(server: &Server, command: &[&str], mode: &str) -> (Outpu
     let first = server.run(&output_args(mode, command)).await;
     super::assert_success(&first);
     let hint = if mode == "json" {
+        assert!(first.stderr.is_empty());
         super::next_command(&first).unwrap()
     } else {
         String::from_utf8(first.stderr.clone())
@@ -63,6 +63,7 @@ pub async fn task_pages(server: &Server, command: &[&str], mode: &str) -> (Outpu
             .to_owned()
     };
     assert!(hint.contains(" --after "));
+    assert_eq!(hint.ends_with(" --json"), mode == "json");
     assert!(hint.contains("--space 'team/"));
     let last = super::run_list_hint(server, &hint).await;
     super::assert_success(&last);
@@ -167,6 +168,48 @@ pub async fn update_task(server: &Server, task: &Value, agent: &Value, changes: 
     call_task_tool(server, task, agent, "update_task", changes).await;
 }
 
+pub async fn task_id_from_show(server: &Server, space: &str, key: &str, mode: &str) -> String {
+    let output = server
+        .run(&output_args(mode, &["task", "show", key, "--space", space]))
+        .await;
+    super::assert_success(&output);
+    assert!(output.stderr.is_empty());
+    if mode == "json" {
+        return super::body(&output)["task_id"].as_str().unwrap().to_owned();
+    }
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .find_map(|line| line.strip_prefix("Task ID: "))
+        .unwrap()
+        .to_owned()
+}
+
+pub async fn assert_waiting_task_listed(server: &Server, space: &str) {
+    let agent = server.agent("Waiting agent").await;
+    let task = create_task(server, space, &agent, "Awaiting a person").await;
+    update_task(
+        server,
+        &task,
+        &agent,
+        json!({"state":"waiting","state_reason":"Awaiting answer"}),
+    )
+    .await;
+    for filter in [vec!["--own-open"], vec!["--state", "waiting"]] {
+        let mut args = vec!["task", "list", "--space", space, "--json"];
+        args.extend(filter);
+        let listed = server.run(&args).await;
+        super::assert_success(&listed);
+        assert_eq!(super::list_items(&listed).len(), 1);
+        assert_eq!(super::list_items(&listed)[0]["state"], "waiting");
+        assert_eq!(super::list_items(&listed)[0]["holder"], "Waiting agent");
+        assert_eq!(
+            super::list_items(&listed)[0]["state_reason"],
+            "Awaiting answer"
+        );
+    }
+}
+
 async fn call_task_tool(
     server: &Server,
     task: &Value,
@@ -203,23 +246,6 @@ async fn call_task_tool(
         body["result"]["structuredContent"]["task_id"],
         task["task_id"]
     );
-}
-
-pub async fn task_id_from_show(server: &Server, space: &str, key: &str, mode: &str) -> String {
-    let output = server
-        .run(&output_args(mode, &["task", "show", key, "--space", space]))
-        .await;
-    super::assert_success(&output);
-    assert!(output.stderr.is_empty());
-    if mode == "json" {
-        return super::body(&output)["task_id"].as_str().unwrap().to_owned();
-    }
-    String::from_utf8(output.stdout)
-        .unwrap()
-        .lines()
-        .find_map(|line| line.strip_prefix("Task ID: "))
-        .unwrap()
-        .to_owned()
 }
 
 async fn register_task_agent_file(
@@ -267,29 +293,4 @@ async fn upload_task_agent_file(
     assert_eq!(file["created_at"], answer["created_at"]);
     assert_eq!(file["completed_at"], answer["completed_at"]);
     file
-}
-
-pub async fn assert_waiting_task_listed(server: &Server, space: &str) {
-    let agent = server.agent("Waiting agent").await;
-    let task = create_task(server, space, &agent, "Awaiting a person").await;
-    update_task(
-        server,
-        &task,
-        &agent,
-        json!({"state":"waiting","state_reason":"Awaiting answer"}),
-    )
-    .await;
-    for filter in [vec!["--own-open"], vec!["--state", "waiting"]] {
-        let mut args = vec!["task", "list", "--space", space, "--json"];
-        args.extend(filter);
-        let listed = server.run(&args).await;
-        super::assert_success(&listed);
-        assert_eq!(super::list_items(&listed).len(), 1);
-        assert_eq!(super::list_items(&listed)[0]["state"], "waiting");
-        assert_eq!(super::list_items(&listed)[0]["holder"], "Waiting agent");
-        assert_eq!(
-            super::list_items(&listed)[0]["state_reason"],
-            "Awaiting answer"
-        );
-    }
 }

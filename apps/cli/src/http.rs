@@ -18,7 +18,7 @@ use crate::constants::{
     LOGIN_REQUIRED_EXIT, REFRESH_TOKEN, RESOURCE, SIGN_IN_PATH,
 };
 
-use crate::credentials::{Bases, CliSignIn, Store, now};
+use crate::credentials::{Bases, CliSignIn, Session, Store, now};
 use crate::error::{Failure, Result};
 use crate::writes::WriteKey;
 
@@ -149,12 +149,13 @@ impl Http {
 
     pub async fn authorized(
         &self,
-        store: &Store,
+        session: &Session,
         method: Method,
         path: &str,
         body: Option<&Value>,
     ) -> Result<Value> {
-        let sign_in = store.load()?.ok_or_else(Failure::login_required)?;
+        let store = &session.store;
+        let sign_in = session.sign_in.clone();
         let write = if method == Method::GET {
             None
         } else {

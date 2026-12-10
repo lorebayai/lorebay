@@ -1,15 +1,15 @@
 use typed_builder::TypedBuilder;
 
 use crate::commands::{api_path, unsupported};
-use crate::constants::{CLI_USAGE, WEB_API_SURFACE};
-use crate::credentials::Store;
+use crate::constants::{CLI_USAGE, NAMESPACES, SPACES, TASK_GROUP, WEB_API_SURFACE};
+use crate::credentials::{Session, Store};
 use crate::error::{Failure, Result};
 use crate::output;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct Space {
-    pub store: Store,
+    pub session: Session,
     pub slug: String,
 }
 
@@ -24,49 +24,72 @@ impl Space {
             api_path(&[input])?;
             input
         };
-        store.namespace = Some(namespace(&store, group)?);
-        Ok(Self::builder().store(store).slug(slug).build())
+        let session = resolve_sign_in(&store, group)?;
+        Ok(Self::builder().session(session).slug(slug).build())
     }
 
     pub fn task(store: &Store, supplied: Option<&str>, reference: &str) -> Result<(Self, String)> {
         let Some((prefix, key)) = reference.split_once('#') else {
-            let space = Self::resolve(store, supplied.ok_or_else(missing_space)?, "task")?;
+            let supplied = supplied.ok_or_else(missing_space)?;
             api_path(&[reference])?;
+            let space = Self::resolve(store, supplied, TASK_GROUP)?;
             return Ok((space, reference.to_owned()));
         };
         if key.is_empty() || key.contains('#') {
             return Err(invalid_reference());
         }
+        api_path(&[key])?;
         if prefix.is_empty() {
             return Self::task(store, supplied, key);
         }
         let target = qualified_space(prefix).map_err(|_| invalid_reference())?;
-        if let Some(supplied) = supplied {
-            check_reference_space(store, supplied, target)?;
+        let input = match supplied {
+            Some(supplied) if supplied.contains('/') => {
+                if qualified_space(supplied)? != target {
+                    return Err(reference_conflict());
+                }
+                prefix
+            }
+            Some(supplied) => {
+                api_path(&[supplied])?;
+                if supplied != target.1
+                    || store
+                        .namespace
+                        .as_deref()
+                        .is_some_and(|namespace| namespace != target.0)
+                {
+                    return Err(reference_conflict());
+                }
+                supplied
+            }
+            None => prefix,
+        };
+        let space = Self::resolve(store, input, TASK_GROUP)?;
+        if space.session.sign_in.namespace != target.0 {
+            return Err(reference_conflict());
         }
-        let space = Self::resolve(store, prefix, "task")?;
-        api_path(&[key])?;
         Ok((space, key.to_owned()))
     }
 
     pub fn path(&self, tail: &[&str]) -> Result<String> {
-        let namespace = self.store.namespace.as_deref().ok_or_else(missing_space)?;
-        let mut segments = vec!["namespaces", namespace, "spaces", &self.slug];
+        let mut segments = vec![
+            NAMESPACES,
+            &self.session.sign_in.namespace,
+            SPACES,
+            &self.slug,
+        ];
         segments.extend_from_slice(tail);
         api_path(&segments)
     }
 
     pub fn argument(&self) -> String {
-        output::shell_word(&format!(
-            "{}/{}",
-            self.store.namespace.as_deref().unwrap_or_default(),
-            self.slug
-        ))
+        output::shell_word(&format!("{}/{}", self.session.sign_in.namespace, self.slug))
     }
 }
 
-pub(crate) fn namespace(store: &Store, group: &str) -> Result<String> {
-    let entry = store.load()?.ok_or_else(Failure::login_required)?;
+pub(crate) fn resolve_sign_in(store: &Store, group: &str) -> Result<Session> {
+    let session = store.session()?;
+    let entry = &session.sign_in;
     if !entry
         .surfaces
         .iter()
@@ -74,7 +97,7 @@ pub(crate) fn namespace(store: &Store, group: &str) -> Result<String> {
     {
         return Err(unsupported(&[group.to_owned()]));
     }
-    Ok(entry.namespace)
+    Ok(session)
 }
 
 fn invalid_reference() -> Failure {
@@ -95,27 +118,11 @@ fn missing_space() -> Failure {
     )
 }
 
-fn check_reference_space(store: &Store, supplied: &str, target: (&str, &str)) -> Result<()> {
-    let matches = if supplied.contains('/') {
-        qualified_space(supplied)? == target
-    } else {
-        api_path(&[supplied])?;
-        supplied == target.1
-            && match store.namespace.as_deref() {
-                Some(namespace) => namespace == target.0,
-                None => store
-                    .load()?
-                    .is_none_or(|entry| entry.namespace == target.0),
-            }
-    };
-    if matches {
-        Ok(())
-    } else {
-        Err(Failure::local(
-            CLI_USAGE,
-            "The reference and --space name different spaces.",
-        ))
-    }
+fn reference_conflict() -> Failure {
+    Failure::local(
+        CLI_USAGE,
+        "The reference and --space name different spaces.",
+    )
 }
 
 fn qualified_space(input: &str) -> Result<(&str, &str)> {

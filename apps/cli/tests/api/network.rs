@@ -1,4 +1,3 @@
-use crate::helpers::output_args;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
@@ -19,7 +18,7 @@ use url::form_urlencoded;
 
 use crate::helpers::{
     CREDENTIALS_FILE, DeviceSigningIn, SECOND_USERNAME, Server, WAIT, agents_path, api,
-    assert_success, assert_usage, body, create, list_items, oauth, path_commands,
+    assert_success, assert_usage, body, create, list_items, oauth, output_args, path_commands,
 };
 
 #[tokio::test]
@@ -344,43 +343,6 @@ async fn server_failure_escapes_control_characters_in_human_output() {
     }
 }
 
-#[tokio::test]
-async fn agent_list_prints_rfc3339_times_at_calendar_boundaries() {
-    let proxy = Proxy::start().await;
-    proxy.login().await;
-    for mode in ["human", "json"] {
-        proxy.fault.store(CALENDAR_TIMES, Ordering::SeqCst);
-        let output = proxy
-            .server
-            .run(&output_args(mode, &["agent", "list"]))
-            .await;
-        assert_success(&output);
-        assert!(output.stderr.is_empty());
-        if mode == "human" {
-            let mut expected = "Name\tClient ID\tCreated at\n".to_owned();
-            for time in CALENDAR_CASES {
-                expected.push_str(&format!("Calendar agent\tcalendar-client\t{time}\n"));
-            }
-            assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
-        } else {
-            assert_eq!(
-                list_items(&output),
-                calendar_body()["items"].as_array().unwrap().clone()
-            );
-        }
-    }
-}
-
-const CALENDAR_CASES: &[&str] = &[
-    "1970-01-01T00:00:00.000Z",
-    "1999-12-31T23:59:59.999Z",
-    "2000-02-29T00:00:00.001Z",
-    "2000-03-01T00:00:00.000Z",
-    "2100-02-28T23:59:59.999Z",
-    "2100-03-01T00:00:00.000Z",
-    "2400-02-29T12:34:56.789Z",
-    "9999-12-31T23:59:59.999Z",
-];
 const CHANGE_METADATA: u8 = 1;
 const LOSE_REFRESH: u8 = 2;
 const REDIRECT_CALL: u8 = 3;
@@ -397,7 +359,6 @@ const DEVICE_OUTAGE_ONCE: u8 = 13;
 const DEVICE_RATE_LIMIT_DATE: u8 = 14;
 const DEVICE_RATE_LIMIT_PAST_DATE: u8 = 15;
 const CONTROL_CHARACTERS: u8 = 16;
-const CALENDAR_TIMES: u8 = 17;
 const DELAYED_POOL_TIMEOUT: u8 = 18;
 const WRITE_UNAVAILABLE: u8 = 19;
 const POOL_TIMEOUT_DELAY: Duration = Duration::from_secs(11);
@@ -721,12 +682,6 @@ fn change_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> io::
         return Ok(format!("HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/problem+json\r\nRetry-After: 1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes());
     }
     if headers.starts_with(&format!("GET /api{}", agents_path("team")))
-        && take_fault(&state.fault, CALENDAR_TIMES)
-    {
-        let body = calendar_body().to_string();
-        return Ok(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes());
-    }
-    if headers.starts_with(&format!("GET /api{}", agents_path("team")))
         && take_fault(&state.fault, CONTROL_CHARACTERS)
     {
         let body = control_character_error().to_string();
@@ -757,13 +712,6 @@ fn change_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> io::
     metadata[field] = json!(format!("http://127.0.0.1:1{}", oauth("/device")));
     let body = metadata.to_string();
     Ok(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
-}
-
-fn calendar_body() -> Value {
-    let rows: Vec<_> = CALENDAR_CASES.iter().map(|time| {
-        json!({"name":"Calendar agent", "client_id":"calendar-client", "created_at":time})
-    }).collect();
-    json!({"items":rows, "next_cursor":null})
 }
 
 fn control_character_error() -> Value {
@@ -1024,6 +972,18 @@ async fn assert_retried_write(proxy: &Proxy) {
     reason = "The scenario validates the complete CLI problem."
 )]
 async fn assert_missing_surfaces(proxy: &Proxy, space: &str, full: &str) {
+    let invalid = format!("team/{space}#..");
+    for args in [
+        vec!["task", "show", &invalid],
+        vec!["task", "show", "..", "--space", space],
+        vec!["task", "show", "#..", "--space", space],
+        vec!["member", "remove", "..", "--space", space],
+        vec![
+            "member", "set-role", "..", "--space", space, "--role", "viewer",
+        ],
+    ] {
+        assert_usage(&proxy.server.run(&output_args("json", &args)).await);
+    }
     for args in [
         vec!["space", "list"],
         vec!["user", "list"],

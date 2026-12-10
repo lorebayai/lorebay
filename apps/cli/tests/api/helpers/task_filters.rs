@@ -1,4 +1,3 @@
-use crate::helpers::output_args;
 use std::process::{Output, Stdio};
 
 use reqwest::Method;
@@ -8,7 +7,7 @@ use tokio::time::timeout;
 
 use super::{
     SECOND_USERNAME, Server, WAIT, assert_success, assert_task_error, assert_usage, create_task,
-    list_items, next_command, space_path, task_context, task_key,
+    list_items, next_command, output_args, space_path, task_context, task_key,
 };
 
 pub const FILTER_AGENT: &str = "Filter agent 'home' /?#+%";

@@ -306,8 +306,9 @@ async fn space_output_preserves_multiline_text_and_escapes_terminal_controls() {
 
 #[tokio::test]
 async fn commands_reject_invalid_arguments_before_calling_server() {
-    let server = team().await;
+    let mut server = team().await;
     let space = create(&server, "Team", "Team work").await;
+    server.stop();
     for role in ["admin", "owner", "vewer"] {
         assert_usage(
             &server

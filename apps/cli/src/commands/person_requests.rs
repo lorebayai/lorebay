@@ -159,7 +159,7 @@ async fn list(
         command.push_str(&format!(" --{name} {}", output::shell_word(value)));
     }
     list_page(
-        store,
+        &store.session()?,
         page,
         Listing::builder()
             .path(api_path(&[SPACES, space, PERSON_REQUESTS])?)
@@ -209,7 +209,9 @@ async fn request(
     path: &str,
     body: Option<&Value>,
 ) -> Result<Outcome> {
-    let body = Http::new()?.authorized(store, method, path, body).await?;
+    let body = Http::new()?
+        .authorized(&store.session()?, method, path, body)
+        .await?;
     let mut values = [
         ("Key", "key"),
         ("Action", "action"),
@@ -318,14 +320,19 @@ async fn requester_is_caller(store: &Store, space: &str, key: &str) -> Result<bo
     let http = Http::new()?;
     let request = http
         .authorized(
-            store,
+            &store.session()?,
             Method::GET,
             &api_path(&[SPACES, space, PERSON_REQUESTS, key])?,
             None,
         )
         .await?;
     let space = http
-        .authorized(store, Method::GET, &api_path(&[SPACES, space])?, None)
+        .authorized(
+            &store.session()?,
+            Method::GET,
+            &api_path(&[SPACES, space])?,
+            None,
+        )
         .await?;
     Ok(request[DATA]["requested_by"]
         .as_str()
