@@ -19,10 +19,10 @@ async fn task_list_returns_tasks_in_activity_order() {
     let time = append_checkpoint(&server, &space, &first_task, &agent, "Newest activity").await;
     for mode in ["human", "json"] {
         let (first, last) = task_pages(&server, &["task", "list", "--space", &space], mode).await;
-        let last_items = list_items(&last);
-        assert_eq!(last_items.len(), 1);
-        assert_eq!(last_items[0]["key"], task_key(2));
         if mode == "json" {
+            let last_items = list_items(&last);
+            assert_eq!(last_items.len(), 1);
+            assert_eq!(last_items[0]["key"], task_key(2));
             let items = list_items(&first);
             let keys: Vec<_> = items.iter().map(|task| task["key"].clone()).collect();
             let expected: Vec<_> = [1]
@@ -54,6 +54,9 @@ async fn task_list_returns_tasks_in_activity_order() {
             assert_eq!(text.lines().count(), 26);
             assert!(text.contains(&format!("T-1\t**First**\\nLine\\tTab\\u{{1b}}[0m\\u{{202e}}\tworking\t{}\tTask agent\tTask agent\t\t\t\t{time}\n", server.username)));
             assert!(!text.contains("T-2\tTask 2\t"));
+            let last_text = String::from_utf8_lossy(&last.stdout);
+            assert_eq!(last_text.lines().count(), 2);
+            assert!(last_text.contains("T-2\tTask 2\t"));
         }
     }
     let empty = create(&server, "Empty", "No tasks").await;
@@ -301,7 +304,17 @@ async fn task_outline_prints_checkpoints_in_time_order() {
                 )));
             }
         }
-        assert_eq!(list_items(&last), expected[25..]);
+        if mode == "json" {
+            assert_eq!(list_items(&last), expected[25..]);
+        } else {
+            assert_eq!(
+                String::from_utf8_lossy(&last.stdout),
+                format!(
+                    "Time\tAgent name\tContent\n{}\tContinuing agent\t{}\n",
+                    times[25], contents[25]
+                )
+            );
+        }
     }
     create_task(&server, &space, &agent, "Empty checkpoints").await;
     let empty = server

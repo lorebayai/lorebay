@@ -58,12 +58,12 @@ pub async fn assert_filtered_pages(server: &Server, space: &str, filters: &[&str
         assert!(hint.contains(flag));
     }
     assert!(hint.contains(" --after "));
-    assert!(hint.ends_with(" --json"));
+    assert_eq!(hint.ends_with(" --json"), mode == "json");
     let last = run_list_hint(server, &hint).await;
     assert_success(&last);
     assert!(last.stderr.is_empty());
     assert!(next_command(&last).is_none());
-    assert_eq!(page_keys(&last, "json"), [task_key(1)]);
+    assert_eq!(page_keys(&last, mode), [task_key(1)]);
 }
 
 pub async fn assert_filter_errors(server: &mut Server, space: &str) {

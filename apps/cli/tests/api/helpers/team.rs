@@ -82,7 +82,7 @@ pub async fn pages(
         };
         assert!(hint.starts_with(&format!("lorebay {} {}", command[0], command[1])));
         assert!(hint.contains(" --after "));
-        assert!(hint.ends_with(" --json"));
+        assert_eq!(hint.ends_with(" --json"), mode == "json");
         assert!(hint.contains("'team"));
         let last = run_list_hint(server, &hint).await;
         assert_success(&last);
@@ -98,7 +98,11 @@ pub async fn pages(
             assert_eq!(values, expected);
             return items;
         }
-        assert_eq!(list_items(&last).len(), expected.len() - 25);
+        let text = String::from_utf8_lossy(&last.stdout);
+        assert_eq!(text.lines().count(), expected.len() - 25 + 1);
+        for expected in &expected[25..] {
+            assert!(text.contains(expected));
+        }
     }
     Vec::new()
 }

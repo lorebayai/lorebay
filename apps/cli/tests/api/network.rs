@@ -18,8 +18,8 @@ use typed_builder::TypedBuilder;
 use url::form_urlencoded;
 
 use crate::helpers::{
-    CREDENTIALS_FILE, DeviceSigningIn, SECOND_USERNAME, Server, WAIT, api, assert_success,
-    assert_usage, body, create, list_items, oauth, path_commands,
+    CREDENTIALS_FILE, DeviceSigningIn, SECOND_USERNAME, Server, WAIT, agents_path, api,
+    assert_success, assert_usage, body, create, list_items, oauth, path_commands,
 };
 
 #[tokio::test]
@@ -712,7 +712,7 @@ fn server_error_response(fault: &AtomicU8) -> Option<Vec<u8>> {
 }
 
 fn change_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> io::Result<Vec<u8>> {
-    if headers.starts_with(&format!("GET /api{}", api("/namespaces/team/agents")))
+    if headers.starts_with(&format!("GET /api{}", agents_path("team")))
         && take_fault(&state.fault, DELAYED_POOL_TIMEOUT)
     {
         let body = json!({"type": "about:blank", "code": "server.timeout",
@@ -720,19 +720,19 @@ fn change_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> io::
         .to_string();
         return Ok(format!("HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/problem+json\r\nRetry-After: 1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes());
     }
-    if headers.starts_with(&format!("GET /api{}", api("/namespaces/team/agents")))
+    if headers.starts_with(&format!("GET /api{}", agents_path("team")))
         && take_fault(&state.fault, CALENDAR_TIMES)
     {
         let body = calendar_body().to_string();
         return Ok(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes());
     }
-    if headers.starts_with(&format!("GET /api{}", api("/namespaces/team/agents")))
+    if headers.starts_with(&format!("GET /api{}", agents_path("team")))
         && take_fault(&state.fault, CONTROL_CHARACTERS)
     {
         let body = control_character_error().to_string();
         return Ok(format!("HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes());
     }
-    if headers.starts_with(&format!("GET /api{}", api("/namespaces/team/agents")))
+    if headers.starts_with(&format!("GET /api{}", agents_path("team")))
         && take_fault(&state.fault, REDIRECT_CALL)
     {
         let location = fs::read_to_string(&state.redirect_path)?;
@@ -778,7 +778,7 @@ fn take_fault(fault: &AtomicU8, value: u8) -> bool {
 }
 
 async fn record_request(requests: &Mutex<Vec<Value>>, headers: &str, body: &[u8], response: &[u8]) {
-    if headers.starts_with(&format!("POST /api{}", api("/namespaces/team/agents/")))
+    if headers.starts_with(&format!("POST /api{}/", agents_path("team")))
         || ["POST", "PATCH", "DELETE"].iter().any(|method| {
             headers.starts_with(&format!("{method} /api{}", api("/namespaces/team/spaces")))
         })
