@@ -965,7 +965,7 @@ async fn approved_code(response: Response) -> String {
         .into_owned()
 }
 
-async fn replacement_code(server: &Server, client: &str, person: &Value) -> String {
+pub async fn replacement_code(server: &Server, client: &str, person: &Value) -> String {
     let mut input = decision(server, client);
     input["replace_existing"] = json!(true);
     approved_code(submit(server, input, person).await).await

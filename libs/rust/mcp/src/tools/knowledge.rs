@@ -1,13 +1,15 @@
 use lorebay_core::{
-    Caller, KnowledgeChanges, LibraryState, PersonRequestSource, PersonRequestSpace,
-    list_knowledge, list_person_requests, read_knowledge_entry, read_knowledge_entry_by_id,
-    read_person_request_by_id, revise_person_request_by_id, submit_person_request_with_space,
+    CallTarget, Caller, KnowledgeChanges, LibraryState, PersonRequestSource, PersonRequestSpace,
+    SubmittedPersonRequest, TargetKind, WriteOperation, list_knowledge, list_person_requests,
+    read_knowledge_entry, read_knowledge_entry_by_id, read_person_request_by_id, read_task_by_id,
+    revise_person_request_by_id, submit_person_request_with_space,
 };
 use rmcp::model::CallToolResult;
 use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{Arguments, ToolError, page_response, target, value};
+use crate::idempotency::{Written, record_id, write_once};
 
 pub(super) async fn list(
     state: &LibraryState,
@@ -53,11 +55,32 @@ pub(super) async fn propose(
     } else {
         PersonRequestSource::Task(target(&task_id))
     };
-    let (request, space) = state
-        .run_write(async |write| {
-            submit_person_request_with_space(write, caller, source, content).await
-        })
-        .await?;
+    let call = arguments.write_call(
+        caller,
+        WriteOperation::SubmitPersonRequest,
+        target(&task_id),
+    );
+    let written = write_once(state, call, async |write| {
+        let written = submit_person_request_with_space(write, caller, source, content).await?;
+        let id = record_id(&written.0.person_request.details.id)?;
+        Ok((written, id))
+    })
+    .await?;
+    let (request, space) = match written {
+        Written::First(written) => written,
+        Written::Repeated(id) => {
+            let read = read_task_by_id(state, caller, &task_id, None).await?;
+            let (request, space) =
+                read_person_request_by_id(state, caller, &id.to_string()).await?;
+            (
+                SubmittedPersonRequest {
+                    person_request: request,
+                    task_title: Some(read.task.title),
+                },
+                space,
+            )
+        }
+    };
     request_result(request, space)
 }
 
@@ -102,12 +125,22 @@ pub(super) async fn revise(
     } else {
         Some(KnowledgeChanges::new(name, summary, content)?)
     };
-    let (request, space) = state
-        .run_write(async |write| {
-            revise_person_request_by_id(write, caller, &request_id, changes).await
-        })
-        .await?;
-    request_result(request, space)
+    let call = arguments.write_call(
+        caller,
+        WriteOperation::RevisePersonRequest,
+        CallTarget::Object(TargetKind::Request, &request_id),
+    );
+    let written = write_once(state, call, async |write| {
+        let written = revise_person_request_by_id(write, caller, &request_id, changes).await?;
+        let id = record_id(&written.0.person_request.details.id)?;
+        Ok((written, id))
+    })
+    .await?;
+    match written {
+        Written::First((request, space)) => request_result(request, space),
+        // No earlier revision is kept, so a repeat can't say whether the request was outdated.
+        Written::Repeated(_) => person_request(state, caller, arguments).await,
+    }
 }
 
 fn request_result(

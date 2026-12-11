@@ -8,6 +8,8 @@ use lorebay_core::{
 };
 use lorebay_core::{DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE};
 
+use crate::idempotency::KEY_ARGUMENT;
+
 mod knowledge;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -106,16 +108,24 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
     ]
 }
 
+const KEY_DESCRIPTION: &str =
+    " Pass a new UUID as idempotency_key: the same call with the same key writes once.";
+
 fn tool(
     name: ToolName,
     description: &'static str,
-    properties: Value,
+    mut properties: Value,
     required: &[&str],
     read_only: bool,
 ) -> (ToolName, Tool) {
+    let mut description = description.to_owned();
+    if !read_only {
+        properties[KEY_ARGUMENT] = json!({"type":"string", "format":"uuid"});
+        description.push_str(KEY_DESCRIPTION);
+    }
     let schema = JsonObject::from_iter([
         ("type".into(), json!("object")),
-        ("properties".into(), json!(properties)),
+        ("properties".into(), properties),
         ("required".into(), json!(required)),
         ("additionalProperties".into(), json!(false)),
     ]);
@@ -155,7 +165,7 @@ fn task_list_properties() -> Value {
 fn upload_agent_file() -> (ToolName, Tool) {
     tool(
         ToolName::UploadAgentFile,
-        "Store a file on a task, in one call or two. To start, pass task_id, name, description and size, the file's exact bytes (at most 100 MB). For a file up to 1 MiB, also pass content with encoding utf-8 or base64: the file is complete when the call answers. Otherwise the answer holds a store's id and its upload address. POST each part to upload with &offset= and the number of bytes already sent, as application/octet-stream, with the MCP bearer token; a part is at most 8 MiB, and every part before the last is whole 64 KiB frames and at least 5 MiB. Then call upload_file again with only store_id and sent, the declared size. The server requires exactly those bytes, and repeating the report changes nothing. Only the holder of a working or waiting task may start a file; a store may be reported after its task ends.",
+        "Store a file on a task, in one call or two. To start, pass task_id, name, description and size, the file's exact bytes (at most 100 MB). For a file up to 1 MiB, also pass content with encoding utf-8 or base64: the file is complete when the call answers. Otherwise the answer holds a store's id and its upload address. POST each part to upload with &offset= and the number of bytes already sent, as application/octet-stream, with the MCP bearer token; a part is at most 8 MiB, and every part before the last is whole 64 KiB frames and at least 5 MiB. Then call upload_file again with store_id and sent, the declared size. The start and the report are two writes, each with its own idempotency_key. The server requires exactly those bytes, and repeating the report changes nothing. Only the holder of a working or waiting task may start a file; a store may be reported after its task ends.",
         json!({
             "task_id":{"type":"string"},
             "name":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_NAME_MAX_BYTES, "description":"Nonempty file name, at most 255 UTF-8 bytes."},
@@ -165,7 +175,7 @@ fn upload_agent_file() -> (ToolName, Tool) {
             "text":{"type":"string", "description":"A text rendition of an image."},
             "content":{"type":"string", "description":"The whole file, at most 1 MiB decoded."},
             "encoding":{"type":"string", "enum":["utf-8", "base64"]},
-            "store_id":{"type":"string", "description":"The id a start returned; only with sent."},
+            "store_id":{"type":"string", "description":"The id a start returned; pass it with sent."},
             "sent":{"type":"integer", "minimum":0}
         }),
         &[],

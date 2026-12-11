@@ -1,0 +1,209 @@
+use reqwest::{Method, StatusCode};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::helpers::{
+    Server, authorize_for, authorize_for_client, call, call_error, login, upload_ok,
+};
+use crate::oauth_token::replacement_code;
+use crate::person_requests::helpers as person_requests;
+use crate::tasks::helpers as tasks;
+
+const KEY: &str = "0f3b1c52-7a44-4d19-9d3e-2f6a0c1b8e01";
+
+#[tokio::test]
+async fn write_tools_answer_first_outcome_when_call_is_resent() {
+    let (server, person, agent) = tasks::setup().await;
+    let arguments = json!({"space_id":server.space_id(), "title":"Once", "planned":true, "idempotency_key":KEY});
+    let mut missing_space = arguments.clone();
+    missing_space["space_id"] = json!(Uuid::now_v7());
+    assert_eq!(
+        call_error(&server, &agent, "create_task", missing_space).await["code"],
+        "space.not_found",
+        "a refused write leaves its key free"
+    );
+    let task = resend(&server, &agent, "create_task", arguments).await;
+    let task_arguments = json!({"task_id":task["task_id"]});
+    resend(&server, &agent, "claim_task", task_arguments.clone()).await;
+    let released = resend(&server, &agent, "release_task", task_arguments.clone()).await;
+    assert_eq!(released["state"], "planned");
+    call(&server, &agent, "claim_task", task_arguments).await;
+    resend(
+        &server,
+        &agent,
+        "add_checkpoint",
+        json!({"task_id":task["task_id"], "content":"The plan"}),
+    )
+    .await;
+    let updated = resend(
+        &server,
+        &agent,
+        "update_task",
+        json!({"task_id":task["task_id"], "result":"Half done"}),
+    )
+    .await;
+    assert_eq!(updated["result_version"], 1);
+    let mut request = person_requests::creation("Guide");
+    request["task_id"] = task["task_id"].clone();
+    let request = resend(&server, &agent, "create_request", request).await;
+    let revised = resend(
+        &server,
+        &agent,
+        "revise_request",
+        json!({"request_id":request["id"], "summary":"Shorter"}),
+    )
+    .await;
+    assert_eq!(revised["revision"], 2);
+    for tool in ["list_tasks", "list_requests"] {
+        let page = call(&server, &agent, tool, json!({"space_id":server.space_id()})).await;
+        assert_eq!(page["data"].as_array().unwrap().len(), 1);
+    }
+    let outline = tasks::outline(&server, &person, task["key"].as_str().unwrap()).await;
+    assert_eq!(outline.as_array().unwrap().len(), 1);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn write_tools_write_nothing_when_key_is_refused() {
+    let (server, _, agent) = tasks::setup().await;
+    let arguments = json!({"space_id":server.space_id(), "title":"First", "idempotency_key":KEY});
+    let task = call(&server, &agent, "create_task", arguments.clone()).await;
+    let mut default_spelled_out = arguments.clone();
+    default_spelled_out["planned"] = json!(false);
+    assert_eq!(
+        call(&server, &agent, "create_task", default_spelled_out).await,
+        task,
+        "a default spelled out is the same call"
+    );
+    let mut other_title = arguments.clone();
+    other_title["title"] = json!("Second");
+    for (tool, arguments) in [
+        ("create_task", other_title),
+        (
+            "claim_task",
+            json!({"task_id":task["task_id"], "idempotency_key":KEY}),
+        ),
+    ] {
+        assert_eq!(
+            call_error(&server, &agent, tool, arguments).await["code"],
+            "idempotency.key_reused"
+        );
+    }
+    for key in [json!("first-write"), json!(""), json!(7), Value::Null] {
+        let mut malformed = arguments.clone();
+        malformed["idempotency_key"] = key;
+        let error = call_error(&server, &agent, "create_task", malformed).await;
+        assert_eq!(error["code"], "validation.failed");
+        assert_eq!(error["errors"][0]["field"], "idempotency_key");
+    }
+    let page = call(
+        &server,
+        &agent,
+        "list_tasks",
+        json!({"space_id":server.space_id()}),
+    )
+    .await;
+    assert_eq!(page["data"].as_array().unwrap().len(), 1);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn write_tools_answer_repeat_only_to_agent_that_may_still_write() {
+    let (server, person, _) = tasks::setup().await;
+    let bob = login(&server, "bob").await;
+    tasks::space_member(&server, &person, Method::POST, "contributor").await;
+    let client = server.register_client("Bob agent").await;
+    let agent = authorize_for_client(&server, &client, "Bob agent", &bob).await;
+    let arguments = json!({"space_id":server.space_id(), "title":"First", "idempotency_key":KEY});
+    let task = call(&server, &agent.tokens, "create_task", arguments.clone()).await;
+    let code = replacement_code(&server, &client, &bob).await;
+    let response = server.exchange_code(&client, &code).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let renewed = response.json::<Value>().await.unwrap();
+    assert_eq!(
+        call(&server, &renewed, "create_task", arguments.clone()).await,
+        task,
+        "a renewed sign-in is the same agent"
+    );
+    let other = authorize_for(&server, &bob, "Bob's other agent").await;
+    let second = call(&server, &other, "create_task", arguments.clone()).await;
+    assert_ne!(
+        second["task_id"], task["task_id"],
+        "another agent's key is its own"
+    );
+    tasks::space_member(&server, &person, Method::PATCH, "viewer").await;
+    assert_eq!(
+        call_error(&server, &renewed, "create_task", arguments).await["code"],
+        "space.permission_required"
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn upload_file_keeps_one_file_when_call_is_resent() {
+    let (server, _, agent) = tasks::setup().await;
+    let task = tasks::create(&server, &agent, tasks::SPACE, "Repeat upload").await;
+    let store = resend(
+        &server,
+        &agent,
+        "upload_file",
+        json!({
+            "task_id":task["task_id"], "name":"report.txt", "description":"The report",
+            "size":8, "idempotency_key":KEY
+        }),
+    )
+    .await;
+    upload_ok(&server, &agent, &store, "The file").await;
+
+    assert_eq!(
+        call_error(
+            &server,
+            &agent,
+            "upload_file",
+            json!({"store_id":store["id"], "sent":8, "idempotency_key":KEY}),
+        )
+        .await["code"],
+        "idempotency.key_reused"
+    );
+    let reported = resend(
+        &server,
+        &agent,
+        "upload_file",
+        json!({"store_id":store["id"], "sent":8}),
+    )
+    .await;
+    assert_eq!(reported["id"], store["id"]);
+
+    let inline = resend(
+        &server,
+        &agent,
+        "upload_file",
+        json!({
+            "task_id":task["task_id"], "name":"inline.txt", "description":"The inline file",
+            "size":8, "content":"The file", "encoding":"utf-8"
+        }),
+    )
+    .await;
+    let fetched = call(
+        &server,
+        &agent,
+        "get_task",
+        json!({"task_id":task["task_id"]}),
+    )
+    .await;
+    let files = fetched["files"].as_array().unwrap();
+    assert_eq!(files.len(), 2, "one reported and one inline file");
+    assert!(files.iter().any(|file| file["id"] == inline["id"]));
+    server.stop().await;
+}
+
+async fn resend(server: &Server, agent: &Value, tool: &str, mut arguments: Value) -> Value {
+    if arguments.get("idempotency_key").is_none() {
+        arguments["idempotency_key"] = json!(Uuid::now_v7());
+    }
+    let mut first = call(server, agent, tool, arguments.clone()).await;
+    first.as_object_mut().unwrap().remove("was_outdated");
+    let repeated = call(server, agent, tool, arguments).await;
+    assert_eq!(repeated, first, "{tool} answers its first write");
+    first
+}

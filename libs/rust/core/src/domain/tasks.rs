@@ -89,6 +89,8 @@ pub struct Checkpoint {
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct CheckpointAdded {
+    #[serde(skip_serializing)]
+    pub id: String,
     pub time: i64,
     pub task_title: String,
 }
@@ -335,6 +337,7 @@ pub async fn add_checkpoint(
         .await?;
     write.record(WriteOperation::AddCheckpoint, &caller.tenant_id, vec![refs]);
     Ok(CheckpointAdded {
+        id: checkpoint.id.to_string(),
         time,
         task_title: title,
     })
@@ -570,20 +573,39 @@ pub async fn read_task_by_id(
             "get_task",
             CallTarget::Object(TargetKind::Task, task_id),
             async |handle| {
-                handle
-                    .check_live_tenant(&caller.tenant_id)
-                    .await
-                    .map_err(SpaceAccessError::from)?;
-                let task = resolve_task(handle.transaction(), caller, None, task_id)
-                    .await
-                    .map_err(unknown_task_access)?
-                    .ok_or(TaskError::NotFound)?;
+                let task = readable_task(handle, caller, task_id).await?;
                 let space = task.space_id.to_string();
-                let access = OperationAccess::Read(handle);
-                check_space(access, caller, &space, READ_ROLES)
-                    .await
-                    .map_err(unknown_task)?;
                 task_with(handle, caller, task, &space, include).await
+            },
+        )
+        .await
+}
+
+/// Returns the checkpoint as a repeat of `add_checkpoint` would.
+pub async fn read_checkpoint(
+    state: &LibraryState,
+    caller: &Caller,
+    task_id: &str,
+    checkpoint_id: &str,
+) -> Result<CheckpointAdded, TaskError> {
+    state
+        .run_read(
+            caller,
+            "get_task",
+            CallTarget::Object(TargetKind::Task, task_id),
+            async |handle| {
+                let task = readable_task(handle, caller, task_id).await?;
+                let checkpoint = CheckpointRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .by_id(&task.id.to_string(), checkpoint_id)
+                    .await?
+                    .ok_or(TaskError::CheckpointNotFound)?;
+                Ok(CheckpointAdded {
+                    id: checkpoint.id.to_string(),
+                    time: wire_time(checkpoint.created_at),
+                    task_title: task.title,
+                })
             },
         )
         .await
@@ -835,6 +857,27 @@ pub(super) async fn full_task(
         files,
         results: None,
     })
+}
+
+async fn readable_task(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    task_id: &str,
+) -> Result<task::Model, TaskError> {
+    handle
+        .check_live_tenant(&caller.tenant_id)
+        .await
+        .map_err(SpaceAccessError::from)?;
+    let task = resolve_task(handle.transaction(), caller, None, task_id)
+        .await
+        .map_err(unknown_task_access)?
+        .ok_or(TaskError::NotFound)?;
+    let space = task.space_id.to_string();
+    let access = OperationAccess::Read(handle);
+    check_space(access, caller, &space, READ_ROLES)
+        .await
+        .map_err(unknown_task)?;
+    Ok(task)
 }
 
 pub(super) async fn task_in_space(

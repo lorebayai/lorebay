@@ -491,6 +491,10 @@ async fn assert_tools(version: &str, response: Response) {
         assert!(!tool["description"].as_str().unwrap().is_empty());
         assert_eq!(tool["inputSchema"]["type"], "object");
         assert_eq!(tool["inputSchema"]["additionalProperties"], false);
+        assert_eq!(
+            tool["inputSchema"]["properties"]["idempotency_key"].is_null(),
+            read_only
+        );
         assert_eq!(tool["annotations"]["readOnlyHint"], read_only);
         assert_eq!(
             tool["annotations"]["destructiveHint"],

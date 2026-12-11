@@ -7,7 +7,10 @@ use lorebay_core::{
     PersonRequestError, SpaceError, TaskChangeError, TaskError, TaskTextError,
 };
 use lorebay_database::is_database_timeout;
-use lorebay_http::SERVER_TIMEOUT;
+use lorebay_http::{
+    IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IdempotencyError,
+    SERVER_TIMEOUT, VALIDATION_FAILED,
+};
 use lorebay_problem::{ABOUT_BLANK, ProblemDetails};
 use lorebay_types::Surface;
 use rmcp::model::CallToolResult;
@@ -49,6 +52,16 @@ impl ToolError {
             "invalid",
             "Expected a JSON object with the required fields.",
         )
+    }
+
+    pub fn invalid_key(field: &str) -> Self {
+        Self {
+            code: VALIDATION_FAILED.code,
+            message: VALIDATION_FAILED.title.to_owned(),
+            errors: vec![
+                json!({"field":field, "code":"invalid", "message":format!("`{field}` must be a UUID.")}),
+            ],
+        }
     }
 
     pub fn body_field(field: &str, code: &str, message: &str) -> Self {
@@ -115,14 +128,38 @@ impl ToolError {
 
     fn from_operation(code: &'static str, error: impl Error + 'static) -> Self {
         if code == "server.internal" {
-            if is_database_timeout(&error) {
-                tracing::warn!(%error, "MCP operation failed");
-                return Self::operation(SERVER_TIMEOUT.code, SERVER_TIMEOUT.title.to_owned());
-            }
-            tracing::error!(%error, "MCP operation failed");
-            return Self::internal();
+            return Self::unexpected(&error);
         }
         Self::operation(code, error.to_string())
+    }
+
+    fn unexpected(error: &(dyn Error + 'static)) -> Self {
+        if is_database_timeout(error) {
+            tracing::warn!(%error, "MCP operation failed");
+            return Self::operation(SERVER_TIMEOUT.code, SERVER_TIMEOUT.title.to_owned());
+        }
+        tracing::error!(%error, "MCP operation failed");
+        Self::internal()
+    }
+}
+
+impl From<anyhow::Error> for ToolError {
+    fn from(error: anyhow::Error) -> Self {
+        Self::unexpected(error.as_ref())
+    }
+}
+
+impl From<IdempotencyError> for ToolError {
+    fn from(error: IdempotencyError) -> Self {
+        let code = match error {
+            IdempotencyError::InProgress => IDEMPOTENCY_IN_PROGRESS,
+            IdempotencyError::KeyExpired => IDEMPOTENCY_KEY_EXPIRED,
+            IdempotencyError::KeyReused => IDEMPOTENCY_KEY_REUSED,
+            IdempotencyError::Database(_) | IdempotencyError::TooManyItems => {
+                return Self::unexpected(&error);
+            }
+        };
+        Self::operation(code.code, error.to_string())
     }
 }
 

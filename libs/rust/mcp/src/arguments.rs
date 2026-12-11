@@ -4,12 +4,14 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use lorebay_core::{
-    PageOptions, PageSizeError, TaskChanges, TaskFilters, TaskInclude, TaskKeyword, TaskResult,
-    TaskState, TaskStateError, TaskTitle,
+    CallTarget, Caller, PageOptions, PageSizeError, TaskChanges, TaskFilters, TaskInclude,
+    TaskKeyword, TaskResult, TaskState, TaskStateError, TaskTitle, WriteOperation,
 };
+use lorebay_http::KeyedWrite;
 
 use crate::catalog::ToolName;
 use crate::error::{ToolError, invalid_query};
+use crate::idempotency::{WriteCall, keyed_write, take_key};
 
 mod files;
 mod knowledge;
@@ -18,15 +20,18 @@ mod knowledge;
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct Arguments {
     values: JsonObject,
+    keyed: Option<KeyedWrite>,
 }
 
 impl Arguments {
     pub fn parse(
+        caller: &Caller,
         tool_name: ToolName,
         tool: &Tool,
         values: Option<JsonObject>,
     ) -> Result<Self, ToolError> {
-        let values = values.unwrap_or_default();
+        let mut values = values.unwrap_or_default();
+        let key = take_key(tool, &mut values)?;
         let properties = tool.input_schema["properties"]
             .as_object()
             .ok_or_else(ToolError::internal)?;
@@ -57,7 +62,24 @@ impl Arguments {
         if !errors.is_empty() {
             return Err(ToolError::body_fields(errors));
         }
-        Ok(Self { values })
+        let keyed = key
+            .map(|key| keyed_write(caller, tool, key, &values))
+            .transpose()?;
+        Ok(Self { values, keyed })
+    }
+
+    pub fn write_call<'a>(
+        &'a self,
+        caller: &'a Caller,
+        operation: WriteOperation,
+        target: impl Into<CallTarget<'a>>,
+    ) -> WriteCall<'a> {
+        WriteCall::builder()
+            .caller(caller)
+            .keyed(self.keyed.as_ref())
+            .operation(operation)
+            .target(target)
+            .build()
     }
 
     pub fn string(&self, name: &str) -> Result<String, ToolError> {
