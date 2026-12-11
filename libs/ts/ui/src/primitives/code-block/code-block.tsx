@@ -5,7 +5,7 @@ import {
   renderElement,
   type PartProps,
 } from "@ui-sdk/react/primitive";
-import { useRef } from "react";
+import { Fragment, useRef } from "react";
 import { partClassName } from "../../styles/part-class-name";
 import { CopyButton } from "../copy-button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../tooltip";
@@ -35,6 +35,8 @@ export type CodeBlockProps = Omit<PartProps<"div">, "children"> &
     failedLabel?: string;
     copiedAnnouncement?: string;
     copyDisabled?: boolean;
+    /** Reports each copy, one made by hand after a refusal included, and keeps a refusal shown until then. */
+    onCopyResult?: (result: "copied" | "failed") => void;
   };
 
 function jsonContent(text: string) {
@@ -53,6 +55,23 @@ function jsonContent(text: string) {
   });
 }
 
+function commandContent(text: string) {
+  return text.split(/(?<=\s)(--[\w-]+)/).map((part, index) =>
+    index % 2 === 1 ? (
+      <span className={styles.flag} key={index}>
+        {part}
+      </span>
+    ) : (
+      part.split(/(?<=[^/]\/)(?=[^/])/).map((piece, position) => (
+        <Fragment key={`${String(index)}.${String(position)}`}>
+          {position > 0 && <wbr />}
+          {piece}
+        </Fragment>
+      ))
+    ),
+  );
+}
+
 export function CodeBlock({
   className,
   copiedAnnouncement,
@@ -63,6 +82,7 @@ export function CodeBlock({
   copyPlacement,
   failedLabel,
   label,
+  onCopyResult,
   render,
   text,
   variant,
@@ -80,6 +100,8 @@ export function CodeBlock({
     copiedLabel,
     failedLabel,
     copiedAnnouncement,
+    persistFailure: onCopyResult !== undefined,
+    onResult: onCopyResult,
   };
   const copy = corner ? (
     <Tooltip type="label">
@@ -129,7 +151,13 @@ export function CodeBlock({
                 {"$ "}
               </span>
             )}
-            <span ref={selection}>{scroll ? jsonContent(text) : text}</span>
+            <span ref={selection}>
+              {variant === "command"
+                ? commandContent(text)
+                : scroll
+                  ? jsonContent(text)
+                  : text}
+            </span>
           </code>
         </pre>
         {corner && copy}
