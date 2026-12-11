@@ -205,13 +205,15 @@ async fn asking_agent_hears_new_waiter_in_next_unrelated_tool_response() {
     server.stop().await;
 }
 
-async fn assert_no_effective_writes(server: &Server, owner: &Value, path: &str, parent: &str) {
+async fn assert_no_effective_writes(server: &Server, owner: &Value, target: &Value, parent: &str) {
+    let root = knowledge_path();
+    let path = format!("{root}/{}", target["id"].as_str().unwrap());
     let mut actual = Vec::new();
     for state in ["proposed", "declined"] {
         if state == "declined" {
             super::helpers::reject(server, owner, parent).await;
         }
-        for (method, path, input) in [
+        for (method, target_path, input) in [
             (
                 Method::PATCH,
                 path.to_owned(),
@@ -224,24 +226,58 @@ async fn assert_no_effective_writes(server: &Server, owner: &Value, path: &str, 
                 json!({"version":1,"from":1}),
             ),
         ] {
-            let response = request(server, owner, method, &path, input).await;
+            let response = request(server, owner, method, &target_path, input).await;
             let status = response.status().as_u16();
             let body = response.json::<Value>().await.unwrap();
             actual.push((status, body["code"].clone()));
         }
-        if state == "declined" {
-            for (method, target) in [
-                (Method::PUT, path.to_owned()),
-                (Method::DELETE, format!("{path}/history")),
-            ] {
-                let response = request(server, owner, method, &target, Value::Null).await;
-                let status = response.status().as_u16();
-                let body = response.json::<Value>().await.unwrap();
-                actual.push((status, body["code"].clone()));
-            }
+    }
+    assert_eq!(actual, vec![(404, json!("not_found.generic")); 6]);
+    assert_declined_entry_probes(server, owner, &root, &path, target).await;
+}
+
+async fn assert_declined_entry_probes(
+    server: &Server,
+    owner: &Value,
+    root: &str,
+    declined_path: &str,
+    target: &Value,
+) {
+    let missing = format!("{root}/never-effective-missing");
+    for probe_path in [declined_path, &missing] {
+        for (method, url, expected, code) in [
+            (
+                Method::PUT,
+                probe_path.to_owned(),
+                StatusCode::METHOD_NOT_ALLOWED,
+                "validation.method_not_allowed",
+            ),
+            (
+                Method::DELETE,
+                format!("{probe_path}/history"),
+                StatusCode::BAD_REQUEST,
+                "validation.malformed",
+            ),
+        ] {
+            let response = request(server, owner, method, &url, Value::Null).await;
+            assert_problem(response, expected, code).await;
         }
     }
-    assert_eq!(actual, vec![(404, json!("not_found.generic")); 8]);
+    for field in ["id", "key", "path"] {
+        let url = format!("{root}/{}", target[field].as_str().unwrap());
+        assert_problem(
+            request(server, owner, Method::GET, &url, Value::Null).await,
+            StatusCode::NOT_FOUND,
+            "not_found.generic",
+        )
+        .await;
+        assert_eq!(
+            request(server, owner, Method::HEAD, &url, Value::Null)
+                .await
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+    }
 }
 
 async fn assert_batch_selectors(server: &Server, owner: &Value, agent: &Value) {
@@ -442,10 +478,11 @@ fn required_schema_fields(schemas: &Value, schema: &str) -> Vec<String> {
 
 async fn assert_never_effective(server: &Server, owner: &Value) {
     let probe = super::helpers::submit(server, owner, creation("Never effective")).await;
-    let path = format!(
-        "{}/{}",
-        knowledge_path(),
-        probe["target"]["id"].as_str().unwrap()
-    );
-    assert_no_effective_writes(server, owner, &path, probe["key"].as_str().unwrap()).await;
+    assert_no_effective_writes(
+        server,
+        owner,
+        &probe["target"],
+        probe["key"].as_str().unwrap(),
+    )
+    .await;
 }
