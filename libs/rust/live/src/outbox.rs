@@ -22,7 +22,7 @@ use crate::entity::live_outbox::{ActiveModel, Column, Entity, Model};
 /// The minimum age of rows recovered by the outbox job.
 pub const OUTBOX_AGE: Duration = Duration::from_secs(1);
 
-// TODO(#355): register with the server's jobs.
+// TODO(#596): register with the server's jobs.
 /// Drains outbox rows a stopped writer left, once a second, on every work process.
 pub struct LiveOutboxJob {
     bus: Arc<dyn LiveBus>,

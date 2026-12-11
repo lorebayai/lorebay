@@ -22,7 +22,7 @@ pub const LIVE_HINTS_LEASE: LeaseKey = LeaseKey::new(5);
 /// A holder further behind than this skips to the head and resyncs every stream.
 pub const LIVE_HINTS_SKIP_AFTER: Duration = Duration::from_secs(1);
 
-// TODO(#355): register on the server's bus with Core's event kinds.
+// TODO(#596): register on the server's bus with Core's event kinds.
 /// Hints the pages that read Core: each event's space, live view, tenant or account scope, by the object's kind.
 pub struct LiveHintConsumer {
     bus: Arc<dyn LiveBus>,

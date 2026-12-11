@@ -119,7 +119,7 @@ impl Notifier for NoNotifier {
     }
 }
 
-// TODO(#355): build the notifier from the notifier section.
+// TODO(#597): build the notifier from the notifier section.
 pub fn default_notifier(_config: &NotifierConfig) -> Arc<dyn Notifier> {
     Arc::new(NoNotifier)
 }

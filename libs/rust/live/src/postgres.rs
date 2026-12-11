@@ -24,7 +24,7 @@ use crate::in_process::{CHANNEL_CAPACITY, message_stream};
 use crate::outbox::{drain_cutoff, oldest_row, take_rows, write_hints};
 use crate::payload::{WAKE_PAYLOAD, pack, pack_presence, unpack};
 
-// TODO(#355): build when live.bus is postgres.
+// TODO(#596): build when live.bus is postgres.
 /// The live channel: one LISTEN connection per process outside the pool, and NOTIFY in the drain's transaction.
 pub struct PostgresLiveBus {
     database: Database,

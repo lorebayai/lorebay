@@ -3,11 +3,17 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::helpers::{Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, two_people};
+use crate::helpers::{Server, TEST_PASSWORD, TEST_USERNAME, assert_problem};
 
 #[tokio::test]
 async fn get_inbox_counts_answers_browser_session() {
-    let server = two_people().await;
+    let server = Server::configured_with_users(
+        &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
+        |config| {
+            config["release"]["inbox"] = json!(true);
+        },
+    )
+    .await;
     let device = URL_SAFE_NO_PAD.encode([1_u8; 32]);
     let mut sessions = Vec::new();
     for username in [TEST_USERNAME, "bob"] {
@@ -102,10 +108,7 @@ async fn assert_inbox_nonbrowser_callers(server: &Server) {
 }
 
 async fn assert_inbox_release_gate(server: Server, access: &str) {
-    let server = Server::restart_configured(server.stop().await, |config| {
-        config["release"]["inbox"] = json!(false);
-    })
-    .await;
+    let server = Server::restart(server.stop().await).await;
     for (bearer, status, code) in [
         (
             access,
