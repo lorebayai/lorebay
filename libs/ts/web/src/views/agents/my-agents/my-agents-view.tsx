@@ -656,6 +656,7 @@ export function MyAgentsView({
   const showRosterControls =
     showGroups || Boolean(page && (narrowed || controlsShown));
   const rosterOrder = showRosterControls ? order : "name";
+  const showSearch = searchOpen || search.trim() !== "";
   const visible = page
     ? records
     : sortAgents(
@@ -895,6 +896,10 @@ export function MyAgentsView({
       value={search}
       inputRef={searchInput}
       onValueChange={onSearch}
+      onFocus={({ target }) => {
+        // Clearing the text must not take the focused field away.
+        if (phone && target === searchInput.current) setSearchOpen(true);
+      }}
       className={styles.search}
     />
   );
@@ -1046,9 +1051,10 @@ export function MyAgentsView({
               data-section-search=""
               label="Search agents"
               icon={Search}
-              aria-expanded={searchOpen}
+              aria-expanded={showSearch}
               onClick={() => {
-                setSearchOpen(!searchOpen);
+                if (showSearch) onSearch("");
+                setSearchOpen(!showSearch);
               }}
             />
           )}
@@ -1169,7 +1175,7 @@ export function MyAgentsView({
           <>
             {showRosterControls && (
               <div className={styles.filters}>
-                {phone && searchOpen && searchControl}
+                {phone && showSearch && searchControl}
                 <div ref={controls} className={styles.controls}>
                   {phone ? (
                     <>
