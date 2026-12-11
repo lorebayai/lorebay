@@ -29,6 +29,7 @@ import { CheckPipsTrack, type CheckPipState } from "@lorebay/ui/check-pips";
 import { Rows } from "@lorebay/ui/widget-content";
 import { Button } from "@lorebay/ui/button";
 import { Card } from "@lorebay/ui/card";
+import { Delayed } from "@lorebay/ui/delayed";
 import { Dock } from "@lorebay/ui/dock";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Link } from "@lorebay/ui/link";
@@ -40,7 +41,7 @@ import { Skeleton } from "@lorebay/ui/skeleton";
 import { Tray } from "@lorebay/ui/tray";
 import { Tile, type TileProps } from "@lorebay/ui/tile";
 import { WidgetFrame } from "@lorebay/ui/widget-frame";
-import { WidgetPage } from "@lorebay/ui/widget-grid";
+import { WidgetPage, type PageWidget } from "@lorebay/ui/widget-grid";
 import {
   useContext,
   useEffect,
@@ -127,42 +128,68 @@ export type SpaceOverviewViewProps = {
   phoneFooter?: HTMLElement | null;
 };
 
-const loadingSections = [
-  "goals",
-  "waiting",
-  "agents",
-  "results",
-  "knowledge",
-  "feed",
+const loadingWidgets: readonly PageWidget[] = [
+  { id: "goals", kind: "goals", size: "M" },
+  { id: "deadlines", kind: "deadlines", size: "S" },
+  { id: "waiting", kind: "waiting", size: "M" },
+  { id: "changes", kind: "changes", size: "S" },
+  { id: "agents", kind: "agents", size: "M" },
+  { id: "feed", kind: "feed", size: "S" },
 ];
 
-function LoadingOverview({ title, phone }: { title: string; phone: boolean }) {
-  const placeholder = (kind: string) => (
-    <Tray key={kind} className={css.loadingTray} data-section={kind}>
-      <Skeleton className={css.loadingTrayTitle} />
-      <Skeleton className={css.loadingSheet} shape="sheet" />
-    </Tray>
+function OverviewHeading({
+  title,
+  mark,
+  phone,
+  navigation,
+}: Pick<SpaceOverviewViewProps, "title" | "mark" | "phone" | "navigation">) {
+  return (
+    <PageHeader
+      className={css.header}
+      title={
+        <span className={css.title}>
+          {!phone && isReleased("space_looks", navigation.released) && (
+            <Tile {...mark} size="sm" />
+          )}
+          {title}
+        </span>
+      }
+    />
   );
+}
+
+function LoadingOverview({
+  phone,
+  ...heading
+}: ComponentProps<typeof OverviewHeading>) {
   return (
     <div
       className={css.loading}
+      data-phone={phone || undefined}
       role="status"
       aria-busy="true"
       aria-label="Loading Overview"
     >
-      <PageHeader title={title} variant="list" />
-      <Skeleton className={css.loadingSummary} />
-      <div className={css.loadingGrid} data-phone={phone || undefined}>
-        {phone
-          ? loadingSections.map(placeholder)
-          : [0, 1].map((column) => (
-              <div className={css.loadingColumn} key={column}>
-                {loadingSections
-                  .filter((_, index) => index % 2 === column)
-                  .map(placeholder)}
-              </div>
-            ))}
+      <div className={css.intro}>
+        <div className={css.identity} data-phone={phone || undefined}>
+          <OverviewHeading {...heading} phone={phone} />
+        </div>
       </div>
+      <Delayed aria-hidden="true">
+        <WidgetPage
+          variant="configurable"
+          phone={phone}
+          items={loadingWidgets}
+          name={(kind) => kind}
+          header={() => null}
+          renderWidget={({ kind }) => (
+            <Tray data-section={phone ? undefined : kind}>
+              <Skeleton className={css.loadingTrayTitle} />
+              <Skeleton className={css.loadingSheet} shape="sheet" />
+            </Tray>
+          )}
+        />
+      </Delayed>
     </div>
   );
 }
@@ -275,7 +302,14 @@ export function SpaceOverviewView(props: SpaceOverviewViewProps) {
       />
     );
   if (props.state === "loading")
-    return <LoadingOverview title={props.title} phone={props.phone} />;
+    return (
+      <LoadingOverview
+        title={props.title}
+        mark={props.mark}
+        phone={props.phone}
+        navigation={navigation}
+      />
+    );
   return (
     <ReadyOverview
       key={viewStateKey(namespace, spaceId)}
@@ -453,16 +487,11 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
       </Menu>
     );
   const heading = (
-    <PageHeader
-      className={css.header}
-      title={
-        <span className={css.title}>
-          {!props.phone && isReleased("space_looks", navigation.released) && (
-            <Tile {...props.mark} size="sm" />
-          )}
-          {props.title}
-        </span>
-      }
+    <OverviewHeading
+      title={props.title}
+      mark={props.mark}
+      phone={props.phone}
+      navigation={navigation}
     />
   );
   const canvas = (

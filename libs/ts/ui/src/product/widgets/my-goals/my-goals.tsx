@@ -1,7 +1,7 @@
 "use client";
 
 import { CircleDashed, Target } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Icon } from "../../../icon";
 import { CountStrip } from "../../../patterns/count-strip";
 import {
@@ -50,6 +50,8 @@ export type GoalWidgetProps = Omit<
   showSpace?: boolean;
   phoneRows?: number;
   defaultOrder?: GoalWidgetOrder;
+  /** Replaces the ring and the health counts; receives the goals in scope. */
+  healthFigure?: (goals: readonly GoalWidgetGoal[]) => ReactNode;
 };
 
 type SeeAllTarget =
@@ -57,7 +59,7 @@ type SeeAllTarget =
 
 export type MyGoalsProps = Omit<
   GoalWidgetProps,
-  "title" | "marker" | "showSpace" | "phoneRows" | "seeAll"
+  "title" | "marker" | "showSpace" | "phoneRows" | "seeAll" | "healthFigure"
 > & {
   /** Supply the viewer's ID when the input includes other owners' goals. */
   ownerId?: string;
@@ -102,7 +104,7 @@ function scopedGoals(
   return goals.filter(({ space }) => space && ids.has(space.id));
 }
 
-export function GoalHealthCounts({
+function GoalHealthCounts({
   counts,
 }: {
   counts: Record<GoalWidgetHealth, number>;
@@ -172,6 +174,7 @@ export function GoalWidget({
   showSpace = true,
   phoneRows = 3,
   defaultOrder = "health",
+  healthFigure,
   scope,
   menu,
   ...props
@@ -204,7 +207,9 @@ export function GoalWidget({
       : state;
   const body = total > 0 && (
     <div className={styles.body}>
-      {compact ? (
+      {healthFigure ? (
+        healthFigure(scoped)
+      ) : compact ? (
         <GoalHealthCounts counts={counts} />
       ) : (
         <GoalRing {...counts} total={total} />

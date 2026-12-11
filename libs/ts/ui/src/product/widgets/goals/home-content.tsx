@@ -3,6 +3,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@lorebay/ui/tooltip";
 import { useState, type ReactNode } from "react";
 
 import { CheckPipsTrack, type CheckPipState } from "@lorebay/ui/check-pips";
+import { HealthFigure, type DirectorySpace } from "@lorebay/ui/space-card";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { CopyButton } from "@lorebay/ui/copy-button";
 import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
@@ -16,7 +17,6 @@ import {
   type OpenRecord,
   type WidgetRequest,
 } from "@lorebay/ui/widget-content";
-import { GoalHealthCounts } from "../my-goals/my-goals";
 const pipWords = {
   passed: "passed",
   says: "claimed pass",
@@ -27,6 +27,16 @@ const pipWords = {
   proposed: "proposed",
 };
 type CheckState = CheckPipState;
+
+// A goal with no health yet isn't here, so only the total counts it.
+const healths = new Map<string, DirectorySpace["goals"][number]>([
+  ["off", "off-track"],
+  ["blocked", "blocked"],
+  ["risk", "at-risk"],
+  ["missing", "update-missing"],
+  ["on", "on-track"],
+  ["proposed", "proposed"],
+]);
 
 function DateLeft({ due, day }: { due?: string; day: string }) {
   if (!due) return null;
@@ -127,20 +137,7 @@ export function HomeGoals({
             : "You own no goals yet"}
       </p>
     );
-  const compactSpace = phone && variant === "check-progress";
-  const counts = { off: 0, risk: 0, on: 0 };
-  if (compactSpace) {
-    for (const { state } of goals) {
-      if (state === "off" || state === "risk" || state === "on")
-        counts[state]++;
-    }
-  }
-  const firstGoal = compactSpace
-    ? (goals.find(({ state }) => state === "off") ??
-      goals.find(({ state }) => state === "risk") ??
-      goals[0])
-    : undefined;
-  const visibleGoals = (firstGoal ? [firstGoal] : goals).slice(0, limit);
+  const visibleGoals = goals.slice(0, limit);
   const list = (
     <ul
       className={css.goalList}
@@ -296,12 +293,15 @@ export function HomeGoals({
       })}
     </ul>
   );
-  return compactSpace ? (
-    <>
-      <GoalHealthCounts counts={counts} />
+  if (variant !== "check-progress") return list;
+  return (
+    <div className={css.goalsByHealth}>
+      <HealthFigure
+        mode="bar"
+        goals={goals.flatMap(({ state }) => healths.get(state) ?? [])}
+        total={goals.length}
+      />
       {list}
-    </>
-  ) : (
-    list
+    </div>
   );
 }

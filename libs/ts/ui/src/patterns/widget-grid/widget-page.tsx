@@ -228,10 +228,12 @@ function Columns({
         hidden={!lift}
         aria-hidden="true"
       />
-      <VisuallyHidden id={instructions}>
-        Press Space or Enter to lift, then use arrows to move. Press Space or
-        Enter to drop, or Escape to cancel.
-      </VisuallyHidden>
+      {edit && (
+        <VisuallyHidden id={instructions}>
+          Press Space or Enter to lift, then use arrows to move. Press Space or
+          Enter to drop, or Escape to cancel.
+        </VisuallyHidden>
+      )}
       <VisuallyHidden role="status">{announcement}</VisuallyHidden>
     </div>
   );

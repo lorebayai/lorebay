@@ -4,6 +4,8 @@
   min-inline-size: 0;
   align-items: start;
   position: relative;
+  /* On touch, a tray's actions have a z-index that would paint over a phone's open side panel. */
+  isolation: isolate;
 }
 
 .page {

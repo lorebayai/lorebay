@@ -104,6 +104,7 @@ function OverviewGoals({ phone = false }: { phone?: boolean }) {
         variant="check-progress"
         detail
         phone={phone}
+        limit={phone ? 1 : undefined}
         day="2026-11-25"
         spaces={world.spaces.map(({ id, name }) => ({
           id,

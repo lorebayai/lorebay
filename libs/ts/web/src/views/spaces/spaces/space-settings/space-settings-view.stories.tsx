@@ -89,6 +89,16 @@ export const AdvancedPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const HealthThresholds: Story = {
+  name: "Advanced with health thresholds",
+  args: { state: "health-thresholds" },
+};
+
+export const ResetLongValue: Story = {
+  name: "Reset beside a long value",
+  args: { state: "reset-long-value" },
+};
+
 export const Agents: Story = {
   name: "Connect a tool",
   args: { state: "agents" },
