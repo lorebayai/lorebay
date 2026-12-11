@@ -128,7 +128,7 @@ function EventTarget({
 
 function EventsLoading() {
   return (
-    <div role="status" aria-busy="true">
+    <div role="status">
       <VisuallyHidden>Loading audit events…</VisuallyHidden>
       <Delayed className={styles.events}>
         {[1, 2, 3, 4].map((row) => (
@@ -194,8 +194,10 @@ export function AuditLogView({
   }
 
   const count = "count" in page ? page.count : undefined;
-  const lastReachable =
-    "hasNext" in page ? page.number + Number(page.hasNext) : page.count;
+  const lastReachable = Math.max(
+    page.number,
+    "hasNext" in page ? page.number + Number(page.hasNext) : page.count,
+  );
   const options = auditChoices(events);
   const visible = newestAuditEvents(events);
   const range = filters.range ?? { from: null, to: today, preset: "all-time" };
