@@ -278,6 +278,12 @@
   max-height: var(--select-search-list-height);
 }
 
+.content[data-wrap] .itemLabel {
+  padding-block: 6px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .content :is(.groupLabel, :global([data-slot="select-group-label"])) {
   padding: 6px var(--space-xs) var(--space-2xs);
   color: var(--color-on-surface-muted);

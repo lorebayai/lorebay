@@ -2,6 +2,12 @@
   --select-width: 100%;
 }
 
+.choice .choiceValue {
+  padding-block: var(--space-2xs);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .choice[data-wide] {
   min-block-size: var(--space-control-lg);
 }

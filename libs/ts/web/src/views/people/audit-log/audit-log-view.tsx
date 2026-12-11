@@ -1,8 +1,9 @@
 "use client";
 
 import { AuditActor } from "@lorebay/ui/audit-row";
-import { Button } from "@lorebay/ui/button";
 import { DateRangePicker, type DateRangeValue } from "@lorebay/ui/date-picker";
+import { Delayed } from "@lorebay/ui/delayed";
+import { Link } from "@lorebay/ui/link";
 import {
   Pagination,
   PaginationItem,
@@ -11,17 +12,29 @@ import {
   PaginationPrevious,
 } from "@lorebay/ui/pagination";
 import { SettingsHandoff } from "@lorebay/ui/settings-layout";
+import { Skeleton } from "@lorebay/ui/skeleton";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { Monitor } from "lucide-react";
-import { useContext, useId } from "react";
+import { useContext, useId, useRef } from "react";
 import { FrameWebBase } from "../../../shell/app-frame";
 import { Choice } from "../../../shell/dialog-parts";
-import { followRouteLink } from "../../../shell/route-navigation";
+import {
+  allowedRouteHref,
+  followRouteLink,
+  type RouteNavigation,
+} from "../../../shell/route-navigation";
+import {
+  NoListMatches,
+  OfflineNotice,
+  PageListState,
+} from "../../../shell/state-view";
 import {
   counted,
+  followPeopleLink,
   formatCount,
   peopleHref,
   peopleText,
+  type MembersAvailability,
   type PeopleNamespace,
   type PeopleNavigation,
 } from "../members/model";
@@ -35,10 +48,12 @@ import {
   type AuditFilterChoice,
   type AuditFilters,
   type AuditHidden,
+  type AuditTarget,
 } from "./model";
 import styles from "./audit-log-view.module.css";
 
-export interface AuditLogViewProps extends PeopleNavigation {
+export interface AuditLogViewProps
+  extends PeopleNavigation, Pick<RouteNavigation, "permissions" | "spaces"> {
   namespace: PeopleNamespace;
   phone?: boolean;
   /** The authorized page and aggregate after the caller applies filters and then the cursor. */
@@ -53,7 +68,9 @@ export interface AuditLogViewProps extends PeopleNavigation {
   today: DateRangeValue["to"];
   page: { number: number } & ({ count: number } | { hasNext: boolean });
   onPageChange: (page: number) => void;
-  onExport: (filters: AuditFilters) => void;
+  /** Loading and failed replace the events, so pass them only while none are at hand. */
+  availability?: MembersAvailability;
+  onRetry?: () => void;
   /** Whether the reader may read the org settings index. */
   canReadSettings: boolean;
   /** Opens the eligible settings index in the current layout. */
@@ -78,9 +95,53 @@ function filterChoices(
     { value: "", label: any },
     ...choices.map(({ value, label }) => ({ value, label: peopleText(label) })),
     ...(value && !choices.some((choice) => choice.value === value)
-      ? [{ value, label: "Current filter" }]
+      ? [{ value, label: peopleText(value) }]
       : []),
   ];
+}
+
+function EventTarget({
+  target,
+  base,
+  navigation,
+}: {
+  target: AuditTarget;
+  base: string;
+  navigation: RouteNavigation;
+}) {
+  const href = allowedRouteHref(base, navigation, target.href);
+  const words = auditTarget(target);
+  if (!href) return words;
+  return (
+    <Link
+      variant="prose"
+      href={href}
+      onClick={(event) => {
+        followPeopleLink(event, href, navigation.onNavigate);
+      }}
+    >
+      {words}
+    </Link>
+  );
+}
+
+function EventsLoading() {
+  return (
+    <div role="status">
+      <Delayed className={styles.events}>
+        <VisuallyHidden>Loading audit events…</VisuallyHidden>
+        {[1, 2, 3, 4].map((row) => (
+          <div className={styles.event} key={row}>
+            <Skeleton className={styles.loadingTime} />
+            <div className={styles.loadingActor}>
+              <Skeleton shape="circle" className={styles.loadingMark} />
+              <Skeleton className={styles.loadingWords} />
+            </div>
+          </div>
+        ))}
+      </Delayed>
+    </div>
+  );
 }
 
 export function AuditLogView({
@@ -95,15 +156,16 @@ export function AuditLogView({
   today,
   page,
   onPageChange,
-  onExport,
+  availability = "ready",
+  onRetry,
   canReadSettings,
   onBack,
   webBase,
   ...navigation
 }: AuditLogViewProps) {
   const frameBase = useContext(FrameWebBase);
-  const heading = useId();
   const dateLabel = useId();
+  const whoChoice = useRef<HTMLDivElement>(null);
   if (phone) {
     const back =
       canReadSettings &&
@@ -129,36 +191,73 @@ export function AuditLogView({
   }
 
   const count = "count" in page ? page.count : undefined;
-  const lastReachable =
-    "hasNext" in page ? page.number + Number(page.hasNext) : page.count;
+  const lastReachable = Math.max(
+    page.number,
+    "hasNext" in page ? page.number + Number(page.hasNext) : page.count,
+  );
   const options = auditChoices(events);
   const visible = newestAuditEvents(events);
   const range = filters.range ?? { from: null, to: today, preset: "all-time" };
+  const narrowed = Boolean(
+    filters.person ||
+    filters.kind ||
+    filters.actor ||
+    (filters.range &&
+      (range.from !== null ||
+        range.to !== today ||
+        range.preset !== "all-time")),
+  );
+  const ready = availability === "ready" || availability === "stale";
+  const privateCount = hidden && hidden.events > 0 && (
+    <p className={styles.hiddenEvents}>
+      <bdi>
+        {counted(hidden.events, "event")} in{" "}
+        {counted(hidden.private_spaces, "private space")}
+      </bdi>
+    </p>
+  );
+  const after =
+    visible.length > 0 ? (
+      privateCount
+    ) : page.number > 1 || privateCount ? (
+      <div className={styles.log} role="status">
+        {page.number > 1 && (
+          <p className={styles.hiddenEvents}>No events on this page</p>
+        )}
+        {privateCount}
+      </div>
+    ) : narrowed ? (
+      <NoListMatches
+        message="No match"
+        onClear={() => {
+          whoChoice.current?.querySelector("button")?.focus();
+          onFiltersChange({});
+        }}
+      />
+    ) : (
+      <div role="status">
+        <PageListState
+          title="No events yet"
+          line="Changes people and agents make here show up with who made them."
+        />
+      </div>
+    );
   return (
-    <section className={styles.log} aria-labelledby={heading}>
-      <header className={styles.header}>
-        <h2 id={heading}>Audit log</h2>
-        <Button
-          type="button"
-          variant="secondary"
-          onClick={() => {
-            onExport(filters);
-          }}
-        >
-          Export CSV
-        </Button>
-      </header>
+    <section className={styles.log} aria-label="Audit log">
+      {availability === "stale" && <OfflineNotice onRetry={onRetry} />}
       <div
         className={styles.filters}
         role="group"
         aria-label="Audit log filters"
       >
-        <div className={styles.choice}>
+        <div className={styles.choice} ref={whoChoice}>
           <Choice
             label="Who"
+            named
+            search="Find a person"
             value={filters.person ?? ""}
             choices={filterChoices(
-              "Who: Anyone",
+              "Anyone",
               filters.person,
               who ?? options.who,
             )}
@@ -170,9 +269,11 @@ export function AuditLogView({
         <div className={styles.choice}>
           <Choice
             label="What"
+            named
+            search="Find a change"
             value={filters.kind ?? ""}
             choices={filterChoices(
-              "What: Any change",
+              "Any change",
               filters.kind,
               what ?? options.what,
             )}
@@ -211,37 +312,48 @@ export function AuditLogView({
           }}
         />
       </div>
-      {visible.length > 0 && (
+      {availability === "loading" && <EventsLoading />}
+      {availability === "failed" && (
+        <PageListState
+          pose="error"
+          title="The audit log couldn’t load"
+          line="Try again to see who did what."
+          action={{
+            label: "Try again",
+            onClick: () => {
+              whoChoice.current?.querySelector("button")?.focus();
+              if (onRetry) onRetry();
+              else window.location.reload();
+            },
+          }}
+        />
+      )}
+      {ready && visible.length > 0 && (
         <ol className={styles.events} aria-label="Audit events">
           {visible.map((event) => (
             <li className={styles.event} key={event.event_id}>
               <time dateTime={event.occurred_at}>
-                {auditDate(event.occurred_at)}
+                {auditDate(event.occurred_at, today)}
               </time>
-              <div className={styles.summary}>
-                <AuditActor actor={auditActor(event.actor)} />
-                <span>
-                  {peopleText(event.action)}
-                  {event.target && ` · ${auditTarget(event.target)}`}
-                </span>
-              </div>
+              <AuditActor actor={auditActor(event.actor)}>
+                {`\u00a0· ${peopleText(event.action)}`}
+                {event.target && (
+                  <>
+                    {"\u00a0· "}
+                    <EventTarget
+                      target={event.target}
+                      base={webBase ?? frameBase}
+                      navigation={{ ...navigation, namespace: namespace.slug }}
+                    />
+                  </>
+                )}
+              </AuditActor>
             </li>
           ))}
         </ol>
       )}
-      {hidden && hidden.events > 0 ? (
-        <p className={styles.hiddenEvents}>
-          {counted(hidden.events, "event")} in{" "}
-          {counted(hidden.private_spaces, "private space")}
-        </p>
-      ) : (
-        visible.length === 0 && (
-          <p className={styles.hiddenEvents} role="status">
-            No audit events
-          </p>
-        )
-      )}
-      {lastReachable > 1 && (
+      {ready && after}
+      {ready && lastReachable > 1 && (
         <Pagination
           className={styles.pager}
           aria-label="Audit log pages"
@@ -261,9 +373,11 @@ export function AuditLogView({
                 />
               </PaginationItem>
               <li className={styles.pageCount} aria-live="polite">
-                {count === undefined
-                  ? `Page ${formatCount.format(page)}`
-                  : `${formatCount.format(page)} of ${formatCount.format(count)}`}
+                <bdi>
+                  {count === undefined || count < page
+                    ? `Page ${formatCount.format(page)}`
+                    : `${formatCount.format(page)} of ${formatCount.format(count)}`}
+                </bdi>
               </li>
               <PaginationItem>
                 <PaginationNext
