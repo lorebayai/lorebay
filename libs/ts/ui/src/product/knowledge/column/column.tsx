@@ -166,7 +166,7 @@ export interface ColumnProps {
   items: readonly TrailItem[];
   root?: boolean;
   chosen?: string;
-  /** Goes up each time an entry opens, so a column paged away shows it again. */
+  /** Goes up when the open entry is opened again, so a column paged away shows it. */
   opened?: number;
   phone?: boolean;
   tight?: boolean;
@@ -221,21 +221,23 @@ export function Column({
   });
   const changed = paging.chosen !== chosen || paging.opened !== opened;
   const follows = changed || paging.follows;
-  const page = (follows ? own : undefined) ?? paging.page;
+  const page = Math.min(
+    (follows ? own : undefined) ?? paging.page,
+    Math.max(0, pages - 1),
+  );
   // An opened entry brings its page; closing one, or opening a folder, keeps the page shown.
   if (changed || page !== paging.page)
     setPaging({ chosen, opened, page, follows });
-  const activePage = Math.min(Math.max(0, pages - 1), page);
   const visible = [
     ...folders,
-    ...entries.slice(activePage * pageSize, (activePage + 1) * pageSize),
+    ...entries.slice(page * pageSize, (page + 1) * pageSize),
   ];
 
   useLayoutEffect(() => {
     if (!paged.current) return;
     paged.current = false;
     firstEntry.current?.scrollIntoView({ block: phone ? "start" : "nearest" });
-  }, [activePage, phone]);
+  }, [page, phone]);
 
   function move(event: KeyboardEvent<HTMLElement>) {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
@@ -341,7 +343,7 @@ export function Column({
           aria-label={`${name} pages`}
           size="compact"
           labels={pageLabels}
-          page={activePage + 1}
+          page={page + 1}
           pageSize={pageSize}
           total={entries.length}
           onPageChange={(page) => {

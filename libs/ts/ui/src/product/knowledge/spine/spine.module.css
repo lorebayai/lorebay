@@ -77,8 +77,14 @@
   flex: 1 0 auto;
   max-inline-size: max(60%, calc(100% - 80px));
   justify-content: space-between;
+  padding-block: var(--space-xs);
   border-inline-end: 0;
   font: var(--type-headline-sm);
+}
+
+.level[aria-current] .label {
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .level small {

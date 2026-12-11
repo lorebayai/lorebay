@@ -48,8 +48,7 @@ export function PathBar({
   const location = levels.map(({ id }) => id).join("/");
   useLayoutEffect(() => {
     const element = ref.current;
-    const current = element?.lastElementChild;
-    if (!element || !current) return;
+    if (!element) return;
     const pin = () => {
       const rtl = getComputedStyle(element).direction === "rtl";
       element.scrollLeft = element.scrollWidth * (rtl ? -1 : 1);
@@ -57,7 +56,7 @@ export function PathBar({
     pin();
     const observer = new ResizeObserver(pin);
     observer.observe(element);
-    observer.observe(current);
+    for (const level of element.children) observer.observe(level);
     return () => {
       observer.disconnect();
     };
@@ -68,7 +67,9 @@ export function PathBar({
         const className = cx(styles.level, coverColors(folder.hue));
         return depth === levels.length - 1 ? (
           <span key={folder.id} className={className} aria-current="page">
-            <span className={styles.label}>{folder.name}</span>
+            <span className={styles.label} dir="auto">
+              {folder.name}
+            </span>
             <small>{count}</small>
           </span>
         ) : (
@@ -82,7 +83,9 @@ export function PathBar({
               onStep(depth, event.detail === 0);
             }}
           >
-            <span className={styles.label}>{folder.name}</span>
+            <span className={styles.label} dir="auto">
+              {folder.name}
+            </span>
           </button>
         );
       })}

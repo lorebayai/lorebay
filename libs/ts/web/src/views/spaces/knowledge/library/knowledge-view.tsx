@@ -351,7 +351,7 @@ function KnowledgeLibrary(
   function onEntry(id: string) {
     const address = entryAddress(root, id);
     if (address) {
-      setOpened((count) => count + 1);
+      if (id === location.entryId) setOpened((count) => count + 1);
       if (id !== location.entryId || query) focus.current = { id };
       if (query) onQuery("");
       const projected = at.entries.find(
