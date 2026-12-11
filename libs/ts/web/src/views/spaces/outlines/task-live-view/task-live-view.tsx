@@ -23,6 +23,7 @@ import {
 import { matchedQuestion, taskResultFor } from "../../tasks/task-page/model";
 
 import { Button } from "@lorebay/ui/button";
+import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { DialogClose } from "@lorebay/ui/dialog";
 import { FullScreenView } from "@lorebay/ui/full-screen-view";
 import {
@@ -1119,6 +1120,12 @@ function ScopedTaskLive(
       {notice.label}
     </Link>
   );
+  const noticeContent = notice && (
+    <>
+      {notice.text}
+      {phone && <> {noticeAction}</>}
+    </>
+  );
   const panelProps = {
     ...props,
     actor,
@@ -1230,10 +1237,13 @@ function ScopedTaskLive(
             <OfflineNotice onRetry={props.onRetry} />
           ) : notice && !loading ? (
             <div className={css.notice} data-phone={phone || undefined}>
-              <Notice>
-                {notice.text}
-                {phone && <> {noticeAction}</>}
-              </Notice>
+              {!paused && scene.notice?.kind === "read-only" ? (
+                <CapabilityLine cause="read-only">
+                  {noticeContent}
+                </CapabilityLine>
+              ) : (
+                <Notice>{noticeContent}</Notice>
+              )}
               {!phone && noticeAction}
             </div>
           ) : undefined

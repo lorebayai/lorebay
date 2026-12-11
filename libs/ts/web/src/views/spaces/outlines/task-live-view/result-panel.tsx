@@ -6,7 +6,7 @@ import { Pip, RecordList, RecordRow } from "@lorebay/ui/goal-live-road";
 import { StatusLabel, type StatusLabelValue } from "@lorebay/ui/status-label";
 import { useLayoutEffect, useRef, useState } from "react";
 import { ResultVerdictActions } from "../../requests/waiting-on-you/result-verdict";
-import { Notice } from "@lorebay/ui/notice";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { ResultReview } from "../../requests/waiting-on-you/review-evidence";
 import { Pips } from "../../tasks/task-page/frame";
 import type { TaskPanelContext } from "./panel-context";
@@ -184,11 +184,13 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
               {scene.verdictReason && <p>{scene.verdictReason}</p>}
             </div>
           )}
-          {refusal?.key === editorKey && (
-            <Notice tone="danger" role="alert">
-              {refusal.words}
-            </Notice>
-          )}
+          <OutcomeLine
+            outcome={
+              refusal?.key === editorKey
+                ? { kind: "refused", message: refusal.words }
+                : undefined
+            }
+          />
           {full && (
             <ResultReview
               review={full}

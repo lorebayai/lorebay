@@ -167,6 +167,18 @@
     max(calc(var(--space-sm) + var(--space-3xs)), env(safe-area-inset-right));
 }
 
+.promptFallback {
+  margin-block-start: var(--space-xs);
+}
+
+.page > header:has(+ .headerFallback) {
+  margin-block-end: var(--space-xs);
+}
+
+.headerFallback {
+  margin-block-end: var(--space-lg);
+}
+
 .page[data-phone] .empty {
   padding-block-start: var(--space-md);
 }
@@ -176,10 +188,12 @@
 }
 
 .readOnlyLine {
-  margin: 0;
   padding-block: var(--space-xs);
   border-block: var(--space-border) solid var(--color-outline-subtle);
-  font: var(--type-body-md);
+}
+
+.page:not([data-phone]) .readOnlyLine {
+  margin-block-end: var(--space-md);
 }
 
 .counts {
@@ -222,12 +236,15 @@
 
 .recordActions {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
   justify-content: end;
 }
 
 .recordActions[data-phone] {
   display: grid;
+  align-items: stretch;
   grid-auto-rows: minmax(var(--space-2xl), auto);
   justify-content: stretch;
-  gap: var(--space-xs);
 }

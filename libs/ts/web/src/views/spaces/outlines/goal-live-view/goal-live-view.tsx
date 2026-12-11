@@ -118,10 +118,10 @@ export function GoalLiveView(props: GoalLiveViewProps) {
     return (
       <AddressStateView state="no-access" phone={props.phone} onBack={back} />
     );
-  const writable =
-    !!navigation.permissions?.has("write_content") &&
-    !scene.surface &&
-    !scene.offlineWithData;
+  const mayWrite =
+    !!navigation.permissions?.has("write_content") && !scene.surface;
+  const online = !scene.offlineWithData;
+  const writable = mayWrite && online;
   const link = (href?: string) =>
     allowedRouteHref(base, navigation, href, undefined, { spaceId });
   const projectAsks = (asks: readonly Ask[]) =>
@@ -320,15 +320,16 @@ export function GoalLiveView(props: GoalLiveViewProps) {
   const held = props.heldAnswers?.filter(
     ({ answer }) => !!answer.optionId && scopedAnswer(answer),
   );
-  const canDecide = (id: string) => {
+  const mayDecide = (id: string) => {
     const current = currentRequests.get(id);
     return (
-      writable &&
+      mayWrite &&
       !!current &&
       props.canDecide(id) &&
       (current.request.kind !== "Question" || !!subjectFor(current))
     );
   };
+  const canDecide = (id: string) => online && mayDecide(id);
   const retryHref = link(scene.availabilityAction?.href);
   const connectHref = allowedRouteHref(
     base,
@@ -454,7 +455,8 @@ export function GoalLiveView(props: GoalLiveViewProps) {
       view: { ...focus, request: { ...focused, subject } },
       navigation,
       webBase: base,
-      canDecide: canDecide(focusedAsk.id) && focusedDecision.canDecide,
+      canDecide: mayDecide(focusedAsk.id) && focusedDecision.canDecide,
+      online: online && focusedDecision.online,
     };
   })();
   const tasksHref =
@@ -757,6 +759,7 @@ function LiveSurface({
 }) {
   const copy = useLiveLinkCopy(incoming.liveHref, onCopyLink);
   const [manualStandalone, setManualStandalone] = useState<string>();
+  const [standaloneCopyAttempt, setStandaloneCopyAttempt] = useState(0);
   const [earlier, setEarlier] = useState(false);
   const [mode, setMode] = useState(initialMode);
   const upstream = {
@@ -1167,6 +1170,7 @@ function LiveSurface({
         />
       ) : (
         <PageHeader
+          className={local.standaloneHeader}
           title={scene.goal}
           description={scene.status + " · " + scene.why}
           actions={
@@ -1175,7 +1179,10 @@ function LiveSurface({
                 <CopyButton
                   text={scene.liveHref}
                   label="Copy link"
+                  failureAnnouncement=""
                   onResult={(result) => {
+                    if (result === "failed")
+                      setStandaloneCopyAttempt((attempt) => attempt + 1);
                     setManualStandalone(
                       result === "failed" ? scene.liveHref : undefined,
                     );
@@ -1206,12 +1213,19 @@ function LiveSurface({
         />
       )}
       {!loading && spaceBanner}
-      {!loading && copy.manual}
+      {!loading && copy.manual && (
+        <div className={local.copyFallback} data-linked="">
+          {copy.manual}
+        </div>
+      )}
       {!loading && !scene.goalHref && manualStandalone === scene.liveHref && (
-        <ManualCopy
-          label="Live view link to copy by hand"
-          value={manualStandalone}
-        />
+        <div className={local.copyFallback}>
+          <ManualCopy
+            key={standaloneCopyAttempt}
+            label="Live view link to copy by hand"
+            value={manualStandalone}
+          />
+        </div>
       )}
       {catchUpData && (
         <CatchUp

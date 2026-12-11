@@ -968,9 +968,12 @@ export const TaskDeclineDuplicate: Story = {
     const decisions = within(
       page.getByRole("complementary", { name: "Task facts and decisions" }),
     );
-    await expect(await decisions.findByRole("alert")).toHaveTextContent(
-      "Choose a reason and enter another task in this space for a duplicate.",
-    );
+    await expect(
+      await decisions.findByText(
+        "Choose a reason and enter another task in this space for a duplicate.",
+        { selector: "[data-outcome='refused'] *" },
+      ),
+    ).toBeVisible();
     await expect(receipt).toHaveTextContent("No Task review recorded");
     await userEvent.clear(duplicate);
     await userEvent.type(duplicate, "T-22");

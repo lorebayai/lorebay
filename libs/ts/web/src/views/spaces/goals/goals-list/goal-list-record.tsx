@@ -1,5 +1,6 @@
 "use client";
 
+import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { CheckPipsTrack } from "@lorebay/ui/check-pips";
 import {
   Disclosure,
@@ -133,6 +134,7 @@ export interface GoalListRecordProps {
   reader: string;
   waiting?: WaitingAction;
   unavailable?: string;
+  offline: boolean;
   requester?: ReactNode;
   openCheck?: string;
   openUpdates?: boolean;
@@ -147,6 +149,7 @@ export function GoalListRecord({
   reader,
   waiting,
   unavailable,
+  offline,
   requester,
   openCheck,
   openUpdates,
@@ -227,7 +230,14 @@ export function GoalListRecord({
             detail: (
               <>
                 {keepTogether(`Asked ${request.age} ago`)}
-                {unavailable && <p>{unavailable}</p>}
+                {unavailable &&
+                  (offline ? (
+                    <p>{unavailable}</p>
+                  ) : (
+                    <CapabilityLine cause="read-only">
+                      {unavailable}
+                    </CapabilityLine>
+                  ))}
               </>
             ),
             openLabel: "Review",

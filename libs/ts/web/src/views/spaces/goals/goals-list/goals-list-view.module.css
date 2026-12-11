@@ -23,8 +23,9 @@
   margin-block-end: var(--space-md);
 }
 .readOnlyLine {
-  margin: 0;
-  font: var(--type-body-md);
+  padding-block: var(--space-xs);
+  border-block: var(--space-border) solid var(--color-outline-subtle);
+  margin-block-end: var(--space-md);
 }
 .list {
   --row-status-width: min(25%, 7rem);

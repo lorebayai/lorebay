@@ -1024,7 +1024,6 @@ function GoalOutlineStory({
     return (
       !!candidate &&
       !scene.surface &&
-      !scene.offlineWithData &&
       !scene.ended &&
       scene.role !== "viewer" &&
       (candidate.request.goalAction === "confirm"
@@ -1060,7 +1059,13 @@ function GoalOutlineStory({
       ...scene.asks,
       ...(scene.otherAsks ?? []),
     ].find((item) => item?.request.id === decision.requestId);
-    if (!ask || !canDecide(ask.id) || decision.action === "answered") return;
+    if (
+      scene.offlineWithData ||
+      !ask ||
+      !canDecide(ask.id) ||
+      decision.action === "answered"
+    )
+      return;
     if (decision.action === "confirm") {
       const evidence: ConfirmationEvidence | undefined =
         scene.confirmation?.request?.id === ask.id
@@ -1150,16 +1155,16 @@ function GoalOutlineStory({
     ? routedPinReader.access.role === "Owner" ||
       routedPinReader.access.role === "Admin"
     : scene.role === "owner";
-  const writable =
+  const mayWrite =
     !readOnly &&
     (routedPinReader?.writable ??
       (scene.role === "owner" || scene.role === "member")) &&
-    !scene.surface &&
-    !scene.offlineWithData;
+    !scene.surface;
+  const writable = mayWrite && !scene.offlineWithData;
   const navigation = sampleNavigation(
     frame,
     linked?.navigate ?? navigateLocation,
-    writable,
+    mayWrite,
   );
   const pin = useStoryRecordPin(
     goalLivePin(scene, routedPinReader?.spaceId),

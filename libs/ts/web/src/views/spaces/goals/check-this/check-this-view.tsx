@@ -14,6 +14,7 @@ import { Button } from "@lorebay/ui/button";
 import { Input } from "@lorebay/ui/input";
 import { Link } from "@lorebay/ui/link";
 import { Notice } from "@lorebay/ui/notice";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { RadioGroup, RadioOption } from "@lorebay/ui/radio-group";
 import { measure, meetsTarget, targetWords } from "@lorebay/ui/target-readings";
 import { Textarea } from "@lorebay/ui/textarea";
@@ -114,8 +115,7 @@ function ScopedCheckThis({
   const [verdict, setVerdict] = useState<Verdict>();
   const [formError, setFormError] = useState<string>();
   const [dismissedError, setDismissedError] = useState<string>();
-  const visibleError =
-    formError ?? (error !== dismissedError ? error : undefined);
+  const refusal = error !== dismissedError ? error : undefined;
   if (version !== proofVersion) {
     setVersion(proofVersion);
     setVerdict(undefined);
@@ -301,10 +301,16 @@ function ScopedCheckThis({
           </div>
           {file && <p>{file.name}</p>}
         </div>
-        {visibleError && (
+        {formError ? (
           <Notice tone="danger" role="alert">
-            {visibleError}
+            {formError}
           </Notice>
+        ) : (
+          <OutcomeLine
+            outcome={
+              refusal ? { kind: "refused", message: refusal } : undefined
+            }
+          />
         )}
       </form>
     </DecisionShell>
