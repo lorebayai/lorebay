@@ -838,8 +838,8 @@ function Storage({ size, phone, preview, scope, data, order }: BodyProps) {
   const [space] = scope ?? [];
   const breakdown =
     space && scope?.length === 1
-      ? (order === "goal" ? goalBreakdowns : breakdowns).find((entry) =>
-          entry.spaceIds.includes(space),
+      ? (order === "goal" ? goalBreakdowns : breakdowns).find(
+          ({ spaceIds }) => spaceIds.length === 1 && spaceIds[0] === space,
         )
       : undefined;
   return (

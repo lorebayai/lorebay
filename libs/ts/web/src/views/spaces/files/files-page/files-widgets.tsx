@@ -1,13 +1,11 @@
 import { Icon } from "@lorebay/ui/icon";
-import { CopyButton } from "@lorebay/ui/copy-button";
 import type { EvidenceForChecksProps } from "@lorebay/ui/evidence-for-checks";
 import type { PinnedRecord } from "@lorebay/ui/pinned";
 import { LatestResultsSample } from "@lorebay/ui/latest-results";
-import { ManualCopy } from "@lorebay/ui/manual-copy";
 import type { StorageProps, StorageUsage } from "@lorebay/ui/storage";
 import { Rows } from "@lorebay/ui/widget-content";
 import { ChevronRight, Link2 } from "lucide-react";
-import { useState } from "react";
+import { PromptCopyAction } from "../../prompt-copy-action";
 
 type FileRow = { id: string; title: string; note?: string; open?: () => void };
 export type FileWidgetData = {
@@ -43,7 +41,13 @@ export function FileWidgetBody({
           <LatestResultsSample />
           <p>Your agents’ results show here.</p>
           {content.prompt && (
-            <FilePromptCopy key={content.prompt} prompt={content.prompt} />
+            <PromptCopyAction
+              text={content.prompt}
+              label="Copy a prompt for your agent"
+              size="page-action"
+              variant="primary"
+              fallbackLabel="File prompt"
+            />
           )}
         </>
       );
@@ -69,28 +73,4 @@ export function FileWidgetBody({
     default:
       return null;
   }
-}
-
-function FilePromptCopy({ prompt }: { prompt: string }) {
-  const [manual, setManual] = useState({ attempt: 0, shown: false });
-  return (
-    <>
-      <CopyButton
-        text={prompt}
-        label="Copy a prompt for your agent"
-        size="page-action"
-        variant="primary"
-        failureAnnouncement=""
-        onResult={(result) => {
-          setManual(({ attempt }) => ({
-            attempt: result === "failed" ? attempt + 1 : attempt,
-            shown: result === "failed",
-          }));
-        }}
-      />
-      {manual.shown && (
-        <ManualCopy key={manual.attempt} value={prompt} label="File prompt" />
-      )}
-    </>
-  );
 }
