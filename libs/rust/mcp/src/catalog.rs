@@ -8,6 +8,8 @@ use lorebay_core::{
 };
 use lorebay_core::{DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE};
 
+use crate::idempotency::KEY_ARGUMENT;
+
 mod knowledge;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -106,16 +108,24 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
     ]
 }
 
+const KEY_DESCRIPTION: &str =
+    " Pass a new UUID as idempotency_key: the same call with the same key writes once.";
+
 fn tool(
     name: ToolName,
     description: &'static str,
-    properties: Value,
+    mut properties: Value,
     required: &[&str],
     read_only: bool,
 ) -> (ToolName, Tool) {
+    let mut description = description.to_owned();
+    if !read_only {
+        properties[KEY_ARGUMENT] = json!({"type":"string", "format":"uuid"});
+        description.push_str(KEY_DESCRIPTION);
+    }
     let schema = JsonObject::from_iter([
         ("type".into(), json!("object")),
-        ("properties".into(), json!(properties)),
+        ("properties".into(), properties),
         ("required".into(), json!(required)),
         ("additionalProperties".into(), json!(false)),
     ]);
