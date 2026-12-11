@@ -70,7 +70,7 @@ import {
 import styles from "./agents-registry-view.module.css";
 
 type RegistryPage = AgentRosterPage & {
-  /** Choices span the authorized registry, including choices absent from this slice. */
+  /** Choices span the authorized registry, including those absent from this slice; empty only when the org has no agent. */
   choices: RegistryChoices;
   counts?: RegistryCounts;
 };
@@ -103,6 +103,7 @@ export type AgentsRegistryViewProps = {
     preview: (
       agents: readonly RegistryTarget[],
     ) => Promise<RegistryDisconnectPreview>;
+    /** Resolves with every answer that came back, leaving out agents with none; a rejection means none for any agent. */
     confirm: (
       agents: readonly RegistryTarget[],
     ) => Promise<readonly RegistryDisconnectResult[]>;
@@ -534,7 +535,7 @@ function RegistryScope({
   const selected = picked.flatMap((agent) => {
     const current =
       agents.find(({ id }) => id === agent.id) ??
-      (page ? withReceipt(agent) : undefined);
+      (page || !shown ? withReceipt(agent) : undefined);
     return current && !current.disconnected ? [current] : [];
   });
   const known = [...agents, ...picked];
