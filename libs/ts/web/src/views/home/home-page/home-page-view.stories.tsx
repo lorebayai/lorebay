@@ -954,10 +954,11 @@ export const StorageByGoal: Story = {
       "Crew launch goal",
     );
     const rows = canvas.getAllByRole("listitem");
-    await expect(rows).toHaveLength(3);
+    await expect(rows).toHaveLength(4);
     await expect(rows[0]).toHaveTextContent(`${goal.name}26 GB`);
     await expect(rows[1]).toHaveTextContent("Crew launch webinar16 GB");
     await expect(rows[2]).toHaveTextContent("Files outside a goal11 GB");
+    await expect(rows[3]).toHaveTextContent("Other spaces147 GB");
   },
 };
 

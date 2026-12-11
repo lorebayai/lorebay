@@ -1,5 +1,6 @@
 export {
   Storage,
+  shownStorage,
   type StorageBreakdown,
   type StorageProjection,
   type StorageProps,

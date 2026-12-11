@@ -25,7 +25,11 @@ import { HomeLatestResults, type ResultCard } from "@lorebay/ui/latest-results";
 import { HomeLiveNow, type LiveReading } from "@lorebay/ui/live-now";
 import type { PinnedProps, PinnedRecord } from "@lorebay/ui/pinned";
 import { StatFigure } from "@lorebay/ui/stat-figure";
-import { HomeStorage, type StorageProps } from "@lorebay/ui/storage";
+import {
+  HomeStorage,
+  shownStorage,
+  type StorageProps,
+} from "@lorebay/ui/storage";
 import { HomeThisWeek } from "@lorebay/ui/this-week";
 import {
   Agent,
@@ -43,7 +47,7 @@ import {
   type WidgetContentProps,
 } from "@lorebay/ui/widget-content";
 import { BookOpen, Link2Off, Radio, Target } from "lucide-react";
-import type { ComponentProps, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { healthWords, linkedRequests, requestHref } from "./model";
 import { PinUndoScope, usePinUndoFeedback } from "../../../shell/pin-undo";
 
@@ -111,10 +115,7 @@ export type HomeSecondaryData = {
   tools: ConnectedToolsProps["records"];
   inaccessible: CantOpenProps["links"];
   storage?: Pick<StorageProps, "usage" | "breakdowns"> & {
-    goalBreakdowns?: readonly (Omit<
-      NonNullable<StorageProps["breakdowns"]>[number],
-      "parts"
-    > & { parts: NonNullable<ComponentProps<typeof HomeStorage>["parts"]> })[];
+    goalBreakdowns?: StorageProps["breakdowns"];
   };
 };
 
@@ -843,12 +844,7 @@ function Storage({ size, phone, preview, scope, data, order }: BodyProps) {
       : undefined;
   return (
     <HomeStorage
-      usage={usage}
-      parts={
-        order === "goal"
-          ? breakdown?.parts
-          : breakdown?.parts.filter(({ id }) => id !== "other")
-      }
+      {...shownStorage(usage, breakdown)}
       size={size}
       phone={phone}
       preview={preview}

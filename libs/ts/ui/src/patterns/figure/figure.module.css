@@ -183,7 +183,7 @@
   grid-area: state;
 }
 
-.content[inert] {
+.figure[data-reserved] > .content {
   visibility: hidden;
   pointer-events: none;
 }
