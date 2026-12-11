@@ -694,7 +694,7 @@ function FilesPage(
         <ConfirmDialog
           open
           {...trim}
-          confirmDisabled={trim.confirmDisabled || trimAction.pending}
+          confirmLoading={trim.confirmLoading || trimAction.pending}
           onOpenChange={(open, details) => {
             // The host closes the dialog once the trim lands, so a refusal stays readable.
             if (!open && details.reason === "action") {

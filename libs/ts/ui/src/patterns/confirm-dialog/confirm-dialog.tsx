@@ -111,6 +111,7 @@ type ConfirmDialogBodyProps = ConfirmationCase & {
   children?: ReactNode;
   confirmLabel: ReactNode;
   confirmDisabled?: boolean;
+  confirmLoading?: boolean;
   cancelLabel: ReactNode;
   tone?: "default" | "danger";
   layout?: "sectioned" | "membership-departure";
@@ -390,6 +391,7 @@ function ConfirmDialogBody(
     tone = "default",
     confirmLabel,
     confirmDisabled,
+    confirmLoading,
     cancelLabel,
     onConfirm,
   } = props;
@@ -461,6 +463,7 @@ function ConfirmDialogBody(
           ref={confirmButton}
           size="page-action"
           disabled={confirmDisabled}
+          loading={confirmLoading}
           variant={
             blocked ? "secondary" : tone === "danger" ? "danger" : "primary"
           }
