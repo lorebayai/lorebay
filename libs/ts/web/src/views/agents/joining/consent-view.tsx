@@ -286,8 +286,7 @@ function NamespaceReview({
         id={id}
         name="namespace"
         defaultValue={pick.value}
-        // After hydration, a new choice counts only once its permissions are reviewed.
-        onPicked={form.native ? pick.onChange : undefined}
+        onPicked={pick.onChange}
         disabled={disabled}
         required
       >

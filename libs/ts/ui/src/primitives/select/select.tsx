@@ -22,7 +22,10 @@ import {
   type ComponentProps,
   type ReactNode,
   useContext,
+  useEffectEvent,
   useId,
+  useLayoutEffect,
+  useRef,
   useState,
 } from "react";
 import { Icon } from "../../icon";
@@ -132,14 +135,21 @@ export function NativeSelect({
   onPicked,
   ...props
 }: NativeSelectProps) {
+  const select = useRef<HTMLSelectElement>(null);
+  const reportPick = useEffectEvent(() => {
+    if (select.current && select.current.value !== props.defaultValue)
+      onPicked?.(select.current.value);
+  });
+  // The page swaps in its styled control right after hydration, so report before that.
+  useLayoutEffect(() => {
+    reportPick();
+  }, []);
+
   return (
     <span className={styles.native}>
       <select
         {...props}
-        ref={(select) => {
-          if (select && select.value !== props.defaultValue)
-            onPicked?.(select.value);
-        }}
+        ref={select}
         className={cx(styles.trigger, className)}
         data-variant="field"
         data-size="lg"

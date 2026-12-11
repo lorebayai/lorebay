@@ -115,7 +115,7 @@
 
 .native > .chevron {
   position: absolute;
-  inset-inline-end: var(--space-xs);
+  inset-inline-end: calc(var(--space-xs) + var(--space-border));
   pointer-events: none;
 }
 

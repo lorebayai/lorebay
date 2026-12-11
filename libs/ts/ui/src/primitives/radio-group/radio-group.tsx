@@ -6,7 +6,14 @@ import {
   RadioIndicator as UiRadioIndicator,
 } from "@ui-sdk/react/radio";
 import { Lock, type LucideIcon } from "lucide-react";
-import { useId, type ComponentProps, type ReactNode } from "react";
+import {
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { Icon } from "../../icon";
 import { cx } from "../../styles/cx";
 import styles from "./radio-group.module.css";
@@ -77,14 +84,21 @@ export function NativeRadioGroup({
   ...props
 }: NativeRadioGroupProps) {
   const id = useId();
+  const group = useRef<HTMLDivElement>(null);
+  const reportPick = useEffectEvent(() => {
+    const picked =
+      group.current?.querySelector<HTMLInputElement>("input:checked")?.value;
+    if (picked !== undefined && picked !== defaultValue) onPicked?.(picked);
+  });
+  // The page swaps in its styled control right after hydration, so report before that.
+  useLayoutEffect(() => {
+    reportPick();
+  }, []);
+
   return (
     <div
       {...props}
-      ref={(group) => {
-        const picked =
-          group?.querySelector<HTMLInputElement>("input:checked")?.value;
-        if (picked !== undefined && picked !== defaultValue) onPicked?.(picked);
-      }}
+      ref={group}
       role="radiogroup"
       className={styles.group}
       data-variant="rows"
