@@ -267,11 +267,11 @@ export function MembersView({
             line="Try again to see the org’s people."
             action={{
               label: "Try again",
-              onClick:
-                onRetry ??
-                (() => {
-                  window.location.reload();
-                }),
+              onClick: () => {
+                search.current?.focus();
+                if (onRetry) onRetry();
+                else window.location.reload();
+              },
             }}
           />
         ) : (

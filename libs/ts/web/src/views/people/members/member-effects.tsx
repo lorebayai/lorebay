@@ -51,12 +51,14 @@ function stoppedEffects(impact: RemovalImpact) {
           </strong>
           {counts.length > 0 && (
             <span className={styles.effectCounts}>
-              {counts.map((count, index) => (
-                <Fragment key={count}>
-                  {index > 0 && ", "}
-                  <span>{count}</span>
-                </Fragment>
-              ))}
+              <bdi dir="ltr">
+                {counts.map((count, index) => (
+                  <Fragment key={count}>
+                    {index > 0 && ", "}
+                    <span>{count}</span>
+                  </Fragment>
+                ))}
+              </bdi>
             </span>
           )}
         </span>

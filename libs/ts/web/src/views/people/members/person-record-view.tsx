@@ -191,10 +191,21 @@ function SponsoredAgents({
   children?: ReactNode;
 }) {
   const [all, setAll] = useState(false);
+  const disclosure = useRef<HTMLButtonElement>(null);
   const agents = member.sponsoredAgents;
   const shown = all ? agents : agents.slice(0, agentsShown);
   const unlisted = member.agents - agents.length;
   const Count = phone ? "h2" : "h3";
+  useLayoutEffect(() => {
+    const button = disclosure.current;
+    if (button?.matches(":focus-visible")) {
+      button.scrollIntoView({
+        block: "nearest",
+        inline: "nearest",
+        behavior: "instant",
+      });
+    }
+  }, [all]);
   return (
     <section className={styles.memberAgents} aria-label="Sponsored agents">
       <Count>{counted(member.agents, "agent")}</Count>
@@ -227,6 +238,7 @@ function SponsoredAgents({
       )}
       {agents.length > agentsShown && (
         <Button
+          ref={disclosure}
           className={styles.allAgents}
           variant="ghost"
           size="sm"
@@ -267,6 +279,7 @@ function Record({
     webBase: suppliedNavigation.webBase ?? frameBase,
   };
   const titleId = useId();
+  const backLink = useRef<HTMLAnchorElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const picker = useRef<HTMLButtonElement>(null);
   const remove = useRef<HTMLButtonElement>(null);
@@ -646,6 +659,7 @@ function Record({
       <header className={styles.paneTitle}>
         {back && (
           <Link
+            ref={backLink}
             href={back}
             className={styles.back}
             onClick={(event) => {
@@ -680,12 +694,11 @@ function Record({
               kind: "failed",
               message: "Couldn’t load this person’s record.",
             }}
-            onRetry={
-              onRetry ??
-              (() => {
-                window.location.reload();
-              })
-            }
+            onRetry={() => {
+              backLink.current?.focus();
+              if (onRetry) onRetry();
+              else window.location.reload();
+            }}
           />
         ) : (
           <>
