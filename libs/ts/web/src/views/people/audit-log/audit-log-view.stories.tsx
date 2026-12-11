@@ -132,6 +132,8 @@ function AuditStory({
         <AuditLogView
           namespace={namespace}
           released={frame.released}
+          permissions={new Set(["read_tenant", "read_content"])}
+          spaces={frame.spaces}
           phone={phone}
           events={visible.slice((page - 1) * size, page * size)}
           hidden={hidden ? { events: hidden, private_spaces: 1 } : undefined}

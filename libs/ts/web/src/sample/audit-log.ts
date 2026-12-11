@@ -1,4 +1,5 @@
 import { person, space, world } from "@lorebay/ui/story-data";
+import { routePath } from "../routes";
 import type { AuditEvent, AuditFilters } from "../views/people/audit-log/model";
 import { weeklyReport } from "./account";
 import { requiredFixture } from "./required-fixture";
@@ -35,7 +36,14 @@ const events = [
     kind: "role",
     actor: { kind: "person", person: auditViewer },
     action: "Changed a role",
-    target: { kind: "person", person: dana },
+    target: {
+      kind: "person",
+      person: dana,
+      href: routePath("member", {
+        namespace: world.org.slug,
+        username: dana.id,
+      }),
+    },
   },
   {
     event_id: "join",
@@ -136,6 +144,62 @@ const recentAgentEvents: AuditEvent[] = [
   },
 ];
 export const auditVisibleSeed = [...events, ...recentAgentEvents];
+
+const aleksandra = {
+  id: world.worstCase.long.id,
+  name: world.worstCase.long.name,
+};
+export const auditLongEvents: AuditEvent[] = [
+  {
+    event_id: "long-agent",
+    occurred_at: "2026-11-30T09:58:00Z",
+    kind: "knowledge",
+    actor: {
+      kind: "agent",
+      agent: {
+        ...lark,
+        name: "Invoice-reconciliation-eu-west-production",
+        sponsor: { ...aleksandra, former: true },
+      },
+    },
+    action: "Proposed a Knowledge change",
+    target: { kind: "object", label: world.worstCase.spaceName },
+  },
+  {
+    event_id: "long-token",
+    occurred_at: "2026-11-30T09:31:00Z",
+    kind: "task",
+    actor: {
+      kind: "token",
+      person: aleksandra,
+      token: {
+        id: "long",
+        name: "weekly-report-for-partner-orders-outside-the-eu",
+      },
+    },
+    action: "Created a task",
+    target: {
+      kind: "object",
+      label: `${refundTask.key} ${refundTask.title}`,
+      href: routePath("task", {
+        namespace: world.org.slug,
+        space: crew.id,
+        key: refundTask.key,
+      }),
+    },
+  },
+  {
+    event_id: "last-year",
+    occurred_at: "2025-12-30T17:20:00Z",
+    kind: "member",
+    actor: {
+      kind: "person",
+      person: { id: "ana", name: world.worstCase.longNonLatinName },
+    },
+    action: "Removed a person",
+    target: { kind: "person", person: priya },
+  },
+];
 
 export function auditExportEvent(previousCount: number): AuditEvent {
   return {

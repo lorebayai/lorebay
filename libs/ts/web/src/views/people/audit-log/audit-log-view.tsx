@@ -3,6 +3,7 @@
 import { AuditActor } from "@lorebay/ui/audit-row";
 import { Button } from "@lorebay/ui/button";
 import { DateRangePicker, type DateRangeValue } from "@lorebay/ui/date-picker";
+import { Link } from "@lorebay/ui/link";
 import {
   Pagination,
   PaginationItem,
@@ -16,9 +17,14 @@ import { Monitor } from "lucide-react";
 import { useContext, useId } from "react";
 import { FrameWebBase } from "../../../shell/app-frame";
 import { Choice } from "../../../shell/dialog-parts";
-import { followRouteLink } from "../../../shell/route-navigation";
+import {
+  allowedRouteHref,
+  followRouteLink,
+  type RouteNavigation,
+} from "../../../shell/route-navigation";
 import {
   counted,
+  followPeopleLink,
   formatCount,
   peopleHref,
   peopleText,
@@ -35,10 +41,12 @@ import {
   type AuditFilterChoice,
   type AuditFilters,
   type AuditHidden,
+  type AuditTarget,
 } from "./model";
 import styles from "./audit-log-view.module.css";
 
-export interface AuditLogViewProps extends PeopleNavigation {
+export interface AuditLogViewProps
+  extends PeopleNavigation, Pick<RouteNavigation, "permissions" | "spaces"> {
   namespace: PeopleNamespace;
   phone?: boolean;
   /** The authorized page and aggregate after the caller applies filters and then the cursor. */
@@ -81,6 +89,30 @@ function filterChoices(
       ? [{ value, label: "Current filter" }]
       : []),
   ];
+}
+
+function EventTarget({
+  target,
+  base,
+  navigation,
+}: {
+  target: AuditTarget;
+  base: string;
+  navigation: RouteNavigation;
+}) {
+  const href = allowedRouteHref(base, navigation, target.href);
+  const words = auditTarget(target);
+  if (!href) return words;
+  return (
+    <Link
+      href={href}
+      onClick={(event) => {
+        followPeopleLink(event, href, navigation.onNavigate);
+      }}
+    >
+      {words}
+    </Link>
+  );
 }
 
 export function AuditLogView({
@@ -216,15 +248,21 @@ export function AuditLogView({
           {visible.map((event) => (
             <li className={styles.event} key={event.event_id}>
               <time dateTime={event.occurred_at}>
-                {auditDate(event.occurred_at)}
+                {auditDate(event.occurred_at, today)}
               </time>
-              <div className={styles.summary}>
-                <AuditActor actor={auditActor(event.actor)} />
-                <span>
-                  {peopleText(event.action)}
-                  {event.target && ` · ${auditTarget(event.target)}`}
-                </span>
-              </div>
+              <AuditActor actor={auditActor(event.actor)}>
+                {`\u00a0· ${peopleText(event.action)}`}
+                {event.target && (
+                  <>
+                    {"\u00a0· "}
+                    <EventTarget
+                      target={event.target}
+                      base={webBase ?? frameBase}
+                      navigation={{ ...navigation, namespace: namespace.slug }}
+                    />
+                  </>
+                )}
+              </AuditActor>
             </li>
           ))}
         </ol>

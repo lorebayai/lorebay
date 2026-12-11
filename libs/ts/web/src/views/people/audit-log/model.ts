@@ -14,10 +14,14 @@ export type AuditActorRecord =
   | { kind: "agent"; agent: AuditAgent }
   | { kind: "token"; person: AuditPerson; token: { id: string; name: string } }
   | { kind: "lorebay" };
-export type AuditTarget =
+export type AuditTarget = (
   | { kind: "person"; person: AuditPerson }
   | { kind: "agent"; agent: AuditAgent }
-  | { kind: "object"; label: string };
+  | { kind: "object"; label: string }
+) & {
+  /** The target's own page, linked only when the reader's frame allows the address. */
+  href?: string;
+};
 
 /** A visible event with the action and current or historical record names prepared by the caller. */
 export interface AuditEvent {
@@ -40,18 +44,27 @@ export interface AuditFilters {
 export type AuditHidden = { events: number; private_spaces: number };
 export type AuditFilterChoice = { value: string; label: string };
 
-const date = new Intl.DateTimeFormat("en-US", {
+const format: Intl.DateTimeFormatOptions = {
   month: "short",
   day: "numeric",
   hour: "2-digit",
   minute: "2-digit",
   hourCycle: "h23",
   timeZone: "UTC",
+};
+const date = new Intl.DateTimeFormat("en-US", format);
+const datedYear = new Intl.DateTimeFormat("en-US", {
+  ...format,
+  year: "numeric",
 });
 
-export function auditDate(at: string) {
+/** Names the year when it isn't `today`'s. */
+export function auditDate(at: string, today: string) {
   const time = Date.parse(at);
-  return Number.isFinite(time) ? date.format(time) : "—";
+  if (!Number.isFinite(time)) return "—";
+  const sameYear =
+    new Date(time).getUTCFullYear() === new Date(today).getUTCFullYear();
+  return (sameYear ? date : datedYear).format(time);
 }
 
 function personName({ name, former }: AuditPerson) {
