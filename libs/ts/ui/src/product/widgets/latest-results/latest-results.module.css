@@ -26,7 +26,7 @@
   padding-inline: 0;
 }
 
-.frame[data-size="L"] {
+.frame[data-size="L"]:not([data-variant="cover-shelf"]) {
   --result-state-minimum: var(--latest-results-large-state-height);
 }
 

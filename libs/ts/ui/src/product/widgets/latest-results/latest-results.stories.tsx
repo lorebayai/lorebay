@@ -5,6 +5,7 @@ import { LatestResults, type LatestResultsProps } from "./latest-results";
 import {
   storyLatestResultsInOps,
   storyLatestResultsInput,
+  storyLatestResultsMany,
   storyLatestResultsWorstCase,
 } from "./latest-results.fixtures";
 import styles from "./latest-results.stories.module.css";
@@ -48,6 +49,24 @@ export const Files: Story = {
 };
 export const FilesOnPhone: Story = {
   args: { size: "phone", variant: "cover-shelf", onOpenResult: fn() },
+};
+export const FilesManyResults: Story = {
+  args: {
+    size: "L",
+    variant: "cover-shelf",
+    results: storyLatestResultsMany,
+    onOpenResult: fn(),
+  },
+};
+export const FilesManyResultsOnPhone: Story = {
+  args: {
+    size: "phone",
+    variant: "cover-shelf",
+    results: storyLatestResultsMany,
+    limit: storyLatestResultsMany.length,
+    onOpenResult: fn(),
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
 };
 export const FilesWorstCase: Story = {
   args: {

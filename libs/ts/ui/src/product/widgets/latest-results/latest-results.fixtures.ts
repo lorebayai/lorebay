@@ -163,6 +163,13 @@ function storyResult(input: StoryResultData) {
 }
 
 export const storyLatestResults = deliveredResults.map(storyResult);
+export const storyLatestResultsMany = [0, 1].flatMap((round) =>
+  storyLatestResults.map((result) => ({
+    ...result,
+    id: `${result.id}-${String(round)}`,
+    ageMinutes: result.ageMinutes + round * 10_080,
+  })),
+);
 
 const firstHistoricalDay = Date.parse("2026-10-23");
 const historicalArrivals = Object.entries(earlierResultArrivals).flatMap(
