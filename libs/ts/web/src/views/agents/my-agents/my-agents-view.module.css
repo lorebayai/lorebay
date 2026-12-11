@@ -73,26 +73,6 @@
   gap: var(--space-sm);
 }
 
-.filterGroup {
-  min-inline-size: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.filterGroup legend {
-  font: var(--type-label-md);
-}
-
-.filterOption {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--space-xs);
-  min-block-size: var(--space-target-touch);
-  overflow-wrap: anywhere;
-}
-
 .request {
   display: grid;
   align-content: start;
@@ -137,15 +117,22 @@
   content: "";
 }
 
-.countChip[data-mark="Waiting on you"]::before {
+.countChip:is(
+    [data-mark="Waiting on you"],
+    [data-mark="waiting_on_you"]
+  )::before {
   background: var(--color-accent);
 }
 
-.countChip[data-mark="Failed or quiet"]::before {
+.countChip:is(
+    [data-mark="Failed or quiet"],
+    [data-mark="failed"],
+    [data-mark="quiet"]
+  )::before {
   background: var(--color-dot-warning);
 }
 
-.countChip[data-mark="Working"]::before {
+.countChip:is([data-mark="Working"], [data-mark="working"])::before {
   background: var(--color-primary);
 }
 
@@ -308,14 +295,16 @@
   flex-wrap: nowrap;
 }
 
-.headerActions .phoneFilters {
-  --button-content-padding: 0;
+.controls {
+  align-items: start;
+}
 
-  min-inline-size: 0;
+.menus {
+  flex: 1 1 20rem;
+}
+
+.controls .phoneFilters {
   min-block-size: var(--space-target-touch);
-  inline-size: var(--space-target-touch);
-  padding-inline: 0;
-  font-size: 0;
 }
 
 .workspace[data-phone] .search {

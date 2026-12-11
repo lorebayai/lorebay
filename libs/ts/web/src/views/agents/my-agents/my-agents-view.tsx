@@ -16,7 +16,11 @@ import { Card } from "@lorebay/ui/card";
 import { AgentPromptCopy } from "../join-prompt/join-view";
 import { DialogTitle } from "@lorebay/ui/dialog";
 import { Dock } from "@lorebay/ui/dock";
-import { FilterBar, type FilterSelections } from "@lorebay/ui/filter-bar";
+import {
+  FilterBar,
+  type FilterField,
+  type FilterSelections,
+} from "@lorebay/ui/filter-bar";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { IconButton } from "@lorebay/ui/icon-button";
 import {
@@ -92,7 +96,6 @@ import {
   uniqueAgentRows,
   type AgentRosterPage,
 } from "../roster-page";
-import { RosterFilters, type AgentRosterFilter } from "./roster-filters";
 import styles from "./my-agents-view.module.css";
 import { AgentFocusedRequest, inlineAgentRequest } from "./agent-request";
 
@@ -116,7 +119,7 @@ export interface MyAgentsViewProps {
   records: readonly AgentRecord[];
   page?: AgentRosterPage & {
     /** Authorized choices and known counts across the roster, independent of the loaded rows. */
-    filters: readonly AgentRosterFilter[];
+    filters: readonly FilterField[];
   };
   sponsoredCount: number;
   personalAgents: number;
@@ -509,7 +512,8 @@ export function MyAgentsView({
   const [more, setMore] = useState(false);
   const [detailFocus, setDetailFocus] = useState<AgentPaneFocusReturn>();
   const searchInput = useRef<HTMLInputElement>(null);
-  const headerActions = useRef<HTMLDivElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  const controls = useRef<HTMLDivElement>(null);
   const connectTrigger = useRef<HTMLButtonElement>(null);
   const joinDock = useRef<HTMLDivElement>(null);
   const restoreJoinFocus = useRef<
@@ -657,7 +661,6 @@ export function MyAgentsView({
   const noAgents =
     total === 0 &&
     (!page || (recent.length === 0 && page.continuation.kind === "end"));
-  const historyOnlyPage = Boolean(page && recent.length);
   const size = phone ? "touch" : "lg";
   const grouped = showGroups && rosterOrder === "attention";
   const canJoinFromMore = Boolean(phone && waiting && join);
@@ -864,9 +867,7 @@ export function MyAgentsView({
   function focusControls() {
     (
       searchInput.current ??
-      headerActions.current?.querySelector<HTMLElement>(
-        "button:not([data-section-search])",
-      )
+      controls.current?.querySelector<HTMLElement>("button")
     )?.focus();
   }
 
@@ -878,27 +879,6 @@ export function MyAgentsView({
       inputRef={searchInput}
       onValueChange={onSearch}
       className={styles.search}
-    />
-  );
-  const filterControl = page ? (
-    <RosterFilters
-      fields={page.filters}
-      value={filters}
-      onChange={onFilters}
-      phone={phone}
-    />
-  ) : (
-    <FilterBar
-      variant="staged"
-      className={phone ? styles.phoneFilters : undefined}
-      fields={blocks}
-      value={filters}
-      onValueChange={onFilters}
-      getResultCount={(draft) => matchingAgents(records, draft, search).length}
-      labels={{
-        results: (count) =>
-          `${String(count)} ${count === 1 ? "agent" : "agents"}`,
-      }}
     />
   );
   const sortControl = (
@@ -918,6 +898,20 @@ export function MyAgentsView({
       presentation={phone ? "sheet" : "popover"}
     />
   );
+
+  const filterProps = {
+    fields: page?.filters ?? blocks,
+    value: filters,
+    onValueChange: onFilters,
+    getResultCount: page
+      ? undefined
+      : (draft: FilterSelections) =>
+          matchingAgents(records, draft, search).length,
+    labels: {
+      results: (count: number) =>
+        `${String(count)} ${count === 1 ? "agent" : "agents"}`,
+    },
+  };
 
   const joinFlowProps =
     selection?.kind === "join" && joinCard && joinFlow
@@ -1021,27 +1015,26 @@ export function MyAgentsView({
     >
       <header className={styles.header}>
         <div className={styles.titleLine}>
-          <h1 tabIndex={-1}>My agents</h1>
+          <h1 ref={title} tabIndex={-1}>
+            My agents
+          </h1>
           {total > 0 && (
             <span>
               {total} {total === 1 ? "agent" : "agents"}
             </span>
           )}
         </div>
-        <div ref={headerActions} className={styles.headerActions}>
+        <div className={styles.headerActions}>
           {showRosterControls && phone && (
-            <>
-              <IconButton
-                data-section-search=""
-                label="Search agents"
-                icon={Search}
-                aria-expanded={searchOpen}
-                onClick={() => {
-                  setSearchOpen(!searchOpen);
-                }}
-              />
-              {filterControl}
-            </>
+            <IconButton
+              data-section-search=""
+              label="Search agents"
+              icon={Search}
+              aria-expanded={searchOpen}
+              onClick={() => {
+                setSearchOpen(!searchOpen);
+              }}
+            />
           )}
           {hasMore && (
             <IconButton
@@ -1181,21 +1174,31 @@ export function MyAgentsView({
             {showRosterControls && (
               <div className={styles.filters}>
                 {phone && searchOpen && searchControl}
-                <div className={styles.controls}>
-                  {!phone && (
+                <div ref={controls} className={styles.controls}>
+                  {phone ? (
+                    <>
+                      <FilterBar
+                        {...filterProps}
+                        variant="staged"
+                        className={styles.phoneFilters}
+                      />
+                      {sortControl}
+                    </>
+                  ) : (
                     <>
                       {searchControl}
-                      {filterControl}
+                      <FilterBar {...filterProps} className={styles.menus}>
+                        {sortControl}
+                      </FilterBar>
                     </>
                   )}
-                  {sortControl}
                 </div>
                 {!!statusOptions?.length && (
                   <div
                     className={styles.counts}
                     aria-label="Agent counts by status"
                   >
-                    {statusOptions.map(({ value, label, count }) => {
+                    {statusOptions.map(({ value, label = value, count }) => {
                       const selected = filters.status?.includes(value) ?? false;
                       return (
                         <Button
@@ -1243,20 +1246,14 @@ export function MyAgentsView({
                   {!visible.length &&
                   page &&
                   page.continuation.kind !== "end" ? (
-                    <p role="status">
-                      {historyOnlyPage
-                        ? "No current agents on this page."
-                        : "No agents on this page."}
-                    </p>
+                    <p role="status">None so far.</p>
                   ) : !visible.length ? (
                     <NoListMatches
-                      message={
-                        historyOnlyPage
-                          ? "No current agents match"
-                          : "No agents match"
-                      }
+                      message="No match"
                       onClear={() => {
-                        focusControls();
+                        // Under six agents a paged roster's controls leave once nothing is narrowed.
+                        if (showGroups) focusControls();
+                        else title.current?.focus();
                         onSearch("");
                         onFilters({});
                       }}
