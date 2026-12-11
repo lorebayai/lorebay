@@ -59,7 +59,7 @@
   align-items: start;
 }
 
-.waitingOutlet {
+.widgetOutlet {
   display: contents;
 }
 

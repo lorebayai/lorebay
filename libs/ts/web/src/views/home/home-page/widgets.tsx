@@ -190,9 +190,12 @@ export function WidgetCard({
 }) {
   const IconType = catalog[kind].icon;
   const titled = useRef<HTMLHeadingElement>(null);
-  const [hasFailed, setHasFailed] = useState(false);
-  if (onRetry && !hasFailed) setHasFailed(true);
-  const showFailure = Boolean(onRetry) || loading;
+  const [failure, setFailure] = useState<"none" | "current" | "recovered">(
+    "none",
+  );
+  if (onRetry && failure !== "current") setFailure("current");
+  if (!onRetry && !loading && failure === "current") setFailure("recovered");
+  const showFailure = Boolean(onRetry) || (loading && failure === "current");
   const heading = (
     <h2
       ref={titled}
@@ -261,7 +264,7 @@ export function WidgetCard({
         </div>
       )}
       <div className={css.widgetBody}>
-        {hasFailed ? (
+        {failure !== "none" ? (
           // Figure needs the same mount to restore focus and announce retry success.
           <Figure
             render={<div />}

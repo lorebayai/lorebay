@@ -353,17 +353,14 @@ function arrangement(
   template: string,
   quiet: boolean,
   viewer = false,
-  waitingSlot?: {
-    item: LayoutItem;
-    attach: RefCallback<HTMLDivElement>;
-  },
+  slotRef?: (item: LayoutItem) => RefCallback<HTMLDivElement> | undefined,
 ) {
   function slot(item: LayoutItem) {
     const order = items.indexOf(item) + 1;
     return (
       <div
         key={item.id}
-        ref={item === waitingSlot?.item ? waitingSlot.attach : undefined}
+        ref={slotRef?.(item)}
         className={css.slot}
         data-layout-kind={item.kind}
         data-layout-size={item.size}
@@ -405,6 +402,82 @@ function matchingControls(container: HTMLElement, control: HTMLElement) {
   );
 }
 
+function createWidgetOutlet(waitingRef: RefObject<HTMLDivElement | null>) {
+  const outlet =
+    typeof document === "undefined" ? null : document.createElement("div");
+  if (outlet) outlet.className = css.widgetOutlet;
+  let movingFocus: HTMLElement | null = null;
+  let inlineFocus: { control: HTMLElement; index: number } | null = null;
+
+  const captureInlineFocus: RefCallback<HTMLDivElement> = (inline) => {
+    if (!inline) return;
+    return () => {
+      const focused = inline.ownerDocument.activeElement;
+      inlineFocus =
+        focused instanceof HTMLElement && inline.contains(focused)
+          ? {
+              control: focused,
+              index: matchingControls(inline, focused).indexOf(focused),
+            }
+          : null;
+    };
+  };
+
+  function restoreInlineFocus() {
+    if (!outlet || !inlineFocus) return;
+    const { control, index } = inlineFocus;
+    inlineFocus = null;
+    const document = outlet.ownerDocument;
+    if (document.activeElement === document.body) {
+      matchingControls(outlet, control)[index]?.focus({ preventScroll: true });
+    }
+  }
+
+  function attach(slot: HTMLDivElement) {
+    if (!outlet) return;
+    const document = slot.ownerDocument;
+    slot.append(outlet);
+    const focused = movingFocus;
+    movingFocus = null;
+    if (
+      focused &&
+      outlet.contains(focused) &&
+      document.activeElement === document.body
+    )
+      focused.focus({ preventScroll: true });
+
+    // The old slot can disconnect the outlet before a new slot attaches it.
+    return () => {
+      const focused = document.activeElement;
+      movingFocus =
+        focused instanceof HTMLElement && outlet.contains(focused)
+          ? focused
+          : null;
+    };
+  }
+
+  const attachSlot: RefCallback<HTMLDivElement> = (slot) => {
+    if (slot) return attach(slot);
+  };
+  const attachWaitingSlot: RefCallback<HTMLDivElement> = (slot) => {
+    if (!slot) return;
+    waitingRef.current = slot;
+    const detach = attach(slot);
+    return () => {
+      waitingRef.current = null;
+      detach?.();
+    };
+  };
+
+  return {
+    outlet,
+    attachSlot,
+    attachWaitingSlot,
+    captureInlineFocus,
+    restoreInlineFocus,
+  };
+}
+
 function HomeArrangement({
   phone,
   items,
@@ -423,97 +496,59 @@ function HomeArrangement({
   waitingRef: RefObject<HTMLDivElement | null>;
 }) {
   const waiting = items.find(({ kind }) => kind === "waiting");
-  const [outlet] = useState(() => {
-    if (typeof document === "undefined") return null;
-    const target = document.createElement("div");
-    target.className = css.waitingOutlet;
-    return target;
-  });
-  // The old slot disconnects the outlet before the new slot attaches it.
-  const movingFocus = useRef<HTMLElement | null>(null);
-  const inlineFocus = useRef<{ control: HTMLElement; index: number } | null>(
-    null,
+  const [outlets, setOutlets] = useState(
+    () => new Map(items.map(({ id }) => [id, createWidgetOutlet(waitingRef)])),
   );
+  if (items.length !== outlets.size || items.some(({ id }) => !outlets.has(id)))
+    setOutlets(
+      new Map(
+        items.map(({ id }) => [
+          id,
+          outlets.get(id) ?? createWidgetOutlet(waitingRef),
+        ]),
+      ),
+    );
   const hydrated = useSyncExternalStore(
     emptySubscription,
     () => true,
     () => false,
   );
 
-  const captureInlineFocus = useCallback((inline: HTMLDivElement | null) => {
-    if (!inline) return;
-    return () => {
-      const focused = inline.ownerDocument.activeElement;
-      inlineFocus.current = null;
-      if (focused instanceof HTMLElement && inline.contains(focused)) {
-        inlineFocus.current = {
-          control: focused,
-          index: matchingControls(inline, focused).indexOf(focused),
-        };
-      }
-    };
-  }, []);
-
   useLayoutEffect(() => {
-    if (!hydrated || !outlet) return;
-    const snapshot = inlineFocus.current;
-    inlineFocus.current = null;
-    const document = outlet.ownerDocument;
-    if (snapshot && document.activeElement === document.body) {
-      matchingControls(outlet, snapshot.control)[snapshot.index]?.focus({
-        preventScroll: true,
-      });
-    }
-  }, [hydrated, outlet]);
-
-  const attach = useCallback(
-    (slot: HTMLDivElement | null) => {
-      if (!slot || !outlet) return;
-      const document = slot.ownerDocument;
-      waitingRef.current = slot;
-      slot.append(outlet);
-      const focused = movingFocus.current;
-      movingFocus.current = null;
-      if (
-        focused &&
-        outlet.contains(focused) &&
-        document.activeElement === document.body
-      )
-        focused.focus({ preventScroll: true });
-
-      return () => {
-        waitingRef.current = null;
-        const focused = document.activeElement;
-        if (focused instanceof HTMLElement && outlet.contains(focused))
-          movingFocus.current = focused;
-      };
-    },
-    [outlet, waitingRef],
-  );
+    if (!hydrated) return;
+    for (const outlet of outlets.values()) outlet.restoreInlineFocus();
+  }, [hydrated, outlets]);
 
   return (
     <>
       {arrangement(
         phone,
         items,
-        (item) => {
-          if (item !== waiting) return render(item);
-          return hydrated ? null : (
-            <div className={css.waitingOutlet} ref={captureInlineFocus}>
+        (item) =>
+          hydrated ? null : (
+            <div
+              className={css.widgetOutlet}
+              ref={outlets.get(item.id)?.captureInlineFocus}
+            >
               {render(item)}
             </div>
-          );
-        },
+          ),
         template,
         quiet,
         viewer,
-        waiting && { item: waiting, attach },
+        (item) => {
+          const outlet = outlets.get(item.id);
+          return item === waiting
+            ? outlet?.attachWaitingSlot
+            : outlet?.attachSlot;
+        },
       )}
-      {/* The outlet follows the slot before Figure can restore focus on recovery. */}
+      {/* Slot refs attach the outlets before Figure can restore focus. */}
       {hydrated &&
-        outlet &&
-        waiting &&
-        createPortal(render(waiting), outlet, waiting.id)}
+        items.map((item) => {
+          const outlet = outlets.get(item.id)?.outlet;
+          return outlet && createPortal(render(item), outlet, item.id);
+        })}
     </>
   );
 }
@@ -2058,6 +2093,11 @@ function HomePageContent({
 
   const modal = Boolean(review || read || activeQuestion);
   const knowledgeReview = review && knowledgeReviews?.[review.id];
+  const saveNotice = actionError && (
+    <Notice tone="danger" role="alert">
+      {actionError}
+    </Notice>
+  );
 
   return (
     <>
@@ -2088,6 +2128,7 @@ function HomePageContent({
         ) : failed ? (
           <>
             <PageHeader title="Home" />
+            {saveNotice}
             <PageListState
               title="Home couldn’t load"
               line="Try again to see your widgets."
@@ -2187,11 +2228,7 @@ function HomePageContent({
               </header>
             )}
 
-            {actionError && !activeEdit && (
-              <Notice tone="danger" role="alert">
-                {actionError}
-              </Notice>
-            )}
+            {!activeEdit && saveNotice}
             {offline && <OfflineNotice onRetry={onRefresh} />}
             {state === "stale" && (
               <OfflineNotice onRetry={onRefresh}>
