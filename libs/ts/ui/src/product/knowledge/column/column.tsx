@@ -212,25 +212,20 @@ export function Column({
     const index = entries.findIndex((entry) => entry.id === entryId);
     return index < 0 ? undefined : Math.floor(index / pageSize);
   };
-  const [paging, setPaging] = useState<{
-    chosen?: string;
-    opened: number;
-    page?: number;
-  }>({ chosen, opened });
-  if (paging.chosen !== chosen || paging.opened !== opened)
-    // An opened entry brings its page; closing one, or opening a folder, keeps the page shown.
-    setPaging({
-      chosen,
-      opened,
-      page:
-        pageOf(chosen) === undefined
-          ? (paging.page ?? pageOf(paging.chosen))
-          : undefined,
-    });
-  const activePage = Math.min(
-    Math.max(0, pages - 1),
-    paging.page ?? pageOf(chosen) ?? 0,
-  );
+  const own = pageOf(chosen);
+  const [paging, setPaging] = useState({
+    chosen,
+    opened,
+    page: own ?? 0,
+    follows: true,
+  });
+  const changed = paging.chosen !== chosen || paging.opened !== opened;
+  const follows = changed || paging.follows;
+  const page = (follows ? own : undefined) ?? paging.page;
+  // An opened entry brings its page; closing one, or opening a folder, keeps the page shown.
+  if (changed || page !== paging.page)
+    setPaging({ chosen, opened, page, follows });
+  const activePage = Math.min(Math.max(0, pages - 1), page);
   const visible = [
     ...folders,
     ...entries.slice(activePage * pageSize, (activePage + 1) * pageSize),
@@ -243,6 +238,8 @@ export function Column({
   }, [activePage, phone]);
 
   function move(event: KeyboardEvent<HTMLElement>) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+      return;
     if (
       !(event.target instanceof HTMLElement) ||
       !event.target.hasAttribute("data-trail-row")
@@ -342,7 +339,7 @@ export function Column({
           total={entries.length}
           onPageChange={(page) => {
             paged.current = true;
-            setPaging({ chosen, opened, page: page - 1 });
+            setPaging({ chosen, opened, page: page - 1, follows: false });
           }}
         />
       )}

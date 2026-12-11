@@ -46,7 +46,6 @@
   gap: 0 var(--space-xs);
   align-content: center;
   align-items: start;
-  box-sizing: border-box;
   inline-size: 100%;
   min-block-size: var(--space-row-table);
   padding: var(--radius-md) var(--space-xs);
@@ -75,7 +74,7 @@
   overflow-wrap: anywhere;
 }
 
-.row[data-folder] .rowName {
+.column .row[data-folder] .rowName {
   display: grid;
   grid-template-columns: minmax(0, auto) auto;
   align-items: baseline;
@@ -164,6 +163,11 @@
 .paging {
   margin-block-start: var(--space-xs);
   padding-inline: var(--space-xs);
+}
+
+.column[data-tight] .paging {
+  column-gap: var(--space-2xs);
+  padding-inline-end: 0;
 }
 
 .column[data-phone] {
