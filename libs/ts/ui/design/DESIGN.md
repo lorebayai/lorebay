@@ -2108,10 +2108,10 @@ here.
   the clock; a call in flight shows only its action's loading state. A read
   that failed ends its line with Try again. Focus stays on the action, and
   the line is read aloud once. In a comment composer the line replaces the
-  composer's own failed-send line. After no answer, or while the server
-  reports it still works on the write, the action stays locked, has a
-  disabled button's `button-hover` behind `on-surface-muted` text, and keeps
-  its focus.
+  composer's own failed-send line. While the server reports it still works on
+  the write, or after no answer to a write that isn't safe to send again, the
+  action stays locked, has a disabled button's `button-hover` behind
+  `on-surface-muted` text, and keeps its focus.
 - **LoadMore.** A list read in order, such as a feed, an inbox, comments or
   a roster, grows a page at a time from a secondary button centered under
   its last row that names what it loads; on a phone it spans the width.
