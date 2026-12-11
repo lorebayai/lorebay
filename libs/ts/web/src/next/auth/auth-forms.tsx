@@ -42,20 +42,31 @@ export function DocumentContinuation({
   ) : null;
 }
 
+/** True for a refused security check once a newer check has failed; `outdated` is what `BotCheck` gave `onFail`. */
+export function refusalOutdated(
+  result: AuthState<unknown, unknown> | null,
+  outdated: unknown,
+) {
+  return (
+    result === outdated &&
+    result?.ok === false &&
+    result.code === "bot_check.failed"
+  );
+}
+
 export function refusalNotice(
   result: AuthState<unknown, unknown> | null,
-  /** The answer whose security check the person ran again. */
-  retried?: unknown,
+  outdated?: unknown,
 ): AccountNotice | undefined {
   if (!result || result.ok || result.fields) return undefined;
-  if (result.code === "bot_check.failed")
-    return result === retried
-      ? undefined
-      : {
-          message: result.detail ?? securityCheckMessage,
-          securityCheck: true,
-        };
-  return { message: result.detail ?? retryMessage };
+  if (refusalOutdated(result, outdated)) return undefined;
+  return {
+    message:
+      result.detail ??
+      (result.code === "bot_check.failed"
+        ? securityCheckMessage
+        : retryMessage),
+  };
 }
 
 /** Names the pending action, so only the button that started it shows progress. */

@@ -16,6 +16,7 @@ import {
   HiddenFields,
   openAuthEntry,
   refusalNotice,
+  refusalOutdated,
   useEntryDraft,
 } from "../auth/auth-forms";
 import { BotCheck, type BotCheckConfig } from "../auth/bot-check";
@@ -47,14 +48,14 @@ export function ForgotPasswordClient({
   const email = result?.draft?.email;
   useEntryDraft(email, setEntryEmail);
   const [challenge, setChallenge] = useState<AuthChallenge>();
-  const [retried, setRetried] = useState<unknown>();
+  const [outdated, setOutdated] = useState<unknown>();
   const challengeField = botCheck && (
     <BotCheck
       config={botCheck}
       delivery={delivery}
       answer={result}
       onChallenge={setChallenge}
-      onRetry={setRetried}
+      onFail={setOutdated}
     />
   );
 
@@ -98,12 +99,7 @@ export function ForgotPasswordClient({
                         : undefined,
                     failed:
                       result.resend === "failed" &&
-                      // The check's own state is newer than the server's answer about it.
-                      !(
-                        (challenge?.onRetry || result === retried) &&
-                        !result.ok &&
-                        result.code === "bot_check.failed"
-                      ),
+                      !refusalOutdated(result, outdated),
                   }
                 : undefined
             }
@@ -115,7 +111,7 @@ export function ForgotPasswordClient({
           entry={{ ...entry, email: email ?? entryEmail }}
           error={result?.fields?.email}
           busy={pending}
-          notice={refusalNotice(result, retried)}
+          notice={refusalNotice(result, outdated)}
           signInHref={signInHref}
           onSignIn={
             signInHref

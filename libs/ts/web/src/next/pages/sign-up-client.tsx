@@ -60,7 +60,7 @@ export function SignUpClient({
   const { busy, onSubmit } = usePressedAction(submission);
   const [entryEmail, setEntryEmail] = useState<string>();
   const [challenge, setChallenge] = useState<AuthChallenge>();
-  const [retried, setRetried] = useState<unknown>();
+  const [outdated, setOutdated] = useState<unknown>();
   const [changingEmail, setChangingEmail] = useState(false);
   const email = result?.draft?.email;
   useEntryDraft(email, setEntryEmail);
@@ -148,7 +148,7 @@ export function SignUpClient({
               !hosted && props.methods.password ? { suggestion } : undefined
             }
             errors={result?.fields}
-            notice={refusalNotice(result, retried)}
+            notice={refusalNotice(result, outdated)}
             busy={busy}
             challenge={challenge}
             onHostedStart={hosted ? () => {} : undefined}
@@ -174,7 +174,7 @@ export function SignUpClient({
                   delivery={delivery}
                   answer={result}
                   onChallenge={setChallenge}
-                  onRetry={setRetried}
+                  onFail={setOutdated}
                 />
               )
             }

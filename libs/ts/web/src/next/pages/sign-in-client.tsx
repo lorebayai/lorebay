@@ -78,7 +78,7 @@ export function SignInClient({
   const { busy, onSubmit } = usePressedAction(submission);
   const [entryEmail, setEntryEmail] = useState<string>();
   const [challenge, setChallenge] = useState<AuthChallenge>();
-  const [retried, setRetried] = useState<unknown>();
+  const [outdated, setOutdated] = useState<unknown>();
   useEntryDraft(result?.draft?.login, setEntryEmail);
   const value = result?.ok ? result.value : undefined;
   const code = result?.ok === false ? result.code : undefined;
@@ -154,7 +154,7 @@ export function SignInClient({
               result?.ok === false && result.draft?.resendFrom === "sign_in"
             }
             resendForm={canResend ? resendForm : undefined}
-            notice={refusalNotice(result, retried)}
+            notice={refusalNotice(result, outdated)}
             methods={methods}
             providers={providers}
             controls={{ action: formAction, onSubmit }}
@@ -166,7 +166,7 @@ export function SignInClient({
                   delivery={delivery}
                   answer={result}
                   onChallenge={setChallenge}
-                  onRetry={setRetried}
+                  onFail={setOutdated}
                 />
               )
             }

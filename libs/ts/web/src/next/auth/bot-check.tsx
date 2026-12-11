@@ -87,15 +87,15 @@ export function BotCheck({
   delivery,
   answer,
   onChallenge,
-  onRetry,
+  onFail,
 }: {
   config: BotCheckConfig;
   delivery?: ChallengeDelivery;
   answer: unknown;
-  /** Reports a check the page must show; a first run, or a check that asks the person, reports nothing. */
+  /** Reports a check that failed or can't run, and a retry that runs unseen or has passed; otherwise undefined. */
   onChallenge: (challenge: AuthChallenge | undefined) => void;
-  /** Gives the answer whose check runs again: what it said about the check is out of date. */
-  onRetry: (answer: unknown) => void;
+  /** Gives `answer` once a check that ran after it fails, so its own refusal of a check is out of date. */
+  onFail: (answer: unknown) => void;
 }) {
   const { provider, site_key: siteKey } = config;
   const container = useRef<HTMLDivElement>(null);
@@ -183,6 +183,7 @@ export function BotCheck({
   }
 
   useEffect(() => {
+    if (failed) onFail(answer);
     onChallenge(
       state && {
         state,
@@ -192,12 +193,11 @@ export function BotCheck({
               setFailure(undefined);
               setRetried({ answer });
               setAttempt((previous) => previous + 1);
-              onRetry(answer);
             }
           : undefined,
       },
     );
-  }, [answer, canRun, onChallenge, onRetry, state]);
+  }, [answer, canRun, failed, onChallenge, onFail, state]);
 
   useEffect(
     () => () => {
