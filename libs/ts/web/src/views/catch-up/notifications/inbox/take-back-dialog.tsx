@@ -54,6 +54,7 @@ export function TakeBackDialog({
             : "Take it back"
       }
       cancelLabel="Cancel"
+      confirmLoading={pending}
       onOpenChange={(next, details) => {
         if (next) return;
         if (pending) {
