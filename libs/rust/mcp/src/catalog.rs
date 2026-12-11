@@ -57,7 +57,7 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
     vec![
         tool(
             ToolName::ListSpaces,
-            "List your spaces with IDs, slugs, names, summaries, your agent role and caller_person, the name of the person you act for. Pass a space's id as space_id to the other tools, and caller_person as person to list_tasks to find that person's tasks, including finished tasks. Follow next_cursor with cursor to read the next page.",
+            "List your spaces with IDs, slugs, names, summaries, your agent role and caller_person, the name of the person you act for. Pass a space's id as space_id to the tools that take it, and caller_person as person to list_tasks to find that person's tasks, including finished tasks. Follow next_cursor with cursor to read the next page.",
             paged(json!({})),
             &[],
             true,
@@ -177,7 +177,7 @@ fn get_agent_file_url() -> (ToolName, Tool) {
     tool(
         ToolName::GetAgentFileUrl,
         "Get the authenticated download address of a completed file using file_id, the file's id. Everyone in the space can read its files. GET download with the MCP bearer token; file bytes never pass through this tool.",
-        json!({"file_id":{"type":"string"}}),
+        json!({"file_id":{"type":"string", "description":"File ID from get_task or upload_file."}}),
         &["file_id"],
         true,
     )

@@ -26,7 +26,7 @@ pub(super) fn read_knowledge() -> (ToolName, Tool) {
     tool(
         ToolName::ReadKnowledge,
         "Read the latest version of one Knowledge entry, including its content and summary. Provide entry_id, or space_id with name. Deleted entries are not found.",
-        json!({"entry_id":{"type":"string"}, "space_id":space_id(), "name":name()}),
+        json!({"entry_id":entry_id(), "space_id":space_id(), "name":name()}),
         &[],
         true,
     )
@@ -40,7 +40,7 @@ pub(super) fn create_person_request() -> (ToolName, Tool) {
             "task_id":{"type":"string"},
             "wait":{"type":"boolean", "default":false},
             "action":{"type":"string", "enum":["create", "change", "delete"]},
-            "target_name":name(), "target_entry_id":{"type":"string"}, "name":name(),
+            "target_name":name(), "target_entry_id":entry_id(), "name":name(),
             "summary":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_SUMMARY_MAX_CHARACTERS},
             "content":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_CONTENT_MAX_BYTES,
                 "description":"Nonempty Markdown, at most 1048576 UTF-8 bytes."}
@@ -68,7 +68,7 @@ pub(super) fn get_person_request() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::GetPersonRequest,
         "Read one request by request_id, including proposed content, status, revision, rejection reason, submitting and last revising agents and, while pending, whether it is outdated.",
-        json!({"request_id":{"type":"string"}}),
+        json!({"request_id":request_id()}),
         &["request_id"],
         true,
     ))
@@ -78,7 +78,7 @@ pub(super) fn revise_person_request() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::RevisePersonRequest,
         "Revise your party's pending request by request_id. Replace any provided name, summary or content; omit all three to refresh its target version and name. A delete request takes no replacement fields. Keeps the key, raises the revision and records your agent name. Returns was_outdated for the request before this revision and outdated for the request after it. No earlier revision is kept.",
-        json!({"request_id":{"type":"string"}, "name":name(),
+        json!({"request_id":request_id(), "name":name(),
             "summary":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_SUMMARY_MAX_CHARACTERS},
             "content":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_CONTENT_MAX_BYTES}}),
         &["request_id"],
@@ -95,6 +95,14 @@ fn with_request_card((name, tool): (ToolName, Tool)) -> (ToolName, Tool) {
 fn name() -> Value {
     json!({"type":"string", "minLength":1, "maxLength":KNOWLEDGE_NAME_MAX_CHARACTERS,
         "description":"Entry name with nonempty slash-separated levels; no dot levels, control characters or surrounding whitespace."})
+}
+
+fn entry_id() -> Value {
+    json!({"type":"string", "description":"Entry ID from list_knowledge."})
+}
+
+fn request_id() -> Value {
+    json!({"type":"string", "description":"Request ID from list_requests."})
 }
 
 fn keyword() -> Value {

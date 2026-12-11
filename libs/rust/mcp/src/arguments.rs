@@ -261,7 +261,8 @@ fn required_field(name: &str) -> Value {
     json!({"field":name, "code":"required", "message":format!("`{name}` is required.")})
 }
 
-// Core also reads a slug or a key; tools take the ID alone, so anything else finds nothing.
+// Tools take the ID alone, so an ordinary slug or a key is emptied and finds nothing.
+// A slug shaped like a UUID still passes: Core tries an ID that names no space as a slug.
 fn id_only(value: String) -> String {
     let is_id = Uuid::parse_str(&value).is_ok_and(|id| id.hyphenated().to_string() == value);
     if is_id { value } else { String::new() }

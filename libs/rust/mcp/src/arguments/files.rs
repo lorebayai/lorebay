@@ -63,42 +63,44 @@ impl Arguments {
     }
 
     pub fn inline_content(&self, size: u64) -> Result<Option<Vec<u8>>, ToolError> {
-        let refuse =
-            |field: &str, code: &str, message: &str| ToolError::body_field(field, code, message);
         let content = self.optional_string("content");
         let bytes = match (content, self.optional_string("encoding").as_deref()) {
             (None, None) => return Ok(None),
             (Some(content), Some("utf-8")) => content.into_bytes(),
-            (Some(content), Some("base64")) => BASE64_STANDARD
-                .decode(content)
-                .map_err(|_| refuse("content", "invalid", "Expected base64 bytes."))?,
+            (Some(content), Some("base64")) => BASE64_STANDARD.decode(content).map_err(|_| {
+                ToolError::body_field("content", "invalid", "Expected base64 bytes.")
+            })?,
             (None, Some(_)) => {
-                return Err(refuse(
+                return Err(ToolError::body_field(
                     "content",
                     "required",
                     "Content is required with encoding.",
                 ));
             }
             (Some(_), None) => {
-                return Err(refuse(
+                return Err(ToolError::body_field(
                     "encoding",
                     "required",
                     "Encoding is required with content.",
                 ));
             }
             (Some(_), Some(_)) => {
-                return Err(refuse("encoding", "invalid", "Expected utf-8 or base64."));
+                return Err(ToolError::body_field(
+                    "encoding",
+                    "invalid",
+                    "Expected utf-8 or base64.",
+                ));
             }
         };
         if bytes.len() as u64 > INLINE_STORE_LIMIT {
-            return Err(refuse(
+            return Err(ToolError::body_field(
                 "content",
                 "too_large",
                 "Content is at most 1 MiB. Leave it out and send the bytes to the upload address.",
             ));
         }
         if bytes.len() as u64 != size {
-            return Err(refuse(
+            return Err(ToolError::body_field(
                 "content",
                 "invalid",
                 "Decoded content must match size.",
