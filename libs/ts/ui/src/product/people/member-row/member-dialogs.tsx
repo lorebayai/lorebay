@@ -14,7 +14,11 @@ import {
   type MemberRoleOption,
   type RolePickerPerson,
 } from "../role-picker";
-import { firstName, formatAgentCount } from "../role-picker/roles";
+import {
+  firstName,
+  formatAgentCount,
+  formatMoreAgents,
+} from "../role-picker/roles";
 import { MemberAvatar, MemberName } from "./member-row";
 import { memberNumber, type Member, type MemberRemoval } from "./member-types";
 import styles from "./member-row.module.css";
@@ -94,10 +98,7 @@ export function RemovalDialog({
                       </li>
                     ))}
                     {moreAgents > 0 && (
-                      <li>
-                        and {memberNumber.format(moreAgents)} more agents, the
-                        same
-                      </li>
+                      <li>and {formatMoreAgents(moreAgents)}, the same</li>
                     )}
                   </ul>
                 ) : moreAgents > 0 ? (

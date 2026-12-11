@@ -2,7 +2,14 @@
 
 import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import { ChevronDown, Lock } from "lucide-react";
-import { useId, useRef, useState, type ReactNode, type Ref } from "react";
+import {
+  useId,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref,
+} from "react";
 import { Icon } from "../../../icon";
 import {
   ConfirmDialog,
@@ -28,10 +35,12 @@ import {
   type MenuProps,
   type MenuTriggerProps,
 } from "../../../primitives/menu";
+import { Spinner } from "../../../primitives/spinner";
 import { AgentMark } from "../../shared/agent-mark";
 import {
   firstName,
   formatAgentCount,
+  formatMoreAgents,
   matchesRoleChange,
   roleLabel,
   roleWithArticle,
@@ -160,6 +169,10 @@ export type RolePickerProps = PersonSelectionProps &
   Pick<MenuProps, "open" | "defaultOpen" | "onOpenChange"> & {
     trigger?: MenuTriggerProps["render"];
     menuAnchor?: MenuContentProps["anchor"];
+    /** A change is on its way: the trigger keeps its role and focus, and its menu stays closed. */
+    loading?: boolean;
+    /** The trigger, for returning focus after a change. */
+    ref?: Ref<HTMLButtonElement>;
   };
 
 export function RolePicker({
@@ -170,6 +183,8 @@ export function RolePicker({
   onRoleChange,
   trigger,
   menuAnchor,
+  loading,
+  ref,
   onOpenChange,
   ...menuProps
 }: RolePickerProps) {
@@ -179,6 +194,7 @@ export function RolePicker({
     menuProps.open !== false,
   );
   const triggerRef = useRef<HTMLButtonElement>(null);
+  useImperativeHandle(ref, () => triggerRef.current as HTMLButtonElement);
   const menuRef = useRef<HTMLDivElement>(null);
   const restoreRoleFocus = useRef<string | null>(null);
   const captionId = useId();
@@ -193,7 +209,7 @@ export function RolePicker({
         presentation="popover"
         modal={false}
         onOpenChange={(next, details) => {
-          if (!next && impact.open) {
+          if ((next && loading) || (!next && impact.open)) {
             details.cancel();
             return;
           }
@@ -217,12 +233,18 @@ export function RolePicker({
           ref={triggerRef}
           render={trigger}
           className={trigger ? undefined : styles.trigger}
+          aria-busy={loading || undefined}
+          aria-disabled={loading || undefined}
           aria-label={`Role for ${person.self ? "you" : person.name}: ${label}`}
         >
           {trigger ? undefined : (
             <>
-              {label}
-              <Icon icon={ChevronDown} className={styles.smallIcon} />
+              <span className={styles.triggerLabel}>{label}</span>
+              {loading ? (
+                <Spinner />
+              ) : (
+                <Icon icon={ChevronDown} className={styles.smallIcon} />
+              )}
             </>
           )}
         </MenuTrigger>
@@ -436,13 +458,13 @@ export function RoleImpactDialog({
             <dd>
               {impact.agents.length ? (
                 <ul className={styles.impactAgents}>
-                  {impact.agents.map((agent) => (
-                    <li key={agent.name}>
+                  {impact.agents.map((agent, index) => (
+                    <li key={index}>
                       <ImpactAgent agent={agent} />
                     </li>
                   ))}
                   {moreAgents > 0 && (
-                    <li>and {moreAgents} more agents, the same</li>
+                    <li>and {formatMoreAgents(moreAgents)}, the same</li>
                   )}
                 </ul>
               ) : moreAgents > 0 ? (
@@ -454,7 +476,7 @@ export function RoleImpactDialog({
           </div>
           <div>
             <dt>Passes</dt>
-            <dd>{impact.passes}</dd>
+            <dd className={styles.passes}>{impact.passes}</dd>
           </div>
         </dl>
       }
