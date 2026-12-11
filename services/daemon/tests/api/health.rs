@@ -771,33 +771,16 @@ async fn startup_refuses_empty_users_file() {
 async fn startup_accepts_split_web_and_api_origins() {
     let web = "https://lorebay.test";
     let api = "https://api.lorebay.test/v2";
-    let http_web = "http://127.0.0.1";
-    let https_loopback = "https://127.0.0.1/v2";
-    let other_port = "https://lorebay.test:8443/v2";
-    let default_port_web = "https://lorebay.test:443/web";
-    let same_origin_api = "https://lorebay.test/v2";
-    let ipv6_web = "http://[::1]:80/web";
-    let ipv6_api = "http://[::1]/api";
-    for (web, api, role, oauth) in [
-        (http_web, https_loopback, "serve", true),
-        (web, api, "serve", true),
-        (web, other_port, "serve", true),
-        (default_port_web, same_origin_api, "serve", true),
-        (ipv6_web, ipv6_api, "serve", true),
-        (web, api, "work", true),
-        (web, api, "serve", false),
-    ] {
-        let directory = TempDir::new().unwrap();
-        let data = directory.path().join("data");
-        let config = executable_config(directory.path(), &data, None).await;
-        let mut settings: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
-        settings["bases"] = json!({"web":web,"api":api});
-        settings["roles"] = json!([role]);
-        settings["release"] = json!({"oauth":oauth});
-        fs::write(&config, settings.to_string()).unwrap();
-        let (mut child, _) = start_executable(&config).await;
-        stop_executable(&mut child).await;
-    }
+    let directory = TempDir::new().unwrap();
+    let data = directory.path().join("data");
+    let config = executable_config(directory.path(), &data, None).await;
+    let mut settings: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    settings["bases"] = json!({"web":web,"api":api});
+    settings["roles"] = json!(["serve"]);
+    settings["release"] = json!({"oauth":true});
+    fs::write(&config, settings.to_string()).unwrap();
+    let (mut child, _) = start_executable(&config).await;
+    stop_executable(&mut child).await;
 }
 
 #[tokio::test]

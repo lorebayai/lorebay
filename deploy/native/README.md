@@ -81,7 +81,7 @@ the service account, and reloads running nginx. Reinstall with a new empty path.
 For loopback access, set `bases.web` in `/etc/lorebay/lorebayd.json` to
 `http://127.0.0.1:8080` and restart `lorebay`; forward the same port over SSH.
 Origin changes invalidate tokens; restore HTTPS and restart for domain access.
-Device sign-in needs a web process, which this native install does not run.
+Web pages, agent consent and device sign-in need a web process, not run here.
 
 Run `moon run deploy:check` from the repo root with Docker, OpenSSL and Python 3.11+.
 
