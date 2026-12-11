@@ -56,9 +56,13 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type CSSProperties,
   type ReactNode,
+  type RefCallback,
+  type RefObject,
 } from "react";
+import { createPortal } from "react-dom";
 import { widgetLanes } from "./layout";
 import { homeSentence } from "./sentence";
 
@@ -348,75 +352,118 @@ function arrangement(
   template: string,
   quiet: boolean,
   viewer = false,
-  waiting?: LayoutItem,
+  waitingSlot?: {
+    item: LayoutItem;
+    attach: RefCallback<HTMLDivElement>;
+  },
 ) {
-  function slot(item: LayoutItem, column?: number, separated = false) {
+  function slot(item: LayoutItem) {
     const order = items.indexOf(item) + 1;
     return (
       <div
-        key={`widget-${item.id}`}
+        key={item.id}
+        ref={item === waitingSlot?.item ? waitingSlot.attach : undefined}
         className={css.slot}
         data-layout-kind={item.kind}
         data-layout-size={item.size}
-        data-widget-separated={separated || undefined}
-        style={
-          {
-            "--reading-order": order,
-            "--widget-column": column,
-            "--widget-row": column === undefined ? undefined : 2,
-          } as CSSProperties
-        }
+        style={{ "--reading-order": order } as CSSProperties}
       >
         {render(item)}
       </div>
     );
   }
   if (phone || items.length < 2)
-    return <div className={css.stack}>{items.map((item) => slot(item))}</div>;
+    return <div className={css.stack}>{items.map(slot)}</div>;
   const { columns, tracks } = widgetLanes(items, template, quiet, viewer);
+  return (
+    <div className={css.columns} style={{ gridTemplateColumns: tracks }}>
+      {columns.map((column, index) => (
+        <div key={index} data-column-lane={index}>
+          {column.map(slot)}
+        </div>
+      ))}
+    </div>
+  );
+}
 
-  function lane(
-    items: readonly LayoutItem[],
-    index: number,
-    part: "whole" | "before" | "after",
-  ) {
-    return (
-      <div
-        key={part === "before" ? "before-waiting" : `lane-${String(index)}`}
-        data-column-lane={index}
-        data-widget-separated={
-          (part === "after" && items.length > 0) || undefined
-        }
-        style={
-          {
-            "--widget-column": index + 1,
-            "--widget-row":
-              part === "whole" ? "1 / -1" : part === "before" ? 1 : 3,
-          } as CSSProperties
-        }
-      >
-        {items.map((item) => slot(item))}
-      </div>
-    );
-  }
+function emptySubscription() {
+  return () => {};
+}
+
+function HomeArrangement({
+  phone,
+  items,
+  render,
+  template,
+  quiet,
+  viewer,
+  waitingRef,
+}: {
+  phone: boolean;
+  items: readonly LayoutItem[];
+  render: (item: LayoutItem) => ReactNode;
+  template: string;
+  quiet: boolean;
+  viewer: boolean;
+  waitingRef: RefObject<HTMLDivElement | null>;
+}) {
+  const waiting = items.find(({ kind }) => kind === "waiting");
+  const [outlet] = useState(() => {
+    if (typeof document === "undefined") return null;
+    const target = document.createElement("div");
+    target.className = css.waitingOutlet;
+    return target;
+  });
+  // The old slot disconnects the outlet before the new slot attaches it.
+  const movingFocus = useRef<HTMLElement | null>(null);
+  const hydrated = useSyncExternalStore(
+    emptySubscription,
+    () => true,
+    () => false,
+  );
+
+  const attach = useCallback(
+    (slot: HTMLDivElement | null) => {
+      if (!slot || !outlet) return;
+      const document = slot.ownerDocument;
+      waitingRef.current = slot;
+      slot.append(outlet);
+      const focused = movingFocus.current;
+      movingFocus.current = null;
+      if (
+        focused &&
+        outlet.contains(focused) &&
+        document.activeElement === document.body
+      )
+        focused.focus({ preventScroll: true });
+
+      return () => {
+        waitingRef.current = null;
+        const focused = document.activeElement;
+        if (focused instanceof HTMLElement && outlet.contains(focused))
+          movingFocus.current = focused;
+      };
+    },
+    [outlet, waitingRef],
+  );
 
   return (
-    <div
-      className={css.columns}
-      data-waiting-layout={waiting !== undefined || undefined}
-      style={{ gridTemplateColumns: tracks }}
-    >
-      {columns.flatMap((column, index) => {
-        const position = waiting ? column.indexOf(waiting) : -1;
-        if (!waiting || position < 0) return [lane(column, index, "whole")];
-        // A shared parent keeps the retry Figure mounted when Waiting moves across columns.
-        return [
-          position > 0 && lane(column.slice(0, position), index, "before"),
-          slot(waiting, index + 1, position > 0),
-          lane(column.slice(position + 1), index, "after"),
-        ];
-      })}
-    </div>
+    <>
+      {arrangement(
+        phone,
+        items,
+        (item) => (item === waiting && hydrated ? null : render(item)),
+        template,
+        quiet,
+        viewer,
+        waiting && { item: waiting, attach },
+      )}
+      {/* The outlet follows the slot before Figure can restore focus on recovery. */}
+      {hydrated &&
+        outlet &&
+        waiting &&
+        createPortal(render(waiting), outlet, waiting.id)}
+    </>
   );
 }
 
@@ -1564,7 +1611,6 @@ function HomePageContent({
       <div
         className={css.widgetSlot}
         id={item.id === firstGoalWidget ? "my-goals" : undefined}
-        ref={waiting && (promoted || !hadWaiting) ? receiptFocus : undefined}
       >
         <WidgetCard
           kind={kind}
@@ -2318,15 +2364,15 @@ function HomePageContent({
                 />
               </>
             ) : (
-              arrangement(
-                phone,
-                renderItems,
-                renderWidget,
-                layout.trackTemplate ?? layout.id,
-                !hadWaiting,
-                viewer,
-                renderItems.find(({ kind }) => kind === "waiting"),
-              )
+              <HomeArrangement
+                phone={phone}
+                items={renderItems}
+                render={renderWidget}
+                template={layout.trackTemplate ?? layout.id}
+                quiet={!hadWaiting}
+                viewer={viewer}
+                waitingRef={receiptFocus}
+              />
             )}
             {phone &&
               waitingAboveView &&

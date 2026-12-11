@@ -48,7 +48,7 @@
 
 .columns,
 .stack,
-.columns > [data-column-lane] {
+.columns > div {
   display: grid;
   gap: var(--space-lg);
   min-inline-size: 0;
@@ -59,20 +59,8 @@
   align-items: start;
 }
 
-@container home (width >= 39rem) {
-  .columns[data-waiting-layout] {
-    grid-template-rows: max-content max-content minmax(0, 1fr);
-    row-gap: 0;
-  }
-
-  .columns[data-waiting-layout] > :is([data-column-lane], .slot) {
-    grid-column: var(--widget-column);
-    grid-row: var(--widget-row);
-  }
-
-  .columns[data-waiting-layout] > [data-widget-separated] {
-    margin-block-start: var(--space-lg);
-  }
+.waitingOutlet {
+  display: contents;
 }
 
 .slot {
@@ -649,7 +637,7 @@ button.requestLine:hover {
     grid-template-columns: minmax(0, 1fr) !important;
   }
 
-  .columns > [data-column-lane] {
+  .columns > div {
     display: contents;
   }
 
