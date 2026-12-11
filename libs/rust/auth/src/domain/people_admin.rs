@@ -385,7 +385,7 @@ async fn run_person_removal(
     let already_removed = target_person.removed_at.is_some();
     let person = remove_person_as(write, &context.library_caller, &context.target_id_str).await?;
     if !already_removed {
-        remove_credentials(write.transaction(), &person, target_link.account_id).await?;
+        remove_credentials(write, &person, target_link.account_id).await?;
     }
     Ok(())
 }

@@ -366,7 +366,9 @@ pub async fn assert_old_knowledge_version(
     let deleted = knowledge_json(server, &["delete", &key, "--space", space, "--yes"]).await;
     assert_eq!(deleted["version"], 3);
     assert_eq!(read_entry_version(server, space, &key, 3).await, deleted);
-    assert_eq!(read_entry_version(server, space, &key, 1).await, original);
+    let mut historical = original.clone();
+    historical["state"] = json!("removed");
+    assert_eq!(read_entry_version(server, space, &key, 1).await, historical);
 
     let deletion = server
         .run(&[

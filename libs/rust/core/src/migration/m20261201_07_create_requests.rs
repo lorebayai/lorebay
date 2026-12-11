@@ -14,6 +14,9 @@ pub(crate) struct Migration;
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager.create_table(person_request()).await?;
+        manager.create_table(knowledge_proposal()).await?;
+        manager.create_table(assignment()).await?;
+        manager.create_table(rotation()).await?;
         manager.create_table(knowledge_version()).await?;
         manager
             .create_index(index(
@@ -26,41 +29,24 @@ impl MigrationTrait for Migration {
                 ],
             ))
             .await?;
-        manager
-            .create_index(index(
-                "space_person_request_knowledge",
-                SpacePersonRequest::Table,
-                [SpacePersonRequest::KnowledgeId],
-            ))
-            .await?;
         Ok(())
     }
 }
 
 fn person_request() -> TableCreateStatement {
-    let mut table = Table::create()
+    Table::create()
         .table(SpacePersonRequest::Table)
         .col(uuid(SpacePersonRequest::Id).primary_key())
         .col(uuid(SpacePersonRequest::SpaceId))
         .col(big_integer(SpacePersonRequest::Number))
-        .col(text(SpacePersonRequest::Action))
-        .col(uuid_null(SpacePersonRequest::KnowledgeId))
-        .col(big_integer_null(SpacePersonRequest::BaseVersion))
-        .col(text_null(SpacePersonRequest::BaseName))
-        .col(big_integer(SpacePersonRequest::Revision).default(1))
-        .col(text_null(SpacePersonRequest::ReviserAgentName))
-        .col(uuid_null(SpacePersonRequest::RevisedBy))
-        .col(timestamp_with_time_zone_null(SpacePersonRequest::RevisedAt))
-        .col(text_null(SpacePersonRequest::NewName))
-        .col(text_null(SpacePersonRequest::NewSummary))
-        .col(text_null(SpacePersonRequest::NewContent))
         .col(uuid(SpacePersonRequest::RequestedBy))
         .col(text_null(SpacePersonRequest::RequesterAgentName))
         .col(uuid_null(SpacePersonRequest::FromTaskId))
+        .col(uuid_null(SpacePersonRequest::OpenTaskId))
+        .col(uuid_null(SpacePersonRequest::WaitsOn))
         .col(text(SpacePersonRequest::Status))
         .col(uuid_null(SpacePersonRequest::DecidedBy))
         .col(timestamp_with_time_zone_null(SpacePersonRequest::DecidedAt))
-        .col(text_null(SpacePersonRequest::RejectReason))
         .col(timestamp_with_time_zone(SpacePersonRequest::CreatedAt))
         .index(
             Index::create()
@@ -69,42 +55,29 @@ fn person_request() -> TableCreateStatement {
                 .col(SpacePersonRequest::SpaceId)
                 .col(SpacePersonRequest::Number),
         )
-        .to_owned();
-    person_request_checks(&mut table);
-    person_request_foreign_keys(&mut table);
-    table
-}
-
-fn person_request_checks(table: &mut TableCreateStatement) {
-    table
-        .check(Expr::col(SpacePersonRequest::Action).is_in(["create", "change", "delete"]))
-        .check(Expr::col(SpacePersonRequest::Status).is_in(["pending", "approved", "rejected"]))
-        .check(person_request_action())
-        .check(Expr::col(SpacePersonRequest::Revision).gte(1))
+        .index(
+            Index::create()
+                .name("space_person_request_open_task_key")
+                .unique()
+                .col(SpacePersonRequest::OpenTaskId),
+        )
+        .check(Expr::col(SpacePersonRequest::Status).is_in(["pending", "resolved"]))
         .check(
             Cond::any()
                 .add(
                     Cond::all()
                         .add(Expr::col(SpacePersonRequest::Status).eq("pending"))
-                        .add(Expr::col(SpacePersonRequest::DecidedBy).is_null())
-                        .add(Expr::col(SpacePersonRequest::DecidedAt).is_null()),
+                        .add(Expr::col(SpacePersonRequest::DecidedAt).is_null())
+                        .add(Expr::col(SpacePersonRequest::DecidedBy).is_null()),
                 )
                 .add(
                     Cond::all()
-                        .add(Expr::col(SpacePersonRequest::Status).ne("pending"))
+                        .add(Expr::col(SpacePersonRequest::Status).eq("resolved"))
+                        .add(Expr::col(SpacePersonRequest::DecidedAt).is_not_null())
                         .add(Expr::col(SpacePersonRequest::DecidedBy).is_not_null())
-                        .add(Expr::col(SpacePersonRequest::DecidedAt).is_not_null()),
+                        .add(Expr::col(SpacePersonRequest::OpenTaskId).is_null()),
                 ),
         )
-        .check(
-            Cond::any()
-                .add(Expr::col(SpacePersonRequest::Status).ne("rejected"))
-                .add(Expr::col(SpacePersonRequest::RejectReason).is_not_null()),
-        );
-}
-
-fn person_request_foreign_keys(table: &mut TableCreateStatement) {
-    table
         .foreign_key(
             ForeignKey::create()
                 .from(SpacePersonRequest::Table, SpacePersonRequest::SpaceId)
@@ -112,50 +85,180 @@ fn person_request_foreign_keys(table: &mut TableCreateStatement) {
         )
         .foreign_key(
             ForeignKey::create()
-                .from(SpacePersonRequest::Table, SpacePersonRequest::KnowledgeId)
-                .to(SpaceKnowledge::Table, SpaceKnowledge::Id),
-        )
-        .foreign_key(
-            ForeignKey::create()
                 .from(SpacePersonRequest::Table, SpacePersonRequest::FromTaskId)
                 .to(SpaceTask::Table, SpaceTask::Id)
                 .on_delete(ForeignKeyAction::SetNull),
+        )
+        .to_owned()
+}
+
+fn assignment() -> TableCreateStatement {
+    Table::create()
+        .table(SpaceRequestAssignment::Table)
+        .col(uuid(SpaceRequestAssignment::Id).primary_key())
+        .col(uuid(SpaceRequestAssignment::RequestId))
+        .col(uuid_null(SpaceRequestAssignment::FromPersonId))
+        .col(uuid_null(SpaceRequestAssignment::ToPersonId))
+        .col(text(SpaceRequestAssignment::Cause))
+        .col(timestamp_with_time_zone(SpaceRequestAssignment::CreatedAt))
+        .check(Expr::col(SpaceRequestAssignment::Cause).is_in([
+            "opened",
+            "role_changed",
+            "member_removed",
+            "member_left",
+            "person_removed",
+            "person_left",
+        ]))
+        .foreign_key(
+            ForeignKey::create()
+                .from(
+                    SpaceRequestAssignment::Table,
+                    SpaceRequestAssignment::RequestId,
+                )
+                .to(SpacePersonRequest::Table, SpacePersonRequest::Id),
+        )
+        .to_owned()
+}
+
+fn rotation() -> TableCreateStatement {
+    Table::create()
+        .table(SpaceRequestRotation::Table)
+        .col(uuid(SpaceRequestRotation::SpaceId).primary_key())
+        .col(timestamp_with_time_zone(SpaceRequestRotation::LastJoinedAt))
+        .col(uuid(SpaceRequestRotation::LastPersonId))
+        .col(timestamp_with_time_zone(SpaceRequestRotation::CreatedAt))
+        .col(timestamp_with_time_zone(SpaceRequestRotation::UpdatedAt))
+        .foreign_key(
+            ForeignKey::create()
+                .from(SpaceRequestRotation::Table, SpaceRequestRotation::SpaceId)
+                .to(Space::Table, Space::Id),
+        )
+        .to_owned()
+}
+
+fn knowledge_proposal() -> TableCreateStatement {
+    let mut table = Table::create()
+        .table(SpaceKnowledgeProposal::Table)
+        .col(uuid(SpaceKnowledgeProposal::Id).primary_key())
+        .col(uuid(SpaceKnowledgeProposal::SpaceId))
+        .col(uuid(SpaceKnowledgeProposal::RequestId))
+        .col(text(SpaceKnowledgeProposal::Action))
+        .col(uuid(SpaceKnowledgeProposal::KnowledgeId))
+        .col(big_integer_null(SpaceKnowledgeProposal::BaseVersion))
+        .col(text_null(SpaceKnowledgeProposal::BaseName))
+        .col(big_integer(SpaceKnowledgeProposal::Revision).default(1))
+        .col(text_null(SpaceKnowledgeProposal::ReviserAgentName))
+        .col(uuid_null(SpaceKnowledgeProposal::RevisedBy))
+        .col(timestamp_with_time_zone_null(
+            SpaceKnowledgeProposal::RevisedAt,
+        ))
+        .col(text_null(SpaceKnowledgeProposal::NewName))
+        .col(text_null(SpaceKnowledgeProposal::NewSummary))
+        .col(text_null(SpaceKnowledgeProposal::NewContent))
+        .col(uuid(SpaceKnowledgeProposal::RequestedBy))
+        .col(text_null(SpaceKnowledgeProposal::RequesterAgentName))
+        .col(text(SpaceKnowledgeProposal::Status))
+        .col(uuid_null(SpaceKnowledgeProposal::DecidedBy))
+        .col(timestamp_with_time_zone_null(
+            SpaceKnowledgeProposal::DecidedAt,
+        ))
+        .col(text_null(SpaceKnowledgeProposal::RejectReason))
+        .col(timestamp_with_time_zone(SpaceKnowledgeProposal::CreatedAt))
+        .to_owned();
+    knowledge_proposal_checks(&mut table);
+    knowledge_proposal_foreign_keys(&mut table);
+    table
+}
+
+fn knowledge_proposal_checks(table: &mut TableCreateStatement) {
+    table
+        .check(Expr::col(SpaceKnowledgeProposal::Action).is_in(["create", "change", "delete"]))
+        .check(Expr::col(SpaceKnowledgeProposal::Status).is_in(["pending", "approved", "rejected"]))
+        .check(knowledge_proposal_action())
+        .check(Expr::col(SpaceKnowledgeProposal::Revision).gte(1))
+        .check(
+            Cond::any()
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpaceKnowledgeProposal::Status).eq("pending"))
+                        .add(Expr::col(SpaceKnowledgeProposal::DecidedBy).is_null())
+                        .add(Expr::col(SpaceKnowledgeProposal::DecidedAt).is_null()),
+                )
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpaceKnowledgeProposal::Status).ne("pending"))
+                        .add(Expr::col(SpaceKnowledgeProposal::DecidedBy).is_not_null())
+                        .add(Expr::col(SpaceKnowledgeProposal::DecidedAt).is_not_null()),
+                ),
+        )
+        .check(
+            Cond::any()
+                .add(Expr::col(SpaceKnowledgeProposal::Status).ne("rejected"))
+                .add(Expr::col(SpaceKnowledgeProposal::RejectReason).is_not_null()),
         );
 }
 
-fn person_request_action() -> Condition {
+fn knowledge_proposal_foreign_keys(table: &mut TableCreateStatement) {
+    table
+        .foreign_key(
+            ForeignKey::create()
+                .from(
+                    SpaceKnowledgeProposal::Table,
+                    SpaceKnowledgeProposal::RequestId,
+                )
+                .to(SpacePersonRequest::Table, SpacePersonRequest::Id),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .from(
+                    SpaceKnowledgeProposal::Table,
+                    SpaceKnowledgeProposal::SpaceId,
+                )
+                .to(Space::Table, Space::Id),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .from(
+                    SpaceKnowledgeProposal::Table,
+                    SpaceKnowledgeProposal::KnowledgeId,
+                )
+                .to(SpaceKnowledge::Table, SpaceKnowledge::Id),
+        );
+}
+
+fn knowledge_proposal_action() -> Condition {
     Cond::any()
         .add(
             Cond::all()
-                .add(Expr::col(SpacePersonRequest::Action).eq("create"))
-                .add(Expr::col(SpacePersonRequest::BaseVersion).is_null())
-                .add(Expr::col(SpacePersonRequest::BaseName).is_null())
-                .add(Expr::col(SpacePersonRequest::NewName).is_not_null())
-                .add(Expr::col(SpacePersonRequest::NewSummary).is_not_null())
-                .add(Expr::col(SpacePersonRequest::NewContent).is_not_null()),
+                .add(Expr::col(SpaceKnowledgeProposal::Action).eq("create"))
+                .add(Expr::col(SpaceKnowledgeProposal::BaseVersion).is_null())
+                .add(Expr::col(SpaceKnowledgeProposal::BaseName).is_null())
+                .add(Expr::col(SpaceKnowledgeProposal::NewName).is_not_null())
+                .add(Expr::col(SpaceKnowledgeProposal::NewSummary).is_not_null())
+                .add(Expr::col(SpaceKnowledgeProposal::NewContent).is_not_null()),
         )
         .add(
             Cond::all()
-                .add(Expr::col(SpacePersonRequest::Action).eq("change"))
-                .add(Expr::col(SpacePersonRequest::KnowledgeId).is_not_null())
-                .add(Expr::col(SpacePersonRequest::BaseVersion).is_not_null())
-                .add(Expr::col(SpacePersonRequest::BaseName).is_not_null())
+                .add(Expr::col(SpaceKnowledgeProposal::Action).eq("change"))
+                .add(Expr::col(SpaceKnowledgeProposal::KnowledgeId).is_not_null())
+                .add(Expr::col(SpaceKnowledgeProposal::BaseVersion).is_not_null())
+                .add(Expr::col(SpaceKnowledgeProposal::BaseName).is_not_null())
                 .add(
                     Cond::any()
-                        .add(Expr::col(SpacePersonRequest::NewName).is_not_null())
-                        .add(Expr::col(SpacePersonRequest::NewSummary).is_not_null())
-                        .add(Expr::col(SpacePersonRequest::NewContent).is_not_null()),
+                        .add(Expr::col(SpaceKnowledgeProposal::NewName).is_not_null())
+                        .add(Expr::col(SpaceKnowledgeProposal::NewSummary).is_not_null())
+                        .add(Expr::col(SpaceKnowledgeProposal::NewContent).is_not_null()),
                 ),
         )
         .add(
             Cond::all()
-                .add(Expr::col(SpacePersonRequest::Action).eq("delete"))
-                .add(Expr::col(SpacePersonRequest::KnowledgeId).is_not_null())
-                .add(Expr::col(SpacePersonRequest::BaseVersion).is_not_null())
-                .add(Expr::col(SpacePersonRequest::BaseName).is_not_null())
-                .add(Expr::col(SpacePersonRequest::NewName).is_null())
-                .add(Expr::col(SpacePersonRequest::NewSummary).is_null())
-                .add(Expr::col(SpacePersonRequest::NewContent).is_null()),
+                .add(Expr::col(SpaceKnowledgeProposal::Action).eq("delete"))
+                .add(Expr::col(SpaceKnowledgeProposal::KnowledgeId).is_not_null())
+                .add(Expr::col(SpaceKnowledgeProposal::BaseVersion).is_not_null())
+                .add(Expr::col(SpaceKnowledgeProposal::BaseName).is_not_null())
+                .add(Expr::col(SpaceKnowledgeProposal::NewName).is_null())
+                .add(Expr::col(SpaceKnowledgeProposal::NewSummary).is_null())
+                .add(Expr::col(SpaceKnowledgeProposal::NewContent).is_null()),
         )
 }
 

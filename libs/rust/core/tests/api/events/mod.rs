@@ -18,10 +18,12 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use self::harness::{
-    CommitPause, CommitResult, Effect, EventsDatabase, KIND, Recorder, WAIT, append,
-    await_committed_events, event, eventually, on_both_backends, register, run, run_job, start,
-    start_at, start_observed, start_observed_with, wait_effects,
+    CommitPause, CommitResult, Effect, EventsDatabase, KIND, Recorder, append,
+    await_committed_events, event, on_both_backends, register, run, run_job, start, start_at,
+    start_observed, start_observed_with, wait_effects,
 };
+
+pub(crate) use self::harness::{WAIT, eventually};
 
 mod committed_prefix;
 mod handler_database;

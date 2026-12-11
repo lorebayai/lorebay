@@ -4,10 +4,10 @@ use futures_util::future::try_join_all;
 use lorebay_core::{
     Caller, KnowledgeChanges, KnowledgeEntry, KnowledgeError, KnowledgeInputError, KnowledgeTarget,
     LibraryState, NewKnowledgeEntry, PageOptions, PersonRequest, PersonRequestContent,
-    PersonRequestError, PersonRequestFilters, PersonRequestSource, SubmittedPersonRequest,
-    TaskTarget, VersionedKnowledgeTarget, WriteOperation, approve_person_request,
-    change_knowledge_entry, create_knowledge_entry, list_person_requests, read_knowledge_entry,
-    read_person_request, revise_person_request, submit_person_request,
+    PersonRequestError, PersonRequestFilters, PersonRequestRevision, PersonRequestSource,
+    SubmittedPersonRequest, TaskTarget, VersionedKnowledgeTarget, WriteOperation,
+    approve_person_request, change_knowledge_entry, create_knowledge_entry, list_person_requests,
+    read_knowledge_entry, read_person_request, revise_person_request, submit_person_request,
 };
 use tokio::sync::{Barrier, mpsc};
 
@@ -44,7 +44,7 @@ async fn approve_person_request_decides_once_when_approved_concurrently() {
         held.release();
         assert_eq!(
             approval.await.unwrap().unwrap().details.status.as_str(),
-            "approved"
+            "resolved"
         );
         assert_eq!(
             concurrent.await.unwrap().unwrap_err().code(),
@@ -53,7 +53,7 @@ async fn approve_person_request_decides_once_when_approved_concurrently() {
         let entry = read_knowledge_entry(&fixture.state, &fixture.person, SPACE, target().unwrap())
             .await
             .unwrap();
-        assert_eq!(entry.version, 1);
+        assert_eq!(entry.version, Some(1));
         assert_eq!(entry.content.as_deref(), Some("Proposed"));
         assert_eq!(
             read_person_request(&fixture.state, &fixture.person, SPACE, "R-1")
@@ -62,7 +62,7 @@ async fn approve_person_request_decides_once_when_approved_concurrently() {
                 .details
                 .status
                 .as_str(),
-            "approved"
+            "resolved"
         );
         assert_eq!(
             records.lock().unwrap()[0][0].operation,
@@ -100,7 +100,7 @@ async fn approve_person_request_refuses_outdated_request_when_entry_changes_conc
         let approval = tokio::spawn(async move { approve(&second, &person).await });
         fixture.wait_for_lock(next_pid(&mut pid).await).await;
         held.release();
-        assert_eq!(changing.await.unwrap().unwrap().version, 2);
+        assert_eq!(changing.await.unwrap().unwrap().version, Some(2));
         assert_eq!(
             approval.await.unwrap().unwrap_err().code(),
             "person_request.outdated"
@@ -108,7 +108,7 @@ async fn approve_person_request_refuses_outdated_request_when_entry_changes_conc
         let entry = read_knowledge_entry(&fixture.state, &fixture.person, SPACE, target().unwrap())
             .await
             .unwrap();
-        assert_eq!(entry.version, 2);
+        assert_eq!(entry.version, Some(2));
         assert_eq!(entry.content.as_deref(), Some("Intervening"));
         assert_eq!(entry.summary.as_deref(), Some("Concurrent"));
         assert_eq!(
@@ -201,7 +201,7 @@ async fn approve(
     state: &LibraryState,
     caller: &Caller,
 ) -> Result<PersonRequest, PersonRequestError> {
-    decide(state, caller, "R-1", 1).await
+    decide(state, caller, "K-1", 1).await
 }
 
 fn target() -> Result<KnowledgeTarget, KnowledgeInputError> {
@@ -342,28 +342,55 @@ async fn repeated_deletion(fixture: &Fixture) {
     let records = Records::default();
     let state = fixture.recording_state(&records);
     decide(&state, &fixture.person, &first, 1).await.unwrap();
-    let revised = state
-        .run_write(async |write| {
-            revise_person_request(write, &fixture.agent, SPACE, &second, None).await
-        })
+    let revised = refresh_deletion(&state, &fixture.agent, &second)
         .await
         .unwrap();
     assert!(revised.was_outdated);
     let before = read_knowledge_entry(&state, &fixture.person, SPACE, target().unwrap())
         .await
         .unwrap();
-    assert_eq!(before.version, 2);
+    assert_eq!(before.version, Some(2));
     let approved = decide(&state, &fixture.person, &second, 2).await.unwrap();
-    assert_eq!(approved.details.status.as_str(), "approved");
-    let after = read_knowledge_entry(&state, &fixture.person, SPACE, target().unwrap())
+    assert_eq!(approved.details.status.as_str(), "resolved");
+    assert_resumed_deletion(fixture, &task, before)
         .await
         .unwrap();
-    assert_eq!(
-        serde_json::to_value(before).unwrap(),
-        serde_json::to_value(after).unwrap()
-    );
-    assert_eq!(fixture.read(&task).await.task.state.as_str(), "working");
     assert_repeated_deletion_refs(&records, &reported, &submitted);
+}
+
+async fn refresh_deletion(
+    state: &LibraryState,
+    agent: &Caller,
+    proposal: &str,
+) -> anyhow::Result<lorebay_core::RevisedPersonRequest> {
+    let (parent, _) =
+        lorebay_core::read_person_request_by_proposal_id(state, agent, proposal).await?;
+    Ok(state
+        .run_write(async |write| {
+            revise_person_request(
+                write,
+                agent,
+                SPACE,
+                &parent.details.id,
+                PersonRequestRevision {
+                    proposal_id: proposal.to_owned(),
+                    changes: None,
+                },
+            )
+            .await
+        })
+        .await?)
+}
+
+async fn assert_resumed_deletion(
+    fixture: &Fixture,
+    task: &lorebay_core::CreatedTask,
+    before: KnowledgeEntry,
+) -> anyhow::Result<()> {
+    let after = read_knowledge_entry(&fixture.state, &fixture.person, SPACE, target()?).await?;
+    assert_eq!(serde_json::to_value(before)?, serde_json::to_value(after)?);
+    assert_eq!(fixture.read(task).await.task.state.as_str(), "working");
+    Ok(())
 }
 
 async fn decide(
@@ -393,9 +420,8 @@ async fn delete_request(
             .await
         })
         .await?
-        .person_request
-        .details
-        .key)
+        .proposal_ids[0]
+        .clone())
 }
 
 #[expect(
@@ -426,3 +452,15 @@ fn assert_repeated_deletion_refs(records: &Records, reported: &Records, submitte
         WriteOperation::ApprovePersonRequest
     );
 }
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "integration scenario assertions fail on missing public outcomes"
+)]
+mod writes;
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "integration race assertions fail on missing public outcomes"
+)]
+mod races;

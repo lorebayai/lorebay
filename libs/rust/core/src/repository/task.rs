@@ -56,6 +56,13 @@ impl TaskListFilter<'_> {
 }
 
 impl<C: ConnectionTrait> TaskRepository<'_, C> {
+    pub async fn by_id(&self, id: &str) -> Result<Option<Model>, DbErr> {
+        let Some(id) = stored_id(id) else {
+            return Ok(None);
+        };
+        Entity::find_by_id(id).one(self.connection).await
+    }
+
     pub async fn by_random_id(&self, task_id: &str) -> Result<Option<Model>, DbErr> {
         Entity::find()
             .filter(Column::RandomId.eq(decode_task_id(task_id)))

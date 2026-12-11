@@ -1,6 +1,7 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    big_integer, text, timestamp_with_time_zone, timestamp_with_time_zone_null, uuid,
+    big_integer, big_integer_null, text, text_null, timestamp_with_time_zone,
+    timestamp_with_time_zone_null, uuid,
 };
 use sea_orm_migration::sea_orm::DbBackend;
 
@@ -20,7 +21,7 @@ impl MigrationTrait for Migration {
 }
 
 fn knowledge(backend: DbBackend) -> TableCreateStatement {
-    let mut name_key = text(SpaceKnowledge::NameKey);
+    let mut name_key = text_null(SpaceKnowledge::NameKey);
     if backend == DbBackend::Postgres {
         name_key.extra("COLLATE \"C\"");
     }
@@ -31,7 +32,7 @@ fn knowledge(backend: DbBackend) -> TableCreateStatement {
         .col(big_integer(SpaceKnowledge::Number))
         .col(text(SpaceKnowledge::Name))
         .col(name_key)
-        .col(big_integer(SpaceKnowledge::LatestVersion))
+        .col(big_integer_null(SpaceKnowledge::LatestVersion))
         .col(timestamp_with_time_zone_null(SpaceKnowledge::DeletedAt))
         .col(timestamp_with_time_zone(SpaceKnowledge::CreatedAt))
         .col(timestamp_with_time_zone(SpaceKnowledge::UpdatedAt))
@@ -48,6 +49,24 @@ fn knowledge(backend: DbBackend) -> TableCreateStatement {
                 .unique()
                 .col(SpaceKnowledge::SpaceId)
                 .col(SpaceKnowledge::NameKey),
+        )
+        .check(
+            Cond::any()
+                .add(Expr::col(SpaceKnowledge::LatestVersion).is_null())
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpaceKnowledge::LatestVersion).gte(1))
+                        .add(Expr::col(SpaceKnowledge::NameKey).is_not_null()),
+                ),
+        )
+        .check(
+            Cond::any()
+                .add(Expr::col(SpaceKnowledge::NameKey).is_not_null())
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpaceKnowledge::LatestVersion).is_null())
+                        .add(Expr::col(SpaceKnowledge::DeletedAt).is_not_null()),
+                ),
         )
         .foreign_key(
             ForeignKey::create()

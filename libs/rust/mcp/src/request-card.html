@@ -300,6 +300,7 @@
             ><span class="request-key" id="request-key"></span>
           </p>
         </header>
+        <ul id="proposals" aria-label="Proposals"></ul>
         <div class="rows" id="rows" data-card-part="rows" hidden>
           <p id="pending-action"></p>
           <p class="outdated" id="outdated" hidden>
@@ -427,45 +428,90 @@
         const requestId = text(data.id);
         const spaceName = text(object(data.space)?.name);
         const key = text(data.key);
-        const target = object(data.target);
-        const entry =
-          text(target?.name) ?? text(data.base_name) ?? text(data.new_name);
+        const proposals = Array.isArray(data.proposals)
+          ? data.proposals
+              .map(proposalSnapshot)
+              .filter((proposal) => proposal !== undefined)
+          : [];
         const requester =
           text(data.requester_agent_name) ?? text(data.requested_by);
-        const { action, status } = data;
-        if (!requestId || !spaceName || !key || !entry || !requester) return;
-        if (action !== "create" && action !== "change" && action !== "delete")
-          return;
+        const waitsOn =
+          data.waits_on === null
+            ? "No Owner available"
+            : text(object(data.waits_on)?.name);
+        const { status } = data;
         if (
-          status !== "pending" &&
-          status !== "approved" &&
-          status !== "rejected"
+          !requestId ||
+          !spaceName ||
+          !key ||
+          !requester ||
+          !waitsOn ||
+          !proposals.length ||
+          (status !== "pending" && status !== "resolved")
         )
           return;
-
-        const actionLabel = {
-          create: "Create",
-          change: "Change",
-          delete: "Delete",
-        }[action];
+        const first = proposals[0];
+        if (!first) return;
         return {
           lookup: { request_id: requestId },
           key,
           spaceName,
-          entry,
           requester,
-          pendingAction: {
-            create: "New entry",
-            change: "1 change",
-            delete: "Removal",
-          }[action],
+          proposals,
+          entry:
+            proposals.length === 1
+              ? first.entry
+              : `${String(proposals.length)} entries`,
+          pendingAction: `Waiting on ${waitsOn}`,
           status,
-          summary: text(data.new_summary) ?? `${actionLabel} ${entry}`,
-          outdated: data.outdated === true,
+          summary:
+            proposals.length === 1
+              ? first.summary
+              : `${String(proposals.length)} Knowledge proposals`,
+          outdated: proposals.some((proposal) => proposal.outdated),
           createdAt: timestamp(data.created_at),
           decidedAt: timestamp(data.decided_at),
           decidedBy: text(data.decided_by),
-          reason: text(data.reject_reason),
+          reason: proposals
+            .map((proposal) => proposal.reason)
+            .filter(Boolean)
+            .join("; "),
+        };
+      }
+
+      /** @param {unknown} value */
+      function proposalSnapshot(value) {
+        const proposal = object(value);
+        const target = object(proposal?.target);
+        const id = text(proposal?.id);
+        const entry = text(target?.path);
+        const key = text(target?.key);
+        const revision = proposal?.revision;
+        const status = text(proposal?.status);
+        if (
+          !proposal ||
+          !id ||
+          !entry ||
+          !key ||
+          typeof revision !== "number" ||
+          !status
+        )
+          return;
+        return {
+          id,
+          entry,
+          key,
+          revision,
+          status,
+          summary:
+            text(proposal.new_summary) ?? `${String(proposal.action)} ${entry}`,
+          outdated: proposal.outdated === true,
+          reason: text(proposal.reject_reason),
+          decisions: Array.isArray(proposal.decisions)
+            ? proposal.decisions
+                .filter((decision) => typeof decision === "string")
+                .join(", ")
+            : "",
         };
       }
 
@@ -530,6 +576,13 @@
         element("rows").hidden = !pending;
         if (pending) element("pending-action").textContent = data.pendingAction;
         element("outdated").hidden = !data.outdated;
+        element("proposals").replaceChildren(
+          ...data.proposals.map((proposal) => {
+            const item = document.createElement("li");
+            item.textContent = `${proposal.key} ${proposal.entry} · ${proposal.id} · revision ${String(proposal.revision)} · ${proposal.status}${proposal.decisions ? ` · ${proposal.decisions}` : ""}`;
+            return item;
+          }),
+        );
         const receipt = element("receipt");
         receipt.hidden = pending;
         if (!pending) renderReceipt(data);
@@ -538,8 +591,7 @@
 
       /** @param {RequestSnapshot} data */
       function renderReceipt(data) {
-        const rejected = data.status === "rejected";
-        const outcome = rejected ? "Rejected" : "Approved";
+        const outcome = "Resolved";
         element("outcome").textContent = data.decidedBy
           ? `${outcome} by ${data.decidedBy}`
           : outcome;
@@ -553,8 +605,7 @@
         } else {
           when.removeAttribute("datetime");
         }
-        element("reason").textContent =
-          rejected && data.reason ? ` · ${data.reason}` : "";
+        element("reason").textContent = data.reason ? ` · ${data.reason}` : "";
       }
 
       /** @param {string} notice */

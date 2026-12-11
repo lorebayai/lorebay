@@ -583,6 +583,7 @@ impl DatabaseTransactions for Transactions {
                         scope: record.scope.clone(),
                         space_id: record.space_id.clone(),
                         refs: record.refs.to_vec(),
+                        metadata: record.metadata.clone(),
                     })
                     .collect(),
             );

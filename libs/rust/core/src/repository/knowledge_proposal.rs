@@ -1,0 +1,94 @@
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
+    QueryOrder, QuerySelect,
+};
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use crate::domain::key::{ItemRef, KeyKind};
+use crate::domain::stored::stored_id;
+use crate::entity::{space_knowledge as entry, space_knowledge_proposal as proposal};
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct KnowledgeProposalRepository<'a, C> {
+    pub connection: &'a C,
+}
+
+impl<C: ConnectionTrait> KnowledgeProposalRepository<'_, C> {
+    pub async fn insert(&self, model: proposal::ActiveModel) -> Result<proposal::Model, DbErr> {
+        model.insert(self.connection).await
+    }
+    pub async fn update(&self, model: proposal::ActiveModel) -> Result<proposal::Model, DbErr> {
+        model.update(self.connection).await
+    }
+    pub async fn children(
+        &self,
+        requests: &[Uuid],
+    ) -> Result<Vec<(proposal::Model, Option<entry::Model>)>, DbErr> {
+        proposal::Entity::find()
+            .filter(proposal::Column::RequestId.is_in(requests.iter().copied()))
+            .order_by_asc(proposal::Column::CreatedAt)
+            .order_by_asc(proposal::Column::Id)
+            .find_also_related(entry::Entity)
+            .all(self.connection)
+            .await
+    }
+    pub async fn candidates(
+        &self,
+        space: &str,
+        selector: &str,
+    ) -> Result<Vec<proposal::Model>, DbErr> {
+        let query = proposal::Entity::find().filter(proposal::Column::SpaceId.eq(stored_id(space)));
+        if let Some(id) = stored_id(selector) {
+            return query
+                .filter(proposal::Column::Id.eq(id))
+                .all(self.connection)
+                .await;
+        }
+        let Some(condition) = ItemRef::parse(KeyKind::Knowledge, selector)
+            .condition(entry::Column::Number, entry::Column::Id)
+        else {
+            return Ok(Vec::new());
+        };
+        query
+            .inner_join(entry::Entity)
+            .filter(condition)
+            .filter(proposal::Column::Status.eq("pending"))
+            .limit(2)
+            .all(self.connection)
+            .await
+    }
+    pub async fn locked(&self, request: Uuid, id: &str) -> Result<Option<proposal::Model>, DbErr> {
+        let Some(id) = stored_id(id) else {
+            return Ok(None);
+        };
+        let mut query =
+            proposal::Entity::find_by_id(id).filter(proposal::Column::RequestId.eq(request));
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock_exclusive();
+        }
+        query.one(self.connection).await
+    }
+    pub async fn space_of(&self, tenant: &str, id: &str) -> Result<Option<Uuid>, DbErr> {
+        use crate::entity::space;
+        let Some(id) = stored_id(id) else {
+            return Ok(None);
+        };
+        proposal::Entity::find_by_id(id)
+            .select_only()
+            .column(proposal::Column::SpaceId)
+            .inner_join(space::Entity)
+            .filter(space::Column::TenantId.eq(stored_id(tenant)))
+            .into_tuple()
+            .one(self.connection)
+            .await
+    }
+
+    pub async fn by_id(&self, id: &str) -> Result<Option<proposal::Model>, DbErr> {
+        let Some(id) = stored_id(id) else {
+            return Ok(None);
+        };
+        proposal::Entity::find_by_id(id).one(self.connection).await
+    }
+}

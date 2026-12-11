@@ -63,14 +63,6 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
             .await
     }
 
-    pub async fn by_names(&self, space: &str, names: Vec<String>) -> Result<Vec<Model>, DbErr> {
-        Entity::find()
-            .filter(Column::SpaceId.eq(stored_id(space)))
-            .filter(Column::NameKey.is_in(names))
-            .all(self.connection)
-            .await
-    }
-
     pub async fn target(
         &self,
         space: &str,
@@ -217,6 +209,7 @@ fn latest_rows(space: &str) -> SelectStatement {
                 ),
         )
         .and_where(Expr::col((Entity, Column::SpaceId)).eq(stored_id(space)))
+        .and_where(Expr::col((Entity, Column::LatestVersion)).is_not_null())
         .and_where(Expr::col((Entity, Column::DeletedAt)).is_null())
         .to_owned()
 }
@@ -232,6 +225,7 @@ fn grouped_page(backend: DbBackend, request: &KnowledgeListRequest<'_>) -> Selec
             KnowledgePage::Number,
         )
         .and_where(Expr::col((Entity, Column::SpaceId)).eq(stored_id(request.space)))
+        .and_where(Expr::col((Entity, Column::LatestVersion)).is_not_null())
         .and_where(Expr::col((Entity, Column::DeletedAt)).is_null());
     filter_page(&mut query, backend, request);
     // Postgres compares parameter identities in grouping expressions, so reuse the selected alias.

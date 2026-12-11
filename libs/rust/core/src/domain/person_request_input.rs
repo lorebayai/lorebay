@@ -23,6 +23,7 @@ pub enum PersonRequestStatus {
     Approved,
     Pending,
     Rejected,
+    Resolved,
 }
 
 impl PersonRequestStatus {
@@ -31,6 +32,7 @@ impl PersonRequestStatus {
             Self::Approved => "approved",
             Self::Pending => "pending",
             Self::Rejected => "rejected",
+            Self::Resolved => "resolved",
         }
     }
 }
@@ -43,6 +45,7 @@ impl TryFrom<&str> for PersonRequestStatus {
             "approved" => Ok(Self::Approved),
             "pending" => Ok(Self::Pending),
             "rejected" => Ok(Self::Rejected),
+            "resolved" => Ok(Self::Resolved),
             _ => Err(PersonRequestError::InvalidFilter),
         }
     }
@@ -63,6 +66,12 @@ pub enum PersonRequestSource<'a> {
 }
 
 #[derive(Clone, Debug)]
+pub struct PersonRequestRevision {
+    pub proposal_id: String,
+    pub changes: Option<KnowledgeChanges>,
+}
+
+#[derive(Clone, Debug)]
 pub struct PersonRequestFilters {
     pub(super) status: Option<PersonRequestStatus>,
     pub(super) keyword: Option<TaskKeyword>,
@@ -73,6 +82,14 @@ impl PersonRequestFilters {
         status: Option<PersonRequestStatus>,
         keyword: Option<String>,
     ) -> Result<Self, PersonRequestError> {
+        if status.is_some_and(|status| {
+            !matches!(
+                status,
+                PersonRequestStatus::Pending | PersonRequestStatus::Resolved
+            )
+        }) {
+            return Err(PersonRequestError::InvalidFilter);
+        }
         let keyword = keyword
             .map(|value| {
                 TaskKeyword::try_from(value).map_err(|_| PersonRequestError::InvalidFilter)
@@ -112,6 +129,8 @@ pub enum PersonRequestError {
     Database(#[from] DbErr),
     #[error("Request is already decided")]
     Decided,
+    #[error("Provide at least one proposal.")]
+    EmptyBatch,
     #[error(transparent)]
     Input(#[from] KnowledgeInputError),
     #[error(transparent)]
@@ -149,7 +168,9 @@ impl PersonRequestError {
             Self::Caller(error) => error.code(),
             Self::Database(_) | Self::Internal(_) => "server.internal",
             Self::Decided => "person_request.decided",
-            Self::Input(_) | Self::InvalidReason | Self::InvalidRevision => "request.invalid_body",
+            Self::Input(_) | Self::EmptyBatch | Self::InvalidReason | Self::InvalidRevision => {
+                "request.invalid_body"
+            }
             Self::InvalidCursor | Self::InvalidFilter | Self::InvalidPageSize(_) => {
                 "request.invalid_query"
             }

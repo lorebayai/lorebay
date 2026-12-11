@@ -1095,6 +1095,7 @@ async fn person_history(fixture: &Fixture) -> anyhow::Result<()> {
             .await
         })
         .await?;
+    let observer = history_observer(fixture, &state).await?;
     let first = fixture.task("Original identity").await;
     assert_eq!(
         read_namespace(&state, &fixture.person, SPACE).await?.id,
@@ -1106,7 +1107,7 @@ async fn person_history(fixture: &Fixture) -> anyhow::Result<()> {
     assert!(!removed.left);
     assert_removed_space_refused(&state, &fixture.person, &records).await?;
     assert_repeated_removal(&state, fixture, &removed).await?;
-    assert_person_tasks(fixture, &[(&first.key, "Original Alice")]).await?;
+    assert_person_tasks(fixture, &observer, &[(&first.key, "Original Alice")]).await?;
     let id = Uuid::now_v7().to_string();
     let replacement = state
         .run_write(async |write| {
@@ -1124,15 +1125,54 @@ async fn person_history(fixture: &Fixture) -> anyhow::Result<()> {
         person_id: id.clone(),
         ..fixture.agent.clone()
     };
-    assert_person_membership(&state, fixture, &id).await?;
+    assert_person_membership(&state, fixture, &id, &observer).await?;
     let second = super::helpers::new_task(&state, &caller, "Replacement identity").await;
-    assert_person_tasks(fixture, &[(&second.key, "Replacement Alice")]).await?;
+    assert_person_tasks(fixture, &observer, &[(&second.key, "Replacement Alice")]).await?;
     assert_preserved_history(&state, fixture, &original, &removed, &replacement).await?;
-    restore_explicit_history(&state, fixture, &original, &replacement).await?;
-    assert_eq!(fixture.read(&first).await.task.person, "Original Alice");
-    assert_eq!(fixture.read(&second).await.task.person, "Replacement Alice");
+    restore_explicit_history(&state, fixture, &original, &replacement, &observer).await?;
+    rejoin_original_history(fixture, &state, &observer, &first, &second).await?;
     assert_partial_person_index(fixture).await?;
     mixed_membership_removal(fixture, &replacement.id).await?;
+    Ok(())
+}
+
+async fn history_observer(fixture: &Fixture, state: &LibraryState) -> anyhow::Result<Caller> {
+    let id = Uuid::now_v7().to_string();
+    let person = add_identity(state, TENANT_ID, TenantKind::Org, &id).await?;
+    add_space_member(
+        state,
+        &fixture.person,
+        SPACE,
+        &person.username,
+        SpaceRole::Contributor,
+    )
+    .await?;
+    lorebay_core::change_space_member_role(
+        state,
+        &fixture.person,
+        SPACE,
+        &person.username,
+        SpaceRole::Owner,
+    )
+    .await?;
+    Ok(Caller {
+        person_id: id,
+        ..fixture.person.clone()
+    })
+}
+
+async fn rejoin_original_history(
+    fixture: &Fixture,
+    state: &LibraryState,
+    observer: &Caller,
+    first: &CreatedTask,
+    second: &CreatedTask,
+) -> anyhow::Result<()> {
+    add_space_member(state, observer, SPACE, "alice", SpaceRole::Contributor).await?;
+    lorebay_core::change_space_member_role(state, observer, SPACE, "alice", SpaceRole::Owner)
+        .await?;
+    assert_eq!(fixture.read(first).await.task.person, "Original Alice");
+    assert_eq!(fixture.read(second).await.task.person, "Replacement Alice");
     Ok(())
 }
 
@@ -1196,6 +1236,7 @@ async fn restore_explicit_history(
     fixture: &Fixture,
     original: &Person,
     replacement: &Person,
+    observer: &Caller,
 ) -> anyhow::Result<()> {
     use lorebay_core::person_by_username;
     state
@@ -1208,7 +1249,7 @@ async fn restore_explicit_history(
             .is_none()
     );
     transaction.commit().await?;
-    assert_person_tasks(fixture, &[]).await?;
+    assert_person_tasks(fixture, observer, &[]).await?;
     let restored = state
         .run_write(async |write| {
             add_person(
@@ -1226,13 +1267,21 @@ async fn restore_explicit_history(
     assert!(!restored.left);
     let spaces = list_spaces(state, &fixture.person, page()).await?;
     assert!(spaces.items.iter().all(|space| space.slug != "late"));
+    assert!(
+        spaces.items.is_empty(),
+        "returning does not restore old memberships"
+    );
     Ok(())
 }
 
-async fn assert_person_tasks(fixture: &Fixture, expected: &[(&str, &str)]) -> anyhow::Result<()> {
+async fn assert_person_tasks(
+    fixture: &Fixture,
+    caller: &Caller,
+    expected: &[(&str, &str)],
+) -> anyhow::Result<()> {
     let page = lorebay_core::list_tasks(
         &fixture.state,
-        &fixture.person,
+        caller,
         super::helpers::SPACE,
         lorebay_core::PageOptions {
             page_size: 1,
@@ -1336,10 +1385,11 @@ async fn assert_person_membership(
     state: &LibraryState,
     fixture: &Fixture,
     id: &str,
+    observer: &Caller,
 ) -> anyhow::Result<()> {
     let member = lorebay_core::add_space_member(
         state,
-        &fixture.person,
+        observer,
         super::helpers::SPACE,
         "alice",
         lorebay_core::SpaceRole::Contributor,
@@ -1347,8 +1397,7 @@ async fn assert_person_membership(
     .await?;
     assert_eq!(member.member.username, "alice");
     let transaction = fixture.database.begin().await?;
-    let space =
-        lorebay_core::resolve_space(&transaction, &fixture.person, super::helpers::SPACE).await?;
+    let space = lorebay_core::resolve_space(&transaction, observer, super::helpers::SPACE).await?;
     assert_eq!(
         lorebay_core::read_role(&transaction, id, &space.id).await?,
         Some(lorebay_core::SpaceRole::Contributor)
@@ -1965,7 +2014,7 @@ async fn mixed_membership_removal(fixture: &Fixture, local: &str) -> anyhow::Res
         .state
         .run_write::<_, anyhow::Error>(async |write| {
             remove_person(write, TENANT_ID, local).await?;
-            delete_memberships_by_accounts(write.transaction(), TENANT_ID, &ids).await?;
+            delete_memberships_by_accounts(write, TENANT_ID, &ids).await?;
             Ok(())
         })
         .await?;
@@ -2080,8 +2129,7 @@ async fn add_member_removal_race(fixture: &Fixture) -> anyhow::Result<()> {
         let removed = state
             .run_write(async |write| {
                 let person = remove_person(write, TENANT_ID, &bob).await?;
-                delete_memberships_by_accounts(write.transaction(), TENANT_ID, from_ref(&bob))
-                    .await?;
+                delete_memberships_by_accounts(write, TENANT_ID, from_ref(&bob)).await?;
                 Ok::<_, anyhow::Error>(person)
             })
             .await?;
@@ -2127,12 +2175,7 @@ async fn postgres_add_removal_race(
         second
             .run_write(async |write| {
                 let person = remove_person(write, TENANT_ID, &removing_id).await?;
-                delete_memberships_by_accounts(
-                    write.transaction(),
-                    TENANT_ID,
-                    from_ref(&removing_id),
-                )
-                .await?;
+                delete_memberships_by_accounts(write, TENANT_ID, from_ref(&removing_id)).await?;
                 Ok::<_, anyhow::Error>(person)
             })
             .await

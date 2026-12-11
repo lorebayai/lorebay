@@ -30,6 +30,8 @@ use uuid::Uuid;
 
 use crate::helpers::{Fixture, sign_in_config, users_file_builder, write_users_file};
 
+mod request_departure;
+
 const POLICY_REFUSED_DETAIL: &str = "Policy refused this write.";
 
 #[derive(Default)]

@@ -20,7 +20,7 @@ use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
 use crate::pagination::{api_page, page_options};
 use crate::problems::ApiProblem;
 use crate::spaces::SpacePath;
-use crate::times::api_time;
+use crate::times::{api_time, optional_time};
 
 // Requests also name a target entry; the envelope allowance covers field names and metadata.
 pub(crate) const KNOWLEDGE_BODY_MAX_BYTES: usize =
@@ -118,14 +118,19 @@ pub(crate) struct KnowledgeEntryResponse {
     id: String,
     key: String,
     name: String,
-    version: i64,
-    kind: ApiKnowledgeVersionKind,
+    #[schema(required = true)]
+    version: Option<i64>,
+    #[schema(required = true)]
+    kind: Option<ApiKnowledgeVersionKind>,
+    state: String,
     #[schema(required = true)]
     summary: Option<String>,
     #[schema(required = true)]
     content: Option<String>,
-    applied_by: String,
-    applied_at: ApiTime,
+    #[schema(required = true)]
+    applied_by: Option<String>,
+    #[schema(required = true)]
+    applied_at: Option<ApiTime>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -190,11 +195,17 @@ impl TryFrom<KnowledgeEntry> for KnowledgeEntryResponse {
             .key(entry.key)
             .name(entry.name)
             .version(entry.version)
-            .kind(entry.kind)
+            .kind(entry.kind.map(Into::into))
+            .state(match entry.state {
+                lorebay_core::KnowledgeEntryState::Proposed => "proposed",
+                lorebay_core::KnowledgeEntryState::Declined => "declined",
+                lorebay_core::KnowledgeEntryState::InForce => "in_force",
+                lorebay_core::KnowledgeEntryState::Removed => "removed",
+            })
             .summary(entry.summary)
             .content(entry.content)
             .applied_by(entry.applied_by)
-            .applied_at(api_time(entry.applied_at)?)
+            .applied_at(optional_time(entry.applied_at)?)
             .build())
     }
 }

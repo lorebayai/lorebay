@@ -11,33 +11,17 @@ pub struct Model {
     pub space_id: Uuid,
     #[sea_orm(unique_key = "space_person_request_space_number")]
     pub number: i64,
-    #[sea_orm(column_type = "Text")]
-    pub action: String,
-    pub knowledge_id: Option<Uuid>,
-    pub base_version: Option<i64>,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub base_name: Option<String>,
-    pub revision: i64,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub reviser_agent_name: Option<String>,
-    pub revised_by: Option<Uuid>,
-    pub revised_at: Option<DateTimeWithTimeZone>,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub new_name: Option<String>,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub new_summary: Option<String>,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub new_content: Option<String>,
     pub requested_by: Uuid,
     #[sea_orm(column_type = "Text", nullable)]
     pub requester_agent_name: Option<String>,
     pub from_task_id: Option<Uuid>,
+    #[sea_orm(unique)]
+    pub open_task_id: Option<Uuid>,
+    pub waits_on: Option<Uuid>,
     #[sea_orm(column_type = "Text")]
     pub status: String,
     pub decided_by: Option<Uuid>,
     pub decided_at: Option<DateTimeWithTimeZone>,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub reject_reason: Option<String>,
     pub created_at: DateTimeWithTimeZone,
 }
 
@@ -51,16 +35,12 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     Space,
-    #[sea_orm(
-        belongs_to = "super::space_knowledge::Entity",
-        from = "Column::KnowledgeId",
-        to = "super::space_knowledge::Column::Id",
-        on_update = "NoAction",
-        on_delete = "NoAction"
-    )]
-    SpaceKnowledge,
+    #[sea_orm(has_many = "super::space_knowledge_proposal::Entity")]
+    SpaceKnowledgeProposal,
     #[sea_orm(has_many = "super::space_knowledge_version::Entity")]
     SpaceKnowledgeVersion,
+    #[sea_orm(has_many = "super::space_request_assignment::Entity")]
+    SpaceRequestAssignment,
     #[sea_orm(
         belongs_to = "super::space_task::Entity",
         from = "Column::FromTaskId",
@@ -77,15 +57,21 @@ impl Related<super::space::Entity> for Entity {
     }
 }
 
-impl Related<super::space_knowledge::Entity> for Entity {
+impl Related<super::space_knowledge_proposal::Entity> for Entity {
     fn to() -> RelationDef {
-        Relation::SpaceKnowledge.def()
+        Relation::SpaceKnowledgeProposal.def()
     }
 }
 
 impl Related<super::space_knowledge_version::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceKnowledgeVersion.def()
+    }
+}
+
+impl Related<super::space_request_assignment::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceRequestAssignment.def()
     }
 }
 

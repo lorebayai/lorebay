@@ -69,7 +69,7 @@ async fn update_task_repeats_state_without_clearing_request_wait() {
     repeat_state(&server, &agent, &task, "waiting").await;
     let path = format!(
         "{}/approve",
-        proposal_path(proposed["key"].as_str().unwrap())
+        proposal_path(&server, proposed["key"].as_str().unwrap()).await
     );
     let approved = request(&server, &person, Method::POST, &path, json!({"revision":1})).await;
     assert_eq!(approved.status(), StatusCode::OK);

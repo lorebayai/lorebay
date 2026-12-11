@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::collections::HashSet;
 use std::fmt;
 use std::result::Result;
@@ -468,6 +469,45 @@ impl Write<'_> {
         self.record_scoped(operation, WriteScope::Tenant(tenant.to_owned()), refs);
     }
 
+    pub(crate) fn record_metadata(
+        &mut self,
+        operation: WriteOperation,
+        tenant: &str,
+        refs: Vec<Refs>,
+        metadata: BTreeMap<String, serde_json::Value>,
+    ) {
+        self.record(operation, tenant, refs);
+        if let Some(record) = self.records.last_mut() {
+            record.metadata = metadata;
+        }
+    }
+
+    pub(crate) fn begin_person_grants(
+        &mut self,
+        tenant: &str,
+        person: &str,
+    ) -> InterfaceResult<()> {
+        let joint = self.records.last().is_some_and(|record| {
+            matches!(
+                record.operation,
+                WriteOperation::AddPerson
+                    | WriteOperation::ChangePerson
+                    | WriteOperation::ChangePersonGrants
+            ) && record.scope == WriteScope::Tenant(tenant.to_owned())
+                && record.refs.iter().any(|refs| {
+                    refs.record.as_ref().is_some_and(|record| {
+                        record.kind == "person" && record.id.to_string() == person
+                    })
+                })
+        });
+        if joint {
+            Ok(())
+        } else {
+            self.begin_server_operation()?;
+            self.check_tenant(tenant)
+        }
+    }
+
     fn record_scoped(&mut self, operation: WriteOperation, scope: WriteScope, refs: Vec<Refs>) {
         let space_id = refs
             .first()
@@ -483,6 +523,7 @@ impl Write<'_> {
             scope,
             space_id,
             refs,
+            metadata: BTreeMap::new(),
         });
         self.progress = WriteProgress::Completed;
     }
@@ -578,6 +619,7 @@ pub enum WriteOperation {
     ChangeKnowledgeEntry,
     ChangeMember,
     ChangePerson,
+    ChangePersonGrants,
     ChangeProfile,
     ChangeSpace,
     ChangeTask,
@@ -604,6 +646,7 @@ pub enum WriteOperation {
     DeleteTenant,
     DeleteUnusedClients,
     EndAbandonedStores,
+    PassPersonRequest,
     RefuseAgentFile,
     RegisterAgentFile,
     RejectPersonRequest,
@@ -631,6 +674,8 @@ pub struct WriteRecord<'a> {
     pub scope: &'a WriteScope,
     pub space_id: Option<String>,
     pub refs: &'a [Refs],
+    #[builder(default = BTreeMap::new())]
+    pub metadata: BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Eq, PartialEq)]

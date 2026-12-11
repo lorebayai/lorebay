@@ -226,14 +226,15 @@ fn check_task_state(
     action: TaskAction,
 ) -> Result<(), TaskAccessError> {
     let held = matches!(task.state.as_str(), "working" | "waiting");
-    let needs_holder = matches!(
-        action,
-        TaskAction::AppendCheckpoint
-            | TaskAction::Change
-            | TaskAction::RegisterAgentFile
-            | TaskAction::Release
-            | TaskAction::SubmitPersonRequest
-    ) || (action == TaskAction::Cancel && caller.agent_name.is_some());
+    let needs_holder =
+        matches!(
+            action,
+            TaskAction::AppendCheckpoint
+                | TaskAction::Change
+                | TaskAction::RegisterAgentFile
+                | TaskAction::Release
+        ) || (matches!(action, TaskAction::Cancel | TaskAction::SubmitPersonRequest)
+            && caller.agent_name.is_some());
     if held && needs_holder && task.holder != caller.agent_name {
         return Err(TaskAccessError::NotHolder(
             task.holder.clone().unwrap_or_default(),

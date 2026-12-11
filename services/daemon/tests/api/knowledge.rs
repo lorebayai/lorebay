@@ -72,8 +72,11 @@ async fn list_knowledge_versions_succeeds_when_caller_is_viewer() {
     create_space(&server, &owner, "Team", "Shared").await;
     space_member(&server, &owner, Method::POST, "viewer").await;
     let bob = login(&server, "bob").await;
-    let first = seed(&server, &owner, "Guide").await;
+    let mut first = seed(&server, &owner, "Guide").await;
     let deleted = delete(&server, &owner, &by_key(&knowledge_key(1))).await;
+    assert_eq!(first["state"], "in_force");
+    assert_eq!(deleted["state"], "removed");
+    first["state"] = json!("removed");
     assert_eq!(
         list(
             &server,
@@ -198,10 +201,13 @@ async fn read_knowledge_version_returns_old_content() {
 #[tokio::test]
 async fn read_knowledge_version_returns_deletion_version() {
     let (server, owner) = setup().await;
-    let first = seed(&server, &owner, "Guide").await;
+    let mut first = seed(&server, &owner, "Guide").await;
     let target = by_key(&knowledge_key(1));
     let deleted = delete(&server, &owner, &target).await;
     let old = read(&server, &owner, &format!("{target}?r=2")).await;
+    assert_eq!(first["state"], "in_force");
+    assert_eq!(deleted["state"], "removed");
+    first["state"] = json!("removed");
     assert_eq!(old, deleted);
     assert_eq!(old["kind"], "deletion");
     assert_eq!(old["applied_by"], "alice");

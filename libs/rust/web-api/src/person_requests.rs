@@ -3,11 +3,12 @@ use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use lorebay_core::{
-    KnowledgeChanges, KnowledgeTarget, NewKnowledgeEntry, PersonRequest, PersonRequestAction,
-    PersonRequestContent, PersonRequestEntry, PersonRequestFilters, PersonRequestListItem,
-    PersonRequestRejection, PersonRequestSource, PersonRequestStatus, RevisedPersonRequest,
+    KnowledgeChanges, KnowledgeProposal, KnowledgeTarget, NewKnowledgeEntry, PersonRequest,
+    PersonRequestAction, PersonRequestContent, PersonRequestEntry, PersonRequestFilters,
+    PersonRequestListItem, PersonRequestPerson, PersonRequestRejection, PersonRequestRevision,
+    PersonRequestSource, PersonRequestStatus, RequestAssignment, RevisedPersonRequest,
     SubmittedPersonRequest, TaskTarget, approve_person_request, list_person_requests,
-    read_person_request, reject_person_request, revise_person_request, submit_person_request,
+    read_person_request, reject_person_request, revise_person_request, submit_person_requests,
 };
 use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_problem::ProblemDocument;
@@ -27,7 +28,7 @@ use crate::times::{api_time, optional_time};
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
-pub(crate) struct SubmitRequest {
+pub(crate) struct ProposalRequest {
     action: String,
     #[serde(default, deserialize_with = "present_string")]
     #[schema(nullable = false)]
@@ -44,6 +45,13 @@ pub(crate) struct SubmitRequest {
     #[serde(default, deserialize_with = "present_string")]
     #[schema(nullable = false)]
     content: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SubmitRequest {
+    proposals: Vec<ProposalRequest>,
     #[serde(default, deserialize_with = "present_secret")]
     #[schema(value_type = Option<String>, nullable = false)]
     task_id: Option<Secret<String>>,
@@ -56,7 +64,7 @@ pub(crate) struct RequestPath {
     request: String,
 }
 
-/// `proposal` is the request's key or ID; each request holds one proposal.
+/// A proposal UUID, or an entry K-key with exactly one open proposal.
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct ProposalPath {
@@ -92,6 +100,7 @@ pub(crate) struct DecisionRequest {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ReviseRequest {
+    proposal_id: String,
     #[serde(default, deserialize_with = "present_string")]
     #[schema(nullable = false)]
     name: Option<String>,
@@ -117,23 +126,47 @@ pub(crate) enum ApiPersonRequestStatus {
     Approved,
     Pending,
     Rejected,
+    Resolved,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct PersonRequestEntryResponse {
+    kind: String,
     id: String,
     key: String,
-    name: String,
+    path: String,
+    title: String,
+    #[schema(required = true)]
+    version: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct PersonRequestListItemResponse {
+pub(crate) struct RequestPersonResponse {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct RequestAssignmentResponse {
+    #[schema(required = true)]
+    from: Option<RequestPersonResponse>,
+    #[schema(required = true)]
+    to: Option<RequestPersonResponse>,
+    cause: String,
+    at: ApiTime,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct KnowledgeProposalResponse {
     id: String,
-    key: String,
     action: ApiPersonRequestAction,
     status: ApiPersonRequestStatus,
+    target: PersonRequestEntryResponse,
+    revision: i64,
     requested_by: String,
     #[schema(required = true)]
     requester_agent_name: Option<String>,
@@ -143,16 +176,43 @@ pub(crate) struct PersonRequestListItemResponse {
     revised_by: Option<String>,
     #[schema(required = true)]
     revised_at: Option<ApiTime>,
-    revision: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
     outdated: Option<bool>,
-    #[schema(required = true)]
-    target: Option<PersonRequestEntryResponse>,
     #[schema(required = true)]
     new_name: Option<String>,
     #[schema(required = true)]
     new_summary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    new_content: Option<String>,
+    #[schema(required = true)]
+    base_version: Option<i64>,
+    #[schema(required = true)]
+    base_name: Option<String>,
+    #[schema(required = true)]
+    decided_by: Option<String>,
+    #[schema(required = true)]
+    decided_at: Option<ApiTime>,
+    #[schema(required = true)]
+    reject_reason: Option<String>,
+    decisions: Vec<String>,
+    created_at: ApiTime,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct PersonRequestListItemResponse {
+    id: String,
+    key: String,
+    status: ApiPersonRequestStatus,
+    requested_by: String,
+    #[schema(required = true)]
+    requester_agent_name: Option<String>,
+    #[schema(required = true)]
+    waits_on: Option<RequestPersonResponse>,
+    #[schema(required = true)]
+    target: Option<PersonRequestEntryResponse>,
+    proposals: Vec<KnowledgeProposalResponse>,
+    assignments: Vec<RequestAssignmentResponse>,
     created_at: ApiTime,
 }
 
@@ -162,36 +222,31 @@ pub(crate) struct PersonRequestResponse {
     #[serde(flatten)]
     details: PersonRequestListItemResponse,
     #[schema(required = true)]
-    new_content: Option<String>,
-    #[schema(required = true)]
     from_task_key: Option<String>,
-    #[schema(required = true)]
-    base_version: Option<i64>,
     #[schema(required = true)]
     decided_by: Option<String>,
     #[schema(required = true)]
     decided_at: Option<ApiTime>,
-    #[schema(required = true)]
-    reject_reason: Option<String>,
-    #[schema(required = true)]
-    base_name: Option<String>,
 }
-
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct SubmittedResponse {
     #[serde(flatten)]
     request: PersonRequestResponse,
+    proposal_ids: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
     task_title: Option<String>,
 }
-
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub(crate) struct SubmittedBatchResponse {
+    requests: Vec<SubmittedResponse>,
+}
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct RevisedResponse {
     #[serde(flatten)]
     request: PersonRequestResponse,
+    proposal_id: String,
     was_outdated: bool,
 }
 
@@ -211,24 +266,75 @@ impl From<PersonRequestStatus> for ApiPersonRequestStatus {
             PersonRequestStatus::Approved => Self::Approved,
             PersonRequestStatus::Pending => Self::Pending,
             PersonRequestStatus::Rejected => Self::Rejected,
+            PersonRequestStatus::Resolved => Self::Resolved,
         }
     }
 }
 
 impl From<PersonRequestEntry> for PersonRequestEntryResponse {
     fn from(entry: PersonRequestEntry) -> Self {
-        Self::builder()
-            .id(entry.id)
-            .key(entry.key)
-            .name(entry.name)
-            .build()
+        Self {
+            kind: entry.kind,
+            id: entry.id,
+            key: entry.key,
+            path: entry.path,
+            title: entry.title,
+            version: entry.version,
+        }
+    }
+}
+impl From<PersonRequestPerson> for RequestPersonResponse {
+    fn from(person: PersonRequestPerson) -> Self {
+        Self {
+            id: person.id,
+            name: person.name,
+        }
+    }
+}
+impl TryFrom<RequestAssignment> for RequestAssignmentResponse {
+    type Error = ApiProblem;
+    fn try_from(assignment: RequestAssignment) -> Result<Self, Self::Error> {
+        Ok(Self {
+            from: assignment.from.map(Into::into),
+            to: assignment.to.map(Into::into),
+            cause: assignment.cause,
+            at: api_time(assignment.at)?,
+        })
+    }
+}
+impl TryFrom<KnowledgeProposal> for KnowledgeProposalResponse {
+    type Error = ApiProblem;
+    fn try_from(proposal: KnowledgeProposal) -> Result<Self, Self::Error> {
+        Ok(Self {
+            id: proposal.id,
+            action: proposal.action.into(),
+            status: proposal.status.into(),
+            target: proposal.target.into(),
+            revision: proposal.revision,
+            requested_by: proposal.requested_by,
+            requester_agent_name: proposal.requester_agent_name,
+            reviser_agent_name: proposal.reviser_agent_name,
+            revised_by: proposal.revised_by,
+            revised_at: optional_time(proposal.revised_at)?,
+            outdated: proposal.outdated,
+            new_name: proposal.new_name,
+            new_summary: proposal.new_summary,
+            new_content: proposal.new_content,
+            base_version: proposal.base_version,
+            base_name: proposal.base_name,
+            decided_by: proposal.decided_by,
+            decided_at: optional_time(proposal.decided_at)?,
+            reject_reason: proposal.reject_reason,
+            decisions: proposal.decisions,
+            created_at: api_time(proposal.created_at)?,
+        })
     }
 }
 
-impl TryFrom<SubmitRequest> for PersonRequestContent {
+impl TryFrom<ProposalRequest> for PersonRequestContent {
     type Error = ApiProblem;
 
-    fn try_from(value: SubmitRequest) -> Result<Self, Self::Error> {
+    fn try_from(value: ProposalRequest) -> Result<Self, Self::Error> {
         Ok(match value.action.as_str() {
             "create" => {
                 refuse_fields(&[
@@ -286,64 +392,58 @@ impl TryFrom<ListQuery> for PersonRequestFilters {
 
 impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
     type Error = ApiProblem;
-
     fn try_from(item: PersonRequestListItem) -> Result<Self, Self::Error> {
-        Ok(Self::builder()
-            .id(item.id)
-            .key(item.key)
-            .action(item.action)
-            .status(item.status)
-            .requested_by(item.requested_by)
-            .requester_agent_name(item.requester_agent_name)
-            .reviser_agent_name(item.reviser_agent_name)
-            .revised_by(item.revised_by)
-            .revised_at(optional_time(item.revised_at)?)
-            .revision(item.revision)
-            .outdated(item.outdated)
-            .target(item.target.map(Into::into))
-            .new_name(item.new_name)
-            .new_summary(item.new_summary)
-            .created_at(api_time(item.created_at)?)
-            .build())
+        Ok(Self {
+            id: item.id,
+            key: item.key,
+            status: item.status.into(),
+            requested_by: item.requested_by,
+            requester_agent_name: item.requester_agent_name,
+            waits_on: item.waits_on.map(Into::into),
+            target: item.target.map(Into::into),
+            proposals: item
+                .proposals
+                .into_iter()
+                .map(TryInto::try_into)
+                .collect::<Result<_, _>>()?,
+            assignments: item
+                .assignments
+                .into_iter()
+                .map(TryInto::try_into)
+                .collect::<Result<_, _>>()?,
+            created_at: api_time(item.created_at)?,
+        })
     }
 }
-
 impl TryFrom<PersonRequest> for PersonRequestResponse {
     type Error = ApiProblem;
-
     fn try_from(request: PersonRequest) -> Result<Self, Self::Error> {
-        Ok(Self::builder()
-            .details(PersonRequestListItemResponse::try_from(request.details)?)
-            .new_content(request.new_content)
-            .from_task_key(request.from_task_key)
-            .base_version(request.base_version)
-            .decided_by(request.decided_by)
-            .decided_at(optional_time(request.decided_at)?)
-            .reject_reason(request.reject_reason)
-            .base_name(request.base_name)
-            .build())
+        Ok(Self {
+            details: request.details.try_into()?,
+            from_task_key: request.from_task_key,
+            decided_by: request.decided_by,
+            decided_at: optional_time(request.decided_at)?,
+        })
     }
 }
-
 impl TryFrom<SubmittedPersonRequest> for SubmittedResponse {
     type Error = ApiProblem;
-
     fn try_from(submitted: SubmittedPersonRequest) -> Result<Self, Self::Error> {
-        Ok(Self::builder()
-            .request(PersonRequestResponse::try_from(submitted.person_request)?)
-            .task_title(submitted.task_title)
-            .build())
+        Ok(Self {
+            request: submitted.person_request.try_into()?,
+            proposal_ids: submitted.proposal_ids,
+            task_title: submitted.task_title,
+        })
     }
 }
-
 impl TryFrom<RevisedPersonRequest> for RevisedResponse {
     type Error = ApiProblem;
-
     fn try_from(revised: RevisedPersonRequest) -> Result<Self, Self::Error> {
-        Ok(Self::builder()
-            .request(PersonRequestResponse::try_from(revised.person_request)?)
-            .was_outdated(revised.was_outdated)
-            .build())
+        Ok(Self {
+            request: revised.person_request.try_into()?,
+            proposal_id: revised.proposal_id,
+            was_outdated: revised.was_outdated,
+        })
     }
 }
 
@@ -428,7 +528,7 @@ pub(crate) async fn read<S: WebApiState>(
     ),
     request_body = SubmitRequest,
     responses(
-        (status = 201, body = SubmittedResponse),
+        (status = 201, body = SubmittedBatchResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended. Caller verification returns type, title, status, code, and errors.", body = Object, content_type = "application/problem+json"),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
@@ -447,10 +547,14 @@ pub(crate) async fn submit<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<SpacePath>,
-    ApiJson(mut request): ApiJson<SubmitRequest, KNOWLEDGE_BODY_MAX_BYTES>,
-) -> Result<(StatusCode, Json<SubmittedResponse>), ApiProblem> {
-    let task_id = request.task_id.take();
-    let content = request.try_into()?;
+    ApiJson(request): ApiJson<SubmitRequest, KNOWLEDGE_BODY_MAX_BYTES>,
+) -> Result<(StatusCode, Json<SubmittedBatchResponse>), ApiProblem> {
+    let task_id = request.task_id;
+    let contents = request
+        .proposals
+        .into_iter()
+        .map(PersonRequestContent::try_from)
+        .collect::<Result<Vec<_>, _>>()?;
     let source = match &task_id {
         Some(task_id) => PersonRequestSource::Task(TaskTarget {
             path_space: Some(&path.space),
@@ -460,9 +564,17 @@ pub(crate) async fn submit<S: WebApiState>(
     };
     let submitted = state
         .library()
-        .run_write(async |write| submit_person_request(write, &caller, source, content).await)
+        .run_write(async |write| submit_person_requests(write, &caller, source, contents).await)
         .await?;
-    Ok((StatusCode::CREATED, Json(submitted.try_into()?)))
+    Ok((
+        StatusCode::CREATED,
+        Json(SubmittedBatchResponse {
+            requests: submitted
+                .into_iter()
+                .map(TryInto::try_into)
+                .collect::<Result<_, _>>()?,
+        }),
+    ))
 }
 
 #[utoipa::path(
@@ -510,7 +622,17 @@ pub(crate) async fn revise<S: WebApiState>(
     let revised = state
         .library()
         .run_write(async |write| {
-            revise_person_request(write, &caller, &path.space, &path.request, changes).await
+            revise_person_request(
+                write,
+                &caller,
+                &path.space,
+                &path.request,
+                PersonRequestRevision {
+                    proposal_id: request.proposal_id.clone(),
+                    changes,
+                },
+            )
+            .await
         })
         .await?;
     Ok((StatusCode::CREATED, Json(revised.try_into()?)))
@@ -523,7 +645,7 @@ pub(crate) async fn revise<S: WebApiState>(
     params(
         ("namespace" = String, Path, description = "The namespace's slug"),
         ("space" = String, Path, description = "The space's slug or ID"),
-        ("proposal" = String, Path, description = "The proposal's request key or ID"),
+        ("proposal" = String, Path, description = "The proposal UUID or an entry K-key with one open proposal"),
     ),
     request_body = DecisionRequest,
     responses(
@@ -571,7 +693,7 @@ pub(crate) async fn approve<S: WebApiState>(
     params(
         ("namespace" = String, Path, description = "The namespace's slug"),
         ("space" = String, Path, description = "The space's slug or ID"),
-        ("proposal" = String, Path, description = "The proposal's request key or ID"),
+        ("proposal" = String, Path, description = "The proposal UUID or an entry K-key with one open proposal"),
     ),
     request_body = RejectRequest,
     responses(

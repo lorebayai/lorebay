@@ -1,0 +1,201 @@
+use reqwest::{Method, StatusCode};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::helpers::{
+    NEWEST_VERSION, Server, assert_problem, authorize_for, call, call_error, invoke, knowledge_key,
+    request,
+};
+use crate::tasks::helpers::{create as create_task, space_member};
+
+use super::helpers::{body, creation, knowledge_path, read, setup, submit_path};
+
+#[tokio::test]
+async fn proposal_batches_expose_parent_children_and_proposed_entry_identity() {
+    let (server, owner) = setup().await;
+    let agent = authorize_for(&server, &owner, "Batch writer").await;
+    let response = request(
+        &server,
+        &agent,
+        Method::POST,
+        &submit_path(),
+        json!({"proposals":[creation("One"), creation("Two")]}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let batch = response.json::<Value>().await.unwrap();
+    let parent = &batch["requests"][0];
+    assert_eq!(batch["requests"].as_array().unwrap().len(), 1);
+    assert_eq!(parent["proposals"].as_array().unwrap().len(), 2);
+    assert_eq!(parent["proposal_ids"].as_array().unwrap().len(), 2);
+    assert_eq!(parent["target"], Value::Null);
+    assert_eq!(parent["waits_on"]["name"], "alice");
+    let target = &parent["proposals"][0]["target"];
+    assert_eq!(target["kind"], "entry");
+    assert_eq!(target["key"], knowledge_key(1));
+    assert_eq!(target["path"], "One");
+    assert_eq!(target["version"], Value::Null);
+    let path = format!("{}/{}", knowledge_path(), target["id"].as_str().unwrap());
+    assert_proposed_visibility(&server, &owner, &agent, &path).await;
+    let child = parent["proposals"][0]["id"].as_str().unwrap();
+    let decision = format!("{}/proposals/{child}/approve", knowledge_path());
+    let partial = body(
+        request(
+            &server,
+            &owner,
+            Method::POST,
+            &decision,
+            json!({"revision":1}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(partial["id"], parent["id"]);
+    assert_eq!(partial["status"], "pending");
+    assert_eq!(partial["proposals"][0]["status"], "approved");
+    assert_eq!(partial["proposals"][1]["status"], "pending");
+    assert_eq!(partial["proposals"][0]["target"]["id"], target["id"]);
+    let effective = body(
+        request(&server, &owner, Method::GET, &path, Value::Null).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(effective["key"], target["key"]);
+    assert_eq!(effective["version"], 1);
+    assert_human_batch(&server, &owner, &agent).await;
+    server.stop().await;
+}
+
+async fn assert_proposed_visibility(server: &Server, owner: &Value, agent: &Value, path: &str) {
+    assert_problem(
+        request(server, agent, Method::GET, path, Value::Null).await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    let proposed = body(
+        request(server, owner, Method::GET, path, Value::Null).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(proposed["state"], "proposed");
+    assert_eq!(proposed["version"], Value::Null);
+    assert_eq!(proposed["content"], Value::Null);
+}
+
+async fn assert_human_batch(server: &Server, owner: &Value, agent: &Value) {
+    let task = create_task(server, agent, "team", "Human proposals").await;
+    let response = request(server, owner, Method::POST, &submit_path(), json!({"task_id":task["task_id"],"proposals":[creation("Human one"),creation("Human two")]})).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let humans = response.json::<Value>().await.unwrap();
+    assert_eq!(humans["requests"].as_array().unwrap().len(), 2);
+    assert_ne!(humans["requests"][0]["id"], humans["requests"][1]["id"]);
+    for request in humans["requests"].as_array().unwrap() {
+        assert_eq!(request["proposals"].as_array().unwrap().len(), 1);
+        assert!(request["target"].is_object());
+    }
+}
+
+#[tokio::test]
+async fn mcp_revision_and_replays_keep_selected_child_in_task_batch() {
+    let (server, owner) = setup().await;
+    let agent = authorize_for(&server, &owner, "Writer").await;
+    let task = create_task(&server, &agent, "team", "Three proposals").await;
+    let first_arguments = json!({"task_id":task["task_id"],"action":"create","name":"First","summary":"First","content":"First body","idempotency_key":Uuid::now_v7()});
+    let first = call(&server, &agent, "create_request", first_arguments.clone()).await;
+    let mut ids = vec![first["proposal_ids"][0].clone()];
+    for name in ["Middle", "Last"] {
+        let next = call(&server, &agent, "create_request", json!({"task_id":task["task_id"],"action":"create","name":name,"summary":name,"content":name})).await;
+        assert_eq!(next["id"], first["id"]);
+        assert_eq!(next["waits_on"], first["waits_on"]);
+        ids.push(next["proposal_ids"][0].clone());
+    }
+    let revision_arguments = json!({"request_id":first["id"],"proposal_id":ids[1],"content":"Revised middle","idempotency_key":Uuid::now_v7()});
+    let revised = call(
+        &server,
+        &agent,
+        "revise_request",
+        revision_arguments.clone(),
+    )
+    .await;
+    assert_eq!(revised["proposal_id"], ids[1]);
+    assert_eq!(revised["target"], Value::Null);
+    assert_eq!(revised["proposals"][0]["revision"], 1);
+    assert_eq!(revised["proposals"][1]["revision"], 2);
+    assert_eq!(revised["proposals"][2]["revision"], 1);
+    assert_eq!(revised["proposals"][0]["new_content"], "First body");
+    assert_eq!(revised["proposals"][1]["new_content"], "Revised middle");
+    assert_eq!(revised["proposals"][2]["new_content"], "Last");
+    let repeated = call(&server, &agent, "create_request", first_arguments).await;
+    assert_eq!(repeated["proposal_ids"], json!([ids[0]]));
+    assert_eq!(repeated["proposals"].as_array().unwrap().len(), 3);
+    let repeat_revision = call(&server, &agent, "revise_request", revision_arguments).await;
+    assert_eq!(repeat_revision["proposal_id"], ids[1]);
+    assert_eq!(repeat_revision["proposals"][1]["revision"], 2);
+    let another_task = create_task(&server, &agent, "team", "Another batch").await;
+    let other = call(&server, &agent, "create_request", json!({"task_id":another_task["task_id"],"action":"create","name":"Other","summary":"Other","content":"Other"})).await;
+    assert_eq!(
+        call_error(
+            &server,
+            &agent,
+            "revise_request",
+            json!({"request_id":other["id"],"proposal_id":ids[1],"summary":"Wrong parent"})
+        )
+        .await["code"],
+        "person_request.not_found"
+    );
+    let web = read(&server, &owner, first["id"].as_str().unwrap()).await;
+    for (index, child) in web["proposals"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(child["id"], ids[index]);
+        assert_eq!(child["decisions"], json!(["approve", "decline"]));
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn asking_agent_hears_new_waiter_in_next_unrelated_tool_response() {
+    let (server, owner) = setup().await;
+    space_member(&server, &owner, Method::POST, "contributor").await;
+    space_member(&server, &owner, Method::PATCH, "admin").await;
+    let initial = super::helpers::submit(&server, &owner, creation("Initial")).await;
+    let agent = authorize_for(&server, &owner, "Asking agent").await;
+    let task = create_task(&server, &agent, "team", "Pass this request").await;
+    let asked = call(&server, &agent, "create_request", json!({"task_id":task["task_id"],"action":"create","name":"Asked","summary":"Review","content":"Body"})).await;
+    assert_ne!(asked["waits_on"]["id"], initial["waits_on"]["id"]);
+    space_member(&server, &owner, Method::PATCH, "viewer").await;
+    let result = invoke(
+        &server,
+        &agent,
+        "list_knowledge",
+        json!({"space_id":server.space_id()}),
+        NEWEST_VERSION,
+    )
+    .await;
+    assert_eq!(result["isError"], false);
+    let arrivals = &result["structuredContent"]["arrived"]["items"];
+    assert_eq!(arrivals.as_array().unwrap().len(), 1);
+    assert_eq!(arrivals[0]["request_id"], asked["id"]);
+    assert_eq!(arrivals[0]["waits_on"], initial["waits_on"]);
+    assert!(
+        arrivals[0]["words"]
+            .as_str()
+            .unwrap()
+            .contains("now waits on alice")
+    );
+    assert!(result["content"].as_array().unwrap().iter().any(|content| {
+        content["text"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("Arrived\n") && text.contains("alice"))
+    }));
+    let peer = authorize_for(&server, &owner, "Unrelated agent").await;
+    let unrelated = call(
+        &server,
+        &peer,
+        "list_knowledge",
+        json!({"space_id":server.space_id()}),
+    )
+    .await;
+    assert!(unrelated.get("arrived").is_none());
+    server.stop().await;
+}

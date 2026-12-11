@@ -1,6 +1,6 @@
 use super::{
     Server, assert_success, assert_usage, create_entry, knowledge_json, knowledge_key,
-    person_request_json, request_key, show_entry,
+    person_request_json, request_key, request_proposal_id, show_entry,
 };
 use crate::helpers::output_args;
 use serde_json::{Value, from_slice};
@@ -12,7 +12,7 @@ pub async fn assert_outdated_approval(
     guidance: &str,
 ) {
     let current = show_entry(server, space, &knowledge_key(1)).await;
-    let key = request_key(1);
+    let key = request_proposal_id(server, space, &request_key(1)).await;
     for mode in ["human", "json"] {
         let arguments = output_args(
             mode,
@@ -158,11 +158,12 @@ pub async fn refuse_stale_knowledge(server: &Server, space: &str) {
 }
 
 pub async fn assert_revised_approval(server: &Server, space: &str, key: &str) {
+    let proposal = request_proposal_id(server, space, key).await;
     let approved = server
         .run(&[
             "request",
             "approve",
-            key,
+            &proposal,
             "--space",
             space,
             "--revision",

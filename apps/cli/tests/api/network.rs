@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -417,24 +418,24 @@ const KNOWLEDGE_WRITES: &[(&str, &str, &str)] = &[
         "knowledge/propose",
     ),
     (
-        "request revise R-3 --space retry-team --content Revised",
+        "request revise R-3 --proposal-id $R-3 --space retry-team --content Revised",
         "POST",
         "requests/R-3/revisions",
     ),
     (
-        "request approve R-3 --space retry-team --revision 2",
+        "request approve $R-3 --space retry-team --revision 2",
         "POST",
-        "knowledge/proposals/R-3/approve",
+        "knowledge/proposals/$R-3/approve",
     ),
     (
-        "request reject R-1 --space retry-team --revision 1 --reason Withdrawn",
+        "request reject $R-1 --space retry-team --revision 1 --reason Withdrawn",
         "POST",
-        "knowledge/proposals/R-1/decline",
+        "knowledge/proposals/$R-1/decline",
     ),
     (
-        "request reject R-2 --space retry-team --revision 1 --reason Withdrawn",
+        "request reject $R-2 --space retry-team --revision 1 --reason Withdrawn",
         "POST",
-        "knowledge/proposals/R-2/decline",
+        "knowledge/proposals/$R-2/decline",
     ),
     (
         "knowledge delete K-1 --space retry-team --version 3 --yes",
@@ -1305,9 +1306,31 @@ async fn assert_knowledge_write_keys(proxy: &Proxy) {
                 .is_object()
         );
     }
+    assert_proposal_write_keys(proxy).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario follows the actual proposal IDs returned by each writer"
+)]
+async fn assert_proposal_write_keys(proxy: &Proxy) {
+    let mut proposals: BTreeMap<String, String> = BTreeMap::new();
     for (arguments, method, path) in KNOWLEDGE_WRITES {
+        let mut arguments = arguments.to_string();
+        let mut path = path.to_string();
+        for (parent, child) in &proposals {
+            arguments = arguments.replace(&format!("${parent}"), child);
+            path = path.replace(&format!("${parent}"), child);
+        }
         let arguments: Vec<_> = arguments.split_whitespace().collect();
-        assert_writer_key(proxy, &arguments, method, path).await;
+        let result = assert_writer_key(proxy, &arguments, method, &path).await;
+        if let Some(ids) = result["proposal_ids"].as_array() {
+            assert_eq!(ids.len(), 1);
+            proposals.insert(
+                result["key"].as_str().unwrap().to_owned(),
+                ids[0].as_str().unwrap().to_owned(),
+            );
+        }
     }
 }
 
@@ -1315,9 +1338,10 @@ async fn assert_knowledge_write_keys(proxy: &Proxy) {
     clippy::unwrap_used,
     reason = "The scenario validates captured headers from each writer."
 )]
-async fn assert_writer_key(proxy: &Proxy, arguments: &[&str], method: &str, path: &str) {
+async fn assert_writer_key(proxy: &Proxy, arguments: &[&str], method: &str, path: &str) -> Value {
     let before = proxy.requests.lock().await.len();
-    assert_success(&proxy.server.run(&output_args("json", arguments)).await);
+    let output = proxy.server.run(&output_args("json", arguments)).await;
+    assert_success(&output);
     let requests = proxy.requests.lock().await;
     assert_eq!(requests.len(), before + 1);
     assert_eq!(
@@ -1334,6 +1358,7 @@ async fn assert_writer_key(proxy: &Proxy, arguments: &[&str], method: &str, path
         7
     );
     assert!(pending_writes(proxy).is_empty());
+    body(&output)
 }
 
 #[expect(
@@ -1378,11 +1403,11 @@ async fn assert_content_write_keys(proxy: &Proxy) {
         drop(requests);
         fs::write(&file, b"First bytes").unwrap();
         let retry = proxy.server.run(&arguments).await;
-        if group == "knowledge" {
-            assert_eq!(retry.status.code(), Some(1));
-        } else {
-            assert_success(&retry);
-        }
+        assert_eq!(retry.status.code(), Some(1));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&retry.stderr).unwrap()["code"],
+            "knowledge.path_taken"
+        );
         assert!(pending_writes(proxy).is_empty());
         assert_content_refresh(proxy, group, &file).await;
     }
@@ -1442,10 +1467,11 @@ async fn assert_content_refresh(proxy: &Proxy, group: &str, file: &Path) {
     let mut sign_in = proxy.server.credentials();
     sign_in["access_token"] = json!("invalid");
     proxy.server.save_credentials(&sign_in);
+    let name = format!("{group}-refreshed.md");
     let arguments = [
         group,
         "create",
-        "refreshed.md",
+        &name,
         "--space",
         "retry-team",
         "--summary",

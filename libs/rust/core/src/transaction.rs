@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use typed_builder::TypedBuilder;
 
 use crate::{Caller, Refs, WriteOperation, WriteRecord, WriteScope};
@@ -10,6 +11,8 @@ pub struct OperationWriteRecord {
     pub scope: WriteScope,
     pub space_id: Option<String>,
     pub refs: Vec<Refs>,
+    #[builder(default = BTreeMap::new())]
+    pub metadata: BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -27,6 +30,7 @@ impl OperationWriteRecord {
             scope: &self.scope,
             space_id: self.space_id.clone(),
             refs: &self.refs,
+            metadata: self.metadata.clone(),
         }
     }
 }

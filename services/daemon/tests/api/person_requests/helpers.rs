@@ -1,9 +1,7 @@
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 
-use crate::helpers::{
-    Server, create_space, knowledge_key, list_page, namespace_space_path, request, request_key,
-};
+use crate::helpers::{Server, create_space, list_page, namespace_space_path, request, request_key};
 
 pub const BODY_LIMIT: usize = 6 * 1024 * 1024 + 12 * (200 + 500 + 200) + 6 + 1024;
 
@@ -19,8 +17,16 @@ pub fn submit_path() -> String {
     format!("{}/knowledge/propose", namespace_space_path("team"))
 }
 
-pub fn proposal_path(key: &str) -> String {
-    format!("{}/knowledge/proposals/{key}", namespace_space_path("team"))
+pub async fn proposal_path(server: &Server, key: &str) -> String {
+    let id = if key.starts_with("R-") {
+        let owner = server.tokens().await;
+        let parent = read(server, &owner, key).await;
+        assert_eq!(parent["proposals"].as_array().unwrap().len(), 1);
+        parent["proposals"][0]["id"].as_str().unwrap().to_owned()
+    } else {
+        key.to_owned()
+    };
+    format!("{}/knowledge/proposals/{id}", namespace_space_path("team"))
 }
 
 pub async fn setup() -> (Server, Value) {
@@ -34,6 +40,36 @@ pub async fn body(response: Response, status: StatusCode) -> Value {
     let observed = response.status();
     let body = response.json::<Value>().await.unwrap();
     assert_eq!(observed, status);
+    if let Some(requests) = body.get("requests").and_then(Value::as_array) {
+        assert_eq!(requests.len(), 1);
+        let mut submitted = requests[0].clone();
+        let ids = submitted
+            .as_object_mut()
+            .unwrap()
+            .remove("proposal_ids")
+            .unwrap();
+        assert_eq!(ids.as_array().unwrap().len(), 1);
+        assert!(
+            submitted["proposals"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|proposal| proposal["id"] == ids[0])
+        );
+        submitted
+    } else {
+        body
+    }
+}
+
+pub fn batch(mut proposal: Value) -> Value {
+    let task = proposal
+        .as_object_mut()
+        .and_then(|proposal| proposal.remove("task_id"));
+    let mut body = json!({"proposals": [proposal]});
+    if let Some(task) = task {
+        body["task_id"] = task;
+    }
     body
 }
 
@@ -47,7 +83,14 @@ pub fn by_key(key: &str) -> String {
 
 pub async fn submit(server: &Server, caller: &Value, request_body: Value) -> Value {
     body(
-        request(server, caller, Method::POST, &submit_path(), request_body).await,
+        request(
+            server,
+            caller,
+            Method::POST,
+            &submit_path(),
+            batch(request_body),
+        )
+        .await,
         StatusCode::CREATED,
     )
     .await
@@ -58,12 +101,16 @@ pub async fn read(server: &Server, caller: &Value, key: &str) -> Value {
 }
 
 pub async fn approve(server: &Server, caller: &Value, key: &str) -> Value {
+    let proposal = read(server, caller, key).await["proposals"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     body(
         request(
             server,
             caller,
             Method::POST,
-            &format!("{}/approve", proposal_path(key)),
+            &format!("{}/approve", proposal_path(server, &proposal).await),
             json!({"revision":1}),
         )
         .await,
@@ -73,12 +120,16 @@ pub async fn approve(server: &Server, caller: &Value, key: &str) -> Value {
 }
 
 pub async fn reject(server: &Server, caller: &Value, key: &str) -> Value {
+    let proposal = read(server, caller, key).await["proposals"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     body(
         request(
             server,
             caller,
             Method::POST,
-            &format!("{}/decline", proposal_path(key)),
+            &format!("{}/decline", proposal_path(server, &proposal).await),
             json!({"reason":"Superseded","revision":1}),
         )
         .await,
@@ -113,7 +164,7 @@ pub async fn submit_from_task(server: &Server, agent: &Value, task: &Value) -> V
             agent,
             Method::POST,
             &submit_path(),
-            with_task(creation("Agent guide"), task),
+            batch(with_task(creation("Agent guide"), task)),
         )
         .await,
         StatusCode::CREATED,
@@ -135,50 +186,35 @@ pub async fn raw(server: &Server, caller: &Value, path: &str, body: String) -> R
 
 pub async fn submit_deleted_targets(server: &Server, owner: &Value, agent: &Value, task: &Value) {
     let seeded = seed(server, owner, "Deleted guide").await;
-    body(
-        request(
-            server,
-            owner,
-            Method::DELETE,
-            &format!("{}/{}?version=1", knowledge_path(), knowledge_key(1)),
-            Value::Null,
-        )
-        .await,
-        StatusCode::OK,
+    let key = seeded["key"].as_str().unwrap();
+    delete_entry(server, owner, key).await;
+    let result = submit(
+        server,
+        agent,
+        with_task(
+            json!({"action":"change","target_name":"deleted GUIDE","summary":"Restore summary"}),
+            task,
+        ),
     )
     .await;
-    let result = body(
-        request(
-            server,
-            agent,
-            Method::POST,
-            &submit_path(),
-            with_task(
-                json!({"action":"change","target_name":"deleted GUIDE","summary":"Restore summary"}),
-                task,
-            ),
-        )
-        .await,
-        StatusCode::CREATED,
-    )
-    .await;
-    assert_eq!(result["base_version"], 2);
+    let proposal = result["proposals"].as_array().unwrap().last().unwrap();
+    assert_eq!(proposal["base_version"], 2);
     assert_eq!(
-        result["target"],
-        json!({"id":seeded["id"],"key":knowledge_key(1),"name":"Deleted guide"})
+        proposal["target"],
+        json!({"kind":"entry","id":seeded["id"],"key":key,"path":"Deleted guide","title":"Deleted guide","version":2})
     );
+    assert_eq!(result["key"], request_key(1));
     assert_eq!(result["task_title"], "Improve guide");
     assert_eq!(
-        read(server, owner, &request_key(2)).await["new_summary"],
+        read(server, owner, &request_key(1)).await["proposals"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()["new_summary"],
         "Restore summary"
     );
     assert_eq!(
-        submit(
-            server,
-            owner,
-            json!({"action":"delete","target_key":knowledge_key(1)})
-        )
-        .await["base_version"],
+        submit(server, owner, json!({"action":"delete","target_key":key})).await["proposals"][0]["base_version"],
         2
     );
 }
@@ -250,7 +286,8 @@ pub fn assert_version(
     assert_eq!(version["request_key"], json!(person_request));
 }
 
-pub async fn revise(server: &Server, caller: &Value, key: &str, changes: Value) -> Value {
+pub async fn revise(server: &Server, caller: &Value, key: &str, mut changes: Value) -> Value {
+    changes["proposal_id"] = read(server, caller, key).await["proposals"][0]["id"].clone();
     body(
         request(
             server,
@@ -266,12 +303,16 @@ pub async fn revise(server: &Server, caller: &Value, key: &str, changes: Value) 
 }
 
 pub async fn approve_revision(server: &Server, caller: &Value, key: &str, revision: i64) -> Value {
+    let proposal = read(server, caller, key).await["proposals"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     body(
         request(
             server,
             caller,
             Method::POST,
-            &format!("{}/approve", proposal_path(key)),
+            &format!("{}/approve", proposal_path(server, &proposal).await),
             json!({"revision":revision}),
         )
         .await,

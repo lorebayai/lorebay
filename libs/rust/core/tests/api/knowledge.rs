@@ -90,9 +90,9 @@ async fn change_knowledge_entry_numbers_versions_consecutively_when_changed_conc
             tokio::spawn(async move { change(&second, &person, Some("Latest"), None, 2).await });
         fixture.wait_for_lock(next_pid(&mut pid).await).await;
         held.release();
-        assert_eq!(changing.await.unwrap().unwrap().version, 2);
+        assert_eq!(changing.await.unwrap().unwrap().version, Some(2));
         let changed = concurrent.await.unwrap().unwrap();
-        assert_eq!(changed.version, 3);
+        assert_eq!(changed.version, Some(3));
         assert_eq!(changed.summary.as_deref(), Some("First"));
         assert_eq!(changed.content.as_deref(), Some("Latest"));
         let read = read_knowledge_entry(&fixture.state, &fixture.person, SPACE, target().unwrap())

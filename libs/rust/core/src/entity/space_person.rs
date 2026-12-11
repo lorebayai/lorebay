@@ -20,6 +20,8 @@ pub struct Model {
     pub created_at: DateTimeWithTimeZone,
     pub removed_at: Option<DateTimeWithTimeZone>,
     pub left: bool,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub takes_ownerless: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

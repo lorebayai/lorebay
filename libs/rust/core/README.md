@@ -17,6 +17,22 @@ it, and a Host in another repository depends on the crates it needs.
 | `lorebay-mcp` | The MCP tools and the router a Host mounts | Your Host also serves agents over MCP |
 | `lorebay-server` | The complete OSS migrator and server builder | Your Host applies the OSS set or builds on the server |
 
+Knowledge submissions store a parent request and individual proposals. Task
+agents append to their task's open request; taskless calls form their own
+batch, and each person's proposal opens a separate request. A create reserves
+its entry ID, K-key and path immediately. Only approved versions enter normal
+Knowledge lists and agent reads. Declining a never-approved create frees its
+path while preserving its identity in request history.
+
+Each opening rotates among active space Owners and Admins. Membership and
+person departure pass requests on in the same transaction. Hosts set real
+`takes_ownerless` grants with `change_person_grants`; when the last Owner
+leaves the org, Core promotes active Admins, otherwise first takers, otherwise
+fallback takers. Without an eligible successor, the space stays ownerless
+and requests stay open without an assignee; current members retain their
+existing read and
+per-proposal decision permissions.
+
 Core brings in `lorebay-types` and `lorebay-storage`. Pin every library crate
 you use to the same full commit SHA with `rev`, and enable the database feature
 you need on the crates that select a driver. For Postgres, with all five:

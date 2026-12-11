@@ -1,6 +1,7 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    boolean, text, timestamp_with_time_zone, timestamp_with_time_zone_null, uuid, uuid_null,
+    boolean, text, text_null, timestamp_with_time_zone, timestamp_with_time_zone_null, uuid,
+    uuid_null,
 };
 
 use super::identifiers::*;
@@ -66,6 +67,12 @@ fn person() -> TableCreateStatement {
         .col(timestamp_with_time_zone(SpacePerson::CreatedAt))
         .col(timestamp_with_time_zone_null(SpacePerson::RemovedAt))
         .col(boolean(SpacePerson::Left).default(false))
+        .col(text_null(SpacePerson::TakesOwnerless))
+        .check(
+            Expr::col(SpacePerson::TakesOwnerless)
+                .is_in(["first", "fallback"])
+                .or(Expr::col(SpacePerson::TakesOwnerless).is_null()),
+        )
         .index(
             Index::create()
                 .name("space_person_tenant_id_id_key")

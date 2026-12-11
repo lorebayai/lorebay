@@ -250,14 +250,14 @@ async fn create_request_waits_until_approved_or_withdrawn() {
                 .contains(proposed["key"].as_str().unwrap())
         );
         if index == 0 {
-            assert_waiting_request_refused(&server, &person, &agent, &task, 1).await;
+            assert_waiting_request_appends(&server, &person, &agent, &task, &proposed).await;
         }
         if index == 2 {
             transition(&server, &agent, &task, "done", None).await;
         }
         let path = format!(
             "{}/{decision}",
-            proposal_path(proposed["key"].as_str().unwrap())
+            proposal_path(&server, proposed["proposal_ids"][0].as_str().unwrap()).await
         );
         let body = if decision == "decline" {
             json!({"reason":"Withdrawn by sponsor","revision":1})
@@ -426,39 +426,46 @@ async fn assert_waiting_release_requires_resume(
     hold(server, agent, task, "claim_task").await;
 }
 
-async fn assert_waiting_request_refused(
+async fn assert_waiting_request_appends(
     server: &Server,
     person: &Value,
     agent: &Value,
     task: &Value,
-    expected_requests: usize,
+    original: &Value,
 ) {
-    let error = call_error(
+    let appended = call(
         server,
         agent,
         "create_request",
         json!({
-            "task_id":task["task_id"],
-            "wait":true,
-            "action":"create",
-            "name":"duplicate-wait",
-            "summary":"Guide",
-            "content":"Guide body"
+            "task_id":task["task_id"],"wait":true,"action":"create","name":"duplicate-wait",
+            "summary":"Guide","content":"Guide body"
         }),
     )
     .await;
-    assert_eq!(error["code"], "task.state_invalid");
+    assert_eq!(appended["id"], original["id"]);
+    assert_eq!(appended["waits_on"], original["waits_on"]);
+    assert_eq!(appended["proposals"].as_array().unwrap().len(), 2);
+    assert_ne!(appended["proposal_ids"], original["proposal_ids"]);
     assert_eq!(
-        error["message"],
-        "Operation is not allowed while the task is waiting; resume it first"
+        tasks::read(server, person, task["key"].as_str().unwrap()).await["state"],
+        "waiting"
     );
+    let child = appended["proposal_ids"][0].as_str().unwrap();
+    let response = request(
+        server,
+        person,
+        Method::POST,
+        &format!("{}/decline", proposal_path(server, child).await),
+        json!({"revision":1,"reason":"Only the first proposal is needed"}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.json::<Value>().await.unwrap()["status"], "pending");
     assert_eq!(
         tasks::read(server, person, task["key"].as_str().unwrap()).await["state"],
         "waiting"
     );
     let requests = list_page(server, person, &requests_path(), &[]).await;
-    assert_eq!(
-        requests["items"].as_array().unwrap().len(),
-        expected_requests
-    );
+    assert_eq!(requests["items"].as_array().unwrap().len(), 1);
 }

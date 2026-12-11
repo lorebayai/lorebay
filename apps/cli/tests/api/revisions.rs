@@ -3,8 +3,8 @@ use serde_json::{Value, from_slice};
 use crate::helpers::{
     SECOND_USERNAME, Server, assert_outdated_approval, assert_revised_approval, assert_success,
     body, contributor, create_entry, create_person_request, knowledge_context, knowledge_json,
-    knowledge_key, person_request_json, prepare_outdated_proposal, request_key,
-    require_seen_versions, show_entry, show_person_request,
+    knowledge_key, parent_submission, person_request_json, prepare_outdated_proposal, request_key,
+    request_proposal_id, require_seen_versions, show_entry, show_person_request,
 };
 
 #[tokio::test]
@@ -12,12 +12,14 @@ async fn request_revise_keeps_key_and_cli_requires_seen_revision_and_version() {
     let key = request_key(1);
     let (server, space) = knowledge_context().await;
     let first = create_person_request(&server, &space, "Guide", "Summary", "Original").await;
-    assert_eq!(first["revision"], 1);
+    assert_eq!(first["proposals"][0]["revision"], 1);
     let output = server
         .run(&[
             "request",
             "revise",
             first["id"].as_str().unwrap(),
+            "--proposal-id",
+            first["proposals"][0]["id"].as_str().unwrap(),
             "--space",
             &space,
             "--content",
@@ -26,9 +28,12 @@ async fn request_revise_keeps_key_and_cli_requires_seen_revision_and_version() {
         ])
         .await;
     assert_success(&output);
-    assert_eq!(body(&output)["revision"], 2);
-    assert_eq!(body(&output)["key"], first["key"]);
-    assert_eq!(body(&output)["was_outdated"], false);
+    assert_eq!(
+        parent_submission(body(&output))["proposals"][0]["revision"],
+        2
+    );
+    assert_eq!(parent_submission(body(&output))["key"], first["key"]);
+    assert_eq!(parent_submission(body(&output))["was_outdated"], false);
     let shown = server
         .run(&["request", "show", &key, "--space", &space])
         .await;
@@ -42,7 +47,7 @@ async fn request_revise_keeps_key_and_cli_requires_seen_revision_and_version() {
         .run(&[
             "request",
             "approve",
-            &key,
+            first["proposals"][0]["id"].as_str().unwrap(),
             "--space",
             &space,
             "--revision",
@@ -82,17 +87,26 @@ async fn request_list_shows_outdated_pending_and_empty_decided_marks() {
     let text = String::from_utf8(output.stdout).unwrap();
     assert_eq!(
         text,
-        concat!(
-            "Key\tAction\tStatus\tOutdated\tTarget\tProposed summary\n",
-            "R-3\tcreate\trejected\t\tDecided\tWithdrawn\n",
-            "R-2\tcreate\tpending\tfalse\tAvailable\tCurrent\n",
-            "R-1\tchange\tpending\ttrue\tK-1 Guide\t\n",
+        format!(
+            "Key\tStatus\tWaits on\tProposals\nR-3\tresolved\t{}\t{} K-3 Decided revision 1 rejected create outdated  Withdrawn\nR-2\tpending\t{}\t{} K-2 Available revision 1 pending create outdated false Current\nR-1\tpending\t{}\t{} K-1 Guide revision 1 pending change outdated true \n",
+            server.username,
+            show_person_request(&server, &space, "R-3").await["proposals"][0]["id"]
+                .as_str()
+                .unwrap(),
+            server.username,
+            show_person_request(&server, &space, "R-2").await["proposals"][0]["id"]
+                .as_str()
+                .unwrap(),
+            server.username,
+            show_person_request(&server, &space, "R-1").await["proposals"][0]["id"]
+                .as_str()
+                .unwrap()
         )
     );
     let listed = person_request_json(&server, &["list", "--space", &space]).await;
     assert!(listed[0].get("outdated").is_none());
-    assert_eq!(listed[1]["outdated"], false);
-    assert_eq!(listed[2]["outdated"], true);
+    assert_eq!(listed[1]["proposals"][0]["outdated"], false);
+    assert_eq!(listed[2]["proposals"][0]["outdated"], true);
     assert!(
         listed
             .as_array()
@@ -130,15 +144,10 @@ async fn request_approve_guides_reconciliation_and_revise_reports_prior_state() 
         ],
     )
     .await;
-    let own_guidance = format!(
-        "Read the current entry, reconcile your proposal, then run `lorebay request revise 'R-1' --space 'team/{space}'` with the reconciled changes. Then run `lorebay request show 'R-1' --space 'team/{space}'` and approve the revision it returns."
-    );
-    assert_outdated_approval(&server, &space, None, &own_guidance).await;
+    let guidance = "Read the parent request and current entry, then revise the selected proposal with --proposal-id and reconciled changes before approving its new revision.";
+    assert_outdated_approval(&server, &space, None, guidance).await;
     contributor(&server, &space).await;
-    let other_guidance = format!(
-        "Ask the requester or their agent to revise the request against the current entry. Then run `lorebay request show 'R-1' --space 'team/{space}'` and approve the revision it returns."
-    );
-    assert_outdated_approval(&server, &space, Some(SECOND_USERNAME), &other_guidance).await;
+    assert_outdated_approval(&server, &space, Some(SECOND_USERNAME), guidance).await;
     assert_revision_output(&server, &space, "true").await;
     assert_revision_output(&server, &space, "false").await;
     let revised =
@@ -146,7 +155,7 @@ async fn request_approve_guides_reconciliation_and_revise_reports_prior_state() 
     assert_eq!(revised["was_outdated"], false);
     let shown = show_person_request(&server, &space, &request_key(1)).await;
     assert!(shown.get("was_outdated").is_none());
-    assert_eq!(shown["outdated"], false);
+    assert_eq!(shown["proposals"][0]["outdated"], false);
     person_request_json(
         &server,
         &[
@@ -166,11 +175,14 @@ async fn request_approve_guides_reconciliation_and_revise_reports_prior_state() 
 }
 
 async fn assert_revision_output(server: &Server, space: &str, expected: &str) {
+    let proposal = request_proposal_id(server, space, &request_key(1)).await;
     let output = server
         .run(&[
             "request",
             "revise",
             &request_key(1),
+            "--proposal-id",
+            &proposal,
             "--space",
             space,
             "--content",

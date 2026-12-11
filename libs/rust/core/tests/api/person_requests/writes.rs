@@ -1,0 +1,1334 @@
+use futures_util::future::try_join_all;
+use lorebay_core::{
+    Caller, CreatedTask, Event, KnowledgeChanges, KnowledgeEntryState, KnowledgeTarget,
+    NewKnowledgeEntry, NewSpace, PersonDetails, PersonGrantChanges, PersonRequest,
+    PersonRequestContent, PersonRequestError, PersonRequestRejection, PersonRequestRevision,
+    PersonRequestSource, PersonRequestStatus, Position, RevisedPersonRequest, SpaceRole,
+    SubmittedPersonRequest, TenantKind, WriteOperation, add_person, add_space_member,
+    approve_person_request, change_person_grants, change_space_member_role, create_knowledge_entry,
+    create_space_as_owner, person_by_id, read_events, read_person_request, read_role,
+    reject_person_request, remove_person, remove_space_member, revise_person_request,
+    submit_person_request, submit_person_requests,
+};
+use sea_orm::TransactionTrait;
+use std::collections::BTreeSet;
+use uuid::Uuid;
+
+use super::super::events::{WAIT, eventually};
+use super::super::helpers::{Fixture, Records, SPACE, target, with_postgres, with_sqlite};
+
+#[tokio::test]
+async fn submit_routes_new_requests_in_turn_and_keeps_open_task_batch() {
+    with_postgres(async |fixture| route_and_batch(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| route_and_batch(fixture).await.unwrap()).await;
+}
+
+async fn route_and_batch(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Admin).await?;
+    let first = proposal(fixture, &fixture.person, "First").await?;
+    let second = proposal(fixture, &fixture.person, "Second").await?;
+    let third = proposal(fixture, &fixture.person, "Third").await?;
+    assert_eq!(
+        first.person_request.details.waits_on.as_ref().unwrap().id,
+        fixture.person.person_id
+    );
+    assert_eq!(
+        second.person_request.details.waits_on.as_ref().unwrap().id,
+        bob.person_id
+    );
+    assert_eq!(
+        third.person_request.details.waits_on.as_ref().unwrap().id,
+        fixture.person.person_id
+    );
+    independent_spaces(fixture, &bob, &third.person_request).await?;
+    concurrent_openings(fixture, &bob).await?;
+    task_batch(fixture, &bob).await
+}
+
+async fn independent_spaces(
+    fixture: &Fixture,
+    bob: &Caller,
+    previous: &PersonRequest,
+) -> anyhow::Result<()> {
+    let other = create_space_as_owner(
+        &fixture.state,
+        &fixture.person,
+        NewSpace::new("Other space".into(), "Independent turn".into(), None)?,
+    )
+    .await?;
+    add_space_member(
+        &fixture.state,
+        &fixture.person,
+        &other.slug,
+        "bob",
+        SpaceRole::Contributor,
+    )
+    .await?;
+    change_space_member_role(
+        &fixture.state,
+        &fixture.person,
+        &other.slug,
+        "bob",
+        SpaceRole::Admin,
+    )
+    .await?;
+    let submit = async |space: &str, name: &str| {
+        fixture
+            .state
+            .run_write(async |write| {
+                submit_person_request(
+                    write,
+                    &fixture.person,
+                    PersonRequestSource::Space(space),
+                    create(name)?,
+                )
+                .await
+            })
+            .await
+    };
+    let first = submit(&other.slug, "Other first").await?;
+    let team = submit(SPACE, "Team keeps its turn").await?;
+    let second = submit(&other.slug, "Other second").await?;
+    assert_eq!(
+        first.person_request.details.waits_on.as_ref().unwrap().id,
+        fixture.person.person_id
+    );
+    assert_eq!(
+        team.person_request.details.waits_on.as_ref().unwrap().id,
+        bob.person_id
+    );
+    assert_eq!(
+        second.person_request.details.waits_on.as_ref().unwrap().id,
+        bob.person_id
+    );
+    let unchanged =
+        read_person_request(&fixture.state, &fixture.person, SPACE, &previous.details.id).await?;
+    assert_eq!(
+        unchanged.details.waits_on.as_ref().map(|person| &person.id),
+        previous.details.waits_on.as_ref().map(|person| &person.id)
+    );
+    Ok(())
+}
+
+async fn concurrent_openings(fixture: &Fixture, bob: &Caller) -> anyhow::Result<()> {
+    let existing = fixture
+        .state
+        .run_write(async |write| {
+            create_knowledge_entry(write, &fixture.person, SPACE, new_entry("Existing target")?)
+                .await
+        })
+        .await?;
+    let one = fixture.task("First opening").await;
+    let two = fixture.task("Second opening").await;
+    let open = async |task: &CreatedTask, name: &str| {
+        fixture
+            .state
+            .run_write(async |write| {
+                submit_person_requests(
+                    write,
+                    &fixture.agent,
+                    PersonRequestSource::Task(target(task)),
+                    vec![
+                        PersonRequestContent::Change(
+                            KnowledgeTarget::new(None, Some(existing.id.clone()))?,
+                            KnowledgeChanges::new(None, None, Some(name.to_owned()))?,
+                        ),
+                        create(name)?,
+                    ],
+                )
+                .await
+            })
+            .await
+    };
+    let (one, two) = tokio::try_join!(open(&one, "Parallel one"), open(&two, "Parallel two"))?;
+    let one = one.into_iter().next().unwrap();
+    let two = two.into_iter().next().unwrap();
+    assert_eq!(one.person_request.details.proposals.len(), 2);
+    assert_eq!(two.person_request.details.proposals.len(), 2);
+    assert_ne!(one.person_request.details.id, two.person_request.details.id);
+    let waiters: BTreeSet<_> = [one, two]
+        .into_iter()
+        .map(|request| request.person_request.details.waits_on.unwrap().id)
+        .collect();
+    assert_eq!(
+        waiters,
+        BTreeSet::from([fixture.person.person_id.clone(), bob.person_id.clone()])
+    );
+    Ok(())
+}
+
+async fn task_batch(fixture: &Fixture, bob: &Caller) -> anyhow::Result<()> {
+    let task = fixture.task("Review both changes").await;
+    let submit = async |name: &str, wait| {
+        fixture
+            .state
+            .run_write(async |write| {
+                let source = if wait {
+                    PersonRequestSource::WaitingTask(target(&task))
+                } else {
+                    PersonRequestSource::Task(target(&task))
+                };
+                submit_person_request(write, &fixture.agent, source, create(name)?).await
+            })
+            .await
+    };
+    let one = submit("Task one", true).await?;
+    let two = submit("Task two", false).await?;
+    assert_eq!(one.person_request.details.id, two.person_request.details.id);
+    assert_eq!(
+        one.person_request.details.waits_on.as_ref().unwrap().id,
+        two.person_request.details.waits_on.as_ref().unwrap().id
+    );
+    assert_ne!(one.proposal_ids, two.proposal_ids);
+    assert!(two.person_request.details.target.is_none());
+    assert_eq!(two.person_request.details.proposals.len(), 2);
+    let partial = decide(fixture, bob, &one.proposal_ids[0]).await?;
+    assert_eq!(partial.details.status, PersonRequestStatus::Pending);
+    assert_eq!(fixture.read(&task).await.task.state.as_str(), "waiting");
+    let final_request = fixture
+        .state
+        .run_write(async |write| {
+            reject_person_request(
+                write,
+                bob,
+                SPACE,
+                &two.proposal_ids[0],
+                PersonRequestRejection::new("Unneeded".into(), 1)?,
+            )
+            .await
+        })
+        .await?;
+    assert_finished_batch(fixture, &task, &final_request).await;
+    let reopened = submit("Task three", false).await?;
+    assert_ne!(
+        reopened.person_request.details.id,
+        one.person_request.details.id
+    );
+    assert_ne!(
+        reopened
+            .person_request
+            .details
+            .waits_on
+            .as_ref()
+            .unwrap()
+            .id,
+        one.person_request.details.waits_on.as_ref().unwrap().id
+    );
+    Ok(())
+}
+
+async fn assert_finished_batch(
+    fixture: &Fixture,
+    task: &CreatedTask,
+    final_request: &PersonRequest,
+) {
+    assert_eq!(final_request.details.status, PersonRequestStatus::Resolved);
+    assert_eq!(
+        final_request.details.proposals[0].status,
+        PersonRequestStatus::Approved
+    );
+    assert_eq!(
+        final_request.details.proposals[1].status,
+        PersonRequestStatus::Rejected
+    );
+    assert!(final_request.details.target.is_none());
+    assert_eq!(fixture.read(task).await.task.state.as_str(), "working");
+}
+
+#[tokio::test]
+async fn proposed_entries_keep_identity_and_release_declined_paths() {
+    with_postgres(async |fixture| proposed_identity(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| proposed_identity(fixture).await.unwrap()).await;
+}
+
+async fn assert_proposed_visibility(
+    fixture: &Fixture,
+    lookup: &KnowledgeTarget,
+) -> anyhow::Result<()> {
+    let proposed =
+        lorebay_core::read_knowledge_entry(&fixture.state, &fixture.person, SPACE, lookup.clone())
+            .await?;
+    assert_eq!(proposed.state, KnowledgeEntryState::Proposed);
+    assert!(
+        proposed.version.is_none() && proposed.content.is_none() && proposed.applied_by.is_none()
+    );
+    assert!(
+        lorebay_core::read_knowledge_entry(&fixture.state, &fixture.agent, SPACE, lookup.clone())
+            .await
+            .is_err()
+    );
+    Ok(())
+}
+
+async fn proposed_identity(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let submitted = fixture
+        .state
+        .run_write(async |write| {
+            submit_person_requests(
+                write,
+                &fixture.agent,
+                PersonRequestSource::Space(SPACE),
+                vec![create("Guide")?, create("Other")?],
+            )
+            .await
+        })
+        .await?;
+    assert_eq!(submitted.len(), 1);
+    let parent = &submitted[0];
+    let entry = &parent.person_request.details.proposals[0].target;
+    assert_eq!(entry.key, "K-1");
+    assert!(entry.version.is_none());
+    let lookup = KnowledgeTarget::new(None, Some(entry.id.clone()))?;
+    assert_proposed_visibility(fixture, &lookup).await?;
+    let taken = fixture
+        .state
+        .run_write(async |write| {
+            create_knowledge_entry(write, &fixture.person, SPACE, new_entry("GUIDE")?).await
+        })
+        .await;
+    assert_eq!(taken.unwrap_err().code(), "knowledge.name_taken");
+    fixture
+        .state
+        .run_write(async |write| {
+            reject_person_request(
+                write,
+                &fixture.person,
+                SPACE,
+                &parent.proposal_ids[0],
+                PersonRequestRejection::new("Different approach".into(), 1)?,
+            )
+            .await
+        })
+        .await?;
+    let replacement = fixture
+        .state
+        .run_write(async |write| {
+            create_knowledge_entry(write, &fixture.person, SPACE, new_entry("Guide")?).await
+        })
+        .await?;
+    assert_ne!(replacement.id, entry.id);
+    assert_eq!(replacement.key, "K-3");
+    let declined =
+        lorebay_core::read_knowledge_entry(&fixture.state, &fixture.person, SPACE, lookup).await?;
+    assert_eq!(declined.state, KnowledgeEntryState::Declined);
+    assert_eq!(declined.id, entry.id);
+    resolve_batch_and_check_isolation(fixture, parent).await
+}
+
+async fn resolve_batch_and_check_isolation(
+    fixture: &Fixture,
+    parent: &SubmittedPersonRequest,
+) -> anyhow::Result<()> {
+    let approved = decide(fixture, &fixture.person, &parent.proposal_ids[1]).await?;
+    let other = &approved.details.proposals[1].target;
+    assert_eq!(
+        other.id,
+        parent.person_request.details.proposals[1].target.id
+    );
+    assert_eq!(other.key, "K-2");
+    assert_eq!(other.version, Some(1));
+    let new_parent = proposal(fixture, &fixture.agent, "Third").await?;
+    assert_ne!(
+        new_parent.person_request.details.id,
+        parent.person_request.details.id
+    );
+    let people = fixture
+        .state
+        .run_write(async |write| {
+            submit_person_requests(
+                write,
+                &fixture.person,
+                PersonRequestSource::Space(SPACE),
+                vec![create("Human one")?, create("Human two")?],
+            )
+            .await
+        })
+        .await?;
+    assert_eq!(people.len(), 2);
+    assert_ne!(
+        people[0].person_request.details.id,
+        people[1].person_request.details.id
+    );
+    failed_batch_is_atomic(fixture).await
+}
+
+async fn failed_batch_is_atomic(fixture: &Fixture) -> anyhow::Result<()> {
+    let before = lorebay_core::list_person_requests(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        super::super::helpers::page(),
+        lorebay_core::PersonRequestFilters::new(None, None)?,
+    )
+    .await?;
+    let refused = fixture
+        .state
+        .run_write(async |write| {
+            submit_person_requests(
+                write,
+                &fixture.agent,
+                PersonRequestSource::Space(SPACE),
+                vec![create("Atomic")?, create("Guide")?],
+            )
+            .await
+        })
+        .await;
+    assert_eq!(refused.unwrap_err().code(), "knowledge.name_taken");
+    let after = lorebay_core::list_person_requests(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        super::super::helpers::page(),
+        lorebay_core::PersonRequestFilters::new(None, None)?,
+    )
+    .await?;
+    assert_eq!(
+        serde_json::to_value(before.items)?,
+        serde_json::to_value(after.items)?
+    );
+    assert_eq!(
+        proposal(fixture, &fixture.person, "Atomic")
+            .await?
+            .person_request
+            .details
+            .target
+            .unwrap()
+            .key,
+        "K-7"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn revise_request_selects_one_child_and_preserves_parent_and_neighbors() {
+    with_postgres(async |fixture| selected_revision(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| selected_revision(fixture).await.unwrap()).await;
+}
+
+fn assert_selected_revision(
+    parent: &PersonRequest,
+    changed: &RevisedPersonRequest,
+    submitted: &SubmittedPersonRequest,
+) -> anyhow::Result<()> {
+    assert_eq!(changed.proposal_id, submitted.proposal_ids[1]);
+    assert_eq!(changed.person_request.details.id, parent.details.id);
+    assert_eq!(
+        changed.person_request.details.waits_on.as_ref().unwrap().id,
+        parent.details.waits_on.as_ref().unwrap().id
+    );
+    for index in [0, 2] {
+        assert_eq!(
+            serde_json::to_value(&changed.person_request.details.proposals[index])?,
+            serde_json::to_value(&parent.details.proposals[index])?
+        );
+    }
+    assert_eq!(changed.person_request.details.proposals[1].revision, 2);
+    assert_eq!(
+        changed.person_request.details.proposals[1]
+            .new_summary
+            .as_deref(),
+        Some("Revised")
+    );
+    Ok(())
+}
+
+async fn selected_revision(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let parents = fixture
+        .state
+        .run_write(async |write| {
+            submit_person_requests(
+                write,
+                &fixture.agent,
+                PersonRequestSource::Space(SPACE),
+                vec![create("One")?, create("Two")?, create("Three")?],
+            )
+            .await
+        })
+        .await?;
+    let submitted = &parents[0];
+    let parent = &submitted.person_request;
+    let changed = fixture
+        .state
+        .run_write(async |write| {
+            revise_person_request(
+                write,
+                &fixture.agent,
+                SPACE,
+                &parent.details.id,
+                PersonRequestRevision {
+                    proposal_id: submitted.proposal_ids[1].clone(),
+                    changes: Some(lorebay_core::KnowledgeChanges::new(
+                        None,
+                        Some("Revised".into()),
+                        None,
+                    )?),
+                },
+            )
+            .await
+        })
+        .await?;
+    assert_selected_revision(parent, &changed, submitted)?;
+    refuse_stale_and_wrong_child(fixture, submitted).await
+}
+
+async fn refuse_stale_and_wrong_child(
+    fixture: &Fixture,
+    submitted: &SubmittedPersonRequest,
+) -> anyhow::Result<()> {
+    let parent = &submitted.person_request;
+    let refused = fixture
+        .state
+        .run_write(async |write| {
+            approve_person_request(write, &fixture.person, SPACE, &submitted.proposal_ids[1], 1)
+                .await
+        })
+        .await;
+    assert_eq!(
+        refused.unwrap_err().code(),
+        "person_request.revision_changed"
+    );
+    let other = proposal(fixture, &fixture.person, "Another parent").await?;
+    let mismatch = fixture
+        .state
+        .run_write(async |write| {
+            revise_person_request(
+                write,
+                &fixture.person,
+                SPACE,
+                &other.person_request.details.id,
+                PersonRequestRevision {
+                    proposal_id: submitted.proposal_ids[1].clone(),
+                    changes: None,
+                },
+            )
+            .await
+        })
+        .await;
+    assert_eq!(mismatch.unwrap_err().code(), "person_request.not_found");
+    assert_eq!(
+        read_person_request(&fixture.state, &fixture.person, SPACE, &parent.details.id)
+            .await?
+            .details
+            .proposals[1]
+            .revision,
+        2
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn member_eligibility_changes_pass_requests_to_correct_lead() {
+    with_postgres(async |fixture| eligibility(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| eligibility(fixture).await.unwrap()).await;
+}
+
+async fn eligibility(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Admin).await?;
+    let carol = person(fixture, "carol").await?;
+    member(fixture, "carol", SpaceRole::Contributor).await?;
+    proposal(fixture, &carol, "First").await?;
+    let waiting = proposal(fixture, &carol, "Second").await?;
+    let key = &waiting.person_request.details.key;
+    assert_eq!(
+        waiting.person_request.details.waits_on.as_ref().unwrap().id,
+        bob.person_id
+    );
+    change_space_member_role(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        "bob",
+        SpaceRole::Contributor,
+    )
+    .await?;
+    assert_eq!(
+        read_person_request(&fixture.state, &carol, SPACE, key)
+            .await?
+            .details
+            .waits_on
+            .as_ref()
+            .unwrap()
+            .id,
+        bob.person_id
+    );
+    change_space_member_role(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        "bob",
+        SpaceRole::Viewer,
+    )
+    .await?;
+    let passed = read_person_request(&fixture.state, &carol, SPACE, key).await?;
+    assert_eq!(
+        passed.details.waits_on.as_ref().unwrap().id,
+        fixture.person.person_id
+    );
+    assert_eq!(passed.details.assignments.len(), 2);
+    assert_eq!(
+        passed.details.assignments[1].from.as_ref().unwrap().id,
+        bob.person_id
+    );
+    assert_eq!(passed.details.assignments[1].cause, "role_changed");
+    removal_passes_to_lead(fixture, &bob, &carol, key).await
+}
+
+async fn removal_passes_to_lead(
+    fixture: &Fixture,
+    bob: &Caller,
+    carol: &Caller,
+    request_key: &str,
+) -> anyhow::Result<()> {
+    change_space_member_role(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        "bob",
+        SpaceRole::Admin,
+    )
+    .await?;
+    let same = read_person_request(&fixture.state, carol, SPACE, request_key).await?;
+    assert_eq!(same.details.assignments.len(), 2);
+    let mut next = proposal(fixture, carol, "Third").await?;
+    if next.person_request.details.waits_on.as_ref().unwrap().id != bob.person_id {
+        next = proposal(fixture, carol, "Fourth").await?;
+    }
+    change_space_member_role(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        "carol",
+        SpaceRole::Owner,
+    )
+    .await?;
+    remove_space_member(&fixture.state, carol, SPACE, "bob").await?;
+    let handed = read_person_request(
+        &fixture.state,
+        carol,
+        SPACE,
+        &next.person_request.details.id,
+    )
+    .await?;
+    assert_eq!(
+        handed.details.waits_on.as_ref().unwrap().id,
+        carol.person_id
+    );
+    assert_ne!(
+        handed.details.waits_on.as_ref().unwrap().id,
+        fixture.person.person_id
+    );
+    assert_eq!(
+        handed.details.assignments.last().unwrap().cause,
+        "member_removed"
+    );
+    self_leave_passes_to_remaining_owner(fixture, carol, &handed).await
+}
+
+async fn self_leave_passes_to_remaining_owner(
+    fixture: &Fixture,
+    leaving: &Caller,
+    before: &PersonRequest,
+) -> anyhow::Result<()> {
+    remove_space_member(&fixture.state, leaving, SPACE, "carol").await?;
+    let after =
+        read_person_request(&fixture.state, &fixture.person, SPACE, &before.details.id).await?;
+    assert_eq!(
+        after.details.waits_on.as_ref().unwrap().id,
+        fixture.person.person_id
+    );
+    assert_eq!(
+        after.details.assignments.len(),
+        before.details.assignments.len() + 1
+    );
+    assert_eq!(
+        after.details.assignments.last().unwrap().cause,
+        "member_left"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn last_owner_leaving_makes_the_admins_owners() {
+    with_postgres(async |fixture| admins_take_over(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| admins_take_over(fixture).await.unwrap()).await;
+}
+
+async fn admins_take_over(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Admin).await?;
+    let carol = person(fixture, "carol").await?;
+    member(fixture, "carol", SpaceRole::Admin).await?;
+    let pending = proposal(fixture, &fixture.person, "Guide").await?;
+    grants(fixture, &fixture.person, Some("first")).await?;
+    grants(fixture, &fixture.person, Some("fallback")).await?;
+    grants(fixture, &fixture.person, Some("fallback")).await?;
+    let records = Records::default();
+    let state = fixture.recording_state(&records);
+    let depart = async || {
+        state
+            .run_write(async |write| {
+                remove_person(write, &fixture.person.tenant_id, &fixture.person.person_id).await
+            })
+            .await
+    };
+    let (one, two) = tokio::try_join!(depart(), depart())?;
+    assert_eq!(one.removed_at, two.removed_at);
+    for successor in [&bob, &carol] {
+        assert_eq!(role(fixture, successor).await?, Some(SpaceRole::Owner));
+    }
+    let handed = read_person_request(
+        &fixture.state,
+        &bob,
+        SPACE,
+        &pending.person_request.details.id,
+    )
+    .await?;
+    assert_eq!(handed.details.waits_on.as_ref().unwrap().id, bob.person_id);
+    assert_eq!(
+        handed.details.assignments.last().unwrap().cause,
+        "person_removed"
+    );
+    let departed = person_by_id(
+        &fixture.database,
+        &fixture.person.tenant_id,
+        &fixture.person.person_id,
+    )
+    .await?
+    .unwrap();
+    assert!(departed.removed_at.is_some());
+    assert!(departed.grants.takes_ownerless.is_none());
+    assert_takeover_events(fixture, &records, &[bob, carol]).await?;
+    assert_returned_person_has_no_grant(fixture).await
+}
+
+async fn assert_returned_person_has_no_grant(fixture: &Fixture) -> anyhow::Result<()> {
+    let returned = fixture
+        .state
+        .run_write(async |write| {
+            add_person(
+                write,
+                &fixture.person.tenant_id,
+                TenantKind::Org,
+                &fixture.person.person_id,
+                PersonDetails::new("alice".into(), "alice".into())?,
+            )
+            .await
+        })
+        .await?;
+    assert!(returned.grants.takes_ownerless.is_none());
+    Ok(())
+}
+
+async fn assert_takeover_events(
+    fixture: &Fixture,
+    records: &Records,
+    people: &[Caller],
+) -> anyhow::Result<()> {
+    let events = committed_request_events(fixture, "person.grants_changed", 3).await?;
+    let grants: Vec<_> = events
+        .iter()
+        .filter(|event| event.kind == "person.grants_changed")
+        .collect();
+    assert_eq!(grants.len(), 3);
+    assert_eq!(
+        grants[0].metadata["before"]["takes_ownerless"],
+        serde_json::Value::Null
+    );
+    assert_eq!(grants[0].metadata["after"]["takes_ownerless"], "first");
+    assert_eq!(grants[1].metadata["before"]["takes_ownerless"], "first");
+    assert_eq!(grants[1].metadata["after"]["takes_ownerless"], "fallback");
+    assert_eq!(grants[2].metadata["before"]["takes_ownerless"], "fallback");
+    assert_eq!(
+        grants[2].metadata["after"]["takes_ownerless"],
+        serde_json::Value::Null
+    );
+    assert_eq!(records.lock().unwrap().len(), 2);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.kind == "person.removed")
+            .count(),
+        1
+    );
+    let promoted: Vec<_> = records
+        .lock()
+        .unwrap()
+        .iter()
+        .flatten()
+        .filter(|record| record.operation == WriteOperation::ChangeMember)
+        .map(|record| record.refs[0].record.as_ref().unwrap().id.to_string())
+        .collect();
+    assert_eq!(
+        promoted,
+        [people[0].person_id.clone(), people[1].person_id.clone()]
+    );
+    for successor in people {
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event.kind == "member.changed"
+                    && event
+                        .refs
+                        .record
+                        .as_ref()
+                        .is_some_and(|record| record.id.to_string() == successor.person_id))
+                .count(),
+            2
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn ownerless_space_goes_to_first_then_fallback_takers() {
+    with_postgres(async |fixture| takers_take_over(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| takers_take_over(fixture).await.unwrap()).await;
+}
+
+async fn takers_take_over(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    let carol = person(fixture, "carol").await?;
+    let dave = person(fixture, "dave").await?;
+    grants(fixture, &bob, Some("first")).await?;
+    grants(fixture, &carol, Some("first")).await?;
+    grants(fixture, &dave, Some("fallback")).await?;
+    let pending = proposal(fixture, &fixture.person, "Guide").await?;
+    fixture
+        .state
+        .run_write(async |write| {
+            remove_person(write, &fixture.person.tenant_id, &fixture.person.person_id).await
+        })
+        .await?;
+    assert_eq!(role(fixture, &bob).await?, Some(SpaceRole::Owner));
+    assert_eq!(role(fixture, &carol).await?, Some(SpaceRole::Owner));
+    assert_eq!(role(fixture, &dave).await?, None);
+    change_space_member_role(&fixture.state, &bob, SPACE, "bob", SpaceRole::Contributor).await?;
+    assert!(
+        change_space_member_role(&fixture.state, &bob, SPACE, "carol", SpaceRole::Contributor)
+            .await
+            .is_err()
+    );
+    assert!(
+        remove_space_member(&fixture.state, &carol, SPACE, "carol")
+            .await
+            .is_err()
+    );
+    fixture
+        .state
+        .run_write(async |write| remove_person(write, &bob.tenant_id, &bob.person_id).await)
+        .await?;
+    fixture
+        .state
+        .run_write(async |write| remove_person(write, &carol.tenant_id, &carol.person_id).await)
+        .await?;
+    assert_eq!(role(fixture, &dave).await?, Some(SpaceRole::Owner));
+    let handed = read_person_request(
+        &fixture.state,
+        &dave,
+        SPACE,
+        &pending.person_request.details.id,
+    )
+    .await?;
+    assert_eq!(handed.details.waits_on.as_ref().unwrap().id, dave.person_id);
+    assert_eq!(handed.details.assignments.len(), 4);
+    let events = committed_request_events(fixture, "member.added", 3).await?;
+    let added: Vec<_> = events
+        .iter()
+        .filter(|event| event.kind == "member.added")
+        .collect();
+    assert_eq!(added.len(), 3);
+    let ids: BTreeSet<_> = added
+        .iter()
+        .map(|event| event.refs.record.as_ref().unwrap().id.to_string())
+        .collect();
+    assert_eq!(ids, [bob.person_id, carol.person_id, dave.person_id].into());
+    Ok(())
+}
+
+#[tokio::test]
+async fn concurrent_task_submissions_keep_every_child_in_one_parent() {
+    with_postgres(async |fixture| concurrent_batch(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| concurrent_batch(fixture).await.unwrap()).await;
+}
+
+async fn concurrent_batch(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let task = fixture.task("Concurrent proposals").await;
+    let submissions = try_join_all((0..4).map(|index| {
+        let task = &task;
+        async move {
+            fixture
+                .state
+                .run_write(async |write| {
+                    submit_person_request(
+                        write,
+                        &fixture.agent,
+                        PersonRequestSource::Task(target(task)),
+                        create(&format!("Entry {index}"))?,
+                    )
+                    .await
+                })
+                .await
+        }
+    }))
+    .await?;
+    let id = &submissions[0].person_request.details.id;
+    assert!(
+        submissions
+            .iter()
+            .all(|submission| &submission.person_request.details.id == id)
+    );
+    let parent = read_person_request(&fixture.state, &fixture.person, SPACE, id).await?;
+    assert_eq!(parent.details.proposals.len(), 4);
+    assert!(parent.details.target.is_none());
+    let ids: BTreeSet<_> = parent
+        .details
+        .proposals
+        .iter()
+        .map(|proposal| &proposal.id)
+        .collect();
+    assert_eq!(ids.len(), 4);
+    Ok(())
+}
+
+pub(super) async fn person(fixture: &Fixture, name: &str) -> anyhow::Result<Caller> {
+    let id = Uuid::now_v7().to_string();
+    fixture
+        .state
+        .run_write(async |write| {
+            add_person(
+                write,
+                &fixture.person.tenant_id,
+                TenantKind::Org,
+                &id,
+                PersonDetails::new(name.into(), name.into())?,
+            )
+            .await
+        })
+        .await?;
+    Ok(Caller {
+        person_id: id,
+        ..fixture.person.clone()
+    })
+}
+pub(super) async fn member(fixture: &Fixture, name: &str, role: SpaceRole) -> anyhow::Result<()> {
+    add_space_member(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        name,
+        SpaceRole::Contributor,
+    )
+    .await?;
+    change_space_member_role(&fixture.state, &fixture.person, SPACE, name, role).await?;
+    Ok(())
+}
+fn new_entry(name: &str) -> Result<NewKnowledgeEntry, lorebay_core::KnowledgeInputError> {
+    NewKnowledgeEntry::new(name.into(), "Summary".into(), "Content".into())
+}
+pub(super) fn create(name: &str) -> Result<PersonRequestContent, PersonRequestError> {
+    Ok(PersonRequestContent::Create(new_entry(name)?))
+}
+pub(super) async fn proposal(
+    fixture: &Fixture,
+    caller: &Caller,
+    name: &str,
+) -> Result<lorebay_core::SubmittedPersonRequest, PersonRequestError> {
+    fixture
+        .state
+        .run_write(async |write| {
+            submit_person_request(
+                write,
+                caller,
+                PersonRequestSource::Space(SPACE),
+                create(name)?,
+            )
+            .await
+        })
+        .await
+}
+async fn decide(
+    fixture: &Fixture,
+    caller: &Caller,
+    proposal: &str,
+) -> Result<PersonRequest, PersonRequestError> {
+    fixture
+        .state
+        .run_write(async |write| approve_person_request(write, caller, SPACE, proposal, 1).await)
+        .await
+}
+pub(super) async fn grants(
+    fixture: &Fixture,
+    person: &Caller,
+    value: Option<&str>,
+) -> anyhow::Result<()> {
+    fixture
+        .state
+        .run_write(async |write| {
+            change_person_grants(
+                write,
+                &person.tenant_id,
+                TenantKind::Org,
+                &person.person_id,
+                PersonGrantChanges::new(Some(value.map(str::to_owned)))?,
+            )
+            .await
+        })
+        .await?;
+    Ok(())
+}
+pub(super) async fn role(fixture: &Fixture, person: &Caller) -> anyhow::Result<Option<SpaceRole>> {
+    let transaction = fixture.database.begin().await?;
+    let space = lorebay_core::resolve_space(&transaction, person, SPACE).await;
+    let role = if let Ok(space) = space {
+        read_role(&transaction, &person.person_id, &space.id).await?
+    } else {
+        None
+    };
+    transaction.commit().await?;
+    Ok(role)
+}
+
+#[tokio::test]
+async fn person_grants_refuse_removed_foreign_and_personal_targets() {
+    with_postgres(async |fixture| grant_refusals(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| grant_refusals(fixture).await.unwrap()).await;
+}
+
+async fn add_granted_person(fixture: &Fixture) -> anyhow::Result<String> {
+    let id = Uuid::now_v7().to_string();
+    let granted = fixture
+        .state
+        .run_write(async |write| {
+            add_person(
+                write,
+                &fixture.person.tenant_id,
+                TenantKind::Org,
+                &id,
+                PersonDetails::new("bob".into(), "bob".into())?,
+            )
+            .await?;
+            change_person_grants(
+                write,
+                &fixture.person.tenant_id,
+                TenantKind::Org,
+                &id,
+                PersonGrantChanges::new(Some(Some("first".into())))?,
+            )
+            .await
+        })
+        .await?;
+    assert_eq!(granted.grants.takes_ownerless.as_deref(), Some("first"));
+    Ok(id)
+}
+
+async fn grant_refusals(fixture: &Fixture) -> anyhow::Result<()> {
+    let id = add_granted_person(fixture).await?;
+    let personal = fixture
+        .state
+        .run_write(async |write| {
+            change_person_grants(
+                write,
+                &fixture.person.tenant_id,
+                TenantKind::Personal,
+                &id,
+                PersonGrantChanges::new(Some(None))?,
+            )
+            .await
+        })
+        .await;
+    assert_eq!(personal.unwrap_err().code(), "request.invalid_body");
+    assert!(PersonGrantChanges::new(Some(Some("everyone".into()))).is_err());
+    let foreign = foreign_person(fixture).await?;
+    let refused = fixture
+        .state
+        .run_write(async |write| {
+            change_person_grants(
+                write,
+                &fixture.person.tenant_id,
+                TenantKind::Org,
+                &foreign,
+                PersonGrantChanges::new(Some(Some("fallback".into())))?,
+            )
+            .await
+        })
+        .await;
+    assert_eq!(refused.unwrap_err().code(), "person.not_found");
+    let unchanged = person_by_id(&fixture.database, &fixture.person.tenant_id, &id)
+        .await?
+        .unwrap();
+    assert_eq!(unchanged.grants.takes_ownerless.as_deref(), Some("first"));
+    assert_removed_grants(fixture, &id).await
+}
+
+async fn assert_removed_grants(fixture: &Fixture, id: &str) -> anyhow::Result<()> {
+    fixture
+        .state
+        .run_write(async |write| remove_person(write, &fixture.person.tenant_id, id).await)
+        .await?;
+    let removed = fixture
+        .state
+        .run_write(async |write| {
+            change_person_grants(
+                write,
+                &fixture.person.tenant_id,
+                TenantKind::Org,
+                id,
+                PersonGrantChanges::new(Some(Some("fallback".into())))?,
+            )
+            .await
+        })
+        .await;
+    assert_eq!(removed.unwrap_err().code(), "person.not_found");
+    assert!(
+        person_by_id(&fixture.database, &fixture.person.tenant_id, id)
+            .await?
+            .unwrap()
+            .grants
+            .takes_ownerless
+            .is_none()
+    );
+    let events = committed_request_events(fixture, "person.grants_changed", 2).await?;
+    let changed: Vec<_> = events
+        .iter()
+        .filter(|event| event.kind == "person.grants_changed")
+        .collect();
+    assert_eq!(changed.len(), 2);
+    assert_eq!(changed[0].metadata["after"]["takes_ownerless"], "first");
+    assert_eq!(
+        changed[1].metadata["after"]["takes_ownerless"],
+        serde_json::Value::Null
+    );
+    Ok(())
+}
+
+async fn foreign_person(fixture: &Fixture) -> anyhow::Result<String> {
+    let tenant = Uuid::now_v7().to_string();
+    let person = Uuid::now_v7().to_string();
+    fixture
+        .state
+        .run_write(async |write| {
+            lorebay_core::create_tenant(
+                write,
+                None,
+                lorebay_core::NewTenant::builder()
+                    .id(tenant.clone())
+                    .details(lorebay_core::TenantDetails::new(
+                        "Other".into(),
+                        "foreign".to_owned().try_into()?,
+                    )?)
+                    .creator_person_id(None)
+                    .build(),
+            )
+            .await
+        })
+        .await?;
+    fixture
+        .state
+        .run_write(async |write| {
+            add_person(
+                write,
+                &tenant,
+                TenantKind::Org,
+                &person,
+                PersonDetails::new("bob".into(), "Foreign Bob".into())?,
+            )
+            .await
+        })
+        .await?;
+    Ok(person)
+}
+
+#[tokio::test]
+async fn asking_agent_reads_new_waiter_and_cannot_read_inaccessible_handoffs() {
+    with_postgres(async |fixture| passing_arrivals(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| passing_arrivals(fixture).await.unwrap()).await;
+}
+
+async fn passing_arrivals(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Admin).await?;
+    proposal(fixture, &fixture.person, "First").await?;
+    let asked = proposal(fixture, &fixture.agent, "Asked").await?;
+    assert_eq!(
+        asked.person_request.details.waits_on.as_ref().unwrap().id,
+        bob.person_id
+    );
+    change_space_member_role(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        "bob",
+        SpaceRole::Viewer,
+    )
+    .await?;
+    let arrivals = lorebay_core::request_arrivals(&fixture.state, &fixture.agent).await?;
+    assert_eq!(arrivals.len(), 1);
+    assert_eq!(arrivals[0].request_id, asked.person_request.details.id);
+    assert_eq!(arrivals[0].kind, "handoff");
+    assert_eq!(
+        arrivals[0].waits_on.as_ref().unwrap().id,
+        fixture.person.person_id
+    );
+    assert!(arrivals[0].words.contains("now waits on alice"));
+    let repeated = lorebay_core::request_arrivals(&fixture.state, &fixture.agent).await?;
+    assert_eq!(arrivals[0].id, repeated[0].id);
+    let peer = Caller {
+        agent_name: Some("Other agent".into()),
+        ..fixture.agent.clone()
+    };
+    assert!(
+        lorebay_core::request_arrivals(&fixture.state, &peer)
+            .await?
+            .is_empty()
+    );
+    assert_inaccessible_arrivals(fixture, &asked).await
+}
+
+async fn assert_inaccessible_arrivals(
+    fixture: &Fixture,
+    asked: &SubmittedPersonRequest,
+) -> anyhow::Result<()> {
+    let dave = person(fixture, "dave").await?;
+    member(fixture, "dave", SpaceRole::Owner).await?;
+    remove_space_member(&fixture.state, &dave, SPACE, "alice").await?;
+    assert!(
+        lorebay_core::request_arrivals(&fixture.state, &fixture.agent)
+            .await?
+            .is_empty()
+    );
+    assert_eq!(
+        read_person_request(
+            &fixture.state,
+            &dave,
+            SPACE,
+            &asked.person_request.details.id
+        )
+        .await?
+        .details
+        .waits_on
+        .as_ref()
+        .unwrap()
+        .id,
+        dave.person_id
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn last_owner_departure_without_takers_keeps_requests_open_and_unassigned() {
+    with_postgres(async |fixture| unassigned_requests(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| unassigned_requests(fixture).await.unwrap()).await;
+}
+
+async fn unassigned_requests(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Contributor).await?;
+    let viewer = person(fixture, "charlie").await?;
+    member(fixture, "charlie", SpaceRole::Viewer).await?;
+    let decider = person(fixture, "dave").await?;
+    member(fixture, "dave", SpaceRole::Contributor).await?;
+    let agent = Caller {
+        agent_name: Some("Scribe".into()),
+        ..bob.clone()
+    };
+    let task = super::super::helpers::new_task(&fixture.state, &agent, "Ownerless review").await;
+    let request = fixture
+        .state
+        .run_write(async |write| {
+            submit_person_request(
+                write,
+                &agent,
+                PersonRequestSource::WaitingTask(target(&task)),
+                create("Ownerless guide")?,
+            )
+            .await
+        })
+        .await?;
+    fixture
+        .state
+        .run_write(async |write| {
+            remove_person(write, &fixture.person.tenant_id, &fixture.person.person_id).await
+        })
+        .await?;
+    let current = read_person_request(
+        &fixture.state,
+        &bob,
+        SPACE,
+        &request.person_request.details.id,
+    )
+    .await?;
+    assert_ownerless_visibility(fixture, &viewer, &current).await?;
+    let arrivals = lorebay_core::request_arrivals(&fixture.state, &agent).await?;
+    assert_eq!(arrivals.len(), 1);
+    assert!(arrivals[0].waits_on.is_none());
+    assert!(arrivals[0].words.contains("no Owner remains"));
+    assert_agent_task_state(fixture, &agent, &task, "waiting").await?;
+    let approved = decide(fixture, &decider, &request.proposal_ids[0]).await?;
+    assert_eq!(approved.details.status, PersonRequestStatus::Resolved);
+    assert!(approved.details.waits_on.is_none());
+    assert_agent_task_state(fixture, &agent, &task, "working").await?;
+    let next = proposal(fixture, &agent, "Next ownerless proposal").await?;
+    assert!(next.person_request.details.waits_on.is_none());
+    Ok(())
+}
+
+async fn assert_agent_task_state(
+    fixture: &Fixture,
+    agent: &Caller,
+    task: &CreatedTask,
+    expected: &str,
+) -> anyhow::Result<()> {
+    let current =
+        lorebay_core::read_task_by_id(&fixture.state, agent, task.task_id.expose(), None).await?;
+    assert_eq!(current.task.state.as_str(), expected);
+    Ok(())
+}
+
+async fn assert_ownerless_visibility(
+    fixture: &Fixture,
+    viewer: &Caller,
+    current: &PersonRequest,
+) -> anyhow::Result<()> {
+    assert_eq!(current.details.status, PersonRequestStatus::Pending);
+    assert!(current.details.waits_on.is_none());
+    assert!(current.details.assignments.last().unwrap().to.is_none());
+    assert_eq!(current.details.proposals[0].decisions, ["decline"]);
+    let visible = read_person_request(&fixture.state, viewer, SPACE, &current.details.id).await?;
+    assert!(visible.details.proposals[0].decisions.is_empty());
+    assert!(
+        read_person_request(&fixture.state, &fixture.person, SPACE, &current.details.id)
+            .await
+            .is_err()
+    );
+    Ok(())
+}
+
+async fn committed_request_events(
+    fixture: &Fixture,
+    kind: &str,
+    count: usize,
+) -> anyhow::Result<Vec<Event>> {
+    assert!(
+        eventually(WAIT, async || {
+            read_events(&fixture.database, Position::START, 1_000)
+                .await
+                .is_ok_and(|events| {
+                    events.iter().filter(|event| event.kind == kind).count() == count
+                })
+        })
+        .await,
+        "the committed event prefix includes this write's complete history"
+    );
+    Ok(read_events(&fixture.database, Position::START, 1_000).await?)
+}

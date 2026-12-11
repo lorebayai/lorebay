@@ -421,7 +421,7 @@ async fn remove_member(
             .run_write_in_transaction(&transaction, async |write| {
                 let person =
                     remove_person(write, org_tenant_id, &link.person_id.to_string()).await?;
-                remove_credentials(write.transaction(), &person, account_id).await?;
+                remove_credentials(write, &person, account_id).await?;
                 Ok::<_, anyhow::Error>(())
             })
             .await
@@ -437,13 +437,13 @@ async fn remove_member(
 }
 
 pub(super) async fn remove_credentials(
-    transaction: &DatabaseTransaction,
+    write: &mut Write<'_>,
     person: &Person,
     account: Uuid,
 ) -> Result<()> {
-    delete_memberships_by_accounts(transaction, &person.tenant_id, from_ref(&person.id)).await?;
+    delete_memberships_by_accounts(write, &person.tenant_id, from_ref(&person.id)).await?;
     delete_tenant_credentials(
-        transaction,
+        write.transaction(),
         require_stored_id(&person.tenant_id)?,
         Some(account),
     )

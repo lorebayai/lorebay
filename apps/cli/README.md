@@ -53,9 +53,9 @@ cargo run -p lorebay-cli -- request show 'acme/team#R-1'
 cargo run -p lorebay-cli -- request create deploy/staging.md --space acme/team --summary 'Staging steps' --content-file guide.md
 cargo run -p lorebay-cli -- request change K-1 --space acme/team --content '# Test'
 cargo run -p lorebay-cli -- request delete K-1 --space acme/team
-cargo run -p lorebay-cli -- request revise R-1 --space acme/team --summary 'Revised'
-cargo run -p lorebay-cli -- request approve R-1 --space acme/team --revision 1
-cargo run -p lorebay-cli -- request reject R-1 --space acme/team --reason 'Superseded' --revision 1
+cargo run -p lorebay-cli -- request revise R-1 --space acme/team --proposal-id <proposal-uuid> --summary 'Revised'
+cargo run -p lorebay-cli -- request approve <proposal-uuid> --space acme/team --revision 1
+cargo run -p lorebay-cli -- request reject <proposal-uuid> --space acme/team --reason 'Superseded' --revision 1
 cargo run -p lorebay-cli -- logout
 cargo run -p lorebay-cli -- --help
 ```
@@ -65,7 +65,10 @@ The CLI keeps one sign-in per server and namespace. Use `--namespace` when
 several namespaces are signed in to the current server. `--json` prints
 records or list items as JSON lines; a non-final list ends with a `next`
 command. `--space acme/team` supplies this command's space; a bare slug uses
-the selected namespace. Task, Knowledge, request and file targets also take
+the selected namespace. Request show/list display the parent, its waiting
+person and its individual proposals. Read the proposal UUID and revision
+before deciding it; revision names both the parent and `--proposal-id`.
+Task, Knowledge, request and file targets also take
 full text references such as `acme/team#T-1`; a key, ID or `#T-1` needs
 `--space`. Redirecting output keeps the human format unless `--json` is set.
 

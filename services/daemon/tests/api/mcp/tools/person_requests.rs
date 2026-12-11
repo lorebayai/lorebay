@@ -35,8 +35,10 @@ async fn call_create_person_request_returns_task_title_and_pending_person_reques
         assert_eq!(result["requester_agent_name"], "Research agent");
         assert_eq!(result["requested_by"], "alice");
         assert_eq!(result["from_task_key"], task_key(1));
-        let key = request_key(index + 1);
-        let mut read = person_requests::read(&server, &person, &key).await;
+        let key = request_key(1);
+        let mut read = person_requests::read(&server, &agent, &key).await;
+        assert_eq!(read["proposals"].as_array().unwrap().len(), index + 1);
+        read["proposal_ids"] = json!([read["proposals"][index]["id"]]);
         read["task_title"] = json!("Improve guide");
         read["space"] = json!({"id":server.space_id(), "slug":SPACE, "name":"Team"});
         read["from_task_id"] = task["task_id"].clone();
@@ -56,7 +58,7 @@ async fn call_create_person_request_returns_task_title_and_pending_person_reques
             .as_array()
             .unwrap()
             .len(),
-        3
+        1
     );
     server.stop().await;
 }
@@ -101,9 +103,15 @@ async fn call_create_person_request_accepts_content_at_size_limit() {
     assert_eq!(result["isError"], false, "{result}");
     assert_eq!(result["structuredContent"]["task_title"], "Large request");
     let stored = person_requests::read(&server, &person, &request_key(1)).await;
-    assert_eq!(stored["new_content"], "x".repeat(CONTENT_LIMIT));
-    assert_eq!(stored["new_name"], "\u{1f601}".repeat(200));
-    assert_eq!(stored["new_summary"], "\u{1f600}".repeat(500));
+    assert_eq!(
+        stored["proposals"][0]["new_content"],
+        "x".repeat(CONTENT_LIMIT)
+    );
+    assert_eq!(stored["proposals"][0]["new_name"], "\u{1f601}".repeat(200));
+    assert_eq!(
+        stored["proposals"][0]["new_summary"],
+        "\u{1f600}".repeat(500)
+    );
     for method in ["tools/call", "tools/list"] {
         let body = if method == "tools/call" {
             escaped_person_request(&task)
@@ -159,7 +167,7 @@ async fn call_list_person_requests_matches_keyword() {
         if let Some(cursor) = arguments["cursor"].as_str() {
             query.push(("cursor", cursor));
         }
-        let web = with_millis(list_page(&server, &person, &path, &query).await);
+        let web = with_millis(list_page(&server, &agent, &path, &query).await);
         assert_eq!(
             (&page["data"], &page["meta"]["next_cursor"]),
             (&web["items"], &web["next_cursor"])
@@ -193,22 +201,24 @@ async fn call_list_person_requests_returns_only_matching_status() {
     person_requests::approve(&server, &person, &request_key(2)).await;
     person_requests::reject(&server, &person, &request_key(3)).await;
     let path = format!("{}/requests", namespace_space_path(server.space_id()));
-    for (status, key) in [
-        ("pending", request_key(1)),
-        ("approved", request_key(2)),
-        ("rejected", request_key(3)),
+    for (status, keys) in [
+        ("pending", vec![json!(request_key(1))]),
+        (
+            "resolved",
+            vec![json!(request_key(3)), json!(request_key(2))],
+        ),
     ] {
         let result = call(
             &server,
             &agent,
             "list_requests",
-            json!({"space_id":server.space_id(), "status":status, "keyword":"guide"}),
+            json!({"space_id":server.space_id(),"status":status,"keyword":"guide"}),
         )
         .await;
         let web = with_millis(
             list_page(
                 &server,
-                &person,
+                &agent,
                 &path,
                 &[("status", status), ("keyword", "guide")],
             )
@@ -218,9 +228,22 @@ async fn call_list_person_requests_returns_only_matching_status() {
             (&result["data"], &result["meta"]["next_cursor"]),
             (&web["items"], &web["next_cursor"])
         );
-        assert_eq!(result["data"].as_array().unwrap().len(), 1);
-        assert_eq!(result["data"][0]["key"], key);
-        assert_eq!(result["data"][0]["status"], status);
+        assert_eq!(
+            result["data"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row["key"].clone())
+                .collect::<Vec<_>>(),
+            keys
+        );
+        for row in result["data"].as_array().unwrap() {
+            assert_eq!(row["status"], status);
+        }
+        if status == "resolved" {
+            assert_eq!(result["data"][0]["proposals"][0]["status"], "rejected");
+            assert_eq!(result["data"][1]["proposals"][0]["status"], "approved");
+        }
     }
     server.stop().await;
 }
@@ -238,11 +261,11 @@ async fn call_get_person_request_returns_rejection_reason() {
     let space = json!({"id":server.space_id(), "slug":SPACE, "name":"Team"});
     let arguments = json!({"request_id":submitted["id"]});
     let pending = call(&server, &agent, "get_request", arguments.clone()).await;
-    assert_eq!(pending["outdated"], false);
+    assert_eq!(pending["proposals"][0]["outdated"], false);
     assert_eq!(pending["space"], space);
     assert_eq!(
         pending["target"],
-        json!({"id":guide["id"],"key":knowledge_key(1),"name":"Guide"})
+        json!({"kind":"entry","id":guide["id"],"key":knowledge_key(1),"path":"Guide","title":"Guide","version":guide["version"]})
     );
     assert!(pending["created_at"].as_i64().unwrap() > 0);
     person_requests::change_entry(
@@ -253,16 +276,16 @@ async fn call_get_person_request_returns_rejection_reason() {
     )
     .await;
     let changed = call(&server, &agent, "get_request", arguments.clone()).await;
-    assert_eq!(changed["outdated"], true);
+    assert_eq!(changed["proposals"][0]["outdated"], true);
     person_requests::reject(&server, &person, &request_key(1)).await;
     let rejected = call(&server, &agent, "get_request", arguments).await;
     let mut read = person_requests::read(&server, &person, &request_key(1)).await;
     read["space"] = space;
     read["from_task_id"] = Value::Null;
     assert_eq!(rejected, with_millis(read));
-    assert_eq!(rejected["new_content"], "Proposed content");
-    assert_eq!(rejected["status"], "rejected");
-    assert_eq!(rejected["reject_reason"], "Superseded");
+    assert_eq!(rejected["proposals"][0]["new_content"], "Proposed content");
+    assert_eq!(rejected["proposals"][0]["status"], "rejected");
+    assert_eq!(rejected["proposals"][0]["reject_reason"], "Superseded");
     assert_eq!(rejected["decided_by"], "alice");
     assert!(rejected["decided_at"].as_i64().unwrap() > 0);
     assert!(rejected.get("outdated").is_none());
