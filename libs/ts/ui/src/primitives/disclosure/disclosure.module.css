@@ -76,6 +76,7 @@
 
 .chevron {
   flex: none;
+  scale: var(--inline-direction-sign) 1;
   transition: transform var(--disclosure-indicator-transition) var(--easing-out);
 }
 
