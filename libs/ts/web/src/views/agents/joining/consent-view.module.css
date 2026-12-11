@@ -2,3 +2,19 @@
   display: inline-block;
   max-inline-size: 100%;
 }
+
+/* The fields are hidden inputs, so the form's own box would only add a gap to the card. */
+.fields {
+  display: contents;
+}
+
+.review {
+  display: grid;
+  gap: 6px;
+  min-inline-size: 0;
+  font: var(--type-label-sm);
+}
+
+.review > button {
+  margin-block-start: 6px;
+}

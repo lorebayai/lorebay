@@ -8,8 +8,10 @@ Elena Ortiz's photo and name lead the Profile tray. Edit opens one field
 at a time. A link goes to the new address to confirm, and the current email
 stays on the row until the change is confirmed. Where the account store's
 platform links both addresses, a link goes to each, and the row shows the
-first one confirmed until the other is. On a computer, the area rail keeps the settings sidebar
-beside the page. On a phone, Back in the page header opens the Me index.
+first one confirmed until the other is. An expired link's line names the
+address it went to and says to edit the email to send a new one. On a
+computer, the area rail keeps the settings sidebar beside the page. On a
+phone, Back in the page header opens the Me index.
 
 The settings sidebar lists Profile, Sign-in & security, Notifications and
 Appearance, then the entries the server adds, then Developer last, with

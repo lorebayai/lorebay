@@ -74,7 +74,7 @@ function methodPresentation(method: StepUpMethod) {
       return {
         verify: `Continue with ${name}`,
         verifying: `Waiting for ${name}…`,
-        waiting: `Finish signing in in the ${name} window.`,
+        waiting: `Finish in the ${name} window.`,
         mark: logo && (
           <span className={styles.providerChip}>
             <SignInProviderMark logo={logo} />

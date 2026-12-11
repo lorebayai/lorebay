@@ -10,11 +10,6 @@
   inline-size: min(100%, 23rem);
 }
 
-.backup {
-  display: grid;
-  gap: var(--space-xs);
-}
-
 .loading {
   display: grid;
   gap: var(--space-md);

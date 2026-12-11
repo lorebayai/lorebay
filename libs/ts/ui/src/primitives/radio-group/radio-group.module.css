@@ -9,9 +9,11 @@
   place-items: center;
   box-sizing: border-box;
   flex: none;
+  appearance: none;
   inline-size: var(--radio-size);
   block-size: var(--radio-size);
   padding: 0;
+  margin: 0;
   border: var(--radio-width) solid var(--color-outline-strong);
   border-radius: var(--radio-rounded);
   background: var(--radio-background-color);
@@ -21,7 +23,7 @@
     border-color var(--duration-fast) var(--easing-button-hover);
 }
 
-.radio[data-checked] {
+.radio:is([data-checked], :checked) {
   border-width: var(--radio-checked-width);
   border-color: var(--radio-checked-background-color);
   background: var(--radio-checked-text-color);
@@ -42,7 +44,7 @@
   content: none;
 }
 
-.radio[data-disabled] {
+.radio:is([data-disabled], :disabled) {
   border-color: light-dark(
     var(--color-outline-strong),
     var(--color-on-surface-subtle)
@@ -63,7 +65,7 @@
   touch-action: manipulation;
 }
 
-.option:has(.radio[data-disabled]) {
+.option:has(.radio:is([data-disabled], :disabled)) {
   cursor: not-allowed;
 }
 
@@ -83,7 +85,7 @@
   line-height: 1.25rem;
 }
 
-.option:has(.radio[data-disabled]) .label {
+.option:has(.radio:is([data-disabled], :disabled)) .label {
   color: var(--color-on-surface-muted);
 }
 
@@ -295,7 +297,14 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .option:hover .radio:not([data-checked], [data-disabled], [data-readonly]) {
+  .option:hover
+    .radio:not(
+      [data-checked],
+      :checked,
+      [data-disabled],
+      :disabled,
+      [data-readonly]
+    ) {
     border-color: var(--color-on-surface-muted);
   }
 

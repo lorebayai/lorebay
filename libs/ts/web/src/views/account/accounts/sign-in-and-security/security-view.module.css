@@ -31,6 +31,7 @@
 
 .codeField label,
 .scan > p:first-child,
+.manual[data-alone] > span,
 .methods legend {
   color: var(--color-on-surface);
   font: var(--type-label-md);
@@ -83,6 +84,11 @@
   gap: var(--space-sm);
 }
 
+/* AccountForm hides the required mark, which the settings dialogs show. */
+.form[data-required-marker] {
+  --field-required-marker: initial;
+}
+
 .scan,
 .codeField {
   gap: var(--space-sm);
@@ -93,6 +99,17 @@
   grid-template-columns: minmax(0, 15rem) minmax(0, 1fr);
   align-items: center;
   gap: var(--space-lg);
+}
+
+/* A touch screen can't scan its own QR code, and without script Copy can't copy the key. */
+.appLink {
+  display: none;
+}
+
+@media (scripting: none), (pointer: coarse) {
+  .appLink {
+    display: block;
+  }
 }
 
 .manual {
@@ -109,6 +126,18 @@
 .manualRow code {
   color: var(--color-on-surface);
   font: var(--type-mono-md);
+}
+
+.form[data-recovery] .scan {
+  text-align: center;
+}
+
+.form[data-recovery] .manualRow {
+  justify-content: center;
+}
+
+.form[data-recovery] .qrTrigger {
+  margin-inline: auto;
 }
 
 .codeField {
@@ -168,7 +197,13 @@
 
 .qrPreview {
   display: grid;
-  justify-items: start;
   gap: var(--space-xs);
   padding-block: var(--space-xs);
+  padding-inline: var(--space-border);
+  text-align: center;
+}
+
+.form[data-recovery] .scan > svg,
+.qrPreview > svg {
+  justify-self: center;
 }

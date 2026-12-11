@@ -8,4 +8,6 @@ Its states, in [the wireframes](wireframes.md):
 - [Choose your username](wireframes.md#choose-your-username)
 - [The security check failed](wireframes.md#the-security-check-failed)
 - [Sign in, the second step](wireframes.md#sign-in-the-second-step)
+- [Set up a new authenticator](wireframes.md#set-up-a-new-authenticator)
+- [Save your backup codes](wireframes.md#save-your-backup-codes)
 - [Account deleted](wireframes.md#account-deleted)

@@ -839,7 +839,8 @@ here.
   a clear quiet zone. In two-step sign-in, show the selectable key in groups
   of four and copy it as one string. Put the key beside the QR in the
   numbered desktop setup. On a phone, lead with the authenticator link and
-  manual key, and let the user reveal the QR for another device.
+  manual key, and let the user reveal the QR for another device. Where the
+  setup is a page of its own, center the QR, link and key under its title.
 - **Verification codes.** Give a six-digit app code six cells in two groups
   of three, with one native field for typing, pasting and autofill. Check the
   complete code and keep the digits available for correction on a wrong
@@ -1810,7 +1811,8 @@ here.
   side until the available width would split a label, then stack them.
   Enable I saved them after either action succeeds. The authenticator setup
   receipt names the second step in the account form and shows two columns of
-  five 14px regular-weight codes. Stack Copy and Download at full width and
+  five 14px regular-weight codes. Give Copy and Download equal widths, one
+  under each column. Stack Copy and Download at full width and
   48px on the phone sheet. I saved them is available as soon as the codes
   appear, so the person can acknowledge a manual save. The settings row
   marks the new codes after acknowledgement.

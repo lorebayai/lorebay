@@ -1,9 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
-import { Button } from "@lorebay/ui/button";
 
-import { consentWords } from "../../tables/consent";
 import {
   ConsentView,
   type ConsentPostDestination,
@@ -56,7 +54,7 @@ export function ConsentClient({
   const draftNamespace = namespaces.find(
     ({ id: candidate }) => candidate === result?.draft?.namespace,
   )?.id;
-  const useReviewPicker =
+  const reviewing =
     namespaces.length > 1 &&
     (!hydrated ||
       (chosenNamespace === undefined &&
@@ -82,75 +80,17 @@ export function ConsentClient({
       ...option,
       letter: option.initial,
     })),
-    value: namespace,
+    value: reviewing ? (draftNamespace ?? namespace) : namespace,
     onChange: setNamespace,
+    review: reviewing,
   };
-  const words = consentWords.prompt;
-  const picker = useReviewPicker && (
-    <form action={formAction} onSubmit={onSubmit}>
-      <input type="hidden" name="intent" value="review_namespace" />
-      <label>
-        {words.namespace}{" "}
-        <select
-          name="namespace"
-          defaultValue={draftNamespace ?? namespace}
-          required
-        >
-          <option value="">Choose a namespace</option>
-          {namespaces.map(({ id, name }) => (
-            <option key={id} value={id}>
-              {name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <Button type="submit" size="page-action">
-        Review permissions
-      </Button>
-    </form>
-  );
-  const fields = (
-    <>
-      <HiddenFields
-        values={{
-          namespace: namespace || undefined,
-          posting: hydrated ? (posting ?? undefined) : undefined,
-        }}
-      />
-      {!hydrated && !declaredPosting && org && (
-        <fieldset>
-          <legend>{words.wherePosts}</legend>
-          <label>
-            <input
-              type="radio"
-              name="posting"
-              value="private"
-              defaultChecked={posting === "private"}
-            />{" "}
-            {words.private}
-          </label>
-          <label>
-            <input
-              type="radio"
-              name="posting"
-              value="shared"
-              defaultChecked={posting === "shared"}
-            />{" "}
-            {words.shared}
-          </label>
-        </fieldset>
-      )}
-    </>
-  );
   return (
     <ConsentView
       state="prompt"
       tool={tool}
       request={request}
       org={org}
-      namespacePick={
-        namespaces.length > 1 && !useReviewPicker ? choices : undefined
-      }
+      namespacePick={namespaces.length > 1 ? choices : undefined}
       readOnly={readOnly}
       posting={
         declaredPosting
@@ -169,8 +109,14 @@ export function ConsentClient({
         id,
         action: formAction,
         onSubmit,
-        fields,
-        nativePick: picker || undefined,
+        fields: (
+          <HiddenFields
+            values={{
+              namespace: namespace || undefined,
+              posting: hydrated ? (posting ?? undefined) : undefined,
+            }}
+          />
+        ),
         native: !hydrated,
       }}
     />
