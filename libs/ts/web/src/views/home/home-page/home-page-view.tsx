@@ -642,6 +642,21 @@ function EditLayoutButton({
 export function HomePageView(props: HomePageViewProps) {
   const inheritedBase = useContext(FrameWebBase);
   const base = props.webBase ?? inheritedBase;
+  const [error, setError] = useState<{
+    namespaceId: string;
+    message: string;
+  }>();
+  if (error && error.namespaceId !== props.namespaceId) setError(undefined);
+  function setActionError(message: string | undefined) {
+    setError(message ? { namespaceId: props.namespaceId, message } : undefined);
+  }
+  const onStartEdit = props.onStartEdit;
+  const startEditing =
+    onStartEdit &&
+    ((panel: HomePanel) => {
+      setActionError(undefined);
+      onStartEdit(panel);
+    });
   const {
     frame,
     navigation: suppliedNavigation,
@@ -665,7 +680,7 @@ export function HomePageView(props: HomePageViewProps) {
     (props.state ?? "ready") === "ready" &&
     props.canEdit &&
     !props.edit &&
-    props.onStartEdit;
+    startEditing;
   function content(compact: boolean) {
     return (
       <HomePageContent
@@ -674,6 +689,9 @@ export function HomePageView(props: HomePageViewProps) {
         navigation={navigation}
         webBase={base}
         phone={phone || compact}
+        onStartEdit={startEditing}
+        actionError={error?.message}
+        setActionError={setActionError}
       />
     );
   }
@@ -771,7 +789,12 @@ function HomePageContent({
   hostWidget,
   setupCardLine,
   homeEmpty,
-}: HomePageViewProps) {
+  actionError,
+  setActionError,
+}: HomePageViewProps & {
+  actionError: string | undefined;
+  setActionError: (message: string | undefined) => void;
+}) {
   const viewer = attention === "changes";
   const noSpace = mode === "no-space";
   const offline = mode === "offline";
@@ -829,7 +852,6 @@ function HomePageContent({
     onFocusedReviewChange?.(next ?? null);
   }
   const [sheetRequest, setSheetRequest] = useState<Request>();
-  const [actionError, setActionError] = useState<string>();
   const [layoutAttempts, setLayoutAttempts] = useState<
     readonly LayoutAttempt[]
   >([]);
