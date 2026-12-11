@@ -1,7 +1,7 @@
 "use client";
 
-import { Button } from "@lorebay/ui/button";
-import styles from "./roster-page.module.css";
+import { LoadMore } from "@lorebay/ui/load-more";
+import { useEffect, useRef, useState } from "react";
 
 type AgentRosterContinuation =
   | { kind: "more" | "loading" | "failed"; onLoadMore: () => void }
@@ -10,8 +10,6 @@ type AgentRosterContinuation =
 export type AgentRosterPage = {
   /** Total in the caller's authorized roster before search and filters. */
   total: number;
-  /** Matching total, when the caller can determine it independently of the cursor. */
-  matchingTotal?: number;
   /** The caller reads and appends the next cursor in the current query's order. */
   continuation: AgentRosterContinuation;
 };
@@ -28,43 +26,41 @@ export function uniqueAgentRows<Row extends { id: string }>(
 }
 
 export function AgentRosterMore({
-  page: { continuation, matchingTotal },
-  shown,
-  offline,
-  phone,
+  continuation,
+  narrowed,
+  empty,
+  onNoMatch,
 }: {
-  page: AgentRosterPage;
-  shown: number;
-  offline?: boolean;
-  phone?: boolean;
+  continuation: AgentRosterContinuation;
+  /** Whether a search or filter hides agents the total counts. */
+  narrowed: boolean;
+  /** Whether the list has no rows, so its own words say where it ends. */
+  empty: boolean;
+  /** Moves focus after the last page a reader loads turns out to hold no match. */
+  onNoMatch: () => void;
 }) {
-  const { kind } = continuation;
-  const disabled = offline || kind === "loading";
+  const ended = continuation.kind === "end";
+  const [grew, setGrew] = useState(!ended);
+  if (!ended && !grew) setGrew(true);
+  const pressed = useRef(false);
+  useEffect(() => {
+    if (!ended || !pressed.current) return;
+    pressed.current = false;
+    // The focused button left with the footer.
+    if (empty && document.activeElement === document.body) onNoMatch();
+  }, [ended, empty, onNoMatch]);
+  // The total already says where a list that came whole ends.
+  if (ended && (empty || (!grew && !narrowed))) return null;
   return (
-    <div className={styles.more} role="status">
-      {matchingTotal !== undefined && (
-        <span>
-          {shown} of {matchingTotal} agents shown
-        </span>
-      )}
-      {kind === "end" ? (
-        <span>End of list.</span>
-      ) : (
-        <Button
-          variant="ghost"
-          size={phone ? "touch" : "md"}
-          aria-disabled={disabled}
-          onClick={() => {
-            if (!disabled) continuation.onLoadMore();
-          }}
-        >
-          {kind === "loading"
-            ? "Loading more agents…"
-            : kind === "failed"
-              ? "Retry loading agents"
-              : "Load more agents"}
-        </Button>
-      )}
-    </div>
+    <LoadMore
+      state={continuation.kind}
+      onLoad={() => {
+        pressed.current = true;
+        if (!ended) continuation.onLoadMore();
+      }}
+      label="Load more agents"
+      loadingLabel="Loading more agents"
+      failedLabel="Couldn’t load more agents."
+    />
   );
 }

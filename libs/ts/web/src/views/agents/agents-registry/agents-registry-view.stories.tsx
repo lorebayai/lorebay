@@ -3,13 +3,15 @@ import {
   registryAsOf as asOf,
   registryDisconnectPreview,
   registryDisconnectRecords,
-  registryItems as items,
+  registryItems,
+  registryLargeItems,
+  registryStatusDetails,
   registryNamespace as namespace,
   registryViewer as jordan,
 } from "../../../sample/agent-registry";
 import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { expect, waitFor, within } from "storybook/test";
 import { routePath } from "../../../routes";
 import { sharedFrame } from "../../../sample/frame";
@@ -21,23 +23,58 @@ import {
   AgentsRegistryView,
   type AgentsRegistryViewProps,
 } from "./agents-registry-view";
-import type { RegistryFilters } from "./model";
+import {
+  matchingRegistryAgents,
+  registryChoices,
+  registryCounts,
+  type RegistryAgentRecord,
+  type RegistryFilters,
+} from "./model";
+
+type StoryProps = Pick<
+  AgentsRegistryViewProps,
+  | "agentRegistryTop"
+  | "agentRegistryRowEnd"
+  | "availability"
+  | "initialSelection"
+> & {
+  phone?: boolean;
+  items?: readonly RegistryAgentRecord[];
+  search?: string;
+  refuse?: boolean;
+  /** Reads the registry in pages, with the next page in this state. */
+  more?: "more" | "failed" | "end";
+};
+
+const registryPages = (
+  items: readonly RegistryAgentRecord[],
+  kind: NonNullable<StoryProps["more"]>,
+) => {
+  const live = items.filter(({ disconnected }) => !disconnected);
+  return {
+    total: live.length,
+    choices: registryChoices(items),
+    counts: { ...registryCounts(live), disconnected: undefined },
+    continuation:
+      kind === "end"
+        ? { kind }
+        : {
+            kind,
+            onLoadMore: () => undefined,
+          },
+  };
+};
 
 function RegistryStory({
   phone = false,
-  empty = false,
+  items = registryItems,
+  search = "",
   refuse = false,
-  agentRegistryTop,
-  agentRegistryRowEnd,
-}: {
-  phone?: boolean;
-  empty?: boolean;
-  refuse?: boolean;
-  agentRegistryTop?: ReactNode;
-  agentRegistryRowEnd?: Readonly<Record<string, ReactNode>>;
-}) {
+  more,
+  ...states
+}: StoryProps) {
   const session = useSpaceStorySession();
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(search);
   const [filters, setFilters] = useState<RegistryFilters>({});
   const [settings, showSettings] = useState(false);
   const [shortcuts, setShortcuts] = useState(false);
@@ -84,7 +121,19 @@ function RegistryStory({
           viewerId={jordan.id}
           phone={phone}
           asOf={asOf}
-          result={{ items: empty ? [] : items }}
+          statusDetails={registryStatusDetails}
+          {...(more
+            ? {
+                result: {
+                  items: matchingRegistryAgents(
+                    more === "end" ? items : items.slice(0, 8),
+                    query,
+                    filters,
+                  ),
+                  page: registryPages(items, more),
+                },
+              }
+            : { result: { items } })}
           query={query}
           onQueryChange={setQuery}
           filters={filters}
@@ -98,8 +147,7 @@ function RegistryStory({
           onBack={() => {
             showSettings(true);
           }}
-          agentRegistryTop={agentRegistryTop}
-          agentRegistryRowEnd={agentRegistryRowEnd}
+          {...states}
         />
       )}
     </SettingsFrame>
@@ -149,7 +197,50 @@ export const RegistryOnAPhone: Story = {
 
 export const NoAgentsYet: Story = {
   name: "No agents yet",
-  args: { empty: true },
+  args: { items: [] },
+};
+
+export const LongNames: Story = {
+  name: "Agents registry with long names and many spaces",
+  args: { items: registryLargeItems },
+};
+
+export const TenSelectedAgents: Story = {
+  name: "Ten selected agents",
+  args: {
+    items: registryLargeItems,
+    initialSelection: registryLargeItems.slice(0, 10).map(({ id }) => id),
+  },
+};
+
+export const NoMatch: Story = {
+  name: "No matching agents",
+  args: { search: "Nightjar" },
+};
+
+export const Loading: Story = {
+  name: "Agents registry loading",
+  args: { items: [], availability: "loading" },
+};
+
+export const CouldNotLoad: Story = {
+  name: "Agents registry couldn’t load",
+  args: { items: [], availability: "failed" },
+};
+
+export const Offline: Story = {
+  name: "Agents registry offline",
+  args: { availability: "stale" },
+};
+
+export const MoreAgents: Story = {
+  name: "Agents registry with more agents",
+  args: { items: registryLargeItems, more: "more" },
+};
+
+export const MoreAgentsFailed: Story = {
+  name: "Agents registry’s next page failed",
+  args: { items: registryLargeItems, more: "failed" },
 };
 
 const openDisconnect: NonNullable<Story["play"]> = async ({

@@ -43,6 +43,83 @@ export const registryItems = world.agents.map((agent): RegistryAgentRecord => {
   };
 });
 
+const manySpaces = [
+  "Annual plans",
+  "Ops & support",
+  "Crew launch",
+  "Customer research",
+  "Pricing and packaging for next year",
+  "Hiring",
+  "Brand refresh",
+  "Weekly numbers",
+  "Support handbook",
+  "Partner launch",
+  "Data cleanup",
+  "Office move",
+].map((name) => ({ id: name.toLowerCase().replaceAll(/\W+/gu, "-"), name }));
+
+const moreAgents: readonly (Pick<RegistryAgentRecord, "name" | "status"> & {
+  vendor: string;
+  sponsor: string;
+  spaces: number;
+  hidden?: number;
+})[] = [
+  {
+    name: "Quarterly renewals and supplier paperwork researcher",
+    vendor: "Claude Code",
+    sponsor: "Maximiliana Featherstonehaugh-Oyelaran",
+    spaces: 12,
+    hidden: 3,
+    status: "waiting_on",
+  },
+  {
+    name: "support-inbox-triage-and-escalations-nightly",
+    vendor: "Codex",
+    sponsor: "Bo Li",
+    spaces: 5,
+    status: "failed",
+  },
+  ...["Moss", "Tern", "Cedar", "Briar", "Ledger", "Finch", "Wren"].map(
+    (name, index) => ({
+      name,
+      vendor: index % 2 ? "Codex" : "Claude Code",
+      sponsor: index % 3 ? "Priya Nair" : "Elena Ortiz",
+      spaces: (index % 3) + 1,
+      status: index % 2 ? ("idle" as const) : ("working" as const),
+    }),
+  ),
+];
+
+export const registryLargeItems: readonly RegistryAgentRecord[] = [
+  ...moreAgents.map(
+    ({ name, vendor, sponsor, spaces, hidden = 0, status }) => ({
+      id: name.toLowerCase().replaceAll(/\W+/gu, "-"),
+      name,
+      vendor: {
+        code: vendor === "Codex" ? "codex" : "claude-code",
+        name: vendor,
+      },
+      sponsor: {
+        id: sponsor.toLowerCase().replaceAll(/\W+/gu, "-"),
+        name: sponsor,
+      },
+      spaces: manySpaces.slice(0, spaces),
+      private_spaces: hidden,
+      status,
+      last_task_at: "2026-11-30T07:00:00Z",
+      sign_ins: [{ last_used_at: "2026-11-30T09:20:00Z" }],
+      disconnected: null,
+    }),
+  ),
+  ...registryItems,
+];
+
+export const registryStatusDetails = Object.fromEntries(
+  registryLargeItems
+    .filter(({ status }) => status === "waiting_on")
+    .map(({ id }) => [id, { who: "Dana Brooks" }]),
+);
+
 const stops = [
   [
     "G-12 Pricing page v2 loses its agent",
