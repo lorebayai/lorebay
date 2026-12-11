@@ -460,12 +460,13 @@
 }
 
 .widgetBand > * {
-  flex: 1 1 16rem;
+  /* Shares of 60% and 30% lay the band out in thirds: a medium and a small fill a row, and nothing fits beside them. */
+  flex: 1 1 max(16rem, 30%);
   min-inline-size: min(100%, 16rem);
 }
 
 .widgetBand > [data-size="M"] {
-  flex: 2 1 26rem;
+  flex: 2 1 max(26rem, 60%);
 }
 
 .workspace[data-phone] .widgetBand > * {
