@@ -51,7 +51,8 @@ export function PathBar({
     const current = element?.lastElementChild;
     if (!element || !current) return;
     const pin = () => {
-      element.scrollLeft = element.scrollWidth;
+      const rtl = getComputedStyle(element).direction === "rtl";
+      element.scrollLeft = element.scrollWidth * (rtl ? -1 : 1);
     };
     pin();
     const observer = new ResizeObserver(pin);

@@ -14,7 +14,7 @@
   padding: var(--space-md) 0;
   cursor: pointer;
   overflow-wrap: anywhere;
-  transform-origin: left center;
+  transform-origin: calc(50% - 50% * var(--inline-direction-sign)) center;
   writing-mode: vertical-rl;
 }
 
@@ -62,7 +62,8 @@
   min-inline-size: 0;
   max-inline-size: 60%;
   min-block-size: var(--space-target-touch);
-  padding: 0 var(--space-sm) 0 var(--space-md);
+  padding-block: 0;
+  padding-inline: var(--space-md) var(--space-sm);
 }
 
 .label {
