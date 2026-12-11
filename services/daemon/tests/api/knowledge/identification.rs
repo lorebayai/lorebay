@@ -65,6 +65,15 @@ async fn assert_uuid_shaped_path(server: &Server, alice: &Value) {
         read(server, alice, &format!("{root}/{moved}")).await,
         updated
     );
+    assert_eq!(
+        read(
+            server,
+            alice,
+            &format!("{root}/{}", moved.to_ascii_uppercase())
+        )
+        .await,
+        updated
+    );
 }
 
 async fn assert_tree_refusals(server: &Server, alice: &Value) {

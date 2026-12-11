@@ -133,10 +133,9 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
                 .item()
                 .and_then(|item| item.condition(Column::Number, Column::Id))
         };
-        let Some(condition) = primary else {
-            return Ok(None);
-        };
-        if let Some(found) = self.target_row(space, condition, lock).await? {
+        if let Some(condition) = primary
+            && let Some(found) = self.target_row(space, condition, lock).await?
+        {
             return Ok(Some(found));
         }
         let Some(fallback) = &target.fallback_path else {

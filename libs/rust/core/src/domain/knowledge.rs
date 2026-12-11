@@ -335,30 +335,25 @@ pub async fn resolve_knowledge_target(
     secondary: Option<&KnowledgeTarget>,
 ) -> Result<Option<KnowledgeTargetMatch>, KnowledgeError> {
     state
-        .run_read(
-            caller,
-            "get_knowledge",
-            CallTarget::Space(space),
-            async |handle| {
-                let space =
-                    check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
-                let space_id = space.space.id.to_string();
-                let repository = KnowledgeRepository::builder()
-                    .connection(handle.transaction())
-                    .build();
-                if let Some(target) = primary
-                    && visible_entry(&repository, &space_id, target, caller).await?
-                {
-                    return Ok(Some(KnowledgeTargetMatch::Primary));
-                }
-                if let Some(target) = secondary
-                    && visible_entry(&repository, &space_id, target, caller).await?
-                {
-                    return Ok(Some(KnowledgeTargetMatch::Secondary));
-                }
-                Ok(None)
-            },
-        )
+        .run_server_read(async |handle| {
+            let space =
+                check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
+            let space_id = space.space.id.to_string();
+            let repository = KnowledgeRepository::builder()
+                .connection(handle.transaction())
+                .build();
+            if let Some(target) = primary
+                && visible_entry(&repository, &space_id, target, caller).await?
+            {
+                return Ok(Some(KnowledgeTargetMatch::Primary));
+            }
+            if let Some(target) = secondary
+                && visible_entry(&repository, &space_id, target, caller).await?
+            {
+                return Ok(Some(KnowledgeTargetMatch::Secondary));
+            }
+            Ok(None)
+        })
         .await
 }
 
