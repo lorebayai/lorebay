@@ -317,7 +317,7 @@ function ShellSpecimen({
     changed: area.id === "spaces" && changed,
     description:
       area.id === "inbox" && count
-        ? `${String(count)} waiting on you`
+        ? "Waiting on you"
         : area.id === "spaces" && changed
           ? "Spaces, a space changed"
           : undefined,

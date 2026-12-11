@@ -40,7 +40,7 @@ const areaItems = [
     label: "Inbox",
     icon: Inbox,
     count: 3,
-    description: "3 waiting on you",
+    description: "Waiting on you",
   },
   { id: "feed", label: "Feed", icon: Newspaper },
   { id: "spaces", label: "Spaces", icon: Layers },

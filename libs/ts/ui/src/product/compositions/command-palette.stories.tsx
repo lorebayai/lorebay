@@ -377,7 +377,7 @@ function PaletteComposition({
     changed: item.id === "spaces",
     description:
       item.id === "inbox"
-        ? "3 waiting on you"
+        ? "Waiting on you"
         : item.id === "spaces"
           ? "A space changed"
           : item.id === "search"

@@ -77,15 +77,13 @@
   flex: 1;
   min-inline-size: 0;
   padding-block: var(--space-xs);
+  overflow-wrap: anywhere;
 }
 
 .externalIcon {
   flex: none;
   color: var(--color-on-surface-subtle);
-}
-
-.item:dir(rtl) .externalIcon {
-  transform: scaleX(-1);
+  scale: var(--inline-direction-sign) 1;
 }
 
 .trailing {
