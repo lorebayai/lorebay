@@ -6,6 +6,7 @@ import { isFrameSearchItem, scopedStorySearch } from "../sample/frame-search";
 import { AppFrame } from "./app-frame";
 import { Button } from "@lorebay/ui/button";
 import { Link } from "@lorebay/ui/link";
+import { MenuItem } from "@lorebay/ui/menu";
 import { PageHeader } from "@lorebay/ui/page-header";
 import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import { brokenStoryLogo, orgLogos, world } from "@lorebay/ui/story-data";
@@ -741,4 +742,77 @@ export const OrganizationNamespaceRail: Story = {
       routePath("home"),
     );
   },
+};
+
+const longNamespace = {
+  ...sharedFrame.namespace,
+  name: world.worstCase.org.name,
+  initial: world.worstCase.org.initial,
+};
+function serverEntry(label: string) {
+  return { id: label, label, href: "#navItems" };
+}
+function numbered(label: string, count: number) {
+  return Array.from(
+    { length: count },
+    (_, index) => `${label} ${String(index + 1)}`,
+  );
+}
+
+export const LongNamespaceName: Story = {
+  name: "A long namespace name",
+  args: {
+    ...InboxSelected.args,
+    namespace: longNamespace,
+    navItems: [
+      "‹navItems›",
+      "‹navItems› with a longer name",
+      "‹navItemsAsOneUnbrokenWord›",
+    ].map(serverEntry),
+  },
+};
+export const LongNamespaceNamePhone: Story = {
+  name: "A long namespace name on a phone",
+  args: { ...LongNamespaceName.args, phone: true },
+  globals: phone,
+};
+export const ManyServerEntries: Story = {
+  name: "Many server entries",
+  args: {
+    ...InboxSelected.args,
+    navItems: numbered("‹navItems›", 8).map(serverEntry),
+  },
+};
+export const ManyServerEntriesPhone: Story = {
+  name: "Many server entries on a phone",
+  args: { ...ManyServerEntries.args, phone: true },
+  globals: phone,
+};
+export const NamespaceMenuManyEntries: Story = {
+  name: "The namespace menu, many entries",
+  args: {
+    ...InboxSelected.args,
+    initialPanel: "namespace",
+    namespaceMenuEnd: numbered("‹namespaceMenuEnd›", 24).map((label, index) => (
+      <MenuItem key={label} value={label}>
+        {index === 1
+          ? `${label} with a label longer than the menu is wide`
+          : label}
+      </MenuItem>
+    )),
+  },
+};
+export const NamespaceMenuManyEntriesPhone: Story = {
+  name: "The namespace menu, many entries on a phone",
+  args: { ...NamespaceMenuManyEntries.args, phone: true },
+  globals: phone,
+};
+export const SearchNoMatchLongName: Story = {
+  name: "Search, no match in a long namespace name",
+  args: { ...SearchNoMatch.args, namespace: longNamespace },
+};
+export const SearchNoMatchLongNamePhone: Story = {
+  name: "Search, no match in a long namespace name on a phone",
+  args: { ...SearchNoMatchLongName.args, phone: true },
+  globals: phone,
 };

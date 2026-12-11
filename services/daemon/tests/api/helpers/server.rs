@@ -182,13 +182,14 @@ impl Server {
     }
 
     pub async fn configured(configure: impl FnOnce(&mut Value)) -> Self {
-        Self::start_with(
-            TempDir::new().unwrap(),
-            &[(TEST_USERNAME, TEST_PASSWORD)],
-            configure,
-            None,
-        )
-        .await
+        Self::configured_with_users(&[(TEST_USERNAME, TEST_PASSWORD)], configure).await
+    }
+
+    pub async fn configured_with_users(
+        users: &[(&str, &str)],
+        configure: impl FnOnce(&mut Value),
+    ) -> Self {
+        Self::start_with(TempDir::new().unwrap(), users, configure, None).await
     }
 
     pub fn api_base(&self) -> String {

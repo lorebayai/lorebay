@@ -20,7 +20,7 @@ export const phoneTabs: readonly AppShellItem[] = [
     label: "Inbox",
     icon: Inbox,
     count: 3,
-    description: "3 waiting on you",
+    description: "Waiting on you",
   },
   { id: "Feed", label: "Feed", icon: Newspaper },
   { id: "Spaces", label: "Spaces", icon: Layers },

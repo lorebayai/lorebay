@@ -1,4 +1,5 @@
 export {
+  namespaceSettingsSections,
   SettingsNav,
   type SettingsNavAccount,
   type SettingsNavEntry,

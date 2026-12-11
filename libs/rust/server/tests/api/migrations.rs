@@ -106,7 +106,7 @@ async fn one_migration_lock_one_ordered_run() {
         }
         assert_eq!(
             versions(&fixture.database, "lorebay_migration").await.len(),
-            18
+            17
         );
         assert_eq!(
             versions(&fixture.database, "ref_migration").await,
@@ -211,7 +211,7 @@ async fn builder_applies_host_migrations_before_serving() {
     .await
     .unwrap();
     assert_eq!(versions(&database, "ref_migration").await.len(), 2);
-    assert_eq!(versions(&database, "lorebay_migration").await.len(), 18);
+    assert_eq!(versions(&database, "lorebay_migration").await.len(), 17);
     database.close().await.unwrap();
     drop(router);
 }
@@ -449,7 +449,7 @@ impl MigrationTrait for First {
             assert!(manager.has_table(table).await?);
         }
         let connection = manager.get_connection();
-        assert_eq!(versions_on_transaction(connection).await?.len(), 18);
+        assert_eq!(versions_on_transaction(connection).await?.len(), 17);
         manager
             .create_table(
                 Table::create()

@@ -92,7 +92,7 @@ impl LiveBus for InProcessLiveBus {
     }
 }
 
-// TODO(#355): build the configured bus.
+// TODO(#596): build the configured bus.
 pub fn default_live_bus(_config: &Config) -> Arc<dyn LiveBus> {
     Arc::new(InProcessLiveBus::default())
 }

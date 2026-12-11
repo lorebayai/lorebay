@@ -12,8 +12,6 @@
   }
 }
 
-.computerOnly {
-  margin-block: var(--space-sm) 0;
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
+.sidebar {
+  padding: calc(14px + env(safe-area-inset-top)) 10px 14px;
 }

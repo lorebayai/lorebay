@@ -48,9 +48,10 @@ that depends on a crate under `libs/rust/` can observe.
 - The `release.<surface>` configuration accepts `true` or `false`, quoted
   or not, from JSON, dotenv or the environment. After these sources merge,
   any other value refuses loading with the full key. It overrides Core's
-  surface defaults: all are on
-  except `personal_spaces`. Unknown names are ignored with a diagnostic
-  naming the key and reason.
+  surface defaults: all are on except `sign_in_security`, `account_deletion`,
+  `appearance`, `single_key_shortcuts`, `notifications`, `unsubscribe`,
+  `inbox`, `live`, `presence` and `personal_spaces`. Unknown names are
+  ignored with a diagnostic naming the key and reason.
 - `lorebayd` accepts `roles` (`serve` and `work`, both by default), with
   Internal and Render listeners beside Public. A work-only process serves
   health probes alone on Internal.
@@ -101,6 +102,12 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- **Breaking:** `lorebayd` defaults `release.sign_in_security`,
+  `release.account_deletion`, `release.appearance`,
+  `release.single_key_shortcuts`, `release.notifications`,
+  `release.unsubscribe`, `release.inbox`, `release.live` and
+  `release.presence` to false; configuration can turn each on. Recreate
+  databases that recorded `m20261201_17_create_profile`.
 - **Breaking:** the create-accounts migration adds an outside-session index
   and records first-sign-in and new-device history. Recreate disposable
   databases that already applied the earlier auth schema.
@@ -404,6 +411,12 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** `lorebay-server` defaults the Core surfaces
+  `sign_in_security`, `account_deletion`, `appearance`,
+  `single_key_shortcuts`, `notifications`, `unsubscribe`, `inbox`, `live`
+  and `presence` to false, retaining configuration overrides.
+  `lorebay-auth` removes `m20261201_17_create_profile`; Hosts must recreate
+  unreleased databases that applied it.
 - **Breaking:** Core removes the URL `FileStorage` port and its operations,
   `PendingFileDeletions` and upload presentation settings. `finish_write` takes
   records alone. File starts, parts, reports and downloads use `FileStreams`;

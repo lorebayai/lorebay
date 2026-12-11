@@ -4,9 +4,12 @@ import { IconButton } from "@lorebay/ui/icon-button";
 import {
   SettingsHandoff,
   SettingsLayout,
+  SettingsOrganizationIndex,
   type SettingsHandoffProps,
+  type SettingsIndexSection,
 } from "@lorebay/ui/settings-layout";
 import {
+  namespaceSettingsSections,
   SettingsNav,
   type SettingsNavAccount,
   type SettingsNavExternal,
@@ -127,8 +130,6 @@ const namespaceSections = [
   { id: "agents", route: "agent_registry" },
 ] as const satisfies readonly { id: SettingsNavSection; route: RouteId }[];
 
-const computerOnlySections = new Intl.ListFormat("en-US");
-
 const themes = { light: "Light", dark: "Dark", system: "Match my device" };
 const meLabels: UserMenuMeLabels = {
   navigation: "Your account",
@@ -172,6 +173,7 @@ export function SettingsFrame({
     settingsNavItems,
     viewer,
     namespace,
+    counts,
     phoneNotificationsSummary,
     onNavigate,
     onSignOut,
@@ -267,9 +269,10 @@ export function SettingsFrame({
     );
   }
 
-  function settingsNav(compact: boolean) {
+  function settingsNav() {
     return (
       <SettingsNav
+        className={styles.sidebar}
         account={account}
         sections={(inNamespace ? visibleNamespace : visiblePersonal).map(
           ({ id }) => id,
@@ -280,7 +283,7 @@ export function SettingsFrame({
           icon: Blocks,
         }))}
         externals={externals}
-        current={!compact && !unavailable ? screen : undefined}
+        current={unavailable ? undefined : screen}
         onSelect={(id) => {
           const hostEntry = settingsNavItems?.find(
             (entry) => `host:${entry.id}` === id,
@@ -318,17 +321,28 @@ export function SettingsFrame({
     );
   }
 
+  const indexSections: SettingsIndexSection[] = visibleNamespace.flatMap(
+    ({ id, route }) => {
+      const section = namespaceSettingsSections.find((core) => core.id === id);
+      const href =
+        activeNamespace &&
+        basedRouteHref(webBase, route, { namespace: activeNamespace.slug });
+      return section && href ? [{ ...section, href }] : [];
+    },
+  );
+  if (inNamespace)
+    for (const { id, label, href } of settingsNavItems ?? [])
+      indexSections.push({ id: `host:${id}`, label, icon: Blocks, href });
   const canOpenNamespace =
     !unavailable &&
     allowedRoute("namespace_settings") &&
     activeNamespace?.permissions.has("read_tenant") &&
-    (visibleNamespace.length > 0 ||
-      (inNamespace && (settingsNavItems?.length ?? 0) > 0));
+    indexSections.length > 0;
   const computerOnly = [
     ...(visibleNamespace.some(({ id }) => id === "members") &&
     allowedRoute("member") &&
     activeNamespace?.permissions.has("manage_members")
-      ? ["role changes", "member removal"]
+      ? ["role changes", "removal"]
       : []),
     ...(visibleNamespace.some(({ id }) => id === "audit-log")
       ? ["the audit log"]
@@ -352,7 +366,7 @@ export function SettingsFrame({
         scrollDesktopNavigation
         accountLinks={{ personal }}
         settingsNavigation={{
-          sidebar: unavailable ? undefined : settingsNav(false),
+          sidebar: unavailable ? undefined : settingsNav(),
           current: unavailable ? false : "me",
           onOpenMe: (invoker) => {
             openIndex("me", invoker);
@@ -397,15 +411,17 @@ export function SettingsFrame({
                   }
                 >
                   {inlineIndex ? (
-                    <>
-                      {settingsNav(true)}
-                      {computerOnly.length > 0 && (
-                        <p className={styles.computerOnly}>
-                          Use a computer for{" "}
-                          {computerOnlySections.format(computerOnly)}.
-                        </p>
-                      )}
-                    </>
+                    <SettingsOrganizationIndex
+                      label={namespaceSettingsLabel}
+                      sections={indexSections}
+                      requests={
+                        personal.inbox
+                          ? { href: personal.inbox, count: counts.waiting }
+                          : undefined
+                      }
+                      computerOnly={computerOnly}
+                      onFollow={follow}
+                    />
                   ) : showHandoff ? (
                     <>
                       {showHandoff.offline &&
