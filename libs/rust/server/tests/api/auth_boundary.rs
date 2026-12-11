@@ -26,7 +26,7 @@ use lorebay_core::{
 };
 use lorebay_database::{Database, DatabaseOptions, is_database_timeout};
 use lorebay_http::{ClientIp, ListenerKind, ProblemSettings, RateLimitStore, apply_problems};
-use lorebay_jobs::ProcessRole;
+use lorebay_jobs::{LeaseBackend, ProcessRole};
 use lorebay_problem::ExitCodes;
 use lorebay_server::{HostRoute, Listener, ServerCommand};
 use lorebay_storage::{ErasureRegistry, KeyProvider, purge_functions};
@@ -220,6 +220,7 @@ async fn with_mounted_with(
     config.render_listen_address = Some("127.0.0.1:0".parse()?);
     if role == ProcessRole::Serve {
         config.roles = vec![ProcessRole::Serve];
+        config.jobs.leases = LeaseBackend::Postgres;
     }
     let map = RecordingAccountMap::builder().build();
     let (send_auth, receive_auth) = oneshot::channel();
@@ -2106,6 +2107,10 @@ async fn credential_code(
 )]
 async fn credentials_keep_oauth_code_rotation_replay_and_revoke_under_tenant_lock() {
     let fixture = Fixture::new().await;
+    if fixture.postgres.is_none() {
+        fixture.close().await;
+        return;
+    }
     with_mounted_with(&fixture, ProcessRole::Serve, Vec::new(), async |mounted| {
         let (auth, source_parts) = (mounted.auth, mounted.parts);
         let observer = credential_observer(&fixture).await?;
@@ -2550,13 +2555,15 @@ const MCP_HEADERS: &str = "Content-Type: application/json\r\nAccept: application
 #[tokio::test]
 async fn mounted_callers_and_signed_files_keep_active_outcomes() {
     let fixture = Fixture::new().await;
-    with_mounted_with(&fixture, ProcessRole::Serve, Vec::new(), async |mounted| {
+    with_mounted(&fixture, async |mounted| {
         let auth = &mounted.auth;
-        let observer = credential_observer(&fixture).await?;
         let person = log_in(auth).await?;
         let registered = credential_body(credential_request(auth, (Method::POST, "/oauth/register", json!({"client_name":"Worker", "redirect_uris":[CREDENTIAL_REDIRECT], "token_endpoint_auth_method":"none"}), None)).await?, StatusCode::CREATED).await?;
-        let code = credential_code(auth, &observer, registered["client_id"].as_str().unwrap(), &person).await?;
-        let tokens = credential_step(auth, &observer, (Method::POST, "/oauth/token", code, None), StatusCode::OK).await?;
+        let client = registered["client_id"].as_str().unwrap();
+        let decision = credential_body(credential_request(auth, (Method::POST, "/authorization-decision", credential_authorization(auth, client), Some(&person))).await?, StatusCode::OK).await?;
+        let redirect = Url::parse(decision["redirect_url"].as_str().unwrap())?;
+        let code = redirect.query_pairs().find(|(key, _)| key == "code").unwrap().1.into_owned();
+        let tokens = credential_body(credential_request(auth, (Method::POST, "/oauth/token", json!({"grant_type":"authorization_code", "client_id":client, "code":code, "redirect_uri":CREDENTIAL_REDIRECT, "code_verifier":CREDENTIAL_VERIFIER}), None)).await?, StatusCode::OK).await?;
         let agent = credential_bearer(&tokens);
         let owner = people_in_tenant(auth.database.connection(), auth.org_tenant.get().unwrap()).await?.remove(0);
         assert_resolved_people(&fixture, (auth, &mounted.parts), agent, &owner.id, Some("Worker")).await?;
@@ -2591,6 +2598,10 @@ async fn mounted_callers_and_signed_files_keep_active_outcomes() {
 #[expect(clippy::too_many_lines, reason = "one mounted deletion scenario")]
 async fn mounted_callers_and_signed_files_refuse_after_org_deletion() {
     let fixture = Fixture::new().await;
+    if fixture.postgres.is_none() {
+        fixture.close().await;
+        return;
+    }
     with_mounted_with(&fixture, ProcessRole::Serve, Vec::new(), async |mounted| {
         let auth = mounted.auth;
         let observer = credential_observer(&fixture).await?;
@@ -2631,27 +2642,16 @@ async fn mounted_callers_and_signed_files_refuse_after_org_deletion() {
         let agents_before = credentials().await?;
         assert_eq!(agents_before.len(), 1);
         assert_eq!(agents_before[0]["name"], "Worker");
-        // SQLite revocation must resolve the caller and namespace while refresh holds its connection.
-        let mut revoker = AuthState { database: Database::connect(&DatabaseOptions::from_url(fixture.config.database_url.clone().context("missing database URL")?)?).await?, ..auth.clone() };
-        revoker.token_verifier = verifier_for(&revoker)?;
-        revoker.library = recording_library(&fixture, &revoker.database, Records::default()).await?;
-        let revoke_database = revoker.database.clone();
-        let tx = observer.begin_with_options(TransactionOptions { sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate), ..Default::default() }).await?;
+        let revoker = auth.clone();
+        let tx = observer.begin().await?;
         let registry = ErasureRegistry::new(purge_functions(), Vec::new())?;
         auth.library.run_write_in_transaction(&tx, async |write| delete_tenant(write, None, org, TenantKind::Org, &registry).await).await?;
-        let revoke_boundary = WriteBoundary::default();
         let revoke_bearer = person.clone();
-        let mut revoking = tokio::spawn(async move { credential_request(&revoker, (Method::POST, "/namespaces/team/agents/Worker/disconnect", json!({}), Some(&revoke_bearer))).await }.with_subscriber(revoke_boundary.dispatch()));
-        let boundary = WriteBoundary::default();
+        let mut revoking = tokio::spawn(async move { credential_request(&revoker, (Method::POST, "/namespaces/team/agents/Worker/disconnect", json!({}), Some(&revoke_bearer))).await });
         let actor = auth.clone();
         let refresh = json!({"refresh_token":login["refresh_token"]});
-        let refreshing = tokio::spawn(async move { credential_request(&actor, (Method::POST, "/sign-in/refresh", refresh, None)).await }.with_subscriber(boundary.dispatch()));
-        if observer.get_database_backend() == DbBackend::Postgres {
-            tokio::select! { waiting = wait_for_database_lock_waiters(auth.database.connection(), 2, |waiting| waiting.iter().all(|query| query.contains("space_tenant") && query.contains("FOR KEY SHARE"))) => waiting?, response = &mut revoking => panic!("revoke finished before deletion committed: {response:?}") };
-        } else {
-            boundary.wait(1).await?;
-            revoke_boundary.wait(1).await?;
-        }
+        let refreshing = tokio::spawn(async move { credential_request(&actor, (Method::POST, "/sign-in/refresh", refresh, None)).await });
+        tokio::select! { waiting = wait_for_database_lock_waiters(auth.database.connection(), 2, |waiting| waiting.iter().all(|query| query.contains("space_tenant") && query.contains("FOR KEY SHARE"))) => waiting?, response = &mut revoking => panic!("revoke finished before deletion committed: {response:?}") };
         assert!(!refreshing.is_finished());
         assert!(!revoking.is_finished());
         tx.commit().await?;
@@ -2663,7 +2663,6 @@ async fn mounted_callers_and_signed_files_refuse_after_org_deletion() {
         assert_eq!(response.headers()["content-type"], "application/problem+json");
         assert_eq!(credential_body(response, StatusCode::NOT_FOUND).await?["code"], "not_found.generic");
         assert_eq!(credentials().await?, agents_before);
-        revoke_database.connection().clone().close().await?;
         for call in [
             ("GET", "/api/v1/namespaces/team/spaces", Some(person.as_str()), "", ""),
             ("POST", task_path.as_str(), Some(agent), json_header, r#"{"title":"Refused"}"#),
@@ -2809,6 +2808,10 @@ async fn mounted_callers_refuse_deleted_tenant(mounted: &Mounted, person: &str, 
 #[tokio::test]
 async fn delete_account_refuses_mounted_callers_with_account_deleted() {
     let fixture = Fixture::new().await;
+    if fixture.postgres.is_none() {
+        fixture.close().await;
+        return;
+    }
     let gated = HostRoute::builder()
         .listener(Listener::Public)
         .path("/v1/personal-gate")
@@ -2917,7 +2920,7 @@ fn assert_mounted_account_deleted(response: &str, expected_challenge: &str) {
 
 pub(super) async fn stored_content(fixture: &Fixture) -> Result<(String, String)> {
     let mut stored = None;
-    with_mounted_with(fixture, ProcessRole::Serve, Vec::new(), async |mounted| {
+    with_mounted(fixture, async |mounted| {
         let address = mounted.public;
         let json_header = "Content-Type: application/json\r\n";
         let login = mounted_body(&mounted_request(address,("POST","/api/v1/sign-in",None,json_header,

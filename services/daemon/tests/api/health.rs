@@ -776,7 +776,6 @@ async fn startup_accepts_split_web_and_api_origins() {
     let config = executable_config(directory.path(), &data, None).await;
     let mut settings: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
     settings["bases"] = json!({"web":web,"api":api});
-    settings["roles"] = json!(["serve"]);
     settings["release"] = json!({"oauth":true});
     fs::write(&config, settings.to_string()).unwrap();
     let (mut child, _) = start_executable(&config).await;
