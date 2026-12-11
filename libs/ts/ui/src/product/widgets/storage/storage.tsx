@@ -40,7 +40,7 @@ export interface StorageBreakdown {
   parts: readonly StoragePart[];
 }
 
-/** A limit measures the whole namespace's storage. With no limit, only what the space stores is shown. */
+/** A limit measures the whole namespace's storage. With no limit, only what the space stores is shown, when its breakdown is known. */
 export function shownStorage(
   usage: StorageUsage | undefined,
   breakdown: StorageBreakdown | undefined,

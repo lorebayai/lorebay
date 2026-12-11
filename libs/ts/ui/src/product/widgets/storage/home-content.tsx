@@ -48,19 +48,20 @@ export function HomeStorage({ usage, parts, size, phone, preview }: Props) {
     );
   const { usedGb, limitGb } = usage;
   const shown =
-    parts && largestParts(parts, sizeLimit[size === "S" ? "M" : size]);
+    parts && largestParts(parts, sizeLimit[phone || size === "S" ? "M" : size]);
   const detailed =
     !phone && !preview && (size !== "S" || isNearStorageLimit(usedGb, limitGb));
+  const showRows = detailed && usedGb > 0 && !!shown?.length;
   return (
     <>
       <StorageBar
         usedGb={usedGb}
         limitGb={limitGb}
         parts={preview ? undefined : shown}
-        partNames={false}
+        partNames={!showRows}
         consequence={!preview}
       />
-      {detailed && shown && (
+      {showRows && (
         <Rows
           rows={shown.map(({ id, label, gb }) => ({
             id,
