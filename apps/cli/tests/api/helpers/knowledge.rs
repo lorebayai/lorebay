@@ -1,3 +1,4 @@
+use crate::helpers::{list_items, next_command, output_args, run_list_hint};
 use std::fs;
 use std::path::Path;
 use std::process::{Output, Stdio};
@@ -26,30 +27,28 @@ pub async fn create_entry(
         .run(&[
             "knowledge",
             "create",
-            space,
             name,
+            "--space",
+            space,
             "--summary",
             summary,
             "--content",
             content,
-            "--output",
-            "json",
+            "--json",
         ])
         .await;
     assert_success(&output);
     assert!(output.stderr.is_empty());
-    assert_eq!(body(&output)["meta"], json!({}));
-    body(&output)["data"].clone()
+    body(&output).clone()
 }
 
 pub async fn show_entry(server: &Server, space: &str, entry: &str) -> Value {
     let output = server
-        .run(&["knowledge", "show", space, entry, "--output", "json"])
+        .run(&["knowledge", "show", entry, "--space", space, "--json"])
         .await;
     assert_success(&output);
     assert!(output.stderr.is_empty());
-    assert_eq!(body(&output)["meta"], json!({}));
-    body(&output)["data"].clone()
+    body(&output).clone()
 }
 
 pub async fn content_input(server: &Server, arguments: &[&str], bytes: &[u8]) -> Output {
@@ -62,21 +61,31 @@ pub async fn content_input(server: &Server, arguments: &[&str], bytes: &[u8]) ->
 }
 
 pub fn assert_knowledge_error(output: &Output, mode: &str, code: &str) {
-    assert_eq!(output.status.code(), Some(1));
+    let exit = match code {
+        "validation.failed" | "validation.malformed" => 2,
+        "not_found.generic" => 4,
+        _ => 1,
+    };
+    assert_eq!(
+        output.status.code(),
+        Some(exit),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     assert!(output.stdout.is_empty());
     assert_eq!(String::from_utf8_lossy(&output.stderr).lines().count(), 1);
     if mode == "json" {
         let error: Value = serde_json::from_slice(&output.stderr).unwrap();
         assert_eq!(error["code"], code);
-        assert_eq!(
-            error["status"],
-            match code {
-                "space.permission_required" => 403,
-                "knowledge.name_taken" => 409,
-                "request.invalid_body" | "request.invalid_query" => 400,
-                _ => 404,
-            }
-        );
+        assert_eq!(error["exit_code"], output.status.code().unwrap());
+        let status = match code {
+            "access.role_not_allowed" => 403,
+            "knowledge.path_taken" | "knowledge.version_changed" => 409,
+            "validation.failed" => 422,
+            "validation.malformed" => 400,
+            _ => 404,
+        };
+        assert_eq!(error["status"], status);
     }
 }
 
@@ -84,55 +93,32 @@ pub async fn assert_knowledge_prefix_pages(server: &Server, space: &str) {
     for prefix in ["Deploy/", "deploy"] {
         for mode in ["human", "json"] {
             let first = server
-                .run(&[
-                    "knowledge",
-                    "list",
-                    space,
-                    "--prefix",
-                    prefix,
-                    "--page-size",
-                    "1",
-                    "--output",
+                .run(&output_args(
                     mode,
-                ])
+                    &["knowledge", "list", "--space", space, "--prefix", prefix],
+                ))
                 .await;
             assert_success(&first);
-            let hint = String::from_utf8(first.stderr).unwrap();
-            assert!(hint.contains(&format!(" --prefix '{prefix}' --page-size 1 --cursor '")));
-            let cursor = hint
-                .split(" --cursor '")
-                .nth(1)
-                .unwrap()
-                .split('\'')
-                .next()
-                .unwrap();
-            let last = server
-                .run(&[
-                    "knowledge",
-                    "list",
-                    space,
-                    "--prefix",
-                    prefix,
-                    "--page-size",
-                    "1",
-                    "--cursor",
-                    cursor,
-                    "--output",
-                    mode,
-                ])
-                .await;
+            let hint = if mode == "json" {
+                next_command(&first).unwrap()
+            } else {
+                String::from_utf8_lossy(&first.stderr)
+                    .trim()
+                    .strip_prefix("Next page: ")
+                    .unwrap()
+                    .to_owned()
+            };
+            assert!(hint.contains(&format!(" --prefix '{prefix}' --after '")));
+            assert!(hint.contains(" --space 'team/"));
+            let last = run_list_hint(server, &hint).await;
             assert_success(&last);
             assert!(last.stderr.is_empty());
             if mode == "json" {
-                assert_eq!(
-                    body(&last),
-                    json!({"data": [{"name": "deploy/nested/"}], "meta": {}})
-                );
+                assert_eq!(list_items(&first).len(), 25);
+                assert_eq!(list_items(&last), vec![json!({"name":"deploy/nested/"})]);
             } else {
                 assert!(
-                    String::from_utf8(first.stdout)
-                        .unwrap()
-                        .contains("Summary\\n\\t\\u{1b}[31m")
+                    String::from_utf8_lossy(&first.stdout).contains("Summary\\n\\t\\u{1b}[31m")
                 );
                 assert_eq!(last.stdout, b"Name\tKey\tSummary\ndeploy/nested/\t\t\n");
             }
@@ -145,15 +131,15 @@ pub async fn assert_empty_knowledge_search(server: &Server, space: &str) {
         .run(&[
             "knowledge",
             "list",
+            "--space",
             space,
             "--keyword",
             "absent",
-            "--output",
-            "json",
+            "--json",
         ])
         .await;
     assert_success(&empty);
-    assert_eq!(body(&empty), json!({"data": [], "meta": {}}));
+    assert_eq!(list_items(&empty), Vec::<Value>::new());
     assert!(empty.stderr.is_empty());
 }
 
@@ -163,8 +149,9 @@ pub async fn assert_viewer_reads_knowledge(server: &Server, space: &str, entry: 
             .run(&[
                 "member",
                 "set-role",
-                space,
                 SECOND_USERNAME,
+                "--space",
+                space,
                 "--role",
                 "viewer",
             ])
@@ -176,15 +163,28 @@ pub async fn assert_viewer_reads_knowledge(server: &Server, space: &str, entry: 
             &[
                 "knowledge",
                 "show",
-                space,
                 &knowledge_key(1),
-                "--output",
-                "json",
+                "--space",
+                space,
+                "--json",
             ],
         )
         .await;
     assert_success(&shown);
-    assert_eq!(&body(&shown)["data"], entry);
+    assert_eq!(&body(&shown), entry);
+    let full = format!("team/{space}#{}", entry["key"].as_str().unwrap());
+    let output = server.run(&["knowledge", "show", &full, "--json"]).await;
+    assert_success(&output);
+    assert_eq!(&body(&output), entry);
+    assert_eq!(
+        show_entry(
+            server,
+            space,
+            &format!("#{}", entry["key"].as_str().unwrap())
+        )
+        .await,
+        *entry
+    );
 }
 
 pub async fn assert_content_file_limits(server: &Server, space: &str, path: &Path) {
@@ -198,14 +198,14 @@ pub async fn assert_content_file_limits(server: &Server, space: &str, path: &Pat
             .run(&[
                 "knowledge",
                 "create",
-                space,
                 "limit.md",
+                "--space",
+                space,
                 "--summary",
                 "Limit",
                 "--content-file",
                 path.to_str().unwrap(),
-                "--output",
-                "json",
+                "--json",
             ])
             .await;
         if bytes.len() == 1024 * 1024 {
@@ -218,14 +218,14 @@ pub async fn assert_content_file_limits(server: &Server, space: &str, path: &Pat
                 bytes
             );
             let shown = server
-                .run(&["knowledge", "show", space, &knowledge_key(2)])
+                .run(&["knowledge", "show", &knowledge_key(2), "--space", space])
                 .await;
             assert_success(&shown);
             assert!(shown.stderr.is_empty());
             let text = String::from_utf8(shown.stdout).unwrap();
             assert!(text.contains(&format!("Content: {}\n", "\\u{0}".repeat(bytes.len()))));
         } else {
-            assert_knowledge_error(&output, "json", "request.invalid_body");
+            assert_knowledge_error(&output, "json", "validation.failed");
         }
     }
 }
@@ -236,14 +236,14 @@ pub async fn assert_other_content_sources(server: &Server, space: &str) {
         &[
             "knowledge",
             "create",
-            space,
             "stdin.md",
+            "--space",
+            space,
             "--summary",
             "Input",
             "--content-file",
             "-",
-            "--output",
-            "json",
+            "--json",
         ],
         b"stdin\r\n\tcontent\n",
     )
@@ -260,8 +260,9 @@ pub async fn assert_other_content_sources(server: &Server, space: &str) {
             .run(&[
                 "knowledge",
                 "change",
+                &knowledge_key(1),
+                "--space",
                 space,
-                "guide.md",
                 "--content-file",
                 path.to_str().unwrap(),
                 "--version",
@@ -278,17 +279,19 @@ pub async fn assert_other_content_sources(server: &Server, space: &str) {
 pub async fn confirm_deletion(server: &Server, space: &str, mode: &str, entry: &Value) {
     let key = entry["key"].as_str().unwrap();
     let deleted = server
-        .run(&[
-            "knowledge",
-            "delete",
-            space,
-            key,
-            "--yes",
-            "--output",
+        .run(&output_args(
             mode,
-            "--version",
-            "1",
-        ])
+            &[
+                "knowledge",
+                "delete",
+                key,
+                "--space",
+                space,
+                "--yes",
+                "--version",
+                "1",
+            ],
+        ))
         .await;
     assert_success(&deleted);
     assert!(deleted.stderr.is_empty());
@@ -299,11 +302,13 @@ pub async fn confirm_deletion(server: &Server, space: &str, mode: &str, entry: &
     assert_eq!(latest["summary"], json!(null));
     assert_eq!(latest["applied_by"], server.username);
     if mode == "json" {
-        assert_eq!(body(&deleted), json!({"data": latest, "meta": {}}));
+        assert_eq!(body(&deleted), latest);
     } else {
-        assert_eq!(deleted.stdout, b"Knowledge entry deleted.\n");
+        assert!(String::from_utf8_lossy(&deleted.stdout).contains("Kind: deletion\n"));
     }
-    let shown = server.run(&["knowledge", "show", space, key]).await;
+    let shown = server
+        .run(&["knowledge", "show", key, "--space", space])
+        .await;
     assert_success(&shown);
     assert!(
         String::from_utf8(shown.stdout)
@@ -311,10 +316,10 @@ pub async fn confirm_deletion(server: &Server, space: &str, mode: &str, entry: &
             .contains("Kind: deletion\n")
     );
     let list = server
-        .run(&["knowledge", "list", space, "--output", "json"])
+        .run(&["knowledge", "list", "--space", space, "--json"])
         .await;
     assert_success(&list);
-    assert_eq!(body(&list), json!({"data": [], "meta": {}}));
+    assert_eq!(list_items(&list), Vec::<Value>::new());
 }
 
 pub async fn rollback_second_version(server: &Server, space: &str) {
@@ -322,8 +327,9 @@ pub async fn rollback_second_version(server: &Server, space: &str) {
         .run(&[
             "knowledge",
             "rollback",
-            space,
             &knowledge_key(1),
+            "--space",
+            space,
             "2",
             "--version",
             "4",
@@ -336,4 +342,46 @@ pub async fn rollback_second_version(server: &Server, space: &str) {
             .unwrap()
             .contains("Content: # Second\n\ttext\n")
     );
+}
+
+pub async fn assert_keyword_conflict(server: &Server, space: &str, keyword: &str) {
+    for mode in ["human", "json"] {
+        let first = server
+            .run(&output_args(
+                mode,
+                &["knowledge", "list", "--space", space, "--keyword", keyword],
+            ))
+            .await;
+        assert_success(&first);
+        let hint = if mode == "json" {
+            next_command(&first).unwrap()
+        } else {
+            String::from_utf8(first.stderr).unwrap()
+        };
+        assert!(hint.contains(" --keyword 'needle '\\''quoted'\\'' %_\\ &?' --after '"));
+        let refused = server
+            .run(&output_args(
+                mode,
+                &[
+                    "knowledge",
+                    "list",
+                    "--space",
+                    space,
+                    "--prefix",
+                    "nested/",
+                    "--keyword",
+                    keyword,
+                ],
+            ))
+            .await;
+        assert_knowledge_error(&refused, mode, "validation.failed");
+    }
+}
+
+pub async fn assert_single_knowledge_entry(server: &Server, space: &str) {
+    let list = server
+        .run(&["knowledge", "list", "--space", space, "--json"])
+        .await;
+    assert_success(&list);
+    assert_eq!(list_items(&list).len(), 1);
 }

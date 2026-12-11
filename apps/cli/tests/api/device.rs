@@ -64,7 +64,10 @@ async fn login_device_saves_cli_sign_in_when_person_approves() {
     assert!(server.credentials()["refresh_token"] != saved["refresh_token"]);
     assert_success(&server.run(&["logout", "--namespace", "team"]).await);
     let remaining: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert_eq!(remaining["sign_ins"], json!([other]));
+    assert!(
+        remaining["sign_ins"] == json!([other]),
+        "Other saved sign-in changed."
+    );
 }
 
 #[tokio::test]
@@ -213,8 +216,21 @@ async fn help_and_usage_use_documented_exit_codes() {
         vec!["agent", "list", "--output", "json", "--json"],
         vec!["agent", "list", "--cursor", "old", "--json"],
         vec!["agent", "revoke"],
-        vec!["file", "url", "team"],
-        vec!["file", "delete", "team", "task-id"],
+        vec!["file", "download", "F-1", "--json"],
+        vec![
+            "file", "download", "F-1", "--space", "team", "--to", "--json",
+        ],
+        vec![
+            "file",
+            "download",
+            "F-1",
+            "--space",
+            "team",
+            "--version",
+            "1",
+        ],
+        vec!["knowledge", "show", "K-1", "--json"],
+        vec!["request", "show", "R-1", "--json"],
         vec!["task", "list"],
         vec!["task", "show"],
         vec!["task", "cancel", "team"],
@@ -246,13 +262,11 @@ const HELP_COMMANDS: &[&[&str]] = &[
     &["agent", "list", "--help"],
     &["agent", "revoke", "--help"],
     &["file", "--help"],
-    &["file", "delete", "--help"],
-    &["file", "url", "--help"],
+    &["file", "download", "--help"],
     &["knowledge", "--help"],
     &["knowledge", "change", "--help"],
     &["knowledge", "create", "--help"],
     &["knowledge", "delete", "--help"],
-    &["knowledge", "deleted", "--help"],
     &["knowledge", "history", "--help"],
     &["knowledge", "list", "--help"],
     &["knowledge", "rollback", "--help"],

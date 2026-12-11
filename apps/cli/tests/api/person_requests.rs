@@ -1,15 +1,18 @@
+use crate::helpers::output_args;
 use std::fs;
 
 use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    SECOND_USERNAME, assert_empty_person_request_search, assert_person_request_error,
-    assert_person_request_fields, assert_person_request_pages, assert_person_request_sources,
-    assert_person_request_usage, assert_success, assert_usage, assert_withdrawn_request, body,
-    contributor, create_entry, create_person_request, create_task, knowledge_context,
-    knowledge_json, knowledge_key, person_request_json, propose_rollback, read_entry_version,
-    request_key, show_entry, show_person_request, space_path, submit_agent_person_request,
+    SECOND_USERNAME, assert_current_request_approval, assert_human_request_creation,
+    assert_keyword_request_pages, assert_no_knowledge, assert_pending_request_listing,
+    assert_person_request_error, assert_person_request_fields, assert_person_request_pages,
+    assert_person_request_sources, assert_person_request_usage, assert_success, assert_usage,
+    assert_withdrawn_request, body, contributor, create_contributor_request, create_entry,
+    create_person_request, create_task, knowledge_context, knowledge_json, knowledge_key,
+    person_request_json, propose_rollback, read_entry_version, request_key, show_entry,
+    show_person_request, space_path, submit_agent_person_request,
 };
 
 #[tokio::test]
@@ -36,38 +39,30 @@ async fn person_request_create_submits_pending_person_request() {
     ] {
         assert_eq!(person_request[field], Value::Null, "{field}");
     }
-    assert!(person_request["created_at"].is_i64());
+    assert!(
+        person_request["created_at"]
+            .as_str()
+            .unwrap()
+            .ends_with('Z')
+    );
     assert_eq!(person_request["outdated"], false);
     assert_eq!(
         show_person_request(&server, &space, &request_key(1)).await,
         person_request
     );
     let shown = server
-        .run(&["request", "show", &space, &request_key(1)])
+        .run(&["request", "show", &request_key(1), "--space", &space])
         .await;
     assert_person_request_fields(&shown, &person_request, "guide.md");
     let text = String::from_utf8(shown.stdout).unwrap();
     assert!(text.contains("Proposed summary: Summary\\n\\t\\u{1b}[31m\n"));
     assert!(text.contains("Content: # Guide\n\t**source**\\r\\u{1b}[31m\\u{202e}\n"));
     assert!(!text.contains(['\u{1b}', '\r', '\u{202e}']));
-    assert_eq!(knowledge_json(&server, &["list", &space]).await, json!([]));
-    let created = server
-        .run(&[
-            "request",
-            "create",
-            &space,
-            "human.md",
-            "--summary",
-            "Human",
-            "--content",
-            content,
-        ])
-        .await;
-    assert_person_request_fields(
-        &created,
-        &show_person_request(&server, &space, &request_key(2)).await,
-        "human.md",
+    assert_eq!(
+        knowledge_json(&server, &["list", "--space", &space]).await,
+        json!([])
     );
+    assert_human_request_creation(&server, &space, content).await;
 }
 
 #[tokio::test]
@@ -77,7 +72,11 @@ async fn person_request_delete_submits_person_request_without_confirmation() {
     let second = create_entry(&server, &space, "K-1.txt", "Key-shaped name", "Second").await;
     let third = create_entry(&server, &space, "K-01", "Name", "Third").await;
     for (index, (entry, expected, target)) in [
-        ("guides/A ?#%+.md", &first, "K-1 guides/a ?#%+.md"),
+        (
+            first["id"].as_str().unwrap(),
+            &first,
+            "K-1 guides/a ?#%+.md",
+        ),
         (&knowledge_key(1), &first, "K-1 guides/a ?#%+.md"),
         (&knowledge_key(2), &second, "K-2 K-1.txt"),
         ("k-1.txt", &second, "K-2 K-1.txt"),
@@ -88,7 +87,10 @@ async fn person_request_delete_submits_person_request_without_confirmation() {
     {
         let mode = if index % 2 == 0 { "human" } else { "json" };
         let output = server
-            .run(&["request", "delete", &space, entry, "--output", mode])
+            .run(&output_args(
+                mode,
+                &["request", "delete", entry, "--space", &space],
+            ))
             .await;
         assert_success(&output);
         assert!(output.stderr.is_empty());
@@ -98,19 +100,19 @@ async fn person_request_delete_submits_person_request_without_confirmation() {
         assert_eq!(person_request["action"], "delete");
         assert_eq!(
             person_request["target"],
-            json!({"key": expected["key"], "name": expected["name"]})
+            json!({"id":expected["id"],"key": expected["key"], "name": expected["name"]})
         );
         assert_eq!(
             &show_entry(&server, &space, expected["key"].as_str().unwrap()).await,
             expected
         );
         if mode == "json" {
-            assert_eq!(body(&output), json!({"data": person_request, "meta": {}}));
+            assert_eq!(body(&output), person_request);
         } else {
             assert_person_request_fields(&output, &person_request, target);
         }
     }
-    person_request_json(&server, &["approve", &space, &request_key(1)]).await;
+    person_request_json(&server, &["approve", &request_key(1), "--space", &space]).await;
     assert_eq!(
         show_entry(&server, &space, &knowledge_key(1)).await["kind"],
         "deletion"
@@ -132,8 +134,9 @@ async fn person_request_change_proposes_old_version_as_rollback() {
         &server,
         &[
             "change",
-            &space,
             &knowledge_key(1),
+            "--space",
+            &space,
             "--name",
             "renamed.md",
             "--summary",
@@ -155,7 +158,7 @@ async fn person_request_change_proposes_old_version_as_rollback() {
         show_entry(&server, &space, &knowledge_key(1)).await,
         current
     );
-    person_request_json(&server, &["approve", &space, &request_key(1)]).await;
+    person_request_json(&server, &["approve", &request_key(1), "--space", &space]).await;
     let restored = show_entry(&server, &space, &knowledge_key(1)).await;
     assert_eq!(restored["version"], 3);
     assert_eq!(restored["name"], "renamed.md");
@@ -177,17 +180,28 @@ async fn person_request_list_filters_by_status() {
         create_person_request(&server, &space, name, "Summary", "Content").await;
     }
     for key in [request_key(1), request_key(2)] {
-        person_request_json(&server, &["approve", &space, &key]).await;
+        person_request_json(&server, &["approve", &key, "--space", &space]).await;
     }
     for key in [request_key(3), request_key(4)] {
-        person_request_json(&server, &["reject", &space, &key, "--reason", "Superseded"]).await;
+        person_request_json(
+            &server,
+            &["reject", &key, "--space", &space, "--reason", "Superseded"],
+        )
+        .await;
     }
     person_request_json(
         &server,
-        &["change", &space, &entry, "--summary", "New\n\t\u{1b}[31m"],
+        &[
+            "change",
+            &entry,
+            "--space",
+            &space,
+            "--summary",
+            "New\n\t\u{1b}[31m",
+        ],
     )
     .await;
-    person_request_json(&server, &["delete", &space, &entry]).await;
+    person_request_json(&server, &["delete", &entry, "--space", &space]).await;
     create_person_request(
         &server,
         &space,
@@ -210,20 +224,12 @@ async fn person_request_list_filters_by_status() {
     ] {
         assert_person_request_pages(
             &server,
-            &["request", "list", &space, "--status", status],
+            &["request", "list", "--space", &space, "--status", status],
             &expected,
         )
         .await;
     }
-    let list = server
-        .run(&["request", "list", &space, "--status", "pending"])
-        .await;
-    assert_success(&list);
-    let text = String::from_utf8(list.stdout).unwrap();
-    assert!(text.starts_with("Key\tAction\tStatus\tOutdated\tTarget\tProposed summary\n"));
-    assert!(text.contains(r#"K-1 guide "quoted"\path.md"#));
-    assert!(text.contains("R-7\tcreate\tpending\tfalse\tdraft \"quoted\"\\new.md\tDraft"));
-    assert!(text.contains("New\\n\\t\\u{1b}[31m"));
+    assert_pending_request_listing(&server, &space).await;
     assert_person_request_usage(&mut server, &space).await;
 }
 
@@ -239,50 +245,34 @@ async fn person_request_list_filters_by_keyword() {
     ] {
         create_person_request(&server, &space, name, summary, "Content").await;
     }
-    person_request_json(&server, &["approve", &space, &request_key(1)]).await;
+    person_request_json(&server, &["approve", &request_key(1), "--space", &space]).await;
     person_request_json(
         &server,
-        &["reject", &space, &request_key(2), "--reason", "Superseded"],
+        &[
+            "reject",
+            &request_key(2),
+            "--space",
+            &space,
+            "--reason",
+            "Superseded",
+        ],
     )
     .await;
     create_entry(&server, &space, keyword, "Target", "Keep").await;
     person_request_json(
         &server,
-        &["change", &space, &knowledge_key(2), "--content", "Changed"],
-    )
-    .await;
-    person_request_json(&server, &["delete", &space, &knowledge_key(2)]).await;
-    assert_person_request_pages(
-        &server,
-        &["request", "list", &space, "--keyword", keyword],
         &[
-            (6, r"K-2 needle 'quoted' %_\ &?"),
-            (5, r"K-2 needle 'quoted' %_\ &?"),
-            (3, r"needle 'quoted' %_\ &?"),
-            (2, "two.md"),
-            (1, "K-1 one.md"),
-        ],
-    )
-    .await;
-    assert_person_request_pages(
-        &server,
-        &[
-            "request",
-            "list",
+            "change",
+            &knowledge_key(2),
+            "--space",
             &space,
-            "--status",
-            "pending",
-            "--keyword",
-            keyword,
-        ],
-        &[
-            (6, r"K-2 needle 'quoted' %_\ &?"),
-            (5, r"K-2 needle 'quoted' %_\ &?"),
-            (3, r"needle 'quoted' %_\ &?"),
+            "--content",
+            "Changed",
         ],
     )
     .await;
-    assert_empty_person_request_search(&server, &space).await;
+    person_request_json(&server, &["delete", &knowledge_key(2), "--space", &space]).await;
+    assert_keyword_request_pages(&server, &space, keyword).await;
 }
 
 #[tokio::test]
@@ -296,22 +286,25 @@ async fn person_request_create_reads_content_from_file() {
         .run(&[
             "request",
             "create",
-            &space,
             "guide.md",
+            "--space",
+            &space,
             "--summary",
             "From file",
             "--content-file",
             path.to_str().unwrap(),
-            "--output",
-            "json",
+            "--json",
         ])
         .await;
     assert_success(&output);
     let person_request = show_person_request(&server, &space, &request_key(1)).await;
-    assert_eq!(body(&output), json!({"data": person_request, "meta": {}}));
+    assert_eq!(body(&output), person_request);
     assert_eq!(person_request["new_content"], content);
     assert_eq!(person_request["status"], "pending");
-    assert_eq!(knowledge_json(&server, &["list", &space]).await, json!([]));
+    assert_eq!(
+        knowledge_json(&server, &["list", "--space", &space]).await,
+        json!([])
+    );
     assert_person_request_sources(&server, &space, &path).await;
 }
 
@@ -332,8 +325,9 @@ async fn person_request_show_marks_outdated() {
         &server,
         &[
             "change",
+            &entry_key,
+            "--space",
             &space,
-            r#"guides/A "quoted"\path ?#%+.md"#,
             "--name",
             "renamed.md",
             "--content",
@@ -346,33 +340,28 @@ async fn person_request_show_marks_outdated() {
     assert_eq!(person_request["target"]["key"], knowledge_key(1));
     knowledge_json(
         &server,
-        &["change", &space, &entry_key, "--summary", "Intervening"],
+        &[
+            "change",
+            &entry_key,
+            "--space",
+            &space,
+            "--summary",
+            "Intervening",
+        ],
     )
     .await;
     let shown = show_person_request(&server, &space, &key).await;
     assert_eq!(shown["outdated"], true);
-    let human = server.run(&["request", "show", &space, &key]).await;
+    let human = server
+        .run(&["request", "show", &key, "--space", &space])
+        .await;
     assert_person_request_fields(&human, &shown, r#"K-1 guides/a "quoted"\path ?#%+.md"#);
     assert!(
         String::from_utf8(human.stdout)
             .unwrap()
             .contains("Outdated: true\n")
     );
-    person_request_json(&server, &["revise", &space, &key]).await;
-    let approved = server
-        .run(&["request", "approve", &space, &key, "--revision", "2"])
-        .await;
-    let decided = show_person_request(&server, &space, &key).await;
-    assert_person_request_fields(&approved, &decided, "K-1 renamed.md");
-    assert_eq!(decided["status"], "approved");
-    assert_eq!(decided["decided_by"], server.username);
-    assert!(decided["decided_at"].is_i64());
-    assert!(decided.get("outdated").is_none());
-    let entry = show_entry(&server, &space, &entry_key).await;
-    assert_eq!(entry["name"], "renamed.md");
-    assert_eq!(entry["summary"], "Intervening");
-    assert_eq!(entry["content"], person_request["new_content"]);
-    assert_eq!(entry["version"], 3);
+    assert_current_request_approval(&server, &space, &person_request).await;
 }
 
 #[tokio::test]
@@ -393,7 +382,7 @@ async fn person_request_approve_makes_agent_person_request_readable_as_knowledge
         person_request
     );
     let human = server
-        .run(&["request", "show", &space, &request_key(1)])
+        .run(&["request", "show", &request_key(1), "--space", &space])
         .await;
     assert_person_request_fields(&human, &person_request, "agent.md");
     assert!(
@@ -401,11 +390,12 @@ async fn person_request_approve_makes_agent_person_request_readable_as_knowledge
             .unwrap()
             .contains("Submitting agent: Writer\\n\\t\\u{1b}[31m\n")
     );
-    let approved = person_request_json(&server, &["approve", &space, &request_key(1)]).await;
+    let approved =
+        person_request_json(&server, &["approve", &request_key(1), "--space", &space]).await;
     assert_eq!(approved["status"], "approved");
     assert_eq!(approved["decided_by"], server.username);
     assert!(
-        approved["decided_at"].as_i64().unwrap() >= person_request["created_at"].as_i64().unwrap()
+        approved["decided_at"].as_str().unwrap() >= person_request["created_at"].as_str().unwrap()
     );
     assert_eq!(
         show_person_request(&server, &space, &request_key(1)).await,
@@ -414,23 +404,16 @@ async fn person_request_approve_makes_agent_person_request_readable_as_knowledge
     let read = server
         .json(
             Method::GET,
-            &format!(
-                "{}/knowledge/by-key/{}",
-                space_path(&space),
-                knowledge_key(1)
-            ),
+            &format!("{}/knowledge/{}", space_path(&space), knowledge_key(1)),
             Value::Null,
             agent["access_token"].as_str(),
         )
         .await;
-    assert_eq!(
-        read["data"],
-        show_entry(&server, &space, &knowledge_key(1)).await
-    );
-    assert_eq!(read["data"]["name"], person_request["new_name"]);
-    assert_eq!(read["data"]["summary"], person_request["new_summary"]);
-    assert_eq!(read["data"]["content"], person_request["new_content"]);
-    assert_eq!(read["data"]["version"], 1);
+    assert_eq!(read, show_entry(&server, &space, &knowledge_key(1)).await);
+    assert_eq!(read["name"], person_request["new_name"]);
+    assert_eq!(read["summary"], person_request["new_summary"]);
+    assert_eq!(read["content"], person_request["new_content"]);
+    assert_eq!(read["version"], 1);
 }
 
 #[tokio::test]
@@ -443,10 +426,10 @@ async fn person_request_reject_requires_reason() {
             .run(&[
                 "request",
                 "reject",
-                &space,
                 &request_key(1),
-                "--output",
-                "json",
+                "--space",
+                &space,
+                "--json",
                 "--revision",
                 "1",
             ])
@@ -455,18 +438,20 @@ async fn person_request_reject_requires_reason() {
     for mode in ["human", "json"] {
         for reason in ["", " "] {
             let output = server
-                .run(&[
-                    "request",
-                    "reject",
-                    &space,
-                    &request_key(1),
-                    "--reason",
-                    reason,
-                    "--output",
+                .run(&output_args(
                     mode,
-                    "--revision",
-                    "1",
-                ])
+                    &[
+                        "request",
+                        "reject",
+                        &request_key(1),
+                        "--space",
+                        &space,
+                        "--reason",
+                        reason,
+                        "--revision",
+                        "1",
+                    ],
+                ))
                 .await;
             assert_person_request_error(
                 &server,
@@ -486,7 +471,10 @@ async fn person_request_reject_requires_reason() {
             );
         }
     }
-    assert_eq!(knowledge_json(&server, &["list", &space]).await, json!([]));
+    assert_eq!(
+        knowledge_json(&server, &["list", "--space", &space]).await,
+        json!([])
+    );
 }
 
 #[tokio::test]
@@ -495,40 +483,25 @@ async fn person_request_reject_withdraws_own_person_request() {
     contributor(&server, &space).await;
     let reason = "Superseded\n\t\u{1b}[31m";
     for (index, mode) in ["human", "json"].into_iter().enumerate() {
-        let created = server
-            .run_as(
-                SECOND_USERNAME,
-                &[
-                    "request",
-                    "create",
-                    &space,
-                    "guide.md",
-                    "--summary",
-                    "Summary",
-                    "--content",
-                    "Content",
-                    "--output",
-                    "json",
-                ],
-            )
-            .await;
-        assert_success(&created);
+        create_contributor_request(&server, &space).await;
         let key = request_key(index + 1);
         let output = server
             .run_as(
                 SECOND_USERNAME,
-                &[
-                    "request",
-                    "reject",
-                    &space,
-                    &key,
-                    "--reason",
-                    reason,
-                    "--output",
+                &output_args(
                     mode,
-                    "--revision",
-                    "1",
-                ],
+                    &[
+                        "request",
+                        "reject",
+                        &key,
+                        "--space",
+                        &space,
+                        "--reason",
+                        reason,
+                        "--revision",
+                        "1",
+                    ],
+                ),
             )
             .await;
         assert_success(&output);
@@ -537,16 +510,21 @@ async fn person_request_reject_withdraws_own_person_request() {
         assert_eq!(person_request["status"], "rejected");
         assert_eq!(person_request["requested_by"], SECOND_USERNAME);
         assert_eq!(person_request["decided_by"], SECOND_USERNAME);
-        assert!(person_request["decided_at"].is_i64());
+        assert!(
+            person_request["decided_at"]
+                .as_str()
+                .unwrap()
+                .ends_with('Z')
+        );
         assert_eq!(person_request["reject_reason"], reason);
         if mode == "json" {
-            assert_eq!(body(&output), json!({"data": person_request, "meta": {}}));
+            assert_eq!(body(&output), person_request);
         } else {
             assert_person_request_fields(&output, &person_request, "guide.md");
         }
         assert_withdrawn_request(&server, &space, &key, &person_request).await;
     }
-    assert_eq!(knowledge_json(&server, &["list", &space]).await, json!([]));
+    assert_no_knowledge(&server, &space).await;
 }
 
 #[tokio::test]
@@ -559,14 +537,14 @@ async fn person_request_approve_fails_with_server_error_when_contributor_approve
             &[
                 "request",
                 "create",
-                &space,
                 "guide.md",
+                "--space",
+                &space,
                 "--summary",
                 "Summary",
                 "--content",
                 "Content",
-                "--output",
-                "json",
+                "--json",
             ],
         )
         .await;
@@ -579,16 +557,18 @@ async fn person_request_approve_fails_with_server_error_when_contributor_approve
             let output = server
                 .run_as(
                     SECOND_USERNAME,
-                    &[
-                        "request",
-                        "approve",
-                        &space,
-                        &key,
-                        "--output",
+                    &output_args(
                         mode,
-                        "--revision",
-                        "1",
-                    ],
+                        &[
+                            "request",
+                            "approve",
+                            &key,
+                            "--space",
+                            &space,
+                            "--revision",
+                            "1",
+                        ],
+                    ),
                 )
                 .await;
             assert_person_request_error(
@@ -604,5 +584,8 @@ async fn person_request_approve_fails_with_server_error_when_contributor_approve
             );
         }
     }
-    assert_eq!(knowledge_json(&server, &["list", &space]).await, json!([]));
+    assert_eq!(
+        knowledge_json(&server, &["list", "--space", &space]).await,
+        json!([])
+    );
 }

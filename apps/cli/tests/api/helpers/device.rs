@@ -109,7 +109,7 @@ pub async fn assert_logout_unauthorized(server: &Server) {
         let (socket, _) = listener.accept().await.unwrap();
         respond(
             socket,
-            "DELETE /api/v1/sign-in ",
+            &format!("DELETE {} ", ["/api", "/v1/sign-in"].concat()),
             "401 Unauthorized",
             json!({
                 "code":"auth.unauthorized", "exit_code":3, "status":401,
@@ -237,7 +237,7 @@ pub fn add_namespace(server: &Server) -> Value {
     let mut other = server.credentials();
     other["id"] = json!(Uuid::now_v7());
     other["namespace"] = json!("other");
-    other["pending"] = json!([{"command":["other write"], "key":Uuid::now_v7(), "created_at":0}]);
+    other["pending"] = json!([{"command":["other write"], "input_digest":null, "key":Uuid::now_v7(), "created_at":0}]);
     let path = server.home().join(CREDENTIALS_FILE);
     let mut document: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     document["sign_ins"]
@@ -253,8 +253,7 @@ pub async fn assert_ended_sign_in(server: &Server, original: Value) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let mut entry = original.clone();
         entry["bases"]["api"] = json!(format!("http://{}/api", listener.local_addr().unwrap()));
-        entry["pending"] =
-            json!([{"command":["pending write"], "key":Uuid::now_v7(), "created_at":0}]);
+        entry["pending"] = json!([{"command":["pending write"], "input_digest":null, "key":Uuid::now_v7(), "created_at":0}]);
         let path = server.home().join(CREDENTIALS_FILE);
         fs::write(
             &path,
@@ -288,7 +287,10 @@ pub async fn assert_ended_sign_in(server: &Server, original: Value) {
                 .is_err()
         );
         let remaining: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        assert_eq!(remaining["sign_ins"], json!([other]));
+        assert!(
+            remaining["sign_ins"] == json!([other]),
+            "Other saved sign-in changed."
+        );
     }
     fs::remove_file(server.home().join(CREDENTIALS_FILE)).unwrap();
 }

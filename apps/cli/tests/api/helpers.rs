@@ -23,7 +23,6 @@ use url::Url;
 const TEST_HASH_KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 mod addresses;
-mod agent_files;
 mod device;
 mod knowledge;
 mod knowledge_history;
@@ -35,7 +34,6 @@ mod task_filters;
 mod tasks;
 mod team;
 pub use addresses::*;
-pub use agent_files::*;
 pub use device::*;
 pub use knowledge::*;
 pub use knowledge_history::*;
@@ -70,7 +68,6 @@ pub struct Server {
 }
 
 pub struct SigningIn {
-    pub link: Url,
     child: Child,
     stderr: BufReader<ChildStderr>,
     prefix: Vec<u8>,
@@ -204,11 +201,6 @@ impl Server {
             .await
             .unwrap()
             .unwrap()
-    }
-
-    pub async fn signing_in(&self, arguments: &[&str]) -> SigningIn {
-        let child = self.cli(arguments).spawn().unwrap();
-        SigningIn::start(child).await
     }
 
     pub async fn login_as(&self, username: &str) -> Output {
@@ -347,10 +339,6 @@ impl Server {
             .unwrap_or_else(|_| panic!("HTTP {status}: {}", String::from_utf8_lossy(&bytes)))
     }
 
-    pub async fn person(&self) -> Value {
-        self.person_as(&self.username).await
-    }
-
     pub async fn person_as(&self, username: &str) -> Value {
         self.json(
             Method::POST,
@@ -359,47 +347,6 @@ impl Server {
             None,
         )
         .await
-    }
-
-    pub async fn decide(&self, link: &Url, decision: &str) {
-        self.decide_as(link, decision, &self.username).await;
-    }
-
-    async fn decide_as(&self, link: &Url, decision: &str, username: &str) {
-        assert_eq!(
-            self.client.get(link.clone()).send().await.unwrap().status(),
-            StatusCode::OK
-        );
-        let person = self.person_as(username).await;
-        let mut request = parameters(link);
-        self.json(
-            Method::POST,
-            &api("/authorization-request"),
-            request.clone(),
-            person["access_token"].as_str(),
-        )
-        .await;
-        request["decision"] = json!(decision);
-        let body = self
-            .json(
-                Method::POST,
-                &api("/authorization-decision"),
-                request,
-                person["access_token"].as_str(),
-            )
-            .await;
-        self.json(
-            Method::DELETE,
-            &api("/sign-in"),
-            Value::Null,
-            person["access_token"].as_str(),
-        )
-        .await;
-        let redirect = body["redirect_url"].as_str().unwrap();
-        assert_eq!(
-            self.client.get(redirect).send().await.unwrap().status(),
-            StatusCode::OK
-        );
     }
 
     pub async fn agent(&self, name: &str) -> Value {
@@ -544,7 +491,6 @@ impl DeviceSigningIn {
             complete,
             link: link.clone(),
             login: SigningIn {
-                link,
                 child,
                 stderr,
                 prefix: lines.concat().into_bytes(),
@@ -558,28 +504,6 @@ impl DeviceSigningIn {
 }
 
 impl SigningIn {
-    pub async fn start(mut child: Child) -> Self {
-        let mut stderr = BufReader::new(child.stderr.take().unwrap());
-        let mut prefix = String::new();
-        timeout(WAIT, stderr.read_line(&mut prefix))
-            .await
-            .unwrap()
-            .unwrap();
-        let link = Url::parse(
-            prefix
-                .trim()
-                .strip_prefix("Open this URL to sign in: ")
-                .unwrap(),
-        )
-        .unwrap();
-        Self {
-            link,
-            child,
-            stderr,
-            prefix: prefix.into_bytes(),
-        }
-    }
-
     pub async fn finish(mut self) -> Output {
         timeout(WAIT, async {
             let mut rest = Vec::new();
@@ -619,14 +543,6 @@ pub fn query(url: &Url, key: &str) -> String {
         .into_owned()
 }
 
-pub fn parameters(link: &Url) -> Value {
-    Value::Object(
-        link.query_pairs()
-            .map(|(name, value)| (name.into_owned(), json!(value)))
-            .collect(),
-    )
-}
-
 fn server_config(
     directory: &TempDir,
     settings: &Value,
@@ -643,7 +559,11 @@ fn server_config(
         "identity": {"hash_key": TEST_HASH_KEY, "registration_rate_limit": 1000, "device_poll_interval_seconds": 1}});
     merge_settings(&mut config, settings);
     if let Some(api) = config["bases"]["api"].as_str() {
-        config["bases"]["api"] = json!(api.replace("http://127.0.0.1:0", &url));
+        let mut api = Url::parse(api).unwrap();
+        if api.port() == Some(0) {
+            api.set_port(Some(address.port())).unwrap();
+        }
+        config["bases"]["api"] = json!(api.as_str());
     }
     config
 }

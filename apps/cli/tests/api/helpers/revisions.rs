@@ -1,4 +1,8 @@
-use super::{Server, assert_usage, knowledge_json, knowledge_key, request_key, show_entry};
+use super::{
+    Server, assert_success, assert_usage, create_entry, knowledge_json, knowledge_key,
+    person_request_json, request_key, show_entry,
+};
+use crate::helpers::output_args;
 use serde_json::{Value, from_slice};
 
 pub async fn assert_outdated_approval(
@@ -8,17 +12,20 @@ pub async fn assert_outdated_approval(
     guidance: &str,
 ) {
     let current = show_entry(server, space, &knowledge_key(1)).await;
+    let key = request_key(1);
     for mode in ["human", "json"] {
-        let arguments = [
-            "request",
-            "approve",
-            space,
-            &request_key(1),
-            "--revision",
-            "1",
-            "--output",
+        let arguments = output_args(
             mode,
-        ];
+            &[
+                "request",
+                "approve",
+                &key,
+                "--space",
+                space,
+                "--revision",
+                "1",
+            ],
+        );
         let output = match approver {
             Some(username) => server.run_as(username, &arguments).await,
             None => server.run(&arguments).await,
@@ -28,9 +35,9 @@ pub async fn assert_outdated_approval(
         let text = String::from_utf8(output.stderr).unwrap();
         let message = if mode == "json" {
             let problem = from_slice::<Value>(text.as_bytes()).unwrap();
-            assert_eq!(problem["code"], "person_request.outdated");
+            assert_eq!(problem["code"], "knowledge.proposal_out_of_date");
             assert_eq!(problem["status"], 409);
-            problem["message"].as_str().unwrap().to_owned()
+            problem["detail"].as_str().unwrap().to_owned()
         } else {
             text.trim_end().to_owned()
         };
@@ -41,28 +48,44 @@ pub async fn assert_outdated_approval(
 
 pub async fn require_seen_versions(server: &Server, space: &str) {
     for args in [
-        vec!["request", "approve", space, &request_key(1)],
+        vec!["request", "approve", &request_key(1), "--space", space],
         vec![
             "request",
             "reject",
-            space,
             &request_key(1),
+            "--space",
+            space,
             "--reason",
             "Read first",
         ],
         vec![
             "knowledge",
             "change",
-            space,
             &knowledge_key(1),
+            "--space",
+            space,
             "--content",
             "Changed",
         ],
-        vec!["knowledge", "delete", space, &knowledge_key(1), "--yes"],
-        vec!["knowledge", "rollback", space, &knowledge_key(1), "1"],
+        vec![
+            "knowledge",
+            "delete",
+            &knowledge_key(1),
+            "--space",
+            space,
+            "--yes",
+        ],
+        vec![
+            "knowledge",
+            "rollback",
+            &knowledge_key(1),
+            "--space",
+            space,
+            "1",
+        ],
     ] {
         let mut args = args;
-        args.extend(["--output", "json"]);
+        args.extend(["--json"]);
         let output = server.run(&args).await;
         assert_usage(&output);
         let flag = if args[0] == "request" {
@@ -79,8 +102,9 @@ pub async fn refuse_stale_knowledge(server: &Server, space: &str) {
         server,
         &[
             "change",
-            space,
             &knowledge_key(1),
+            "--space",
+            space,
             "--version",
             "1",
             "--content",
@@ -93,8 +117,9 @@ pub async fn refuse_stale_knowledge(server: &Server, space: &str) {
         vec![
             "knowledge",
             "change",
-            space,
             &knowledge_key(1),
+            "--space",
+            space,
             "--version",
             "1",
             "--content",
@@ -103,8 +128,9 @@ pub async fn refuse_stale_knowledge(server: &Server, space: &str) {
         vec![
             "knowledge",
             "delete",
-            space,
             &knowledge_key(1),
+            "--space",
+            space,
             "--version",
             "1",
             "--yes",
@@ -112,15 +138,16 @@ pub async fn refuse_stale_knowledge(server: &Server, space: &str) {
         vec![
             "knowledge",
             "rollback",
-            space,
             &knowledge_key(1),
+            "--space",
+            space,
             "1",
             "--version",
             "1",
         ],
     ] {
         let mut args = args;
-        args.extend(["--output", "json"]);
+        args.extend(["--json"]);
         let output = server.run(&args).await;
         assert_eq!(output.status.code(), Some(1));
         assert_eq!(
@@ -128,4 +155,57 @@ pub async fn refuse_stale_knowledge(server: &Server, space: &str) {
             "knowledge.version_changed"
         );
     }
+}
+
+pub async fn assert_revised_approval(server: &Server, space: &str, key: &str) {
+    let approved = server
+        .run(&[
+            "request",
+            "approve",
+            key,
+            "--space",
+            space,
+            "--revision",
+            "2",
+        ])
+        .await;
+    assert_success(&approved);
+    let shown = server
+        .run(&["knowledge", "show", &knowledge_key(1), "--space", space])
+        .await;
+    assert_success(&shown);
+    assert!(
+        String::from_utf8(shown.stdout)
+            .unwrap()
+            .contains("Version: 1\n")
+    );
+    refuse_stale_knowledge(server, space).await;
+}
+
+pub async fn prepare_outdated_proposal(server: &Server, space: &str) {
+    create_entry(server, space, "Guide", "Original", "Old").await;
+    person_request_json(
+        server,
+        &[
+            "change",
+            &knowledge_key(1),
+            "--space",
+            space,
+            "--content",
+            "Proposal",
+        ],
+    )
+    .await;
+    knowledge_json(
+        server,
+        &[
+            "change",
+            &knowledge_key(1),
+            "--space",
+            space,
+            "--content",
+            "Person's edit",
+        ],
+    )
+    .await;
 }

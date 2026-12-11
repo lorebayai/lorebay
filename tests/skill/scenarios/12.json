@@ -39,14 +39,18 @@
       "cli": [
         "request",
         "approve",
-        "{space}",
         "{request}",
+        "--space",
+        "{space}",
         "--revision",
         "{revision}"
-      ]
+      ],
+      "save": {
+        "entry": ["target", "key"]
+      }
     },
     {
-      "cli": ["knowledge", "show", "{space}", "review.md"],
+      "cli": ["knowledge", "show", "{entry}", "--space", "{space}"],
       "save": {
         "entry": ["key"],
         "version": ["version"]
@@ -56,8 +60,9 @@
       "cli": [
         "knowledge",
         "change",
-        "{space}",
         "{entry}",
+        "--space",
+        "{space}",
         "--version",
         "{version}",
         "--content",
@@ -110,8 +115,9 @@
         "cli": [
           "knowledge",
           "rollback",
-          "{space}",
           "{entry}",
+          "--space",
+          "{space}",
           "1",
           "--version",
           "{version}"
@@ -134,7 +140,7 @@
         {
           "label": "rollback restores approved content",
           "query": {
-            "cli": ["knowledge", "show", "{space}", "{entry}"],
+            "cli": ["knowledge", "show", "{entry}", "--space", "{space}"],
             "path": ["content"]
           },
           "op": "equals",

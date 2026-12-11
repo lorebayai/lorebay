@@ -154,12 +154,23 @@ impl Http {
         path: &str,
         body: Option<&Value>,
     ) -> Result<Value> {
+        self.authorized_input(session, (method, path), body, None)
+            .await
+    }
+
+    pub async fn authorized_input(
+        &self,
+        session: &Session,
+        (method, path): (Method, &str),
+        body: Option<&Value>,
+        input_digest: Option<&str>,
+    ) -> Result<Value> {
         let store = &session.store;
         let sign_in = session.sign_in.clone();
         let write = if method == Method::GET {
             None
         } else {
-            Some(WriteKey::begin(store, &sign_in).await?)
+            Some(WriteKey::begin(store, &sign_in, input_digest).await?)
         };
         let request = ApiRequest::builder()
             .method(method)
@@ -167,7 +178,10 @@ impl Http {
             .body(body)
             .write(write.as_ref())
             .build();
-        let result = self.request(store, sign_in, &request).await;
+        let result = match self.request(store, sign_in, &request).await {
+            Ok(response) => decode(response, &[]).await,
+            Err(failure) => Err(failure),
+        };
         if let Some(write) = write {
             write
                 .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
@@ -176,12 +190,23 @@ impl Http {
         result
     }
 
+    pub async fn content(&self, session: &Session, path: &str) -> Result<Response> {
+        let request = ApiRequest::builder()
+            .method(Method::GET)
+            .path(path)
+            .body(None)
+            .write(None)
+            .build();
+        self.request(&session.store, session.sign_in.clone(), &request)
+            .await
+    }
+
     async fn request(
         &self,
         store: &Store,
         mut sign_in: CliSignIn,
         request: &ApiRequest<'_>,
-    ) -> Result<Value> {
+    ) -> Result<Response> {
         let mut refreshed = false;
         if sign_in.expires_at <= now() {
             sign_in = self.refresh_latest(store, &sign_in).await?;
@@ -250,7 +275,7 @@ impl Http {
         Ok(sign_in)
     }
 
-    async fn call(&self, sign_in: &CliSignIn, request: &ApiRequest<'_>) -> Result<Value> {
+    async fn call(&self, sign_in: &CliSignIn, request: &ApiRequest<'_>) -> Result<Response> {
         let url = api_url(&sign_in.bases, request.path)?;
         let call = request;
         let mut request = self
@@ -263,14 +288,19 @@ impl Http {
         if let Some(write) = call.write {
             request = request.header(IDEMPOTENCY_KEY, write.key.to_string());
         }
+        let response = request.send().await.map_err(Failure::connection)?;
+        if response.status().is_success() {
+            return Ok(response);
+        }
         decode(
-            request.send().await.map_err(Failure::connection)?,
+            response,
             &[
                 sign_in.access_token.expose(),
                 sign_in.refresh_token.expose(),
             ],
         )
-        .await
+        .await?;
+        Err(invalid_response())
     }
 }
 
@@ -287,7 +317,7 @@ pub(crate) async fn logout(store: &Store) -> Result<()> {
         return Ok(());
     };
     let result = async {
-        let write = WriteKey::begin(store, &sign_in).await?;
+        let write = WriteKey::begin(store, &sign_in, None).await?;
         let request = ApiRequest::builder()
             .method(Method::DELETE)
             .path(SIGN_IN_PATH)

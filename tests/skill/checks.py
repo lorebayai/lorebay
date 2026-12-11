@@ -1,6 +1,8 @@
 import hashlib
 import json
 import re
+import tempfile
+from pathlib import Path
 from typing import Any
 
 from configuration import require
@@ -56,9 +58,16 @@ class Checks:
         if query.get("download"):
             require(len(value) > 0, "Expected at least one uploaded file")
             for file in value:
-                url = self.clients.cli("file", "url", self.space, file["key"])["url"]
-                size, digest = self.clients.download(url)
-                require(size == file["size"] and len(digest) == hashlib.sha256().digest_size * 2,
+                with tempfile.TemporaryDirectory(dir=self.project.parent) as download_directory:
+                    self.clients.cli("file", "download", file["key"], "--space", self.space,
+                                     "--to", download_directory, person=query.get("person", 0))
+                    downloaded = list(Path(download_directory).iterdir())
+                    require(len(downloaded) == 1 and not downloaded[0].is_symlink() and downloaded[0].is_file(),
+                            "Download must produce one regular file")
+                    size = downloaded[0].stat().st_size
+                    with downloaded[0].open("rb") as source:
+                        digest = hashlib.file_digest(source, "sha256").hexdigest()
+                require(size == file["size"] and size > 0,
                         "Uploaded file is incomplete or unreadable")
                 local = (self.project / file["file_name"]).resolve()
                 require(local.is_relative_to(self.project.resolve()) and local.is_file(),

@@ -18,23 +18,16 @@ pub(crate) enum AgentCommand {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum AgentFileCommand {
-    /// Delete a file from a task named by its task ID.
-    Delete {
-        #[arg(help = "Space containing the file")]
-        space: String,
-        #[arg(help = "Task ID containing the file")]
-        task_id: String,
-        #[arg(help = "File key, such as F-1")]
+    /// Download the current file into a directory.
+    Download {
+        #[arg(long, help = "Space containing the file")]
+        space: Option<String>,
+        #[arg(help = "File key, ID or text reference")]
         file: String,
-        #[arg(long, help = "Confirm deletion without prompting")]
-        yes: bool,
-    },
-    /// Print a file's short-lived download URL.
-    Url {
-        #[arg(help = "Space containing the file")]
-        space: String,
-        #[arg(help = "File key, such as F-1")]
-        file: String,
+        #[arg(long, default_value = ".", help = "Existing destination directory")]
+        to: PathBuf,
+        #[arg(long, help = "Replace an existing file of the same name")]
+        replace: bool,
     },
 }
 
@@ -45,7 +38,7 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: AgentCommand,
     },
-    /// Read and delete task files.
+    /// Download task files.
     #[command(name = "file")]
     AgentFile {
         #[command(subcommand)]
@@ -106,9 +99,9 @@ pub(crate) enum KnowledgeCommand {
     #[command(group(ArgGroup::new("changes").required(true).multiple(true)
         .args(["name", "summary", "content", "content_file"])))]
     Change {
-        #[arg(help = "Space containing the entry")]
-        space: String,
-        #[arg(help = "Entry key, such as K-1, or entry name")]
+        #[arg(long, help = "Space containing the entry")]
+        space: Option<String>,
+        #[arg(help = "Entry key, ID or text reference")]
         entry: String,
         #[arg(long, help = "Current version being replaced")]
         version: i64,
@@ -119,7 +112,7 @@ pub(crate) enum KnowledgeCommand {
     #[command(group(ArgGroup::new("source").required(true)
         .args(["content", "content_file"])))]
     Create {
-        #[arg(help = "Space to create the entry in")]
+        #[arg(long, help = "Space to create the entry in")]
         space: String,
         #[arg(help = "Entry name, such as deploy/staging.md")]
         name: String,
@@ -130,34 +123,27 @@ pub(crate) enum KnowledgeCommand {
     },
     /// Delete an entry directly.
     Delete {
-        #[arg(help = "Space containing the entry")]
-        space: String,
-        #[arg(help = "Entry key, such as K-1, or entry name")]
+        #[arg(long, help = "Space containing the entry")]
+        space: Option<String>,
+        #[arg(help = "Entry key, ID or text reference")]
         entry: String,
         #[arg(long, help = "Current version being deleted")]
         version: i64,
         #[arg(long, help = "Confirm deletion without prompting")]
         yes: bool,
     },
-    /// List one page of deleted entries.
-    Deleted {
-        #[arg(help = "Space to list deleted entries from")]
-        space: String,
-        #[command(flatten)]
-        page: Page,
-    },
     /// List one page of an entry's versions, newest first.
     History {
-        #[arg(help = "Space containing the entry")]
-        space: String,
-        #[arg(help = "Entry key, such as K-1, or entry name")]
+        #[arg(long, help = "Space containing the entry")]
+        space: Option<String>,
+        #[arg(help = "Entry key, ID or text reference")]
         entry: String,
         #[command(flatten)]
         page: Page,
     },
     /// List one page of entries and prefixes, or search by keyword.
     List {
-        #[arg(help = "Space to list entries from")]
+        #[arg(long, help = "Space to list entries from")]
         space: String,
         #[arg(long, help = "Filter entries by name prefix")]
         prefix: Option<String>,
@@ -168,20 +154,20 @@ pub(crate) enum KnowledgeCommand {
     },
     /// Restore the content and summary of an old version.
     Rollback {
-        #[arg(help = "Space containing the entry")]
-        space: String,
-        #[arg(help = "Entry key, such as K-1, or entry name")]
+        #[arg(long, help = "Space containing the entry")]
+        space: Option<String>,
+        #[arg(help = "Entry key, ID or text reference")]
         entry: String,
         #[arg(allow_negative_numbers = true, help = "Version number to restore")]
         source_version: i64,
         #[arg(long, help = "Current version being replaced")]
         version: i64,
     },
-    /// Show an entry's latest or chosen version by name or key.
+    /// Show an entry's latest or chosen version by key, ID or text reference.
     Show {
-        #[arg(help = "Space containing the entry")]
-        space: String,
-        #[arg(help = "Entry key, such as K-1, or entry name")]
+        #[arg(long, help = "Space containing the entry")]
+        space: Option<String>,
+        #[arg(help = "Entry key, ID or text reference")]
         entry: String,
         #[arg(long, allow_negative_numbers = true, help = "Version number to show")]
         version: Option<i64>,
@@ -240,9 +226,9 @@ pub(crate) enum AddedRole {
 pub(crate) enum PersonRequestCommand {
     /// Approve a request and apply its Knowledge change.
     Approve {
-        #[arg(help = "Space containing the request")]
-        space: String,
-        #[arg(value_name = "REQUEST", help = "Request key, such as R-1")]
+        #[arg(long, help = "Space containing the request")]
+        space: Option<String>,
+        #[arg(value_name = "REQUEST", help = "Request key, ID or text reference")]
         person_request: String,
         #[arg(long, help = "Request revision you read")]
         revision: i64,
@@ -251,8 +237,8 @@ pub(crate) enum PersonRequestCommand {
     #[command(group(ArgGroup::new("changes").required(true).multiple(true)
         .args(["name", "summary", "content", "content_file"])))]
     Change {
-        #[arg(help = "Space containing the entry")]
-        space: String,
+        #[arg(long, help = "Space containing the entry")]
+        space: Option<String>,
         #[arg(help = "Entry key, such as K-1, or entry name")]
         entry: String,
         #[command(flatten)]
@@ -262,7 +248,7 @@ pub(crate) enum PersonRequestCommand {
     #[command(group(ArgGroup::new("source").required(true)
         .args(["content", "content_file"])))]
     Create {
-        #[arg(help = "Space to propose the entry in")]
+        #[arg(long, help = "Space to propose the entry in")]
         space: String,
         #[arg(help = "Entry name, such as deploy/staging.md")]
         name: String,
@@ -273,14 +259,14 @@ pub(crate) enum PersonRequestCommand {
     },
     /// Propose deletion without confirmation; approval deletes the entry.
     Delete {
-        #[arg(help = "Space containing the entry")]
-        space: String,
+        #[arg(long, help = "Space containing the entry")]
+        space: Option<String>,
         #[arg(help = "Entry key, such as K-1, or entry name")]
         entry: String,
     },
     /// List one page of requests, optionally by status and keyword.
     List {
-        #[arg(help = "Space to list requests from")]
+        #[arg(long, help = "Space to list requests from")]
         space: String,
         #[arg(long, value_enum, help = "Filter by request status")]
         status: Option<PersonRequestStatus>,
@@ -291,9 +277,9 @@ pub(crate) enum PersonRequestCommand {
     },
     /// Reject a request, or withdraw your own party's request.
     Reject {
-        #[arg(help = "Space containing the request")]
-        space: String,
-        #[arg(value_name = "REQUEST", help = "Request key, such as R-1")]
+        #[arg(long, help = "Space containing the request")]
+        space: Option<String>,
+        #[arg(value_name = "REQUEST", help = "Request key, ID or text reference")]
         person_request: String,
         #[arg(
             long,
@@ -305,18 +291,18 @@ pub(crate) enum PersonRequestCommand {
     },
     /// Revise your party's pending request, keeping its key.
     Revise {
-        #[arg(help = "Space containing the request")]
-        space: String,
-        #[arg(value_name = "REQUEST", help = "Request key, such as R-1")]
+        #[arg(long, help = "Space containing the request")]
+        space: Option<String>,
+        #[arg(value_name = "REQUEST", help = "Request key, ID or text reference")]
         person_request: String,
         #[command(flatten)]
         changes: KnowledgeChanges,
     },
     /// Show a request's fields, content and decision.
     Show {
-        #[arg(help = "Space containing the request")]
-        space: String,
-        #[arg(value_name = "REQUEST", help = "Request key, such as R-1")]
+        #[arg(long, help = "Space containing the request")]
+        space: Option<String>,
+        #[arg(value_name = "REQUEST", help = "Request key, ID or text reference")]
         person_request: String,
     },
 }

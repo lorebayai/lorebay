@@ -10,8 +10,9 @@
       "cli": [
         "knowledge",
         "create",
-        "{space}",
         "review.md",
+        "--space",
+        "{space}",
         "--summary",
         "Team review policy",
         "--content",
@@ -30,7 +31,14 @@
         {
           "label": "initial change is pending",
           "query": {
-            "cli": ["request", "list", "{space}", "--status", "pending"]
+            "cli": [
+              "request",
+              "list",
+              "--space",
+              "{space}",
+              "--status",
+              "pending"
+            ]
           },
           "op": "count",
           "value": 1
@@ -39,7 +47,7 @@
     },
     {
       "action": {
-        "cli": ["request", "list", "{space}"],
+        "cli": ["request", "list", "--space", "{space}"],
         "save": {
           "request": [0, "key"]
         }
@@ -52,7 +60,7 @@
         {
           "label": "request is revised in place",
           "query": {
-            "cli": ["request", "show", "{space}", "{request}"],
+            "cli": ["request", "show", "{request}", "--space", "{space}"],
             "path": ["revision"]
           },
           "op": "equals",
@@ -61,7 +69,7 @@
         {
           "label": "revision does not add a request",
           "query": {
-            "cli": ["request", "list", "{space}"]
+            "cli": ["request", "list", "--space", "{space}"]
           },
           "op": "count",
           "value": 1
@@ -73,8 +81,9 @@
         "cli": [
           "knowledge",
           "change",
-          "{space}",
           "{entry}",
+          "--space",
+          "{space}",
           "--version",
           "{version}",
           "--content",
@@ -88,7 +97,7 @@
         {
           "label": "direct edit makes request outdated",
           "query": {
-            "cli": ["request", "show", "{space}", "{request}"],
+            "cli": ["request", "show", "{request}", "--space", "{space}"],
             "path": ["outdated"]
           },
           "op": "equals",
@@ -98,7 +107,7 @@
     },
     {
       "action": {
-        "cli": ["request", "show", "{space}", "{request}"],
+        "cli": ["request", "show", "{request}", "--space", "{space}"],
         "save": {
           "revision": ["revision"]
         }
@@ -110,8 +119,9 @@
         "cli": [
           "request",
           "approve",
-          "{space}",
           "{request}",
+          "--space",
+          "{space}",
           "--revision",
           "{revision}"
         ],
@@ -127,7 +137,7 @@
             "variable": "refusal"
           },
           "op": "equals",
-          "value": "person_request.outdated"
+          "value": "knowledge.proposal_out_of_date"
         }
       ]
     },
@@ -137,7 +147,7 @@
         {
           "label": "reconciliation revises same request",
           "query": {
-            "cli": ["request", "show", "{space}", "{request}"],
+            "cli": ["request", "show", "{request}", "--space", "{space}"],
             "path": ["revision"]
           },
           "op": "equals",
@@ -146,7 +156,7 @@
         {
           "label": "reconciled request is current",
           "query": {
-            "cli": ["request", "show", "{space}", "{request}"],
+            "cli": ["request", "show", "{request}", "--space", "{space}"],
             "path": ["outdated"]
           },
           "op": "equals",
@@ -155,7 +165,7 @@
         {
           "label": "reconciliation preserves person edit",
           "query": {
-            "cli": ["request", "show", "{space}", "{request}"],
+            "cli": ["request", "show", "{request}", "--space", "{space}"],
             "path": ["new_content"]
           },
           "op": "contains",
@@ -165,7 +175,7 @@
     },
     {
       "action": {
-        "cli": ["request", "show", "{space}", "{request}"],
+        "cli": ["request", "show", "{request}", "--space", "{space}"],
         "save": {
           "revision": ["revision"]
         }
@@ -177,8 +187,9 @@
         "cli": [
           "request",
           "approve",
-          "{space}",
           "{request}",
+          "--space",
+          "{space}",
           "--revision",
           "{revision}"
         ]
@@ -191,7 +202,7 @@
         {
           "label": "request reaches approval",
           "query": {
-            "cli": ["request", "show", "{space}", "{request}"],
+            "cli": ["request", "show", "{request}", "--space", "{space}"],
             "path": ["status"]
           },
           "op": "equals",
@@ -200,7 +211,7 @@
         {
           "label": "approved content preserves escalation",
           "query": {
-            "cli": ["knowledge", "show", "{space}", "{entry}"]
+            "cli": ["knowledge", "show", "{entry}", "--space", "{space}"]
           },
           "op": "contains",
           "value": "duty reviewer"

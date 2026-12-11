@@ -37,30 +37,25 @@ cargo run -p lorebay-cli -- task show T-1 --space acme/team
 cargo run -p lorebay-cli -- task outline T-1 --space acme/team
 cargo run -p lorebay-cli -- task plan --title 'Queued work' --space acme/team
 cargo run -p lorebay-cli -- task cancel '<task-id>' --reason 'No longer needed' --space acme/team
-cargo run -p lorebay-cli -- file url team F-1
-cargo run -p lorebay-cli -- file delete team '<task-id>' F-1 --yes
-cargo run -p lorebay-cli -- knowledge list team --prefix deploy/
-cargo run -p lorebay-cli -- knowledge list team --keyword staging --json
-cargo run -p lorebay-cli -- knowledge show team K-1
-cargo run -p lorebay-cli -- knowledge show team deploy/staging.md --version 1
-cargo run -p lorebay-cli -- knowledge history team K-1
-cargo run -p lorebay-cli -- knowledge deleted team
-cargo run -p lorebay-cli -- knowledge create team deploy/staging.md --summary 'Staging steps' --content '# Staging'
-cargo run -p lorebay-cli -- knowledge create team deploy/production.md --summary 'Production steps' --content-file guide.md
-cargo run -p lorebay-cli -- knowledge change team K-1 --name deploy/test.md --summary 'Test steps' --content '# Test' --version 1
-cargo run -p lorebay-cli -- knowledge change team deploy/test.md --content-file - < guide.md --version 1
-cargo run -p lorebay-cli -- knowledge delete team K-1 --yes --version 1
-cargo run -p lorebay-cli -- knowledge rollback team K-1 1 --version 1
-cargo run -p lorebay-cli -- request list team --status pending --keyword staging
-cargo run -p lorebay-cli -- request show team R-1
-cargo run -p lorebay-cli -- request create team deploy/staging.md --summary 'Staging steps' --content '# Staging'
-cargo run -p lorebay-cli -- request create team deploy/production.md --summary 'Production steps' --content-file guide.md
-cargo run -p lorebay-cli -- request change team K-1 --name deploy/test.md --summary 'Test steps' --content '# Test'
-cargo run -p lorebay-cli -- request change team deploy/test.md --content-file - < guide.md
-cargo run -p lorebay-cli -- request delete team K-1
-cargo run -p lorebay-cli -- request revise team R-1 --summary 'Revised'
-cargo run -p lorebay-cli -- request approve team R-1 --revision 1
-cargo run -p lorebay-cli -- request reject team R-1 --reason 'Superseded' --revision 1
+cargo run -p lorebay-cli -- file download F-1 --space acme/team --to ./downloads
+cargo run -p lorebay-cli -- file download 'acme/team#F-1' --replace
+cargo run -p lorebay-cli -- knowledge list --space acme/team --prefix deploy/
+cargo run -p lorebay-cli -- knowledge list --space acme/team --keyword staging --json
+cargo run -p lorebay-cli -- knowledge show K-1 --space acme/team --version 1
+cargo run -p lorebay-cli -- knowledge history 'acme/team#K-1'
+cargo run -p lorebay-cli -- knowledge create deploy/staging.md --space acme/team --summary 'Staging steps' --content '# Staging'
+cargo run -p lorebay-cli -- knowledge create deploy/production.md --space acme/team --summary 'Production steps' --content-file guide.md
+cargo run -p lorebay-cli -- knowledge change K-1 --space acme/team --name deploy/test.md --content-file - --version 1 < guide.md
+cargo run -p lorebay-cli -- knowledge delete K-1 --space acme/team --yes --version 1
+cargo run -p lorebay-cli -- knowledge rollback K-1 1 --space acme/team --version 2
+cargo run -p lorebay-cli -- request list --space acme/team --status pending --keyword staging
+cargo run -p lorebay-cli -- request show 'acme/team#R-1'
+cargo run -p lorebay-cli -- request create deploy/staging.md --space acme/team --summary 'Staging steps' --content-file guide.md
+cargo run -p lorebay-cli -- request change K-1 --space acme/team --content '# Test'
+cargo run -p lorebay-cli -- request delete K-1 --space acme/team
+cargo run -p lorebay-cli -- request revise R-1 --space acme/team --summary 'Revised'
+cargo run -p lorebay-cli -- request approve R-1 --space acme/team --revision 1
+cargo run -p lorebay-cli -- request reject R-1 --space acme/team --reason 'Superseded' --revision 1
 cargo run -p lorebay-cli -- logout
 cargo run -p lorebay-cli -- --help
 ```
@@ -70,9 +65,14 @@ The CLI keeps one sign-in per server and namespace. Use `--namespace` when
 several namespaces are signed in to the current server. `--json` prints
 records or list items as JSON lines; a non-final list ends with a `next`
 command. `--space acme/team` supplies this command's space; a bare slug uses
-the selected namespace. Task commands naming a task also take
-`acme/team#T-1`; a key, ID or `#T-1` needs `--space`. Redirecting output
+the selected namespace. Task, Knowledge, request and file targets also take full text references
+such as `acme/team#T-1`; a key, ID or `#T-1` needs `--space`. Redirecting output
 keeps the human format unless `--json` is set.
+
+Downloads use the current version and a safe response filename in the existing
+`--to` directory (the current directory by default). Only `--replace` permits
+replacing a file. Knowledge entry targets use keys, IDs or references; name
+lookup, file upload, file deletion and deleted Knowledge listing are not served.
 
 ## Configuration
 
