@@ -49,6 +49,9 @@ again below the lead. Try again repeats the check and keeps the typed
 values. The submit action reads “Checking…” during the retry. After it
 passes, the status reads “Security check ready. Your details are kept.”
 
+The check guards every way to sign up: Create account, the email link and
+each provider button. None of them can be pressed during the retry.
+
 - Security check failed
 - Checking
 - Security check ready
@@ -58,11 +61,16 @@ passes, the status reads “Security check ready. Your details are kept.”
 After an email sign-up, the page names the submitted address, such as
 `elena@rowanfield.example`, and reads the same for every address. Change
 it opens Sign up with the name and address filled in and stops the link.
+After an email link, Send it again runs the security check first. A failed
+check shows the same notice, and Send it again reads “Checking…” during the
+retry.
 
 Stories in Storybook
 
 - Check your email
 - Check your email on a phone
+- Security check failed before sending again
+- Checking before sending again
 
 ## Confirm an email link
 

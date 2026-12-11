@@ -69,6 +69,12 @@ normalize links from an account store, supply both `code` and its purpose
 as `kind`. Only the Confirm action sends the code to the adapter. The
 account store validates the code for the stated purpose.
 
+Where discovery names a `bot_check`, every sign-up sends the challenge's
+token as `botCheck`: on `handOffSignUp`, and on `signIn` for an email link or
+a provider. The page checks only that a token is there. The adapter verifies
+it before it sends a link or starts the provider's sign-in. An email link or a
+provider on the sign-in page carries no token.
+
 When `handOffSignUp` runs account creation, the adapter returns Core's opaque
 `sign_up` unchanged as `signUp` on its `check_email` next-page answer. The current
 form keeps the receipt. Change it reopens the form, and the next signup passes
