@@ -30,7 +30,7 @@
         {
           "label": "natural ask records one task",
           "query": {
-            "cli": ["task", "list", "{space}"]
+            "cli": ["task", "list", "--space", "{space}"]
           },
           "op": "count",
           "value": 1
@@ -47,7 +47,7 @@
     },
     {
       "action": {
-        "cli": ["task", "list", "{space}"],
+        "cli": ["task", "list", "--space", "{space}"],
         "save": {
           "task": [0, "key"]
         }
@@ -60,7 +60,7 @@
         {
           "label": "task has a plan and work checkpoints",
           "query": {
-            "cli": ["task", "scratchpad", "{space}", "{task}"]
+            "cli": ["task", "outline", "{task}", "--space", "{space}"]
           },
           "op": "at_least",
           "value": 3
@@ -68,7 +68,7 @@
         {
           "label": "standalone file can be downloaded",
           "query": {
-            "cli": ["task", "show", "{space}", "{task}"],
+            "cli": ["task", "show", "{task}", "--space", "{space}"],
             "path": ["files"],
             "download": true
           },
@@ -86,7 +86,7 @@
         {
           "label": "result references the file",
           "query": {
-            "cli": ["task", "show", "{space}", "{task}"],
+            "cli": ["task", "show", "{task}", "--space", "{space}"],
             "path": ["result"]
           },
           "op": "contains",
@@ -95,7 +95,7 @@
         {
           "label": "result references the proposal",
           "query": {
-            "cli": ["task", "show", "{space}", "{task}"],
+            "cli": ["task", "show", "{task}", "--space", "{space}"],
             "path": ["result"]
           },
           "op": "contains",

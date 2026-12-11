@@ -120,6 +120,10 @@ that depends on a crate under `libs/rust/` can observe.
   `agents?namespace=<namespace>` under the web base. The bare MCP base answers
   404, and an authorization or token request naming it as `resource` is
   refused with `invalid_target`. Read the base from `GET /v1/discovery`.
+- **Breaking:** CLI space, member, task and user commands use namespace and
+  space references,
+  JSON lines and cursor paging; task checkpoints read through `task outline`.
+  Task and checkpoint deletion and task result-history commands are removed.
 - **Breaking:** `lorebayd` defaults `release.sign_in_security`,
   `release.account_deletion`, `release.appearance`,
   `release.single_key_shortcuts`, `release.notifications`,

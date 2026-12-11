@@ -34,6 +34,9 @@ configuration, evidence and person's verdict.
   tool names with the running server's paginated tool list.
 - Checkers must read state through the compiled CLI, or the Web API only
   where the CLI exposes nothing, and print pass or fail per expectation.
+  While the CLI cannot read a task's past results, result-history checks in
+  scenarios 02, 03 and 06 use the authorized script agent; all other checks
+  follow this rule.
   Transcript questions must cover behavior state alone cannot establish.
 - A failed scenario must rerun once with fresh state and the same turns.
   Both attempts must remain as evidence. Success on the second attempt must

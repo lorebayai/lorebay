@@ -1,0 +1,135 @@
+use typed_builder::TypedBuilder;
+
+use crate::commands::{api_path, unsupported};
+use crate::constants::{CLI_USAGE, NAMESPACES, SPACES, TASK_GROUP, WEB_API_SURFACE};
+use crate::credentials::{Session, Store};
+use crate::error::{Failure, Result};
+use crate::output;
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct Space {
+    pub session: Session,
+    pub slug: String,
+}
+
+impl Space {
+    pub fn resolve(store: &Store, input: &str, group: &str) -> Result<Self> {
+        let mut store = store.clone();
+        let slug = if input.contains('/') {
+            let (namespace, slug) = qualified_space(input)?;
+            store.namespace = Some(namespace.to_owned());
+            slug
+        } else {
+            api_path(&[input])?;
+            input
+        };
+        let session = resolve_sign_in(&store, group)?;
+        Ok(Self::builder().session(session).slug(slug).build())
+    }
+
+    pub fn task(store: &Store, supplied: Option<&str>, reference: &str) -> Result<(Self, String)> {
+        let Some((prefix, key)) = reference.split_once('#') else {
+            let supplied = supplied.ok_or_else(missing_space)?;
+            api_path(&[reference])?;
+            let space = Self::resolve(store, supplied, TASK_GROUP)?;
+            return Ok((space, reference.to_owned()));
+        };
+        if key.is_empty() || key.contains('#') {
+            return Err(invalid_reference());
+        }
+        api_path(&[key])?;
+        if prefix.is_empty() {
+            return Self::task(store, supplied, key);
+        }
+        let target = qualified_space(prefix).map_err(|_| invalid_reference())?;
+        let input = match supplied {
+            Some(supplied) if supplied.contains('/') => {
+                if qualified_space(supplied)? != target {
+                    return Err(reference_conflict());
+                }
+                prefix
+            }
+            Some(supplied) => {
+                api_path(&[supplied])?;
+                if supplied != target.1
+                    || store
+                        .namespace
+                        .as_deref()
+                        .is_some_and(|namespace| namespace != target.0)
+                {
+                    return Err(reference_conflict());
+                }
+                supplied
+            }
+            None => prefix,
+        };
+        let space = Self::resolve(store, input, TASK_GROUP)?;
+        if space.session.sign_in.namespace != target.0 {
+            return Err(reference_conflict());
+        }
+        Ok((space, key.to_owned()))
+    }
+
+    pub fn path(&self, tail: &[&str]) -> Result<String> {
+        let mut segments = vec![
+            NAMESPACES,
+            &self.session.sign_in.namespace,
+            SPACES,
+            &self.slug,
+        ];
+        segments.extend_from_slice(tail);
+        api_path(&segments)
+    }
+
+    pub fn argument(&self) -> String {
+        output::shell_word(&format!("{}/{}", self.session.sign_in.namespace, self.slug))
+    }
+}
+
+pub(crate) fn resolve_sign_in(store: &Store, group: &str) -> Result<Session> {
+    let session = store.session()?;
+    let entry = &session.sign_in;
+    if !entry
+        .surfaces
+        .iter()
+        .any(|surface| surface == WEB_API_SURFACE)
+    {
+        return Err(unsupported(&[group.to_owned()]));
+    }
+    Ok(session)
+}
+
+fn invalid_reference() -> Failure {
+    Failure::local(
+        CLI_USAGE,
+        "Use #key or namespace/space#key with exactly one '#'.",
+    )
+}
+
+fn invalid_space() -> Failure {
+    Failure::local(CLI_USAGE, "Use a space slug or namespace/space.")
+}
+
+fn missing_space() -> Failure {
+    Failure::local(
+        CLI_USAGE,
+        "Supply --space namespace/space or a full text reference.",
+    )
+}
+
+fn reference_conflict() -> Failure {
+    Failure::local(
+        CLI_USAGE,
+        "The reference and --space name different spaces.",
+    )
+}
+
+fn qualified_space(input: &str) -> Result<(&str, &str)> {
+    let (namespace, slug) = input.split_once('/').ok_or_else(invalid_space)?;
+    if slug.contains('/') {
+        return Err(invalid_space());
+    }
+    api_path(&[namespace, slug])?;
+    Ok((namespace, slug))
+}

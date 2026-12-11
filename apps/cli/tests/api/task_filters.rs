@@ -1,8 +1,6 @@
-use serde_json::json;
-
 use crate::helpers::{
     FILTER_AGENT, FILTER_KEYWORD, assert_filter_errors, assert_filtered_pages, assert_success,
-    body, filtered_tasks, task_key,
+    filtered_tasks, list_items, task_key,
 };
 
 #[tokio::test]
@@ -41,19 +39,19 @@ async fn task_list_returns_matching_tasks_when_filtered() {
     }
     let ended = server
         .run(&[
-            "task", "list", &space, "--state", "canceled", "--output", "json",
+            "task", "list", "--space", &space, "--state", "canceled", "--json",
         ])
         .await;
     assert_success(&ended);
-    assert_eq!(body(&ended)["data"].as_array().unwrap().len(), 1);
-    assert_eq!(body(&ended)["data"][0]["key"], task_key(6));
+    assert_eq!(list_items(&ended).len(), 1);
+    assert_eq!(list_items(&ended)[0]["key"], task_key(6));
     let empty = server
         .run(&[
-            "task", "list", &space, "--person", "unknown", "--output", "json",
+            "task", "list", "--space", &space, "--person", "unknown", "--json",
         ])
         .await;
     assert_success(&empty);
-    assert_eq!(body(&empty), json!({"data": [], "meta": {}}));
+    assert!(empty.stdout.is_empty());
     assert!(empty.stderr.is_empty());
     assert_filter_errors(&mut server, &space).await;
 }

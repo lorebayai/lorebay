@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 use tokio::time::timeout;
 
-use super::{Server, WAIT, assert_success, assert_task_error, body};
+use super::{Server, WAIT, assert_success, body};
 
 pub fn assert_cancelled(output: &Output, mode: &str, target: &str) {
     assert_eq!(output.status.code(), Some(1));
@@ -39,39 +39,4 @@ pub async fn piped_yes(server: &Server, arguments: &[&str]) -> Output {
         .await
         .unwrap()
         .unwrap()
-}
-
-pub async fn checkpoints_output(server: &Server, space: &str, key: &str, mode: &str) -> Output {
-    let output = server
-        .run(&["task", "scratchpad", space, key, "--output", mode])
-        .await;
-    assert_success(&output);
-    assert!(output.stderr.is_empty());
-    output
-}
-
-pub fn printed_checkpoint_time(output: &Output, mode: &str) -> String {
-    if mode == "json" {
-        assert!(body(output)["data"][0]["time"].is_i64());
-        return body(output)["data"][0]["time"].to_string();
-    }
-    String::from_utf8(output.stdout.clone())
-        .unwrap()
-        .lines()
-        .nth(1)
-        .unwrap()
-        .split('\t')
-        .next()
-        .unwrap()
-        .to_owned()
-}
-
-pub async fn assert_task_absent(server: &Server, space: &str, key: &str) {
-    for mut arguments in [
-        vec!["task", "show", space, key],
-        vec!["task", "scratchpad", space, key],
-    ] {
-        arguments.extend(["--output", "json"]);
-        assert_task_error(&server.run(&arguments).await, "json", "task.not_found");
-    }
 }

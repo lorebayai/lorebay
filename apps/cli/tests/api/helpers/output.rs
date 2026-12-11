@@ -28,14 +28,6 @@ pub fn human_files(files: &Value) -> String {
     rows.join("\n")
 }
 
-pub fn expected_time(value: &Value, mode: &str) -> String {
-    if mode == "human" {
-        human_time(value)
-    } else {
-        value.to_string()
-    }
-}
-
 pub async fn assert_usage_lines(server: &Server, arguments: &[&str], output: &Output) {
     let text = String::from_utf8_lossy(&output.stderr);
     assert!(text.contains("\n\nUsage:"), "{text}");
@@ -62,7 +54,9 @@ pub async fn assert_usage_lines(server: &Server, arguments: &[&str], output: &Ou
 }
 
 pub async fn assert_planned_task_output(server: &Server, space: &str, planned: &Value) {
-    let output = server.run(&["task", "show", space, &task_key(1)]).await;
+    let output = server
+        .run(&["task", "show", &task_key(1), "--space", space])
+        .await;
     assert_success(&output);
     assert!(output.stderr.is_empty());
     let text = String::from_utf8(output.stdout).unwrap();
@@ -102,4 +96,12 @@ pub fn assert_private_credentials(server: &Server) {
             & 0o777,
         0o600
     );
+}
+
+pub fn output_args<'a>(mode: &str, arguments: &[&'a str]) -> Vec<&'a str> {
+    let mut args = arguments.to_vec();
+    if mode == "json" {
+        args.push("--json");
+    }
+    args
 }

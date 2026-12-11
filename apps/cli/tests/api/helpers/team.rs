@@ -2,7 +2,10 @@ use std::process::Output;
 
 use serde_json::{Value, json};
 
-use super::{SECOND_USERNAME, Server, assert_success, body};
+use super::{
+    SECOND_USERNAME, Server, assert_success, body, list_items, next_command, output_args,
+    run_list_hint,
+};
 
 pub async fn team() -> Server {
     let server = Server::start().await;
@@ -20,17 +23,15 @@ pub async fn create(server: &Server, name: &str, summary: &str) -> String {
             name,
             "--summary",
             summary,
-            "--output",
-            "json",
+            "--json",
         ])
         .await;
     assert_success(&output);
     let body = body(&output);
-    assert_eq!(body["data"]["name"], name);
-    assert_eq!(body["data"]["summary"], summary);
-    assert_eq!(body["data"]["role"], "owner");
-    assert_eq!(body["meta"], json!({}));
-    body["data"]["slug"].as_str().unwrap().to_owned()
+    assert_eq!(body["name"], name);
+    assert_eq!(body["summary"], summary);
+    assert_eq!(body["role"], "owner");
+    body["slug"].as_str().unwrap().to_owned()
 }
 
 pub fn assert_space_member(output: &Output, mode: &str, role: &str) {
@@ -39,7 +40,7 @@ pub fn assert_space_member(output: &Output, mode: &str, role: &str) {
     if mode == "json" {
         assert_eq!(
             body(output),
-            json!({"data": {"type": "human", "username": SECOND_USERNAME, "role": role}, "meta": {}})
+            json!({"type": "human", "username": SECOND_USERNAME, "role": role})
         );
     } else {
         assert_eq!(
@@ -55,71 +56,72 @@ pub async fn pages(
     field: &str,
     expected: &[&str],
 ) -> Vec<Value> {
-    let mut items = Vec::new();
-    let expected_len = expected.len();
     for mode in ["human", "json"] {
-        let mut cursor = String::new();
-        for (index, expected) in expected.iter().enumerate() {
-            let mut arguments = command.to_vec();
-            arguments.extend(["--page-size", "1", "--output", mode]);
-            if !cursor.is_empty() {
-                arguments.extend(["--cursor", &cursor]);
+        let output = server.run(&output_args(mode, command)).await;
+        assert_success(&output);
+        let mut items = if mode == "json" {
+            list_items(&output)
+        } else {
+            Vec::new()
+        };
+        let hint = if mode == "json" {
+            assert!(output.stderr.is_empty());
+            next_command(&output).unwrap()
+        } else {
+            let human = String::from_utf8_lossy(&output.stdout);
+            assert_eq!(human.lines().count(), 26);
+            for expected in &expected[..25] {
+                assert!(human.contains(expected));
             }
-            let output = server.run(&arguments).await;
-            assert_success(&output);
-            if mode == "json" {
-                assert_eq!(body(&output)["data"].as_array().unwrap().len(), 1);
-                assert_eq!(body(&output)["data"][0][field], *expected);
-                items.push(body(&output)["data"][0].clone());
-            } else {
-                assert_eq!(String::from_utf8_lossy(&output.stdout).lines().count(), 2);
-                assert!(String::from_utf8_lossy(&output.stdout).contains(expected));
-            }
-            let hint = String::from_utf8(output.stderr.clone()).unwrap();
-            assert_eq!(hint.is_empty(), index + 1 == expected_len);
-            if hint.is_empty() {
-                assert_eq!(index + 1, expected_len);
-                if mode == "json" {
-                    assert_eq!(body(&output)["meta"], json!({}));
-                }
-                break;
-            }
-            assert!(hint.starts_with(&format!("Next page: lorebay {} {}", command[0], command[1])));
-            if command.len() == 3 {
-                assert!(hint.contains(&format!("'{}'", command[2])));
-            }
-            assert!(hint.contains(" --page-size 1 --cursor '"));
-            assert!(hint.contains(&format!("--output {mode}")));
-            cursor = hint
-                .split(" --cursor '")
-                .nth(1)
+            String::from_utf8(output.stderr.clone())
                 .unwrap()
-                .split('\'')
-                .next()
+                .trim()
+                .strip_prefix("Next page: ")
                 .unwrap()
-                .to_owned();
-            if mode == "json" {
-                assert_eq!(body(&output)["meta"]["next_cursor"], cursor);
-            }
+                .to_owned()
+        };
+        assert!(hint.starts_with(&format!("lorebay {} {}", command[0], command[1])));
+        assert!(hint.contains(" --after "));
+        assert_eq!(hint.ends_with(" --json"), mode == "json");
+        assert!(hint.contains("'team"));
+        let last = run_list_hint(server, &hint).await;
+        assert_success(&last);
+        assert!(last.stderr.is_empty());
+        assert!(next_command(&last).is_none());
+        if mode == "json" {
+            assert_eq!(items.len(), 25);
+            items.extend(list_items(&last));
+            let values: Vec<_> = items
+                .iter()
+                .map(|item| item[field].as_str().unwrap())
+                .collect();
+            assert_eq!(values, expected);
+            return items;
+        }
+        let text = String::from_utf8_lossy(&last.stdout);
+        assert_eq!(text.lines().count(), expected.len() - 25 + 1);
+        for expected in &expected[25..] {
+            assert!(text.contains(expected));
         }
     }
-    items
+    Vec::new()
 }
 
 pub async fn assert_removed(server: &Server, space: &str) {
     let roster = server
-        .run(&["member", "list", space, "--output", "json"])
+        .run(&["member", "list", "--space", space, "--json"])
         .await;
     assert_success(&roster);
     assert_eq!(
-        body(&roster)["data"],
-        json!([{"type": "human", "username": server.username, "role": "owner"}])
+        list_items(&roster),
+        vec![json!({"type": "human", "username": server.username, "role": "owner"})]
     );
     let spaces = server
-        .run_as(SECOND_USERNAME, &["space", "list", "--output", "json"])
+        .run_as(SECOND_USERNAME, &["space", "list", "--json"])
         .await;
     assert_success(&spaces);
-    assert_eq!(body(&spaces), json!({"data": [], "meta": {}}));
+    assert!(list_items(&spaces).is_empty());
+    assert!(spaces.stdout.is_empty());
 }
 
 pub fn assert_usage(output: &Output) {
@@ -134,7 +136,7 @@ pub fn assert_removal(removed: &Output, mode: &str) {
     assert_success(removed);
     assert!(removed.stderr.is_empty());
     if mode == "json" {
-        assert_eq!(body(removed), json!({"data": null, "meta": {}}));
+        assert_eq!(body(removed), json!({"detail":"Member removed."}));
     } else {
         assert_eq!(removed.stdout, b"Member removed.\n");
     }
@@ -148,40 +150,42 @@ pub fn path_commands(segment: &str) -> Vec<Vec<&str>> {
         vec!["file", "delete", segment, "task-id", "F-1", "--yes"],
         vec!["file", "delete", "team", segment, "F-1", "--yes"],
         vec!["file", "delete", "team", "task-id", segment, "--yes"],
-        vec!["task", "list", segment],
-        vec!["task", "show", segment, "T-1"],
-        vec!["task", "show", "team", segment],
-        vec!["task", "cancel", segment, "task-id", "--reason", "Stopped"],
-        vec!["task", "cancel", "team", segment, "--reason", "Stopped"],
-        vec!["task", "delete", segment, "task-id", "--yes"],
-        vec!["task", "delete", "team", segment, "--yes"],
-        vec!["checkpoint", "delete", segment, "task-id", "0", "--yes"],
-        vec!["checkpoint", "delete", "team", segment, "0", "--yes"],
-        vec!["checkpoint", "delete", "team", "task-id", segment, "--yes"],
-        vec!["task", "scratchpad", segment, "T-1"],
-        vec!["task", "scratchpad", "team", segment],
+        vec!["task", "list", "--space", segment],
+        vec!["task", "show", "T-1", "--space", segment],
+        vec!["task", "show", segment, "--space", "team"],
+        vec![
+            "task", "cancel", "task-id", "--space", segment, "--reason", "Stopped",
+        ],
+        vec![
+            "task", "cancel", segment, "--space", "team", "--reason", "Stopped",
+        ],
+        vec!["task", "outline", "T-1", "--space", segment],
+        vec!["task", "outline", segment, "--space", "team"],
         vec!["space", "change", segment, "--name", "Unchanged"],
-        vec!["member", "list", segment],
+        vec!["member", "list", "--space", segment],
         vec![
             "member",
             "add",
-            segment,
             SECOND_USERNAME,
+            "--space",
+            segment,
             "--role",
             "viewer",
         ],
         vec![
             "member",
             "set-role",
-            segment,
             SECOND_USERNAME,
+            "--space",
+            segment,
             "--role",
             "viewer",
         ],
-        vec!["member", "remove", segment, SECOND_USERNAME],
-        vec!["member", "add", "team", segment, "--role", "viewer"],
-        vec!["member", "set-role", "team", segment, "--role", "viewer"],
-        vec!["member", "remove", "team", segment],
+        vec!["member", "remove", SECOND_USERNAME, "--space", segment],
+        vec![
+            "member", "set-role", segment, "--space", "team", "--role", "viewer",
+        ],
+        vec!["member", "remove", segment, "--space", "team"],
         vec!["agent", "revoke", segment, "--yes"],
         vec!["agent", "revoke", segment],
     ]

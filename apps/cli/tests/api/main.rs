@@ -15,3 +15,7 @@ mod agents;
 mod cli_sign_in;
 mod device;
 mod login;
+mod network;
+mod spaces;
+mod task_filters;
+mod tasks;

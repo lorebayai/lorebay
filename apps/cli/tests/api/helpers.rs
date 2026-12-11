@@ -89,10 +89,14 @@ impl Server {
     }
 
     pub async fn configured(settings: Value) -> Self {
+        Self::configured_users(settings, &[]).await
+    }
+
+    pub async fn configured_users(settings: Value, people: &[String]) -> Self {
         let directory = TempDir::new().unwrap();
         let username = scenario_username(&directory);
         let users = directory.path().join("users.json");
-        write_users(&users, &username).await;
+        write_users(&users, &username, people).await;
         let client = Client::builder()
             .no_proxy()
             .redirect(Policy::none())
@@ -347,7 +351,7 @@ impl Server {
         self.person_as(&self.username).await
     }
 
-    async fn person_as(&self, username: &str) -> Value {
+    pub async fn person_as(&self, username: &str) -> Value {
         self.json(
             Method::POST,
             &api("/sign-in"),
@@ -403,6 +407,15 @@ impl Server {
     }
 
     pub async fn agent_as(&self, name: &str, username: &str) -> Value {
+        let discovery: Value = self
+            .client
+            .get(format!("{}/v1/discovery", self.url))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
         let client = self
             .json(
                 Method::POST,
@@ -420,7 +433,8 @@ impl Server {
                 json!({
             "client_id": client["client_id"], "redirect_uri": REDIRECT, "response_type": "code",
             "code_challenge": CHALLENGE, "code_challenge_method": "S256", "decision": "approve",
-            "agent_name": name, "resource": format!("{}/mcp/team", self.url)}),
+            "agent_name": name,
+            "resource": format!("{}/team", discovery["bases"]["mcp"].as_str().unwrap().trim_end_matches('/'))}),
                 person["access_token"].as_str(),
             )
             .await;
@@ -647,17 +661,14 @@ fn scenario_username(directory: &TempDir) -> String {
         .to_owned()
 }
 
-async fn write_users(path: &PathBuf, username: &str) {
+async fn write_users(path: &PathBuf, username: &str, people: &[String]) {
     let hash = password_hash().await;
-    fs::write(
-        path,
-        json!([
-            {"username": username, "password_hash": hash},
-            {"username": SECOND_USERNAME, "password_hash": hash}
-        ])
-        .to_string(),
-    )
-    .unwrap();
+    let users: Vec<_> = [username, SECOND_USERNAME]
+        .into_iter()
+        .chain(people.iter().map(String::as_str))
+        .map(|username| json!({"username":username,"password_hash":hash}))
+        .collect();
+    fs::write(path, serde_json::to_string(&users).unwrap()).unwrap();
 }
 
 async fn password_hash() -> String {

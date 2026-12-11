@@ -1,12 +1,13 @@
 use reqwest::Method;
 use serde_json::{Value, json};
 
+use crate::addressing::Space;
 use crate::args::MemberCommand;
-use crate::constants::DATA;
+use crate::constants::MEMBER_GROUP;
 use crate::credentials::Store;
 use crate::error::Result;
 use crate::http::Http;
-use crate::output::{self, Outcome, Table};
+use crate::output::{Outcome, Table};
 
 use super::{Listing, api_path, list_page};
 
@@ -18,12 +19,13 @@ pub(super) async fn run(command: MemberCommand, store: &Store) -> Result<Outcome
             role,
         } => add(store, &space, &username, role.as_str()).await,
         MemberCommand::List { space, page } => {
+            let space = Space::resolve(store, &space, MEMBER_GROUP)?;
             list_page(
-                store,
+                &space.session,
                 page,
                 Listing::builder()
-                    .path(api_path(&[SPACES, &space, SPACE_MEMBERS])?)
-                    .command(format!("member list {}", output::shell_word(&space)))
+                    .path(space.path(&[SPACE_MEMBERS])?)
+                    .command(format!("member list --space {}", space.argument()))
                     .columns(COLUMNS.to_vec())
                     .fields(FIELDS.to_vec())
                     .build(),
@@ -42,40 +44,42 @@ pub(super) async fn run(command: MemberCommand, store: &Store) -> Result<Outcome
 const COLUMNS: [&str; 4] = ["Type", "Username", "Agent name", "Role"];
 const FIELDS: [&str; 4] = ["type", "username", "agent_name", "role"];
 const SPACE_MEMBERS: &str = "members";
-const SPACES: &str = "spaces";
 
 async fn add(store: &Store, space: &str, username: &str, role: &str) -> Result<Outcome> {
+    let space = Space::resolve(store, space, MEMBER_GROUP)?;
     let body = Http::new()?
         .authorized(
-            store,
+            &space.session,
             Method::POST,
-            &api_path(&[SPACES, space, SPACE_MEMBERS, username])?,
-            Some(&json!({"role": role})),
+            &space.path(&[SPACE_MEMBERS])?,
+            Some(&json!({"person": username, "role": role})),
         )
         .await?;
     Ok(space_member_output(body))
 }
 
 async fn remove(store: &Store, space: &str, username: &str) -> Result<Outcome> {
-    let body = Http::new()?
+    api_path(&[username])?;
+    let space = Space::resolve(store, space, MEMBER_GROUP)?;
+    Http::new()?
         .authorized(
-            store,
+            &space.session,
             Method::DELETE,
-            &api_path(&[SPACES, space, SPACE_MEMBERS, username])?,
+            &space.path(&[SPACE_MEMBERS, username])?,
             None,
         )
         .await?;
-    let mut outcome = Outcome::completion("Member removed.");
-    outcome.body = body;
-    Ok(outcome)
+    Ok(Outcome::completion("Member removed."))
 }
 
 async fn set_role(store: &Store, space: &str, username: &str, role: &str) -> Result<Outcome> {
+    api_path(&[username])?;
+    let space = Space::resolve(store, space, MEMBER_GROUP)?;
     let body = Http::new()?
         .authorized(
-            store,
+            &space.session,
             Method::PATCH,
-            &api_path(&[SPACES, space, SPACE_MEMBERS, username])?,
+            &space.path(&[SPACE_MEMBERS, username])?,
             Some(&json!({"role": role})),
         )
         .await?;
@@ -85,7 +89,7 @@ async fn set_role(store: &Store, space: &str, username: &str, role: &str) -> Res
 fn space_member_output(body: Value) -> Outcome {
     let row = FIELDS
         .iter()
-        .map(|field| body[DATA][field].as_str().unwrap_or_default().to_owned())
+        .map(|field| body[field].as_str().unwrap_or_default().to_owned())
         .collect();
     Outcome::new(
         body,
