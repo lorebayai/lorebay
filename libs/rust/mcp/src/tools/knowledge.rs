@@ -1,5 +1,5 @@
 use lorebay_core::{
-    CallTarget, Caller, KnowledgeChanges, LibraryState, PersonRequestSource, PersonRequestSpace,
+    CallTarget, Caller, KnowledgeChanges, LibraryState, PersonRequestSource, SpaceIdentity,
     SubmittedPersonRequest, TargetKind, WriteOperation, list_knowledge, list_person_requests,
     read_knowledge_entry, read_knowledge_entry_by_id, read_person_request_by_id, read_task_by_id,
     revise_person_request_by_id, submit_person_request_with_space,
@@ -145,7 +145,7 @@ pub(super) async fn revise(
 
 fn request_result(
     request: impl Serialize,
-    space: PersonRequestSpace,
+    space: SpaceIdentity,
 ) -> Result<CallToolResult, ToolError> {
     let mut result = CallToolResult::structured(value(request)?);
     if let Some(content) = &mut result.structured_content {

@@ -4,8 +4,8 @@ use futures_util::future::join_all;
 use lorebay_core::{
     Caller, CheckpointContent, CreatedTask, FileContentRead, LibraryState, NewAgentFileStore,
     TaskChanges, TaskInclude, TaskResult, TaskState, WriteOperation, add_checkpoint, change_task,
-    delete_task, list_tasks, read_agent_file_content, read_task, resolve_space,
-    start_agent_file_store,
+    delete_task, list_tasks, read_agent_file_content, read_space, read_task, read_task_by_id,
+    resolve_space, start_agent_file_store,
 };
 use sea_orm::TransactionTrait;
 use tokio::sync::{Barrier, mpsc};
@@ -388,32 +388,79 @@ async fn delete_task_keeps_rows_and_files_when_product_rolls_back() {
 
 #[tokio::test]
 async fn get_task_fails_as_not_found_when_space_has_another_tenant() {
-    with_postgres(async |fixture| {
-        fixture.space().await;
-        let task = fixture.task("Keep tenant private").await;
-        tenants::create(fixture, helpers::OTHER_TENANT_ID, "Other", "other-org")
-            .await
-            .unwrap();
-        let outside = Caller {
-            tenant_id: helpers::OTHER_TENANT_ID.to_owned(),
-            ..fixture.agent.clone()
-        };
-        let read = read_task(&fixture.state, &outside, SPACE, &task.key, None)
+    with_postgres(async |fixture| task_tenant_boundary(fixture).await).await;
+}
+
+#[tokio::test]
+async fn get_task_fails_as_not_found_when_space_has_another_tenant_sqlite() {
+    helpers::with_sqlite(async |fixture, _| task_tenant_boundary(fixture).await).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario asserts public task access results"
+)]
+async fn task_tenant_boundary(fixture: &helpers::Fixture) {
+    fixture.space().await;
+    let task = fixture.task("Keep tenant private").await;
+    let space = read_space(&fixture.state, &fixture.person, SPACE)
+        .await
+        .unwrap();
+    tenants::create(fixture, helpers::OTHER_TENANT_ID, "Other", "other-org")
+        .await
+        .unwrap();
+    let outside = Caller {
+        tenant_id: helpers::OTHER_TENANT_ID.to_owned(),
+        ..fixture.agent.clone()
+    };
+    for (space, key) in [
+        (SPACE, task.key.as_str()),
+        (space.id.as_str(), task.task_id.expose().as_str()),
+    ] {
+        let read = read_task(&fixture.state, &outside, space, key, None)
             .await
             .unwrap_err();
         assert_eq!(read.code(), "space.not_found");
-        let write = fixture
-            .state
-            .run_write(async |write| change_task(write, &outside, target(&task), ended()).await)
+    }
+    let read = read_task_by_id(&fixture.state, &outside, task.task_id.expose(), None)
+        .await
+        .unwrap_err();
+    assert_eq!(read.code(), "task.not_found");
+    let write = fixture
+        .state
+        .run_write(async |write| change_task(write, &outside, target(&task), ended()).await)
+        .await
+        .unwrap_err();
+    assert_eq!(write.code(), "task.not_found");
+    let read = read_task(&fixture.state, &fixture.person, SPACE, &task.key, None)
+        .await
+        .unwrap();
+    assert_eq!(read.task.state, TaskState::Working);
+    assert_task_space_reads(fixture, &task).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario compares public task and space reads"
+)]
+async fn assert_task_space_reads(fixture: &helpers::Fixture, task: &CreatedTask) {
+    let space = read_space(&fixture.state, &fixture.person, SPACE)
+        .await
+        .unwrap();
+    for read in [
+        read_task(&fixture.state, &fixture.person, SPACE, &task.key, None)
             .await
-            .unwrap_err();
-        assert_eq!(write.code(), "task.not_found");
-        let read = read_task(&fixture.state, &fixture.person, SPACE, &task.key, None)
+            .unwrap(),
+        read_task_by_id(&fixture.state, &fixture.person, task.task_id.expose(), None)
             .await
-            .unwrap();
-        assert_eq!(read.task.state, TaskState::Working);
-    })
-    .await;
+            .unwrap(),
+    ] {
+        assert_eq!(
+            (&read.space.id, &read.space.slug, &read.space.name),
+            (&space.id, &space.slug, &space.name)
+        );
+        assert_eq!(read.task.task_id.expose(), task.task_id.expose());
+    }
 }
 
 #[tokio::test]
@@ -591,6 +638,7 @@ async fn change_task_preserves_fields_on_noop_and_records_real_versions() {
 async fn task_report_records(fixture: &helpers::Fixture) {
     fixture.space().await;
     let task = fixture.task("Report").await;
+    assert_task_space_reads(fixture, &task).await;
     let records = Records::default();
     let state = fixture.recording_state(&records);
     let before = serde_json::to_value(fixture.read(&task).await.task).unwrap();

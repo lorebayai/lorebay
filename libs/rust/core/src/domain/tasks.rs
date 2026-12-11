@@ -28,6 +28,7 @@ use super::id::{encode_task_id, primary_key, random_task_id};
 use super::key::{KeyKind, format_key};
 use super::pagination::{Page, PageOptions, PageSizeError};
 use super::space_access::{READ_ROLES, SpaceAccessError, WRITE_ROLES, check_space};
+use super::spaces::{SpaceIdentity, space_identity};
 use super::task_access::{TaskAccessError, TaskAction, TaskCheck, check_task, resolve_task};
 use super::task_results::{record_result, result_page};
 use super::task_state::change_state;
@@ -134,6 +135,7 @@ pub struct TaskChanges {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct TaskRead {
+    pub space: SpaceIdentity,
     pub task: Task,
     pub outline: Option<Page<Checkpoint>>,
     pub files: Vec<AgentFile>,
@@ -845,6 +847,7 @@ pub(super) async fn full_task(
         once(task.state_changed_by.to_string()),
     )
     .await?;
+    let space = space_identity(handle.transaction(), &task.space_id.to_string()).await?;
     let files = completed_agent_files(handle.transaction(), &task.id.to_string()).await?;
     let mut task = named_task(task, &names)?;
     task.state_changed_by = names
@@ -852,6 +855,7 @@ pub(super) async fn full_task(
         .cloned()
         .ok_or_else(|| DbErr::Type("Missing state changer person name".into()))?;
     Ok(TaskRead {
+        space,
         task,
         outline: checkpoints,
         files,

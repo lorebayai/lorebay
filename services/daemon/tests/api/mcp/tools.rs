@@ -130,7 +130,7 @@ async fn call_create_task_returns_task_id_and_key() {
             json!({"task_id":created["task_id"]})
         )
         .await,
-        with_millis(task)
+        tasks::mcp_task(task)
     );
     server.stop().await;
 }
@@ -386,7 +386,7 @@ async fn call_get_task_returns_outline_page_when_requested() {
         .await;
         let mut mcp = page.clone();
         mcp["outline"] = json!({"items":page["outline"]["data"], "next_cursor":page["outline"]["meta"]["next_cursor"]});
-        assert_eq!(mcp, with_millis(web));
+        assert_eq!(mcp, tasks::mcp_task(web));
         rows.extend(page["outline"]["data"].as_array().unwrap().iter().cloned());
         if let Some(cursor) = page["outline"]["meta"]["next_cursor"].as_str() {
             arguments["cursor"] = json!(cursor);

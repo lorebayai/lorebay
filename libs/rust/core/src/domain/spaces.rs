@@ -158,6 +158,24 @@ impl From<(AuthorizedSpace, String)> for Space {
     }
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SpaceIdentity {
+    pub id: String,
+    pub slug: String,
+    pub name: String,
+}
+
+impl From<AuthorizedSpace> for SpaceIdentity {
+    fn from(authorized: AuthorizedSpace) -> Self {
+        Self {
+            id: authorized.space.id.to_string(),
+            slug: authorized.slug,
+            name: authorized.space.name,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct SpaceChanges {
     name: Option<String>,
@@ -395,6 +413,29 @@ pub async fn authorize_repeat(
             Ok(())
         })
         .await
+}
+
+pub(crate) async fn space_identity(
+    transaction: &DatabaseTransaction,
+    space_id: &str,
+) -> anyhow::Result<SpaceIdentity> {
+    let space = SpaceRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_id(space_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("Space is missing"))?;
+    let slug = SpaceSlugRepository::builder()
+        .connection(transaction)
+        .build()
+        .current(space_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("Space has no slug"))?;
+    Ok(SpaceIdentity {
+        id: space.id.to_string(),
+        slug: slug.slug,
+        name: space.name,
+    })
 }
 
 async fn lock_space(
