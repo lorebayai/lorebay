@@ -43,13 +43,27 @@ export type RegistryFilters = Partial<
 export type RegistryTarget = { id: string; sponsorId: string };
 export type RegistryDisconnectPreview = {
   access?: readonly string[];
-  stops: readonly string[];
+  /** What stops for each agent; an agent left out has no open work. */
+  agents: readonly { id: string; stops: readonly string[] }[];
   stays?: readonly string[];
   stopPrompt: string;
 };
-export type RegistryDisconnectResult = {
-  id: string;
-  disconnected: RegistryDisconnection;
+export type RegistryDisconnectResult = { id: string } & (
+  | { disconnected: RegistryDisconnection }
+  /** The server's own words for refusing this agent. */
+  | { refusal: string }
+);
+
+export type RegistryAvailability = "ready" | "loading" | "failed" | "stale";
+
+export type RegistryCount = { label: string; count: number };
+/** Counts of the registry's live agents, before search and filters. */
+export type RegistryCounts = {
+  sponsors?: number;
+  vendors?: readonly RegistryCount[];
+  statuses?: readonly RegistryCount[];
+  /** Agents disconnected in the last 30 days, which the total leaves out. */
+  disconnected?: number;
 };
 
 /** The display data for an approval in the registry's resolved requests. */
@@ -75,6 +89,83 @@ export function registryStatus(record: RegistryAgentRecord) {
   return record.disconnected ? "disconnected" : record.status;
 }
 
+const statusOrder = [
+  "waiting_on_you",
+  "failed",
+  "quiet",
+  "working",
+  "waiting_on",
+  "blocked",
+  "idle",
+] as const;
+
+function tally(labels: readonly string[]) {
+  const counts = new Map<string, number>();
+  for (const label of labels) counts.set(label, (counts.get(label) ?? 0) + 1);
+  return Array.from(counts, ([label, count]) => ({ label, count }));
+}
+
+export function registryCounts(
+  agents: readonly RegistryAgentRecord[],
+  details: Readonly<Record<string, RegistryStatusDetail>> = {},
+): RegistryCounts {
+  const live = agents.filter(({ disconnected }) => !disconnected);
+  return {
+    sponsors: new Set(live.map(({ sponsor }) => sponsor.id)).size,
+    vendors: tally(live.map(({ vendor }) => vendor.name)),
+    statuses: tally(
+      statusOrder.flatMap((status) =>
+        live
+          .filter((agent) => agent.status === status)
+          .map(({ id }) => {
+            const who = details[id]?.who?.trim().split(/\s+/u)[0];
+            return status === "waiting_on" && who
+              ? `Waiting on ${who}`
+              : statusLabels[status].label;
+          }),
+      ),
+    ),
+    disconnected: agents.length - live.length,
+  };
+}
+
+export type RegistryChoices = Record<
+  keyof RegistryFilters,
+  readonly { value: string; label: string }[]
+>;
+
+export function registryChoices(
+  agents: readonly RegistryAgentRecord[],
+): RegistryChoices {
+  const unique = (entries: readonly (readonly [string, string])[]) =>
+    Array.from(new Map(entries), ([value, label]) => ({ value, label })).sort(
+      (a, b) => a.label.localeCompare(b.label),
+    );
+  const statuses = new Set(agents.map(registryStatus));
+  return {
+    sponsor: unique(agents.map(({ sponsor }) => [sponsor.id, sponsor.name])),
+    vendor: unique(
+      agents.map((agent) => [registryVendor(agent), agent.vendor.name]),
+    ),
+    space: unique(
+      agents.flatMap(({ spaces }) =>
+        spaces.map(({ id, name }) => [id, name] as const),
+      ),
+    ),
+    status: [
+      ...statusOrder
+        .filter((state) => statuses.has(state))
+        .map((state) => ({
+          value: state,
+          label: statusLabels[state].label,
+        })),
+      ...(statuses.has("disconnected")
+        ? [{ value: "disconnected", label: "Disconnected" }]
+        : []),
+    ],
+  };
+}
+
 export function matchingRegistryAgents(
   agents: readonly RegistryAgentRecord[],
   search: string,
@@ -91,24 +182,6 @@ export function matchingRegistryAgents(
   );
 }
 
-const names = new Intl.ListFormat("en", { type: "conjunction" });
-
-export function registryNames(
-  agents: readonly Pick<RegistryAgentRecord, "name">[],
-) {
-  return names.format(agents.map(({ name }) => name));
-}
-
-export function registrySpaces({
-  spaces,
-  private_spaces,
-}: RegistryAgentRecord) {
-  const visible = spaces.map(({ name }) => name).join(" · ");
-  return private_spaces
-    ? [visible, `+${String(private_spaces)} private`].filter(Boolean).join(", ")
-    : visible;
-}
-
 const shortDate = new Intl.DateTimeFormat("en-US", {
   month: "short",
   day: "numeric",
@@ -118,7 +191,9 @@ const minute = 60_000;
 
 export function registryDate(at: string) {
   const stamp = Date.parse(at);
-  return Number.isFinite(stamp) ? shortDate.format(stamp) : "";
+  return Number.isFinite(stamp)
+    ? shortDate.format(stamp).replace(" ", "\u00a0")
+    : "";
 }
 
 export function registryAge(at: string | null, asOf: number) {

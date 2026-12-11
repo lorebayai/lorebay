@@ -13,13 +13,11 @@
 }
 
 .summary p,
-.empty,
-.noMatches {
+.empty {
   margin: 0;
 }
 
-.filters,
-.selectionBar {
+.filters {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -30,90 +28,69 @@
   inline-size: min(100%, 12rem);
 }
 
-.filters > .filter {
-  inline-size: auto;
+.filter {
+  flex: none;
+  inline-size: max-content;
+  max-inline-size: min(100%, var(--member-row-menu-width));
 }
 
-.selectionBar {
-  justify-content: space-between;
+.list {
+  min-inline-size: 0;
+}
+
+/* The docked bar covers the list's end, so focus in a row stops above it and its failure line. The bar's buttons are left out so focus moving in it doesn't scroll. */
+.list :is([role="listitem"], [role="listitem"] :is(a, button)) {
+  scroll-margin-block-end: calc(
+    var(--bulk-action-bar-docked-height) + var(--space-3xl)
+  );
 }
 
 .empty,
-.noMatches,
 .history li {
   color: var(--color-on-surface-muted);
   font: var(--type-body-md);
 }
 
-.noMatches {
-  padding: var(--space-md);
+.loadingLine {
+  display: flex;
+  align-items: center;
+  min-block-size: 1lh;
 }
 
-.error {
-  color: var(--color-on-surface);
-  font: var(--type-body-md);
+.loadingBar {
+  flex: 1;
+  max-inline-size: 32rem;
 }
 
-.row {
+.loadingLine:last-child .loadingBar {
+  max-inline-size: 24rem;
+}
+
+.loadingCheckbox {
+  inline-size: var(--checkbox-size);
+  block-size: var(--checkbox-size);
+}
+
+.loadingRow {
   display: grid;
   grid-area: 1 / 2;
   grid-template-columns:
     auto minmax(0, 1fr) minmax(0, 0.75fr) minmax(0, 1.4fr)
     minmax(0, 0.75fr);
   align-items: center;
-  gap: var(--space-3xs) var(--space-md);
+  gap: var(--space-md);
+  min-block-size: 4rem;
   padding: var(--space-sm);
-  min-block-size: 4.25rem;
-  overflow-wrap: anywhere;
 }
 
-.mark {
-  display: flex;
-  grid-row: span 2;
+.loadingFace {
+  inline-size: var(--space-control-lg);
+  block-size: var(--space-control-lg);
+  border-radius: var(--radius-md);
 }
 
-.agent,
-.sponsor {
-  font: var(--type-label-md);
-}
-
-.agent small,
-.seen,
-.spaces {
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
-}
-
-.spaces {
-  grid-column: 2 / -1;
-}
-
-.status {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2xs);
-  font: var(--type-body-sm);
-}
-
-.status::before {
-  content: "";
-  flex: none;
-  inline-size: var(--space-xs);
-  block-size: var(--space-xs);
-  border-radius: var(--radius-full);
-  background: var(--color-on-surface-muted);
-}
-
-.status[data-state="working"]::before {
-  background: var(--color-primary);
-}
-
-.status[data-state^="waiting"]::before {
-  background: var(--color-accent);
-}
-
-.status[data-state="failed"]::before {
-  background: var(--color-dot-warning);
+.loadingName {
+  max-inline-size: 8rem;
 }
 
 .history {

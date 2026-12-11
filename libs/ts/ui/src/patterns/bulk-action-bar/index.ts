@@ -1,4 +1,5 @@
 export {
+  BulkAction,
   BulkActionBar,
   type BulkActionBarLabels,
   type BulkActionBarProps,
