@@ -138,7 +138,8 @@ export function MeterGauge({
       });
       offset += part;
     }
-    if (offset < used) {
+    // Summing decimal parts can leave a remainder far below what a bar can show.
+    if (used - offset > used * 1e-9) {
       marks.push({
         key: "used",
         label: usedLabel,
