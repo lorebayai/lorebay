@@ -9,22 +9,13 @@ use lorebay_core::{
 use super::Arguments;
 use crate::error::ToolError;
 
-const START_FIELDS: &[&str] = &[
-    "task_id",
-    "name",
-    "description",
-    "size",
-    "role",
-    "text",
-    "content",
-    "encoding",
-];
-
 impl Arguments {
     /// The store to report and its sent size; `None` when the call starts a store.
     pub fn store_report(&self) -> Result<Option<(String, u64)>, ToolError> {
         if !self.contains("store_id") {
-            if self.contains("sent") {
+            if START_FIELDS.iter().any(|name| self.contains(name)) {
+                self.refuse_fields(&["sent"])?;
+            } else if self.contains("sent") {
                 self.require_fields(&["store_id"])?;
             }
             return Ok(None);
@@ -109,3 +100,14 @@ impl Arguments {
         Ok(Some(bytes))
     }
 }
+
+const START_FIELDS: &[&str] = &[
+    "task_id",
+    "name",
+    "description",
+    "size",
+    "role",
+    "text",
+    "content",
+    "encoding",
+];

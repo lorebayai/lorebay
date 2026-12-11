@@ -137,7 +137,19 @@ impl From<AgentFileError> for ToolError {
                 ),
             );
         }
-        Self::from_operation(error.code(), error)
+        match error {
+            AgentFileError::PartChanged { received }
+            | AgentFileError::StoreIncomplete { received } => Self::operation(
+                error.code(),
+                format!("{error}. The server holds {received} bytes."),
+            ),
+            AgentFileError::SentBelowReceived { received } => Self::body_field(
+                "sent",
+                "invalid",
+                &format!("{error}. The server holds {received} bytes."),
+            ),
+            error => Self::from_operation(error.code(), error),
+        }
     }
 }
 
