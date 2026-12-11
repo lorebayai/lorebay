@@ -17,6 +17,7 @@ import { Modal } from "@lorebay/ui/space-list";
 import { ArrowUpRight, ChevronRight, EyeOff } from "lucide-react";
 import type { FileRecord } from "./files-model";
 import { Pips, TaskLink } from "./frame";
+import { PinnedReview } from "./pinned-review";
 import { TestedRows } from "./tested-tab";
 import { checkedWords, type TaskView } from "./use-task";
 import decisionCss from "./decision.module.css";
@@ -276,16 +277,19 @@ function TaskReviewEvidence({
   );
   const hiddenFiles = view.files.filter(({ id }) => hiddenIds.has(id));
   const full = view.result;
-  if (full && !view.embedded)
+  if (full && !view.embedded) {
+    const review = (
+      <ResultReview
+        label="Delivered result"
+        review={full}
+        phone={view.phone}
+        navigation={view.navigation}
+        spaceId={view.spaceId}
+      />
+    );
     return (
       <>
-        <ResultReview
-          label="Delivered result"
-          review={full}
-          phone={view.phone}
-          navigation={view.navigation}
-          spaceId={view.spaceId}
-        />
+        {inline ? <PinnedReview>{review}</PinnedReview> : review}
         {hiddenIds.size > 0 && (
           <Notice>
             {hiddenIds.size} {hiddenIds.size === 1 ? "file has" : "files have"}{" "}
@@ -294,6 +298,7 @@ function TaskReviewEvidence({
         )}
       </>
     );
+  }
   const compact = Boolean(view.embedded && !onLeave);
   return (
     <div

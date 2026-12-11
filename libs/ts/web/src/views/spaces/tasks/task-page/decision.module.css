@@ -162,6 +162,51 @@
   min-inline-size: 0;
 }
 
+.pinnedReview {
+  min-inline-size: 0;
+  margin: calc(-1 * var(--space-2xs));
+  border-radius: var(--radius-sm);
+}
+
+/* The fade would mask a ring drawn on the scrolling box itself. */
+.pinnedReview:has(> :focus-visible) {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+}
+
+.reviewScroll {
+  --fade-before: 0px;
+  --fade-after: 0px;
+
+  max-block-size: var(--pinned-review-size, 30dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-2xs);
+  scroll-padding-block: calc(var(--space-control-lg) + var(--space-2xs))
+    calc(var(--space-2xl) + var(--space-2xs));
+}
+
+.reviewScroll:focus-visible {
+  outline: none;
+}
+
+.reviewScroll:is([data-before], [data-after]) {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    var(--color-on-surface) var(--fade-before),
+    var(--color-on-surface) calc(100% - var(--fade-after)),
+    transparent
+  );
+}
+
+.reviewScroll[data-before] {
+  --fade-before: var(--space-control-lg);
+}
+
+.reviewScroll[data-after] {
+  --fade-after: var(--space-2xl);
+}
+
 .question {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
