@@ -1031,16 +1031,12 @@ function HomePageContent({
   }
 
   const page = useRef<HTMLDivElement>(null);
-  const wasFailed = useRef(failed);
+  const retrying = useRef(false);
   useEffect(() => {
-    if (
-      wasFailed.current &&
-      !failed &&
-      document.activeElement === document.body
-    )
-      focusTitle(page.current);
-    wasFailed.current = failed;
-  }, [failed]);
+    if (!retrying.current) return;
+    if (document.activeElement === document.body) focusTitle(page.current);
+    if (!loading) retrying.current = false;
+  }, [failed, loading, mode]);
   const receiptFocus = useRef<HTMLDivElement>(null);
   const restoreFocus = useRef<HTMLElement | null>(null);
   const [waitingAboveView, setWaitingAboveView] = useState(false);
@@ -2185,7 +2181,15 @@ function HomePageContent({
               title="Home couldn’t load"
               line="Try again to see your widgets."
               pose="error"
-              action={onRefresh && { label: "Try again", onClick: onRefresh }}
+              action={
+                onRefresh && {
+                  label: "Try again",
+                  onClick: () => {
+                    retrying.current = true;
+                    onRefresh();
+                  },
+                }
+              }
             />
           </>
         ) : (
