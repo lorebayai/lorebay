@@ -40,7 +40,13 @@
 .suggestion {
   justify-self: start;
   max-inline-size: 100%;
-  overflow-wrap: anywhere;
+  --button-label-wrap: anywhere;
+}
+
+.usernameGroup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--field-row-gap);
 }
 
 .alternatives {

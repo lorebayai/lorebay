@@ -30,6 +30,7 @@ import {
   type AuthChallenge,
   type ProviderRefusal,
 } from "./account-parts";
+import parts from "./account-parts.module.css";
 import { usernameRule } from "./account-validation";
 import type { AccountEntry } from "./entry-context";
 
@@ -369,31 +370,33 @@ export function SignUpView({
       )}
       {passwordForm && usernameChoice && (
         <>
-          <AccountTextField
-            label="Username"
-            name="username"
-            autoComplete="username"
-            value={username}
-            hint={usernameRule}
-            error={errors?.username}
-            readOnly={busy !== undefined}
-            onChange={(value) => {
-              chosenUsername.current = true;
-              setUsername(value);
-            }}
-          />
-          {usernameChoice.suggestion && (
-            <UsernameSuggestion
-              suggestion={usernameChoice.suggestion}
-              name={controls && "intent"}
-              value={controls && "use_suggestion"}
-              disabled={cannotSubmit}
-              onUse={() => {
+          <div className={parts.usernameGroup}>
+            <AccountTextField
+              label="Username"
+              name="username"
+              autoComplete="username"
+              value={username}
+              hint={usernameRule}
+              error={errors?.username}
+              readOnly={busy !== undefined}
+              onChange={(value) => {
                 chosenUsername.current = true;
-                setUsername(usernameChoice.suggestion ?? "");
+                setUsername(value);
               }}
             />
-          )}
+            {usernameChoice.suggestion && (
+              <UsernameSuggestion
+                suggestion={usernameChoice.suggestion}
+                name={controls && "intent"}
+                value={controls && "use_suggestion"}
+                disabled={cannotSubmit}
+                onUse={() => {
+                  chosenUsername.current = true;
+                  setUsername(usernameChoice.suggestion ?? "");
+                }}
+              />
+            )}
+          </div>
           {askTimeZone ? (
             timeZoneField
           ) : deviceTimeZone ? (
