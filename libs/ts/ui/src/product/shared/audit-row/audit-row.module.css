@@ -48,7 +48,6 @@
   min-inline-size: 0;
   padding-block: calc((var(--avatar-size) - 1lh) / 2);
   overflow-wrap: anywhere;
-  text-align: match-parent;
 }
 
 .mark {
