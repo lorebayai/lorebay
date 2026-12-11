@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use axum::Router;
-use axum::extract::{DefaultBodyLimit, FromRef, Request, State};
+use axum::extract::{DefaultBodyLimit, FromRef, Request};
 use axum::http::HeaderValue;
 use axum::middleware::{Next, from_fn};
 use axum::response::Response;
@@ -10,9 +10,7 @@ use error::OAuthError;
 use lorebay_http::{RouteLimits, apply_limits};
 use typed_builder::TypedBuilder;
 
-use crate::domain::{
-    AUTHORIZATION_PATH, DEVICE_AUTHORIZATION_PATH, JWKS_PATH, REGISTRATION_PATH, TOKEN_PATH,
-};
+use crate::domain::{DEVICE_AUTHORIZATION_PATH, JWKS_PATH, REGISTRATION_PATH, TOKEN_PATH};
 use crate::{AuthState, Config};
 
 pub use error::no_store_headers;
@@ -32,10 +30,6 @@ where
     )
     .layer(from_fn(with_no_store));
     Router::new()
-        .route(
-            AUTHORIZATION_PATH,
-            get(authorization_page).fallback(method_not_allowed),
-        )
         .merge(token_routes)
         .route(
             DEVICE_AUTHORIZATION_PATH,
@@ -97,10 +91,6 @@ async fn with_no_store(request: Request, next: Next) -> Response {
         headers.insert(name, HeaderValue::from_static(value));
     }
     response
-}
-
-async fn authorization_page(State(state): State<AuthState>) -> Response {
-    state.consent_pages.authorization()
 }
 
 async fn method_not_allowed() -> OAuthError {

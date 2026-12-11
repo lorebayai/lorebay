@@ -31,7 +31,7 @@ creates one from an outside bearer token. First use needs the earliest timed
 `/me/device-requests/{user_code}` behind `cli_sign_in`. `oauth_routes()` serves
 root OAuth and authorization metadata. Converted auth routes and
 `VerifiedCaller` answer contract problems without the `data` envelope.
-`ConsentPages` supplies the authorization page and defaults to 501.
+The web process serves the consent page at `<web base>/oauth/authorize`.
 
 `create_setup_link` gives or renews a live link by org and address (72 hours
 by default) and records `CreateSetupLink`. Only new links return a code.

@@ -17,7 +17,7 @@ use jiff::tz::TimeZone;
 use lorebay_auth::{
     AccountStore, AuthState, Config as AuthConfig, Identity, OrgTenant, TokenVerifier,
     TokenVerifierCapabilities, UsersFileAccountMap, UsersFileAccounts, Verified,
-    default_consent_pages, default_sign_up_policy, hash_password,
+    default_sign_up_policy, hash_password,
 };
 use lorebay_core::{
     Caller, CallerResolver, ChangeConsumer, DatabaseTransactions, Event, EventLog, EventWake, Hint,
@@ -520,7 +520,6 @@ async fn inbox_auth(
     parts.insert(
         default_blob_store(&StorageConfig::builder().path(path.join("blobs")).build()).await?,
     );
-    parts.insert(default_consent_pages());
     parts.insert(Arc::new(SystemClock) as Arc<dyn Clock>);
     parts.insert(Arc::new(LocalKeyFile::new(Some(path.join("keys")))) as Arc<dyn KeyProvider>);
     parts.insert(bases.clone());

@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, Permissions};
-use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
@@ -769,50 +768,19 @@ async fn startup_refuses_empty_users_file() {
 }
 
 #[tokio::test]
-async fn startup_refuses_cross_origin_api_for_embedded_pages() {
+async fn startup_accepts_split_web_and_api_origins() {
     let web = "https://lorebay.test";
     let api = "https://api.lorebay.test/v2";
-    let http_web = "http://127.0.0.1";
-    let https_loopback = "https://127.0.0.1/v2";
-    let other_port = "https://lorebay.test:8443/v2";
-    let default_port_web = "https://lorebay.test:443/web";
-    let same_origin_api = "https://lorebay.test/v2";
-    let ipv6_web = "http://[::1]:80/web";
-    let ipv6_api = "http://[::1]/api";
-    for (web, api, role, oauth, refused) in [
-        (http_web, https_loopback, "serve", true, true),
-        (web, api, "serve", true, true),
-        (web, other_port, "serve", true, true),
-        (default_port_web, same_origin_api, "serve", true, false),
-        (ipv6_web, ipv6_api, "serve", true, false),
-        (web, api, "work", true, false),
-        (web, api, "serve", false, false),
-    ] {
-        let directory = TempDir::new().unwrap();
-        let data = directory.path().join("data");
-        let config = executable_config(directory.path(), &data, None).await;
-        let mut settings: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
-        settings["bases"] = json!({"web":web,"api":api});
-        settings["roles"] = json!([role]);
-        settings["release"] = json!({"oauth":oauth});
-        if refused {
-            settings["telemetry"] = json!({"otlp_endpoint":"file:///tmp/lorebay-collector"});
-            let occupied = TcpListener::bind("127.0.0.1:0").unwrap();
-            settings["listen_address"] = json!(occupied.local_addr().unwrap().to_string());
-            let output = refused_config(&config, &settings).await;
-            let error = String::from_utf8_lossy(&output.stderr);
-            assert_eq!(output.status.code(), Some(1), "{web}: {api}");
-            for expected in ["bases.api", "embedded pages", "same origin", "#353"] {
-                assert!(error.contains(expected), "{api}: {error}");
-            }
-            assert!(!error.contains("exporter"), "{error}");
-            assert!(!data.exists());
-        } else {
-            fs::write(&config, settings.to_string()).unwrap();
-            let (mut child, _) = start_executable(&config).await;
-            stop_executable(&mut child).await;
-        }
-    }
+    let directory = TempDir::new().unwrap();
+    let data = directory.path().join("data");
+    let config = executable_config(directory.path(), &data, None).await;
+    let mut settings: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    settings["bases"] = json!({"web":web,"api":api});
+    settings["roles"] = json!(["serve"]);
+    settings["release"] = json!({"oauth":true});
+    fs::write(&config, settings.to_string()).unwrap();
+    let (mut child, _) = start_executable(&config).await;
+    stop_executable(&mut child).await;
 }
 
 #[tokio::test]

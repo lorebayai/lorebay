@@ -15,12 +15,11 @@ Follow these playbook fragments:
   `readiness`, which probes the configured HTTP `/readyz`. Neither command
   starts a server.
 - `lorebay-auth` owns sign-in, OAuth, caller verification and user and
-  agent routes. The daemon implements `ConsentPages` with its embedded pages.
+  agent routes. The daemon proxies all pages to the web process.
 - `lorebay-auth` owns sign-in migrations and entities; `lorebay-core` owns
   tenancy, spaces, members and content migrations and entities; `lorebay-daemon`
   owns the Host `lorebayd_users_file_account` migration and entity.
 - `lorebay-web-api` owns Web API handlers and file content URLs.
-  The source keeps `pages/` for the embedded consent pages.
   `lorebay-server` owns tenant bootstrap, the
   library adapters and the local file store.
 
@@ -45,8 +44,8 @@ Transports call the owning crate's rules.
 
 ### Startup
 
-- `run` calls `Server::builder` with `ServerConfig`, embedded consent
-  pages, `HostMigrations::of::<migration::Migrator>()`,
+- `run` calls `Server::builder` with `ServerConfig`,
+  `HostMigrations::of::<migration::Migrator>()`,
   `DaemonUsersFileAccounts` and MCP server name `lorebayd`.
 - The builder migrates, loads identity and storage, syncs tenant and people,
   starts jobs, serves, drains shutdown and closes the database.

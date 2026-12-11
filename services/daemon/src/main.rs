@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use lorebay_config::{SectionSources, SectionsError};
-use lorebay_daemon::{embedded_pages, hash_password, run};
+use lorebay_daemon::{hash_password, run};
 use lorebay_http::readiness;
 use lorebay_server::{ServerCommand, ServerConfig};
 use lorebay_telemetry::{ServiceInfo, init};
@@ -60,7 +60,6 @@ async fn main() -> Result<()> {
             .context("missing internal_listen_address")?;
         return readiness(address).await;
     }
-    let pages = embedded_pages(&config)?;
     let command = match args.command {
         Some(Command::Server(command)) => command,
         _ => ServerCommand::default(),
@@ -77,7 +76,7 @@ async fn main() -> Result<()> {
             &config.telemetry,
         )?)
     };
-    run(config, command, pages).await
+    run(config, command).await
 }
 
 fn configuration_environment() -> Result<BTreeMap<String, String>, SectionsError> {

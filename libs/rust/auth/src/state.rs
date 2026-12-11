@@ -12,7 +12,7 @@ use lorebay_types::{Bases, Clock, Parts};
 use typed_builder::TypedBuilder;
 
 use crate::rate_limit::FixedRateLimit;
-use crate::{Config, ConsentPages, Identity, SignUpPolicy, TokenVerifier};
+use crate::{Config, Identity, SignUpPolicy, TokenVerifier};
 
 /// Holds the bootstrap org's ID once startup has made or found it.
 #[derive(Clone, Debug, Default)]
@@ -51,7 +51,6 @@ pub struct AuthState {
     pub identity: Arc<Identity>,
     pub token_verifier: Arc<dyn TokenVerifier>,
     pub sign_up_policy: Arc<dyn SignUpPolicy>,
-    pub consent_pages: Arc<dyn ConsentPages>,
     pub clock: Arc<dyn Clock>,
     pub config: Config,
     /// Canonical surface addresses supplied as [`Bases`] in Parts.
@@ -97,11 +96,6 @@ pub fn state(parts: &Parts) -> Result<AuthState> {
             parts
                 .get::<Arc<dyn SignUpPolicy>>()
                 .context("missing SignUpPolicy")?,
-        )
-        .consent_pages(
-            parts
-                .get::<Arc<dyn ConsentPages>>()
-                .context("missing ConsentPages")?,
         )
         .clock(parts.get::<Arc<dyn Clock>>().context("missing Clock")?)
         .bases(parts.get::<Bases>().context("missing Bases")?)

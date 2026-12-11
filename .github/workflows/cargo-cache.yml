@@ -54,7 +54,6 @@ jobs:
         if: steps.cargo-cache.outputs.cache-hit != 'true'
         run: cargo test --package lorebay-renderer --locked --no-run
       # A batch builds its own dependency variants; this warms each whole-shard batch, which PRs that affect a whole shard run.
-      # --no-run runs no task dependencies; the steps above have built libs/ts/pages, which the daemon embeds.
       - name: Build Batch Targets
         if: steps.cargo-cache.outputs.cache-hit != 'true'
         run: moon run root:integration-batch root:integration-postgres-batch -- all --no-run

@@ -10,10 +10,10 @@ use anyhow::{Context, Error, Result, anyhow};
 use axum::Router;
 use axum::extract::FromRef;
 use lorebay_auth::{
-    AccountStore, AllowlistChange, AllowlistError, AuthState, ConsentPages, Identity, OrgTenant,
-    PeopleSource, SignInMethod, UsersFileAccountMap, UsersFileAccounts, change_allowlist_in,
-    default_account_store, default_bot_check, default_consent_pages, default_sign_in_methods,
-    default_sign_up_policy, token_verifier,
+    AccountStore, AllowlistChange, AllowlistError, AuthState, Identity, OrgTenant, PeopleSource,
+    SignInMethod, UsersFileAccountMap, UsersFileAccounts, change_allowlist_in,
+    default_account_store, default_bot_check, default_sign_in_methods, default_sign_up_policy,
+    token_verifier,
 };
 use lorebay_core::{
     AllowAll, AuditLog, CallerPolicy, ChangeConsumer, Entitlements, EventWake, EventWakeJob,
@@ -161,13 +161,6 @@ impl ServerBuilder {
     /// Bypasses process argument parsing in `run` with the host's parsed command.
     pub fn command(mut self, command: ServerCommand) -> Self {
         self.command = Some(command);
-        self
-    }
-
-    // TODO(#353): remove this hook when the shared web host serves consent.
-    /// Replaces the default 501 page responses with the host's complete responses.
-    pub fn consent_pages(mut self, pages: Arc<dyn ConsentPages>) -> Self {
-        self.parts.insert(pages);
         self
     }
 
@@ -606,9 +599,6 @@ impl ServerBuilder {
         );
         self.parts.insert(identity);
         self.parts.insert(token_verifier(&self.parts)?);
-        if self.parts.get::<Arc<dyn ConsentPages>>().is_none() {
-            self.parts.insert(default_consent_pages());
-        }
         let bases = self.parts.get::<Bases>().context("missing Bases")?;
         let settings = library_settings(&bases, &self.mcp_server_name);
         let library = library_state(settings, database, &self.parts)?;

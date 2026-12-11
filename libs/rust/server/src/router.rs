@@ -174,12 +174,7 @@ fn origin_routes(state: &AppState, host_routes: Vec<HostRoute>) -> Vec<(Url, Rou
     .fold(Router::new(), |routes, path| {
         routes.merge(endpoint(path, path, oauth(state), state))
     });
-    let pages = ["/oauth/authorize"]
-        .into_iter()
-        .fold(Router::new(), |routes, path| {
-            routes.merge(endpoint(path, path, oauth(state), state))
-        });
-    let mut web = web.merge(pages);
+    let mut web = web;
     if state.bases.previews.is_none() {
         web = web.merge(preview(state));
     }

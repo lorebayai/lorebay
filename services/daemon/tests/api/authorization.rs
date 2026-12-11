@@ -567,36 +567,6 @@ async fn create_sign_in_fails_when_client_is_cli() {
 }
 
 #[tokio::test]
-async fn get_authorization_page_returns_page_without_external_scripts() {
-    for (web_path, api_path) in [
-        ("", None),
-        ("/web", None),
-        ("", Some("/v2")),
-        ("/web", Some("/v2/nested/")),
-        ("", Some("/v2/%22%3Cscript%3E")),
-    ] {
-        let server = Server::configured(|config| {
-            let origin = Url::parse(config["bases"]["web"].as_str().unwrap())
-                .unwrap()
-                .origin()
-                .ascii_serialization();
-            config["bases"]["web"] = json!(format!("{origin}{web_path}"));
-            if let Some(api_path) = api_path {
-                config["bases"]["api"] = json!(format!("{origin}{api_path}"));
-            }
-        })
-        .await;
-        server
-            .consent_page(
-                &format!("{web_path}/oauth/authorize?client_id=untrusted%3Cscript%3E"),
-                api_path.unwrap_or("/api").trim_end_matches('/'),
-            )
-            .await;
-        server.stop().await;
-    }
-}
-
-#[tokio::test]
 async fn decide_authorization_fails_when_agent_name_is_taken() {
     let server = Server::start().await;
     let old = server.authorize_agent(AGENT_NAME).await;

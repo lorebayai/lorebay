@@ -3,30 +3,17 @@
 use std::sync::Arc;
 
 use anyhow::{Error, Result};
-use lorebay_auth::ConsentPages;
 use lorebay_database::HostMigrations;
 use lorebay_server::{MigrationRefusal, Server, ServerCommand, ServerConfig};
 use url::Url;
 
-use crate::pages::EmbeddedConsentPages;
-
 pub use lorebay_auth::hash_password;
 
-/// Prepares embedded pages and refuses incompatible bases before startup effects.
-pub fn embedded_pages(config: &ServerConfig) -> Result<Arc<dyn ConsentPages>> {
-    Ok(Arc::new(EmbeddedConsentPages::new(config)?))
-}
-
 /// Serves through the builder until SIGINT or SIGTERM.
-pub async fn run(
-    config: ServerConfig,
-    command: ServerCommand,
-    pages: Arc<dyn ConsentPages>,
-) -> Result<()> {
+pub async fn run(config: ServerConfig, command: ServerCommand) -> Result<()> {
     Server::builder(config.clone())
         .command(command)
         .mcp_server_name("lorebayd")
-        .consent_pages(pages)
         .migrations(HostMigrations::of::<migration::Migrator>())
         .users_file_accounts(Arc::new(accounts::DaemonUsersFileAccounts))
         .run()
@@ -64,5 +51,4 @@ mod accounts;
 )]
 mod entity;
 mod migration;
-mod pages;
 mod repository;

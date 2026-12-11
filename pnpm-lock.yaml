@@ -317,12 +317,6 @@ importers:
 
   libs/ts/mcp: {}
 
-  libs/ts/pages:
-    devDependencies:
-      typescript:
-        specifier: 'catalog:'
-        version: 6.0.3
-
   libs/ts/ui:
     dependencies:
       '@fontsource-variable/fraunces':
