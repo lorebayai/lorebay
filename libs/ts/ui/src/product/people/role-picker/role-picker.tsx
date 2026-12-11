@@ -167,6 +167,7 @@ function useRolePreview(
 
 export type RolePickerProps = PersonSelectionProps &
   Pick<MenuProps, "open" | "defaultOpen" | "onOpenChange"> & {
+    /** A custom trigger renders its own busy graphic. */
     trigger?: MenuTriggerProps["render"];
     menuAnchor?: MenuContentProps["anchor"];
     /** A change is on its way: the trigger keeps its role and focus, and its menu stays closed. */
@@ -185,13 +186,20 @@ export function RolePicker({
   menuAnchor,
   loading,
   ref,
+  open: controlledOpen,
+  defaultOpen,
   onOpenChange,
-  ...menuProps
 }: RolePickerProps) {
   const { current } = person;
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(
+    defaultOpen ?? false,
+  );
+  const open = !loading && (controlledOpen ?? uncontrolledOpen);
+  if (loading && uncontrolledOpen) setUncontrolledOpen(false);
+
   const impact = useRolePreview(
     { person, roles, lockedReason, impactFor, onRoleChange },
-    menuProps.open !== false,
+    open,
   );
   const triggerRef = useRef<HTMLButtonElement>(null);
   useImperativeHandle(ref, () => triggerRef.current as HTMLButtonElement);
@@ -205,7 +213,7 @@ export function RolePicker({
   return (
     <>
       <Menu
-        {...menuProps}
+        open={open}
         presentation="popover"
         modal={false}
         onOpenChange={(next, details) => {
@@ -214,14 +222,14 @@ export function RolePicker({
             return;
           }
           onOpenChange?.(next, details);
-          if (
-            next &&
-            !details.canceled &&
-            ["keyboard", "virtual"].includes(details.source)
-          ) {
+          if (details.canceled) return;
+          if (controlledOpen === undefined) setUncontrolledOpen(next);
+          if (next && ["keyboard", "virtual"].includes(details.source)) {
             requestAnimationFrame(() => {
-              menuRef.current
-                ?.querySelector<HTMLElement>(
+              const menu = menuRef.current;
+              if (!menu?.hasAttribute("data-open")) return;
+              menu
+                .querySelector<HTMLElement>(
                   '[role="menuitemradio"][aria-checked="true"]',
                 )
                 ?.focus({ preventScroll: true });
@@ -262,7 +270,7 @@ export function RolePicker({
             value={current}
             onValueChange={(value, details) => {
               details.cancel();
-              impact.choose(value);
+              if (open) impact.choose(value);
             }}
           >
             <MenuGroupLabel id={captionId}>{caption}</MenuGroupLabel>
@@ -292,6 +300,7 @@ export function RolePicker({
           option={impact.preview.option}
           impact={impact.preview.impact}
           open={impact.open}
+          finalFocus={loading ? () => triggerRef.current : undefined}
           onOpenChange={(next) => {
             if (next) return;
             restoreRoleFocus.current = impact.open ? person.id : null;
@@ -301,12 +310,11 @@ export function RolePicker({
             if (next) return;
             if (restoreRoleFocus.current === person.id && !lockedReason) {
               // A caller can close the menu on a role change, leaving only its trigger.
-              const item =
-                menuProps.open === false
-                  ? null
-                  : menuRef.current?.querySelector<HTMLElement>(
-                      `[data-role-value="${CSS.escape(impact.preview?.option.id ?? "")}"]`,
-                    );
+              const item = open
+                ? menuRef.current?.querySelector<HTMLElement>(
+                    `[data-role-value="${CSS.escape(impact.preview?.option.id ?? "")}"]`,
+                  )
+                : null;
               const target = item ?? triggerRef.current;
               target?.focus({ preventScroll: true });
             }

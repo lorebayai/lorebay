@@ -13,7 +13,7 @@ import {
 import { SearchField } from "@lorebay/ui/search-field";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { useContext, useEffect, useRef, type ReactNode } from "react";
+import { useContext, useLayoutEffect, useRef, type ReactNode } from "react";
 import { coreRoles, type HostRole } from "../../../host";
 import { FrameWebBase } from "../../../shell/app-frame";
 import { Choice } from "../../../shell/dialog-parts";
@@ -139,7 +139,7 @@ export function MembersView({
   const hasNext =
     "hasNext" in page ? page.hasNext : page.number * page.size < page.total;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const previous = previousSelection.current;
     if (previous !== selectedUsername) {
       previousSelection.current = selectedUsername;
@@ -152,18 +152,26 @@ export function MembersView({
       }
     }
 
-    if (!focusRecord.current || !children) return;
-    if (roster.current?.checkVisibility()) {
+    const pane = content.current;
+    if (!focusRecord.current || !children || !pane) return;
+
+    const finishFocus = () => {
+      if (!roster.current?.checkVisibility()) {
+        const heading = pane.querySelector<HTMLElement>("[data-pane-heading]");
+        if (!heading) return false;
+        heading.focus();
+      }
       focusRecord.current = false;
-      return;
-    }
-    // A replacement record may be loading and have no name yet.
-    const heading = content.current?.querySelector<HTMLElement>(
-      "[data-pane-heading]",
-    );
-    if (heading) {
-      focusRecord.current = false;
-      heading.focus();
+      return true;
+    };
+
+    if (!finishFocus()) {
+      // The record can mount its heading without rendering the roster again.
+      const observer = new MutationObserver(() => {
+        if (finishFocus()) observer.disconnect();
+      });
+      observer.observe(pane, { childList: true, subtree: true });
+      return () => observer.disconnect();
     }
   });
 
