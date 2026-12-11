@@ -276,32 +276,30 @@ export function WidgetCard({
       </div>
     </>
   );
-  if (waiting) {
-    return (
-      <Card
-        render={<section />}
-        className={css.raisedWidget}
-        data-kind={kind}
-        data-variant="card"
-      >
-        <header className={css.raisedHead}>
-          <Icon icon={IconType} />
-          {heading}
-          {menu}
-        </header>
+  return (
+    <Tray
+      className={waiting ? css.flatTray : css.homeTray}
+      data-kind={kind}
+      data-variant="card"
+    >
+      {!waiting && (
+        <TrayHeader
+          icon={IconType}
+          heading={heading}
+          actions={menu}
+          className={css.trayHead}
+        />
+      )}
+      <Card className={waiting ? css.raisedWidget : css.traySheet}>
+        {waiting && (
+          <header className={css.raisedHead}>
+            <Icon icon={IconType} />
+            {heading}
+            {menu}
+          </header>
+        )}
         {content}
       </Card>
-    );
-  }
-  return (
-    <Tray className={css.homeTray} data-kind={kind} data-variant="card">
-      <TrayHeader
-        icon={IconType}
-        heading={heading}
-        actions={menu}
-        className={css.trayHead}
-      />
-      <Card className={css.traySheet}>{content}</Card>
     </Tray>
   );
 }

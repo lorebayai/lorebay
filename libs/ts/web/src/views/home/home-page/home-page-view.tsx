@@ -348,31 +348,74 @@ function arrangement(
   template: string,
   quiet: boolean,
   viewer = false,
+  waiting?: LayoutItem,
 ) {
-  function slot(item: LayoutItem) {
+  function slot(item: LayoutItem, column?: number, separated = false) {
     const order = items.indexOf(item) + 1;
     return (
       <div
-        key={item.id}
+        key={`widget-${item.id}`}
         className={css.slot}
         data-layout-kind={item.kind}
         data-layout-size={item.size}
-        style={{ "--reading-order": order } as CSSProperties}
+        data-widget-separated={separated || undefined}
+        style={
+          {
+            "--reading-order": order,
+            "--widget-column": column,
+            "--widget-row": column === undefined ? undefined : 2,
+          } as CSSProperties
+        }
       >
         {render(item)}
       </div>
     );
   }
   if (phone || items.length < 2)
-    return <div className={css.stack}>{items.map(slot)}</div>;
+    return <div className={css.stack}>{items.map((item) => slot(item))}</div>;
   const { columns, tracks } = widgetLanes(items, template, quiet, viewer);
+
+  function lane(
+    items: readonly LayoutItem[],
+    index: number,
+    part: "whole" | "before" | "after",
+  ) {
+    return (
+      <div
+        key={part === "before" ? "before-waiting" : `lane-${String(index)}`}
+        data-column-lane={index}
+        data-widget-separated={
+          (part === "after" && items.length > 0) || undefined
+        }
+        style={
+          {
+            "--widget-column": index + 1,
+            "--widget-row":
+              part === "whole" ? "1 / -1" : part === "before" ? 1 : 3,
+          } as CSSProperties
+        }
+      >
+        {items.map((item) => slot(item))}
+      </div>
+    );
+  }
+
   return (
-    <div className={css.columns} style={{ gridTemplateColumns: tracks }}>
-      {columns.map((column, index) => (
-        <div key={index} data-column-lane={index}>
-          {column.map(slot)}
-        </div>
-      ))}
+    <div
+      className={css.columns}
+      data-waiting-layout={waiting !== undefined || undefined}
+      style={{ gridTemplateColumns: tracks }}
+    >
+      {columns.flatMap((column, index) => {
+        const position = waiting ? column.indexOf(waiting) : -1;
+        if (!waiting || position < 0) return [lane(column, index, "whole")];
+        // A shared parent keeps the retry Figure mounted when Waiting moves across columns.
+        return [
+          position > 0 && lane(column.slice(0, position), index, "before"),
+          slot(waiting, index + 1, position > 0),
+          lane(column.slice(position + 1), index, "after"),
+        ];
+      })}
     </div>
   );
 }
@@ -2282,6 +2325,7 @@ function HomePageContent({
                 layout.trackTemplate ?? layout.id,
                 !hadWaiting,
                 viewer,
+                renderItems.find(({ kind }) => kind === "waiting"),
               )
             )}
             {phone &&

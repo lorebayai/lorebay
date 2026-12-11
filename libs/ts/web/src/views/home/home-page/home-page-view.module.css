@@ -48,7 +48,7 @@
 
 .columns,
 .stack,
-.columns > div {
+.columns > [data-column-lane] {
   display: grid;
   gap: var(--space-lg);
   min-inline-size: 0;
@@ -57,6 +57,22 @@
 
 .columns {
   align-items: start;
+}
+
+@container home (width >= 39rem) {
+  .columns[data-waiting-layout] {
+    grid-template-rows: max-content max-content minmax(0, 1fr);
+    row-gap: 0;
+  }
+
+  .columns[data-waiting-layout] > :is([data-column-lane], .slot) {
+    grid-column: var(--widget-column);
+    grid-row: var(--widget-row);
+  }
+
+  .columns[data-waiting-layout] > [data-widget-separated] {
+    margin-block-start: var(--space-lg);
+  }
 }
 
 .slot {
@@ -443,6 +459,11 @@ button.requestLine:hover {
   min-inline-size: 0;
 }
 
+.flatTray.flatTray {
+  padding: 0;
+  background: none;
+}
+
 .trayHead.trayHead {
   min-block-size: 34px;
   padding-block: 0;
@@ -628,7 +649,7 @@ button.requestLine:hover {
     grid-template-columns: minmax(0, 1fr) !important;
   }
 
-  .columns > div {
+  .columns > [data-column-lane] {
     display: contents;
   }
 
