@@ -390,6 +390,20 @@ function emptySubscription() {
   return () => {};
 }
 
+function matchingControls(container: HTMLElement, control: HTMLElement) {
+  // Control IDs can change when the widget moves from hydration to a portal.
+  const label = control.getAttribute("aria-label") ?? control.textContent;
+  const attributes = ["href", "name", "role", "title", "type"];
+  return Array.from(container.getElementsByTagName(control.localName)).filter(
+    (element): element is HTMLElement =>
+      element instanceof HTMLElement &&
+      (element.getAttribute("aria-label") ?? element.textContent) === label &&
+      attributes.every(
+        (name) => element.getAttribute(name) === control.getAttribute(name),
+      ),
+  );
+}
+
 function HomeArrangement({
   phone,
   items,
@@ -416,11 +430,40 @@ function HomeArrangement({
   });
   // The old slot disconnects the outlet before the new slot attaches it.
   const movingFocus = useRef<HTMLElement | null>(null);
+  const inlineFocus = useRef<{ control: HTMLElement; index: number } | null>(
+    null,
+  );
   const hydrated = useSyncExternalStore(
     emptySubscription,
     () => true,
     () => false,
   );
+
+  const captureInlineFocus = useCallback((inline: HTMLDivElement | null) => {
+    if (!inline) return;
+    return () => {
+      const focused = inline.ownerDocument.activeElement;
+      inlineFocus.current = null;
+      if (focused instanceof HTMLElement && inline.contains(focused)) {
+        inlineFocus.current = {
+          control: focused,
+          index: matchingControls(inline, focused).indexOf(focused),
+        };
+      }
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!hydrated || !outlet) return;
+    const snapshot = inlineFocus.current;
+    inlineFocus.current = null;
+    const document = outlet.ownerDocument;
+    if (snapshot && document.activeElement === document.body) {
+      matchingControls(outlet, snapshot.control)[snapshot.index]?.focus({
+        preventScroll: true,
+      });
+    }
+  }, [hydrated, outlet]);
 
   const attach = useCallback(
     (slot: HTMLDivElement | null) => {
@@ -452,7 +495,14 @@ function HomeArrangement({
       {arrangement(
         phone,
         items,
-        (item) => (item === waiting && hydrated ? null : render(item)),
+        (item) => {
+          if (item !== waiting) return render(item);
+          return hydrated ? null : (
+            <div className={css.waitingOutlet} ref={captureInlineFocus}>
+              {render(item)}
+            </div>
+          );
+        },
         template,
         quiet,
         viewer,
