@@ -178,7 +178,7 @@ function Separated({ items }: { items: readonly ReactNode[] }) {
   return items.map((item, index) => (
     <Fragment key={index}>
       {index > 0 && "\u00a0· "}
-      {item}
+      <bdi>{item}</bdi>
     </Fragment>
   ));
 }
@@ -290,13 +290,17 @@ function RegistrySpaces({
   const [all, setAll] = useState(false);
   const rest = spaces.length - shownSpaces;
   const names = (all ? spaces : spaces.slice(0, shownSpaces)).map(
-    ({ id, name }) => <bdi key={id}>{name}</bdi>,
+    ({ name }) => name,
   );
   return (
     <>
       <Separated items={names} />
-      {private_spaces > 0 &&
-        `${names.length ? ", " : ""}+${number.format(private_spaces)} private`}
+      {private_spaces > 0 && (
+        <>
+          {names.length > 0 && ", "}
+          <bdi>{`+${number.format(private_spaces)} private`}</bdi>
+        </>
+      )}
       {rest > 0 && (
         <>
           {" "}

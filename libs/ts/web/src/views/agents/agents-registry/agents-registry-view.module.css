@@ -74,7 +74,9 @@
 .loadingRow {
   display: grid;
   grid-area: 1 / 2;
-  grid-template-columns: auto repeat(3, minmax(0, 1fr));
+  grid-template-columns:
+    auto minmax(0, 1fr) minmax(0, 0.75fr) minmax(0, 1.4fr)
+    minmax(0, 0.75fr);
   align-items: center;
   gap: var(--space-md);
   min-block-size: 4rem;
