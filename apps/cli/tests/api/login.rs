@@ -3,47 +3,52 @@ use std::os::unix::fs::PermissionsExt;
 
 use serde_json::{Value, json};
 
-use crate::helpers::CREDENTIALS_FILE;
 use crate::helpers::{
-    DeviceSigningIn, Server, assert_private_credentials, assert_success, body, list_items,
+    CREDENTIALS_FILE, DeviceSigningIn, Server, assert_private_credentials, assert_success, body,
+    list_items,
 };
 
 #[tokio::test]
 async fn login_saves_cli_sign_in_when_person_approves() {
-    let server = Server::configured(
-        json!({"bases": {"api": "http://127.0.0.1:0/v2", "mcp": "http://127.0.0.2:7432/mcp"}}),
-    )
-    .await;
-    let login = DeviceSigningIn::start(
-        server
-            .cli(&[
-                "login",
-                &format!("{}/v2", server.url),
-                "--no-browser",
-                "--json",
-            ])
-            .spawn()
-            .unwrap(),
-    )
-    .await;
-    assert_eq!(login.link.path(), "/sign-in/code");
-    server.decide_device(&login, "confirm").await;
-    let output = login.finish().await;
-    assert_success(&output);
-    assert_eq!(body(&output), json!({"detail": "Signed in."}));
-    assert_private_credentials(&server);
-    let credentials = server.credentials();
-    assert_eq!(credentials["bases"]["api"], format!("{}/v2", server.url));
-    assert_eq!(credentials["namespace"], "team");
-    assert_eq!(credentials["bases"]["mcp"], "http://127.0.0.2:7432/mcp");
-    let later = server.run(&["agent", "list", "--json"]).await;
-    assert_success(&later);
-    assert!(list_items(&later).is_empty());
-    for output in [&output, &later] {
-        for key in ["access_token", "refresh_token"] {
-            let secret = credentials[key].as_str().unwrap();
-            assert!(!String::from_utf8_lossy(&output.stdout).contains(secret));
-            assert!(!String::from_utf8_lossy(&output.stderr).contains(secret));
+    for api_host in ["127.0.0.1", "localhost"] {
+        let server = Server::configured(
+            json!({"bases": {"api": format!("http://{api_host}:0/v2"), "mcp": "http://127.0.0.2:7432/mcp"}}),
+        )
+        .await;
+        let input = if api_host == "localhost" {
+            server.url.clone()
+        } else {
+            format!("{}/v2", server.url)
+        };
+        let login = DeviceSigningIn::start(
+            server
+                .cli(&["login", &input, "--no-browser", "--json"])
+                .spawn()
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(login.link.path(), "/sign-in/code");
+        server.decide_device(&login, "confirm").await;
+        let output = login.finish().await;
+        assert_success(&output);
+        assert_eq!(body(&output), json!({"detail": "Signed in."}));
+        assert_private_credentials(&server);
+        let credentials = server.credentials();
+        let api = format!("{}/v2", server.url.replace("127.0.0.1", api_host));
+        assert_eq!(credentials["bases"]["web"], server.url);
+        assert_eq!(credentials["bases"]["api"], api);
+        assert!(!api.contains(":0"));
+        assert_eq!(credentials["namespace"], "team");
+        assert_eq!(credentials["bases"]["mcp"], "http://127.0.0.2:7432/mcp");
+        let later = server.run(&["agent", "list", "--json"]).await;
+        assert_success(&later);
+        assert!(list_items(&later).is_empty());
+        for output in [&output, &later] {
+            for key in ["access_token", "refresh_token"] {
+                let secret = credentials[key].as_str().unwrap();
+                assert!(!String::from_utf8_lossy(&output.stdout).contains(secret));
+                assert!(!String::from_utf8_lossy(&output.stderr).contains(secret));
+            }
         }
     }
 }

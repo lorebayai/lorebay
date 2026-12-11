@@ -447,7 +447,7 @@ pub(super) struct Proxy {
     pub(super) server: Server,
     url: String,
     pub(super) fault: Arc<AtomicU8>,
-    calls: Arc<AtomicUsize>,
+    pub(super) calls: Arc<AtomicUsize>,
     refreshes: Arc<AtomicUsize>,
     requests: Arc<Mutex<Vec<Value>>>,
     task: JoinHandle<()>,

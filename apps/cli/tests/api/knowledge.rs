@@ -1,19 +1,17 @@
-use crate::helpers::{
-    assert_changed_history, assert_key_deletion, assert_keyword_conflict,
-    assert_old_knowledge_version, assert_single_knowledge_entry, output_args,
-};
 use std::fs;
 
 use serde_json::json;
 
 use crate::helpers::{
-    SECOND_USERNAME, assert_cancelled, assert_content_file_limits, assert_empty_knowledge_search,
-    assert_history_pages, assert_key_history, assert_knowledge_error,
-    assert_knowledge_prefix_pages, assert_other_content_sources, assert_rollback_content,
-    assert_rollback_refusals, assert_success, assert_usage, assert_version_usage,
-    assert_viewer_reads_history, assert_viewer_reads_knowledge, body, confirm_deletion,
-    content_input, create_entry, knowledge_context, knowledge_json, knowledge_key, pages,
-    piped_yes, read_entry_version, rollback_second_version, show_entry,
+    SECOND_USERNAME, assert_cancelled, assert_changed_history, assert_content_file_limits,
+    assert_empty_knowledge_search, assert_history_pages, assert_key_deletion, assert_key_history,
+    assert_keyword_conflict, assert_knowledge_error, assert_knowledge_prefix_pages,
+    assert_old_knowledge_version, assert_other_content_sources, assert_rollback_content,
+    assert_rollback_refusals, assert_single_knowledge_entry, assert_success, assert_usage,
+    assert_version_usage, assert_viewer_reads_history, assert_viewer_reads_knowledge, body,
+    confirm_deletion, content_input, create_entry, knowledge_context, knowledge_json,
+    knowledge_key, output_args, pages, piped_yes, read_entry_version, rollback_second_version,
+    show_entry,
 };
 
 #[tokio::test]
@@ -136,10 +134,6 @@ async fn knowledge_change_renames_entry() {
     let mut expected = entry;
     expected["name"] = json!(name);
     assert_eq!(body(&renamed), expected);
-    assert_eq!(
-        show_entry(&server, &space, &knowledge_key(1)).await,
-        expected
-    );
     assert_eq!(
         show_entry(&server, &space, &knowledge_key(1)).await,
         expected
@@ -569,13 +563,9 @@ async fn knowledge_show_prints_old_version() {
         ],
     )
     .await;
-    for entry in [&*key] {
-        assert_eq!(
-            read_entry_version(&server, &space, entry, 1).await,
-            original
-        );
-        assert_eq!(show_entry(&server, &space, entry).await, changed);
-    }
+    assert_eq!(read_entry_version(&server, &space, &key, 1).await, original);
+    assert_eq!(show_entry(&server, &space, &key).await, changed);
+
     assert_old_knowledge_version(&server, &space, original, changed).await;
 }
 
@@ -657,27 +647,25 @@ async fn knowledge_rollback_fails_with_server_error_when_caller_is_contributor()
             .await,
     );
     for mode in ["human", "json"] {
-        for entry in [&*knowledge_key(1)] {
-            let output = server
-                .run_as(
-                    SECOND_USERNAME,
-                    &output_args(
-                        mode,
-                        &[
-                            "knowledge",
-                            "rollback",
-                            entry,
-                            "--space",
-                            &space,
-                            "1",
-                            "--version",
-                            "1",
-                        ],
-                    ),
-                )
-                .await;
-            assert_knowledge_error(&output, mode, "access.role_not_allowed");
-        }
+        let output = server
+            .run_as(
+                SECOND_USERNAME,
+                &output_args(
+                    mode,
+                    &[
+                        "knowledge",
+                        "rollback",
+                        &knowledge_key(1),
+                        "--space",
+                        &space,
+                        "1",
+                        "--version",
+                        "1",
+                    ],
+                ),
+            )
+            .await;
+        assert_knowledge_error(&output, mode, "access.role_not_allowed");
     }
     assert_eq!(
         show_entry(&server, &space, &knowledge_key(1)).await,

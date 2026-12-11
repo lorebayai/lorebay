@@ -4,7 +4,7 @@ use std::thread;
 
 use lorebay_testkit::database::{PostgresDatabase, postgres};
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child as ServerChild, Command as ServerCommand, Output, Stdio};
 use std::time::Duration;
 use tokio::runtime::Builder;
@@ -127,14 +127,10 @@ impl Server {
             let path = directory.path().join("server.json");
             fs::write(&path, config.to_string()).unwrap();
             let mut process = Daemon::start(&directory);
-            if ready(
-                &client,
-                &format!("{url}{api_prefix}"),
-                &mut process,
-                &username,
-            )
-            .await
-            {
+            let api = config["bases"]["api"]
+                .as_str()
+                .map_or_else(|| format!("{url}{api_prefix}"), str::to_owned);
+            if ready(&client, &api, &mut process, &username).await {
                 return Self {
                     client,
                     directory,
@@ -155,8 +151,12 @@ impl Server {
     }
 
     pub fn credentials(&self) -> Value {
+        self.credentials_at(&self.home())
+    }
+
+    pub fn credentials_at(&self, home: &Path) -> Value {
         let saved: Value =
-            serde_json::from_slice(&fs::read(self.home().join(CREDENTIALS_FILE)).unwrap()).unwrap();
+            serde_json::from_slice(&fs::read(home.join(CREDENTIALS_FILE)).unwrap()).unwrap();
         saved["sign_ins"]
             .as_array()
             .unwrap()

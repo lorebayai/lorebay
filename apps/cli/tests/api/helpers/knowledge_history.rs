@@ -315,9 +315,7 @@ pub async fn assert_changed_history(server: &Server, space: &str, mut versions: 
         .await;
         versions.push(next);
     }
-    for entry in [&*knowledge_key(1)] {
-        assert_history_pages(server, space, entry, &versions).await;
-    }
+    assert_history_pages(server, space, &knowledge_key(1), &versions).await;
 }
 
 pub async fn assert_key_deletion(server: &Server, space: &str) {
@@ -367,10 +365,9 @@ pub async fn assert_old_knowledge_version(
     assert!(!text.contains('\u{1b}'));
     let deleted = knowledge_json(server, &["delete", &key, "--space", space, "--yes"]).await;
     assert_eq!(deleted["version"], 3);
-    for entry in [&*key] {
-        assert_eq!(read_entry_version(server, space, entry, 3).await, deleted);
-        assert_eq!(read_entry_version(server, space, entry, 1).await, original);
-    }
+    assert_eq!(read_entry_version(server, space, &key, 3).await, deleted);
+    assert_eq!(read_entry_version(server, space, &key, 1).await, original);
+
     let deletion = server
         .run(&[
             "knowledge",

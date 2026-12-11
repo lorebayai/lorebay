@@ -1,19 +1,19 @@
-use crate::network::Proxy;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
-use tokio::net::TcpListener;
-use tokio::time::timeout;
 
 use reqwest::StatusCode;
 use serde_json::Value;
+use tokio::net::TcpListener;
+use tokio::time::timeout;
 
 use crate::helpers::{
-    AGENT_FILE_BYTES, SECOND_USERNAME, Server, assert_success, body, create, file_key, output_args,
-    space_path, task_with_agent_files,
+    AGENT_FILE_BYTES, SECOND_USERNAME, Server, assert_success, assert_usage, body, create,
+    file_key, output_args, space_path, task_with_agent_files,
 };
+use crate::network::Proxy;
 
 #[tokio::test]
 async fn agent_file_download_saves_authenticated_uploaded_bytes() {
@@ -39,7 +39,7 @@ async fn agent_file_download_saves_authenticated_uploaded_bytes() {
     let directory = server.directory.path().join("downloads");
     fs::create_dir(&directory).unwrap();
     assert_download_targets(server, &space, file, &directory).await;
-    assert_download_destinations(server, &space, file, &directory).await;
+    assert_download_destinations(&proxy, &space, file, &directory).await;
     assert_download_names(&proxy, &space, file, &directory).await;
     assert_download_failures(&proxy, &space, key, &directory).await;
     assert_download_redirect(&proxy, &space, key, &directory).await;
@@ -139,12 +139,28 @@ async fn assert_download_targets(server: &Server, space: &str, file: &Value, dir
     clippy::unwrap_used,
     reason = "The scenario validates complete downloaded bytes and file safety."
 )]
-async fn assert_download_destinations(
-    server: &Server,
-    space: &str,
-    file: &Value,
-    directory: &Path,
-) {
+async fn assert_download_destinations(proxy: &Proxy, space: &str, file: &Value, directory: &Path) {
+    let server = &proxy.server;
+    let regular = directory.join("regular-file");
+    fs::write(&regular, b"keep bytes").unwrap();
+    for invalid in [directory.join("missing"), regular] {
+        let before = proxy.calls.load(Ordering::SeqCst);
+        assert_usage(
+            &server
+                .run(&[
+                    "file",
+                    "download",
+                    file["key"].as_str().unwrap(),
+                    "--space",
+                    space,
+                    "--to",
+                    invalid.to_str().unwrap(),
+                    "--json",
+                ])
+                .await,
+        );
+        assert_eq!(proxy.calls.load(Ordering::SeqCst), before);
+    }
     let key = file["key"].as_str().unwrap();
     let name = file["file_name"].as_str().unwrap();
     for mode in ["human", "json"] {
