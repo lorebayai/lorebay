@@ -29,7 +29,7 @@ import { Tray, TrayHeader } from "@lorebay/ui/tray";
 import { Receipt, type DecisionReceipt } from "@lorebay/ui/waiting-card";
 import { widgetTint } from "@lorebay/ui/widget-content";
 import { ChevronRight, Ellipsis, X } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { catalog, type WidgetKind } from "./catalog";
 import css from "./home-page-view.module.css";
 import type { HomeContributor, HomeSpace } from "./model";
@@ -107,7 +107,9 @@ export function WidgetOptions({
             >
               <MenuRadioItem value="">All spaces</MenuRadioItem>
               {savedScopes.length > 1 && (
-                <MenuRadioItem value={savedChoice}>Saved spaces</MenuRadioItem>
+                <MenuRadioItem value={savedChoice}>
+                  Saved spaces · {savedScopes.length}
+                </MenuRadioItem>
               )}
               {spaces.map(({ id, name }) => (
                 <MenuRadioItem value={id} key={id}>
@@ -187,11 +189,14 @@ export function WidgetCard({
   preview?: boolean;
 }) {
   const IconType = catalog[kind].icon;
+  const titled = useRef<HTMLHeadingElement>(null);
   const [hasFailed, setHasFailed] = useState(false);
   if (onRetry && !hasFailed) setHasFailed(true);
   const showFailure = Boolean(onRetry) || loading;
   const heading = (
     <h2
+      ref={titled}
+      tabIndex={-1}
       className={css.widgetTitle}
       aria-label={kind === "pinned" && onOpen && !preview ? title : undefined}
     >
@@ -243,7 +248,12 @@ export function WidgetCard({
               trailingIcon={X}
               disabled={!onClear}
               aria-label={`Clear ${spaces.find(({ id }) => id === scope)?.name ?? scope} filter`}
-              onClick={() => onClear?.(scope)}
+              onClick={({ currentTarget: chip }) => {
+                const next =
+                  chip.nextElementSibling ?? chip.previousElementSibling;
+                (next instanceof HTMLElement ? next : titled.current)?.focus();
+                onClear?.(scope);
+              }}
             >
               {spaces.find(({ id }) => id === scope)?.name ?? scope}
             </Button>

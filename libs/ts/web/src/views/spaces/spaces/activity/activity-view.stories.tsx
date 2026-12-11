@@ -37,12 +37,6 @@ export const Earlier: Story = {
   args: { state: "earlier", activity: true },
 };
 
-export const EarlierPhone: Story = {
-  name: "Earlier on a phone",
-  args: { state: "earlier", phone: true, activity: true },
-  globals: { viewport: { value: "phone", isRotated: false } },
-};
-
 export const Empty: Story = {
   name: "Nothing happened yet",
   args: { state: "empty", activity: true },

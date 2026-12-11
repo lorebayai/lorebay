@@ -41,9 +41,17 @@ export const Earlier: Story = {
   ...story("earlier"),
   name: "Earlier",
 };
-export const EarlierPhone: Story = {
-  ...story("earlier", true),
-  name: "Earlier · phone",
+export const EarlierLoading: Story = {
+  ...story("earlier-loading"),
+  name: "Earlier loading",
+};
+export const EarlierFailed: Story = {
+  ...story("earlier-failed"),
+  name: "Earlier failed",
+};
+export const EarlierEnd: Story = {
+  ...story("earlier-end"),
+  name: "The end of Earlier",
 };
 export const Empty: Story = {
   ...story("empty"),

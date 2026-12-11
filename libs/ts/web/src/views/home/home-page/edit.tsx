@@ -69,6 +69,7 @@ const categoryNames = new Map(
 
 export function EditBar({
   layoutChanged,
+  error,
   onSave,
   onCancel,
   onReset,
@@ -76,6 +77,8 @@ export function EditBar({
   onGallery,
 }: {
   layoutChanged?: boolean;
+  /** Why the last save didn't land. */
+  error?: string;
   onSave: () => void;
   onCancel: () => void;
   onReset: () => void;
@@ -114,6 +117,11 @@ export function EditBar({
           {labels.save}
         </Button>
       </div>
+      {error && (
+        <Notice className={css.layoutConflict} tone="danger" role="alert">
+          {error}
+        </Notice>
+      )}
       {layoutChanged && (
         <Notice className={css.layoutConflict} tone="warning" role="alert">
           Your Home changed on another device. Look it over and save again.

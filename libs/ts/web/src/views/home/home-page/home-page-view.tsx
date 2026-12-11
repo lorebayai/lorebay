@@ -40,6 +40,7 @@ import {
 import { IconButton } from "@lorebay/ui/icon-button";
 import { HomeGoals as GoalList } from "@lorebay/ui/goals";
 import { Link } from "@lorebay/ui/link";
+import { Notice } from "@lorebay/ui/notice";
 import { PageHeader } from "@lorebay/ui/page-header";
 import { Pagination } from "@lorebay/ui/pagination";
 import { HomeSinceYouLooked } from "@lorebay/ui/since-you-looked";
@@ -2053,11 +2054,6 @@ function HomePageContent({
 
   return (
     <>
-      {actionError && (
-        <p role="alert" className={css.actionError}>
-          {actionError}
-        </p>
-      )}
       <div
         ref={page}
         className={unavailable ? undefined : css.page}
@@ -2184,6 +2180,11 @@ function HomePageContent({
               </header>
             )}
 
+            {actionError && !activeEdit && (
+              <Notice tone="danger" role="alert">
+                {actionError}
+              </Notice>
+            )}
             {offline && <OfflineNotice onRetry={onRefresh} />}
             {state === "stale" && (
               <OfflineNotice onRetry={onRefresh}>
@@ -2323,11 +2324,15 @@ function HomePageContent({
               <>
                 <EditBar
                   layoutChanged={editing.layoutChanged}
+                  error={actionError}
                   onSave={() => {
                     const draft = editDraft(editing.layout);
                     writeLayout(() => draft, editing.onSave, "save");
                   }}
-                  onCancel={editing.onCancel}
+                  onCancel={() => {
+                    setActionError(undefined);
+                    editing.onCancel();
+                  }}
                   onReset={() => {
                     editing.onReset(editDraft(editing.layout));
                   }}
