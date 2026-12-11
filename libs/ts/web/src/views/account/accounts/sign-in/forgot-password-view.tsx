@@ -106,12 +106,14 @@ export type RecoveryEmailSentViewProps = {
 };
 
 export function RecoveryEmailSentView({
-  challenge,
+  challenge: check,
   onSignIn,
   resend,
   signInHref,
 }: RecoveryEmailSentViewProps) {
   const resendId = useId();
+  // Once the link is sent again nothing waits for the check, so it has nothing to say.
+  const challenge = resend?.status === "sent" ? undefined : check;
 
   return (
     <EmailSentView
@@ -131,7 +133,7 @@ export function RecoveryEmailSentView({
         refusal: resend?.failed ? { message: retryMessage } : undefined,
         next: resendId,
       })}
-      before={challenge && <ChallengeStatus challenge={challenge} />}
+      before={resend && <ChallengeStatus challenge={challenge} />}
       after={
         signInHref !== null &&
         (signInHref || onSignIn) && (

@@ -20,6 +20,7 @@ type WidgetOptions = {
   callback: (token: string) => void;
   "error-callback": () => void;
   "expired-callback": () => void;
+  "before-interactive-callback"?: () => void;
   "response-field"?: boolean;
   appearance?: "interaction-only";
 };
@@ -86,19 +87,25 @@ export function BotCheck({
   delivery,
   answer,
   onChallenge,
+  onRetry,
 }: {
   config: BotCheckConfig;
   delivery?: ChallengeDelivery;
   answer: unknown;
-  /** Reports a check the page must show; a first check that runs unseen reports nothing. */
+  /** Reports a check the page must show; a first run, or a check that asks the person, reports nothing. */
   onChallenge: (challenge: AuthChallenge | undefined) => void;
+  /** Gives the answer whose check runs again: what it said about the check is out of date. */
+  onRetry: (answer: unknown) => void;
 }) {
   const { provider, site_key: siteKey } = config;
   const container = useRef<HTMLDivElement>(null);
   const [attempt, setAttempt] = useState(0);
   const [token, setToken] = useState<{ value: string; answer: unknown }>();
   const [failure, setFailure] = useState<{ answer: unknown }>();
-  const [retried, setRetried] = useState<{ answer: unknown }>();
+  const [retried, setRetried] = useState<{
+    answer: unknown;
+    asking?: boolean;
+  }>();
 
   const { nonce, softNavigation = false } = delivery ?? {};
 
@@ -117,6 +124,14 @@ export function BotCheck({
       setToken(undefined);
       setFailure({ answer });
     }
+    function ask() {
+      if (active) setRetried((retry) => retry && { ...retry, asking: true });
+    }
+    function renew() {
+      if (!active) return;
+      setToken(undefined);
+      setRetried(undefined);
+    }
 
     void load(provider, providerNonce)
       .then((sdk) => {
@@ -129,8 +144,10 @@ export function BotCheck({
             setFailure(value ? undefined : { answer });
           },
           "error-callback": fail,
-          "expired-callback": fail,
+          // Turnstile renews an expired token itself; hCaptcha needs the person again.
+          "expired-callback": provider === "turnstile" ? renew : fail,
           ...(provider === "turnstile" && {
+            "before-interactive-callback": ask,
             "response-field": false,
             appearance: "interaction-only",
           }),
@@ -140,6 +157,8 @@ export function BotCheck({
           else sdk.reset(id);
           node.replaceChildren();
         };
+        // hCaptcha's box always asks the person, and no callback says so.
+        if (provider === "hcaptcha") ask();
       })
       .catch(fail);
 
@@ -156,8 +175,10 @@ export function BotCheck({
   const failed = failure !== undefined && failure.answer === answer;
   let state: AuthChallenge["state"] | undefined;
   if (failed || !canRun) state = "failed";
-  else if (retried !== undefined && retried.answer === answer)
-    state = passed ? "ready" : "checking";
+  else if (retried !== undefined && retried.answer === answer) {
+    if (passed) state = "ready";
+    else if (!retried.asking) state = "checking";
+  }
 
   useEffect(() => {
     onChallenge(
@@ -169,11 +190,12 @@ export function BotCheck({
               setFailure(undefined);
               setRetried({ answer });
               setAttempt((previous) => previous + 1);
+              onRetry(answer);
             }
           : undefined,
       },
     );
-  }, [answer, canRun, onChallenge, state]);
+  }, [answer, canRun, onChallenge, onRetry, state]);
 
   useEffect(
     () => () => {
@@ -184,7 +206,11 @@ export function BotCheck({
 
   return (
     <>
-      <div key={attempt} ref={container} />
+      <div
+        key={attempt}
+        ref={container}
+        data-check-open={!passed || undefined}
+      />
       {passed && <input type="hidden" name="botCheck" value={token.value} />}
       <noscript>
         <AccountAlert

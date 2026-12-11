@@ -44,13 +44,17 @@ export function DocumentContinuation({
 
 export function refusalNotice(
   result: AuthState<unknown, unknown> | null,
+  /** The answer whose security check the person ran again. */
+  retried?: unknown,
 ): AccountNotice | undefined {
   if (!result || result.ok || result.fields) return undefined;
   if (result.code === "bot_check.failed")
-    return {
-      message: result.detail ?? securityCheckMessage,
-      securityCheck: true,
-    };
+    return result === retried
+      ? undefined
+      : {
+          message: result.detail ?? securityCheckMessage,
+          securityCheck: true,
+        };
   return { message: result.detail ?? retryMessage };
 }
 

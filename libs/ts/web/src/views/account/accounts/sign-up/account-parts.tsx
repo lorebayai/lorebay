@@ -177,7 +177,14 @@ function RetryLink({
     return () => {
       if (document.activeElement !== node) return;
       // Until this commit ends, the next button can be disabled or about to leave with its page.
-      queueMicrotask(() => document.getElementById(next)?.focus());
+      queueMicrotask(() => {
+        const box = document.querySelector<HTMLElement>(
+          "[data-check-open] iframe",
+        );
+        box?.focus();
+        if (!box || document.activeElement !== box)
+          document.getElementById(next)?.focus();
+      });
     };
   }, [next]);
 
@@ -190,15 +197,19 @@ function RetryLink({
 
 export function ChallengeStatus({ challenge }: { challenge?: AuthChallenge }) {
   const state = challenge?.state;
-  const [last, setLast] = useState({ state, retryFailed: false });
-  if (last.state !== state)
+  const [last, setLast] = useState<{
+    state: typeof state;
+    retryFailed: boolean;
+  }>();
+  if (last?.state !== state)
     setLast({
       state,
       // The notice is an alert, so it already reads out a failure that brings it in.
-      retryFailed: last.state === "checking" && state === "failed",
+      retryFailed: last?.state === "checking" && state === "failed",
     });
 
-  if (!state) return null;
+  // Once shown it stays: a live region reads out only words that go into it later.
+  if (!last) return null;
   const unseen =
     state === "checking"
       ? "Checking…"

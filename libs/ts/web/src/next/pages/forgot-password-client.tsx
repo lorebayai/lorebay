@@ -47,12 +47,14 @@ export function ForgotPasswordClient({
   const email = result?.draft?.email;
   useEntryDraft(email, setEntryEmail);
   const [challenge, setChallenge] = useState<AuthChallenge>();
+  const [retried, setRetried] = useState<unknown>();
   const challengeField = botCheck && (
     <BotCheck
       config={botCheck}
       delivery={delivery}
       answer={result}
       onChallenge={setChallenge}
+      onRetry={setRetried}
     />
   );
 
@@ -98,7 +100,7 @@ export function ForgotPasswordClient({
                       result.resend === "failed" &&
                       // The check's own state is newer than the server's answer about it.
                       !(
-                        challenge?.onRetry &&
+                        (challenge?.onRetry || result === retried) &&
                         !result.ok &&
                         result.code === "bot_check.failed"
                       ),
@@ -113,7 +115,7 @@ export function ForgotPasswordClient({
           entry={{ ...entry, email: email ?? entryEmail }}
           error={result?.fields?.email}
           busy={pending}
-          notice={refusalNotice(result)}
+          notice={refusalNotice(result, retried)}
           signInHref={signInHref}
           onSignIn={
             signInHref
