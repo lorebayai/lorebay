@@ -170,7 +170,7 @@ async fn agent_revoke_sends_no_request_body() {
 }
 
 #[tokio::test]
-async fn agent_list_requires_new_login_when_refresh_response_was_lost() {
+async fn agent_list_recovers_when_refresh_response_was_lost() {
     let proxy = Proxy::start().await;
     proxy.login().await;
     let mut saved = proxy.server.credentials();
@@ -183,11 +183,13 @@ async fn agent_list_requires_new_login_when_refresh_response_was_lost() {
     assert_eq!(proxy.refreshes.load(Ordering::SeqCst), 1);
     assert!(before == fs::read(proxy.server.home().join(CREDENTIALS_FILE)).unwrap());
     let retry = proxy.server.run(&["agent", "list", "--json"]).await;
-    assert_eq!(retry.status.code(), Some(3));
+    assert_success(&retry);
     assert_eq!(proxy.refreshes.load(Ordering::SeqCst), 2);
-    assert!(!proxy.server.home().join(CREDENTIALS_FILE).exists());
-    let error: Value = serde_json::from_slice(&retry.stderr).unwrap();
-    assert_eq!(error["code"], "invalid_grant");
+    let after = fs::read(proxy.server.home().join(CREDENTIALS_FILE)).unwrap();
+    assert_ne!(after, before);
+    let again = proxy.server.run(&["agent", "list", "--json"]).await;
+    assert_success(&again);
+    assert_eq!(proxy.refreshes.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]
