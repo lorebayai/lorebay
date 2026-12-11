@@ -142,6 +142,7 @@ export function BotCheck({
     }
     function renew() {
       if (!active) return;
+      asked = false;
       setToken(undefined);
       setRetried(undefined);
     }
