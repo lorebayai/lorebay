@@ -69,7 +69,33 @@ to a person who has two-step sign-in on, for every way of signing in but a
 passkey. The field takes a code as the account store gives it. Continue
 runs when the last digit arrives, then the original destination opens.
 
-Story: Sign in, the second step.
+Stories: Sign in, the second step · No code typed.
+
+## Set up a new authenticator
+
+A person who signed in with a backup code sets the authenticator app up
+again before the destination opens. A computer shows the QR code and the
+key. A phone leads with the link that opens the app, then the key, and
+keeps the QR code closed. A setup with no app link shows the key alone. A
+refused code keeps the setup.
+
+- Signed in with a backup code
+- New authenticator
+- New authenticator on a phone
+- New authenticator, wrong code
+- New authenticator, no code typed on a phone
+- New authenticator, the key alone
+- New authenticator, the key alone on a phone
+
+## Save your backup codes
+
+The new codes are shown once, in two columns, with Copy and Download under
+them. I saved them opens the destination. Without script, the page shows
+the codes and I saved them.
+
+- New backup codes
+- New backup codes on a phone
+- New backup codes without script
 
 ## Account deleted
 

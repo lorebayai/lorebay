@@ -9,3 +9,4 @@ Its states, in [the wireframes](wireframes.md):
 - [Type the code](wireframes.md#type-the-code)
 - [The code lapsed or doesn't match](wireframes.md#the-code-lapsed-or-doesnt-match)
 - [The CLI is signed in](wireframes.md#the-cli-is-signed-in)
+- [The CLI sign-in was canceled](wireframes.md#the-cli-sign-in-was-canceled)
