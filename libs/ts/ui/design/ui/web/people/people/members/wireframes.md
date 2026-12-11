@@ -25,6 +25,14 @@ Stories in Storybook
 - Member details on a phone
 - Former member
 - Former member on a phone
+- Former members shown
+- Former members shown on a phone
+- A member with many agents
+- A member with many agents on a phone
+
+"Current and former" adds former members to the list, each with when they
+left or were removed. On a phone, the role and former members sit inside
+Filters, beside the search.
 
 ## The head of Members
 
@@ -44,6 +52,32 @@ read access and shows the effects of the change before Jordan confirms.
 Storybook: Remove a member · Remove a member with no work · Give a role that caps Space roles.
 
 Phone confirmation states: Remove a member · Remove a member with no work · Give a role that caps Space roles.
+
+Each agent is one entry, with what stops for it under its name.
+
+Storybook: Remove a member with many effects.
+
+## A change and its answer
+
+A role change keeps its answer beside the role: on its way, saved, refused
+in the server's own words, or unanswered. A removal keeps its answer in the
+confirmation, which stays open until the server replies. After a change
+with no answer, the role and Remove both stay locked while the record is
+open. After a removal, the record stays open as a former member's.
+
+Storybook: A role change on its way · A role change saved · A role change
+refused · A role change with no answer · A removal being checked · A
+removal that couldn't be checked · A removal refused · A removal with no
+answer.
+
+## Members that load or fail
+
+The title and the filters stay while the list loads or fails. An opened
+record loads and fails inside its own panel, with its Back in place.
+
+Storybook: Loading · Members can't load · Members can't load on a phone · A
+record loading · A record loading on a phone · A record can't load · A
+record can't load on a phone.
 
 ## Org settings on a phone
 

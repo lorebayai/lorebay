@@ -6,54 +6,67 @@ import {
   type ConfirmDialogSection,
 } from "@lorebay/ui/confirm-dialog";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
+import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
+import { Fragment } from "react";
 import { counted, peopleText, type RemovalImpact } from "./model";
 import styles from "./members.module.css";
 
 type EffectRow = NonNullable<ConfirmDialogSection["rows"]>[number];
+type AgentEffects = NonNullable<RemovalImpact["agents"]>[number];
+
+function agentCounts({
+  pursuits,
+  tasks,
+  plannedTasks,
+  taskRequests,
+}: AgentEffects) {
+  return [
+    pursuits && `${counted(pursuits, "pursuit")} released`,
+    tasks && `${counted(tasks, "task")} canceled`,
+    plannedTasks &&
+      `${counted(plannedTasks, "planned task")} returned to Planned`,
+    taskRequests && `${counted(taskRequests, "task request")} withdrawn`,
+  ].flatMap((count) =>
+    // A number stays on its noun's line.
+    count ? [count.replace(" ", "\u00a0")] : [],
+  );
+}
 
 function stoppedEffects(impact: RemovalImpact) {
-  const rows: EffectRow[] = [];
-  for (const {
-    agent,
-    pursuits,
-    tasks,
-    plannedTasks,
-    taskRequests,
-  } of impact.agents ?? []) {
-    rows.push([
+  const rows: EffectRow[] = (impact.agents ?? []).map((effects) => {
+    const { agent } = effects;
+    const counts = agentCounts(effects);
+    return [
       <span className={styles.effectAgent} key={agent.id}>
         <AgentFace agent={agent} size="compact" />
-        <strong>
-          {peopleText(agent.name)}
-          {agent.harness && (
-            <HarnessLogo harness={agent.harness} presentation="nested" />
+        <span>
+          <strong>
+            {peopleText(agent.name)}
+            {agent.harness && (
+              <>
+                {" "}
+                <HarnessLogo harness={agent.harness} presentation="nested" />
+              </>
+            )}
+          </strong>
+          {counts.length > 0 && (
+            <span className={styles.effectCounts}>
+              <bdi dir="ltr">
+                {counts.map((count, index) => (
+                  <Fragment key={count}>
+                    {index > 0 && ", "}
+                    <span>{count}</span>
+                  </Fragment>
+                ))}
+              </bdi>
+            </span>
           )}
-        </strong>
+        </span>
       </span>,
       "Disconnected",
       agent.id,
-    ]);
-    if (pursuits)
-      rows.push([
-        counted(pursuits, "pursuit"),
-        "Released",
-        `${agent.id}-pursuits`,
-      ]);
-    if (tasks)
-      rows.push([counted(tasks, "task"), "Canceled", `${agent.id}-tasks`]);
-    if (plannedTasks)
-      rows.push([
-        counted(plannedTasks, "planned task"),
-        "Returns to Planned",
-        `${agent.id}-planned`,
-      ]);
-    if (taskRequests)
-      rows.push([
-        counted(taskRequests, "task request"),
-        "Withdrawn",
-        `${agent.id}-requests`,
-      ]);
-  }
+    ];
+  });
   if (impact.tokens)
     rows.push([counted(impact.tokens, "personal token"), "Ends"]);
   if (impact.cliSignIns)
@@ -62,7 +75,7 @@ function stoppedEffects(impact: RemovalImpact) {
   if (impact.privateTasks?.tasks)
     rows.push([
       `${counted(impact.privateTasks.tasks, "task")} in ${counted(impact.privateTasks.spaces, "private space")}`,
-      "Ends",
+      "Canceled",
     ]);
   return rows;
 }
@@ -71,7 +84,7 @@ export function MemberEffects({
   name,
   organization,
   impact,
-  failure,
+  outcome,
   onClose,
   onConfirm,
   finalFocus,
@@ -79,9 +92,10 @@ export function MemberEffects({
   name: string;
   organization: string;
   impact: RemovalImpact;
-  failure?: string;
+  outcome?: WriteOutcome;
   onClose: () => void;
-  onConfirm: () => void;
+  /** Resolves with whether the person was removed; the dialog stays open until then. */
+  onConfirm: () => Promise<boolean>;
   finalFocus: () => HTMLElement | null;
 }) {
   const access = `${peopleText(name)} loses access to ${peopleText(organization)}.`;
@@ -142,15 +156,7 @@ export function MemberEffects({
       {...(sections.length > 1
         ? { variant: "counted-effects", sections }
         : { variant: "with-consequences" })}
-      description={
-        failure ? (
-          <span className={styles.removalRefusal} role="alert">
-            {failure}
-          </span>
-        ) : sections.length === 1 ? (
-          access
-        ) : undefined
-      }
+      description={sections.length === 1 ? access : undefined}
       open
       presentation="dialog"
       layout="sectioned"
@@ -158,12 +164,18 @@ export function MemberEffects({
       title={`Remove ${peopleText(name)} from ${peopleText(organization)}?`}
       cancelLabel={`Keep ${peopleText(name)}`}
       confirmLabel={`Remove ${peopleText(name)}`}
-      confirmDisabled={Boolean(failure)}
+      confirmDisabled={outcome?.kind === "unknown"}
+      confirmLoading={outcome?.kind === "pending"}
       finalFocus={finalFocus}
       onOpenChange={(open, details) => {
         if (!open && details.reason !== "action") onClose();
       }}
-      onConfirm={onConfirm}
-    />
+      onConfirm={async () => {
+        // A rejected action keeps the dialog open.
+        if (!(await onConfirm())) throw new Error("The person wasn't removed.");
+      }}
+    >
+      <OutcomeLine outcome={outcome} className={styles.removalAnswer} />
+    </ConfirmDialog>
   );
 }

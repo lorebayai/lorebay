@@ -54,9 +54,7 @@ export const MemberDetailsOnAPhone: Story = {
   args: { ...MemberDetails.args, phone: true },
   globals: phone,
   play: async ({ canvas }) => {
-    await expect(
-      canvas.getByText("Change roles and remove members on a computer."),
-    ).toBeVisible();
+    await expect(canvas.getByText("Change on a computer")).toBeVisible();
     await expect(canvas.queryByRole("button", { name: "Remove" })).toBeNull();
   },
 };
@@ -99,10 +97,10 @@ export const RemoveMember: Story = {
     ).toBeVisible();
     for (const effect of [
       "Quill",
-      "1 pursuit",
-      "1 task",
-      "1 planned task",
-      "1 task request",
+      "1 pursuit released",
+      "1 task canceled",
+      "1 planned task returned to Planned",
+      "1 task request withdrawn",
       "1 goal · Launch FAQ",
       "1 request · Crew copy review",
     ]) {
@@ -173,10 +171,29 @@ export const OfflineOnAPhone: Story = {
   globals: phone,
 };
 
-export const Loading: Story = { args: { state: "loading" } };
+export const Loading: Story = { args: { state: "list-loading" } };
 export const LoadingOnAPhone: Story = {
   name: "Loading on a phone",
-  args: { state: "loading", phone: true },
+  args: { ...Loading.args, phone: true },
+  globals: phone,
+};
+
+export const LoadFailed: Story = {
+  name: "Members can’t load",
+  args: { state: "list-failed" },
+};
+export const LoadFailedOnAPhone: Story = {
+  name: "Members can’t load on a phone",
+  args: { ...LoadFailed.args, phone: true },
+  globals: phone,
+};
+export const FormerAmongMembers: Story = {
+  name: "Former members shown",
+  args: { state: "former" },
+};
+export const FormerAmongMembersOnAPhone: Story = {
+  name: "Former members shown on a phone",
+  args: { ...FormerAmongMembers.args, phone: true },
   globals: phone,
 };
 export const NotFound: Story = {
@@ -250,4 +267,68 @@ export const WorstCaseDetailsOnAPhone: Story = {
   name: "A long member name on a phone",
   args: { ...WorstCaseDetails.args, phone: true },
   globals: phone,
+};
+
+export const RecordLoading: Story = {
+  name: "A record loading",
+  args: { state: "record-loading", addressedUsername: "priya" },
+};
+export const RecordLoadingOnAPhone: Story = {
+  name: "A record loading on a phone",
+  args: { ...RecordLoading.args, phone: true },
+  globals: phone,
+};
+export const RecordFailed: Story = {
+  name: "A record can’t load",
+  args: { state: "record-failed", addressedUsername: "priya" },
+};
+export const RecordFailedOnAPhone: Story = {
+  name: "A record can’t load on a phone",
+  args: { ...RecordFailed.args, phone: true },
+  globals: phone,
+};
+export const ManyAgents: Story = {
+  name: "A member with many agents",
+  args: { state: "many-agents", addressedUsername: "miles" },
+};
+export const ManyAgentsOnAPhone: Story = {
+  name: "A member with many agents on a phone",
+  args: { ...ManyAgents.args, phone: true },
+  globals: phone,
+};
+export const ManyEffects: Story = {
+  name: "Remove a member with many effects",
+  args: { state: "many-effects", addressedUsername: "miles" },
+};
+export const RoleSaving: Story = {
+  name: "A role change on its way",
+  args: { state: "role-saving", addressedUsername: "priya" },
+};
+export const RoleSaved: Story = {
+  name: "A role change saved",
+  args: { state: "role-saved", addressedUsername: "priya" },
+};
+export const RoleRefused: Story = {
+  name: "A role change refused",
+  args: { state: "role-refused", addressedUsername: "alex" },
+};
+export const RoleUnanswered: Story = {
+  name: "A role change with no answer",
+  args: { state: "role-unanswered", addressedUsername: "priya" },
+};
+export const RemovalLoading: Story = {
+  name: "A removal being checked",
+  args: { state: "removal-loading", addressedUsername: "priya" },
+};
+export const RemovalFailed: Story = {
+  name: "A removal that couldn’t be checked",
+  args: { state: "removal-failed", addressedUsername: "priya" },
+};
+export const RemovalRefused: Story = {
+  name: "A removal refused",
+  args: { state: "removal-refused", addressedUsername: "priya" },
+};
+export const RemovalUnanswered: Story = {
+  name: "A removal with no answer",
+  args: { state: "removal-unanswered", addressedUsername: "priya" },
 };

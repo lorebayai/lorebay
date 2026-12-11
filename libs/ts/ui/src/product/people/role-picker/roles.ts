@@ -29,6 +29,10 @@ export function formatAgentCount(count: number) {
   return `${agentCountFormat.format(count)} ${count === 1 ? "agent" : "agents"}`;
 }
 
+export function formatMoreAgents(count: number) {
+  return `${agentCountFormat.format(count)} more ${count === 1 ? "agent" : "agents"}`;
+}
+
 type RoleChangePreview = {
   option: MemberRoleOption;
   impact: RoleChangeImpact;

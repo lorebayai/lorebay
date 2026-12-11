@@ -2,29 +2,41 @@
 
 import { AgentFace } from "@lorebay/ui/at-work-now";
 import { Button } from "@lorebay/ui/button";
+import { Delayed } from "@lorebay/ui/delayed";
 import { FactList } from "@lorebay/ui/fact-list";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Icon } from "@lorebay/ui/icon";
 import { Link } from "@lorebay/ui/link";
 import { Notice } from "@lorebay/ui/notice";
+import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import {
   RoleImpactDialog,
   RolePicker,
   roleLabel,
+  type MemberRoleOption,
   type RoleChangeImpact,
 } from "@lorebay/ui/role-picker";
-import { ArrowLeft } from "lucide-react";
-import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
+import { Skeleton } from "@lorebay/ui/skeleton";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
+import { ArrowLeft, Check } from "lucide-react";
+import {
+  useContext,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import type { HostRole, HostRoleAdapter, RoleChange } from "../../../host";
 import { isReleased } from "../../../capabilities";
 import { FrameWebBase } from "../../../shell/app-frame";
-import { AddressStateView } from "../../../shell/not-found/address-state-view";
 import { OfflineNotice } from "../../../shell/state-view";
 import { MemberEffects } from "./member-effects";
 import { PersonFace } from "./member-roster";
 import {
   counted,
   followPeopleLink,
+  formatCount,
   memberDate,
   memberRole,
   peopleHref,
@@ -51,6 +63,7 @@ export interface PersonRecordViewProps extends PeopleNavigation {
   roles: readonly HostRole[];
   member: MemberRecord;
   phone?: boolean;
+  /** Loading and failed hide the record; use them until the first read succeeds. */
   availability?: MembersAvailability;
   canManage?: boolean;
   canReadRegistry?: boolean;
@@ -68,54 +81,185 @@ export interface PersonRecordViewProps extends PeopleNavigation {
       }
   );
   removal?: {
-    preview: (
-      target: MemberTarget,
-    ) => Promise<RemovalImpact | { refusal: string }>;
+    preview: (target: MemberTarget) => Promise<RemovalImpact>;
     confirm: (target: MemberTarget) => Promise<MemberWrite>;
   };
   onRetry?: () => void;
+  initialOperation?: MemberOperation;
 }
 
-type IntentScope = { target: MemberTarget; origin: HTMLElement | null };
-type RoleIntent = IntentScope & {
-  kind: "role";
-  from: string;
-  to: string;
-};
-type RemoveIntent = IntentScope & { kind: "removal" };
-type Intent = RoleIntent | RemoveIntent;
+type RoleIntent = { kind: "role"; from: string; to: string };
+type RemovalIntent = { kind: "removal" };
+type Intent = RoleIntent | RemovalIntent;
+type WriteResult = { role?: string } | { refusal: string };
 type RoleReview = {
   kind: "role";
   intent: RoleIntent;
   impact: RoleChangeImpact;
   confirm: () => Promise<WriteResult>;
+  sent?: boolean;
 };
-type RemoveReview = {
+type RemovalReview = {
   kind: "removal";
-  intent: RemoveIntent;
+  intent: RemovalIntent;
   impact: RemovalImpact;
   confirm: () => Promise<WriteResult>;
-  refusal?: string;
+  outcome?: WriteOutcome;
 };
-type WriteResult = { role?: string } | { refusal: string };
-type RoleReceipt = { from: string; role: string; readyRole?: string };
-type ReadyReview = RoleReview | RemoveReview;
-type Operation =
-  | ReadyReview
-  | { kind: "loading" | "saving"; intent: Intent }
+
+/** One change to the person, from the choice to the server's answer. */
+export type MemberOperation = (
+  | RoleReview
+  | RemovalReview
+  | { kind: "loading"; intent: Intent }
+  | { kind: "saving"; intent: RoleIntent }
   | { kind: "done"; intent: Intent }
-  | { kind: "failed"; intent: Intent; message: string; accepted?: true };
+  | { kind: "outcome"; intent: Intent; outcome: WriteOutcome; sent?: boolean }
+) & { option?: MemberRoleOption };
+
+type RoleReceipt = {
+  from: string;
+  role: string;
+  readyRole?: string;
+};
+const agentsShown = 3;
+const noAnswer = "No answer came back. Reload to see if it saved.";
+
+async function answer(run: () => Promise<WriteResult>) {
+  try {
+    const result = await run();
+    return "refusal" in result
+      ? {
+          outcome: {
+            kind: "refused",
+            message: peopleText(result.refusal),
+          } satisfies WriteOutcome,
+        }
+      : { role: result.role };
+  } catch {
+    return {
+      outcome: { kind: "unknown", message: noAnswer } satisfies WriteOutcome,
+    };
+  }
+}
 
 function coreRole(id: string): id is CoreOrgRole {
   return id === "admin" || id === "member";
 }
 
+function displayRoleOption({ id, label, description }: MemberRoleOption) {
+  return { id, label: peopleText(label), description: peopleText(description) };
+}
+
 export function PersonRecordView(props: PersonRecordViewProps) {
-  const { namespace, member } = props;
-  const identity = [namespace.id, member.id, member.added_at, member.removed_at]
-    .map((part) => (part === null ? "-" : `${String(part.length)}:${part}`))
+  const { viewerId, namespace, member } = props;
+  const identity = [viewerId, namespace.id, member.id, member.added_at]
+    .map((part) => `${String(part.length)}:${part}`)
     .join("");
   return <Record key={identity} {...props} />;
+}
+
+function RecordLoading() {
+  return (
+    <div role="status">
+      <Delayed>
+        <VisuallyHidden>Loading the person’s record…</VisuallyHidden>
+        <div className={styles.recordLoading} aria-busy="true">
+          <div className={styles.identity}>
+            <Skeleton shape="circle" className={styles.loadingFace} />
+            <div className={styles.loadingName}>
+              <Skeleton />
+            </div>
+          </div>
+          {["role", "joined"].map((fact) => (
+            <div className={styles.loadingFact} key={fact}>
+              <Skeleton />
+              <Skeleton />
+            </div>
+          ))}
+        </div>
+      </Delayed>
+    </div>
+  );
+}
+
+function SponsoredAgents({
+  member,
+  phone,
+  children,
+}: {
+  member: MemberRecord;
+  phone: boolean;
+  children?: ReactNode;
+}) {
+  const [all, setAll] = useState(false);
+  const disclosure = useRef<HTMLButtonElement>(null);
+  const agents = member.sponsoredAgents;
+  const shown = all ? agents : agents.slice(0, agentsShown);
+  const unlisted = member.agents - agents.length;
+  const Count = phone ? "h2" : "h3";
+  useLayoutEffect(() => {
+    const button = disclosure.current;
+    if (button?.matches(":focus-visible")) {
+      button.scrollIntoView({
+        block: "nearest",
+        inline: "nearest",
+        behavior: "instant",
+      });
+    }
+  }, [all]);
+  return (
+    <section className={styles.memberAgents} aria-label="Sponsored agents">
+      <Count>{counted(member.agents, "agent")}</Count>
+      {shown.length > 0 && (
+        <ul>
+          {shown.map((agent) => (
+            <li className={styles.identity} key={agent.id}>
+              <AgentFace agent={agent} size="compact" />
+              <span>
+                <bdi>{peopleText(agent.name)}</bdi>
+                {agent.harness && (
+                  <>
+                    {" "}
+                    <HarnessLogo
+                      harness={agent.harness}
+                      presentation="nested"
+                    />
+                  </>
+                )}
+                {agent.vendor && ` ${peopleText(agent.vendor)}`}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {unlisted > 0 && shown.length > 0 && shown.length === agents.length && (
+        <p className={styles.unlisted}>
+          and {formatCount.format(unlisted)} more
+        </p>
+      )}
+      {agents.length > agentsShown && (
+        <Button
+          ref={disclosure}
+          className={styles.allAgents}
+          variant="ghost"
+          size="sm"
+          type="button"
+          aria-expanded={all}
+          onClick={() => {
+            setAll(!all);
+          }}
+        >
+          {all
+            ? "Show less"
+            : unlisted > 0
+              ? "Show more"
+              : `Show ${formatCount.format(agents.length - agentsShown)} more`}
+        </Button>
+      )}
+      {children}
+    </section>
+  );
 }
 
 function Record({
@@ -130,6 +274,7 @@ function Record({
   roleChange,
   removal,
   onRetry,
+  initialOperation,
   ...suppliedNavigation
 }: PersonRecordViewProps) {
   const frameBase = useContext(FrameWebBase);
@@ -138,47 +283,36 @@ function Record({
     webBase: suppliedNavigation.webBase ?? frameBase,
   };
   const titleId = useId();
-  const panel = useRef<HTMLElement>(null);
-  const latest = useRef<Intent>(undefined);
-  const accepted = useRef(new WeakSet<Intent>());
-  const pendingWrites = useRef(new Set<string>());
+  const section = useRef<HTMLElement>(null);
+  const backLink = useRef<HTMLAnchorElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  const picker = useRef<HTMLButtonElement>(null);
+  const remove = useRef<HTMLButtonElement>(null);
+  const writing = useRef(false);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [operation, setOperation] = useState<Operation>();
+  const [operation, setOperation] = useState(initialOperation);
   const [roleReceipt, setRoleReceipt] = useState<RoleReceipt>();
   const suppliedRole = memberRole(member, roles);
-  const pendingRole =
-    operation?.intent.kind === "role" ? operation.intent : undefined;
-  const unacceptedRole =
-    pendingRole &&
-    operation &&
-    (operation.kind === "role" ||
-      operation.kind === "loading" ||
-      (operation.kind === "failed" && !operation.accepted))
-      ? pendingRole
+  const unsentRole =
+    operation?.intent.kind === "role" &&
+    (operation.kind === "loading" ||
+      (operation.kind === "role" && !operation.sent) ||
+      (operation.kind === "outcome" &&
+        !operation.sent &&
+        operation.outcome.kind !== "unknown"))
+      ? operation.intent
       : undefined;
-  const active =
-    unacceptedRole &&
-    (unacceptedRole.from !== suppliedRole ||
-      !roles.some(({ id }) => id === unacceptedRole.to))
-      ? undefined
-      : operation;
-  if (operation && !active) setOperation(undefined);
-  useLayoutEffect(() => {
-    const intent = latest.current;
-    if (
-      intent?.kind === "role" &&
-      !accepted.current.has(intent) &&
-      (intent.from !== suppliedRole ||
-        !roles.some(({ id }) => id === intent.to))
-    )
-      latest.current = undefined;
-  }, [roles, suppliedRole]);
-  useLayoutEffect(
-    () => () => {
-      latest.current = undefined;
-    },
-    [],
-  );
+  const unsentOption = unsentRole
+    ? roles.find(({ id }) => id === unsentRole.to)
+    : undefined;
+  const snapshot = operation?.option;
+  const invalidPreview =
+    unsentRole &&
+    (unsentRole.from !== suppliedRole ||
+      !unsentOption ||
+      (snapshot &&
+        (snapshot.label !== unsentOption.label ||
+          snapshot.description !== unsentOption.description)));
   // A stale frame can carry the pre-write role even after a ready read catches up.
   const readyRole =
     roleReceipt &&
@@ -188,12 +322,12 @@ function Record({
       : roleReceipt?.readyRole;
   if (roleReceipt && readyRole !== roleReceipt.readyRole)
     setRoleReceipt({ ...roleReceipt, readyRole });
+  const active = invalidPreview ? undefined : operation;
+  if (operation && !active) setOperation(undefined);
   const currentRole = readyRole ?? roleReceipt?.role ?? suppliedRole;
   const self = member.id === viewerId;
-  const removed = Boolean(
-    member.removed_at ||
-    (active?.kind === "done" && active.intent.kind === "removal"),
-  );
+  const done = active?.kind === "done" ? active.intent.kind : undefined;
+  const removed = Boolean(member.removed_at || done === "removal");
   const canEdit = Boolean(canManage && !removed);
   const canStart = canEdit && !phone && availability === "ready";
   const viaHost = Boolean(member.hostRoleId || !coreRole(currentRole));
@@ -205,17 +339,27 @@ function Record({
     self,
   };
   const roleOptions = roles
-    .map(({ id, label, description }) => ({
-      id,
-      label: peopleText(label),
-      description: peopleText(description),
-    }))
+    .map(displayRoleOption)
     .filter(
       ({ id }) =>
         id === currentRole ||
         (!viaHost && coreRole(id) ? roleChange?.core : roleChange?.host),
     );
-  const canPick = canStart && roleOptions.some(({ id }) => id !== currentRole);
+  const outcome = active?.kind === "outcome" ? active : undefined;
+  const locked =
+    outcome?.outcome.kind === "unknown" ||
+    (active?.kind === "removal" && active.outcome?.kind === "unknown");
+  const roleChecking =
+    active?.kind === "loading" && active.intent.kind === "role";
+  const roleRunning = roleChecking || active?.kind === "saving";
+  const removalChecking =
+    active?.kind === "loading" && active.intent.kind === "removal";
+  const removalPending =
+    active?.kind === "removal" && active.outcome?.kind === "pending";
+  const hasOtherRole = roleOptions.some(({ id }) => id !== currentRole);
+  const canPick = canStart && (hasOtherRole || locked || roleRunning);
+  const phoneRoleNote =
+    phone && canEdit && hasOtherRole && availability === "ready" && !locked;
   if (!canPick && pickerOpen) setPickerOpen(false);
   const back = peopleHref("members", { namespace: namespace.slug }, navigation);
   const registry =
@@ -223,89 +367,67 @@ function Record({
     !phone &&
     peopleHref("agent_registry", { namespace: namespace.slug }, navigation);
 
-  function intentScope(): IntentScope {
-    return {
-      target: { namespaceId: namespace.id, personId: member.id },
-      origin:
-        document.activeElement instanceof HTMLElement
-          ? document.activeElement
-          : null,
-    };
-  }
-  function restoreFocus(intent: Intent) {
-    if (latest.current !== intent) return null;
-    return intent.origin?.isConnected ? intent.origin : panel.current;
-  }
-  function replace(intent: Intent, next: Operation | undefined) {
-    setOperation((current) => (current?.intent === intent ? next : current));
+  const target = { namespaceId: namespace.id, personId: member.id };
+
+  function replace(
+    current: MemberOperation,
+    next: MemberOperation | undefined,
+  ) {
+    setOperation((held) => (held?.intent === current.intent ? next : held));
   }
 
-  async function apply(
-    intent: Intent,
+  async function changeRole(
+    current: { kind: "saving"; intent: RoleIntent } | RoleReview,
     run: () => Promise<WriteResult>,
-    review?: RemoveReview,
   ) {
-    const key = intent.kind === "role" ? `role:${intent.to}` : "removal";
-    if (accepted.current.has(intent) || pendingWrites.current.has(key)) return;
-    accepted.current.add(intent);
-    pendingWrites.current.add(key);
-    replace(intent, { kind: "saving", intent });
-    try {
-      const result = await run();
-      if ("refusal" in result) {
-        const refusal = result.refusal || "The change couldn’t be made.";
-        replace(
-          intent,
-          review
-            ? { ...review, refusal }
-            : { kind: "failed", intent, message: refusal, accepted: true },
-        );
-        return;
-      }
-      if (intent.kind === "role" && result.role && latest.current === intent)
-        setRoleReceipt({ from: intent.from, role: result.role });
-      replace(intent, { kind: "done", intent });
-    } catch {
-      const message =
-        intent.kind === "role"
-          ? "Couldn’t change the role. Try again."
-          : "Couldn’t remove the member. Try again.";
-      replace(
-        intent,
-        review
-          ? { ...review, refusal: message }
-          : { kind: "failed", intent, message, accepted: true },
-      );
-    } finally {
-      pendingWrites.current.delete(key);
+    if (writing.current || locked) return;
+    writing.current = true;
+    const { intent } = current;
+    if (current.kind === "saving") {
+      setOperation(current);
+    } else {
+      replace(current, { ...current, sent: true });
     }
+    const result = await answer(run);
+    if (result.outcome) {
+      replace(current, {
+        kind: "outcome",
+        intent,
+        outcome: result.outcome,
+        sent: true,
+      });
+    } else {
+      setRoleReceipt({
+        from: intent.from,
+        role: result.role ?? intent.to,
+      });
+      replace(current, { kind: "done", intent });
+    }
+    writing.current = false;
   }
 
   async function pickRole(to: string) {
+    const option = roles.find(({ id }) => id === to);
     if (
       !canPick ||
       !roleChange ||
-      pendingWrites.current.has(`role:${to}`) ||
+      locked ||
+      writing.current ||
       to === currentRole ||
+      !option ||
       !roleOptions.some(({ id }) => id === to)
     )
       return;
-    const intent: RoleIntent = {
-      ...intentScope(),
-      kind: "role",
-      from: suppliedRole,
-      to,
-    };
-    latest.current = intent;
-    const { namespaceId, personId } = intent.target;
+    const intent: RoleIntent = { kind: "role", from: suppliedRole, to };
     const { core, host, impactFor } = roleChange;
     if (!viaHost && coreRole(to)) {
       if (!core) return;
-      setOperation({ kind: "saving", intent });
-      await apply(intent, async () => {
-        const result = await core(intent.target, to);
-        if ("refusal" in result) return result;
-        return result.person.id === personId
+      const saving = { kind: "saving", intent } as const;
+      await changeRole(saving, async () => {
+        const result = await core(target, to);
+        if ("refusal" in result)
+          return { refusal: result.refusal || "The role couldn’t be changed." };
+        return result.person.id === target.personId
           ? { role: result.person.role }
           : {
               refusal:
@@ -315,22 +437,28 @@ function Record({
       return;
     }
     if (!host) return;
-    setOperation({ kind: "loading", intent });
+    const loading = { kind: "loading", intent, option: { ...option } } as const;
+    const failed: MemberOperation = {
+      kind: "outcome",
+      intent,
+      option: loading.option,
+      outcome: {
+        kind: "failed",
+        message: "Couldn’t check what this role changes.",
+      },
+    };
+    setOperation(loading);
     try {
-      const result = await host(namespaceId, personId, to, false);
-      if (latest.current !== intent) return;
+      const result = await host(target.namespaceId, target.personId, to, false);
       if (result.applied) {
-        replace(intent, {
-          kind: "failed",
-          intent,
-          message: "Couldn’t review the role change. Try again.",
-        });
+        replace(loading, failed);
         return;
       }
-      const impact = impactFor(result, { ...intent.target, roleId: to });
-      replace(intent, {
+      const impact = impactFor(result, { ...target, roleId: to });
+      replace(loading, {
         kind: "role",
         intent,
+        option: loading.option,
         impact: {
           agents: impact.agents.map((agent) => ({
             ...agent,
@@ -340,11 +468,16 @@ function Record({
           passes: peopleText(
             [impact.passes, ...roleEffectLines(result)]
               .filter(Boolean)
-              .join(" · "),
+              .join("\n"),
           ),
         },
         confirm: async () => {
-          const receipt = await host(namespaceId, personId, to, true);
+          const receipt = await host(
+            target.namespaceId,
+            target.personId,
+            to,
+            true,
+          );
           return receipt.applied
             ? { role: to }
             : {
@@ -354,15 +487,8 @@ function Record({
               };
         },
       });
-    } catch (error) {
-      replace(intent, {
-        kind: "failed",
-        intent,
-        message:
-          error instanceof Error
-            ? error.message
-            : "Couldn’t review the role change. Try again.",
-      });
+    } catch {
+      replace(loading, failed);
     }
   }
 
@@ -370,92 +496,133 @@ function Record({
     if (
       !canStart ||
       !removal ||
-      removalPending ||
-      pendingWrites.current.has("removal")
+      locked ||
+      roleRunning ||
+      removalChecking ||
+      writing.current
     )
       return;
-    const intent: RemoveIntent = { ...intentScope(), kind: "removal" };
-    latest.current = intent;
+    const intent: RemovalIntent = { kind: "removal" };
+    const loading = { kind: "loading", intent } as const;
     const { preview, confirm } = removal;
-    setOperation({ kind: "loading", intent });
+    setOperation(loading);
     try {
-      const impact = await preview(intent.target);
-      if (latest.current !== intent) return;
-      if ("refusal" in impact) {
-        replace(intent, { kind: "failed", intent, message: impact.refusal });
-        return;
-      }
-      replace(intent, {
+      const impact = await preview(target);
+      replace(loading, {
         kind: "removal",
         intent,
         impact,
+        outcome: impact.refusal
+          ? { kind: "refused", message: peopleText(impact.refusal) }
+          : undefined,
         confirm: async () => {
-          const receipt = await confirm(intent.target);
+          const receipt = await confirm(target);
           return "refusal" in receipt ? receipt : {};
         },
       });
-    } catch (error) {
-      replace(intent, {
-        kind: "failed",
+    } catch {
+      replace(loading, {
+        kind: "outcome",
         intent,
-        message:
-          error instanceof Error
-            ? error.message
-            : "Couldn’t review the removal. Try again.",
+        outcome: {
+          kind: "failed",
+          message: "Couldn’t check what this removal changes.",
+        },
       });
     }
   }
 
-  if (availability === "loading") return <AddressStateView state="loading" />;
-  if (availability === "failed")
-    return (
-      <AddressStateView
-        state="error"
-        phone={phone}
-        onRetry={
-          onRetry ??
-          (() => {
-            window.location.reload();
-          })
-        }
-      />
-    );
+  async function confirmRemoval(review: RemovalReview) {
+    if (writing.current || locked || review.outcome?.kind === "pending")
+      return false;
+    writing.current = true;
+    const { intent } = review;
+    replace(review, { ...review, outcome: { kind: "pending" } });
+    const { outcome } = await answer(review.confirm);
+    if (outcome) {
+      replace(review, { ...review, outcome });
+    } else {
+      replace(review, { kind: "done", intent });
+    }
+    writing.current = false;
+    return !outcome;
+  }
 
-  const review =
-    canStart &&
-    ((active?.kind === "role" && roleChange?.host) ||
-      (active?.kind === "removal" && removal))
+  const roleReview =
+    active?.kind === "role" && (active.sent || (canStart && roleChange?.host))
       ? active
       : undefined;
-  const removalPending =
-    active?.intent.kind === "removal" && active.kind === "loading";
-  const selectedRole =
-    review?.kind === "role"
-      ? roleOptions.find(({ id }) => id === review.intent.to)
+  const selectedRole = roleReview
+    ? roleReview.sent && snapshot
+      ? displayRoleOption(snapshot)
+      : roleOptions.find(({ id }) => id === roleReview.intent.to)
+    : undefined;
+  const removalReview =
+    active?.kind === "removal" &&
+    (active.outcome?.kind === "pending" ||
+      active.outcome?.kind === "unknown" ||
+      (canStart && removal))
+      ? active
       : undefined;
+  const roleOutcome = outcome?.intent.kind === "role" ? outcome : undefined;
+  const retryRole =
+    roleOutcome?.intent.kind === "role" ? roleOutcome.intent.to : undefined;
+  const removalOutcome =
+    outcome?.intent.kind === "removal" ? outcome.outcome : undefined;
   const roleValue = removed
     ? "Former member"
     : peopleText(roleLabel(roles, currentRole));
   const facts = [
     {
       label: "Role",
-      value: canPick ? (
-        <RolePicker
-          person={person}
-          roles={roleOptions}
-          lockedReason={
-            active?.kind === "saving" ? "The change is being saved." : undefined
-          }
-          open={pickerOpen}
-          onOpenChange={setPickerOpen}
-          onRoleChange={(id) => {
-            setPickerOpen(false);
-            void pickRole(id);
-          }}
-        />
-      ) : (
-        roleValue
-      ),
+      value:
+        canPick || roleOutcome || done === "role" || phoneRoleNote ? (
+          <span className={styles.roleFact}>
+            <span className={styles.roleChoice}>
+              {canPick ? (
+                <RolePicker
+                  ref={picker}
+                  person={person}
+                  roles={roleOptions}
+                  loading={roleRunning}
+                  lockedReason={locked ? noAnswer : undefined}
+                  open={pickerOpen}
+                  onOpenChange={setPickerOpen}
+                  onRoleChange={(id) => {
+                    setPickerOpen(false);
+                    void pickRole(id);
+                  }}
+                />
+              ) : (
+                roleValue
+              )}
+              {phoneRoleNote && (
+                <span className={styles.muted}>Change on a computer</span>
+              )}
+              <span role="status">
+                {done === "role" &&
+                  (!roleReceipt || currentRole === roleReceipt.role) && (
+                    <span className={styles.saved}>
+                      <Icon icon={Check} /> Saved
+                    </span>
+                  )}
+              </span>
+            </span>
+            <OutcomeLine
+              outcome={roleOutcome?.outcome}
+              onRetry={
+                canPick && retryRole !== undefined
+                  ? () => {
+                      picker.current?.focus();
+                      void pickRole(retryRole);
+                    }
+                  : undefined
+              }
+            />
+          </span>
+        ) : (
+          roleValue
+        ),
     },
     { label: "Joined", value: memberDate(member.added_at) },
     ...(member.removed_at
@@ -468,17 +635,22 @@ function Record({
       : []),
   ];
 
+  const showRecord = availability === "ready" || availability === "stale";
+  const Title = phone ? "h1" : "h2";
+
   return (
     <section
+      ref={section}
+      tabIndex={-1}
       className={styles.pane}
       data-phone={phone || undefined}
-      aria-labelledby={titleId}
-      ref={panel}
-      tabIndex={-1}
+      aria-labelledby={showRecord ? titleId : undefined}
+      aria-label={showRecord ? undefined : "Member"}
     >
       <header className={styles.paneTitle}>
         {back && (
           <Link
+            ref={backLink}
             href={back}
             className={styles.back}
             onClick={(event) => {
@@ -488,132 +660,135 @@ function Record({
             <Icon icon={ArrowLeft} /> Back to Members
           </Link>
         )}
-        <h2 className={styles.identity} id={titleId}>
-          <PersonFace name={member.name} photo={member.photo} />
-          <span>
-            <bdi>{person.name}</bdi>
-            {self && <small> · You</small>}
-          </span>
-        </h2>
+        {showRecord && (
+          <Title
+            className={styles.identity}
+            id={titleId}
+            ref={title}
+            tabIndex={-1}
+            data-pane-heading
+          >
+            <PersonFace name={member.name} photo={member.photo} />
+            <span>
+              <bdi>{person.name}</bdi>
+              {self && <small>{"\u00a0·\u00a0You"}</small>}
+            </span>
+          </Title>
+        )}
       </header>
       <div className={styles.paneBody}>
-        {availability === "stale" && <OfflineNotice onRetry={onRetry} />}
-        <FactList
-          facts={facts}
-          variant="detail"
-          valueStyle="plain"
-          phone={phone}
-          className={styles.facts}
-        />
-        {active?.kind === "loading" && canStart && (
-          <p role="status" className={styles.muted}>
-            Reviewing the change…
-          </p>
-        )}
-        {active?.kind === "saving" && canStart && (
-          <p role="status" className={styles.muted}>
-            Saving the change…
-          </p>
-        )}
-        {active?.kind === "failed" && canStart && (
-          <Notice tone="danger" role="alert">
-            {peopleText(active.message)}
-          </Notice>
-        )}
-        {active?.kind === "done" &&
-          availability === "ready" &&
-          !phone &&
-          canManage && (
-            <Notice tone="success" role="status">
-              {active.intent.kind === "role"
-                ? "Role changed."
-                : "Member removed."}
-            </Notice>
-          )}
-        <section className={styles.memberAgents} aria-label="Sponsored agents">
-          <h3>{counted(member.agents, "agent")}</h3>
-          {member.sponsoredAgents.length > 0 && (
-            <ul>
-              {member.sponsoredAgents.map((agent) => (
-                <li className={styles.identity} key={agent.id}>
-                  <AgentFace agent={agent} size="compact" />
-                  <span>
-                    <bdi>{peopleText(agent.name)}</bdi>
-                    {agent.harness && (
-                      <HarnessLogo
-                        harness={agent.harness}
-                        presentation="nested"
-                      />
-                    )}
-                    {agent.vendor && ` · ${peopleText(agent.vendor)}`}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-          {registry && member.agents > 0 && (
-            <Link
-              className={styles.registryLink}
-              href={registry}
-              onClick={(event) => {
-                followPeopleLink(event, registry, navigation.onNavigate);
-              }}
-            >
-              See agents in the registry
-            </Link>
-          )}
-        </section>
-        {phone && canEdit && (roleChange || removal) && (
-          <p className={styles.muted}>
-            Change roles and remove members on a computer.
-          </p>
-        )}
-        {canStart && removal && (
-          <Button
-            className={styles.remove}
-            type="button"
-            variant="danger"
-            disabled={removalPending || active?.kind === "saving"}
-            onClick={() => void previewRemoval()}
-          >
-            Remove
-          </Button>
+        {availability === "loading" ? (
+          <RecordLoading />
+        ) : availability === "failed" ? (
+          <OutcomeLine
+            outcome={{
+              kind: "failed",
+              message: "Couldn’t load this person’s record.",
+            }}
+            onRetry={() => {
+              (backLink.current ?? section.current)?.focus();
+              if (onRetry) onRetry();
+              else window.location.reload();
+            }}
+          />
+        ) : (
+          <>
+            {availability === "stale" && (
+              <div className={styles.recordNotice}>
+                <OfflineNotice onRetry={onRetry} />
+              </div>
+            )}
+            <div role="status" className={styles.recordNotice}>
+              {done === "removal" && (
+                <Notice tone="success">{person.name} was removed.</Notice>
+              )}
+            </div>
+            <FactList
+              facts={facts}
+              variant="detail"
+              valueStyle="plain"
+              phone={phone}
+              className={styles.facts}
+            />
+            <SponsoredAgents member={member} phone={phone}>
+              {registry && member.agents > 0 && (
+                <Link
+                  className={styles.registryLink}
+                  href={registry}
+                  onClick={(event) => {
+                    followPeopleLink(event, registry, navigation.onNavigate);
+                  }}
+                >
+                  See agents in the registry
+                </Link>
+              )}
+            </SponsoredAgents>
+            {((canStart && removal) || removalOutcome) && (
+              <div className={styles.remove}>
+                <OutcomeLine
+                  outcome={removalOutcome}
+                  onRetry={
+                    canStart && removal
+                      ? () => {
+                          remove.current?.focus();
+                          void previewRemoval();
+                        }
+                      : undefined
+                  }
+                />
+                {canStart && removal && (
+                  <Button
+                    ref={remove}
+                    type="button"
+                    disabled={locked || roleRunning || removalPending}
+                    focusableWhenDisabled
+                    loading={removalChecking}
+                    onClick={() => void previewRemoval()}
+                  >
+                    Remove
+                  </Button>
+                )}
+              </div>
+            )}
+          </>
         )}
       </div>
-      {review?.kind === "role" && selectedRole && (
+      {showRecord && roleReview && selectedRole && (
         <RoleImpactDialog
           open
           person={person}
-          impact={review.impact}
+          impact={roleReview.impact}
           currentLabel={roleValue}
           option={selectedRole}
-          finalFocus={() => restoreFocus(review.intent)}
+          finalFocus={() => picker.current ?? title.current}
           onOpenChange={(open, details) => {
-            if (!open && details.reason !== "action")
-              replace(review.intent, undefined);
+            if (open || details.reason === "action") return;
+            replace(roleReview, undefined);
           }}
-          onConfirm={() => {
-            void apply(review.intent, review.confirm);
-          }}
+          onConfirm={() => changeRole(roleReview, roleReview.confirm)}
         />
       )}
-      {review?.kind === "removal" && (
+      {showRecord && removalReview && (
         <MemberEffects
           name={person.name}
           organization={person.organization}
           impact={
             isReleased("webhooks", navigation.released)
-              ? review.impact
-              : { ...review.impact, webhooks: undefined }
+              ? removalReview.impact
+              : { ...removalReview.impact, webhooks: undefined }
           }
-          failure={review.refusal && peopleText(review.refusal)}
-          finalFocus={() => restoreFocus(review.intent)}
+          outcome={removalReview.outcome}
+          finalFocus={() => remove.current ?? title.current}
           onClose={() => {
-            replace(review.intent, undefined);
+            const { intent, outcome } = removalReview;
+            replace(
+              removalReview,
+              outcome?.kind === "unknown"
+                ? { kind: "outcome", intent, outcome }
+                : undefined,
+            );
           }}
-          onConfirm={() => {
-            void apply(review.intent, review.confirm, review);
-          }}
+          onConfirm={() => confirmRemoval(removalReview)}
         />
       )}
     </section>
