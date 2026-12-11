@@ -16,7 +16,7 @@ import {
   type RoleChangeImpact,
 } from "@lorebay/ui/role-picker";
 import { ArrowLeft, Check } from "lucide-react";
-import { useContext, useId, useRef, useState } from "react";
+import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
 import type { HostRole, HostRoleAdapter, RoleChange } from "../../../host";
 import { isReleased } from "../../../capabilities";
 import { FrameWebBase } from "../../../shell/app-frame";
@@ -105,7 +105,11 @@ export type MemberOperation =
   | { kind: "done"; intent: Intent }
   | { kind: "outcome"; intent: Intent; outcome: WriteOutcome; sent?: boolean };
 
-type RoleReceipt = { from: string; role: string; readyRole?: string };
+type RoleReceipt = {
+  readyRoleAtAnswer: string | undefined;
+  role: string;
+  readyRole?: string;
+};
 type ClosingReview =
   (RoleReview & { option: MemberRoleOption }) | RemovalReview;
 
@@ -176,6 +180,10 @@ function Record({
   // The dialog stays mounted through closing so it can return focus.
   const [closingReview, setClosingReview] = useState<ClosingReview>();
   const suppliedRole = memberRole(member, roles);
+  const lastReadyRole = useRef<string>(undefined);
+  useLayoutEffect(() => {
+    if (availability === "ready") lastReadyRole.current = suppliedRole;
+  }, [availability, suppliedRole]);
   const unsentRole =
     operation?.intent.kind === "role" &&
     (operation.kind === "loading" ||
@@ -196,7 +204,8 @@ function Record({
   const readyRole =
     roleReceipt &&
     availability === "ready" &&
-    (roleReceipt.readyRole !== undefined || suppliedRole !== roleReceipt.from)
+    (roleReceipt.readyRole !== undefined ||
+      suppliedRole !== roleReceipt.readyRoleAtAnswer)
       ? suppliedRole
       : roleReceipt?.readyRole;
   if (roleReceipt && readyRole !== roleReceipt.readyRole)
@@ -278,7 +287,10 @@ function Record({
         sent: true,
       });
     } else {
-      setRoleReceipt({ from: intent.from, role: result.role ?? intent.to });
+      setRoleReceipt({
+        readyRoleAtAnswer: lastReadyRole.current,
+        role: result.role ?? intent.to,
+      });
       replace(current, { kind: "done", intent });
     }
     writing.current = false;
