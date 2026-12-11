@@ -35,3 +35,16 @@ Stories in Storybook
 
 - 50 unseen cards
 - 50 unseen cards · phone
+
+## Earlier changes
+
+Earlier stays in one place under the cards. While a batch loads, it says so.
+A batch that fails leaves the cards as they are, with Try again and what
+failed under it. After the last batch, "End of list." takes its place. On a
+phone the list ends at "You're caught up", with no Earlier.
+
+Stories in Storybook
+
+- Earlier loading
+- Earlier failed
+- The end of Earlier

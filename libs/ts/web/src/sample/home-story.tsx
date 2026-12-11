@@ -255,7 +255,8 @@ function without<T>(values: Readonly<Record<string, T>>, key: string) {
 function accountMode(state: State): HomeMode {
   if (state === "loading") return "loading";
   if (state === "offline" || state === "offline-populated") return "offline";
-  if (state === "no-space" || state === "ask-owner") return "no-space";
+  if (["no-space", "ask-owner", "ask-long-name"].includes(state))
+    return "no-space";
   if (state === "personal-empty") return "personal";
   if (state === "unknown-address") return "unknown";
   if (state === "forbidden-address") return "no-access";
@@ -335,6 +336,9 @@ function HomeScenario({
         : null,
   );
   const [mode, setMode] = useState(accountMode(state));
+  const [failed, setFailed] = useState(state === "page-failed");
+  const [refused, setRefused] = useState(state === "edit-refused");
+  const [changed, setChanged] = useState(state === "edit-changed");
   const [shortcuts, setShortcuts] = useState(true);
   const [knowledgeDecisions, setKnowledgeDecisions] = useState<
     Record<string, KnowledgeDecisions>
@@ -680,6 +684,7 @@ function HomeScenario({
       frame={mountedFrame}
       phone={phone}
       mode={mode}
+      state={failed ? "failed" : "ready"}
       canAnswer={linked ? linked.writable : !data.viewer}
       canEdit={linked ? linked.writable : true}
       canStart={linked ? linked.writable : !data.viewer}
@@ -687,12 +692,14 @@ function HomeScenario({
       canBrowseSpaces={state === "no-space"}
       spaceOwner={
         owner && {
-          name: owner.name,
+          name:
+            state === "ask-long-name"
+              ? "Aleksandra Wiśniewska-Kowalczyk de la Fuente"
+              : owner.name,
           href: routePath("member", {
             namespace: world.org.slug,
             username: "jordan",
           }),
-          initial: owner.initial,
         }
       }
       personal={{
@@ -716,10 +723,17 @@ function HomeScenario({
                 setDraft((old) => ({ ...old, items }));
               },
               onCancel: () => {
+                setChanged(false);
                 setEditing(false);
                 setPanel(null);
               },
+              layoutChanged: changed,
               onSave: () => {
+                if (refused) {
+                  setRefused(false);
+                  throw new Error("The save failed");
+                }
+                setChanged(false);
                 setLayout(draft);
                 setEditing(false);
                 setPanel(null);
@@ -769,6 +783,7 @@ function HomeScenario({
       }}
       onOpenAddress={mountedFrame.onNavigate}
       onRefresh={() => {
+        setFailed(false);
         setMode("ready");
       }}
       onRetryWidget={(kind) => {

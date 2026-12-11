@@ -126,6 +126,46 @@ export const EditingPhone: Story = {
   ...story("edit", true),
   name: "Editing on a phone",
 };
+export const EditChanged: Story = {
+  ...story("edit-changed"),
+  name: "Editing · Changed on another device",
+};
+export const EditRefused: Story = {
+  ...story("edit-refused"),
+  name: "Editing · The next save fails",
+};
+export const Limited: Story = {
+  ...story("limited"),
+  name: "Widgets limited to spaces",
+};
+export const LimitedPhone: Story = {
+  ...story("limited", true),
+  name: "Widgets limited to spaces · phone",
+};
+export const PageFailed: Story = {
+  ...story("page-failed"),
+  name: "Home failed to load",
+};
+export const PageFailedPhone: Story = {
+  ...story("page-failed", true),
+  name: "Home failed to load · phone",
+};
+export const CantShow: Story = {
+  ...story("cant-show"),
+  name: "A widget that can’t be shown",
+};
+export const CantShowPhone: Story = {
+  ...story("cant-show", true),
+  name: "A widget that can’t be shown · phone",
+};
+export const AskLongName: Story = {
+  ...story("ask-long-name"),
+  name: "No space yet · Ask an owner with a long name",
+};
+export const AskLongNamePhone: Story = {
+  ...story("ask-long-name", true),
+  name: "No space yet · Ask an owner with a long name · phone",
+};
 export const Templates: Story = { ...story("templates"), name: "Templates" };
 export const TemplatesPhone: Story = {
   ...story("templates", true),

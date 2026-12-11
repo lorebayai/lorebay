@@ -50,6 +50,10 @@ export const states = {
   gallery: "Gallery",
   resize: "Resize and filter",
   limit: "50 widgets",
+  "edit-changed": "Editing · Changed on another device",
+  "edit-refused": "Editing · The next save fails",
+  limited: "Widgets limited to spaces",
+  "page-failed": "Home failed to load",
   failed: "Widget failed",
   slow: "Slow widget",
   stale: "Stale widget",
@@ -67,8 +71,10 @@ export const states = {
   "forbidden-address": "Address · No access",
   "cant-open": "Can’t open",
   "left-space": "Left a space",
+  "cant-show": "A widget that can’t be shown",
   "no-space": "No space yet · Browse",
   "ask-owner": "No space yet · Ask an owner",
+  "ask-long-name": "No space yet · Ask an owner with a long name",
   "personal-empty": "Personal namespace · No space",
 
   suggested: "Suggested template",
@@ -257,10 +263,19 @@ export const noActionStates = [
   "follow",
   "no-space",
   "ask-owner",
+  "ask-long-name",
   "personal-empty",
   "loading",
 ];
-export const initialEdit = ["edit", "templates", "gallery", "resize", "limit"];
+export const initialEdit = [
+  "edit",
+  "edit-changed",
+  "edit-refused",
+  "templates",
+  "gallery",
+  "resize",
+  "limit",
+];
 export const firstVisits = ["first", "first-setup", "viewer-first"];
 
 export function startLayout(state: string) {
@@ -293,6 +308,16 @@ export function startLayout(state: string) {
     items = items.map((item) =>
       item.kind === "week" ? { ...item, space: "crew", scope: ["crew"] } : item,
     );
+  } else if (state === "limited") {
+    items = items.map((item) =>
+      item.kind === "goals"
+        ? { ...item, scope: ["ops"] }
+        : item.kind === "changes"
+          ? { ...item, scope: ["crew", "research", "ops"] }
+          : item,
+    );
+  } else if (state === "cant-show") {
+    items = [...items, { id: "unfilled", kind: "unfilled", size: "S" }];
   } else if (state === "left-space") {
     items = items.map((item) =>
       item.kind === "results"
@@ -349,7 +374,12 @@ export function sampleHomeData(state: keyof typeof states) {
       { ...widget("tools", "M"), scope: ["research", "ops"] },
     ];
   }
-  const noSpace = ["no-space", "ask-owner", "personal-empty"].includes(state);
+  const noSpace = [
+    "no-space",
+    "ask-owner",
+    "ask-long-name",
+    "personal-empty",
+  ].includes(state);
   const accessibleSpaces = spaces
     .filter(
       ({ id }) =>
@@ -358,6 +388,10 @@ export function sampleHomeData(state: keyof typeof states) {
     .map((space) => ({
       ...space,
       ...world.spaces.find(({ id }) => id === space.id),
+      ...(state === "limited" &&
+        space.id === "ops" && {
+          name: "Field Operations and Customer Enablement",
+        }),
     }));
   const baseRequests = noActionStates.includes(state)
     ? []

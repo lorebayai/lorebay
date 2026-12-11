@@ -49,6 +49,52 @@ with its `homeUpkeep` place, where a server may add widgets.
 
 Story: Home, editing the layout.
 
+## Home changed on another device
+
+Saving over a newer layout keeps the person in Edit layout. The toolbar
+says "Your Home changed on another device. Look it over and save again."
+over the layout as it now stands. A save that fails says so in the same
+place, above that line when both hold.
+
+Stories in Storybook
+
+- Editing · Changed on another device
+- Editing · The next save fails
+
+## Widgets limited to spaces
+
+Under its title, a widget limited to spaces shows each one as a chip that
+removes it. A long space name wraps.
+
+Stories in Storybook
+
+- Widgets limited to spaces
+- Widgets limited to spaces · phone
+
+## Home or a widget that can't load
+
+Home keeps its title and offers Try again. A widget that fails says so in
+its own card with Retry, and the rest of Home stays. A widget the server
+can't draw shrinks to one line.
+
+Stories in Storybook
+
+- Home failed to load
+- Widget failed
+- A widget that can’t be shown
+
+## In no space yet
+
+Home offers the org's spaces when one is open to join. Otherwise it names an
+admin to ask, with the name leading to that person's page: "Ask Sam to add
+you to a space."
+
+Stories in Storybook
+
+- No space yet · Browse
+- No space yet · Ask an owner
+- No space yet · Ask an owner with a long name
+
 ## Phone, Home
 
 The heading and compact widgets follow the single ordered layout under

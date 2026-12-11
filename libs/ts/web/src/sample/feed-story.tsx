@@ -352,9 +352,11 @@ function FeedScenario({
   const [recovered, setRecovered] = useState(false);
   const [mutesOpen, setMutesOpen] = useState(state === "muted");
   const [sealed, setSealed] = useState(
-    state === "caught-up" || state === "earlier",
+    state === "caught-up" || state.startsWith("earlier"),
   );
-  const [earlier, setEarlier] = useState(state === "earlier" ? 4 : 0);
+  const [earlier, setEarlier] = useState(
+    state === "earlier-end" ? Infinity : state.startsWith("earlier") ? 4 : 0,
+  );
   const [limit, setLimit] = useState(activity ? 20 : 50);
   const [showNew, setShowNew] = useState(false);
   const [readArrivals, setReadArrivals] = useState<ReadonlySet<string>>(
@@ -672,12 +674,19 @@ function FeedScenario({
     earlier:
       older.length > earlier
         ? {
-            kind: "more",
+            kind:
+              state === "earlier-loading"
+                ? "loading"
+                : state === "earlier-failed" && earlier === 4
+                  ? "failed"
+                  : "more",
             load: () => {
               setEarlier(earlier + 4);
             },
           }
-        : undefined,
+        : earlier > 0
+          ? { kind: "end" }
+          : undefined,
     more:
       activity && more.length
         ? {
@@ -750,7 +759,7 @@ function FeedScenario({
         ? "empty"
         : active.length === 0
           ? "no-match"
-          : !activity || !current.length
+          : !activity || !more.length
             ? "caught-up"
             : undefined,
     receipt: feedback,

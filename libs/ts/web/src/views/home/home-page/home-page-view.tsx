@@ -28,8 +28,8 @@ import { AddressStateView } from "../../../shell/not-found/address-state-view";
 import { PinUndoScope } from "../../../shell/pin-undo";
 import { OfflineNotice, PageListState } from "../../../shell/state-view";
 import { HomeAtWork as AgentList } from "@lorebay/ui/at-work-now";
-import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { Button } from "@lorebay/ui/button";
+import { Card } from "@lorebay/ui/card";
 import { Dock } from "@lorebay/ui/dock";
 import {
   Drawer,
@@ -39,6 +39,8 @@ import {
 } from "@lorebay/ui/drawer";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { HomeGoals as GoalList } from "@lorebay/ui/goals";
+import { Link } from "@lorebay/ui/link";
+import { Notice } from "@lorebay/ui/notice";
 import { PageHeader } from "@lorebay/ui/page-header";
 import { Pagination } from "@lorebay/ui/pagination";
 import { HomeSinceYouLooked } from "@lorebay/ui/since-you-looked";
@@ -157,7 +159,7 @@ export interface HomePageViewProps {
   canStart?: boolean;
   canSeeStorage?: boolean;
   canBrowseSpaces?: boolean;
-  spaceOwner?: { name: string; href: string; initial: string };
+  spaceOwner?: { name: string; href: string };
   personal?: PersonalLandingState;
   firstName: string;
   firstVisit?: boolean;
@@ -376,6 +378,14 @@ function arrangement(
   );
 }
 
+// Home, the no-space page and the personal page each draw their own title.
+function focusTitle(page: HTMLElement | null) {
+  const title = page?.querySelector("h1");
+  if (!title) return;
+  title.tabIndex = -1;
+  title.focus({ preventScroll: true });
+}
+
 function EmptySpaceContact({
   owner,
   href,
@@ -385,23 +395,26 @@ function EmptySpaceContact({
   href?: string;
   onNavigate?: (href: string) => void;
 }) {
-  const words = <>Ask {owner.name} to add you to a space.</>;
-  return href ? (
-    <Button
-      variant="primary"
-      size="lg"
-      render={<a href={href} />}
-      onClick={(event) => {
-        followRouteLink(event, href, onNavigate);
-      }}
-    >
-      <Avatar size="sm" className={css.personMark} aria-hidden="true">
-        <AvatarFallback>{owner.initial}</AvatarFallback>
-      </Avatar>
-      {words}
-    </Button>
-  ) : (
-    <p>{words}</p>
+  const name = <bdi>{owner.name}</bdi>;
+  return (
+    <span dir="auto">
+      Ask{" "}
+      {href ? (
+        <Link
+          variant="prose"
+          className={css.ownerLink}
+          href={href}
+          onClick={(event) => {
+            followRouteLink(event, href, onNavigate);
+          }}
+        >
+          {name}
+        </Link>
+      ) : (
+        name
+      )}{" "}
+      to add you to a space.
+    </span>
   );
 }
 
@@ -427,6 +440,21 @@ function EditLayoutButton({
 export function HomePageView(props: HomePageViewProps) {
   const inheritedBase = useContext(FrameWebBase);
   const base = props.webBase ?? inheritedBase;
+  const [error, setError] = useState<{
+    namespaceId: string;
+    message: string;
+  }>();
+  if (error && error.namespaceId !== props.namespaceId) setError(undefined);
+  function setActionError(message: string | undefined) {
+    setError(message ? { namespaceId: props.namespaceId, message } : undefined);
+  }
+  const onStartEdit = props.onStartEdit;
+  const startEditing =
+    onStartEdit &&
+    ((panel: HomePanel) => {
+      setActionError(undefined);
+      onStartEdit(panel);
+    });
   const {
     frame,
     navigation: suppliedNavigation,
@@ -450,7 +478,7 @@ export function HomePageView(props: HomePageViewProps) {
     (props.state ?? "ready") === "ready" &&
     props.canEdit &&
     !props.edit &&
-    props.onStartEdit;
+    startEditing;
   function content(compact: boolean) {
     return (
       <HomePageContent
@@ -459,6 +487,9 @@ export function HomePageView(props: HomePageViewProps) {
         navigation={navigation}
         webBase={base}
         phone={phone || compact}
+        onStartEdit={startEditing}
+        actionError={error?.message}
+        setActionError={setActionError}
       />
     );
   }
@@ -556,7 +587,12 @@ function HomePageContent({
   hostWidget,
   setupCardLine,
   homeEmpty,
-}: HomePageViewProps) {
+  actionError,
+  setActionError,
+}: HomePageViewProps & {
+  actionError: string | undefined;
+  setActionError: (message: string | undefined) => void;
+}) {
   const viewer = attention === "changes";
   const noSpace = mode === "no-space";
   const offline = mode === "offline";
@@ -614,7 +650,6 @@ function HomePageContent({
     onFocusedReviewChange?.(next ?? null);
   }
   const [sheetRequest, setSheetRequest] = useState<Request>();
-  const [actionError, setActionError] = useState<string>();
   const [layoutAttempts, setLayoutAttempts] = useState<
     readonly LayoutAttempt[]
   >([]);
@@ -647,6 +682,7 @@ function HomePageContent({
 
   const accepted = useRef(new Map<string, () => Promise<void>>());
   const nextLayoutAttempt = useRef(0);
+  const saveSession = useRef(0);
   const latestLayout = useRef(layout);
   const sameEventDraft = useRef<HomeLayout>(undefined);
   const pending = useRef(new Set<string>());
@@ -682,6 +718,7 @@ function HomePageContent({
     key: string,
     run: () => unknown,
     settle?: (saved: boolean) => void,
+    saveSessionId?: number,
   ) {
     if (pending.current.has(key)) return false;
     pending.current.add(key);
@@ -690,7 +727,10 @@ function HomePageContent({
       try {
         saved = (await run()) !== false;
       } catch {
-        if (mounted.current)
+        if (
+          mounted.current &&
+          (saveSessionId === undefined || saveSessionId === saveSession.current)
+        )
           setActionError("Couldn’t save this change. Try again.");
       } finally {
         pending.current.delete(key);
@@ -709,13 +749,16 @@ function HomePageContent({
   function writeLayout(
     update: (layout: HomeLayout) => HomeLayout,
     callback = onLayoutChange,
-    pendingKey?: string,
+    saveSessionId?: number,
   ) {
     if (!ready || !callback) return false;
     const scope = actionScope();
     const snapshot = copyLayout(update(latestLayout.current));
     const attemptId = ++nextLayoutAttempt.current;
-    const action = pendingKey ?? `layout:${String(attemptId)}`;
+    const action =
+      saveSessionId === undefined
+        ? `layout:${String(attemptId)}`
+        : `save:${String(saveSessionId)}`;
     const base = {
       ...shownLayout,
       pinIds: shownLayout.pinIds ?? projectedPinIds,
@@ -743,6 +786,7 @@ function HomePageContent({
               attempts.filter(({ id }) => id !== attemptId),
             );
         },
+        saveSessionId,
       )
     )
       return false;
@@ -784,6 +828,13 @@ function HomePageContent({
       acceptDraft({ ...draft, pinIds: next });
   }
 
+  const page = useRef<HTMLDivElement>(null);
+  const retrying = useRef(false);
+  useEffect(() => {
+    if (!retrying.current) return;
+    if (document.activeElement === document.body) focusTitle(page.current);
+    if (!loading) retrying.current = false;
+  }, [failed, loading, mode]);
   const receiptFocus = useRef<HTMLDivElement>(null);
   const restoreFocus = useRef<HTMLElement | null>(null);
   const [waitingAboveView, setWaitingAboveView] = useState(false);
@@ -1261,7 +1312,9 @@ function HomePageContent({
       const fill = hostWidget?.[item.id];
       if (filled(fill)) return fill;
       return preview ? null : (
-        <p className={css.widgetMessage}>This widget can’t be shown.</p>
+        <Card>
+          <p className={css.widgetMessage}>This widget can’t be shown.</p>
+        </Card>
       );
     }
     if (!widgetAllowed(kind, item)) {
@@ -1322,24 +1375,18 @@ function HomePageContent({
         <Button
           variant="secondary"
           disabled={!ready || !onLayoutChange}
-          onClick={() =>
+          onClick={() => {
+            focusTitle(page.current);
             writeLayout((current) => ({
               ...current,
               items: current.items.filter(({ id }) => id !== item.id),
-            }))
-          }
+            }));
+          }}
         >
           Remove
         </Button>
       </div>
-    ) : availability === "failed" ? (
-      <div className={css.widgetMessage}>
-        <span>This widget couldn’t load</span>
-        <Button variant="secondary" onClick={() => onRetryWidget?.(kind)}>
-          Retry
-        </Button>
-      </div>
-    ) : availability === "loading" ? (
+    ) : availability === "failed" ? null : availability === "loading" ? (
       <div role="status" className={css.slow}>
         <span />
         <span />
@@ -1556,6 +1603,12 @@ function HomePageContent({
               ? undefined
               : scopes
           }
+          onRetry={
+            !left && availability === "failed"
+              ? () => onRetryWidget?.(kind)
+              : undefined
+          }
+          loading={!left && availability === "loading"}
           onClear={
             actionsUnavailable ||
             !ready ||
@@ -1887,15 +1940,16 @@ function HomePageContent({
 
   const modal = Boolean(review || read || activeQuestion);
   const knowledgeReview = review && knowledgeReviews?.[review.id];
+  const saveNotice = actionError && (
+    <Notice tone="danger" role="alert">
+      {actionError}
+    </Notice>
+  );
 
   return (
     <>
-      {actionError && (
-        <p role="alert" className={css.actionError}>
-          {actionError}
-        </p>
-      )}
       <div
+        ref={page}
         className={unavailable ? undefined : css.page}
         data-home=""
         data-phone={phone || undefined}
@@ -1919,12 +1973,24 @@ function HomePageContent({
             homeEmpty={homeEmpty}
           />
         ) : failed ? (
-          <PageListState
-            title="Home couldn’t load"
-            line="Try loading Home again."
-            pose="error"
-            action={onRefresh && { label: "Retry", onClick: onRefresh }}
-          />
+          <>
+            <PageHeader title="Home" />
+            {saveNotice}
+            <PageListState
+              title="Home couldn’t load"
+              line="Try again to see your widgets."
+              pose="error"
+              action={
+                onRefresh && {
+                  label: "Try again",
+                  onClick: () => {
+                    retrying.current = true;
+                    onRefresh();
+                  },
+                }
+              }
+            />
+          </>
         ) : (
           <>
             {noSpace ? (
@@ -2017,6 +2083,7 @@ function HomePageContent({
               </header>
             )}
 
+            {!activeEdit && saveNotice}
             {offline && <OfflineNotice onRetry={onRefresh} />}
             {state === "stale" && (
               <OfflineNotice onRetry={onRefresh}>
@@ -2092,9 +2159,17 @@ function HomePageContent({
               <PageListState
                 title={sentence.greeting}
                 line={
-                  canBrowseSpaces && namespaceHref && namespaceName
-                    ? `Find an open space in ${namespaceName}.`
-                    : "An org admin can add you to a space."
+                  canBrowseSpaces && namespaceHref && namespaceName ? (
+                    `Find an open space in ${namespaceName}.`
+                  ) : spaceOwner ? (
+                    <EmptySpaceContact
+                      owner={spaceOwner}
+                      href={permitted(spaceOwner.href)}
+                      onNavigate={navigation.onNavigate}
+                    />
+                  ) : (
+                    "An org admin can add you to a space."
+                  )
                 }
                 actionContent={
                   canBrowseSpaces && namespaceHref && namespaceName ? (
@@ -2112,12 +2187,6 @@ function HomePageContent({
                     >
                       Browse {namespaceName}’s spaces
                     </Button>
-                  ) : spaceOwner ? (
-                    <EmptySpaceContact
-                      owner={spaceOwner}
-                      href={permitted(spaceOwner.href)}
-                      onNavigate={navigation.onNavigate}
-                    />
                   ) : undefined
                 }
               />
@@ -2154,11 +2223,20 @@ function HomePageContent({
               <>
                 <EditBar
                   layoutChanged={editing.layoutChanged}
+                  error={actionError}
                   onSave={() => {
                     const draft = editDraft(editing.layout);
-                    writeLayout(() => draft, editing.onSave, "save");
+                    writeLayout(
+                      () => draft,
+                      editing.onSave,
+                      saveSession.current,
+                    );
                   }}
-                  onCancel={editing.onCancel}
+                  onCancel={() => {
+                    saveSession.current += 1;
+                    setActionError(undefined);
+                    editing.onCancel();
+                  }}
                   onReset={() => {
                     editing.onReset(editDraft(editing.layout));
                   }}

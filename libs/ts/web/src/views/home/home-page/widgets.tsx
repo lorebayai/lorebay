@@ -7,6 +7,7 @@ import type { Request } from "../../spaces/requests/request";
 import { InlineDecision } from "../../spaces/requests/waiting-on-you/inline-decision";
 import { Button } from "@lorebay/ui/button";
 import { Card } from "@lorebay/ui/card";
+import { Figure } from "@lorebay/ui/figure";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
@@ -28,7 +29,7 @@ import { Tray, TrayHeader } from "@lorebay/ui/tray";
 import { Receipt, type DecisionReceipt } from "@lorebay/ui/waiting-card";
 import { widgetTint } from "@lorebay/ui/widget-content";
 import { ChevronRight, Ellipsis, X } from "lucide-react";
-import type { ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { catalog, type WidgetKind } from "./catalog";
 import css from "./home-page-view.module.css";
 import type { HomeContributor, HomeSpace } from "./model";
@@ -106,7 +107,9 @@ export function WidgetOptions({
             >
               <MenuRadioItem value="">All spaces</MenuRadioItem>
               {savedScopes.length > 1 && (
-                <MenuRadioItem value={savedChoice}>Saved spaces</MenuRadioItem>
+                <MenuRadioItem value={savedChoice}>
+                  Saved spaces · {savedScopes.length}
+                </MenuRadioItem>
               )}
               {spaces.map(({ id, name }) => (
                 <MenuRadioItem value={id} key={id}>
@@ -159,6 +162,8 @@ export function WidgetCard({
   scopes,
   savedScopes,
   onClear,
+  onRetry,
+  loading = false,
   preview = false,
   waiting = false,
 }: {
@@ -177,12 +182,24 @@ export function WidgetCard({
   scopes?: readonly string[];
   savedScopes?: readonly string[];
   onClear?: (scope: string) => void;
+  /** The widget couldn't load; this replaces its children with the failure. */
+  onRetry?: () => void;
+  loading?: boolean;
   waiting?: boolean;
   preview?: boolean;
 }) {
   const IconType = catalog[kind].icon;
+  const titled = useRef<HTMLHeadingElement>(null);
+  const [failure, setFailure] = useState<"none" | "current" | "recovered">(
+    "none",
+  );
+  if (onRetry && failure !== "current") setFailure("current");
+  if (!onRetry && !loading && failure === "current") setFailure("recovered");
+  const showFailure = Boolean(onRetry) || (loading && failure === "current");
   const heading = (
     <h2
+      ref={titled}
+      tabIndex={-1}
       className={css.widgetTitle}
       aria-label={kind === "pinned" && onOpen && !preview ? title : undefined}
     >
@@ -234,42 +251,68 @@ export function WidgetCard({
               trailingIcon={X}
               disabled={!onClear}
               aria-label={`Clear ${spaces.find(({ id }) => id === scope)?.name ?? scope} filter`}
-              onClick={() => onClear?.(scope)}
+              onClick={({ currentTarget: chip }) => {
+                const next =
+                  chip.nextElementSibling ?? chip.previousElementSibling;
+                (next instanceof HTMLElement ? next : titled.current)?.focus();
+                onClear?.(scope);
+              }}
             >
               {spaces.find(({ id }) => id === scope)?.name ?? scope}
             </Button>
           ))}
         </div>
       )}
-      <div className={css.widgetBody}>{children}</div>
+      <div className={css.widgetBody}>
+        {failure !== "none" ? (
+          // Figure needs the same mount to restore focus and announce retry success.
+          <Figure
+            render={<div />}
+            role="group"
+            name={title}
+            title={title}
+            state={
+              showFailure
+                ? {
+                    kind: "failed",
+                    retrying: loading,
+                    onRetry: () => onRetry?.(),
+                  }
+                : { kind: "ready" }
+            }
+          >
+            {showFailure ? undefined : children}
+          </Figure>
+        ) : (
+          children
+        )}
+      </div>
     </>
   );
-  if (waiting) {
-    return (
-      <Card
-        render={<section />}
-        className={css.raisedWidget}
-        data-kind={kind}
-        data-variant="card"
-      >
-        <header className={css.raisedHead}>
-          <Icon icon={IconType} />
-          {heading}
-          {menu}
-        </header>
+  return (
+    <Tray
+      className={waiting ? css.flatTray : css.homeTray}
+      data-kind={kind}
+      data-variant="card"
+    >
+      {!waiting && (
+        <TrayHeader
+          icon={IconType}
+          heading={heading}
+          actions={menu}
+          className={css.trayHead}
+        />
+      )}
+      <Card className={waiting ? css.raisedWidget : css.traySheet}>
+        {waiting && (
+          <header className={css.raisedHead}>
+            <Icon icon={IconType} />
+            {heading}
+            {menu}
+          </header>
+        )}
         {content}
       </Card>
-    );
-  }
-  return (
-    <Tray className={css.homeTray} data-kind={kind} data-variant="card">
-      <TrayHeader
-        icon={IconType}
-        heading={heading}
-        actions={menu}
-        className={css.trayHead}
-      />
-      <Card className={css.traySheet}>{content}</Card>
     </Tray>
   );
 }

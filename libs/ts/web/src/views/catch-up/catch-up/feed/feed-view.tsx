@@ -29,6 +29,7 @@ import {
 } from "@lorebay/ui/filter-bar";
 import { Menu, MenuTrigger, MenuContent, MenuItem } from "@lorebay/ui/menu";
 import { IconButton } from "@lorebay/ui/icon-button";
+import { LoadMore } from "@lorebay/ui/load-more";
 import { PageHeader } from "@lorebay/ui/page-header";
 import { Seal } from "@lorebay/ui/seal";
 import { SidePanel } from "@lorebay/ui/side-panel";
@@ -42,8 +43,14 @@ import {
   routeIsVisible,
   type RouteNavigation,
 } from "../../../../shell/route-navigation";
-import { ArrowDown, ChevronRight, Ellipsis } from "lucide-react";
-import { useContext, useRef, type ReactNode } from "react";
+import { ChevronRight, Ellipsis } from "lucide-react";
+import {
+  useContext,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  type ReactNode,
+} from "react";
 import { useFeedArrivals } from "./feed-arrivals";
 import css from "./feed-view.module.css";
 
@@ -114,25 +121,26 @@ type FeedContinuation =
 
 function FeedMore({
   continuation,
-  label,
   earlier = false,
+  beforeLoad,
 }: {
   continuation: FeedContinuation;
-  label: string;
   earlier?: boolean;
+  beforeLoad?: () => void;
 }) {
-  if (continuation.kind === "end") return <p role="status">End of list.</p>;
+  const changes = earlier ? "earlier changes" : "more changes";
   return (
-    <Button
-      variant={earlier ? "ghost" : undefined}
-      size="page-action"
-      loading={continuation.kind === "loading"}
-      loadingLabel="Loading changes…"
-      onClick={continuation.load}
-      trailingIcon={label === "Earlier" ? ArrowDown : undefined}
-    >
-      {continuation.kind === "failed" ? "Retry loading changes" : label}
-    </Button>
+    <LoadMore
+      state={continuation.kind}
+      label={earlier ? "Earlier" : `Load ${changes}`}
+      loadingLabel={`Loading ${changes}`}
+      failedLabel={`Couldn’t load ${changes}.`}
+      onLoad={() => {
+        if (continuation.kind === "end") return;
+        beforeLoad?.();
+        continuation.load();
+      }}
+    />
   );
 }
 
@@ -218,6 +226,26 @@ export function FeedView(props: FeedViewProps) {
   const seen = isReleased("seen_state", navigation.released);
   const pending = seen ? props.pending : undefined;
   const { list: stream, show } = useFeedArrivals(Boolean(pending));
+  const moreState = props.more?.kind;
+  const pagedCards = useRef<ReadonlySet<string>>(undefined);
+  const currentCards = useEffectEvent(() =>
+    props.days.flatMap(({ cards }) => cards),
+  );
+  useLayoutEffect(() => {
+    if (moreState === "loading") return;
+    const before = pagedCards.current;
+    pagedCards.current = undefined;
+    if (!before || moreState || document.activeElement !== document.body)
+      return;
+    const cards = currentCards();
+    const loaded = cards.find(({ id }) => !before.has(id)) ?? cards.at(-1);
+    const title =
+      loaded &&
+      stream.current?.querySelector<HTMLButtonElement>(
+        `[data-feed-card="${CSS.escape(loaded.id)}"] h3 button`,
+      );
+    (title ?? stream.current)?.focus();
+  }, [moreState, stream]);
   if (
     !routeIsVisible(
       navigation,
@@ -239,7 +267,11 @@ export function FeedView(props: FeedViewProps) {
     );
   }
 
-  const { days, earlierDays, scope, selected, filter, earlier } = props;
+  const { days, scope, selected, filter } = props;
+  // On a phone the list ends at "You’re caught up".
+  const { earlierDays, earlier } = props.phone
+    ? { earlierDays: [], earlier: undefined }
+    : props;
   const muted = isReleased("mutes", navigation.released)
     ? props.muted
     : undefined;
@@ -290,7 +322,16 @@ export function FeedView(props: FeedViewProps) {
     >
       <div className={css.stream} ref={stream} tabIndex={-1}>
         {dayGroups(days)}
-        {props.more && <FeedMore continuation={props.more} label="Show more" />}
+        {props.more && (
+          <FeedMore
+            continuation={props.more}
+            beforeLoad={() => {
+              pagedCards.current = new Set(
+                days.flatMap(({ cards }) => cards.map(({ id }) => id)),
+              );
+            }}
+          />
+        )}
         {!!related?.length && (
           <section aria-label="More changes in your spaces">
             <CardTitle>More changes in your spaces</CardTitle>
@@ -327,25 +368,26 @@ export function FeedView(props: FeedViewProps) {
           />
         )}
         {props.listState === "caught-up" && (
-          <div
-            className={css.caught}
-            data-earlier={earlierDays.length > 0 || undefined}
-          >
-            <Seal
-              pose="approved"
-              size={scope && earlierDays.length === 0 ? "moment" : "empty"}
-            />
-            <CardTitle variant="record">
-              {scope ? `You’re caught up on ${scope}` : "You’re caught up"}
-            </CardTitle>
-            {earlier && earlierDays.length === 0 && (
-              <FeedMore continuation={earlier} label="Earlier" earlier />
-            )}
-          </div>
-        )}
-        {dayGroups(earlierDays)}
-        {earlier && earlierDays.length > 0 && (
-          <FeedMore continuation={earlier} label="Show more earlier" earlier />
+          <>
+            <div
+              className={css.caught}
+              data-earlier={earlierDays.length > 0 || undefined}
+            >
+              <Seal
+                pose="approved"
+                size={
+                  scope && days.length === 0 && earlierDays.length === 0
+                    ? "moment"
+                    : "empty"
+                }
+              />
+              <CardTitle variant="record">
+                {scope ? `You’re caught up on ${scope}` : "You’re caught up"}
+              </CardTitle>
+            </div>
+            {dayGroups(earlierDays)}
+            {earlier && <FeedMore continuation={earlier} earlier />}
+          </>
         )}
       </div>
       {props.spaces && !selected && (
