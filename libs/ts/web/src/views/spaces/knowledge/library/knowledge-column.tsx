@@ -1,15 +1,6 @@
-import { Badge } from "@lorebay/ui/badge";
-import { Button } from "@lorebay/ui/button";
-import { Column, TrailRow, type TrailItem } from "@lorebay/ui/column";
-import { coverColors } from "@lorebay/ui/cover";
-import { Icon } from "@lorebay/ui/icon";
-import { Link } from "@lorebay/ui/link";
-import { RowMark } from "@lorebay/ui/row-mark";
+import { Column, type TrailItem } from "@lorebay/ui/column";
 import { PathBar } from "@lorebay/ui/spine";
-import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { ChevronDown, ChevronRight, ChevronUp } from "lucide-react";
-import { useState, type KeyboardEvent, type ReactNode } from "react";
-import { followRouteLink } from "../../../../shell/route-navigation";
+import type { ReactNode } from "react";
 import {
   compareNames,
   countsFor,
@@ -104,280 +95,19 @@ function knowledgeItems(
   return { folders, entries };
 }
 
-function KnowledgePaper({ proposed }: { proposed?: boolean }) {
-  return (
-    <>
-      <svg
-        className={styles.knowledgePaper}
-        viewBox="0 0 14 18"
-        aria-hidden="true"
-        data-proposed={proposed || undefined}
-      >
-        <path d="M1.5 1h7l4 4v12h-11z" />
-        <path d="M4 9h6M4 12.5h4" />
-      </svg>
-      {proposed && <VisuallyHidden>Proposed entry</VisuallyHidden>}
-    </>
-  );
-}
-
-function KnowledgeRowLink({
-  item,
-  href,
-  phone,
-  current,
-  expanded,
-  onOpen,
-}: {
-  item: TrailItem;
-  href?: string;
-  phone?: boolean;
-  current?: boolean;
-  expanded?: boolean;
-  onOpen: (keyboard: boolean) => void;
-}) {
-  const folder = item.kind === "folder";
-  const moved = folder ? ChevronRight : expanded ? ChevronUp : ChevronDown;
-  const marked = Object.values(item.counts).some((count) => count > 0);
-  const attributes = {
-    className: styles.nativeRow,
-    "data-phone": phone || undefined,
-    "data-marked": marked || undefined,
-    "aria-current": current || undefined,
-  };
-  const content = (
-    <>
-      {folder ? (
-        <i
-          aria-hidden="true"
-          className={[styles.nativeBook, coverColors(item.hue)].join(" ")}
-        />
-      ) : (
-        <KnowledgePaper proposed={item.proposed} />
-      )}
-      <span className={styles.nativeName}>
-        {item.name}
-        {folder && (
-          <Badge
-            className={styles.nativeTotal}
-            variant="total"
-            count={item.total}
-          />
-        )}
-      </span>
-      {marked && (
-        <span className={styles.nativeMark}>
-          <RowMark counts={item.counts} />
-        </span>
-      )}
-      {(folder || expanded !== undefined) && (
-        <Icon className={styles.nativeChevron} icon={moved} />
-      )}
-    </>
-  );
-  return href ? (
-    <Link
-      variant="inline"
-      {...attributes}
-      href={href}
-      data-trail-row=""
-      data-row-id={item.id}
-      data-folder={folder || undefined}
-      aria-expanded={expanded}
-      onClick={(event) => {
-        followRouteLink(event, href, () => {
-          onOpen(event.detail === 0);
-        });
-      }}
-    >
-      {content}
-    </Link>
-  ) : (
-    <span {...attributes}>{content}</span>
-  );
-}
-
-type LinkedColumnProps = Parameters<typeof Column>[0] & {
-  hrefFor: (item: TrailItem) => string | undefined;
-};
-
-const pageSize = 60;
-
-function firstLetter(value: string) {
-  return Array.from(value)[0]?.toLocaleUpperCase();
-}
-
-function LinkedKnowledgeColumn({
-  id,
-  name,
-  items,
-  root,
-  chosen,
-  phone,
-  tight,
-  letterHeadings,
-  onBack,
-  onOpen,
-  reading,
-  beforeRows,
-  afterRows,
-  hrefFor,
-}: LinkedColumnProps) {
-  const [paging, setPaging] = useState<{ forEntry?: string; page: number }>();
-  const entries = items.filter(({ kind }) => kind === "entry");
-  const folders = items.filter(({ kind }) => kind === "folder");
-  const chosenIndex = entries.findIndex(({ id }) => id === chosen);
-  const pages = Math.ceil(entries.length / pageSize);
-  const activePage = Math.min(
-    Math.max(0, pages - 1),
-    paging && paging.forEntry === chosen
-      ? paging.page
-      : Math.max(0, Math.floor(chosenIndex / pageSize)),
-  );
-  const visible = [
-    ...folders,
-    ...entries.slice(activePage * pageSize, (activePage + 1) * pageSize),
-  ];
-
-  function move(event: KeyboardEvent<HTMLElement>) {
-    if (
-      !(event.target instanceof HTMLElement) ||
-      !event.target.hasAttribute("data-trail-row")
-    )
-      return;
-    const rows = Array.from(
-      event.currentTarget.querySelectorAll<HTMLElement>(
-        ":scope > ul > li > [data-trail-row], :scope > ul > li > h2 > [data-trail-row]",
-      ),
-    );
-    const row = event.target;
-    if (!rows.includes(row)) return;
-    if (event.key === "ArrowLeft" && onBack) {
-      event.preventDefault();
-      onBack();
-    } else if (event.key === "ArrowRight") {
-      event.preventDefault();
-      if (row.getAttribute("aria-expanded") !== "true") row.click();
-    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      const next =
-        rows[rows.indexOf(row) + (event.key === "ArrowDown" ? 1 : -1)];
-      next?.focus();
-      if (
-        next &&
-        !next.hasAttribute("data-folder") &&
-        next.getAttribute("aria-expanded") !== "true"
-      )
-        next.click();
-    }
-  }
-
-  return (
-    <nav
-      className={styles.linkedColumn}
-      aria-label={root ? "Knowledge folders" : name}
-      onKeyDown={move}
-      data-column=""
-      data-phone={phone || undefined}
-      data-tight={tight || undefined}
-      tabIndex={-1}
-      data-trail-track={id}
-    >
-      {!root && !phone && <h2 className={styles.linkedColumnTitle}>{name}</h2>}
-      {beforeRows}
-      <ul
-        className={styles.linkedRows}
-        data-has-path={Boolean(beforeRows) || undefined}
-      >
-        {visible.map((item, index) => {
-          const isEntry = item.kind === "entry";
-          const expanded = phone && isEntry ? chosen === item.id : undefined;
-          const current = (!phone || !isEntry) && chosen === item.id;
-          const previous = visible[index - 1];
-          const letter = firstLetter(item.name);
-          const showLetter =
-            letterHeadings &&
-            pages > 1 &&
-            isEntry &&
-            (previous?.kind !== "entry" ||
-              firstLetter(previous.name) !== letter);
-          const select = (keyboard: boolean) => {
-            onOpen(item, keyboard);
-          };
-          const row =
-            isEntry || (root && item.id === "rules") ? (
-              <KnowledgeRowLink
-                item={item}
-                phone={phone}
-                current={current}
-                expanded={expanded}
-                href={hrefFor(item)}
-                onOpen={select}
-              />
-            ) : (
-              <TrailRow
-                item={item}
-                phone={phone}
-                chosen={current}
-                onOpen={select}
-              />
-            );
-          return (
-            <li key={item.id} data-open={expanded || undefined}>
-              {showLetter && <p className={styles.linkedLetter}>{letter}</p>}
-              {phone && isEntry ? (
-                <h2 className={styles.linkedRowHeading}>{row}</h2>
-              ) : (
-                row
-              )}
-              {expanded && reading}
-            </li>
-          );
-        })}
-      </ul>
-      {pages > 1 && (
-        <div className={styles.linkedPaging} aria-label="Entry pages">
-          <Button
-            variant="secondary"
-            size={phone ? "touch" : "lg"}
-            disabled={activePage === 0}
-            onClick={() => {
-              setPaging({ forEntry: chosen, page: activePage - 1 });
-            }}
-          >
-            Previous
-          </Button>
-          <span role="status">
-            {activePage + 1} of {pages}
-          </span>
-          <Button
-            variant="secondary"
-            size={phone ? "touch" : "lg"}
-            disabled={activePage + 1 === pages}
-            onClick={() => {
-              setPaging({ forEntry: chosen, page: activePage + 1 });
-            }}
-          >
-            Next
-          </Button>
-        </div>
-      )}
-      {afterRows}
-    </nav>
-  );
-}
-
 export function KnowledgeColumn({
   folder,
   depth,
   path,
   levels,
   entry,
+  opened,
   options,
   tight,
   order = "name",
   phone,
   onStep,
+  onForward,
   onOpen,
   reading,
   limit,
@@ -388,11 +118,13 @@ export function KnowledgeColumn({
   path: readonly string[];
   levels: readonly Folder[];
   entry?: Entry;
+  opened?: number;
   options: ColumnOptions;
   tight: boolean;
   order?: KnowledgeOrder;
   phone?: boolean;
   onStep: (depth: number, keyboard?: boolean) => void;
+  onForward?: (depth: number) => void;
   onOpen: (
     folder: Folder,
     depth: number,
@@ -415,45 +147,54 @@ export function KnowledgeColumn({
     order,
     atEnd ? entry?.id : undefined,
   );
-  const column = {
-    root: depth === 0,
-    id: folder.id,
-    name: folder.name,
-    items: [...folders, ...entries],
-    letterHeadings: order === "name",
-    tight,
-    phone,
-    chosen: path[depth] ?? (atEnd ? entry?.id : undefined),
-    onBack:
-      depth || (atEnd && entry)
-        ? () => {
-            onStep(Math.max(0, depth - 1), true);
-          }
-        : undefined,
-    onOpen: (item: TrailItem, keyboard: boolean) => {
-      onOpen(folder, depth, item, keyboard);
-    },
-    reading: phone ? reading : undefined,
-    beforeRows:
-      phone && depth > 0 ? (
-        <>
-          <PathBar levels={levels} count={entryCount(folder)} onStep={onStep} />
-          {limit}
-        </>
-      ) : (
-        limit
-      ),
-    afterRows:
-      phone && !entries.length && !folders.length ? (
-        <p className={styles.note}>This folder is empty.</p>
-      ) : undefined,
-  };
-  return rowHref ? (
-    <LinkedKnowledgeColumn
-      {...column}
-      hrefFor={(item) => rowHref(folder, depth, item)}
+  return (
+    <Column
+      root={depth === 0}
+      id={folder.id}
+      name={folder.name}
+      items={[...folders, ...entries]}
+      letterHeadings={order === "name"}
+      tight={tight}
+      phone={phone}
+      chosen={path[depth] ?? (atEnd ? entry?.id : undefined)}
+      opened={opened}
+      hrefFor={rowHref && ((item) => rowHref(folder, depth, item))}
+      onBack={
+        depth || (atEnd && entry)
+          ? () => {
+              onStep(phone && entry ? depth : Math.max(0, depth - 1), true);
+            }
+          : undefined
+      }
+      onForward={
+        onForward &&
+        (() => {
+          onForward(depth);
+        })
+      }
+      onOpen={(item, keyboard) => {
+        onOpen(folder, depth, item, keyboard);
+      }}
+      reading={phone ? reading : undefined}
+      beforeRows={
+        phone && depth > 0 ? (
+          <>
+            <PathBar
+              levels={levels}
+              count={entryCount(folder)}
+              onStep={onStep}
+            />
+            {limit}
+          </>
+        ) : (
+          limit
+        )
+      }
+      afterRows={
+        phone && !entries.length && !folders.length ? (
+          <p className={styles.note}>This folder is empty.</p>
+        ) : undefined
+      }
     />
-  ) : (
-    <Column {...column} />
   );
 }

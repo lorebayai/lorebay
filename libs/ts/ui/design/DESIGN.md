@@ -1110,7 +1110,11 @@ here.
   entry total. The single mark has one dot and one ink word in a fixed
   place. Review precedes Fix, then New. The open row uses the folder's
   quiet selection tint. An ordinary entry row outside the library has
-  no Knowledge mark column.
+  no Knowledge mark column. In a column, each row links to its own address.
+  A long name takes one line, then an ellipsis, and the open row shows it
+  in full. The icon, mark and chevron sit on the name's first line. A folder
+  past 60 entries ends its column with the range and compact steps of
+  ListPage, and each new page starts at its first entry.
 - **Knowledge Byline.** Under the summary, give the approver's face with
   a check, name and approval date on the left. Its action gives the
   entry's provenance in a popover, or a sheet on a phone. The reads and
