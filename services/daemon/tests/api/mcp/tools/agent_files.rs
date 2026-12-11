@@ -52,7 +52,7 @@ async fn upload_agent_file_completes_with_private_directories_under_any_umask() 
 }
 
 #[tokio::test]
-async fn call_create_agent_file_then_upload_then_complete_lists_agent_file() {
+async fn call_upload_agent_file_starts_then_completes_and_lists_agent_file() {
     let (server, person, agent) = tasks::setup().await;
     let peer = authorize_for(&server, &person, "Completing agent").await;
     for version in [NEWEST_VERSION, "2025-03-26", "2025-06-18", "2025-11-25"] {
@@ -95,7 +95,7 @@ async fn call_create_agent_file_then_upload_then_complete_lists_agent_file() {
 }
 
 #[tokio::test]
-async fn call_create_agent_file_fails_with_error_result_when_file_name_is_empty() {
+async fn call_upload_agent_file_fails_with_error_result_when_name_is_empty() {
     let (server, person, agent) = tasks::setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Validated file").await;
     for body in [
@@ -136,7 +136,7 @@ async fn call_create_agent_file_fails_with_error_result_when_file_name_is_empty(
 }
 
 #[tokio::test]
-async fn call_complete_agent_file_succeeds_when_part_is_resent() {
+async fn call_upload_agent_file_succeeds_when_part_is_resent() {
     let (server, person, agent) = tasks::setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Retry upload").await;
     let store = register(&server, &agent, &task, 8).await;
@@ -152,7 +152,7 @@ async fn call_complete_agent_file_succeeds_when_part_is_resent() {
 }
 
 #[tokio::test]
-async fn call_complete_agent_file_refuses_incomplete_store() {
+async fn call_upload_agent_file_refuses_incomplete_store() {
     let (server, person, agent) = tasks::setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Pending upload").await;
     let store = register(&server, &agent, &task, 9).await;
@@ -195,7 +195,7 @@ async fn call_complete_agent_file_refuses_incomplete_store() {
 }
 
 #[tokio::test]
-async fn call_create_agent_file_fails_when_task_is_outside_writable_party() {
+async fn call_upload_agent_file_fails_when_task_is_outside_writable_party() {
     let (server, person, agent) = tasks::setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Alice task").await;
     register(&server, &agent, &task, 8).await;
@@ -254,7 +254,7 @@ async fn call_create_agent_file_fails_when_task_is_outside_writable_party() {
 }
 
 #[tokio::test]
-async fn call_create_agent_file_fails_with_reopen_hint_when_task_is_done() {
+async fn call_upload_agent_file_fails_with_reopen_hint_when_task_is_done() {
     let (server, person, agent) = tasks::setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Before ending").await;
     let store = register(&server, &agent, &task, 7).await;
