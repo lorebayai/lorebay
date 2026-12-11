@@ -1,9 +1,9 @@
 "use client";
 
-import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
 import { Button } from "@lorebay/ui/button";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { EmptyState } from "@lorebay/ui/empty-state";
+import { LoadMore, type LoadMoreState } from "@lorebay/ui/load-more";
 import { Notice } from "@lorebay/ui/notice";
 import {
   Tabs,
@@ -14,6 +14,7 @@ import {
 } from "@lorebay/ui/tabs";
 import { CheckCheck } from "lucide-react";
 import {
+  Fragment,
   useCallback,
   useContext,
   useEffectEvent,
@@ -50,20 +51,24 @@ import {
 } from "../../../../shell/state-view";
 import { isOpenRequest, type Activity } from "./activity";
 import { AllList } from "./all";
+import { FailedWrites } from "./failed-writes";
 import { InboxControls } from "./inbox-controls";
 import {
   countLabel,
   requestWaits,
   requestSubject,
+  requestWords,
   type InboxSubject,
   type InboxDecisionBinding,
   type InboxDecisionResult,
   type InboxSelection,
   type InboxViewProps,
+  type OlderStatus,
 } from "./inbox-model";
 import { InboxPane } from "./inbox-pane";
-import { InboxRecord, receiptOf, WriteRetryNotices } from "./inbox-record";
-import { LoadingActivity, LoadingPane, LoadingRows, Retry } from "./state-view";
+import { InboxRecord, receiptOf } from "./inbox-record";
+import { LoadingActivity, LoadingPane, LoadingRows } from "./state-view";
+import { TakeBackDialog } from "./take-back-dialog";
 import { WaitingList } from "./waiting-list";
 import css from "./inbox-view.module.css";
 
@@ -161,10 +166,23 @@ export function InboxView(view: InboxViewProps) {
   );
 }
 
+const pagingStates = {
+  idle: "more",
+  loading: "loading",
+  error: "failed",
+  done: "end",
+} as const satisfies Record<OlderStatus, LoadMoreState>;
+
 type AcceptedAction = {
   key: string;
   row: string;
   run: () => void | Promise<void>;
+};
+
+type FoldSelection = {
+  parentKey: string;
+  placement: "phone" | "all" | "waiting" | "without-tabs";
+  id: string;
 };
 
 function isCurrent(view: InboxViewProps) {
@@ -306,6 +324,7 @@ function InboxContent(projection: InboxViewProps) {
   const { namespaceId, navigation, phone, filters, readTime } = projection;
   const [initialRecordId] = useState(projection.selected?.id);
   const [open, setOpen] = useState(projection.initiallyOpen ?? false);
+  const [foldSelection, setFoldSelection] = useState<FoldSelection>();
   const [showEffects, setShowEffects] = useState(
     projection.initiallyShowEffects ?? false,
   );
@@ -328,7 +347,13 @@ function InboxContent(projection: InboxViewProps) {
   const detail = useRef<HTMLDivElement>(null);
   const answerScope = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const paneInstance = useRef<symbol>(undefined);
+  const foldFocus = useRef<{
+    pane: FoldSelection;
+    selection?: FoldSelection;
+  }>(undefined);
   const previousNavigation = useRef<readonly InboxSelection[]>([]);
+  const pagedRows = useRef<ReadonlySet<string>>(undefined);
   const base = useContext(FrameWebBase);
   const active = useRef(false);
   const accepted = useRef<AcceptedAction[]>([]);
@@ -380,7 +405,21 @@ function InboxContent(projection: InboxViewProps) {
     ...projection,
     ...facts,
     tab,
-    errors: { ...errors, ...projection.errors },
+    errors: Object.fromEntries(
+      Object.entries({ ...errors, ...projection.errors }).filter(
+        ([id]) =>
+          id !== projection.recordDialog?.id &&
+          (projection.errors?.[id] !== undefined ||
+            !projection.writeRetries?.some((retry) => retry.id === id)),
+      ),
+    ),
+    writeRetries: projection.writeRetries?.map((retry) => ({
+      ...retry,
+      run: () => {
+        dropError(retry.id);
+        retry.run();
+      },
+    })),
   };
 
   const flush = useCallback(function flushAccepted() {
@@ -422,16 +461,18 @@ function InboxContent(projection: InboxViewProps) {
     else flush();
   }, [available, projection, flush]);
 
+  function dropError(row: string) {
+    setErrors((previous) =>
+      Object.fromEntries(Object.entries(previous).filter(([id]) => id !== row)),
+    );
+  }
+
   function accept(action: AcceptedAction) {
     if (pending.current.has(action.key)) return;
     pending.current.add(action.key);
     accepted.current.push(action);
     setBusy((previous) => new Set(previous).add(action.key));
-    setErrors((previous) =>
-      Object.fromEntries(
-        Object.entries(previous).filter(([id]) => id !== action.row),
-      ),
-    );
+    dropError(action.row);
     queueMicrotask(flush);
   }
 
@@ -534,6 +575,32 @@ function InboxContent(projection: InboxViewProps) {
   const current = tab === "all" ? activeAll?.request : queueRecord;
   const activity = tab === "all" ? activeAll : picked;
   const currentId = activity?.id ?? current?.id;
+  const paneKey = view.editor?.id === currentId ? view.editor?.key : currentId;
+  const panePlacement = phone ? "phone" : allTab ? tab : "without-tabs";
+  const phonePane =
+    phone && open && !vanished && !showEffects && !closingEffects;
+  const loading = view.status === "loading";
+  const listError = view.status === "list-error";
+  const offlineUnloaded = view.offline && (loading || listError);
+  const listVisible = !listError && !loading && !phonePane;
+  const recordVisible =
+    view.status !== "no-access" &&
+    !offlineUnloaded &&
+    (phone ? phonePane : listVisible);
+  const activeFold =
+    foldSelection &&
+    recordVisible &&
+    foldSelection.parentKey === paneKey &&
+    foldSelection.placement === panePlacement
+      ? foldSelection
+      : undefined;
+  if (foldSelection && !activeFold) setFoldSelection(undefined);
+  const foldChild = current?.fold?.find(({ id }) => id === activeFold?.id);
+  const paneRequest = foldChild ?? current;
+  const paneRecordId =
+    recordVisible && !paneRequest?.fold
+      ? (paneRequest?.id ?? activity?.id)
+      : undefined;
   const initialRecord = currentId === initialRecordId;
   const paneFocus = initialRecord
     ? view.initialDecisionForm !== undefined || view.initialKnowledgeDecline
@@ -542,6 +609,29 @@ function InboxContent(projection: InboxViewProps) {
         ? "[data-answer-editor]"
         : undefined
     : undefined;
+
+  // A reopened record can share its key with the pane that submitted a hand-off.
+  useLayoutEffect(() => {
+    paneInstance.current = recordVisible ? Symbol() : undefined;
+    return () => {
+      paneInstance.current = undefined;
+    };
+  }, [recordVisible, paneKey, panePlacement, activeFold, foldChild?.id]);
+
+  useLayoutEffect(() => {
+    const requested = foldFocus.current;
+    foldFocus.current = undefined;
+    if (
+      recordVisible &&
+      requested &&
+      requested.pane.parentKey === paneKey &&
+      requested.pane.placement === panePlacement &&
+      requested.selection === activeFold
+    )
+      detail.current
+        ?.querySelector<HTMLElement>("[data-pane-heading]")
+        ?.focus();
+  }, [activeFold, paneKey, panePlacement, recordVisible]);
 
   useLayoutEffect(() => {
     const lookup =
@@ -570,15 +660,32 @@ function InboxContent(projection: InboxViewProps) {
     );
   }
 
-  function focusRow(id: string) {
-    requestAnimationFrame(() => {
-      const list = tab === "all" ? allList.current : queueList.current;
-      const row = list?.querySelector<HTMLElement>(
-        `[data-queue-row="${CSS.escape(id)}"], [data-all-row="${CSS.escape(id)}"]`,
-      );
-      (row ?? heading.current)?.focus();
-    });
+  function rowElement(id: string) {
+    const list = tab === "all" ? allList.current : queueList.current;
+    return list?.querySelector<HTMLElement>(
+      `[data-queue-row="${CSS.escape(id)}"], [data-all-row="${CSS.escape(id)}"]`,
+    );
   }
+
+  function focusRow(id: string) {
+    requestAnimationFrame(() => (rowElement(id) ?? heading.current)?.focus());
+  }
+
+  // The counted queue loses its footer at the end, so focus needs a place in the list.
+  const focusLoadedRow = useEffectEvent((before: ReadonlySet<string>) => {
+    if (document.activeElement !== document.body) return;
+    const loaded = rows.find(({ id }) => !before.has(id)) ?? rows.at(-1);
+    const row = loaded && rowElement(loaded.id);
+    (row ?? heading.current)?.focus();
+  });
+
+  useLayoutEffect(() => {
+    if (tab === "waiting" && view.older === "loading") return;
+    const before = pagedRows.current;
+    pagedRows.current = undefined;
+    if (before && view.older === "done" && tab === "waiting")
+      focusLoadedRow(before);
+  }, [view.older, tab]);
 
   const recoverSelection = useEffectEvent((index: number) => {
     setOpen(false);
@@ -795,12 +902,17 @@ function InboxContent(projection: InboxViewProps) {
     const subject = requestSubject(namespaceId, request);
     const send = intent === "transfer" ? view.onTransfer : view.onAnswerLater;
     if (!send) return;
+    const origin = paneInstance.current;
     accept({
       key: `manage:${subject.id}`,
       row: subject.id,
       run: async () => {
         await send(subject, choice, reason ?? "");
-        if (active.current && latest.current.selected?.id === view.selected?.id)
+        if (
+          origin &&
+          paneInstance.current === origin &&
+          latest.current.selected?.id === view.selected?.id
+        )
           done?.();
       },
     });
@@ -892,7 +1004,7 @@ function InboxContent(projection: InboxViewProps) {
 
   const content = (current || activity) && (
     <InboxRecord
-      key={view.editor?.id === currentId ? view.editor?.key : currentId}
+      key={paneKey}
       view={{
         ...view,
         initiallyManage: initialRecord ? view.initiallyManage : undefined,
@@ -907,6 +1019,23 @@ function InboxContent(projection: InboxViewProps) {
       }}
       request={current}
       activity={activity}
+      foldChild={foldChild}
+      onFoldChildChange={(id) => {
+        if (id && paneKey) {
+          const selection: FoldSelection = {
+            parentKey: paneKey,
+            placement: panePlacement,
+            id,
+          };
+          foldFocus.current = { pane: selection, selection };
+          setFoldSelection(selection);
+        } else if (activeFold) {
+          foldFocus.current = { pane: activeFold };
+          setFoldSelection((previous) =>
+            previous === activeFold ? undefined : previous,
+          );
+        }
+      }}
       answerScope={phone ? detail : answerScope}
       focusPane={focusPane}
       viewed={viewed}
@@ -928,23 +1057,20 @@ function InboxContent(projection: InboxViewProps) {
       writeManagement={writeManagement}
     />
   );
-  const problem =
-    view.status === "list-error" ? (
-      <PageListState
-        title="The Inbox couldn’t load"
-        line="Try again to see what is waiting."
-        pose="error"
-        action={{
-          label: "Try again",
-          onClick: () => {
-            view.onRetry("list");
-          },
-        }}
-      />
-    ) : undefined;
-  const loading = view.status === "loading";
-  const offlineUnloaded =
-    view.offline && (loading || view.status === "list-error");
+  const problem = listError ? (
+    <PageListState
+      title="The Inbox couldn’t load"
+      line="Try again to see what is waiting."
+      pose="error"
+      action={{
+        label: "Try again",
+        onClick: () => {
+          heading.current?.focus();
+          view.onRetry("list");
+        },
+      }}
+    />
+  ) : undefined;
   const hasFilters = Object.values(filters).some((values) => values.length);
   const controls = <InboxControls view={view} />;
   const skeleton = (
@@ -979,41 +1105,37 @@ function InboxContent(projection: InboxViewProps) {
       See live work
     </Button>
   );
-  const older = view.older && (
-    <div data-older>
-      {view.older === "loading" ? (
-        <LoadingActivity />
-      ) : view.older === "error" ? (
-        <div className={css.olderError}>
-          <Notice tone="danger" role="alert">
-            {tab === "all"
-              ? "Older updates didn’t load"
-              : "More requests didn’t load"}
-          </Notice>
-          {view.onLoadOlder && (
-            <Retry className={css.olderRetry} run={view.onLoadOlder} />
-          )}
-        </div>
-      ) : view.older === "done" ? (
-        <p className={css.subdued} role="status">
-          End of list.
-        </p>
-      ) : (
-        view.onLoadOlder && (
-          <Button size="sm" className={css.older} onClick={view.onLoadOlder}>
-            {tab === "all" ? "Older" : "Load more requests"}
-          </Button>
-        )
-      )}
-    </div>
-  );
-  const phonePane =
-    phone && open && !vanished && !showEffects && !closingEffects;
+  const paging = view.older && pagingStates[view.older];
+  const { onLoadOlder } = view;
+  const older = paging &&
+    (paging === "end"
+      ? tab === "all" && allRows.length > 0
+      : Boolean(onLoadOlder)) && (
+      <div data-older>
+        <LoadMore
+          key={tab}
+          state={paging}
+          label={tab === "all" ? "Older" : "Load more requests"}
+          loadingLabel={
+            tab === "all" ? "Loading older updates" : "Loading more requests"
+          }
+          failedLabel={
+            tab === "all"
+              ? "Couldn’t load older updates."
+              : "Couldn’t load more requests."
+          }
+          onLoad={() => {
+            if (tab === "waiting")
+              pagedRows.current = new Set(rows.map(({ id }) => id));
+            onLoadOlder?.();
+          }}
+        />
+      </div>
+    );
   const nestedDialog =
     phonePane && currentId && view.recordDialog?.id === currentId
       ? view.recordDialog.content
       : undefined;
-  const ownsRecord = currentId && (phone ? phonePane : !problem && !loading);
   const pane = currentId && (
     <InboxPane
       phone={phone}
@@ -1036,6 +1158,36 @@ function InboxContent(projection: InboxViewProps) {
       {nestedDialog}
     </InboxPane>
   );
+  function recordName(id: string) {
+    if (id === "mark-all") return undefined;
+    const request = inboxRequests(view).find((item) => item.id === id);
+    if (request) return requestWords(request) || id;
+    const item = inboxActivities(view).find((item) => item.id === id);
+    return item?.title || item?.text || item?.object || id;
+  }
+  const markAllError = tab === "all" ? view.errors?.["mark-all"] : undefined;
+  const { receipt } = view;
+  const refusedRow = receipt?.refused ? receipt.row : undefined;
+  const receiptShown =
+    refusedRow !== undefined &&
+    projection.errors?.[refusedRow] !== undefined &&
+    (refusedRow === view.recordDialog?.id ||
+      refusedRow === paneRecordId ||
+      (recordVisible &&
+        paneRequest?.fold?.some((child) => child.id === refusedRow)) ||
+      (refusedRow === "mark-all" && markAllError) ||
+      (listVisible &&
+        rowNavigation.some(
+          (row) => row.id === refusedRow && row.section !== "resolved",
+        )));
+  const listView = paneRecordId
+    ? { ...view, errors: { ...view.errors, [paneRecordId]: undefined } }
+    : view;
+  const headFacts = [
+    `${countLabel(view.count)} waiting on you`,
+    ...(view.head ? [`${countLabel(view.head.blocking)} blocking`] : []),
+    ...(view.head?.oldest ? [`oldest ${view.head.oldest}`] : []),
+  ];
   const title = (
     <div className={css.titleWrap}>
       <div className={css.titleLine}>
@@ -1048,9 +1200,15 @@ function InboxContent(projection: InboxViewProps) {
             data-loading={loading || undefined}
             aria-hidden={loading || undefined}
           >
-            {countLabel(view.count)} waiting on you
-            {view.head && ` · ${countLabel(view.head.blocking)} blocking`}
-            {view.head?.oldest && ` · oldest ${view.head.oldest}`}
+            {headFacts.map((fact, index) => (
+              <Fragment key={fact}>
+                {index > 0 && " "}
+                <span className={css.headFact}>
+                  {fact}
+                  {index + 1 < headFacts.length && " ·"}
+                </span>
+              </Fragment>
+            ))}
           </p>
         )}
       </div>
@@ -1137,12 +1295,7 @@ function InboxContent(projection: InboxViewProps) {
         data-framed={Boolean(view.frame) || undefined}
       >
         {(phone || !view.frame) && title}
-        <WriteRetryNotices
-          retries={view.writeRetries?.filter(
-            ({ id }) => !ownsRecord || id !== currentId,
-          )}
-        />
-        {view.offline && (
+        {view.offline ? (
           <OfflineNotice
             onRetry={() => {
               view.onRetry("connection");
@@ -1150,6 +1303,33 @@ function InboxContent(projection: InboxViewProps) {
           >
             Offline · Your picks stay held until you’re back online.
           </OfflineNotice>
+        ) : (
+          view.readError &&
+          listVisible && (
+            <OfflineNotice
+              onRetry={() => {
+                heading.current?.focus();
+                view.onRetry("list");
+              }}
+            >
+              {view.readError} Your last view is shown here.
+            </OfflineNotice>
+          )
+        )}
+        <FailedWrites
+          retries={view.writeRetries?.filter(({ id }) => id !== paneRecordId)}
+          nameOf={recordName}
+          returnFocus={() => {
+            heading.current?.focus();
+          }}
+        />
+        {!phonePane && receipt?.message && !receiptShown && (
+          <Notice
+            tone={receipt.refused ? "danger" : "info"}
+            role={receipt.refused ? "alert" : "status"}
+          >
+            {receipt.message}
+          </Notice>
         )}
         {view.inboxBanner}
         <InboxTabs
@@ -1201,7 +1381,7 @@ function InboxContent(projection: InboxViewProps) {
                       <WaitingList
                         rows={rows}
                         resolved={resolvedToday}
-                        view={view}
+                        view={listView}
                         list={queueList}
                         viewed={viewed}
                         cues={cues}
@@ -1260,9 +1440,9 @@ function InboxContent(projection: InboxViewProps) {
                     ))}
                 </div>
               )}
-              {errors["mark-all"] && (
+              {markAllError && (
                 <Notice tone="danger" role="alert">
-                  {errors["mark-all"]}
+                  {markAllError}
                 </Notice>
               )}
               {problem ??
@@ -1300,7 +1480,7 @@ function InboxContent(projection: InboxViewProps) {
                           listRef={allList}
                           mark={readChange}
                           readPending={busy}
-                          errors={view.errors}
+                          errors={listView.errors}
                           choose={(item, keyboard) => {
                             if (!isOpenRequest(item) && unread.has(item.id))
                               readChange(item, true);
@@ -1333,22 +1513,16 @@ function InboxContent(projection: InboxViewProps) {
         selection={showEffects ? effects : undefined}
       >
         {(source, presence) => (
-          <ConfirmDialog
+          <TakeBackDialog
             {...presence}
-            presentation={effectsPresentation}
-            title="Take back your decision?"
-            description={source.receipt?.effect}
-            confirmLabel="Take it back"
-            cancelLabel="Cancel"
+            phone={phone}
+            effects={source.receipt?.effect ? [source.receipt.effect] : []}
             onConfirm={() => {
-              if (!presence.open) return;
               if (effectsTarget?.activity === source) effectsTarget.confirm();
               else takeBack(source)?.();
               closeEffects();
             }}
-            onOpenChange={(open) => {
-              if (!open) closeEffects();
-            }}
+            onClose={closeEffects}
             onOpenChangeComplete={(open) => {
               presence.onOpenChangeComplete(open);
               if (!open) setClosingEffects(false);

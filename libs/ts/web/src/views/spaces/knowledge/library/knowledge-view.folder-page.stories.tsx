@@ -44,6 +44,14 @@ export const PagingPhone: Story = {
   ...story("paging", true),
   name: "Past 60 entries on a phone",
 };
+export const PagingLongTitles: Story = {
+  ...story("paging-long"),
+  name: "Several pages of long titles",
+};
+export const PagingLongTitlesPhone: Story = {
+  ...story("paging-long", true),
+  name: "Several pages of long titles on a phone",
+};
 export const RootFolderTheRulesFilter: Story = {
   ...story("rules"),
   name: "Root folder, the Rules filter",

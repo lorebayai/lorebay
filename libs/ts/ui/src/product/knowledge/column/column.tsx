@@ -1,10 +1,20 @@
 "use client";
 
 import { ChevronDown, ChevronRight, ChevronUp } from "lucide-react";
-import { useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { Icon } from "../../../icon";
 import { Badge } from "../../../primitives/badge";
-import { Button } from "../../../primitives/button";
+import {
+  Pagination,
+  type PaginationLabels,
+} from "../../../primitives/pagination";
+import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { cx } from "../../../styles/cx";
 import { coverColors, type CoverHue } from "../cover";
 import { RowMark, type MarkCounts } from "../row-mark";
@@ -28,6 +38,8 @@ export interface TrailRowProps {
   expanded?: boolean;
   note?: string;
   phone?: boolean;
+  /** The row's own address. A plain click still opens it through `onOpen`. */
+  href?: string;
   onOpen: (keyboard: boolean) => void;
 }
 
@@ -37,25 +49,23 @@ export function TrailRow({
   expanded,
   note,
   phone,
+  href,
   onOpen,
 }: TrailRowProps) {
   const folder = item.kind === "folder";
   const marked = Object.values(item.counts).some((count) => count > 0);
-  return (
-    <button
-      type="button"
-      className={cx(styles.row, folder && coverColors(item.hue))}
-      data-trail-row=""
-      data-row-id={item.id}
-      data-marked={marked || undefined}
-      data-folder={folder || undefined}
-      data-phone={phone || undefined}
-      aria-current={chosen || undefined}
-      aria-expanded={expanded}
-      onClick={(event) => {
-        onOpen(event.detail === 0);
-      }}
-    >
+  const attributes = {
+    className: cx(styles.row, folder && coverColors(item.hue)),
+    "data-trail-row": "",
+    "data-row-id": item.id,
+    "data-marked": marked || undefined,
+    "data-folder": folder || undefined,
+    "data-phone": phone || undefined,
+    "aria-current": chosen || undefined,
+    "aria-expanded": expanded,
+  };
+  const content = (
+    <>
       <span className={styles.rowIcon} aria-hidden="true">
         {folder ? (
           <i className={styles.book} />
@@ -71,7 +81,12 @@ export function TrailRow({
         )}
       </span>
       <span className={styles.rowName}>
-        {item.name}
+        {!folder && item.proposed && (
+          <VisuallyHidden>Proposed entry </VisuallyHidden>
+        )}
+        <span className={styles.rowTitle} dir="auto">
+          {item.name}
+        </span>
         {folder && (
           <Badge variant="total" className={styles.total} count={item.total} />
         )}
@@ -89,11 +104,61 @@ export function TrailRow({
           <Icon icon={expanded ? ChevronUp : ChevronDown} />
         ) : null}
       </span>
+    </>
+  );
+  return href ? (
+    <a
+      {...attributes}
+      href={href}
+      onClick={(event) => {
+        if (
+          event.defaultPrevented ||
+          event.button !== 0 ||
+          event.altKey ||
+          event.ctrlKey ||
+          event.metaKey ||
+          event.shiftKey
+        )
+          return;
+        event.preventDefault();
+        onOpen(event.detail === 0);
+      }}
+    >
+      {content}
+    </a>
+  ) : (
+    <button
+      type="button"
+      {...attributes}
+      onClick={(event) => {
+        onOpen(event.detail === 0);
+      }}
+    >
+      {content}
     </button>
   );
 }
 
 const pageSize = 60;
+const pageLabels: PaginationLabels = {
+  previous: "Previous",
+  previousPage: "Previous page of entries",
+  next: "Next",
+  nextPage: "Next page of entries",
+  page: (page) => `Entries page ${page}`,
+  range: (range, total) => (
+    <>
+      {range} of {total}
+    </>
+  ),
+};
+
+function isOpen(row: HTMLElement) {
+  return (
+    row.hasAttribute("aria-current") ||
+    row.getAttribute("aria-expanded") === "true"
+  );
+}
 
 export interface ColumnProps {
   id: string;
@@ -101,10 +166,15 @@ export interface ColumnProps {
   items: readonly TrailItem[];
   root?: boolean;
   chosen?: string;
+  /** Goes up when the open entry is opened again, so a column paged away shows it. */
+  opened?: number;
   phone?: boolean;
   tight?: boolean;
   letterHeadings?: boolean;
   onBack?: () => void;
+  /** Moves into the open folder's column. */
+  onForward?: () => void;
+  hrefFor?: (item: TrailItem) => string | undefined;
   onOpen: (item: TrailItem, keyboard: boolean) => void;
   reading?: ReactNode;
   beforeRows?: ReactNode;
@@ -121,62 +191,92 @@ export function Column({
   items,
   root,
   chosen,
+  opened = 0,
   phone,
   tight,
   letterHeadings = true,
   onBack,
+  onForward,
+  hrefFor,
   onOpen,
   reading,
   beforeRows,
   afterRows,
 }: ColumnProps) {
-  const [paging, setPaging] = useState<{ forEntry?: string; page: number }>();
+  const firstEntry = useRef<HTMLLIElement>(null);
+  const paged = useRef(false);
   const entries = items.filter(({ kind }) => kind === "entry");
   const folders = items.filter(({ kind }) => kind === "folder");
-  const chosenIndex = entries.findIndex((entry) => entry.id === chosen);
   const pages = Math.ceil(entries.length / pageSize);
-  const activePage = Math.min(
+  const pageOf = (entryId?: string) => {
+    const index = entries.findIndex((entry) => entry.id === entryId);
+    return index < 0 ? undefined : Math.floor(index / pageSize);
+  };
+  const own = pageOf(chosen);
+  const [paging, setPaging] = useState({
+    chosen,
+    opened,
+    page: own ?? 0,
+    follows: true,
+  });
+  const changed = paging.chosen !== chosen || paging.opened !== opened;
+  const follows = changed || paging.follows;
+  const page = Math.min(
+    (follows ? own : undefined) ?? paging.page,
     Math.max(0, pages - 1),
-    paging && paging.forEntry === chosen
-      ? paging.page
-      : Math.max(0, Math.floor(chosenIndex / pageSize)),
   );
+  // An opened entry brings its page; closing one, or opening a folder, keeps the page shown.
+  if (changed || page !== paging.page)
+    setPaging({ chosen, opened, page, follows });
   const visible = [
     ...folders,
-    ...entries.slice(activePage * pageSize, (activePage + 1) * pageSize),
+    ...entries.slice(page * pageSize, (page + 1) * pageSize),
   ];
 
+  useLayoutEffect(() => {
+    if (!paged.current) return;
+    paged.current = false;
+    firstEntry.current?.scrollIntoView({ block: phone ? "start" : "nearest" });
+  }, [page, phone]);
+
   function move(event: KeyboardEvent<HTMLElement>) {
-    if (
-      !(event.target instanceof HTMLButtonElement) ||
-      !event.target.hasAttribute("data-trail-row")
-    )
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
       return;
+    if (!(event.target instanceof HTMLElement)) return;
+    const rtl = getComputedStyle(event.currentTarget).direction === "rtl";
+    if (
+      !visible.length &&
+      event.target === event.currentTarget &&
+      event.key === (rtl ? "ArrowRight" : "ArrowLeft") &&
+      onBack
+    ) {
+      event.preventDefault();
+      onBack();
+      return;
+    }
+    if (!event.target.hasAttribute("data-trail-row")) return;
     const rows = Array.from(
-      event.currentTarget.querySelectorAll<HTMLButtonElement>(
-        ":scope > ul > li > button[data-trail-row], :scope > ul > li > h2 > button[data-trail-row]",
+      event.currentTarget.querySelectorAll<HTMLElement>(
+        ":scope > ul > li > [data-trail-row], :scope > ul > li > h2 > [data-trail-row]",
       ),
     );
     const row = event.target;
     if (!rows.includes(row)) return;
-    if (event.key === "ArrowLeft" && onBack) {
+    if (event.key === (rtl ? "ArrowRight" : "ArrowLeft")) {
+      if (!onBack) return;
       event.preventDefault();
       onBack();
-    } else if (event.key === "ArrowRight") {
+    } else if (event.key === (rtl ? "ArrowLeft" : "ArrowRight")) {
       event.preventDefault();
-      if (row.getAttribute("aria-expanded") !== "true") row.click();
+      if (!isOpen(row)) row.click();
+      else if (row.hasAttribute("data-folder")) onForward?.();
     } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       const next =
         rows[rows.indexOf(row) + (event.key === "ArrowDown" ? 1 : -1)];
       next?.focus();
-      if (
-        next &&
-        !next.hasAttribute("data-folder") &&
-        next.getAttribute("aria-expanded") !== "true"
-      ) {
+      if (next && !next.hasAttribute("data-folder") && !isOpen(next))
         next.click();
-      }
     }
   }
 
@@ -214,13 +314,18 @@ export function Column({
               phone={phone}
               chosen={(!phone || !isEntry) && chosen === item.id}
               expanded={expanded}
+              href={hrefFor?.(item)}
               onOpen={(keyboard) => {
                 onOpen(item, keyboard);
               }}
             />
           );
           return (
-            <li key={item.id} data-open={expanded || undefined}>
+            <li
+              key={item.id}
+              ref={index === folders.length ? firstEntry : undefined}
+              data-open={expanded || undefined}
+            >
               {showLetter && <p className={styles.letter}>{letter}</p>}
               {phone && isEntry ? (
                 <h2 className={styles.rowHeading}>{row}</h2>
@@ -233,31 +338,19 @@ export function Column({
         })}
       </ul>
       {pages > 1 && (
-        <div className={styles.paging} aria-label="Entry pages">
-          <Button
-            variant="secondary"
-            size={phone ? "touch" : "lg"}
-            disabled={activePage === 0}
-            onClick={() => {
-              setPaging({ forEntry: chosen, page: activePage - 1 });
-            }}
-          >
-            Previous
-          </Button>
-          <span role="status">
-            {activePage + 1} of {pages}
-          </span>
-          <Button
-            variant="secondary"
-            size={phone ? "touch" : "lg"}
-            disabled={activePage + 1 === pages}
-            onClick={() => {
-              setPaging({ forEntry: chosen, page: activePage + 1 });
-            }}
-          >
-            Next
-          </Button>
-        </div>
+        <Pagination
+          className={styles.paging}
+          aria-label={`${name} pages`}
+          size="compact"
+          labels={pageLabels}
+          page={page + 1}
+          pageSize={pageSize}
+          total={entries.length}
+          onPageChange={(page) => {
+            paged.current = true;
+            setPaging({ chosen, opened, page: page - 1, follows: false });
+          }}
+        />
       )}
       {afterRows}
     </nav>
