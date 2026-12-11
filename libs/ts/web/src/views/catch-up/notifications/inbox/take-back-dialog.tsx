@@ -56,10 +56,14 @@ export function TakeBackDialog({
       cancelLabel="Cancel"
       onOpenChange={(next, details) => {
         if (next) return;
+        if (pending) {
+          details.cancel();
+          return;
+        }
         if (details.returnValue === "confirm") {
           // Keep the action focused while the result comes back.
           details.cancel();
-          if (open && !pending) onConfirm();
+          if (open) onConfirm();
         } else onClose();
       }}
       onOpenChangeComplete={onOpenChangeComplete}

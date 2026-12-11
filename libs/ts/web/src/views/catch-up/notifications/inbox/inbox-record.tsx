@@ -175,7 +175,6 @@ export function InboxRecord({
   function openFoldChild(id?: string) {
     onFoldChildChange(id);
     setMode("menu");
-    focusPane();
   }
 
   const takeBackAction = activity && takeBack(activity);
@@ -433,6 +432,11 @@ export function InboxRecord({
   const detailRequest = knowledgeDraft
     ? { ...current, review: knowledgeDraft }
     : current;
+  const refusal = view.errors?.[id];
+  const knowledgeRefusal =
+    detailRequest.changes && !detailRequest.review && !detailRequest.reviewError
+      ? refusal
+      : undefined;
   return (
     <>
       <RequestDetail
@@ -465,12 +469,19 @@ export function InboxRecord({
           managed && !suspended && <RequestManagementMenu {...management} />
         }
         actionOverride={reassigning ? undefined : form || undefined}
-        error={view.errors?.[id]}
+        error={knowledgeRefusal ? undefined : refusal}
         phone={phone}
         offline={view.offline}
         recovery={
-          Boolean(writeRetries?.length) && (
-            <FailedWrites retries={writeRetries} returnFocus={focusPane} />
+          (knowledgeRefusal || Boolean(writeRetries?.length)) && (
+            <>
+              {knowledgeRefusal && (
+                <Notice tone="danger" role="alert">
+                  {knowledgeRefusal}
+                </Notice>
+              )}
+              <FailedWrites retries={writeRetries} returnFocus={focusPane} />
+            </>
           )
         }
         afterActions={

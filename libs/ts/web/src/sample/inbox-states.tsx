@@ -2,6 +2,7 @@ import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { world } from "@lorebay/ui/story-data";
 import { useState } from "react";
+import { routePath } from "../routes";
 import type {
   InboxOrder,
   InboxSelection,
@@ -89,6 +90,22 @@ export type InboxStatesStoryProps = {
 };
 
 const firstPage = 4;
+const longFilterRequests = requests.map((request) =>
+  request.id === "R-31" || request.id === "R-32"
+    ? {
+        ...request,
+        target: {
+          ...request.target,
+          spaceId: longSpace.value,
+          href: routePath("task", {
+            namespace: world.org.slug,
+            space: longSpace.value,
+            key: request.target.objectKey,
+          }),
+        },
+      }
+    : request,
+);
 const decisions = Object.fromEntries(
   requests.map((request) => [request.id, decisionActions(request)]),
 );
@@ -147,11 +164,25 @@ export function InboxStatesStory({
     breadcrumb: undefined,
     counts: sampleCounts(count, sharedFrame.spaces),
   };
-  const shown = older && !whole ? requests.slice(0, firstPage) : requests;
+  const spaceFilter = filters.space?.at(-1);
+  const kindFilter = filters.kind?.at(-1);
+  const sampleRequests = initialFilters.space?.includes(longSpace.value)
+    ? longFilterRequests
+    : requests;
+  const matchingRequests = sampleRequests.filter(
+    ({ target, kind }) =>
+      (!spaceFilter || target.spaceId === spaceFilter) &&
+      (!kindFilter || kind === kindFilter),
+  );
+  const shown =
+    older && !whole ? matchingRequests.slice(0, firstPage) : matchingRequests;
   const recent = updates.filter(({ earlier }) => whole || !earlier);
-  const visibleUpdates = filters.unread?.length
-    ? recent.filter(({ id }) => unread.has(id))
-    : recent;
+  const visibleUpdates = recent.filter(
+    ({ id, space, group }) =>
+      (!spaceFilter || space === spaceFilter) &&
+      (!kindFilter || group === kindFilter) &&
+      (!filters.unread?.length || unread.has(id)),
+  );
   const writeRetries: InboxWriteRetry[] = failed.map(({ id, action }) => ({
     id,
     key: id,
@@ -266,8 +297,16 @@ export function InboxStatesStory({
         selected={selected}
         markThrough={recent.find(({ updateId }) => updateId)?.updateId}
         older={older}
-        onTabChange={setTab}
-        onFiltersChange={setFilters}
+        onTabChange={(next) => {
+          setTab(next);
+          setFilters(spaceFilter ? { space: [spaceFilter] } : {});
+          setOrder("default");
+          setSelected(undefined);
+        }}
+        onFiltersChange={(next) => {
+          setFilters(next);
+          setSelected(undefined);
+        }}
         onOrderChange={setOrder}
         onSelect={setSelected}
         onDecision={({ id }, binding, answer, details) => {

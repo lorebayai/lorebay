@@ -179,6 +179,12 @@ type AcceptedAction = {
   run: () => void | Promise<void>;
 };
 
+type FoldSelection = {
+  parentKey: string;
+  placement: "phone" | "all" | "waiting" | "without-tabs";
+  id: string;
+};
+
 function isCurrent(view: InboxViewProps) {
   return !view.status || view.status === "ready";
 }
@@ -318,11 +324,7 @@ function InboxContent(projection: InboxViewProps) {
   const { namespaceId, navigation, phone, filters, readTime } = projection;
   const [initialRecordId] = useState(projection.selected?.id);
   const [open, setOpen] = useState(projection.initiallyOpen ?? false);
-  const [foldSelection, setFoldSelection] = useState<{
-    parentKey: string;
-    placement: "phone" | "all" | "waiting" | "without-tabs";
-    id: string;
-  }>();
+  const [foldSelection, setFoldSelection] = useState<FoldSelection>();
   const [showEffects, setShowEffects] = useState(
     projection.initiallyShowEffects ?? false,
   );
@@ -345,6 +347,11 @@ function InboxContent(projection: InboxViewProps) {
   const detail = useRef<HTMLDivElement>(null);
   const answerScope = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const paneInstance = useRef<symbol>(undefined);
+  const foldFocus = useRef<{
+    pane: FoldSelection;
+    selection?: FoldSelection;
+  }>(undefined);
   const previousNavigation = useRef<readonly InboxSelection[]>([]);
   const pagedRows = useRef<ReadonlySet<string>>(undefined);
   const base = useContext(FrameWebBase);
@@ -580,15 +587,15 @@ function InboxContent(projection: InboxViewProps) {
     view.status !== "no-access" &&
     !offlineUnloaded &&
     (phone ? phonePane : listVisible);
-  const foldId =
+  const activeFold =
     foldSelection &&
     recordVisible &&
     foldSelection.parentKey === paneKey &&
     foldSelection.placement === panePlacement
-      ? foldSelection.id
+      ? foldSelection
       : undefined;
-  if (foldSelection && !foldId) setFoldSelection(undefined);
-  const foldChild = current?.fold?.find(({ id }) => id === foldId);
+  if (foldSelection && !activeFold) setFoldSelection(undefined);
+  const foldChild = current?.fold?.find(({ id }) => id === activeFold?.id);
   const paneRequest = foldChild ?? current;
   const paneRecordId =
     recordVisible && !paneRequest?.fold
@@ -602,6 +609,29 @@ function InboxContent(projection: InboxViewProps) {
         ? "[data-answer-editor]"
         : undefined
     : undefined;
+
+  // A reopened record can share its key with the pane that submitted a hand-off.
+  useLayoutEffect(() => {
+    paneInstance.current = recordVisible ? Symbol() : undefined;
+    return () => {
+      paneInstance.current = undefined;
+    };
+  }, [recordVisible, paneKey, panePlacement, activeFold, foldChild?.id]);
+
+  useLayoutEffect(() => {
+    const requested = foldFocus.current;
+    foldFocus.current = undefined;
+    if (
+      recordVisible &&
+      requested &&
+      requested.pane.parentKey === paneKey &&
+      requested.pane.placement === panePlacement &&
+      requested.selection === activeFold
+    )
+      detail.current
+        ?.querySelector<HTMLElement>("[data-pane-heading]")
+        ?.focus();
+  }, [activeFold, paneKey, panePlacement, recordVisible]);
 
   useLayoutEffect(() => {
     const lookup =
@@ -872,12 +902,17 @@ function InboxContent(projection: InboxViewProps) {
     const subject = requestSubject(namespaceId, request);
     const send = intent === "transfer" ? view.onTransfer : view.onAnswerLater;
     if (!send) return;
+    const origin = paneInstance.current;
     accept({
       key: `manage:${subject.id}`,
       row: subject.id,
       run: async () => {
         await send(subject, choice, reason ?? "");
-        if (active.current && latest.current.selected?.id === view.selected?.id)
+        if (
+          origin &&
+          paneInstance.current === origin &&
+          latest.current.selected?.id === view.selected?.id
+        )
           done?.();
       },
     });
@@ -987,17 +1022,17 @@ function InboxContent(projection: InboxViewProps) {
       foldChild={foldChild}
       onFoldChildChange={(id) => {
         if (id && paneKey) {
-          setFoldSelection({
+          const selection: FoldSelection = {
             parentKey: paneKey,
             placement: panePlacement,
             id,
-          });
-        } else {
+          };
+          foldFocus.current = { pane: selection, selection };
+          setFoldSelection(selection);
+        } else if (activeFold) {
+          foldFocus.current = { pane: activeFold };
           setFoldSelection((previous) =>
-            previous?.placement === panePlacement &&
-            previous.parentKey === paneKey
-              ? undefined
-              : previous,
+            previous === activeFold ? undefined : previous,
           );
         }
       }}
@@ -1124,10 +1159,11 @@ function InboxContent(projection: InboxViewProps) {
     </InboxPane>
   );
   function recordName(id: string) {
+    if (id === "mark-all") return undefined;
     const request = inboxRequests(view).find((item) => item.id === id);
-    if (request) return requestWords(request);
+    if (request) return requestWords(request) || id;
     const item = inboxActivities(view).find((item) => item.id === id);
-    return item?.title ?? item?.text ?? item?.object;
+    return item?.title || item?.text || item?.object || id;
   }
   const markAllError = tab === "all" ? view.errors?.["mark-all"] : undefined;
   const refused = Object.entries(projection.errors ?? {}).filter(
