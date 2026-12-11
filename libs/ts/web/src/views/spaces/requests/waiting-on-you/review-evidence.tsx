@@ -251,6 +251,7 @@ export function ResultReview({
   const Title = headingTags[headingLevel];
   const section = { heading: headingLevel === 2 ? "h3" : "h4" } as const;
   const withHidden = result.deliverables.filter(({ hidden }) => hidden.length);
+  const failed = result.verified.filter(({ state }) => state === "failed");
   const count = (items: readonly unknown[]) => items.length || noneStated;
   return (
     <section aria-label={label} className={css.review}>
@@ -309,7 +310,15 @@ export function ResultReview({
         <EvidenceSection
           {...section}
           label="Tested"
-          holds={result.verified.length ? task.verified_count : noneStated}
+          holds={
+            failed.length
+              ? keepTogether(
+                  `${task.verified_count} · ${String(failed.length)} failed`,
+                )
+              : result.verified.length
+                ? task.verified_count
+                : noneStated
+          }
           defaultOpen={!phone}
         >
           {!!result.verified.length && (
@@ -547,10 +556,10 @@ export function KnowledgeProposal({
           )}
           {tooLarge && <LargeText what="The difference" {...tooLarge} />}
           {!!proposal.effects.length && <TextLines lines={proposal.effects} />}
-          {!!proposal.similar?.length && (
+          {proposal.similar && (
             <p className={css.muted}>
               {keepTogether(
-                `Similar entries · ${proposal.similar.join(" · ")}`,
+                `Similar entries · ${proposal.similar.join(" · ") || noneStated}`,
               )}
             </p>
           )}
