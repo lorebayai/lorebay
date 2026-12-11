@@ -1007,6 +1007,20 @@ const emptyFolder: Folder = {
   folders: [],
 };
 const longName = "Internationalisierungskonfigurationsdokumentationsrichtlinie";
+const longTitles = [
+  "what to say when a customer moves a crew between two dispatch regions in the middle of a month",
+  "the words we use for dispatchers, crews, depots and subcontractors in every market we sell in",
+  longName,
+];
+const longTitled = generated("brand", 150).map((entry, index) =>
+  index % 4
+    ? entry
+    : {
+        ...entry,
+        name: `${entry.name}: ${longTitles[(index / 4) % longTitles.length] ?? longName}`,
+        fresh: index % 8 === 0,
+      },
+);
 const multilingualSummary =
   "Οδηγίες χρήσης. Einführung in internationale Richtlinien und die مراجعة المستندات. ";
 const words = [
@@ -1076,6 +1090,7 @@ const locations: Record<string, Location> = {
   },
   "empty-folder": { path: ["archives"] },
   paging: { path: ["brand"] },
+  "paging-long": { path: ["brand"], entryId: "brand-081" },
   rules: { path: ["rules"] },
   "rules-limit": { path: ["rules"] },
   "rules-over-limit": { path: ["rules"] },
@@ -1159,8 +1174,14 @@ export function knowledgeSample(state: string) {
   const folders = [
     { ...rulesFolder, entries: projectedRules },
     ...tree.folders.map((folder) =>
-      state === "paging" && folder.id === "brand"
-        ? { ...folder, entries: [...folder.entries, ...generated("brand", 75)] }
+      state.startsWith("paging") && folder.id === "brand"
+        ? {
+            ...folder,
+            entries: [
+              ...folder.entries,
+              ...(state === "paging" ? generated("brand", 75) : longTitled),
+            ],
+          }
         : folder.id === "pricing" && proposedRule.length
           ? { ...folder, entries: [...folder.entries, ...proposedRule] }
           : folder,
