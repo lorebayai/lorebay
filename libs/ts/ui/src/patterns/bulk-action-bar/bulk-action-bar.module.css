@@ -58,6 +58,10 @@
   box-shadow: var(--shadow-float);
 }
 
+.outcome {
+  flex: 1 0 100%;
+}
+
 .count {
   min-inline-size: 0;
   overflow-wrap: anywhere;

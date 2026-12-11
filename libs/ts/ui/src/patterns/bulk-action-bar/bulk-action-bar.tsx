@@ -1,9 +1,10 @@
 "use client";
 
-import { Toolbar } from "@ui-sdk/react/toolbar";
+import { Toolbar, ToolbarButton } from "@ui-sdk/react/toolbar";
 import type { ComponentProps, ReactNode } from "react";
-import { Button } from "../../primitives/button";
+import { Button, type ButtonProps } from "../../primitives/button";
 import { cx } from "../../styles/cx";
+import { OutcomeLine, type WriteOutcome } from "../outcome-line";
 import styles from "./bulk-action-bar.module.css";
 
 export interface BulkActionBarLabels {
@@ -33,11 +34,16 @@ export type BulkActionBarProps = Omit<
 > & {
   className?: string;
   selectedCount: number;
-  /** Render toolbar buttons or menu triggers through ui-sdk ToolbarButton. */
+  /** Render each button as a BulkAction, or a menu trigger through ui-sdk ToolbarButton. */
   actions: ReactNode;
   labels?: Partial<BulkActionBarLabels>;
 } & (
-    | { variant?: "docked"; completion?: string }
+    | {
+        variant?: "docked";
+        completion?: string;
+        /** Says above the bar's actions how one of them failed. */
+        outcome?: WriteOutcome;
+      }
     | {
         variant: "phone";
         children: ReactNode;
@@ -48,6 +54,12 @@ export type BulkActionBarProps = Omit<
   );
 
 const number = new Intl.NumberFormat("en-US");
+
+/** A button of the bar, which the arrow keys reach. */
+export function BulkAction({ disabled, ...props }: ButtonProps) {
+  // The toolbar item needs `disabled` itself to keep focus and the arrow keys when it turns off.
+  return <ToolbarButton disabled={disabled} render={<Button {...props} />} />;
+}
 
 export function BulkActionBar({
   className,
@@ -93,7 +105,7 @@ export function BulkActionBar({
     );
   }
 
-  const { variant = "docked", completion, ...toolbarProps } = props;
+  const { variant = "docked", completion, outcome, ...toolbarProps } = props;
   const active = selectedCount > 0 || Boolean(completion);
   const bar = (
     <Toolbar
@@ -104,6 +116,7 @@ export function BulkActionBar({
       aria-hidden={!active || undefined}
       data-complete={completion ? "" : undefined}
     >
+      <OutcomeLine className={styles.outcome} outcome={outcome} />
       <span className={styles.count}>
         {completion ??
           labels.selected(<span className={styles.quantity}>{count}</span>)}
