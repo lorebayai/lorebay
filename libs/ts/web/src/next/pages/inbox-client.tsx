@@ -1785,7 +1785,7 @@ export function InboxClient({
         shortcutsEnabled={frame.singleKeyShortcuts}
         initiallyOpen={Boolean(addressed && selection)}
         initiallyResolved={waitingRows.length === 0 && resolved.length > 0}
-        older={older === "done" && !current.cursor ? undefined : older}
+        older={older}
         onTabChange={(tab) => {
           changeFilters({
             tab,

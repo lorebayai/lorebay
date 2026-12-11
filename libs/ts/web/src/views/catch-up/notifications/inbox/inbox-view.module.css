@@ -51,6 +51,10 @@
   font: var(--type-body-sm);
 }
 
+.headFact {
+  white-space: nowrap;
+}
+
 .tabPanel {
   display: grid;
   gap: var(--space-md);
@@ -136,8 +140,7 @@
   font: var(--type-headline-sm);
 }
 
-.group h2 span,
-.subdued {
+.group h2 span {
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
 }
@@ -180,10 +183,6 @@
   background: var(--color-surface-raised);
   border-end-start-radius: inherit;
   border-end-end-radius: inherit;
-}
-
-.subdued {
-  margin: 0;
 }
 
 .allTools {
@@ -286,10 +285,6 @@
   width: auto;
 }
 
-.older {
-  justify-self: start;
-}
-
 @media (height < 30rem) {
   .paneCard {
     display: block;
@@ -307,10 +302,6 @@
 
 .page[data-phone] .allTools {
   flex-wrap: nowrap;
-}
-
-.older {
-  margin-block-start: var(--space-md);
 }
 
 .resolved {
@@ -370,27 +361,11 @@
   min-inline-size: 0;
 }
 
-.olderError {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-xs) var(--space-sm);
-  min-width: 0;
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
-}
-
-.olderError {
-  margin-block-start: var(--space-md);
-}
-
-.older,
-.olderRetry,
 .filterRetry {
   min-block-size: var(--space-control-sm);
 }
 
-.page[data-phone] :is(.older, .olderRetry, .filterRetry) {
+.page[data-phone] .filterRetry {
   min-block-size: var(--space-target-touch);
 }
 

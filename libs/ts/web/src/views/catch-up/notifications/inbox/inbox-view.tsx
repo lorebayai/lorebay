@@ -4,6 +4,7 @@ import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
 import { Button } from "@lorebay/ui/button";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { EmptyState } from "@lorebay/ui/empty-state";
+import { LoadMore, type LoadMoreState } from "@lorebay/ui/load-more";
 import { Notice } from "@lorebay/ui/notice";
 import {
   Tabs,
@@ -14,6 +15,7 @@ import {
 } from "@lorebay/ui/tabs";
 import { CheckCheck } from "lucide-react";
 import {
+  Fragment,
   useCallback,
   useContext,
   useEffectEvent,
@@ -60,10 +62,11 @@ import {
   type InboxDecisionResult,
   type InboxSelection,
   type InboxViewProps,
+  type OlderStatus,
 } from "./inbox-model";
 import { InboxPane } from "./inbox-pane";
 import { InboxRecord, receiptOf, WriteRetryNotices } from "./inbox-record";
-import { LoadingActivity, LoadingPane, LoadingRows, Retry } from "./state-view";
+import { LoadingActivity, LoadingPane, LoadingRows } from "./state-view";
 import { WaitingList } from "./waiting-list";
 import css from "./inbox-view.module.css";
 
@@ -160,6 +163,13 @@ export function InboxView(view: InboxViewProps) {
     </FrameWebBase.Provider>
   );
 }
+
+const pagingStates = {
+  idle: "more",
+  loading: "loading",
+  error: "failed",
+  done: "end",
+} as const satisfies Record<OlderStatus, LoadMoreState>;
 
 type AcceptedAction = {
   key: string;
@@ -329,6 +339,7 @@ function InboxContent(projection: InboxViewProps) {
   const answerScope = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const previousNavigation = useRef<readonly InboxSelection[]>([]);
+  const pagedRows = useRef<ReadonlySet<string>>(undefined);
   const base = useContext(FrameWebBase);
   const active = useRef(false);
   const accepted = useRef<AcceptedAction[]>([]);
@@ -570,15 +581,32 @@ function InboxContent(projection: InboxViewProps) {
     );
   }
 
-  function focusRow(id: string) {
-    requestAnimationFrame(() => {
-      const list = tab === "all" ? allList.current : queueList.current;
-      const row = list?.querySelector<HTMLElement>(
-        `[data-queue-row="${CSS.escape(id)}"], [data-all-row="${CSS.escape(id)}"]`,
-      );
-      (row ?? heading.current)?.focus();
-    });
+  function rowElement(id: string) {
+    const list = tab === "all" ? allList.current : queueList.current;
+    return list?.querySelector<HTMLElement>(
+      `[data-queue-row="${CSS.escape(id)}"], [data-all-row="${CSS.escape(id)}"]`,
+    );
   }
+
+  function focusRow(id: string) {
+    requestAnimationFrame(() => (rowElement(id) ?? heading.current)?.focus());
+  }
+
+  // The counted queue loses its footer at the end, so focus needs a place in the list.
+  const focusLoadedRow = useEffectEvent((before: ReadonlySet<string>) => {
+    if (document.activeElement !== document.body) return;
+    const loaded = rows.find(({ id }) => !before.has(id)) ?? rows.at(-1);
+    const row = loaded && rowElement(loaded.id);
+    (row ?? heading.current)?.focus();
+  });
+
+  useLayoutEffect(() => {
+    if (tab === "waiting" && view.older === "loading") return;
+    const before = pagedRows.current;
+    pagedRows.current = undefined;
+    if (before && view.older === "done" && tab === "waiting")
+      focusLoadedRow(before);
+  }, [view.older, tab]);
 
   const recoverSelection = useEffectEvent((index: number) => {
     setOpen(false);
@@ -937,6 +965,7 @@ function InboxContent(projection: InboxViewProps) {
         action={{
           label: "Try again",
           onClick: () => {
+            heading.current?.focus();
             view.onRetry("list");
           },
         }}
@@ -979,34 +1008,33 @@ function InboxContent(projection: InboxViewProps) {
       See live work
     </Button>
   );
-  const older = view.older && (
-    <div data-older>
-      {view.older === "loading" ? (
-        <LoadingActivity />
-      ) : view.older === "error" ? (
-        <div className={css.olderError}>
-          <Notice tone="danger" role="alert">
-            {tab === "all"
-              ? "Older updates didn’t load"
-              : "More requests didn’t load"}
-          </Notice>
-          {view.onLoadOlder && (
-            <Retry className={css.olderRetry} run={view.onLoadOlder} />
-          )}
-        </div>
-      ) : view.older === "done" ? (
-        <p className={css.subdued} role="status">
-          End of list.
-        </p>
-      ) : (
-        view.onLoadOlder && (
-          <Button size="sm" className={css.older} onClick={view.onLoadOlder}>
-            {tab === "all" ? "Older" : "Load more requests"}
-          </Button>
-        )
-      )}
-    </div>
-  );
+  const paging = view.older && pagingStates[view.older];
+  const { onLoadOlder } = view;
+  const older = paging &&
+    (paging === "end"
+      ? tab === "all" && allRows.length > 0
+      : Boolean(onLoadOlder)) && (
+      <div data-older>
+        <LoadMore
+          key={tab}
+          state={paging}
+          label={tab === "all" ? "Older" : "Load more requests"}
+          loadingLabel={
+            tab === "all" ? "Loading older updates" : "Loading more requests"
+          }
+          failedLabel={
+            tab === "all"
+              ? "Couldn’t load older updates."
+              : "Couldn’t load more requests."
+          }
+          onLoad={() => {
+            if (tab === "waiting")
+              pagedRows.current = new Set(rows.map(({ id }) => id));
+            onLoadOlder?.();
+          }}
+        />
+      </div>
+    );
   const phonePane =
     phone && open && !vanished && !showEffects && !closingEffects;
   const nestedDialog =
@@ -1036,6 +1064,11 @@ function InboxContent(projection: InboxViewProps) {
       {nestedDialog}
     </InboxPane>
   );
+  const headFacts = [
+    `${countLabel(view.count)} waiting on you`,
+    ...(view.head ? [`${countLabel(view.head.blocking)} blocking`] : []),
+    ...(view.head?.oldest ? [`oldest ${view.head.oldest}`] : []),
+  ];
   const title = (
     <div className={css.titleWrap}>
       <div className={css.titleLine}>
@@ -1048,9 +1081,15 @@ function InboxContent(projection: InboxViewProps) {
             data-loading={loading || undefined}
             aria-hidden={loading || undefined}
           >
-            {countLabel(view.count)} waiting on you
-            {view.head && ` · ${countLabel(view.head.blocking)} blocking`}
-            {view.head?.oldest && ` · oldest ${view.head.oldest}`}
+            {headFacts.map((fact, index) => (
+              <Fragment key={fact}>
+                {index > 0 && " "}
+                <span className={css.headFact}>
+                  {fact}
+                  {index + 1 < headFacts.length && " ·"}
+                </span>
+              </Fragment>
+            ))}
           </p>
         )}
       </div>
