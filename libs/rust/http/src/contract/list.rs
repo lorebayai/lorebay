@@ -13,7 +13,7 @@ pub const DEFAULT_PAGE_LIMIT: u8 = 25;
 /// The largest limit a list caller can request.
 pub const MAX_PAGE_LIMIT: u8 = 100;
 
-// TODO(#349): list routes take this query and answer Page, and Envelope goes.
+// TODO(#359): the old envelope goes once no route answers it.
 /// `limit` (1 to 100, default 25) and `cursor`; refuses with 422 `validation.failed`.
 #[derive(Clone, Debug, IntoParams)]
 #[into_params(parameter_in = Query)]

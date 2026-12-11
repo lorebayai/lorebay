@@ -7,10 +7,11 @@ use lorebay_core::{CallerError, Person, TenantKind, read_namespace};
 use lorebay_http::{
     ApiTime, IdempotencyError, IdempotencyKey, ProblemResponse, server_internal, validation_failed,
 };
-use lorebay_problem::{ErrorCode, InvalidField, Problem};
+use lorebay_problem::{ErrorCode, InvalidField, Problem, ProblemDocument};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
 
 use crate::AuthState;
 use crate::domain::caller::VerifiedCaller;
@@ -34,30 +35,61 @@ pub(crate) struct PersonPath {
     person: String,
 }
 
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct OutcomeResponse {
     outcome: &'static str,
 }
 
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct ChangePersonResponse {
     outcome: &'static str,
     person: PersonResponse,
 }
 
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct PersonResponse {
     id: String,
     username: String,
     name: String,
+    #[schema(required = true)]
     role: Option<String>,
+    #[schema(required = true)]
     removed_at: Option<ApiTime>,
+    #[schema(required = true)]
     left: Option<bool>,
 }
 
+#[utoipa::path(
+    patch,
+    path = "/v1/namespaces/{namespace}/people/{person}",
+    operation_id = "change_person",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("person" = String, Path, description = "The person's ID"),
+        ("Idempotency-Key" = Option<String>, Header, nullable = false, description = "UUIDv7 for retrying the same change"),
+    ),
+    request_body(
+        content = Object,
+        description = "Send at least one of name and role. Name is a nonempty string without leading or trailing whitespace. Role is admin or member in an org. Personal namespaces have no roles.",
+    ),
+    responses(
+        (status = 200, body = ChangePersonResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_expired; idempotency.key_reused", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+    ),
+)]
 pub(crate) async fn change(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
@@ -93,6 +125,28 @@ pub(crate) async fn change(
     ))
 }
 
+#[utoipa::path(
+    delete,
+    path = "/v1/namespaces/{namespace}/people/{person}",
+    operation_id = "remove_person",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("person" = String, Path, description = "The person's ID"),
+        ("Idempotency-Key" = Option<String>, Header, nullable = false, description = "UUIDv7 for retrying the same removal"),
+    ),
+    responses(
+        (status = 200, body = OutcomeResponse),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "person.users_file; tenant.personal_namespace", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_expired; idempotency.key_reused", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+    ),
+)]
 pub(crate) async fn remove(
     State(state): State<AuthState>,
     caller: VerifiedCaller,

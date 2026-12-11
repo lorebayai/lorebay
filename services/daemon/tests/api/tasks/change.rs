@@ -10,7 +10,7 @@ use crate::helpers::{
 };
 
 use super::helpers::{
-    SPACE, append, checkpoint_request, create, read, scratchpad, setup, space_member, tasks_path,
+    SPACE, append, checkpoint_request, create, outline, read, setup, space_member, tasks_path,
 };
 
 #[tokio::test]
@@ -94,7 +94,7 @@ async fn add_checkpoint_fails_with_reopen_hint_when_task_is_done() {
     let (server, person, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "Paused work").await;
     append(&server, &agent, &task, "Before ending").await;
-    let checkpoints = scratchpad(&server, &person, &task_key(1)).await;
+    let checkpoints = outline(&server, &person, &task_key(1)).await;
     let ended = change(&server, &agent, &task, json!({"state":"done"})).await;
     let refusal = assert_problem(
         checkpoint_request(
@@ -113,15 +113,12 @@ async fn add_checkpoint_fails_with_reopen_hint_when_task_is_done() {
         refusal["detail"],
         "Operation is not allowed while the task is done; reopen it first"
     );
-    assert_eq!(
-        scratchpad(&server, &person, &task_key(1)).await,
-        checkpoints
-    );
+    assert_eq!(outline(&server, &person, &task_key(1)).await, checkpoints);
     assert_eq!(read(&server, &person, &task_key(1)).await, ended);
     change(&server, &agent, &task, json!({"state":"working"})).await;
     let added = append(&server, &agent, &task, "After reopening").await;
     assert_eq!(added["task_title"], "Paused work");
-    let checkpoints = scratchpad(&server, &person, &task_key(1)).await;
+    let checkpoints = outline(&server, &person, &task_key(1)).await;
     assert_eq!(checkpoints.as_array().unwrap().len(), 2);
     assert_eq!(
         checkpoints[1],
@@ -217,7 +214,7 @@ async fn assert_checkpoint_refused(
     .await;
     assert_eq!(refusal["detail"], expected_title);
     assert_eq!(
-        scratchpad(server, person, task["key"].as_str().unwrap()).await,
+        outline(server, person, task["key"].as_str().unwrap()).await,
         json!([])
     );
 }
@@ -535,14 +532,7 @@ async fn change(server: &Server, tokens: &Value, task: &Value, mut changes: Valu
             return read(server, tokens, key).await;
         }
     }
-    let response = change_request(
-        server,
-        tokens,
-        SPACE,
-        task["task_id"].as_str().unwrap(),
-        changes,
-    )
-    .await;
+    let response = change_request(server, tokens, SPACE, key, changes).await;
     assert_eq!(response.status(), StatusCode::OK);
     let changed = response.json::<Value>().await.unwrap();
     assert_eq!(read(server, tokens, key).await, changed);
@@ -639,5 +629,5 @@ async fn clear_result(server: &Server, agent: &Value, task: &Value, mut expected
     expected["result_version"] = json!(3);
     expected["last_activity_at"] = cleared["last_activity_at"].clone();
     assert_eq!(cleared, expected);
-    assert_eq!(scratchpad(server, agent, &task_key(1)).await, json!([]));
+    assert_eq!(outline(server, agent, &task_key(1)).await, json!([]));
 }

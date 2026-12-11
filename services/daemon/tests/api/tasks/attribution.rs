@@ -6,7 +6,7 @@ use crate::helpers::{
     Server, authorize_for, call, millis, request, task_key, upload_ok, with_millis,
 };
 
-use super::helpers::{SPACE, append, create, read, scratchpad, setup, tasks_path};
+use super::helpers::{SPACE, append, create, outline, read, setup, tasks_path};
 
 #[tokio::test]
 async fn get_task_preserves_each_writer_after_takeover_and_person_cancel() {
@@ -41,10 +41,7 @@ async fn get_task_preserves_each_writer_after_takeover_and_person_cancel() {
         {"time":first["time"],"agent_name":"Research agent","content":"First step"},
         {"time":second["time"],"agent_name":"Continuing agent","content":"Second step"}
     ]);
-    assert_eq!(
-        scratchpad(&server, &person, &task_key(1)).await,
-        checkpoints
-    );
+    assert_eq!(outline(&server, &person, &task_key(1)).await, checkpoints);
     let fetched = call(
         &server,
         &peer,

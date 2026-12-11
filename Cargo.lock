@@ -2945,6 +2945,7 @@ dependencies = [
  "tracing",
  "typed-builder",
  "url",
+ "utoipa",
  "uuid",
 ]
 
@@ -3311,6 +3312,7 @@ dependencies = [
  "tracing-subscriber",
  "typed-builder",
  "url",
+ "utoipa",
  "uuid",
 ]
 
@@ -3416,6 +3418,7 @@ dependencies = [
  "tokio",
  "tracing",
  "typed-builder",
+ "utoipa",
 ]
 
 [[package]]

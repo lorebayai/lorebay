@@ -1,20 +1,19 @@
 //! The core Web API's handlers.
 
-use pagination::invalid_query;
-
 pub use caller::*;
 pub use error::*;
 pub use files::{UploadSlots, routes as file_routes};
+pub use openapi::openapi;
 pub use routes::*;
 pub use web_api_state::*;
 
-mod agent_files;
 mod caller;
 mod error;
 mod extract;
 mod files;
 mod knowledge;
 mod namespaces;
+mod openapi;
 mod pagination;
 mod person_requests;
 mod problems;

@@ -1,19 +1,7 @@
-use lorebay_core::{Page as CorePage, PageOptions, PageSizeError};
+use lorebay_core::{Page as CorePage, PageOptions};
 use lorebay_http::{Page, PageQuery};
-use lorebay_problem::FieldError;
 
-use super::WebApiError;
 use crate::problems::ApiProblem;
-
-pub(crate) fn invalid_query(field: &str) -> WebApiError {
-    WebApiError::InvalidQuery(vec![
-        FieldError::builder()
-            .field(field)
-            .code(PageSizeError::FIELD_CODE)
-            .message(PageSizeError.to_string())
-            .build(),
-    ])
-}
 
 pub(crate) fn page_options(query: &PageQuery) -> PageOptions {
     PageOptions::builder()

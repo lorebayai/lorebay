@@ -167,6 +167,35 @@ async fn public_document_preserves_operations_and_metadata_across_local_path_ref
     assert_mixed_references(&full, &public);
     assert_shared_parameter(&full, &public);
     assert_shared_operation_metadata(&full, &public);
+    assert_referenced_schemas(&full, &public);
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "document readers need the reachable component definitions"
+)]
+fn assert_referenced_schemas(full: &Value, public: &Value) {
+    let schemas = public["components"]["schemas"]
+        .as_object()
+        .expect("public references require their schema definitions");
+    let full_schemas = &full["components"]["schemas"];
+    assert_eq!(
+        schemas.keys().map(String::as_str).collect::<HashSet<_>>(),
+        HashSet::from([
+            "ComponentField",
+            "Event",
+            "PublicRecord",
+            "RecursiveField",
+            "WebhookBody"
+        ]),
+        "readers need the schemas reached through public paths, repaired references, webhooks and components"
+    );
+    for (name, schema) in schemas {
+        assert_eq!(
+            schema, &full_schemas[name],
+            "public readers need the complete definitions of retained schemas"
+        );
+    }
 }
 
 fn assert_shared_operation_metadata(full: &Value, public: &Value) {
@@ -285,7 +314,12 @@ fn assert_mixed_references(full: &Value, public: &Value) {
     reason = "an invalid fixture cannot exercise local references"
 )]
 fn local_reference_document() -> OpenApi {
-    let public_get = json!({"responses": {"200": {"description": "Listed items"}}});
+    let public_get = json!({"responses": {"200": {
+        "description": "Listed items",
+        "content": {"application/json": {
+            "schema": {"$ref": "#%2Fcomponents/schemas/Public%52ecord/properties/value~1with~0mark"}
+        }}
+    }}});
     let mut list = public_get.clone();
     list["parameters"] = json!([
         {"$ref": "#/paths/~1v1~1session~1shortcut/parameters/0"},
@@ -293,8 +327,10 @@ fn local_reference_document() -> OpenApi {
         {"$ref": "parameters.json#/Limit"}
     ]);
     let public_post = json!({"responses": {"204": {"description": "Updated items"}}});
-    let internal =
-        json!({"x-internal": true, "responses": {"204": {"description": "Updated session"}}});
+    let internal = json!({"x-internal": true, "responses": {"200": {
+        "description": "Updated session",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/InternalRecord"}}}
+    }}});
     serde_json::from_value(json!({
         "openapi": "3.1.0",
         "info": {"title": "Items", "version": "1"},
@@ -333,14 +369,48 @@ fn local_reference_document() -> OpenApi {
             },
             "/v1/notice": {"$ref": "#/paths/~1v1~1session~1callback-owner/post/callbacks/notice/%7B%24request.body%23~1url%7D"}
         },
-        "components": {"pathItems": {
+        "components": reference_components(&internal),
+        "webhooks": reference_webhooks(&internal)
+    }))
+    .expect("the fixture uses valid local Path Item references")
+}
+
+fn reference_webhooks(internal: &Value) -> Value {
+    json!({
+        "Delivery": {"post": {
+            "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/WebhookBody"}}}},
+            "responses": {"204": {"description": "Notice received"}}
+        }},
+        "Notice": {"description": "Notice operations", "post": internal}
+    })
+}
+
+fn reference_components(internal: &Value) -> Value {
+    json!({
+        "pathItems": {
             "Cycle": {"$ref": "#/components/pathItems/CycleAlias", "get": internal},
             "CycleAlias": {"$ref": "#/components/pathItems/Cycle"},
             "Session": {"$ref": "#/paths/~1v1~1session~1direct", "summary": "Items"}
-        }},
-        "webhooks": {"Notice": {"description": "Notice operations", "post": internal}}
-    }))
-    .expect("the fixture uses valid local Path Item references")
+        },
+        "parameters": {
+            "ComponentField": {
+                "name": "component", "in": "query", "required": false, "schema": {"$ref": "#/components/schemas/ComponentField"}
+            }
+        },
+        "schemas": {
+            "PublicRecord": {"type": "object", "properties": {
+                "value/with~mark": {"type": "string"},
+                "child": {"$ref": "#/components/schemas/RecursiveField"}
+            }},
+            "RecursiveField": {"$ref": "#/components/schemas/PublicRecord"},
+            "InternalRecord": {"$ref": "#/components/schemas/InternalChild"},
+            "InternalChild": {"$ref": "#/components/schemas/InternalRecord"},
+            "Orphan": {"type": "string"},
+            "ComponentField": {"type": "string"},
+            "Event": {"type": "string"},
+            "WebhookBody": {"type": "string"}
+        }
+    })
 }
 
 fn shared_operation_path() -> Value {
@@ -354,7 +424,9 @@ fn shared_operation_path() -> Value {
             "parameters": [{"in": "query", "name": "view", "required": false, "schema": {"type": "string"}}],
             "responses": {"200": {
                 "description": "Events",
-                "content": {"application/json": {"schema": {"type": "array", "items": {"type": "string"}}}}
+                "content": {"application/json": {
+                    "schema": {"type": "array", "items": {"$ref": "#/components/schemas/Event"}}
+                }}
             }}
         }
     })

@@ -11,40 +11,45 @@ use lorebay_core::{
     put_agent_file_part, report_agent_file, start_agent_file_store,
 };
 use lorebay_http::{ApiTime, feature_unsupported};
+use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
 
 use super::INLINE_START_BODY;
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, NamespaceCaller};
 use crate::problems::ApiProblem;
-use crate::tasks::TaskPath;
+use crate::tasks::{ApiAgentFileRole, TaskPath};
 use crate::times::api_time;
 
-#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(super) struct StartRequest {
     name: String,
+    /// Declared size in bytes, up to 100,000,000.
     size: u64,
     #[serde(default)]
+    #[schema(value_type = ApiAgentFileRole, default = "requested")]
     role: AgentFileRole,
     description: String,
     text: Option<String>,
     #[serde(default)]
+    #[schema(default = false)]
     capture: bool,
     content: Option<String>,
     encoding: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct FileRef {
     id: String,
     key: String,
 }
 
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct StoreAnswer {
     outcome: &'static str,
@@ -58,7 +63,7 @@ struct StoreAnswer {
     expires_at: ApiTime,
 }
 
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(super) struct FileAnswer {
     outcome: &'static str,
@@ -66,13 +71,21 @@ pub(super) struct FileAnswer {
     key: String,
     name: String,
     description: String,
-    role: AgentFileRole,
+    role: ApiAgentFileRole,
+    #[schema(required = true)]
     text: Option<String>,
     size: i64,
     scanned: bool,
     created_at: ApiTime,
     completed_at: ApiTime,
     task_title: String,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(untagged)]
+enum StartAnswer {
+    File(FileAnswer),
+    Store(StoreAnswer),
 }
 
 impl TryFrom<AgentFileStore> for StoreAnswer {
@@ -107,7 +120,7 @@ impl TryFrom<AgentFileCompleted> for FileAnswer {
             key: file.key,
             name: file.file_name,
             description: file.summary,
-            role: file.role,
+            role: file.role.into(),
             text: file.text,
             size: file.size,
             scanned: file.scanned,
@@ -186,6 +199,42 @@ impl StartRequest {
     }
 }
 
+#[utoipa::path(
+    post,
+    path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/upload",
+    operation_id = "upload_file",
+    description = "Opens a file store for a task or publishes a file with inline content.",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("space" = String, Path, description = "The space's slug or ID"),
+        ("task" = String, Path, description = "The task's key or ID"),
+        ("Idempotency-Key" = Option<String>, Header, nullable = false, description = "UUIDv7, if supplied"),
+        ("Idempotency-Item" = Option<u32>, Header, nullable = false, description = "Item index from 0 through 2147483647, if supplied"),
+    ),
+    request_body(
+        content = StartRequest,
+        content_type = "application/json",
+        description = "Supply content and encoding together for an inline upload. Encoding is utf-8 or base64. The decoded bytes must match size and fit within 1 MiB. Capture defaults to false. Evidence copies are unavailable."
+    ),
+    responses(
+        (status = 201, description = "An open store for a streamed upload, or the completed file for inline content.", body = StartAnswer),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended. Caller verification returns type, title, status, code, and errors.", body = Object, content_type = "application/problem+json",
+            headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; task.agent_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 408, description = "request.timeout", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "file.store_ended; file.version_deleted; task.not_holder; task.state_invalid", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "file.too_large; validation.failed (file metadata, inline content, or malformed Idempotency-Key or Idempotency-Item)", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; storage.keys_unavailable. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+    )
+)]
 pub(super) async fn start<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
@@ -214,7 +263,8 @@ pub(super) async fn start<S: WebApiState>(
         })
         .await?;
     let Some(content) = content else {
-        return Ok((StatusCode::CREATED, Json(StoreAnswer::try_from(store)?)).into_response());
+        let answer = StartAnswer::Store(StoreAnswer::try_from(store)?);
+        return Ok((StatusCode::CREATED, Json(answer)).into_response());
     };
     let at = FileAt {
         space: &path.space,
@@ -243,5 +293,6 @@ pub(super) async fn start<S: WebApiState>(
         },
     )
     .await?;
-    Ok((StatusCode::CREATED, Json(FileAnswer::try_from(file)?)).into_response())
+    let answer = StartAnswer::File(FileAnswer::try_from(file)?);
+    Ok((StatusCode::CREATED, Json(answer)).into_response())
 }

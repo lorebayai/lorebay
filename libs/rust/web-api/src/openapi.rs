@@ -1,0 +1,51 @@
+use lorebay_http::set_openapi_bearer_auth;
+use utoipa::OpenApi;
+use utoipa::openapi::OpenApi as Document;
+
+use crate::{files, knowledge, namespaces, person_requests, space_members, spaces, tasks};
+
+#[derive(OpenApi)]
+#[openapi(paths(
+    namespaces::read,
+    spaces::list,
+    spaces::create,
+    spaces::read,
+    spaces::change,
+    space_members::list,
+    space_members::add,
+    space_members::change,
+    space_members::remove,
+    tasks::list,
+    tasks::create,
+    tasks::read,
+    tasks::change,
+    tasks::claim,
+    tasks::append_checkpoint,
+    tasks::outline,
+    tasks::finish,
+    tasks::cancel,
+    person_requests::list,
+    person_requests::read,
+    person_requests::revise,
+    person_requests::submit,
+    person_requests::approve,
+    person_requests::decline,
+    knowledge::list,
+    knowledge::create,
+    knowledge::read,
+    knowledge::change,
+    knowledge::remove,
+    knowledge::history,
+    knowledge::restore,
+    files::start,
+    files::upload,
+    files::content,
+))]
+struct WebApiDocument;
+
+/// Returns the Web API routes under the API base, with the problem codes each answers.
+pub fn openapi() -> Document {
+    let mut document = WebApiDocument::openapi();
+    set_openapi_bearer_auth(&mut document);
+    document
+}
