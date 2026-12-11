@@ -3,11 +3,12 @@ use std::collections::BTreeSet;
 use futures_util::future::join_all;
 use lorebay_core::{
     Caller, CheckpointContent, CreatedTask, FileContentRead, LibraryState, NewAgentFileStore,
-    TaskChanges, TaskInclude, TaskResult, TaskState, WriteOperation, add_checkpoint, change_task,
-    delete_task, list_tasks, read_agent_file_content, read_space, read_task, read_task_by_id,
-    resolve_space, start_agent_file_store,
+    Space, SpaceChanges, SpaceIdentity, TaskChanges, TaskInclude, TaskResult, TaskState,
+    WriteOperation, add_checkpoint, change_space, change_task, delete_task, list_tasks,
+    read_agent_file_content, read_space, read_task, read_task_by_id, resolve_space,
+    start_agent_file_store,
 };
-use sea_orm::TransactionTrait;
+use sea_orm::{ConnectionTrait, TransactionTrait};
 use tokio::sync::{Barrier, mpsc};
 
 use helpers::{
@@ -461,6 +462,81 @@ async fn assert_task_space_reads(fixture: &helpers::Fixture, task: &CreatedTask)
         );
         assert_eq!(read.task.task_id.expose(), task.task_id.expose());
     }
+}
+
+#[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "SeaQuery has no LOCK TABLE statement; the table lock synchronizes concurrent public writes"
+)]
+async fn change_task_returns_coherent_space_when_renamed_concurrently() {
+    with_postgres(async |fixture| {
+        fixture.space().await;
+        let before = read_space(&fixture.state, &fixture.person, SPACE)
+            .await
+            .unwrap();
+        let task = fixture.task("Concurrent report").await;
+        let renaming = fixture.database.begin().await.unwrap();
+        renaming
+            .execute_unprepared("LOCK TABLE space_slug IN ACCESS EXCLUSIVE MODE")
+            .await
+            .unwrap();
+        let (report_pid, mut pid) = mpsc::unbounded_channel();
+        let state = fixture.state_with(Gates {
+            report_pid: Some(report_pid),
+            ..Gates::default()
+        });
+        let caller = fixture.agent.clone();
+        let changing = task.clone();
+        let update = tokio::spawn(async move {
+            state
+                .run_write(async |write| {
+                    change_task(write, &caller, target(&changing), ended()).await
+                })
+                .await
+        });
+        fixture.wait_for_lock(next_pid(&mut pid).await).await;
+        let changes = SpaceChanges::new(
+            Some("Renamed team".to_owned()),
+            None,
+            Some("renamed".to_owned()),
+        )
+        .unwrap();
+        let renamed = fixture
+            .state
+            .run_write_in_transaction(&renaming, async |write| {
+                change_space(write, &fixture.person, SPACE, changes).await
+            })
+            .await
+            .unwrap();
+        fixture
+            .state
+            .finish_write(renaming, &renamed.records)
+            .await
+            .unwrap();
+        let updated = update.await.unwrap().unwrap();
+        assert_eq!(updated.task.state, TaskState::Done);
+        assert_coherent_space(&updated.space, &before, &renamed.value);
+        let read = fixture.read(&task).await;
+        assert_eq!(read.task.state, TaskState::Done);
+        assert_eq!(
+            (read.space.name, read.space.slug),
+            (renamed.value.name, renamed.value.slug)
+        );
+    })
+    .await;
+}
+
+fn assert_coherent_space(actual: &SpaceIdentity, before: &Space, after: &Space) {
+    assert_eq!(actual.id, before.id);
+    let identities = [
+        (before.name.as_str(), before.slug.as_str()),
+        (after.name.as_str(), after.slug.as_str()),
+    ];
+    assert!(
+        identities.contains(&(actual.name.as_str(), actual.slug.as_str())),
+        "{actual:?}"
+    );
 }
 
 #[tokio::test]

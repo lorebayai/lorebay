@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 
@@ -305,8 +307,15 @@ pub async fn assert_task_schema(server: &Server) {
 }
 
 pub async fn assert_task_paths(server: &Server, callers: &[&Value], expected: &Value) {
+    let spaces: BTreeSet<_> = [
+        SPACE,
+        expected["space"]["id"].as_str().unwrap(),
+        expected["space"]["slug"].as_str().unwrap(),
+    ]
+    .into_iter()
+    .collect();
     for caller in callers {
-        for space in [SPACE, expected["space"]["id"].as_str().unwrap()] {
+        for &space in &spaces {
             for task in [
                 expected["key"].as_str().unwrap(),
                 expected["task_id"].as_str().unwrap(),

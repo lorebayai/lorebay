@@ -161,16 +161,6 @@ pub(crate) struct TaskSpaceResponse {
     name: String,
 }
 
-impl From<SpaceIdentity> for TaskSpaceResponse {
-    fn from(space: SpaceIdentity) -> Self {
-        Self {
-            id: space.id,
-            slug: space.slug,
-            name: space.name,
-        }
-    }
-}
-
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskResponse {
@@ -424,6 +414,16 @@ impl TryFrom<TaskSummary> for TaskSummaryResponse {
             .planner_agent_name(task.planner_agent_name)
             .last_activity_at(api_time(task.last_activity_at)?)
             .build())
+    }
+}
+
+impl From<SpaceIdentity> for TaskSpaceResponse {
+    fn from(space: SpaceIdentity) -> Self {
+        Self {
+            id: space.id,
+            slug: space.slug,
+            name: space.name,
+        }
     }
 }
 

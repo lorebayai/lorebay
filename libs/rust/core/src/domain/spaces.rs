@@ -419,22 +419,17 @@ pub(crate) async fn space_identity(
     transaction: &DatabaseTransaction,
     space_id: &str,
 ) -> anyhow::Result<SpaceIdentity> {
-    let space = SpaceRepository::builder()
+    // READ COMMITTED writes need the name and slug in one statement snapshot.
+    let (id, name, slug) = SpaceRepository::builder()
         .connection(transaction)
         .build()
-        .by_id(space_id)
+        .current_identity(space_id)
         .await?
-        .ok_or_else(|| anyhow::anyhow!("Space is missing"))?;
-    let slug = SpaceSlugRepository::builder()
-        .connection(transaction)
-        .build()
-        .current(space_id)
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("Space has no slug"))?;
+        .ok_or_else(|| anyhow::anyhow!("Space has no current identity"))?;
     Ok(SpaceIdentity {
-        id: space.id.to_string(),
-        slug: slug.slug,
-        name: space.name,
+        id: id.to_string(),
+        slug,
+        name,
     })
 }
 
