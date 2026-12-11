@@ -258,7 +258,7 @@ export const FiltersPhone: Story = {
     await expect(
       canvas.queryByText("Crew FAQ and emails"),
     ).not.toBeInTheDocument();
-    await userEvent.click(canvas.getByRole("button", { name: "Filters" }));
+    await userEvent.click(canvas.getByRole("button", { name: "Filters · 1" }));
     const current = within(
       await page.findByRole("dialog", { name: "Filters" }),
     );

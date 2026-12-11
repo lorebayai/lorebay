@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { VerbCount } from "@lorebay/ui/verb-counts";
-import type { FilterField, FilterSelections } from "@lorebay/ui/filter-bar";
+import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import type { ProvenanceSegment } from "@lorebay/ui/provenance-line";
 import type {
@@ -102,9 +102,7 @@ interface InboxContentProps {
     alsoDecide?: number;
     resolved?: number;
   };
-  filterFields?: readonly FilterField[];
   filterChoices?: readonly InboxFilterChoices[];
-  filterCount?: (filters: FilterSelections) => number;
   /** The newest visible update code, in the caller’s authorized order. */
   markThrough?: string;
   shortcutsEnabled?: boolean;
