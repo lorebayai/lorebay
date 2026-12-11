@@ -6,7 +6,7 @@ use lorebay_core::{
 };
 use lorebay_http::{
     Claim, IdempotencyCaller, IdempotencyKey, KeyedWrite, RecordedOutcome, RequestDigest,
-    RouteCall, claim_write,
+    RouteCall, claim_write, find_outcome,
 };
 use rmcp::model::{JsonObject, Tool};
 use typed_builder::TypedBuilder;
@@ -63,6 +63,27 @@ pub(crate) fn keyed_write(
         .digest(digest)
         .received_at(SystemTime::now())
         .build())
+}
+
+/// Finds what an earlier call with the key wrote, for work that must not start before its key is known.
+pub(crate) async fn find_repeat(
+    state: &LibraryState,
+    call: &WriteCall<'_>,
+) -> Result<Option<Uuid>, ToolError> {
+    let Some(keyed) = call.keyed else {
+        return Ok(None);
+    };
+    let outcome = state
+        .run_server_read(async |handle| {
+            find_outcome(handle.transaction(), keyed)
+                .await
+                .map_err(ToolError::from)
+        })
+        .await?;
+    match outcome {
+        Some(outcome) => repeated(state, call, &outcome.result_ids).await.map(Some),
+        None => Ok(None),
+    }
 }
 
 /// Runs a write once for its key: the claim, the write and the record ID it answers commit together.

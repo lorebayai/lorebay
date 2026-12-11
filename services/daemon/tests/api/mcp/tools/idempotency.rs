@@ -2,7 +2,9 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::helpers::{Server, authorize_for, authorize_for_client, call, call_error, login};
+use crate::helpers::{
+    Server, authorize_for, authorize_for_client, call, call_error, login, upload_ok,
+};
 use crate::oauth_token::replacement_code;
 use crate::person_requests::helpers as person_requests;
 use crate::tasks::helpers as tasks;
@@ -134,6 +136,64 @@ async fn write_tools_answer_repeat_only_to_agent_that_may_still_write() {
         call_error(&server, &renewed, "create_task", arguments).await["code"],
         "space.permission_required"
     );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn upload_file_keeps_one_file_when_call_is_resent() {
+    let (server, _, agent) = tasks::setup().await;
+    let task = tasks::create(&server, &agent, tasks::SPACE, "Repeat upload").await;
+    let store = resend(
+        &server,
+        &agent,
+        "upload_file",
+        json!({
+            "task_id":task["task_id"], "name":"report.txt", "description":"The report",
+            "size":8, "idempotency_key":KEY
+        }),
+    )
+    .await;
+    upload_ok(&server, &agent, &store, "The file").await;
+
+    assert_eq!(
+        call_error(
+            &server,
+            &agent,
+            "upload_file",
+            json!({"store_id":store["id"], "sent":8, "idempotency_key":KEY}),
+        )
+        .await["code"],
+        "idempotency.key_reused"
+    );
+    let reported = resend(
+        &server,
+        &agent,
+        "upload_file",
+        json!({"store_id":store["id"], "sent":8}),
+    )
+    .await;
+    assert_eq!(reported["id"], store["id"]);
+
+    let inline = resend(
+        &server,
+        &agent,
+        "upload_file",
+        json!({
+            "task_id":task["task_id"], "name":"inline.txt", "description":"The inline file",
+            "size":8, "content":"The file", "encoding":"utf-8"
+        }),
+    )
+    .await;
+    let fetched = call(
+        &server,
+        &agent,
+        "get_task",
+        json!({"task_id":task["task_id"]}),
+    )
+    .await;
+    let files = fetched["files"].as_array().unwrap();
+    assert_eq!(files.len(), 2, "one reported and one inline file");
+    assert!(files.iter().any(|file| file["id"] == inline["id"]));
     server.stop().await;
 }
 
