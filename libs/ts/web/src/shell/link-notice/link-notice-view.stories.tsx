@@ -98,6 +98,32 @@ const decisionArgs = {
   frame: "shell",
 } satisfies LinkNoticeViewProps;
 
+const longNamespace = world.worstCase.org.slug;
+const longDecisionArgs = {
+  object: {
+    ...decisionArgs.object,
+    title: world.worstCase.spaceName,
+    space: world.worstCase.spaceName,
+  },
+  address:
+    origin +
+    routePath("request", {
+      namespace: longNamespace,
+      space: ops.id,
+      key: requestKey,
+    }),
+  decide: requestCommands(
+    {
+      kind: "blocked_goal",
+      target: { kind: "goal" },
+      decisions: [{ operation: "answer_goal" }, { operation: "ack_goal" }],
+    },
+    requestKey,
+    `${longNamespace}/${ops.id}`,
+  ),
+  frame: "shell",
+} satisfies LinkNoticeViewProps;
+
 export const Task: Story = {
   name: "Link notice for a task",
   args: {
@@ -179,4 +205,15 @@ export const DecisionCommandCopyRefused: Story = {
       });
     }
   },
+};
+
+export const LongTitleAndAddress: Story = {
+  name: "A long title and address",
+  args: longDecisionArgs,
+};
+
+export const LongTitleAndAddressPhone: Story = {
+  name: "A long title and address on a phone",
+  args: longDecisionArgs,
+  globals: { viewport: { value: "phone", isRotated: false } },
 };

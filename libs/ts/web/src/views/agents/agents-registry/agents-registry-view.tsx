@@ -27,10 +27,11 @@ import {
   SelectList,
   SelectTrigger,
 } from "@lorebay/ui/select";
+import { SettingsHandoff } from "@lorebay/ui/settings-layout";
 import { StatusLabel } from "@lorebay/ui/status-label";
+import { Monitor } from "lucide-react";
 import { useContext, useRef, useState, type ReactNode } from "react";
 import { FrameWebBase } from "../../../shell/app-frame";
-import { ComputerHandoff } from "../../../shell/computer-handoff";
 import {
   allowedRouteHref,
   basedRouteHref,
@@ -699,19 +700,16 @@ function RegistryScope({
         "namespace_settings",
       );
     return (
-      <ComputerHandoff
+      <SettingsHandoff
+        icon={Monitor}
         message="Manage agents on a computer."
-        keepWordsTogether
-        back={
-          backHref
-            ? {
-                href: backHref,
-                label: `Back to ${namespace.name} settings`,
-                onBack,
-                onNavigate: navigation.onNavigate,
-              }
-            : undefined
-        }
+        backLabel={backHref ? `Back to ${namespace.name} settings` : undefined}
+        backHref={backHref && !onBack ? backHref : undefined}
+        onBack={(event) => {
+          if (onBack) onBack();
+          else if (backHref)
+            followRouteLink(event, backHref, navigation.onNavigate);
+        }}
       />
     );
   }

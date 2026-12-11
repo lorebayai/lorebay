@@ -1,1 +1,5 @@
-export { ManualCopy, type ManualCopyProps } from "./manual-copy";
+export {
+  ManualCopy,
+  ManualCopyHint,
+  type ManualCopyProps,
+} from "./manual-copy";

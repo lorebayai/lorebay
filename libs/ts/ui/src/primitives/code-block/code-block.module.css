@@ -51,6 +51,10 @@
   user-select: none;
 }
 
+.flag {
+  white-space: nowrap;
+}
+
 .block[data-variant="json"] .pre {
   overflow-x: auto;
   border-radius: var(--code-block-rounded);

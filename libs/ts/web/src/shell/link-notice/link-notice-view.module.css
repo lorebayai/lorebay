@@ -1,4 +1,9 @@
 .notice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--space-lg);
+  inline-size: 100%;
   max-inline-size: var(--space-dialog-max);
   min-inline-size: 0;
   margin-inline: auto;
@@ -10,36 +15,21 @@
   padding-block-start: max(var(--space-xl), env(safe-area-inset-top));
 }
 
-.object.object {
-  display: inline;
-  padding: 0;
-  background: transparent;
-  font: inherit;
-  overflow-wrap: anywhere;
-}
-
-.context {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2xs);
-  color: var(--color-on-surface-muted);
-}
-
-.actions,
-.decisions {
+.group,
+.command {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-xs);
   font: var(--type-body-md);
+}
+
+.group p {
+  margin: 0;
   overflow-wrap: anywhere;
 }
 
-.actions p {
-  margin: 0;
-}
-
-.decisions {
-  margin-block-start: var(--space-sm);
+.kindIcon {
+  margin-block-start: calc((22px - var(--space-icon-sm)) / 2);
 }
 
 @media (width <= 640px) {

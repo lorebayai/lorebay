@@ -16,6 +16,24 @@ export type ManualCopyProps = Omit<
   label: string;
 };
 
+/** Says how to copy text that's already selected, where the page shows that text. */
+export function ManualCopyHint({ id }: { id?: string }) {
+  const keys = useShortcutHint("mod+c");
+  return (
+    <p id={id} className={styles.hint}>
+      Couldn't copy.{" "}
+      <span className={styles.keys}>
+        Press{" "}
+        <Kbd label={keys.text.includes("⌘") ? "Command C" : "Control C"}>
+          {keys.text}
+        </Kbd>{" "}
+        to copy it.
+      </span>
+      <span className={styles.touch}>Touch and hold it, then tap Copy.</span>
+    </p>
+  );
+}
+
 /** Shows a value the clipboard refused, selected for copying by hand; focus stays where it was. */
 export function ManualCopy({
   value,
@@ -28,7 +46,6 @@ export function ManualCopy({
   const root = useRef<HTMLDivElement>(null);
   const block = useRef<HTMLPreElement>(null);
   const said = useRef<string | undefined>(undefined);
-  const keys = useShortcutHint("mod+c");
   useEffect(() => {
     if (hidden) return;
     const node = block.current;
@@ -49,17 +66,7 @@ export function ManualCopy({
   if (hidden) return null;
   return (
     <div {...props} ref={root} className={cx(styles.manualCopy, className)}>
-      <p id={hint} className={styles.hint}>
-        Couldn't copy.{" "}
-        <span className={styles.keys}>
-          Press{" "}
-          <Kbd label={keys.text.includes("⌘") ? "Command C" : "Control C"}>
-            {keys.text}
-          </Kbd>{" "}
-          to copy it.
-        </span>
-        <span className={styles.touch}>Touch and hold it, then tap Copy.</span>
-      </p>
+      <ManualCopyHint id={hint} />
       <pre
         ref={block}
         className={styles.value}

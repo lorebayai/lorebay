@@ -1,0 +1,10 @@
+.form {
+  display: grid;
+  justify-items: start;
+}
+
+@container app-shell (width <= 640px) {
+  .form {
+    justify-items: stretch;
+  }
+}

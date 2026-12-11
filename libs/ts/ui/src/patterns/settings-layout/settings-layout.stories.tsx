@@ -271,6 +271,35 @@ export const OrganizationHandoff: Story = {
   render: () => <OrganizationPhoneExample />,
 };
 
+export const HandoffLink: Story = {
+  name: "Computer-only page with a link back",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => (
+    <div className={styles.orgFrame}>
+      <SettingsLayout composition="organization" compact title="Reports">
+        <SettingsHandoff
+          icon={Monitor}
+          message="Open reports on a computer."
+          backLabel="Back to Settings"
+          backHref="#settings"
+        />
+      </SettingsLayout>
+    </div>
+  ),
+};
+
+export const HandoffWithoutBack: Story = {
+  name: "Computer-only page with no way back",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => (
+    <div className={styles.orgFrame}>
+      <SettingsLayout composition="organization" compact title="Reports">
+        <SettingsHandoff icon={Monitor} message="Open reports on a computer." />
+      </SettingsLayout>
+    </div>
+  ),
+};
+
 export const OrganizationHandoffWithAction: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
   render: () => <OrganizationPhoneExample approval long />,
