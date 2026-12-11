@@ -93,17 +93,22 @@ class Clients:
 
     def cli(self, *args, person=0, home=None, failure=None) -> Any:
         child = subprocess.run(
-            [self.executable, *map(str, args), "--output", "json"],
+            [self.executable, *map(str, args), "--json"],
             env=self.environment(person, home), capture_output=True, text=True, timeout=60, check=False,
             **self.process_options(person, home),
         )
         if failure is not None:
             require(child.returncode != 0, f"CLI {args[:2]} unexpectedly succeeded")
-            error = json.loads(child.stderr)
+            error = json.loads(child.stderr.strip().splitlines()[-1])
+            require(error.get("exit_code") == child.returncode, "CLI problem exit code differs from process exit")
             require(error.get("status") in failure, f"CLI {args[:2]} returned {error.get('status')}")
             return error
         require(child.returncode == 0, f"CLI {args[:2]} failed: {self.redact(child.stderr)}")
-        return json.loads(child.stdout)["data"] if child.stdout.strip() else None
+        records = [json.loads(line) for line in child.stdout.splitlines() if line.strip()]
+        if len(args) > 1 and str(args[1]) in {"list", "history", "deleted", "outline", "scratchpad", "results"}:
+            return [record for record in records if set(record) != {"next"}]
+        require(len(records) == 1, f"CLI {args[:2]} did not return one record")
+        return records[0]
 
     def browser_sign_in(self, page, person, wrong=False):
         page.get_by_label("Username", exact=True).fill(self.people[person]["username"])
@@ -117,7 +122,7 @@ class Clients:
             expect(page.locator("#login")).to_be_hidden()
 
     def login(self, person, wrong=False, origin=None, home=None, refused=False):
-        args = [self.executable, "login", origin or self.origin, "--output", "json", "--device"]
+        args = [self.executable, "login", origin or self.origin, "--json", "--no-browser"]
         child = subprocess.Popen(
             args, env=self.environment(person, home), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )

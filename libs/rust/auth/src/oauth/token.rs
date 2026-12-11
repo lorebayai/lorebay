@@ -104,13 +104,16 @@ struct TokenResponse {
     refresh_token: Secret<String>,
     token_type: &'static str,
     expires_in: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    namespace: Option<String>,
 }
 
-impl From<Tokens> for TokenResponse {
-    fn from(tokens: Tokens) -> Self {
+impl From<(Tokens, Option<String>)> for TokenResponse {
+    fn from((tokens, namespace): (Tokens, Option<String>)) -> Self {
         Self::builder()
             .access_token(tokens.access_token)
             .refresh_token(tokens.refresh_token)
+            .namespace(namespace)
             .token_type("Bearer")
             .expires_in(tokens.expires_in)
             .build()

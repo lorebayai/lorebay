@@ -6,8 +6,9 @@ use serde_json::{Value, json};
 use tokio::time::timeout;
 
 use crate::helpers::{
-    CREDENTIALS_FILE, DeviceSigningIn, Server, WAIT, assert_success, assert_usage,
-    assert_usage_lines, body, reject_device_login,
+    CREDENTIALS_FILE, DeviceSigningIn, Server, WAIT, add_namespace, assert_namespace_refusals,
+    assert_private_credentials, assert_success, assert_usage_lines, body, list_items,
+    reject_device_login,
 };
 
 #[tokio::test]
@@ -15,6 +16,8 @@ async fn login_device_saves_cli_sign_in_when_person_approves() {
     let server = Server::configured(json!({"identity": {"device_poll_interval_seconds": 1}})).await;
     server.login().await;
     let previous = server.credentials();
+    let other = add_namespace(&server);
+    let path = server.home().join(CREDENTIALS_FILE);
     let marker = server.directory.path().join("browser-opened");
     let opener = server.directory.path().join("opener");
     fs::write(
@@ -24,7 +27,7 @@ async fn login_device_saves_cli_sign_in_when_person_approves() {
     .unwrap();
     fs::set_permissions(&opener, fs::Permissions::from_mode(0o700)).unwrap();
     let child = server
-        .cli(&["login", &server.url, "--device", "--output", "json"])
+        .cli(&["login", &server.url, "--device", "--json"])
         .env("BROWSER", opener)
         .spawn()
         .unwrap();
@@ -32,26 +35,18 @@ async fn login_device_saves_cli_sign_in_when_person_approves() {
     server.decide_device(&login, "confirm").await;
     let output = login.finish().await;
     assert_success(&output);
-    assert_eq!(body(&output), json!({"data": null, "meta": {}}));
-    assert!(!marker.exists());
+    assert_eq!(body(&output), json!({"detail": "Signed in."}));
+    assert!(marker.exists());
     let saved = server.credentials();
     assert_eq!(saved["bases"]["api"], format!("{}/api", server.url));
     assert!(saved["access_token"] != previous["access_token"]);
-    assert_eq!(
-        fs::metadata(server.home()).unwrap().permissions().mode() & 0o777,
-        0o700
-    );
-    assert_eq!(
-        fs::metadata(server.home().join(CREDENTIALS_FILE))
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777,
-        0o600
-    );
-    let later = server.run(&["agent", "list", "--output", "json"]).await;
+    assert_private_credentials(&server);
+    assert_namespace_refusals(&server).await;
+    let later = server
+        .run(&["agent", "list", "--namespace", "team", "--json"])
+        .await;
     assert_success(&later);
-    assert_eq!(body(&later), json!({"data": [], "meta": {}}));
+    assert!(list_items(&later).is_empty());
     for result in [&output, &later] {
         for key in ["access_token", "refresh_token"] {
             assert!(
@@ -64,11 +59,12 @@ async fn login_device_saves_cli_sign_in_when_person_approves() {
     }
     let mut expired = saved.clone();
     expired["expires_at"] = json!(0);
-    fs::write(server.home().join(CREDENTIALS_FILE), expired.to_string()).unwrap();
-    assert_success(&server.run(&["agent", "list"]).await);
+    server.save_credentials(&expired);
+    assert_success(&server.run(&["agent", "list", "--namespace", "team"]).await);
     assert!(server.credentials()["refresh_token"] != saved["refresh_token"]);
-    assert_success(&server.run(&["logout"]).await);
-    assert!(!server.home().join(CREDENTIALS_FILE).exists());
+    assert_success(&server.run(&["logout", "--namespace", "team"]).await);
+    let remaining: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(remaining["sign_ins"], json!([other]));
 }
 
 #[tokio::test]
@@ -95,28 +91,31 @@ async fn login_device_preserves_cli_sign_in_when_new_sign_in_fails() {
     let server = Server::start().await;
     server.login().await;
     let before = fs::read(server.home().join(CREDENTIALS_FILE)).unwrap();
-    for (code, message) in [("access_denied", "declined"), ("expired_token", "expired")] {
-        assert_failure(&reject_device_login(&server, code).await, code, message);
+    for (answer, code, message) in [
+        ("access_denied", "access_denied", "declined"),
+        ("expired_token", "expired_token", "expired"),
+        ("namespace_missing", "cli.connection", "invalid response"),
+        ("namespace_empty", "cli.connection", "invalid response"),
+    ] {
+        assert_failure(&reject_device_login(&server, answer).await, code, message);
         assert!(fs::read(server.home().join(CREDENTIALS_FILE)).unwrap() == before);
         assert_success(&server.run(&["agent", "list"]).await);
     }
 }
 
 #[tokio::test]
-async fn login_device_fails_when_no_browser_is_also_given() {
+async fn login_device_succeeds_when_no_browser_is_also_given() {
     let server = Server::start().await;
-    let output = server
-        .run(&[
-            "login",
-            &server.url,
-            "--device",
-            "--no-browser",
-            "--output",
-            "json",
-        ])
-        .await;
-    assert_usage(&output);
-    assert!(!server.home().join(CREDENTIALS_FILE).exists());
+    let login = DeviceSigningIn::start(
+        server
+            .cli(&["login", &server.url, "--device", "--no-browser", "--json"])
+            .spawn()
+            .unwrap(),
+    )
+    .await;
+    server.decide_device(&login, "confirm").await;
+    assert_success(&login.finish().await);
+    assert_success(&server.run(&["agent", "list"]).await);
 }
 
 #[tokio::test]
@@ -191,9 +190,7 @@ async fn login_fails_when_server_is_plain_http_outside_loopback() {
         "http://[::2]",
         "ftp://localhost",
     ] {
-        let output = server
-            .run(&["login", address, "--device", "--output", "json"])
-            .await;
+        let output = server.run(&["login", address, "--device", "--json"]).await;
         assert_eq!(output.status.code(), Some(2));
         assert!(output.stdout.is_empty());
         let error: Value = serde_json::from_slice(&output.stderr).unwrap();
@@ -212,7 +209,9 @@ async fn help_and_usage_use_documented_exit_codes() {
         vec!["request"],
         vec!["space", "create", "--unknown"],
         vec!["agent", "missing"],
-        vec!["agent", "list", "--page-size", "-1", "--output=json"],
+        vec!["agent", "list", "--page-size", "1", "--json"],
+        vec!["agent", "list", "--output", "json", "--json"],
+        vec!["agent", "list", "--cursor", "old", "--json"],
         vec!["agent", "revoke"],
         vec!["file", "url", "team"],
         vec!["file", "delete", "team", "task-id"],
@@ -226,13 +225,18 @@ async fn help_and_usage_use_documented_exit_codes() {
         let output = server.run(&arguments).await;
         assert_eq!(output.status.code(), Some(2));
         assert!(output.stdout.is_empty());
-        if arguments.contains(&"--output=json") {
+        if arguments.contains(&"--json") {
             let error: Value = serde_json::from_slice(&output.stderr).unwrap();
             assert_eq!(error["code"], "cli.usage");
         } else {
             assert_usage_lines(&server, &arguments, &output).await;
         }
     }
+    let unsupported = server.run(&["extension", "--json"]).await;
+    assert_eq!(unsupported.status.code(), Some(7));
+    let error: Value = serde_json::from_slice(&unsupported.stderr).unwrap();
+    assert_eq!(error["exit_code"], 7);
+    assert_eq!(error["code"], "server.feature_unsupported");
     assert!(!server.home().exists());
 }
 
@@ -369,7 +373,10 @@ fn strip_clap_annotations(mut text: &str) -> String {
     reason = "The executable scenario must return a complete error object."
 )]
 fn assert_failure(output: &Output, code: &str, message: &str) {
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        output.status.code(),
+        Some(if code == "cli.connection" { 8 } else { 1 })
+    );
     assert!(output.stdout.is_empty());
     let error: Value = serde_json::from_str(
         String::from_utf8_lossy(&output.stderr)
@@ -379,5 +386,5 @@ fn assert_failure(output: &Output, code: &str, message: &str) {
     )
     .unwrap();
     assert_eq!(error["code"], code);
-    assert!(error["message"].as_str().unwrap().contains(message));
+    assert!(error["detail"].as_str().unwrap().contains(message));
 }

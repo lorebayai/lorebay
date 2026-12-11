@@ -2,7 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 
-/** A CLI failure, as `--output json` prints it on standard error. */
+/** A CLI failure, as `--json` prints it on standard error. */
 export interface CliProblem {
   readonly code: string;
   readonly exit_code: number;
@@ -10,7 +10,7 @@ export interface CliProblem {
   readonly errors?: readonly unknown[];
 }
 
-/** What one CLI command printed with `--output json`, and how it exited. */
+/** What one CLI command printed with `--json`, and how it exited. */
 export interface CliResult {
   readonly exitCode: number;
   /** Each JSON object printed on standard output, in order. */
@@ -21,7 +21,7 @@ export interface CliResult {
 
 /** The CLI under test, run with one person's home. */
 export interface Cli {
-  /** Runs `lorebay <args> --output json`. */
+  /** Runs `lorebay <args> --json`. */
   run(...args: string[]): Promise<CliResult>;
 }
 
@@ -83,15 +83,11 @@ export function cliFor(setup: CliSetup): Cli {
   return {
     async run(...args) {
       try {
-        const { stdout } = await run(
-          setup.executable,
-          [...args, "--output", "json"],
-          {
-            env: environment(setup),
-            timeout: 60_000,
-            maxBuffer: 64 * 1024 * 1024,
-          },
-        );
+        const { stdout } = await run(setup.executable, [...args, "--json"], {
+          env: environment(setup),
+          timeout: 60_000,
+          maxBuffer: 64 * 1024 * 1024,
+        });
         return { exitCode: 0, output: jsonLines(stdout) };
       } catch (error) {
         if (!isExit(error)) throw error;
@@ -112,7 +108,7 @@ export async function logIn(
   server: string,
   confirm: (code: string) => Promise<void>,
 ): Promise<void> {
-  const child = spawn(setup.executable, ["login", server], {
+  const child = spawn(setup.executable, ["login", server, "--no-browser"], {
     env: environment(setup),
     stdio: ["ignore", "pipe", "pipe"],
     timeout: 120_000,

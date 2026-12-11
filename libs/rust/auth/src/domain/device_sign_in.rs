@@ -308,7 +308,7 @@ pub(crate) async fn exchange_device_code(
     client_id: &str,
     device_code: &Secret<String>,
     target_tenant: Option<&str>,
-) -> Result<Tokens, DeviceError> {
+) -> Result<(Tokens, String), DeviceError> {
     require_cli(client_id)?;
     let transaction = database.begin_write().await?;
     let repository = DeviceSignInRequestRepository::builder()
@@ -379,7 +379,7 @@ async fn complete_device_request(
     transaction: &DatabaseTransaction,
     row: &Model,
     target_tenant: Option<&str>,
-) -> Result<Tokens, DeviceError> {
+) -> Result<(Tokens, String), DeviceError> {
     let account_id = row.account_id.as_ref().ok_or(DeviceError::InvalidGrant)?;
     let tenant_id = row
         .tenant_id
@@ -395,7 +395,11 @@ async fn complete_device_request(
         .await?
         .ok_or(DeviceError::InvalidGrant)?;
     let (_, tokens) = create_sign_in(state, transaction, *account_id, &person).await?;
-    Ok(tokens)
+    let tenant = tenants_by_id(transaction, from_ref(&person.tenant_id))
+        .await?
+        .remove(&person.tenant_id)
+        .ok_or(DeviceError::InvalidGrant)?;
+    Ok((tokens, tenant.slug))
 }
 
 fn require_cli(client_id: &str) -> Result<(), DeviceError> {

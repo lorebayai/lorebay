@@ -3,8 +3,8 @@ use serde_json::Value;
 use typed_builder::TypedBuilder;
 use url::{Position, Url};
 
-use crate::args::{OutputMode, Page};
-use crate::constants::{CLI_CONNECTION, CLI_USAGE, DATA, HUMAN_OUTPUT, JSON_OUTPUT, META};
+use crate::args::Page;
+use crate::constants::{CLI_CONNECTION, CLI_USAGE};
 use crate::credentials::Store;
 use crate::error::{Failure, Result};
 use crate::http::Http;
@@ -45,29 +45,20 @@ pub(crate) fn api_path(segments: &[&str]) -> Result<String> {
     Ok(url.path().to_owned())
 }
 
-pub(crate) async fn list_page(
-    store: &Store,
-    page: Page,
-    mode: OutputMode,
-    listing: Listing,
-) -> Result<Outcome> {
+pub(crate) async fn list_page(store: &Store, page: Page, listing: Listing) -> Result<Outcome> {
     let mut url = Url::parse(API_ROOT)
         .and_then(|url| url.join(&listing.path))
         .map_err(|_| Failure::local(CLI_USAGE, "Could not construct the list path."))?;
     for (name, value) in &listing.query {
         url.query_pairs_mut().append_pair(name, value);
     }
-    if let Some(size) = page.page_size {
-        url.query_pairs_mut()
-            .append_pair("page_size", &size.to_string());
-    }
-    if let Some(cursor) = &page.cursor {
+    if let Some(cursor) = &page.after {
         url.query_pairs_mut().append_pair("cursor", cursor);
     }
     let body = Http::new()?
         .authorized(store, Method::GET, &url[Position::BeforePath..], None)
         .await?;
-    let items = body[DATA]
+    let items = body["items"]
         .as_array()
         .ok_or_else(|| Failure::local(CLI_CONNECTION, "The server returned an invalid list."))?;
     let rows: Vec<_> = items
@@ -80,12 +71,12 @@ pub(crate) async fn list_page(
                 .collect::<Vec<_>>()
         })
         .collect();
-    let next = body[META]["next_cursor"]
+    let next = body["next_cursor"]
         .as_str()
         .filter(|cursor| !cursor.is_empty())
-        .map(|cursor| next_page(&listing.command, &page, cursor, mode));
-    let mut outcome = Outcome::new(
-        body,
+        .map(|cursor| next_page(&listing.command, cursor));
+    let mut outcome = Outcome::list(
+        items.clone(),
         Table::builder()
             .columns(listing.columns)
             .rows(rows)
@@ -114,17 +105,6 @@ pub(crate) fn display_value(value: &Value) -> String {
 
 const API_ROOT: &str = "http://localhost/v1/";
 
-fn next_page(command: &str, page: &Page, cursor: &str, mode: OutputMode) -> String {
-    let size = page
-        .page_size
-        .map(|size| format!(" --page-size {size}"))
-        .unwrap_or_default();
-    let format = match mode {
-        OutputMode::Human => HUMAN_OUTPUT,
-        OutputMode::Json => JSON_OUTPUT,
-    };
-    format!(
-        "Next page: lorebay {command}{size} --cursor {} --output {format}",
-        output::shell_word(cursor)
-    )
+fn next_page(command: &str, cursor: &str) -> String {
+    format!("lorebay {command} --after {}", output::shell_word(cursor))
 }

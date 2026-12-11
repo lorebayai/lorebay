@@ -1,13 +1,14 @@
 use std::io;
 use std::result::Result as StdResult;
 
-use reqwest::StatusCode;
+use lorebay_types::{CALLER_ACCOUNT_DELETED_CODE, CLI_SIGN_IN_ENDED_CODE};
 use serde_json::{Value, json};
 use thiserror::Error;
 
 use crate::constants::{
-    CLI_CONNECTION, CLI_CREDENTIALS, CLI_LOGIN_REQUIRED, CLI_TIMEOUT, CLI_USAGE, CODE,
-    FEATURE_UNSUPPORTED, LOGIN_HINT, MESSAGE, STATUS, TITLE,
+    CLI_CANCELLED, CLI_CONNECTION, CLI_CREDENTIALS, CLI_LOGIN_REQUIRED, CLI_USAGE, CODE,
+    CONNECTION_EXIT, DETAIL, EXIT_CODE, FAILURE_EXIT, FEATURE_UNSUPPORTED, LOGIN_HINT,
+    LOGIN_REQUIRED_EXIT, UNSUPPORTED_EXIT, USAGE_EXIT,
 };
 
 pub(crate) type Result<T> = StdResult<T, Failure>;
@@ -16,8 +17,8 @@ pub(crate) type Result<T> = StdResult<T, Failure>;
 pub(crate) enum Failure {
     #[error(transparent)]
     Credentials(#[from] io::Error),
-    #[error("{message}")]
-    Local { code: &'static str, message: String },
+    #[error("{detail}")]
+    Local { code: &'static str, detail: String },
     #[error("Server refused the operation")]
     Server { body: Value, exit: u8 },
     #[error("{0}")]
@@ -26,20 +27,17 @@ pub(crate) enum Failure {
 
 impl Failure {
     pub fn server(body: Value) -> Self {
-        let exit = if body[STATUS] == StatusCode::UNAUTHORIZED.as_u16() {
-            LOGIN_REQUIRED_EXIT
-        } else if body[CODE] == FEATURE_UNSUPPORTED {
-            UNSUPPORTED_EXIT
-        } else {
-            FAILURE_EXIT
-        };
+        let exit = body[EXIT_CODE]
+            .as_u64()
+            .and_then(|exit| u8::try_from(exit).ok())
+            .unwrap_or(FAILURE_EXIT);
         Self::Server { body, exit }
     }
 
-    pub fn local(code: &'static str, message: impl Into<String>) -> Self {
+    pub fn local(code: &'static str, detail: impl Into<String>) -> Self {
         Self::Local {
             code,
-            message: message.into(),
+            detail: detail.into(),
         }
     }
 
@@ -51,21 +49,22 @@ impl Failure {
     }
 
     pub fn connection(error: reqwest::Error) -> Self {
-        if error.is_timeout() {
-            Self::local(CLI_TIMEOUT, "The server request timed out.")
-        } else {
-            Self::local(
-                CLI_CONNECTION,
-                "Could not connect to the server or verify its certificate.",
-            )
-        }
+        Self::local(
+            CLI_CONNECTION,
+            if error.is_timeout() {
+                "The server request timed out."
+            } else {
+                "Could not connect to the server or verify its certificate."
+            },
+        )
     }
 
     pub fn exit_code(&self) -> u8 {
         match self {
-            Self::Usage(_) => USAGE_EXIT,
-            Self::Local {
-                code: CLI_USAGE, ..
+            Self::Usage(_)
+            | Self::Local {
+                code: CLI_USAGE | CLI_CANCELLED,
+                ..
             } => USAGE_EXIT,
             Self::Local {
                 code: CLI_LOGIN_REQUIRED,
@@ -75,71 +74,71 @@ impl Failure {
                 code: FEATURE_UNSUPPORTED,
                 ..
             } => UNSUPPORTED_EXIT,
+            Self::Local {
+                code: CLI_CONNECTION,
+                ..
+            } => CONNECTION_EXIT,
             Self::Server { exit, .. } => *exit,
             _ => FAILURE_EXIT,
         }
     }
 
     pub fn body(&self) -> Value {
-        match self {
-            Self::Usage(message) => json!({(CODE): CLI_USAGE, (MESSAGE): message}),
-            Self::Credentials(_) => json!({(CODE): CLI_CREDENTIALS, (MESSAGE): self.to_string()}),
-            Self::Local { code, message } => json!({(CODE): code, (MESSAGE): message}),
+        let mut body = match self {
+            Self::Usage(detail) => json!({(CODE): CLI_USAGE, (DETAIL): detail}),
+            Self::Credentials(_) => json!({(CODE): CLI_CREDENTIALS, (DETAIL): self.to_string()}),
+            Self::Local { code, detail } => json!({(CODE): code, (DETAIL): detail}),
             Self::Server { body, .. } => body.clone(),
-        }
+        };
+        body[EXIT_CODE] = json!(self.exit_code());
+        body
     }
 
     pub fn human(&self) -> String {
         let body = self.body();
-        let mut parts = vec![
-            body[TITLE]
+        let mut parts = vec![format!(
+            "{} (exit {}): {}",
+            body[CODE].as_str().unwrap_or(CLI_CONNECTION),
+            self.exit_code(),
+            body[DETAIL]
                 .as_str()
-                .or(body[MESSAGE].as_str())
                 .unwrap_or("The server refused the operation.")
-                .to_owned(),
-        ];
+        )];
         if let Some(errors) = body["errors"].as_array() {
             parts.extend(
                 errors
                     .iter()
-                    .filter_map(|e| e[MESSAGE].as_str())
+                    .filter_map(|error| error[DETAIL].as_str())
                     .map(str::to_owned),
             );
-        }
-        if body[TITLE].is_string()
-            && let Some(message) = body[MESSAGE].as_str()
-        {
-            parts.push(message.to_owned());
         }
         parts.join(": ")
     }
 
     pub fn is_ended(&self) -> bool {
-        matches!(self, Self::Server { body, .. } if body[CODE] == "invalid_grant"
-            || body[CODE] == "invalid_token" || body[CODE] == "auth.unauthorized")
+        matches!(
+            self.body()[CODE].as_str(),
+            Some(CLI_SIGN_IN_ENDED_CODE | CALLER_ACCOUNT_DELETED_CODE)
+        )
     }
 
     pub fn require_login(self) -> Self {
-        let mut failure = self.context(LOGIN_HINT);
-        if let Self::Server { exit, .. } = &mut failure {
-            *exit = LOGIN_REQUIRED_EXIT;
+        let mut body = self.context(LOGIN_HINT).body();
+        body[EXIT_CODE] = json!(LOGIN_REQUIRED_EXIT);
+        Self::Server {
+            body,
+            exit: LOGIN_REQUIRED_EXIT,
         }
-        failure
     }
 
     pub fn context(self, context: &str) -> Self {
         let exit = self.exit_code();
         let mut body = self.body();
-        let message = body[MESSAGE]
-            .as_str()
-            .map(|message| format!("{message} {context}"))
-            .unwrap_or_else(|| context.to_owned());
-        body[MESSAGE] = json!(message);
+        let detail = body[DETAIL].as_str().map_or_else(
+            || context.to_owned(),
+            |detail| format!("{detail} {context}"),
+        );
+        body[DETAIL] = json!(detail);
         Self::Server { body, exit }
     }
 }
-
-const FAILURE_EXIT: u8 = 1;
-const LOGIN_REQUIRED_EXIT: u8 = 4;
-const UNSUPPORTED_EXIT: u8 = 7;
-const USAGE_EXIT: u8 = 2;

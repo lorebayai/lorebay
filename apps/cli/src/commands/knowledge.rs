@@ -2,7 +2,7 @@ use reqwest::Method;
 use serde_json::{Value, json};
 use url::form_urlencoded;
 
-use crate::args::{ContentOptions, KnowledgeChanges, KnowledgeCommand, OutputMode, Page};
+use crate::args::{ContentOptions, KnowledgeChanges, KnowledgeCommand, Page};
 use crate::constants::DATA;
 use crate::credentials::Store;
 use crate::error::Result;
@@ -11,11 +11,7 @@ use crate::output::{self, Field, Fields, Outcome};
 
 use super::{Listing, api_path, content, delete, display_field, list_page};
 
-pub(super) async fn run(
-    command: KnowledgeCommand,
-    store: &Store,
-    mode: OutputMode,
-) -> Result<Outcome> {
+pub(super) async fn run(command: KnowledgeCommand, store: &Store) -> Result<Outcome> {
     match command {
         KnowledgeCommand::Change {
             space,
@@ -35,9 +31,9 @@ pub(super) async fn run(
             yes,
             version,
         } => delete_entry(store, &space, &entry, version, yes).await,
-        KnowledgeCommand::Deleted { space, page } => deleted(store, &space, page, mode).await,
+        KnowledgeCommand::Deleted { space, page } => deleted(store, &space, page).await,
         KnowledgeCommand::History { space, entry, page } => {
-            history(store, &space, &entry, page, mode).await
+            history(store, &space, &entry, page).await
         }
         KnowledgeCommand::List {
             space,
@@ -50,7 +46,6 @@ pub(super) async fn run(
                 &space,
                 page,
                 [("prefix", prefix), ("keyword", keyword)],
-                mode,
             )
             .await
         }
@@ -121,11 +116,10 @@ async fn create(
     .await
 }
 
-async fn deleted(store: &Store, space: &str, page: Page, mode: OutputMode) -> Result<Outcome> {
+async fn deleted(store: &Store, space: &str, page: Page) -> Result<Outcome> {
     list_page(
         store,
         page,
-        mode,
         Listing::builder()
             .path(api_path(&[SPACES, space, KNOWLEDGE, "deleted"])?)
             .command(format!("knowledge deleted {}", output::shell_word(space)))
@@ -136,17 +130,10 @@ async fn deleted(store: &Store, space: &str, page: Page, mode: OutputMode) -> Re
     .await
 }
 
-async fn history(
-    store: &Store,
-    space: &str,
-    entry: &str,
-    page: Page,
-    mode: OutputMode,
-) -> Result<Outcome> {
+async fn history(store: &Store, space: &str, entry: &str, page: Page) -> Result<Outcome> {
     list_page(
         store,
         page,
-        mode,
         Listing::builder()
             .path(entry_path(space, entry, &["versions"])?)
             .command(format!(
@@ -178,7 +165,6 @@ async fn list(
     space: &str,
     page: Page,
     filters: [(&'static str, Option<String>); 2],
-    mode: OutputMode,
 ) -> Result<Outcome> {
     let query: Vec<_> = filters
         .into_iter()
@@ -191,7 +177,6 @@ async fn list(
     list_page(
         store,
         page,
-        mode,
         Listing::builder()
             .path(api_path(&[SPACES, space, KNOWLEDGE])?)
             .command(command)

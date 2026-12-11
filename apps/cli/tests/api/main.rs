@@ -10,3 +10,8 @@
     reason = "Parked scenario modules are the only callers of some helpers."
 )]
 mod helpers;
+
+mod agents;
+mod cli_sign_in;
+mod device;
+mod login;
