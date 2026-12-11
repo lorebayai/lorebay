@@ -599,10 +599,11 @@ function EmptySpaceContact({
 }) {
   const name = <bdi>{owner.name}</bdi>;
   return (
-    <>
+    <span dir="auto">
       Ask{" "}
       {href ? (
         <Link
+          variant="prose"
           className={css.ownerLink}
           href={href}
           onClick={(event) => {
@@ -615,7 +616,7 @@ function EmptySpaceContact({
         name
       )}{" "}
       to add you to a space.
-    </>
+    </span>
   );
 }
 
