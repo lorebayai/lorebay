@@ -239,7 +239,7 @@ pub(crate) enum PersonRequestCommand {
     Change {
         #[arg(long, help = "Space containing the entry")]
         space: Option<String>,
-        #[arg(help = "Entry key, such as K-1, or entry name")]
+        #[arg(help = "Entry key, ID, text reference or entry name")]
         entry: String,
         #[command(flatten)]
         changes: KnowledgeChanges,
@@ -261,7 +261,7 @@ pub(crate) enum PersonRequestCommand {
     Delete {
         #[arg(long, help = "Space containing the entry")]
         space: Option<String>,
-        #[arg(help = "Entry key, such as K-1, or entry name")]
+        #[arg(help = "Entry key, ID, text reference or entry name")]
         entry: String,
     },
     /// List one page of requests, optionally by status and keyword.

@@ -8,7 +8,7 @@ use tempfile::NamedTempFile;
 
 use crate::addressing::Space;
 use crate::args::AgentFileCommand;
-use crate::constants::{CLI_CONNECTION, CLI_USAGE};
+use crate::constants::{CLI_CONNECTION, CLI_USAGE, FILE_GROUP};
 use crate::credentials::Store;
 use crate::error::{Failure, Result};
 use crate::http::Http;
@@ -21,7 +21,7 @@ pub(super) async fn run(command: AgentFileCommand, store: &Store) -> Result<Outc
         to,
         replace,
     } = command;
-    let (space, file) = Space::item(store, space.as_deref(), &file, "file")?;
+    let (space, file) = Space::item(store, space.as_deref(), &file, FILE_GROUP)?;
     if !to.is_dir() {
         return Err(Failure::local(
             CLI_USAGE,

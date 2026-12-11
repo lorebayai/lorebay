@@ -16,6 +16,9 @@ pub(crate) const ERROR: &str = "error";
 pub(crate) const EXIT_CODE: &str = "exit_code";
 pub(crate) const FAILURE_EXIT: u8 = 1;
 pub(crate) const FEATURE_UNSUPPORTED: &str = "server.feature_unsupported";
+pub(crate) const FILE_GROUP: &str = "file";
+pub(crate) const KNOWLEDGE_GROUP: &str = "knowledge";
+pub(crate) const REQUEST_GROUP: &str = "request";
 pub(crate) const GRANT_TYPE: &str = "grant_type";
 pub(crate) const IDEMPOTENCY_KEY: &str = "Idempotency-Key";
 pub(crate) const INVALID_GRANT: &str = "invalid_grant";
@@ -35,9 +38,9 @@ pub(crate) const TASK_GROUP: &str = "task";
 pub(crate) const USER_GROUP: &str = "user";
 pub(crate) const WEB_API_GROUPS: [&str; 8] = [
     AGENT_GROUP,
-    "knowledge",
-    "request",
-    "file",
+    KNOWLEDGE_GROUP,
+    REQUEST_GROUP,
+    FILE_GROUP,
     SPACE_GROUP,
     MEMBER_GROUP,
     TASK_GROUP,

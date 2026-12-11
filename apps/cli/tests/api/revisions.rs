@@ -17,7 +17,7 @@ async fn request_revise_keeps_key_and_cli_requires_seen_revision_and_version() {
         .run(&[
             "request",
             "revise",
-            &key,
+            first["id"].as_str().unwrap(),
             "--space",
             &space,
             "--content",

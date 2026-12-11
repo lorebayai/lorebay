@@ -1,4 +1,3 @@
-use crate::helpers::output_args;
 use std::fs;
 
 use reqwest::Method;
@@ -11,8 +10,8 @@ use crate::helpers::{
     assert_person_request_sources, assert_person_request_usage, assert_success, assert_usage,
     assert_withdrawn_request, body, contributor, create_contributor_request, create_entry,
     create_person_request, create_task, knowledge_context, knowledge_json, knowledge_key,
-    person_request_json, propose_rollback, read_entry_version, request_key, show_entry,
-    show_person_request, space_path, submit_agent_person_request,
+    output_args, person_request_json, propose_rollback, read_entry_version, request_key,
+    show_entry, show_person_request, space_path, submit_agent_person_request,
 };
 
 #[tokio::test]
@@ -47,7 +46,7 @@ async fn person_request_create_submits_pending_person_request() {
     );
     assert_eq!(person_request["outdated"], false);
     assert_eq!(
-        show_person_request(&server, &space, &request_key(1)).await,
+        show_person_request(&server, &space, person_request["id"].as_str().unwrap()).await,
         person_request
     );
     let shown = server
@@ -68,30 +67,37 @@ async fn person_request_create_submits_pending_person_request() {
 #[tokio::test]
 async fn person_request_delete_submits_person_request_without_confirmation() {
     let (server, space) = knowledge_context().await;
-    let first = create_entry(&server, &space, "guides/a ?#%+.md", "First", "Keep").await;
+    let first = create_entry(&server, &space, "guides/a ?#%+#.md", "First", "Keep").await;
     let second = create_entry(&server, &space, "K-1.txt", "Key-shaped name", "Second").await;
     let third = create_entry(&server, &space, "K-01", "Name", "Third").await;
+    let fourth = create_entry(&server, &space, "guides/sub.md", "Nested", "Fourth").await;
     for (index, (entry, expected, target)) in [
         (
             first["id"].as_str().unwrap(),
             &first,
-            "K-1 guides/a ?#%+.md",
+            "K-1 guides/a ?#%+#.md",
         ),
-        (&knowledge_key(1), &first, "K-1 guides/a ?#%+.md"),
+        (&knowledge_key(1), &first, "K-1 guides/a ?#%+#.md"),
         (&knowledge_key(2), &second, "K-2 K-1.txt"),
         ("k-1.txt", &second, "K-2 K-1.txt"),
         ("K-01", &third, "K-3 K-01"),
+        ("guides/a ?#%+#.md", &first, "K-1 guides/a ?#%+#.md"),
+        ("guides/sub.md", &fourth, "K-4 guides/sub.md"),
+        (
+            &format!("team/{space}#K-1"),
+            &first,
+            "K-1 guides/a ?#%+#.md",
+        ),
     ]
     .into_iter()
     .enumerate()
     {
         let mode = if index % 2 == 0 { "human" } else { "json" };
-        let output = server
-            .run(&output_args(
-                mode,
-                &["request", "delete", entry, "--space", &space],
-            ))
-            .await;
+        let mut arguments = vec!["request", "delete", entry];
+        if !entry.starts_with("team/") {
+            arguments.extend(["--space", &space]);
+        }
+        let output = server.run(&output_args(mode, &arguments)).await;
         assert_success(&output);
         assert!(output.stderr.is_empty());
         let key = request_key(index + 1);
@@ -138,7 +144,7 @@ async fn person_request_change_proposes_old_version_as_rollback() {
             "--space",
             &space,
             "--name",
-            "renamed.md",
+            "guide#review.md",
             "--summary",
             "New",
             "--content",
@@ -147,9 +153,14 @@ async fn person_request_change_proposes_old_version_as_rollback() {
     )
     .await;
     contributor(&server, &space).await;
-    let (old, person_request) = propose_rollback(&server, &space).await;
+    let (old, person_request) =
+        propose_rollback(&server, &space, current["name"].as_str().unwrap()).await;
     assert_eq!(person_request["status"], "pending");
     assert_eq!(person_request["action"], "change");
+    assert_eq!(
+        person_request["target"],
+        json!({"id":current["id"],"key":current["key"],"name":current["name"]})
+    );
     assert_eq!(person_request["new_name"], Value::Null);
     assert_eq!(person_request["new_summary"], old["summary"]);
     assert_eq!(person_request["new_content"], old["content"]);
@@ -161,7 +172,7 @@ async fn person_request_change_proposes_old_version_as_rollback() {
     person_request_json(&server, &["approve", &request_key(1), "--space", &space]).await;
     let restored = show_entry(&server, &space, &knowledge_key(1)).await;
     assert_eq!(restored["version"], 3);
-    assert_eq!(restored["name"], "renamed.md");
+    assert_eq!(restored["name"], "guide#review.md");
     assert_eq!(restored["summary"], old["summary"]);
     assert_eq!(restored["content"], old["content"]);
     assert_eq!(

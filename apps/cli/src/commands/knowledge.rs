@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 
 use crate::addressing::Space;
 use crate::args::{ContentOptions, KnowledgeChanges, KnowledgeCommand, Page};
+use crate::constants::KNOWLEDGE_GROUP;
 use crate::credentials::Store;
 use crate::error::Result;
 use crate::http::Http;
@@ -31,7 +32,7 @@ pub(super) async fn run(command: KnowledgeCommand, store: &Store) -> Result<Outc
             version,
         } => delete_entry(store, space.as_deref(), &entry, version, yes).await,
         KnowledgeCommand::History { space, entry, page } => {
-            let (space, entry) = Space::item(store, space.as_deref(), &entry, KNOWLEDGE)?;
+            let (space, entry) = Space::item(store, space.as_deref(), &entry, KNOWLEDGE_GROUP)?;
             history(&space, &entry, page).await
         }
         KnowledgeCommand::List {
@@ -40,7 +41,7 @@ pub(super) async fn run(command: KnowledgeCommand, store: &Store) -> Result<Outc
             keyword,
             page,
         } => {
-            let space = Space::resolve(store, &space, KNOWLEDGE)?;
+            let space = Space::resolve(store, &space, KNOWLEDGE_GROUP)?;
             list(&space, page, [("prefix", prefix), ("keyword", keyword)]).await
         }
         KnowledgeCommand::Rollback {
@@ -57,8 +58,6 @@ pub(super) async fn run(command: KnowledgeCommand, store: &Store) -> Result<Outc
     }
 }
 
-const KNOWLEDGE: &str = "knowledge";
-
 async fn change(
     store: &Store,
     supplied: Option<&str>,
@@ -66,7 +65,7 @@ async fn change(
     changes: KnowledgeChanges,
     version: i64,
 ) -> Result<Outcome> {
-    let (space, entry) = Space::item(store, supplied, entry, KNOWLEDGE)?;
+    let (space, entry) = Space::item(store, supplied, entry, KNOWLEDGE_GROUP)?;
     let (text, digest) = content::read(changes.content)?;
     let mut body = json!({"version":version});
     for (name, value) in [
@@ -80,7 +79,7 @@ async fn change(
     }
     request(
         &space,
-        (Method::PATCH, space.path(&[KNOWLEDGE, &entry])?),
+        (Method::PATCH, space.path(&[KNOWLEDGE_GROUP, &entry])?),
         Some(&body),
         digest.as_deref(),
     )
@@ -94,11 +93,11 @@ async fn create(
     summary: String,
     source: ContentOptions,
 ) -> Result<Outcome> {
-    let space = Space::resolve(store, supplied, KNOWLEDGE)?;
+    let space = Space::resolve(store, supplied, KNOWLEDGE_GROUP)?;
     let (text, digest) = content::read(source)?;
     request(
         &space,
-        (Method::POST, space.path(&[KNOWLEDGE])?),
+        (Method::POST, space.path(&[KNOWLEDGE_GROUP])?),
         Some(&json!({"name":name,"summary":summary,"content":text})),
         digest.as_deref(),
     )
@@ -112,7 +111,7 @@ async fn delete_entry(
     version: i64,
     yes: bool,
 ) -> Result<Outcome> {
-    let (space, entry) = Space::item(store, supplied, entry, KNOWLEDGE)?;
+    let (space, entry) = Space::item(store, supplied, entry, KNOWLEDGE_GROUP)?;
     if !yes {
         output::confirm(
             "Delete",
@@ -123,7 +122,10 @@ async fn delete_entry(
         &space,
         (
             Method::DELETE,
-            format!("{}?version={version}", space.path(&[KNOWLEDGE, &entry])?),
+            format!(
+                "{}?version={version}",
+                space.path(&[KNOWLEDGE_GROUP, &entry])?
+            ),
         ),
         None,
         None,
@@ -138,10 +140,13 @@ async fn rollback(
     from: i64,
     version: i64,
 ) -> Result<Outcome> {
-    let (space, entry) = Space::item(store, supplied, entry, KNOWLEDGE)?;
+    let (space, entry) = Space::item(store, supplied, entry, KNOWLEDGE_GROUP)?;
     request(
         &space,
-        (Method::POST, space.path(&[KNOWLEDGE, &entry, "restore"])?),
+        (
+            Method::POST,
+            space.path(&[KNOWLEDGE_GROUP, &entry, "restore"])?,
+        ),
         Some(&json!({"from":from,"version":version})),
         None,
     )
@@ -154,8 +159,8 @@ async fn show(
     entry: &str,
     version: Option<i64>,
 ) -> Result<Outcome> {
-    let (space, entry) = Space::item(store, supplied, entry, KNOWLEDGE)?;
-    let mut path = space.path(&[KNOWLEDGE, &entry])?;
+    let (space, entry) = Space::item(store, supplied, entry, KNOWLEDGE_GROUP)?;
+    let mut path = space.path(&[KNOWLEDGE_GROUP, &entry])?;
     if let Some(version) = version {
         path.push_str(&format!("?r={version}"));
     }
@@ -167,7 +172,7 @@ async fn history(space: &Space, entry: &str, page: Page) -> Result<Outcome> {
         &space.session,
         page,
         Listing::builder()
-            .path(space.path(&[KNOWLEDGE, entry, "history"])?)
+            .path(space.path(&[KNOWLEDGE_GROUP, entry, "history"])?)
             .command(format!(
                 "knowledge history {} --space {}",
                 output::shell_word(entry),
@@ -209,7 +214,7 @@ async fn list(
         &space.session,
         page,
         Listing::builder()
-            .path(space.path(&[KNOWLEDGE])?)
+            .path(space.path(&[KNOWLEDGE_GROUP])?)
             .command(command)
             .query(query)
             .columns(vec!["Name", "Key", "Summary"])

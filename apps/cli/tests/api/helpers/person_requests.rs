@@ -1,4 +1,3 @@
-use crate::helpers::{list_items, next_command, output_args};
 use std::fs;
 use std::path::Path;
 use std::process::Output;
@@ -8,7 +7,8 @@ use serde_json::{Value, json};
 
 use super::{
     SECOND_USERNAME, Server, assert_success, assert_usage, body, content_input, create_entry,
-    human_time, knowledge_json, knowledge_key, request_key, run_list_hint, show_entry, space_path,
+    human_time, knowledge_json, knowledge_key, list_items, next_command, output_args, request_key,
+    run_list_hint, show_entry, space_path,
 };
 
 pub async fn contributor(server: &Server, space: &str) {
@@ -373,7 +373,7 @@ pub async fn assert_empty_person_request_search(server: &Server, space: &str) {
     }
 }
 
-pub async fn propose_rollback(server: &Server, space: &str) -> (Value, Value) {
+pub async fn propose_rollback(server: &Server, space: &str, target: &str) -> (Value, Value) {
     let old = server
         .run_as(
             SECOND_USERNAME,
@@ -397,7 +397,7 @@ pub async fn propose_rollback(server: &Server, space: &str) -> (Value, Value) {
             &[
                 "request",
                 "change",
-                &knowledge_key(1),
+                target,
                 "--space",
                 space,
                 "--summary",
@@ -656,35 +656,10 @@ pub async fn assert_no_knowledge(server: &Server, space: &str) {
 }
 
 fn request_caller_credentials(server: &Server, action: &str) -> Value {
-    let credentials = if action == "approve" {
-        serde_json::from_slice::<Value>(
-            &fs::read(
-                server
-                    .directory
-                    .path()
-                    .join(SECOND_USERNAME)
-                    .join("credentials.json"),
-            )
-            .unwrap(),
-        )
-        .unwrap()
+    if action == "approve" {
+        server.credentials_at(&server.directory.path().join(SECOND_USERNAME))
     } else {
         server.credentials()
-    };
-
-    if action == "approve" {
-        credentials["sign_ins"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|entry| {
-                entry["bases"]["api"] == credentials["current_server"]
-                    && entry["namespace"] == "team"
-            })
-            .unwrap()
-            .clone()
-    } else {
-        credentials
     }
 }
 

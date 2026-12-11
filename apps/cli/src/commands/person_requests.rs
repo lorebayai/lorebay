@@ -1,13 +1,12 @@
 use reqwest::Method;
 use serde_json::{Value, json};
-
 use uuid::Uuid;
 
 use crate::addressing::Space;
 use crate::args::{ContentOptions, KnowledgeChanges, Page, PersonRequestCommand};
-use crate::constants::CODE;
+use crate::constants::{CLI_USAGE, CODE, REQUEST_GROUP};
 use crate::credentials::Store;
-use crate::error::Result;
+use crate::error::{Failure, Result};
 use crate::http::Http;
 use crate::output::{self, Field, Fields, Outcome};
 
@@ -17,8 +16,8 @@ pub(super) async fn run(command: PersonRequestCommand, store: &Store) -> Result<
     let (space, key) = context(&command, store)?;
     match command {
         PersonRequestCommand::Approve { revision, .. } => approve(&space, &key, revision).await,
-        PersonRequestCommand::Change { entry, changes, .. } => {
-            change(&space, target("change", &key, entry.contains('#')), changes).await
+        PersonRequestCommand::Change { changes, .. } => {
+            change(&space, target("change", &key), changes).await
         }
         PersonRequestCommand::Create {
             name,
@@ -26,9 +25,7 @@ pub(super) async fn run(command: PersonRequestCommand, store: &Store) -> Result<
             content: source,
             ..
         } => create(&space, &name, &summary, source).await,
-        PersonRequestCommand::Delete { entry, .. } => {
-            submit(&space, &target("delete", &key, entry.contains('#')), None).await
-        }
+        PersonRequestCommand::Delete { .. } => submit(&space, &target("delete", &key), None).await,
         PersonRequestCommand::List {
             status,
             keyword,
@@ -77,12 +74,28 @@ fn context(command: &PersonRequestCommand, store: &Store) -> Result<(Space, Stri
             person_request,
         } => (space.as_deref(), person_request),
         PersonRequestCommand::Change { space, entry, .. }
-        | PersonRequestCommand::Delete { space, entry } => (space.as_deref(), entry),
+        | PersonRequestCommand::Delete { space, entry } => {
+            if entry.contains('#')
+                && !entry.split_once('#').is_some_and(|(prefix, key)| {
+                    is_knowledge_key(key) && (prefix.is_empty() || prefix.split('/').count() == 2)
+                })
+            {
+                let supplied = space.as_deref().ok_or_else(|| {
+                    Failure::local(CLI_USAGE, "Supply --space for an entry name.")
+                })?;
+                super::api_path(&[entry])?;
+                return Ok((
+                    Space::resolve(store, supplied, REQUEST_GROUP)?,
+                    entry.clone(),
+                ));
+            }
+            (space.as_deref(), entry)
+        }
         PersonRequestCommand::Create { space, .. } | PersonRequestCommand::List { space, .. } => {
-            return Ok((Space::resolve(store, space, "request")?, String::new()));
+            return Ok((Space::resolve(store, space, REQUEST_GROUP)?, String::new()));
         }
     };
-    Space::item(store, space, target, "request")
+    Space::item(store, space, target, REQUEST_GROUP)
 }
 
 async fn change(space: &Space, mut body: Value, changes: KnowledgeChanges) -> Result<Outcome> {
@@ -284,14 +297,16 @@ async fn submit(space: &Space, body: &Value, digest: Option<&str>) -> Result<Out
     .await
 }
 
-fn target(action: &str, entry: &str, reference: bool) -> Value {
-    let field = if reference
-        || entry.starts_with("K-")
-            && entry[2..]
-                .parse::<i64>()
-                .is_ok_and(|number| number > 0 && entry == format!("K-{number}"))
-        || Uuid::parse_str(entry).is_ok()
-    {
+fn is_knowledge_key(entry: &str) -> bool {
+    entry.strip_prefix("K-").is_some_and(|number| {
+        number
+            .parse::<i64>()
+            .is_ok_and(|number| number > 0 && entry == format!("K-{number}"))
+    }) || Uuid::parse_str(entry).is_ok()
+}
+
+fn target(action: &str, entry: &str) -> Value {
+    let field = if is_knowledge_key(entry) {
         "target_key"
     } else {
         "target_name"
