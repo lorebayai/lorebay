@@ -246,6 +246,15 @@
   font: var(--type-body-sm);
 }
 
+.status > span {
+  min-inline-size: 0;
+}
+
+/* A status label scrolls a word too long for it; a row wraps it, as it does names. */
+.status > span * {
+  overflow-wrap: anywhere;
+}
+
 .status::before {
   content: "";
   flex: none;
