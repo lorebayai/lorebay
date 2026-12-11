@@ -169,7 +169,11 @@ export function InboxStatesStory({
   const sampleRequests = initialFilters.space?.includes(longSpace.value)
     ? longFilterRequests
     : requests;
-  const matchingRequests = sampleRequests.filter(
+  const storyRequests =
+    blocking === 0
+      ? sampleRequests.map((request) => ({ ...request, blocking: false }))
+      : sampleRequests;
+  const matchingRequests = storyRequests.filter(
     ({ target, kind }) =>
       (!spaceFilter || target.spaceId === spaceFilter) &&
       (!kindFilter || kind === kindFilter),
