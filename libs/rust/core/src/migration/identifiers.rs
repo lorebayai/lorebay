@@ -8,6 +8,7 @@ pub(super) enum SpacePerson {
     Name,
     RemovedAt,
     Table,
+    TakesOwnerless,
     TenantId,
     Username,
 }
@@ -77,20 +78,57 @@ pub(super) enum SpaceCheckpoint {
 
 #[derive(DeriveIden)]
 pub(super) enum SpacePersonRequest {
+    CreatedAt,
+    DecidedAt,
+    DecidedBy,
+    FromTaskId,
+    Id,
+    Number,
+    OpenTaskId,
+    RequestedBy,
+    RequesterAgentName,
+    SpaceId,
+    Status,
+    Table,
+    WaitsOn,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceRequestAssignment {
+    Cause,
+    CreatedAt,
+    FromPersonId,
+    Id,
+    RequestId,
+    Table,
+    ToPersonId,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceRequestRotation {
+    CreatedAt,
+    LastJoinedAt,
+    LastPersonId,
+    SpaceId,
+    Table,
+    UpdatedAt,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceKnowledgeProposal {
     Action,
     BaseName,
     BaseVersion,
     CreatedAt,
     DecidedAt,
     DecidedBy,
-    FromTaskId,
     Id,
     KnowledgeId,
     NewContent,
     NewName,
     NewSummary,
-    Number,
     RejectReason,
+    RequestId,
     RequestedBy,
     RequesterAgentName,
     RevisedAt,

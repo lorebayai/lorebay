@@ -45,7 +45,11 @@ pub(super) async fn run(command: PersonRequestCommand, store: &Store) -> Result<
         PersonRequestCommand::Reject {
             reason, revision, ..
         } => reject(&space, &key, reason, revision).await,
-        PersonRequestCommand::Revise { changes, .. } => revise(&space, &key, changes).await,
+        PersonRequestCommand::Revise {
+            proposal_id,
+            changes,
+            ..
+        } => revise(&space, &key, &proposal_id, changes).await,
         PersonRequestCommand::Show { .. } => show(&space, &key).await,
     }
 }
@@ -112,9 +116,14 @@ async fn change(space: &Space, mut body: Value, changes: KnowledgeChanges) -> Re
     submit(space, &body, digest.as_deref()).await
 }
 
-async fn revise(space: &Space, key: &str, changes: KnowledgeChanges) -> Result<Outcome> {
+async fn revise(
+    space: &Space,
+    key: &str,
+    proposal_id: &str,
+    changes: KnowledgeChanges,
+) -> Result<Outcome> {
     let (text, digest) = content::read(changes.content)?;
-    let mut body = json!({});
+    let mut body = json!({"proposal_id": proposal_id});
     for (field, value) in [
         ("name", changes.name),
         ("summary", changes.summary),
@@ -188,41 +197,46 @@ async fn list(
             .path(space.path(&[PERSON_REQUESTS])?)
             .command(command)
             .query(query)
-            .columns(vec![
-                "Key",
-                "Action",
-                "Status",
-                "Outdated",
-                "Target",
-                "Proposed summary",
-            ])
-            .fields(vec![
-                "key",
-                "action",
-                "status",
-                "outdated",
-                "target",
-                "new_summary",
-            ])
+            .columns(vec!["Key", "Status", "Waits on", "Proposals"])
+            .fields(vec!["key", "status", "waits_on", "proposals"])
             .display_field(person_request_field as fn(&Value, &str) -> String)
             .build(),
     )
     .await
 }
 
-fn person_request_field(person_request: &Value, field: &str) -> String {
-    if field != "target" {
-        return display_field(person_request, field);
-    }
-    let target = &person_request["target"];
-    if target.is_object() {
-        format!(
+fn person_request_field(request: &Value, field: &str) -> String {
+    match field {
+        "waits_on" if request["waits_on"].is_null() => "Unassigned".to_owned(),
+        "waits_on" => display_value(&request["waits_on"]["name"]),
+        "target" => format!(
             "{} {}",
-            display_value(&target["key"]),
-            display_value(&target["name"])
-        )
-    } else {
-        display_value(&person_request["new_name"])
+            display_value(&request["target"]["key"]),
+            display_value(&request["target"]["title"])
+        ),
+        "proposals" => request["proposals"]
+            .as_array()
+            .map(|proposals| {
+                proposals
+                    .iter()
+                    .map(|proposal| {
+                        format!(
+                            "{} {} {} revision {} {} {} outdated {} {}",
+                            display_value(&proposal["id"]),
+                            display_value(&proposal["target"]["key"]),
+                            display_value(&proposal["target"]["title"]),
+                            display_value(&proposal["revision"]),
+                            display_value(&proposal["status"]),
+                            display_value(&proposal["action"]),
+                            display_value(&proposal["outdated"]),
+                            display_value(&proposal["new_summary"])
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+            .unwrap_or_default(),
+        field => display_field(request, field),
     }
 }
 
@@ -232,42 +246,36 @@ async fn request(
     body: Option<&Value>,
     digest: Option<&str>,
 ) -> Result<Outcome> {
-    let body = Http::new()?
+    let response = Http::new()?
         .authorized_input(&space.session, (method, &path), body, digest)
         .await?;
+    let body = response
+        .get("requests")
+        .and_then(Value::as_array)
+        .and_then(|requests| requests.first())
+        .cloned()
+        .unwrap_or(response);
+    let request = &body;
     let mut values = [
         ("Key", "key"),
-        ("Action", "action"),
         ("Status", "status"),
-        ("Target", "target"),
-        ("Proposed name", "new_name"),
-        ("Proposed summary", "new_summary"),
-        ("Content", "new_content"),
+        ("Waits on", "waits_on"),
         ("Requested by", "requested_by"),
-        ("Submitting agent", "requester_agent_name"),
         ("Source task", "from_task_key"),
         ("Created at", "created_at"),
-        ("Base version", "base_version"),
-        ("Base name", "base_name"),
-        ("Revision", "revision"),
-        ("Outdated", "outdated"),
-        ("Last revising agent", "reviser_agent_name"),
-        ("Revised by", "revised_by"),
-        ("Revised at", "revised_at"),
         ("Decided by", "decided_by"),
         ("Decided at", "decided_at"),
-        ("Rejection reason", "reject_reason"),
     ]
     .into_iter()
     .map(|(label, field)| {
-        let value = person_request_field(&body, field);
-        if field == "new_content" {
-            Field::Multiline(label, value)
-        } else {
-            Field::SingleLine(label, value)
-        }
+        let value = person_request_field(request, field);
+        Field::SingleLine(label, value)
     })
     .collect::<Vec<_>>();
+    values.extend(assignment_fields(request));
+    for proposal in body["proposals"].as_array().into_iter().flatten() {
+        values.extend(proposal_fields(proposal));
+    }
     if let Some(was_outdated) = body.get("was_outdated") {
         values.push(Field::SingleLine(
             "Was outdated",
@@ -275,6 +283,26 @@ async fn request(
         ));
     }
     Ok(Outcome::new(body, Fields::builder().values(values).build()))
+}
+
+fn assignment_fields(request: &Value) -> Vec<Field> {
+    request["assignments"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|assignment| {
+            let from = assignment["from"]["name"].as_str().unwrap_or("Unassigned");
+            let to = assignment["to"]["name"].as_str().unwrap_or("Unassigned");
+            Field::SingleLine(
+                "Assignment",
+                format!(
+                    "{from} -> {to}: {} at {}",
+                    display_value(&assignment["cause"]),
+                    display_value(&assignment["at"])
+                ),
+            )
+        })
+        .collect()
 }
 
 async fn show(space: &Space, person_request: &str) -> Result<Outcome> {
@@ -291,7 +319,7 @@ async fn submit(space: &Space, body: &Value, digest: Option<&str>) -> Result<Out
     request(
         space,
         (Method::POST, space.path(&["knowledge", "propose"])?),
-        Some(body),
+        Some(&json!({"proposals": [body]})),
         digest,
     )
     .await
@@ -322,37 +350,9 @@ async fn approve(space: &Space, key: &str, revision: i64) -> Result<Outcome> {
     if failure.body()[CODE] != "knowledge.proposal_out_of_date" {
         return Err(failure);
     }
-    let arguments = format!("{} --space {}", output::shell_word(key), space.argument());
-    let next_step = if requester_is_caller(space, key).await.unwrap_or(false) {
-        format!(
-            "Read the current entry, reconcile your proposal, then run `lorebay request revise {arguments}` with the reconciled changes."
-        )
-    } else {
-        "Ask the requester or their agent to revise the request against the current entry."
-            .to_owned()
-    };
-    Err(failure.context(&format!(
-        "{next_step} Then run `lorebay request show {arguments}` and approve the revision it returns."
-    )))
-}
-
-async fn requester_is_caller(space: &Space, key: &str) -> Result<bool> {
-    let http = Http::new()?;
-    let request = http
-        .authorized(
-            &space.session,
-            Method::GET,
-            &space.path(&[PERSON_REQUESTS, key])?,
-            None,
-        )
-        .await?;
-    let space = http
-        .authorized(&space.session, Method::GET, &space.path(&[])?, None)
-        .await?;
-    Ok(request["requested_by"]
-        .as_str()
-        .zip(space["caller_person"].as_str())
-        .is_some_and(|(requester, caller)| requester == caller))
+    Err(failure.context(
+        "Read the parent request and current entry, then revise the selected proposal with --proposal-id and reconciled changes before approving its new revision."
+    ))
 }
 
 async fn reject(space: &Space, key: &str, reason: String, revision: i64) -> Result<Outcome> {
@@ -363,4 +363,37 @@ async fn reject(space: &Space, key: &str, reason: String, revision: i64) -> Resu
         Some(&json!({"revision":revision,"reason":reason})),
     )
     .await
+}
+
+fn proposal_fields(proposal: &Value) -> Vec<Field> {
+    [
+        ("Proposal", "id"),
+        ("Action", "action"),
+        ("Status", "status"),
+        ("Target", "target"),
+        ("Proposed name", "new_name"),
+        ("Proposed summary", "new_summary"),
+        ("Content", "new_content"),
+        ("Base version", "base_version"),
+        ("Base name", "base_name"),
+        ("Revision", "revision"),
+        ("Outdated", "outdated"),
+        ("Submitting agent", "requester_agent_name"),
+        ("Last revising agent", "reviser_agent_name"),
+        ("Revised by", "revised_by"),
+        ("Revised at", "revised_at"),
+        ("Decided by", "decided_by"),
+        ("Decided at", "decided_at"),
+        ("Rejection reason", "reject_reason"),
+    ]
+    .into_iter()
+    .map(|(label, field)| {
+        let value = person_request_field(proposal, field);
+        if field == "new_content" {
+            Field::Multiline(label, value)
+        } else {
+            Field::SingleLine(label, value)
+        }
+    })
+    .collect()
 }

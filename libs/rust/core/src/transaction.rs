@@ -1,15 +1,20 @@
+use std::collections::BTreeMap;
 use typed_builder::TypedBuilder;
 
-use crate::{Caller, Refs, WriteOperation, WriteRecord, WriteScope};
+use crate::{Caller, EventKind, Refs, WriteOperation, WriteRecord, WriteScope};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct OperationWriteRecord {
     pub operation: WriteOperation,
+    #[builder(default = None)]
+    pub event_kind: Option<EventKind>,
     pub caller: Option<Caller>,
     pub scope: WriteScope,
     pub space_id: Option<String>,
     pub refs: Vec<Refs>,
+    #[builder(default = BTreeMap::new())]
+    pub metadata: BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -23,10 +28,12 @@ impl OperationWriteRecord {
     pub fn as_record(&self) -> WriteRecord<'_> {
         WriteRecord {
             operation: self.operation,
+            event_kind: self.event_kind,
             caller: self.caller.as_ref(),
             scope: &self.scope,
             space_id: self.space_id.clone(),
             refs: &self.refs,
+            metadata: self.metadata.clone(),
         }
     }
 }

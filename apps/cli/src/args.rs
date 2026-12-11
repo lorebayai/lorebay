@@ -228,9 +228,9 @@ pub(crate) enum PersonRequestCommand {
     Approve {
         #[arg(long, help = "Space containing the request")]
         space: Option<String>,
-        #[arg(value_name = "REQUEST", help = "Request key, ID or text reference")]
+        #[arg(value_name = "PROPOSAL", help = "Proposal UUID")]
         person_request: String,
-        #[arg(long, help = "Request revision you read")]
+        #[arg(long, help = "Proposal revision you read")]
         revision: i64,
     },
     /// Propose changes to an entry's name, summary or content.
@@ -279,14 +279,14 @@ pub(crate) enum PersonRequestCommand {
     Reject {
         #[arg(long, help = "Space containing the request")]
         space: Option<String>,
-        #[arg(value_name = "REQUEST", help = "Request key, ID or text reference")]
+        #[arg(value_name = "PROPOSAL", help = "Proposal UUID")]
         person_request: String,
         #[arg(
             long,
             help = "One-line reason for rejecting or withdrawing the request"
         )]
         reason: String,
-        #[arg(long, help = "Request revision you read")]
+        #[arg(long, help = "Proposal revision you read")]
         revision: i64,
     },
     /// Revise your party's pending request, keeping its key.
@@ -295,6 +295,8 @@ pub(crate) enum PersonRequestCommand {
         space: Option<String>,
         #[arg(value_name = "REQUEST", help = "Request key, ID or text reference")]
         person_request: String,
+        #[arg(long, help = "UUID of the proposal to revise")]
+        proposal_id: String,
         #[command(flatten)]
         changes: KnowledgeChanges,
     },
@@ -309,9 +311,8 @@ pub(crate) enum PersonRequestCommand {
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
 pub(crate) enum PersonRequestStatus {
-    Approved,
     Pending,
-    Rejected,
+    Resolved,
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -505,9 +506,8 @@ impl Role {
 impl PersonRequestStatus {
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Approved => "approved",
             Self::Pending => "pending",
-            Self::Rejected => "rejected",
+            Self::Resolved => "resolved",
         }
     }
 }

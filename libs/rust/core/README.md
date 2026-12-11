@@ -1,11 +1,11 @@
 # lorebay-core
 
-Core operations, authorization rules, and interfaces for tenants, their
-people, spaces and their content. With `lorebay-types`,
+Core operations for tenant people, spaces and content. With `lorebay-types`,
 `lorebay-database` and `lorebay-mcp` it forms the library: the features
 every Host shares, namely tenants, spaces, tasks, checkpoints, files,
-Knowledge, requests and the MCP tools. `lorebayd` is the first Host built on
-it, and a Host in another repository depends on the crates it needs.
+Knowledge request batches and the MCP tools. It rotates request waiters and
+passes requests on within membership and departure writes; Hosts supply
+`takes_ownerless` grants for last-Owner takeover. `lorebayd` is the first Host.
 
 ## Usage
 
@@ -95,6 +95,6 @@ answers them by event ID to its recipients and audit readers. The job releases
 them once the event is gone and no audit entry holds them.
 
 Run `moon run libs/rust/core:format libs/rust/core:lint libs/rust/core:build`
-from the root; `lint` checks crate layers. Run
-`moon run libs/rust/core:integration` (Postgres needs Docker) for scenarios,
+from the root; `lint` checks crate layers. For scenarios, run
+`moon run libs/rust/core:integration` (Postgres needs Docker),
 and `moon run libs/rust/core:generate-entities` to regenerate entities.

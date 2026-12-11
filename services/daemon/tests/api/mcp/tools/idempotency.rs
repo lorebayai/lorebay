@@ -49,10 +49,10 @@ async fn write_tools_answer_first_outcome_when_call_is_resent() {
         &server,
         &agent,
         "revise_request",
-        json!({"request_id":request["id"], "summary":"Shorter"}),
+        json!({"request_id":request["id"],"proposal_id":request["proposals"][0]["id"], "summary":"Shorter"}),
     )
     .await;
-    assert_eq!(revised["revision"], 2);
+    assert_eq!(revised["proposals"][0]["revision"], 2);
     for tool in ["list_tasks", "list_requests"] {
         let page = call(&server, &agent, tool, json!({"space_id":server.space_id()})).await;
         assert_eq!(page["data"].as_array().unwrap().len(), 1);

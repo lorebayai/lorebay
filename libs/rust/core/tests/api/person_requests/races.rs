@@ -1,0 +1,565 @@
+use lorebay_core::{
+    Caller, KnowledgeChanges, LibraryState, PersonGrantChanges, PersonRequestError,
+    PersonRequestFilters, PersonRequestRejection, PersonRequestRevision, PersonRequestSource,
+    PersonRequestStatus, SpaceRole, SubmittedPersonRequest, TaskTarget, TenantKind,
+    approve_person_request, change_person_grants, change_space_member_role, list_person_requests,
+    read_person_request, reject_person_request, remove_person, remove_space_member,
+    revise_person_request, submit_person_request,
+};
+use tokio::task::JoinHandle;
+
+use super::super::helpers::{
+    Fixture, Gates, Pause, SPACE, new_task, next_pid, page, target, with_postgres,
+};
+use super::writes::{create, grants, member, person, proposal, role};
+
+#[derive(Clone, Copy)]
+enum Mutation {
+    Approve,
+    Decline,
+    Revise,
+}
+
+#[tokio::test]
+async fn proposal_mutations_share_membership_order_with_role_loss() {
+    for (mutation, role_first) in [
+        (Mutation::Approve, false),
+        (Mutation::Approve, true),
+        (Mutation::Decline, false),
+        (Mutation::Decline, true),
+        (Mutation::Revise, false),
+        (Mutation::Revise, true),
+    ] {
+        with_postgres(async |fixture| {
+            let (bob, submitted) = mutation_subject(fixture).await;
+            let held = Pause::default();
+            let first = fixture.state_with(Gates {
+                before_commit: Some(held.gate()),
+                ..Gates::default()
+            });
+            let (second, mut pid) = fixture.state_reporting_pid();
+            if role_first {
+                let losing = lose_role(first, fixture.person.clone());
+                held.reached().await;
+                let deciding = mutate(second, bob.clone(), submitted.clone(), mutation);
+                fixture.wait_for_lock(next_pid(&mut pid).await).await;
+                held.release();
+                losing.await.unwrap().unwrap();
+                assert_eq!(
+                    deciding.await.unwrap().unwrap_err().code(),
+                    "space.permission_required"
+                );
+            } else {
+                let deciding = mutate(first, bob.clone(), submitted.clone(), mutation);
+                held.reached().await;
+                let losing = lose_role(second, fixture.person.clone());
+                fixture.wait_for_lock(next_pid(&mut pid).await).await;
+                held.release();
+                deciding.await.unwrap().unwrap();
+                losing.await.unwrap().unwrap();
+            }
+            assert_mutation_outcome(fixture, &submitted, mutation, role_first).await;
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn task_submission_rechecks_membership_and_new_parent_passes_in_role_write() {
+    for role_first in [false, true] {
+        with_postgres(async |fixture| {
+            let (agent, task) = opening_subject(fixture).await;
+            let held = Pause::default();
+            let first = fixture.state_with(Gates {
+                before_commit: Some(held.gate()),
+                ..Gates::default()
+            });
+            let (second, mut pid) = fixture.state_reporting_pid();
+            let submitted = if role_first {
+                let losing = lose_role(first, fixture.person.clone());
+                held.reached().await;
+                let submitting = submit_task(second, agent.clone(), task.clone());
+                fixture.wait_for_lock(next_pid(&mut pid).await).await;
+                held.release();
+                losing.await.unwrap().unwrap();
+                let error = submitting.await.unwrap().unwrap_err();
+                assert_eq!(error.code(), "space.permission_required");
+                None
+            } else {
+                let submitting = submit_task(first, agent.clone(), task.clone());
+                held.reached().await;
+                let losing = lose_role(second, fixture.person.clone());
+                fixture.wait_for_lock(next_pid(&mut pid).await).await;
+                held.release();
+                let submitted = submitting.await.unwrap().unwrap();
+                losing.await.unwrap().unwrap();
+                Some(submitted)
+            };
+            if let Some(submitted) = submitted {
+                let current = read_person_request(
+                    &fixture.state,
+                    &fixture.person,
+                    SPACE,
+                    &submitted.person_request.details.id,
+                )
+                .await
+                .unwrap();
+                assert_eq!(
+                    current.details.waits_on.as_ref().unwrap().id,
+                    fixture.person.person_id
+                );
+                assert_eq!(current.details.assignments.len(), 1);
+                assert_eq!(current.details.proposals.len(), 1);
+            } else {
+                let listed = list_person_requests(
+                    &fixture.state,
+                    &fixture.person,
+                    SPACE,
+                    page(),
+                    PersonRequestFilters::new(None, None).unwrap(),
+                )
+                .await
+                .unwrap();
+                assert_eq!(listed.items.len(), 1);
+            }
+        })
+        .await;
+    }
+}
+
+async fn opening_subject(fixture: &Fixture) -> (Caller, String) {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await.unwrap();
+    member(fixture, "bob", SpaceRole::Admin).await.unwrap();
+    proposal(fixture, &fixture.person, "Advance rotation")
+        .await
+        .unwrap();
+    let agent = Caller {
+        agent_name: Some("Writer".into()),
+        ..bob
+    };
+    let task = new_task(&fixture.state, &agent, "Concurrent opening").await;
+    (agent, task.task_id.expose().to_owned())
+}
+
+#[tokio::test]
+async fn final_decision_and_append_close_only_the_completed_parent() {
+    for decide_first in [false, true] {
+        with_postgres(async |fixture| {
+            fixture.space().await;
+            let task = fixture.task("Finish or append").await;
+            let initial = initial_waiting(fixture, &task).await;
+            let held = Pause::default();
+            let first = fixture.state_with(Gates {
+                before_commit: Some(held.gate()),
+                ..Gates::default()
+            });
+            let (second, mut pid) = fixture.state_reporting_pid();
+            let appended = if decide_first {
+                let deciding = mutate(
+                    first,
+                    fixture.person.clone(),
+                    initial.clone(),
+                    Mutation::Approve,
+                );
+                held.reached().await;
+                let appending = submit_task(
+                    second,
+                    fixture.agent.clone(),
+                    task.task_id.expose().to_owned(),
+                );
+                fixture.wait_for_lock(next_pid(&mut pid).await).await;
+                held.release();
+                deciding.await.unwrap().unwrap();
+                appending.await.unwrap().unwrap()
+            } else {
+                let appending = submit_task(
+                    first,
+                    fixture.agent.clone(),
+                    task.task_id.expose().to_owned(),
+                );
+                held.reached().await;
+                let deciding = mutate(
+                    second,
+                    fixture.person.clone(),
+                    initial.clone(),
+                    Mutation::Approve,
+                );
+                fixture.wait_for_lock(next_pid(&mut pid).await).await;
+                held.release();
+                let appended = appending.await.unwrap().unwrap();
+                deciding.await.unwrap().unwrap();
+                appended
+            };
+            assert_append_outcome(fixture, &task, &initial, &appended, decide_first).await;
+        })
+        .await;
+    }
+}
+
+async fn initial_waiting(
+    fixture: &Fixture,
+    task: &lorebay_core::CreatedTask,
+) -> SubmittedPersonRequest {
+    fixture
+        .state
+        .run_write(async |write| {
+            submit_person_request(
+                write,
+                &fixture.agent,
+                PersonRequestSource::WaitingTask(target(task)),
+                create("Initial")?,
+            )
+            .await
+        })
+        .await
+        .unwrap()
+}
+
+async fn assert_append_outcome(
+    fixture: &Fixture,
+    task: &lorebay_core::CreatedTask,
+    initial: &SubmittedPersonRequest,
+    appended: &SubmittedPersonRequest,
+    decide_first: bool,
+) {
+    let original = read_person_request(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        &initial.person_request.details.id,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        original.details.proposals[0].status,
+        PersonRequestStatus::Approved
+    );
+    assert_eq!(
+        original.details.status == PersonRequestStatus::Resolved,
+        decide_first
+    );
+    assert_eq!(
+        original.details.id == appended.person_request.details.id,
+        !decide_first
+    );
+    assert_eq!(
+        original.details.proposals.len(),
+        if decide_first { 1 } else { 2 }
+    );
+    assert_eq!(
+        fixture.read(task).await.task.state.as_str(),
+        if decide_first { "working" } else { "waiting" }
+    );
+    let current = read_person_request(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        &appended.person_request.details.id,
+    )
+    .await
+    .unwrap();
+    assert_eq!(current.details.status, PersonRequestStatus::Pending);
+    assert_eq!(
+        current.details.proposals.last().unwrap().status,
+        PersonRequestStatus::Pending
+    );
+}
+
+#[tokio::test]
+async fn grant_changes_and_departure_choose_successors_in_their_commit_order() {
+    with_postgres(async |fixture| promotion_during_departure(fixture).await).await;
+    for grant_first in [false, true] {
+        with_postgres(async |fixture| {
+            fixture.space().await;
+            let bob = person(fixture, "bob").await.unwrap();
+            let carol = person(fixture, "carol").await.unwrap();
+            grants(fixture, &bob, Some("first")).await.unwrap();
+            grants(fixture, &carol, Some("fallback")).await.unwrap();
+            let request = proposal(fixture, &fixture.person, "Take over")
+                .await
+                .unwrap();
+            let held = Pause::default();
+            let first = fixture.state_with(Gates {
+                before_commit: Some(held.gate()),
+                ..Gates::default()
+            });
+            let (second, mut pid) = fixture.state_reporting_pid();
+            if grant_first {
+                let granting = change_grant(first, bob.clone());
+                held.reached().await;
+                let leaving = depart(second, fixture.person.clone());
+                fixture.wait_for_lock(next_pid(&mut pid).await).await;
+                held.release();
+                granting.await.unwrap().unwrap();
+                leaving.await.unwrap().unwrap();
+            } else {
+                let leaving = depart(first, fixture.person.clone());
+                held.reached().await;
+                let granting = change_grant(second, bob.clone());
+                fixture.wait_for_lock(next_pid(&mut pid).await).await;
+                held.release();
+                leaving.await.unwrap().unwrap();
+                granting.await.unwrap().unwrap();
+            }
+            assert_eq!(role(fixture, &bob).await.unwrap(), Some(SpaceRole::Owner));
+            assert_eq!(
+                role(fixture, &carol).await.unwrap(),
+                grant_first.then_some(SpaceRole::Owner)
+            );
+            let passed = read_person_request(
+                &fixture.state,
+                &bob,
+                SPACE,
+                &request.person_request.details.id,
+            )
+            .await
+            .unwrap();
+            assert_eq!(passed.details.waits_on.as_ref().unwrap().id, bob.person_id);
+            assert_eq!(passed.details.assignments.len(), 1);
+        })
+        .await;
+    }
+}
+
+fn change_grant(state: LibraryState, person: Caller) -> JoinHandle<anyhow::Result<()>> {
+    tokio::spawn(async move {
+        state
+            .run_write(async |write| {
+                change_person_grants(
+                    write,
+                    &person.tenant_id,
+                    TenantKind::Org,
+                    &person.person_id,
+                    PersonGrantChanges::new(Some(Some("fallback".into())))?,
+                )
+                .await
+            })
+            .await?;
+        Ok(())
+    })
+}
+
+fn depart(state: LibraryState, person: Caller) -> JoinHandle<anyhow::Result<()>> {
+    tokio::spawn(async move {
+        state
+            .run_write(async |write| {
+                remove_person(write, &person.tenant_id, &person.person_id).await
+            })
+            .await?;
+        Ok(())
+    })
+}
+
+async fn mutation_subject(fixture: &Fixture) -> (Caller, SubmittedPersonRequest) {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await.unwrap();
+    member(fixture, "bob", SpaceRole::Admin).await.unwrap();
+    proposal(fixture, &fixture.person, "Advance rotation")
+        .await
+        .unwrap();
+    let agent = Caller {
+        agent_name: Some("Writer".into()),
+        ..bob.clone()
+    };
+    let task = new_task(&fixture.state, &agent, "A locked proposal").await;
+    let submitted = fixture
+        .state
+        .run_write(async |write| {
+            submit_person_request(
+                write,
+                &agent,
+                PersonRequestSource::WaitingTask(target(&task)),
+                create("First")?,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            submit_person_request(
+                write,
+                &agent,
+                PersonRequestSource::Task(target(&task)),
+                create("Second")?,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        submitted
+            .person_request
+            .details
+            .waits_on
+            .as_ref()
+            .unwrap()
+            .id,
+        bob.person_id
+    );
+    (bob, submitted)
+}
+
+async fn assert_mutation_outcome(
+    fixture: &Fixture,
+    submitted: &SubmittedPersonRequest,
+    mutation: Mutation,
+    role_first: bool,
+) {
+    let current = read_person_request(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        &submitted.person_request.details.id,
+    )
+    .await
+    .unwrap();
+    assert_eq!(current.details.status, PersonRequestStatus::Pending);
+    assert_eq!(
+        current.details.waits_on.as_ref().unwrap().id,
+        fixture.person.person_id
+    );
+    assert_eq!(current.details.assignments.len(), 1);
+    let expected = match (role_first, mutation) {
+        (false, Mutation::Approve) => PersonRequestStatus::Approved,
+        (false, Mutation::Decline) => PersonRequestStatus::Rejected,
+        _ => PersonRequestStatus::Pending,
+    };
+    assert_eq!(current.details.proposals[0].status, expected);
+    assert_eq!(
+        current.details.proposals[0].revision,
+        if !role_first && matches!(mutation, Mutation::Revise) {
+            2
+        } else {
+            1
+        }
+    );
+    assert_eq!(
+        current.details.proposals[1].status,
+        PersonRequestStatus::Pending
+    );
+}
+
+fn lose_role(
+    state: LibraryState,
+    owner: Caller,
+) -> JoinHandle<Result<(), lorebay_core::SpaceMemberError>> {
+    tokio::spawn(async move {
+        change_space_member_role(&state, &owner, SPACE, "bob", SpaceRole::Viewer)
+            .await
+            .map(|_| ())
+    })
+}
+
+fn mutate(
+    state: LibraryState,
+    caller: Caller,
+    request: SubmittedPersonRequest,
+    mutation: Mutation,
+) -> JoinHandle<Result<(), PersonRequestError>> {
+    tokio::spawn(async move {
+        state
+            .run_write(async |write| match mutation {
+                Mutation::Approve => {
+                    approve_person_request(write, &caller, SPACE, &request.proposal_ids[0], 1)
+                        .await
+                        .map(|_| ())
+                }
+                Mutation::Decline => reject_person_request(
+                    write,
+                    &caller,
+                    SPACE,
+                    &request.proposal_ids[0],
+                    PersonRequestRejection::new("Unneeded".into(), 1)?,
+                )
+                .await
+                .map(|_| ()),
+                Mutation::Revise => revise_person_request(
+                    write,
+                    &caller,
+                    SPACE,
+                    &request.person_request.details.id,
+                    PersonRequestRevision {
+                        proposal_id: request.proposal_ids[0].clone(),
+                        changes: Some(KnowledgeChanges::new(None, Some("Revised".into()), None)?),
+                    },
+                )
+                .await
+                .map(|_| ()),
+            })
+            .await
+    })
+}
+
+fn submit_task(
+    state: LibraryState,
+    caller: Caller,
+    task: String,
+) -> JoinHandle<Result<SubmittedPersonRequest, PersonRequestError>> {
+    tokio::spawn(async move {
+        state
+            .run_write(async |write| {
+                submit_person_request(
+                    write,
+                    &caller,
+                    PersonRequestSource::Task(TaskTarget {
+                        path_space: Some(SPACE),
+                        task_id: &task,
+                    }),
+                    create("Concurrent")?,
+                )
+                .await
+            })
+            .await
+    })
+}
+
+async fn promotion_during_departure(fixture: &Fixture) {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await.unwrap();
+    let carol = person(fixture, "carol").await.unwrap();
+    member(fixture, "bob", SpaceRole::Admin).await.unwrap();
+    member(fixture, "carol", SpaceRole::Admin).await.unwrap();
+    let request = proposal(fixture, &carol, "Keep an Owner").await.unwrap();
+    let held = Pause::default();
+    let first = fixture.state_with(Gates {
+        before_commit: Some(held.gate()),
+        ..Gates::default()
+    });
+    let alice = fixture.person.clone();
+    let promoting = tokio::spawn(async move {
+        change_space_member_role(&first, &alice, SPACE, "bob", SpaceRole::Owner).await
+    });
+    held.reached().await;
+    let (second, mut pid) = fixture.state_reporting_pid();
+    let alice = fixture.person.clone();
+    let leaving =
+        tokio::spawn(async move { remove_space_member(&second, &alice, SPACE, "alice").await });
+    fixture.wait_for_lock(next_pid(&mut pid).await).await;
+    let (third, mut pid) = fixture.state_reporting_pid();
+    let departing = depart(third, bob);
+    fixture.wait_for_lock(next_pid(&mut pid).await).await;
+    held.release();
+    promoting.await.unwrap().unwrap();
+    leaving.await.unwrap().unwrap();
+    departing.await.unwrap().unwrap();
+    assert_eq!(role(fixture, &carol).await.unwrap(), Some(SpaceRole::Owner));
+    let passed = read_person_request(
+        &fixture.state,
+        &carol,
+        SPACE,
+        &request.person_request.details.id,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        passed.details.waits_on.as_ref().unwrap().id,
+        carol.person_id
+    );
+    assert_eq!(
+        passed.details.assignments.last().unwrap().cause,
+        "person_removed"
+    );
+}

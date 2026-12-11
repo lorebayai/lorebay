@@ -16,6 +16,16 @@ plus the MCP base's path, into a router whose state supplies `McpState`
 through `FromRef`. Each serves `/{namespace}`. `verify_call` is the check
 every call passes first: it takes an agent's token only at its own
 namespace's address. The request card uses `Lorebay` as its display name.
+Request tools and the card distinguish the parent request from its children.
+`create_request` returns the child IDs submitted by that call; task calls
+append to their open parent. `revise_request` requires both `request_id` and
+`proposal_id`. Replayed calls keep their selected child identity even when
+more proposals have joined the parent. When a request is passed on, the asking
+agent's next tool response includes an `arrived.items` handoff with its stable
+assignment ID, request identity, current waiter and explanatory words. The
+response also includes an `Arrived` text part. Repeated responses retain the
+same assignment identity; reading a response does not mark a request viewed.
+Only handoffs in spaces the asking agent can still read are included.
 
 Run `moon run libs/rust/mcp:format libs/rust/mcp:lint libs/rust/mcp:build` from
 the workspace root. [`@lorebay/mcp`](../../ts/mcp/README.md) checks the

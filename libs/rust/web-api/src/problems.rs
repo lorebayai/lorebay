@@ -353,6 +353,9 @@ impl From<PersonRequestError> for ApiProblem {
                 Self::invalid("keyword", "invalid", error.to_string())
             }
             PersonRequestError::InvalidPageSize(_) => invalid_limit().into(),
+            PersonRequestError::EmptyBatch => {
+                Self::invalid("proposals", "required", error.to_string())
+            }
             PersonRequestError::InvalidReason => {
                 Self::invalid("reason", "invalid", error.to_string())
             }

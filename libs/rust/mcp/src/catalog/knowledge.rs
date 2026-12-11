@@ -57,7 +57,7 @@ pub(super) fn list_person_requests() -> (ToolName, Tool) {
         paged(json!({
             "space_id":space_id(), "keyword":keyword(),
             "status":{"type":"string", "enum":[PersonRequestStatus::Pending.as_str(),
-                PersonRequestStatus::Approved.as_str(), PersonRequestStatus::Rejected.as_str()]}
+                PersonRequestStatus::Resolved.as_str()]}
         })),
         &["space_id"],
         true,
@@ -67,7 +67,7 @@ pub(super) fn list_person_requests() -> (ToolName, Tool) {
 pub(super) fn get_person_request() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::GetPersonRequest,
-        "Read one request by request_id, including proposed content, status, revision, rejection reason, submitting and last revising agents and, while pending, whether it is outdated.",
+        "Read one request by request_id, including its assignee, assignment history and each proposal target, content, status, revision, decisions and actors.",
         json!({"request_id":request_id()}),
         &["request_id"],
         true,
@@ -77,11 +77,11 @@ pub(super) fn get_person_request() -> (ToolName, Tool) {
 pub(super) fn revise_person_request() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::RevisePersonRequest,
-        "Revise your party's pending request by request_id. Replace any provided name, summary or content; omit all three to refresh its target version and name. A delete request takes no replacement fields. Keeps the key, raises the revision and records your agent name. Returns was_outdated for the request before this revision and outdated for the request after it. No earlier revision is kept.",
-        json!({"request_id":request_id(), "name":name(),
+        "Revise one pending child of your party's request by request_id and proposal_id. Replace any provided name, summary or content; omit all three to refresh its target version and name. A delete request takes no replacement fields. Keeps the key, raises the revision and records your agent name. Returns was_outdated for the request before this revision and outdated for the request after it. No earlier revision is kept.",
+        json!({"request_id":request_id(), "proposal_id": {"type":"string","format":"uuid","description":"The child proposal ID returned by create_request or get_request."}, "name":name(),
             "summary":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_SUMMARY_MAX_CHARACTERS},
             "content":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_CONTENT_MAX_BYTES}}),
-        &["request_id"],
+        &["request_id", "proposal_id"],
         false,
     ))
 }

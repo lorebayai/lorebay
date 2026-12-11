@@ -1,7 +1,8 @@
 use lorebay_core::{
-    CallTarget, Caller, KnowledgeChanges, LibraryState, PersonRequestSource, SpaceIdentity,
-    SubmittedPersonRequest, TargetKind, WriteOperation, list_knowledge, list_person_requests,
-    read_knowledge_entry, read_knowledge_entry_by_id, read_person_request_by_id, read_task_by_id,
+    CallTarget, Caller, KnowledgeChanges, LibraryState, PersonRequestRevision, PersonRequestSource,
+    SpaceIdentity, SubmittedPersonRequest, TargetKind, WriteOperation, list_knowledge,
+    list_person_requests, read_knowledge_entry, read_knowledge_entry_by_id,
+    read_person_request_by_id, read_person_request_by_proposal_id, read_task_by_id,
     revise_person_request_by_id, submit_person_request_with_space,
 };
 use rmcp::model::CallToolResult;
@@ -62,7 +63,13 @@ pub(super) async fn propose(
     );
     let written = write_once(state, call, async |write| {
         let written = submit_person_request_with_space(write, caller, source, content).await?;
-        let id = record_id(&written.0.person_request.details.id)?;
+        let id = record_id(
+            written
+                .0
+                .proposal_ids
+                .first()
+                .ok_or_else(|| anyhow::anyhow!("Submission has no proposal"))?,
+        )?;
         Ok((written, id))
     })
     .await?;
@@ -71,11 +78,12 @@ pub(super) async fn propose(
         Written::Repeated(id) => {
             let read = read_task_by_id(state, caller, &task_id, None).await?;
             let (request, space) =
-                read_person_request_by_id(state, caller, &id.to_string()).await?;
+                read_person_request_by_proposal_id(state, caller, &id.to_string()).await?;
             (
                 SubmittedPersonRequest {
                     person_request: request,
                     task_title: Some(read.task.title),
+                    proposal_ids: vec![id.to_string()],
                 },
                 space,
             )
@@ -117,6 +125,7 @@ pub(super) async fn revise(
     arguments: &Arguments,
 ) -> Result<CallToolResult, ToolError> {
     let request_id = arguments.string("request_id")?;
+    let proposal_id = arguments.id("proposal_id")?;
     let name = arguments.optional_string("name");
     let summary = arguments.optional_string("summary");
     let content = arguments.optional_string("content");
@@ -131,15 +140,30 @@ pub(super) async fn revise(
         CallTarget::Object(TargetKind::Request, &request_id),
     );
     let written = write_once(state, call, async |write| {
-        let written = revise_person_request_by_id(write, caller, &request_id, changes).await?;
-        let id = record_id(&written.0.person_request.details.id)?;
+        let written = revise_person_request_by_id(
+            write,
+            caller,
+            &request_id,
+            PersonRequestRevision {
+                proposal_id: proposal_id.clone(),
+                changes,
+            },
+        )
+        .await?;
+        let id = record_id(&written.0.proposal_id)?;
         Ok((written, id))
     })
     .await?;
     match written {
         Written::First((request, space)) => request_result(request, space),
         // No earlier revision is kept, so a repeat can't say whether the request was outdated.
-        Written::Repeated(_) => person_request(state, caller, arguments).await,
+        Written::Repeated(id) => {
+            let (request, space) =
+                read_person_request_by_proposal_id(state, caller, &id.to_string()).await?;
+            let mut request = value(request)?;
+            request["proposal_id"] = json!(id.to_string());
+            request_result(request, space)
+        }
     }
 }
 

@@ -130,6 +130,19 @@ that depends on a crate under `libs/rust/` can observe.
   removed. Renamed org slugs stop resolving and are immediately available;
   old usernames stop resolving but remain reserved until profile propagation
   completes. Existing credentials keep their identities.
+- **Breaking:** Knowledge proposal submissions take a `proposals` collection
+  and optional source task. Responses distinguish parent requests, child
+  proposals and entries; task proposals share their open parent. Creates
+  receive stable entry IDs and K-keys before approval, and declined creates
+  free their paths. Requests wait on one lead chosen in turn and pass on
+  within membership and departure writes.
+- **Breaking:** request revision requires `proposal_id`; Knowledge decisions
+  take a proposal UUID. CLI request revision takes `--proposal-id`, and
+  approve/reject take proposal targets. Request reads and cards show their
+  children and assignment history.
+- Last-Owner org departure promotes active Admins, otherwise active first
+  takers or fallback takers, before passing waiting requests on. Multiple
+  Owners can manage Owner membership while retaining an Owner.
 - **Breaking:** the web process serves OAuth consent at the unchanged
   `<web base>/oauth/authorize` address. `lorebayd` proxies every page and
   serves no page without `web_process_url`; web and API origins may differ.
@@ -497,6 +510,21 @@ that depends on a crate under `libs/rust/` can observe.
   until Auth atomically completes the current profile revision and releases
   its non-current reservations. Sessions, credentials and attribution keep
   their IDs. `release_tenant_slug_reservations` supports Auth's completion.
+- **Breaking:** Core separates `PersonRequest` parents from
+  `KnowledgeProposal` children and exposes batch submission. Revision takes
+  a parent and child; decision takes a proposal ID. Knowledge answers use
+  optional version, kind and application fields for proposed identities,
+  while declined creates answer `NotFound`.
+- **Breaking:** host-only `change_person_grants` persists `takes_ownerless`
+  and records each operation's before/after grants. Person reads include
+  grants, and departure/return clears them. Without an eligible successor,
+  the space stays ownerless and requests
+  remain open without an assignee.
+- **Breaking:** `remove_person` and `remove_person_as` handle membership
+  departure inside their `Write` and `delete_memberships_by_accounts` is
+  removed. `OperationWriteRecord` and `WriteRecord` add `event_kind` and
+  `metadata` for events and database adapters, and Core emits
+  `knowledge.proposed`, `knowledge.approved` and `knowledge.declined`.
 - **Breaking:** `lorebay-auth` removes `ConsentPages`,
   `default_consent_pages` and `AuthState.consent_pages`; OAuth routes no
   longer serve consent HTML. `lorebay-server` removes the `consent_pages`

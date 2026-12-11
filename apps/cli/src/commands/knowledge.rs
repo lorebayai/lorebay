@@ -236,6 +236,7 @@ async fn request(
     let values: Vec<_> = [
         ("Name", "name"),
         ("Key", "key"),
+        ("State", "state"),
         ("Version", "version"),
         ("Kind", "kind"),
         ("Summary", "summary"),

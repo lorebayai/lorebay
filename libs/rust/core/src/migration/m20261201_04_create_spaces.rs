@@ -15,14 +15,6 @@ impl MigrationTrait for Migration {
         manager.create_table(space()).await?;
         manager.create_table(member()).await?;
         manager
-            .create_index(
-                index("member_one_owner", Member::Table, [Member::SpaceId])
-                    .unique()
-                    .and_where(Expr::col(Member::Role).eq("owner"))
-                    .to_owned(),
-            )
-            .await?;
-        manager
             .create_index(index(
                 "member_account_id_created_at_space_id_idx",
                 Member::Table,

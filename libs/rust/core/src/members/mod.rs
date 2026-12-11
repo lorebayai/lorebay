@@ -1,10 +1,6 @@
-use sea_orm::DatabaseTransaction;
-
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::repository::{MemberRepository, PersonRepository};
-use crate::{
-    Membership, MembershipPage, OperationHandle, SpaceRole, TenantError, lock_tenant_for_write,
-};
+use crate::{Membership, MembershipPage, OperationHandle, SpaceRole, TenantError};
 
 pub use create_space::create_space_as_owner;
 pub use rules::{
@@ -38,7 +34,7 @@ pub async fn read_memberships(
     let rows = MemberRepository::builder()
         .connection(handle.transaction())
         .build()
-        .memberships(request.person_id, after, request.limit)
+        .memberships(request.person_id, after, Some(request.limit))
         .await?;
     rows.into_iter()
         .map(|row| {
@@ -51,27 +47,8 @@ pub async fn read_memberships(
         .collect()
 }
 
-/// Removes memberships inside the caller's account-removal transaction.
-pub async fn delete_memberships_by_accounts(
-    connection: &DatabaseTransaction,
-    tenant: &str,
-    ids: &[String],
-) -> Result<(), TenantError> {
-    lock_tenant_for_write(connection, tenant).await?;
-    let ids = PersonRepository::builder()
-        .connection(connection)
-        .build()
-        .by_ids(tenant, ids)
-        .await?
-        .into_iter()
-        .map(|person| person.id.to_string())
-        .collect::<Vec<_>>();
-    Ok(MemberRepository::builder()
-        .connection(connection)
-        .build()
-        .delete_by_accounts(&ids)
-        .await?)
-}
-
 mod create_space;
 mod rules;
+
+mod departure;
+pub(crate) use departure::depart_memberships;

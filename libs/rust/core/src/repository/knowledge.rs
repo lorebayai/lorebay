@@ -1,15 +1,18 @@
+use std::collections::BTreeSet;
+
 use sea_orm::sea_query::{
-    Alias, ColumnRef, Expr, ExprTrait, Func, IntoColumnRef, JoinType, LikeExpr, OnConflict, Order,
-    Query, SelectStatement,
+    Alias, ColumnRef, Expr, ExprTrait, Func, IntoColumnRef, JoinType, LikeExpr, LockType,
+    OnConflict, Order, Query, SelectStatement,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, DeriveIden,
-    EntityTrait, FromQueryResult, QueryFilter, QuerySelect, RelationTrait,
+    EntityTrait, FromQueryResult, QueryFilter, QueryOrder, QuerySelect, RelationTrait,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::KnowledgeTarget;
+use crate::domain::key::ItemRef;
 use crate::domain::stored::stored_id;
 use crate::entity::space;
 use crate::entity::space_knowledge::{ActiveModel, Column, Entity, Model, Relation};
@@ -42,6 +45,44 @@ pub(crate) struct KnowledgeListRequest<'a> {
 }
 
 impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
+    pub async fn lock_targets(
+        &self,
+        space: &str,
+        targets: &[&KnowledgeTarget],
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut names = BTreeSet::new();
+        let mut ids = BTreeSet::new();
+        let mut numbers = BTreeSet::new();
+        for target in targets {
+            if let Some(name) = &target.name {
+                names.insert(name.to_lowercase());
+            } else if let Some(item) = target.item() {
+                match item {
+                    ItemRef::Id(id) => {
+                        ids.extend(stored_id(id));
+                    }
+                    ItemRef::Key(number) => {
+                        numbers.insert(number);
+                    }
+                }
+            }
+        }
+        let mut query = Entity::find()
+            .filter(Column::SpaceId.eq(stored_id(space)))
+            .filter(Column::LatestVersion.is_not_null())
+            .filter(
+                Condition::any()
+                    .add(Column::NameKey.is_in(names))
+                    .add(Column::Id.is_in(ids))
+                    .add(Column::Number.is_in(numbers)),
+            )
+            .order_by_asc(Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::NoKeyUpdate);
+        }
+        query.all(self.connection).await
+    }
+
     pub async fn lock_by_id(&self, id: &str) -> Result<Option<Model>, DbErr> {
         let Some(id) = stored_id(id) else {
             return Ok(None);
@@ -60,14 +101,6 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
             .filter(Column::SpaceId.eq(stored_id(space)))
             .filter(Column::NameKey.eq(name_key))
             .one(self.connection)
-            .await
-    }
-
-    pub async fn by_names(&self, space: &str, names: Vec<String>) -> Result<Vec<Model>, DbErr> {
-        Entity::find()
-            .filter(Column::SpaceId.eq(stored_id(space)))
-            .filter(Column::NameKey.is_in(names))
-            .all(self.connection)
             .await
     }
 
@@ -217,6 +250,7 @@ fn latest_rows(space: &str) -> SelectStatement {
                 ),
         )
         .and_where(Expr::col((Entity, Column::SpaceId)).eq(stored_id(space)))
+        .and_where(Expr::col((Entity, Column::LatestVersion)).is_not_null())
         .and_where(Expr::col((Entity, Column::DeletedAt)).is_null())
         .to_owned()
 }
@@ -232,6 +266,7 @@ fn grouped_page(backend: DbBackend, request: &KnowledgeListRequest<'_>) -> Selec
             KnowledgePage::Number,
         )
         .and_where(Expr::col((Entity, Column::SpaceId)).eq(stored_id(request.space)))
+        .and_where(Expr::col((Entity, Column::LatestVersion)).is_not_null())
         .and_where(Expr::col((Entity, Column::DeletedAt)).is_null());
     filter_page(&mut query, backend, request);
     // Postgres compares parameter identities in grouping expressions, so reuse the selected alias.

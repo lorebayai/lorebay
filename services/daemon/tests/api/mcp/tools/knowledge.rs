@@ -198,7 +198,8 @@ async fn call_read_knowledge_returns_approved_content_to_another_agent() {
         "knowledge.not_found"
     );
     let approved = person_requests::approve(&server, &bob, &request_key(1)).await;
-    assert_eq!(approved["status"], "approved");
+    assert_eq!(approved["status"], "resolved");
+    assert_eq!(approved["proposals"][0]["status"], "approved");
     let entry = call(
         &server,
         &reader,

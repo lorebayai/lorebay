@@ -8,6 +8,7 @@ use typed_builder::TypedBuilder;
 
 use crate::domain::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use crate::entity::space_person;
+use crate::members::depart_memberships;
 use crate::operation::object_refs;
 use crate::repository::PersonRepository;
 use crate::{CallTarget, Caller, CallerError, LibraryState, TenantKind, Write, WriteOperation};
@@ -29,6 +30,8 @@ pub enum PersonError {
     Internal(#[from] anyhow::Error),
     #[error("Invalid cursor")]
     InvalidCursor,
+    #[error("Grants require an org person and takes_ownerless first, fallback or none.")]
+    InvalidGrants,
     #[error("Username and name must be nonempty without leading or trailing whitespace")]
     InvalidName,
     #[error(transparent)]
@@ -47,7 +50,7 @@ impl PersonError {
             Self::Caller(error) => error.code(),
             Self::Database(_) | Self::Internal(_) => "server.internal",
             Self::IdTaken => "person.id_taken",
-            Self::InvalidName => "request.invalid_body",
+            Self::InvalidName | Self::InvalidGrants => "request.invalid_body",
             Self::InvalidCursor | Self::InvalidPageSize(_) => "request.invalid_query",
             Self::NotFound => "person.not_found",
             Self::Tenant(error) => error.code(),
@@ -66,6 +69,7 @@ pub struct Person {
     pub created_at: i64,
     pub removed_at: Option<i64>,
     pub left: bool,
+    pub grants: super::PersonGrants,
 }
 
 impl From<space_person::Model> for Person {
@@ -78,6 +82,9 @@ impl From<space_person::Model> for Person {
             created_at: wire_time(model.created_at),
             removed_at: model.removed_at.map(wire_time),
             left: model.left,
+            grants: super::PersonGrants {
+                takes_ownerless: model.takes_ownerless,
+            },
         }
     }
 }
@@ -404,6 +411,7 @@ async fn add_person_in_tenant(
         created_at: stored_time(now_millis()?)?,
         removed_at: None,
         left: false,
+        takes_ownerless: None,
     };
     if repository.insert(model.clone().into_active_model()).await? == 0 {
         return Err(
@@ -452,6 +460,7 @@ async fn restore_person<C: ConnectionTrait>(
     let mut model = person.into_active_model();
     model.removed_at = Set(None);
     model.left = Set(false);
+    model.takes_ownerless = Set(None);
     model.username = Set(username);
     repository.update(model).await.map_err(person_update_error)
 }
@@ -528,10 +537,26 @@ async fn remove_person_in_tenant(
         write.finish_without_record();
         return Ok(person.into());
     }
+    let before_grants = person.takes_ownerless.clone();
     let mut model = person.into_active_model();
+    model.takes_ownerless = Set(None);
     model.removed_at = Set(Some(stored_time(now_millis()?)?));
     model.left = Set(matches!(departure, Departure::Left));
     let model = repository.update(model).await?;
+    if before_grants.is_some() {
+        super::person_grants::record_grants(write, &model, before_grants, None);
+    }
+    depart_memberships(
+        write,
+        tenant,
+        id,
+        if matches!(departure, Departure::Left) {
+            "person_left"
+        } else {
+            "person_removed"
+        },
+    )
+    .await?;
     record_person(write, WriteOperation::RemovePerson, &model);
     Ok(model.into())
 }

@@ -169,6 +169,7 @@ impl Entitlements for Unlimited {
             | WriteOperation::ChangeKnowledgeEntry
             | WriteOperation::ChangeMember
             | WriteOperation::ChangePerson
+            | WriteOperation::ChangePersonGrants
             | WriteOperation::ChangeProfile
             | WriteOperation::ChangeSpace
             | WriteOperation::ChangeTask
@@ -194,6 +195,7 @@ impl Entitlements for Unlimited {
             | WriteOperation::DeleteTenant
             | WriteOperation::DeleteUnusedClients
             | WriteOperation::EndAbandonedStores
+            | WriteOperation::PassPersonRequest
             | WriteOperation::RefuseAgentFile
             | WriteOperation::RegisterAgentFile
             | WriteOperation::RejectPersonRequest

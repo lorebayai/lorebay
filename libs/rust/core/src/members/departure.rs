@@ -1,0 +1,161 @@
+use std::collections::BTreeMap;
+
+use sea_orm::Set;
+use uuid::Uuid;
+
+use crate::domain::request_routing::pass_ineligible_requests;
+use crate::domain::stored::{require_stored_id, stored_time};
+use crate::entity::{member, space_person};
+use crate::operation::object_refs;
+use crate::repository::{MemberRepository, PersonRepository};
+use crate::{Write, WriteOperation};
+
+pub(crate) async fn depart_memberships(
+    write: &mut Write<'_>,
+    tenant: &str,
+    person: &str,
+    cause: &str,
+) -> anyhow::Result<()> {
+    let repository = MemberRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let mut memberships = repository.memberships(person, None, None).await?;
+    memberships.sort_by_key(|member| member.space_id);
+    let spaces: Vec<_> = memberships.iter().map(|member| member.space_id).collect();
+    repository.lock_spaces(&spaces).await?;
+    // Discovery supplies lock IDs only; promotion uses the membership state after those locks.
+    memberships = repository.memberships(person, None, None).await?;
+    let people = PersonRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .all(tenant)
+        .await?;
+    let roster = repository.active_in_spaces(tenant, &spaces).await?;
+    let mut promotions = Vec::new();
+    for departing in &memberships {
+        if departing.role != "owner" {
+            continue;
+        }
+        let roster: Vec<_> = roster
+            .iter()
+            .filter(|member| member.space_id == departing.space_id)
+            .collect();
+        let Some(successors) = successor_people(&roster, &people, departing.account_id) else {
+            continue;
+        };
+        promotions.extend(
+            successors
+                .into_iter()
+                .map(|successor| (departing.space_id, successor)),
+        );
+    }
+    assign_owners(write, tenant, &promotions, &roster).await?;
+    MemberRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .delete_by_accounts(&[person.to_owned()])
+        .await?;
+    pass_ineligible_requests(
+        write,
+        tenant,
+        &spaces,
+        require_stored_id(person)?,
+        (cause, None),
+    )
+    .await
+}
+
+async fn assign_owners(
+    write: &mut Write<'_>,
+    tenant: &str,
+    promotions: &[(Uuid, Uuid)],
+    roster: &[member::Model],
+) -> anyhow::Result<()> {
+    let roster: BTreeMap<_, _> = roster
+        .iter()
+        .map(|member| ((member.space_id, member.account_id), member))
+        .collect();
+    let mut existing = Vec::new();
+    let mut additions = Vec::new();
+    let mut records = Vec::new();
+    for &(space, person) in promotions {
+        let operation = if let Some(member) = roster.get(&(space, person)) {
+            existing.push(member.id);
+            WriteOperation::ChangeMember
+        } else {
+            additions.push(owner_membership(space, person)?);
+            WriteOperation::AddMember
+        };
+        records.push((operation, space, person));
+    }
+    let repository = MemberRepository::builder()
+        .connection(write.transaction())
+        .build();
+    repository
+        .promote_owners(&existing, stored_time(lorebay_types::now_millis()?)?)
+        .await?;
+    repository.insert_many(additions).await?;
+    // SQL is batched, while each new Owner keeps their own record in promotion order.
+    for (operation, space, person) in records {
+        write.record(
+            operation,
+            tenant,
+            vec![object_refs("person", person, Some(space))],
+        );
+    }
+    Ok(())
+}
+
+fn owner_membership(space: Uuid, person: Uuid) -> anyhow::Result<member::ActiveModel> {
+    let now = stored_time(lorebay_types::now_millis()?)?;
+    Ok(member::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        space_id: Set(space),
+        account_id: Set(person),
+        role: Set("owner".to_owned()),
+        created_at: Set(now),
+        updated_at: Set(now),
+    })
+}
+
+fn successor_people(
+    roster: &[&member::Model],
+    people: &[space_person::Model],
+    departing: Uuid,
+) -> Option<Vec<Uuid>> {
+    let remaining: Vec<_> = roster
+        .iter()
+        .filter(|member| member.account_id != departing)
+        .collect();
+    if remaining.iter().any(|member| member.role == "owner") {
+        return None;
+    }
+    let admins: Vec<_> = remaining
+        .iter()
+        .filter(|member| member.role == "admin")
+        .map(|member| member.account_id)
+        .collect();
+    let successors = if admins.is_empty() {
+        let active: Vec<_> = people
+            .iter()
+            .filter(|candidate| candidate.removed_at.is_none() && candidate.id != departing)
+            .collect();
+        let first: Vec<_> = active
+            .iter()
+            .filter(|candidate| candidate.takes_ownerless.as_deref() == Some("first"))
+            .map(|candidate| candidate.id)
+            .collect();
+        if first.is_empty() {
+            active
+                .iter()
+                .filter(|candidate| candidate.takes_ownerless.as_deref() == Some("fallback"))
+                .map(|candidate| candidate.id)
+                .collect()
+        } else {
+            first
+        }
+    } else {
+        admins
+    };
+    Some(successors)
+}

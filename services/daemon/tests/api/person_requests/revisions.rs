@@ -18,9 +18,9 @@ async fn revise_request_keeps_key_and_records_person_and_each_agent() {
     let first = call(&server, &author, "create_request", json!({
         "task_id":task["task_id"],"action":"create","name":"Guide","summary":"Summary","content":"Original"
     })).await;
-    assert_eq!(first["revision"], 1);
+    assert_eq!(first["proposals"][0]["revision"], 1);
     assert!(first.get("was_outdated").is_none());
-    assert_eq!(first["reviser_agent_name"], Value::Null);
+    assert_eq!(first["proposals"][0]["reviser_agent_name"], Value::Null);
     let second = revise(
         &server,
         &person,
@@ -28,47 +28,59 @@ async fn revise_request_keeps_key_and_records_person_and_each_agent() {
         json!({"summary":"Person revision"}),
     )
     .await;
-    assert_eq!(second["revision"], 2);
+    assert_eq!(second["proposals"][0]["revision"], 2);
     assert_eq!(second["was_outdated"], false);
-    assert_eq!(second["outdated"], false);
-    assert_eq!(second["revised_by"], "alice");
-    assert_eq!(second["reviser_agent_name"], Value::Null);
-    assert!(millis(&second["revised_at"]).as_i64().unwrap() > 0);
+    assert_eq!(second["proposals"][0]["outdated"], false);
+    assert_eq!(second["proposals"][0]["revised_by"], "alice");
+    assert_eq!(second["proposals"][0]["reviser_agent_name"], Value::Null);
+    assert!(
+        millis(&second["proposals"][0]["revised_at"])
+            .as_i64()
+            .unwrap()
+            > 0
+    );
     let third = call(
         &server,
         &peer,
         "revise_request",
         json!({
-            "request_id":first["id"],"name":"Revised guide","content":"Agent revision"
+            "request_id":first["id"],"proposal_id":first["proposals"][0]["id"],"name":"Revised guide","content":"Agent revision"
         }),
     )
     .await;
     assert_eq!(third["key"], first["key"]);
-    assert_eq!(third["revision"], 3);
+    assert_eq!(third["proposals"][0]["revision"], 3);
     assert_eq!(third["requester_agent_name"], "Submitting agent");
-    assert_eq!(third["reviser_agent_name"], "Revising agent");
-    assert_eq!(third["new_summary"], "Person revision");
+    assert_eq!(
+        third["proposals"][0]["reviser_agent_name"],
+        "Revising agent"
+    );
+    assert_eq!(third["proposals"][0]["new_summary"], "Person revision");
     let web_record = read(&server, &person, &request_key(1)).await;
     assert_mcp_revision_record(&server, &web_record, &third, false, &task["task_id"]);
     assert_list_attribution(&server, &peer, &third).await;
     refuse_other_decisions(&server, &person, &web_record).await;
     let approved = approve_revision(&server, &person, &request_key(1), 3).await;
-    assert_eq!(approved["status"], "approved");
+    assert_eq!(approved["proposals"][0]["status"], "approved");
     assert_eq!(
         entry(&server, &person, &knowledge_key(1)).await["content"],
         "Agent revision"
     );
+    refuse_decided_revision(&server, &peer, &first).await;
+    server.stop().await;
+}
+
+async fn refuse_decided_revision(server: &Server, peer: &Value, first: &Value) {
     assert_eq!(
         call_error(
-            &server,
-            &peer,
+            server,
+            peer,
             "revise_request",
-            json!({"request_id":first["id"]})
+            json!({"request_id":first["id"],"proposal_id":first["proposals"][0]["id"]})
         )
         .await["code"],
         "person_request.decided"
     );
-    server.stop().await;
 }
 
 #[tokio::test]
@@ -93,7 +105,7 @@ async fn approve_request_refuses_changed_content_summary_and_name_until_revised(
         .await;
         let current = change_entry(&server, &person, &knowledge_key(1), changes).await;
         let outdated = read(&server, &person, &key).await;
-        assert_eq!(outdated["outdated"], true);
+        assert_eq!(outdated["proposals"][0]["outdated"], true);
         let listed = call(
             &server,
             &agent,
@@ -101,7 +113,7 @@ async fn approve_request_refuses_changed_content_summary_and_name_until_revised(
             json!({"space_id":server.space_id(),"status":"pending"}),
         )
         .await;
-        assert_eq!(listed["data"][0]["outdated"], true);
+        assert_eq!(listed["data"][0]["proposals"][0]["outdated"], true);
         refuse_outdated(&server, &person, &key).await;
         assert_eq!(entry(&server, &person, &knowledge_key(1)).await, current);
         assert_eq!(read(&server, &person, &key).await, outdated);
@@ -109,17 +121,17 @@ async fn approve_request_refuses_changed_content_summary_and_name_until_revised(
             &server,
             &agent,
             "revise_request",
-            json!({"request_id":initial["id"],"content":"Reconciled"}),
+            json!({"request_id":initial["id"],"proposal_id":initial["proposals"][0]["id"],"content":"Reconciled"}),
         )
         .await;
-        assert_eq!(revised["revision"], 2);
-        assert_eq!(revised["base_version"], current["version"]);
-        assert_eq!(revised["base_name"], current["name"]);
-        assert_eq!(revised["outdated"], false);
+        assert_eq!(revised["proposals"][0]["revision"], 2);
+        assert_eq!(revised["proposals"][0]["base_version"], current["version"]);
+        assert_eq!(revised["proposals"][0]["base_name"], current["name"]);
+        assert_eq!(revised["proposals"][0]["outdated"], false);
         assert_eq!(revised["was_outdated"], true);
         assert_eq!(revised["key"], initial["key"]);
         let approved = approve_revision(&server, &person, &key, 2).await;
-        assert_eq!(approved["status"], "approved");
+        assert_eq!(approved["proposals"][0]["status"], "approved");
         assert_eq!(
             entry(&server, &person, &knowledge_key(1)).await["content"],
             "Reconciled"
@@ -135,27 +147,29 @@ async fn approve_create_refuses_taken_name_and_revise_delete_refreshes_snapshot(
     let key = knowledge_key(1);
     let (server, person) = setup().await;
     submit(&server, &person, creation("Guide")).await;
-    let original = seed(&server, &person, "GUIDE").await;
     assert_problem(
         request(
             &server,
             &person,
             Method::POST,
-            &format!("{}/approve", proposal_path(&first)),
-            json!({"revision":1}),
+            &knowledge_path(),
+            json!({"name":"GUIDE","summary":"Summary","content":"Content"}),
         )
         .await,
         StatusCode::CONFLICT,
-        "knowledge.proposal_out_of_date",
+        "knowledge.path_taken",
     )
     .await;
-    assert_eq!(entry(&server, &person, &key).await, original);
     let unchanged = revise(&server, &person, &first, json!({})).await;
-    assert_eq!(unchanged["was_outdated"], true);
-    assert_eq!(unchanged["outdated"], true);
+    assert_eq!(unchanged["was_outdated"], false);
     let renamed = revise(&server, &person, &first, json!({"name":"Available"})).await;
-    assert_eq!(renamed["was_outdated"], true);
-    assert_eq!(renamed["outdated"], false);
+    assert_eq!(renamed["was_outdated"], false);
+    assert_eq!(renamed["target"]["key"], knowledge_key(1));
+    assert_eq!(renamed["target"]["id"], unchanged["target"]["id"]);
+    assert_eq!(
+        seed(&server, &person, "GUIDE").await["key"],
+        knowledge_key(2)
+    );
     approve_revision(&server, &person, &first, 3).await;
     submit(
         &server,
@@ -169,7 +183,7 @@ async fn approve_create_refuses_taken_name_and_revise_delete_refreshes_snapshot(
             &server,
             &person,
             Method::POST,
-            &format!("{}/approve", proposal_path(&second)),
+            &format!("{}/approve", proposal_path(&server, &second).await),
             json!({"revision":1}),
         )
         .await,
@@ -179,7 +193,7 @@ async fn approve_create_refuses_taken_name_and_revise_delete_refreshes_snapshot(
     .await;
     let refreshed = revise(&server, &person, &second, json!({})).await;
     assert_eq!(refreshed["was_outdated"], true);
-    assert_eq!(refreshed["outdated"], false);
+    assert_eq!(refreshed["proposals"][0]["outdated"], false);
     approve_revision(&server, &person, &second, 2).await;
     assert_eq!(entry(&server, &person, &key).await["kind"], "deletion");
     server.stop().await;
@@ -213,12 +227,16 @@ async fn revise_request_reports_outdated_change_through_web_api() {
         revised.as_object_mut().unwrap().remove("was_outdated"),
         Some(json!(true))
     );
-    assert_eq!(revised["outdated"], false);
-    assert_eq!(revised["base_version"], current["version"]);
+    assert_eq!(revised["proposals"][0]["outdated"], false);
+    assert_eq!(revised["proposals"][0]["base_version"], current["version"]);
+    assert_eq!(
+        revised.as_object_mut().unwrap().remove("proposal_id"),
+        Some(revised["proposals"][0]["id"].clone())
+    );
     assert_eq!(read(&server, &person, &request_key(1)).await, revised);
     let refreshed = revise(&server, &person, &request_key(1), json!({})).await;
     assert_eq!(refreshed["was_outdated"], false);
-    assert_eq!(refreshed["outdated"], false);
+    assert_eq!(refreshed["proposals"][0]["outdated"], false);
     approve_revision(&server, &person, &request_key(1), 3).await;
     assert_eq!(
         entry(&server, &person, &knowledge_key(1)).await["content"],
@@ -232,32 +250,27 @@ async fn revise_request_reports_taken_create_name_through_mcp() {
     let (server, person) = setup().await;
     let agent = authorize_for(&server, &person, "Reconciler").await;
     let submitted = submit(&server, &person, creation("Guide")).await;
-    let original = seed(&server, &person, "GUIDE").await;
-    let unchanged = call(
-        &server,
-        &agent,
-        "revise_request",
-        json!({"request_id":submitted["id"]}),
-    )
-    .await;
-    assert_eq!(unchanged["was_outdated"], true);
-    assert_eq!(unchanged["outdated"], true);
+    let original = seed(&server, &person, "Taken").await;
+    let error = call_error(&server, &agent, "revise_request",
+        json!({"request_id":submitted["id"],"proposal_id":submitted["proposals"][0]["id"],"name":"TAKEN"})).await;
+    assert_eq!(error["code"], "knowledge.name_taken");
+    assert_eq!(read(&server, &person, &request_key(1)).await, submitted);
     let renamed = call(
         &server,
         &agent,
         "revise_request",
         json!({
-            "request_id":submitted["id"],"name":"Available"
+            "request_id":submitted["id"],"proposal_id":submitted["proposals"][0]["id"],"name":"Available"
         }),
     )
     .await;
-    assert_eq!(renamed["outdated"], false);
+    assert_eq!(renamed["proposals"][0]["outdated"], false);
     let web_record = read(&server, &person, &request_key(1)).await;
-    assert_mcp_revision_record(&server, &web_record, &renamed, true, &Value::Null);
-    assert_eq!(entry(&server, &person, &knowledge_key(1)).await, original);
-    approve_revision(&server, &person, &request_key(1), 3).await;
+    assert_mcp_revision_record(&server, &web_record, &renamed, false, &Value::Null);
+    assert_eq!(entry(&server, &person, &knowledge_key(2)).await, original);
+    approve_revision(&server, &person, &request_key(1), 2).await;
     assert_eq!(
-        entry(&server, &person, &knowledge_key(2)).await["name"],
+        entry(&server, &person, &knowledge_key(1)).await["name"],
         "Available"
     );
     server.stop().await;
@@ -325,7 +338,7 @@ async fn refuse_other_decisions(server: &Server, person: &Value, third: &Value) 
                 server,
                 person,
                 Method::POST,
-                &format!("{}/{action}", proposal_path(&request_key(1))),
+                &format!("{}/{action}", proposal_path(server, &request_key(1)).await),
                 if action == "approve" {
                     json!({"revision":2})
                 } else {
@@ -352,7 +365,7 @@ async fn refuse_other_decisions(server: &Server, person: &Value, third: &Value) 
             &bob,
             Method::POST,
             &format!("{}/revisions", by_key(&request_key(1))),
-            json!({"content":"Forbidden"}),
+            json!({"proposal_id":third["proposals"][0]["id"],"content":"Forbidden"}),
         )
         .await,
         StatusCode::FORBIDDEN,
@@ -364,7 +377,7 @@ async fn refuse_other_decisions(server: &Server, person: &Value, third: &Value) 
             server,
             &other,
             "revise_request",
-            json!({"request_id":third["id"],"content":"Forbidden"})
+            json!({"request_id":third["id"],"proposal_id":third["proposals"][0]["id"],"content":"Forbidden"})
         )
         .await["code"],
         "space.permission_required"
@@ -397,6 +410,10 @@ fn assert_mcp_revision_record(
     expected["space"] = json!({"id":server.space_id(), "slug":"team", "name":"Team"});
     expected["from_task_id"] = from_task_id.clone();
     expected["was_outdated"] = json!(was_outdated);
+    expected["proposal_id"] = web_record["proposals"][0]["id"].clone();
+    for child in expected["proposals"].as_array_mut().unwrap() {
+        child["decisions"] = json!([]);
+    }
     assert_eq!(&expected, mcp_record);
 }
 
@@ -417,7 +434,10 @@ async fn assert_list_attribution(server: &Server, peer: &Value, third: &Value) {
         "revised_by",
         "revised_at",
     ] {
-        assert_eq!(listed["data"][0][field], third[field]);
+        assert_eq!(
+            listed["data"][0]["proposals"][0][field],
+            third["proposals"][0][field]
+        );
     }
 }
 
@@ -427,7 +447,7 @@ async fn refuse_outdated(server: &Server, person: &Value, key: &str) {
             server,
             person,
             Method::POST,
-            &format!("{}/approve", proposal_path(key)),
+            &format!("{}/approve", proposal_path(server, key).await),
             json!({"revision":1}),
         )
         .await,

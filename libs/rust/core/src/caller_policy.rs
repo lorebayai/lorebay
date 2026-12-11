@@ -10,8 +10,8 @@ use crate::domain::stored::stored_id;
 use crate::domain::tenant_space;
 use crate::entity::space;
 use crate::repository::{
-    AgentFileRepository, KnowledgeRepository, MemberRepository, PersonRequestRepository,
-    SpaceRepository, TaskRepository, TenantRepository,
+    AgentFileRepository, KnowledgeProposalRepository, KnowledgeRepository, MemberRepository,
+    PersonRequestRepository, SpaceRepository, TaskRepository, TenantRepository,
 };
 use crate::{
     Allowance, Caller, Entitlements, EntitlementsCapabilities, FreedBytes, OrgRole,
@@ -71,6 +71,7 @@ pub enum CallTarget<'a> {
 pub enum TargetKind {
     File,
     KnowledgeEntry,
+    KnowledgeProposal,
     Request,
     Task,
 }
@@ -251,6 +252,13 @@ async fn target_space_row(
         }
         CallTarget::Object(TargetKind::KnowledgeEntry, id) => {
             KnowledgeRepository::builder()
+                .connection(transaction)
+                .build()
+                .space_of(tenant, id)
+                .await?
+        }
+        CallTarget::Object(TargetKind::KnowledgeProposal, id) => {
+            KnowledgeProposalRepository::builder()
                 .connection(transaction)
                 .build()
                 .space_of(tenant, id)

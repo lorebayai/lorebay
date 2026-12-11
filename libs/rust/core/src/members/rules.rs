@@ -5,6 +5,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use crate::domain::request_routing::pass_ineligible_requests;
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::domain::tenant_space;
 use crate::entity::member;
@@ -221,6 +222,8 @@ pub async fn change_space_member_role(
             caller.person()?;
             let target =
                 mutation_target(write.transaction(), caller, slug, username, Some(role)).await?;
+            let affected_space = target.space_id;
+            let changed_person = target.account_id;
             let refs = object_refs("person", target.account_id, Some(target.space_id));
             let mut model = target.into_active_model();
             model.role = Set(role.as_str().to_owned());
@@ -230,6 +233,14 @@ pub async fn change_space_member_role(
                 .build()
                 .update(model)
                 .await?;
+            pass_ineligible_requests(
+                write,
+                &caller.tenant_id,
+                &[affected_space],
+                changed_person,
+                ("role_changed", None),
+            )
+            .await?;
             write.record(WriteOperation::ChangeMember, &caller.tenant_id, vec![refs]);
             Ok(SpaceMember::builder()
                 .username(username)
@@ -257,12 +268,32 @@ pub async fn remove_space_member(
                 .await??;
             caller.person()?;
             let target = mutation_target(write.transaction(), caller, slug, username, None).await?;
+            let affected_space = target.space_id;
+            let changed_person = target.account_id;
+            let removing_lead = (target.account_id.to_string() != caller.person_id)
+                .then(|| require_stored_id(&caller.person_id))
+                .transpose()?;
             let refs = object_refs("person", target.account_id, Some(target.space_id));
             MemberRepository::builder()
                 .connection(write.transaction())
                 .build()
                 .delete(target.id)
                 .await?;
+            pass_ineligible_requests(
+                write,
+                &caller.tenant_id,
+                &[affected_space],
+                changed_person,
+                (
+                    if removing_lead.is_some() {
+                        "member_removed"
+                    } else {
+                        "member_left"
+                    },
+                    removing_lead,
+                ),
+            )
+            .await?;
             write.record(WriteOperation::RemoveMember, &caller.tenant_id, vec![refs]);
             Ok(())
         })
@@ -352,12 +383,24 @@ async fn mutation_target(
         .ok_or(SpaceMemberError::NotFound)?;
     let target_role = SpaceRole::try_from(target.role.as_str())
         .map_err(|error| DbErr::Type(error.to_string()))?;
-    if target_role == SpaceRole::Owner
-        || role == Some(SpaceRole::Owner)
-        || (authorized.role != SpaceRole::Owner
-            && (target_role == SpaceRole::Admin || role == Some(SpaceRole::Admin)))
+    let owner_change = target_role == SpaceRole::Owner || role == Some(SpaceRole::Owner);
+    if authorized.role != SpaceRole::Owner
+        && (owner_change || target_role == SpaceRole::Admin || role == Some(SpaceRole::Admin))
     {
         return Err(SpaceAccessError::PermissionRequired.into());
+    }
+    if target_role == SpaceRole::Owner && role != Some(SpaceRole::Owner) {
+        let owners = MemberRepository::builder()
+            .connection(transaction)
+            .build()
+            .active_in_space(&caller.tenant_id, &authorized.space.id)
+            .await?
+            .into_iter()
+            .filter(|member| member.role == "owner")
+            .count();
+        if owners <= 1 {
+            return Err(SpaceAccessError::PermissionRequired.into());
+        }
     }
     Ok(target)
 }

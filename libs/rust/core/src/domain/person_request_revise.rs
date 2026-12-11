@@ -1,24 +1,31 @@
-use sea_orm::{ActiveModelTrait, IntoActiveModel};
+use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
-use crate::entity::space_person_request;
+use crate::entity::space_knowledge_proposal;
 use crate::operation::object_refs;
-use crate::repository::{KnowledgeRepository, PersonRequestRepository};
+use crate::repository::{
+    KnowledgeProposalRepository, KnowledgeRepository, PersonRequestRepository,
+};
 use crate::{CallTarget, Caller, TargetKind, Write, WriteOperation};
 
 use super::key::{ItemRef, KeyKind};
+use super::knowledge::ensure_name_available;
+use super::person_request_apply::lock_parent_child;
 use super::person_requests::{person_request_result, unknown_request};
-use super::space_access::{WRITE_ROLES, check_space};
 use super::time::now_millis;
-use super::{KnowledgeChanges, PersonRequest, PersonRequestError, SpaceAccessError, SpaceIdentity};
+use super::{
+    KnowledgeChanges, PersonRequest, PersonRequestError, PersonRequestRevision, SpaceAccessError,
+    SpaceIdentity,
+};
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct RevisedPersonRequest {
     #[serde(flatten)]
     pub person_request: PersonRequest,
+    pub proposal_id: String,
     pub was_outdated: bool,
 }
 
@@ -27,7 +34,7 @@ pub async fn revise_person_request(
     caller: &Caller,
     space: &str,
     key: &str,
-    changes: Option<KnowledgeChanges>,
+    revision: PersonRequestRevision,
 ) -> Result<RevisedPersonRequest, PersonRequestError> {
     write
         .begin_operation(
@@ -36,17 +43,23 @@ pub async fn revise_person_request(
             CallTarget::Space(space),
         )
         .await??;
-    let item = ItemRef::parse(KeyKind::Request, key);
-    let (request, _) = revise_in_space(write, caller, space, item, changes).await?;
+    let (request, _) = revise_in_space(
+        write,
+        caller,
+        space,
+        ItemRef::parse(KeyKind::Request, key),
+        revision,
+    )
+    .await?;
     Ok(request)
 }
 
-/// Revises a request by its ID alone, with the refusals of `revise_person_request`; one in no space the caller belongs to is `NotFound`.
+/// Revises only the named child of a reachable request; an unknown parent/child pair answers `NotFound`.
 pub async fn revise_person_request_by_id(
     write: &mut Write<'_>,
     caller: &Caller,
     request_id: &str,
-    changes: Option<KnowledgeChanges>,
+    revision: PersonRequestRevision,
 ) -> Result<(RevisedPersonRequest, SpaceIdentity), PersonRequestError> {
     write
         .begin_operation(
@@ -71,37 +84,10 @@ pub async fn revise_person_request_by_id(
         caller,
         &space.to_string(),
         ItemRef::Id(request_id),
-        changes,
+        revision,
     )
     .await
     .map_err(unknown_request)
-}
-
-async fn refresh_snapshot(
-    write: &Write<'_>,
-    model: &mut space_person_request::Model,
-) -> Result<bool, PersonRequestError> {
-    let knowledge = KnowledgeRepository::builder()
-        .connection(write.transaction())
-        .build();
-    if let Some(id) = &model.knowledge_id {
-        let entry = knowledge
-            .lock_by_id(&id.to_string())
-            .await?
-            .ok_or(super::KnowledgeError::NotFound)?;
-        let outdated = model.base_version != Some(entry.latest_version)
-            || model.base_name.as_ref() != Some(&entry.name);
-        model.base_version = Some(entry.latest_version);
-        model.base_name = Some(entry.name);
-        return Ok(outdated);
-    }
-    let Some(name) = &model.new_name else {
-        return Ok(false);
-    };
-    Ok(knowledge
-        .by_name(&model.space_id.to_string(), &name.to_lowercase())
-        .await?
-        .is_some())
 }
 
 async fn revise_in_space(
@@ -109,58 +95,97 @@ async fn revise_in_space(
     caller: &Caller,
     space: &str,
     item: ItemRef<'_>,
-    changes: Option<KnowledgeChanges>,
+    revision: PersonRequestRevision,
 ) -> Result<(RevisedPersonRequest, SpaceIdentity), PersonRequestError> {
-    let operation = WriteOperation::RevisePersonRequest;
-    let space = check_space(write.access(), caller, space, WRITE_ROLES).await?;
-    let requests = PersonRequestRepository::builder()
-        .connection(write.transaction())
-        .build();
-    let mut model = requests
-        .locked(&space.space.id.to_string(), item)
-        .await?
-        .ok_or(PersonRequestError::NotFound)?;
-    if Some(model.requested_by) != stored_id(&caller.person_id) {
+    let PersonRequestRevision {
+        proposal_id,
+        changes,
+    } = revision;
+    let (parent, proposal, identity, _) =
+        lock_parent_child(write, caller, space, item, &proposal_id).await?;
+    if Some(proposal.requested_by) != stored_id(&caller.person_id) {
         return Err(SpaceAccessError::PermissionRequired.into());
     }
-    if model.status != "pending" {
-        return Err(PersonRequestError::Decided);
-    }
-    if model.action == "delete" && changes.is_some() {
+    if proposal.action == "delete" && changes.is_some() {
         return Err(super::KnowledgeInputError::NoChanges.into());
     }
-    let was_outdated = refresh_snapshot(write, &mut model).await?;
-    if let Some(changes) = changes {
-        model.new_name = changes.name.or(model.new_name);
-        model.new_summary = changes.summary.or(model.new_summary);
-        model.new_content = changes.content.or(model.new_content);
-    }
-    model.revision = model
-        .revision
-        .checked_add(1)
-        .ok_or_else(|| anyhow::anyhow!("Request revision exhausted"))?;
-    model.revised_by = Some(require_stored_id(&caller.person_id)?);
-    model.reviser_agent_name = caller.agent_name.clone();
-    model.revised_at = Some(stored_time(now_millis()?)?);
-    let number = model.number;
-    let mut refs = object_refs("request", model.id, Some(model.space_id));
-    refs.version = Some(model.revision);
-    requests
-        .update(model.into_active_model().reset_all())
+    let (proposal, was_outdated) = refresh_proposal(write, caller, proposal, changes).await?;
+    let mut refs = object_refs("request", parent.id, Some(parent.space_id));
+    refs.version = Some(proposal.revision);
+    KnowledgeProposalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(proposal.into_active_model().reset_all())
         .await?;
     let result = person_request_result(
-        &caller.tenant_id,
+        caller,
         write.handle(),
-        &space.space.id.to_string(),
-        ItemRef::Key(number),
+        &parent.space_id.to_string(),
+        ItemRef::Id(&parent.id.to_string()),
     )
     .await?;
-    write.record(operation, &caller.tenant_id, vec![refs]);
+    write.record(
+        WriteOperation::RevisePersonRequest,
+        &caller.tenant_id,
+        vec![refs],
+    );
     Ok((
         RevisedPersonRequest {
             person_request: result,
+            proposal_id: proposal_id.clone(),
             was_outdated,
         },
-        space.into(),
+        identity,
     ))
+}
+
+async fn refresh_proposal(
+    write: &Write<'_>,
+    caller: &Caller,
+    mut proposal: space_knowledge_proposal::Model,
+    changes: Option<KnowledgeChanges>,
+) -> Result<(space_knowledge_proposal::Model, bool), PersonRequestError> {
+    let knowledge = KnowledgeRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let entry = knowledge
+        .lock_by_id(&proposal.knowledge_id.to_string())
+        .await?
+        .ok_or(super::KnowledgeError::NotFound)?;
+    let was_outdated = proposal.action != "create"
+        && (proposal.base_version != entry.latest_version
+            || proposal.base_name.as_ref() != Some(&entry.name));
+    if proposal.action != "create" {
+        proposal.base_version = entry.latest_version;
+        proposal.base_name = Some(entry.name.clone());
+    }
+    if let Some(changes) = changes {
+        proposal.new_name = changes.name.or(proposal.new_name);
+        proposal.new_summary = changes.summary.or(proposal.new_summary);
+        proposal.new_content = changes.content.or(proposal.new_content);
+    }
+    if proposal.action == "create"
+        && let Some(name) = &proposal.new_name
+    {
+        ensure_name_available(
+            write.transaction(),
+            &proposal.space_id.to_string(),
+            name,
+            Some(&entry.id.to_string()),
+        )
+        .await?;
+        let mut entry = entry.into_active_model();
+        entry.name = Set(name.clone());
+        entry.name_key = Set(Some(name.to_lowercase()));
+        entry.updated_at = Set(stored_time(now_millis()?)?);
+        knowledge.update(entry).await?;
+    }
+    proposal.revision = proposal
+        .revision
+        .checked_add(1)
+        .ok_or_else(|| anyhow::anyhow!("Proposal revision exhausted"))?;
+    proposal.revised_by = Some(require_stored_id(&caller.person_id)?);
+    proposal.reviser_agent_name = caller.agent_name.clone();
+    proposal.revised_at = Some(stored_time(now_millis()?)?);
+    Ok((proposal, was_outdated))
 }

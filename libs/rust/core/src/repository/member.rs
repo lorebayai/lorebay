@@ -1,8 +1,10 @@
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::sea_query::{Cond, Expr, ExprTrait, Order, Query, SelectStatement, UnionType};
+use sea_orm::sea_query::{
+    Cond, Expr, ExprTrait, LockType, Order, Query, SelectStatement, UnionType,
+};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, DeriveIden, EntityTrait,
-    FromQueryResult, QueryFilter, QueryOrder, QuerySelect,
+    FromQueryResult, QueryFilter, QueryOrder, QuerySelect, QueryTrait,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -35,16 +37,61 @@ pub(crate) struct RosterAfter {
 
 impl<C: ConnectionTrait> MemberRepository<'_, C> {
     pub async fn lock_space(&self, space_id: &str) -> Result<(), DbErr> {
+        self.lock_spaces(&stored_id(space_id).into_iter().collect::<Vec<_>>())
+            .await
+    }
+
+    pub async fn lock_spaces(&self, spaces: &[Uuid]) -> Result<(), DbErr> {
         if self.connection.get_database_backend() == DbBackend::Postgres {
-            // The immutable owner row serializes writes when a new target has no membership yet.
+            // Space IDs then membership IDs give all departure writers the same lock order.
             Entity::find()
-                .filter(Column::SpaceId.eq(stored_id(space_id)))
+                .filter(Column::SpaceId.is_in(spaces.iter().copied()))
+                .order_by_asc(Column::SpaceId)
                 .order_by_asc(Column::Id)
                 .lock_exclusive()
                 .all(self.connection)
                 .await?;
         }
         Ok(())
+    }
+
+    pub async fn share_space(&self, space_id: &str) -> Result<(), DbErr> {
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            Entity::find()
+                .filter(Column::SpaceId.eq(stored_id(space_id)))
+                .order_by_asc(Column::Id)
+                .lock(LockType::Share)
+                .all(self.connection)
+                .await?;
+        }
+        Ok(())
+    }
+
+    pub async fn active_in_space(&self, tenant: &str, space_id: &str) -> Result<Vec<Model>, DbErr> {
+        self.active_in_spaces(tenant, &stored_id(space_id).into_iter().collect::<Vec<_>>())
+            .await
+    }
+
+    pub async fn active_in_spaces(
+        &self,
+        tenant: &str,
+        spaces: &[Uuid],
+    ) -> Result<Vec<Model>, DbErr> {
+        use crate::entity::space_person;
+        let active = space_person::Entity::find()
+            .select_only()
+            .column(space_person::Column::Id)
+            .filter(space_person::Column::TenantId.eq(stored_id(tenant)))
+            .filter(space_person::Column::RemovedAt.is_null())
+            .into_query();
+        Entity::find()
+            .filter(Column::SpaceId.is_in(spaces.iter().copied()))
+            .filter(Column::AccountId.in_subquery(active))
+            .order_by_asc(Column::SpaceId)
+            .order_by_asc(Column::CreatedAt)
+            .order_by_asc(Column::AccountId)
+            .all(self.connection)
+            .await
     }
 
     pub async fn list(
@@ -94,6 +141,33 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         model.update(self.connection).await
     }
 
+    pub async fn promote_owners(
+        &self,
+        ids: &[Uuid],
+        now: DateTimeWithTimeZone,
+    ) -> Result<(), DbErr> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        Entity::update_many()
+            .col_expr(Column::Role, Expr::value("owner"))
+            .col_expr(Column::UpdatedAt, Expr::value(now))
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn insert_many(&self, models: Vec<ActiveModel>) -> Result<(), DbErr> {
+        if models.is_empty() {
+            return Ok(());
+        }
+        Entity::insert_many(models)
+            .exec_without_returning(self.connection)
+            .await?;
+        Ok(())
+    }
+
     pub async fn delete(&self, id: Uuid) -> Result<(), DbErr> {
         Entity::delete_by_id(id).exec(self.connection).await?;
         Ok(())
@@ -115,7 +189,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         &self,
         account_id: &str,
         after: Option<(DateTimeWithTimeZone, Uuid)>,
-        limit: u64,
+        limit: Option<u64>,
     ) -> Result<Vec<Model>, DbErr> {
         let mut query = Entity::find().filter(Column::AccountId.eq(stored_id(account_id)));
         if let Some((at, id)) = after {
@@ -127,12 +201,15 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
                 ),
             );
         }
-        query
+        let query = query
             .order_by_asc(Column::CreatedAt)
-            .order_by_asc(Column::SpaceId)
-            .limit(limit)
-            .all(self.connection)
-            .await
+            .order_by_asc(Column::SpaceId);
+        let query = if let Some(limit) = limit {
+            query.limit(limit)
+        } else {
+            query
+        };
+        query.all(self.connection).await
     }
 
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {

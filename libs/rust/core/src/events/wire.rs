@@ -30,9 +30,24 @@ pub const FILE_VERSION_DELETED: EventKind = EventKind {
     name: "file.version_deleted",
     version: 1,
 };
+/// `ApprovePersonRequest` while other proposals keep the parent open.
+pub const KNOWLEDGE_APPROVED: EventKind = EventKind {
+    name: "knowledge.approved",
+    version: 1,
+};
+/// `RejectPersonRequest` while other proposals keep the parent open.
+pub const KNOWLEDGE_DECLINED: EventKind = EventKind {
+    name: "knowledge.declined",
+    version: 1,
+};
 /// `ChangeKnowledgeEntry`.
 pub const KNOWLEDGE_EDITED: EventKind = EventKind {
     name: "knowledge.edited",
+    version: 1,
+};
+/// `SubmitPersonRequest`: proposals appended to an already open parent.
+pub const KNOWLEDGE_PROPOSED: EventKind = EventKind {
+    name: "knowledge.proposed",
     version: 1,
 };
 /// `DeleteKnowledgeEntry`.
@@ -78,6 +93,16 @@ pub const PERSON_CHANGED: EventKind = EventKind {
 /// `RemovePerson`, with `metadata.left` true for a leaving: a moment for the person.
 pub const PERSON_REMOVED: EventKind = EventKind {
     name: "person.removed",
+    version: 1,
+};
+/// `ChangePersonGrants`: the operation's stored before and after grants.
+pub const PERSON_GRANTS_CHANGED: EventKind = EventKind {
+    name: "person.grants_changed",
+    version: 1,
+};
+/// Automatic membership or person departure passes an open request on, with its actual before and after assignees.
+pub const REQUEST_PASSED_ON: EventKind = EventKind {
+    name: "request.passed_on",
     version: 1,
 };
 /// `SubmitPersonRequest`.
@@ -168,7 +193,10 @@ const CORE_KINDS: &[EventKind] = &[
     FILE_STORE_ENDED,
     FILE_UPLOADED,
     FILE_VERSION_DELETED,
+    KNOWLEDGE_APPROVED,
+    KNOWLEDGE_DECLINED,
     KNOWLEDGE_EDITED,
+    KNOWLEDGE_PROPOSED,
     KNOWLEDGE_REMOVED,
     KNOWLEDGE_RESTORED,
     KNOWLEDGE_WRITTEN,
@@ -177,8 +205,10 @@ const CORE_KINDS: &[EventKind] = &[
     MEMBER_REMOVED,
     PERSON_ADDED,
     PERSON_CHANGED,
+    PERSON_GRANTS_CHANGED,
     PERSON_REMOVED,
     REQUEST_CREATED,
+    REQUEST_PASSED_ON,
     REQUEST_RESOLVED,
     REQUEST_REVISED,
     SPACE_CHANGED,
@@ -205,6 +235,7 @@ const fn wire(operation: WriteOperation) -> (&'static str, Option<EventKind>) {
         WriteOperation::ChangeKnowledgeEntry => ("ChangeKnowledgeEntry", Some(KNOWLEDGE_EDITED)),
         WriteOperation::ChangeMember => ("ChangeMember", Some(MEMBER_CHANGED)),
         WriteOperation::ChangePerson => ("ChangePerson", Some(PERSON_CHANGED)),
+        WriteOperation::ChangePersonGrants => ("ChangePersonGrants", Some(PERSON_GRANTS_CHANGED)),
         WriteOperation::ChangeProfile => ("ChangeProfile", None),
         WriteOperation::ChangeSpace => ("ChangeSpace", Some(SPACE_CHANGED)),
         WriteOperation::ChangeTask => ("ChangeTask", Some(TASK_CHANGED)),
@@ -235,6 +266,7 @@ const fn wire(operation: WriteOperation) -> (&'static str, Option<EventKind>) {
         WriteOperation::DeleteTenant => ("DeleteTenant", Some(TENANT_DELETED)),
         WriteOperation::DeleteUnusedClients => ("DeleteUnusedClients", None),
         WriteOperation::EndAbandonedStores => ("EndAbandonedStores", Some(FILE_STORE_ENDED)),
+        WriteOperation::PassPersonRequest => ("PassPersonRequest", Some(REQUEST_PASSED_ON)),
         WriteOperation::RefuseAgentFile => ("RefuseAgentFile", Some(FILE_STORE_ENDED)),
         WriteOperation::RegisterAgentFile => ("RegisterAgentFile", None),
         WriteOperation::RejectPersonRequest => ("RejectPersonRequest", Some(REQUEST_RESOLVED)),
@@ -258,12 +290,14 @@ pub(crate) async fn append_write_events(
 ) -> Result<()> {
     let mut events = Vec::with_capacity(records.len());
     for record in records {
-        let (operation, Some(kind)) = wire(record.operation) else {
+        let (operation, Some(default_kind)) = wire(record.operation) else {
             continue;
         };
+        let kind = record.event_kind.unwrap_or(default_kind);
         let Some(mut event) = write_event(record, operation, kind)? else {
             continue;
         };
+        event.metadata.extend(record.metadata.clone());
         complete(transaction, record, kind, &mut event).await?;
         events.push(event);
     }
@@ -322,6 +356,18 @@ async fn complete(
         MEMBER_CHANGED => {
             if made_owner_or_viewer(transaction, event).await? {
                 member_moment(transaction, event).await?;
+            }
+            Ok(())
+        }
+        REQUEST_PASSED_ON => {
+            if let Some(person) = event
+                .metadata
+                .get("after")
+                .and_then(|after| after.get("waits_on"))
+                .and_then(Value::as_str)
+            {
+                event.recipients = vec![Uuid::parse_str(person)?];
+                keep_names(transaction, event).await?;
             }
             Ok(())
         }

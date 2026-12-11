@@ -28,8 +28,12 @@ pub enum Relation {
     SpaceAgentFile,
     #[sea_orm(has_many = "super::space_knowledge::Entity")]
     SpaceKnowledge,
+    #[sea_orm(has_many = "super::space_knowledge_proposal::Entity")]
+    SpaceKnowledgeProposal,
     #[sea_orm(has_many = "super::space_person_request::Entity")]
     SpacePersonRequest,
+    #[sea_orm(has_one = "super::space_request_rotation::Entity")]
+    SpaceRequestRotation,
     #[sea_orm(has_many = "super::space_slug::Entity")]
     SpaceSlug,
     #[sea_orm(has_many = "super::space_task::Entity")]
@@ -62,9 +66,21 @@ impl Related<super::space_knowledge::Entity> for Entity {
     }
 }
 
+impl Related<super::space_knowledge_proposal::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceKnowledgeProposal.def()
+    }
+}
+
 impl Related<super::space_person_request::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpacePersonRequest.def()
+    }
+}
+
+impl Related<super::space_request_rotation::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceRequestRotation.def()
     }
 }
 

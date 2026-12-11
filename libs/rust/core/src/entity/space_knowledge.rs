@@ -13,9 +13,13 @@ pub struct Model {
     pub number: i64,
     #[sea_orm(column_type = "Text")]
     pub name: String,
-    #[sea_orm(column_type = "Text", unique_key = "space_knowledge_space_name_key")]
-    pub name_key: String,
-    pub latest_version: i64,
+    #[sea_orm(
+        column_type = "Text",
+        nullable,
+        unique_key = "space_knowledge_space_name_key"
+    )]
+    pub name_key: Option<String>,
+    pub latest_version: Option<i64>,
     pub deleted_at: Option<DateTimeWithTimeZone>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
@@ -31,10 +35,10 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     Space,
+    #[sea_orm(has_many = "super::space_knowledge_proposal::Entity")]
+    SpaceKnowledgeProposal,
     #[sea_orm(has_many = "super::space_knowledge_version::Entity")]
     SpaceKnowledgeVersion,
-    #[sea_orm(has_many = "super::space_person_request::Entity")]
-    SpacePersonRequest,
 }
 
 impl Related<super::space::Entity> for Entity {
@@ -43,15 +47,15 @@ impl Related<super::space::Entity> for Entity {
     }
 }
 
-impl Related<super::space_knowledge_version::Entity> for Entity {
+impl Related<super::space_knowledge_proposal::Entity> for Entity {
     fn to() -> RelationDef {
-        Relation::SpaceKnowledgeVersion.def()
+        Relation::SpaceKnowledgeProposal.def()
     }
 }
 
-impl Related<super::space_person_request::Entity> for Entity {
+impl Related<super::space_knowledge_version::Entity> for Entity {
     fn to() -> RelationDef {
-        Relation::SpacePersonRequest.def()
+        Relation::SpaceKnowledgeVersion.def()
     }
 }
 

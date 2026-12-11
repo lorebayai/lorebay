@@ -29,19 +29,41 @@ pub async fn contributor(server: &Server, space: &str) {
 }
 
 pub async fn person_request_json(server: &Server, arguments: &[&str]) -> Value {
-    let mut command = vec!["request"];
-    command.extend_from_slice(arguments);
-    if matches!(arguments[0], "approve" | "reject") && !command.contains(&"--revision") {
-        command.extend(["--revision", "1"]);
+    let mut command: Vec<String> = ["request"]
+        .into_iter()
+        .chain(arguments.iter().copied())
+        .map(str::to_owned)
+        .collect();
+    if matches!(arguments[0], "approve" | "reject" | "revise") {
+        let space = arguments
+            .windows(2)
+            .find(|pair| pair[0] == "--space")
+            .map(|pair| pair[1])
+            .unwrap();
+        let id = request_proposal_id(server, space, arguments[1]).await;
+        if arguments[0] == "revise" {
+            if !command.iter().any(|arg| arg == "--proposal-id") {
+                command.extend(["--proposal-id".to_owned(), id]);
+            }
+        } else {
+            command[2] = arguments[1]
+                .rsplit_once('#')
+                .map_or(id.clone(), |(prefix, _)| format!("{prefix}#{id}"));
+            if !command.iter().any(|arg| arg == "--revision") {
+                command.extend(["--revision".to_owned(), "1".to_owned()]);
+            }
+        }
     }
-    command.extend(["--json"]);
-    let output = server.run(&command).await;
+    command.push("--json".to_owned());
+    let output = server
+        .run(&command.iter().map(String::as_str).collect::<Vec<_>>())
+        .await;
     assert_success(&output);
     assert!(output.stderr.is_empty());
     if arguments[0] == "list" {
         json!(list_items(&output))
     } else {
-        body(&output)
+        parent_submission(body(&output).clone())
     }
 }
 
@@ -93,69 +115,113 @@ pub async fn submit_agent_person_request(
     task: &Value,
 ) -> Value {
     let task_id = task["task_id"].as_str().unwrap();
-    server
+    let response = server
         .json(
             Method::POST,
             &format!("{}/knowledge/propose", space_path(space)),
             json!({
-                "task_id":task_id, "action": "create", "name": "agent.md", "summary": "Agent guide",
-                "content": "# Shared\n\tcontent",
+                "task_id":task_id, "proposals":[{"action": "create", "name": "agent.md", "summary": "Agent guide",
+                "content": "# Shared\n\tcontent"}],
             }),
             agent["access_token"].as_str(),
         )
-        .await
-        .clone()
+        .await["requests"][0].clone();
+    parent_submission(response)
 }
 
-pub fn assert_person_request_fields(output: &Output, person_request: &Value, target: &str) {
+pub fn assert_person_request_fields(output: &Output, request: &Value, target: &str) {
     assert_success(output);
     assert!(output.stderr.is_empty());
-    let mut expected = String::new();
-    for (label, field) in [
+    let mut fields = [
         ("Key", "key"),
-        ("Action", "action"),
         ("Status", "status"),
-        ("Target", "target"),
-        ("Proposed name", "new_name"),
-        ("Proposed summary", "new_summary"),
-        ("Content", "new_content"),
+        ("Waits on", "waits_on"),
         ("Requested by", "requested_by"),
-        ("Submitting agent", "requester_agent_name"),
         ("Source task", "from_task_key"),
         ("Created at", "created_at"),
-        ("Base version", "base_version"),
-        ("Base name", "base_name"),
-        ("Revision", "revision"),
-        ("Outdated", "outdated"),
-        ("Last revising agent", "reviser_agent_name"),
-        ("Revised by", "revised_by"),
-        ("Revised at", "revised_at"),
         ("Decided by", "decided_by"),
         ("Decided at", "decided_at"),
-        ("Rejection reason", "reject_reason"),
-    ] {
-        let value = match (field, &person_request[field]) {
-            ("target", _) => target.to_owned(),
-            (_, Value::Null) => String::new(),
-            (_, value) if field.ends_with("_at") => human_time(value),
-            (_, Value::String(text)) => text.clone(),
-            (_, value) => value.to_string(),
-        };
-        let escaped: String = value
-            .chars()
-            .flat_map(|character| {
-                if (character.is_control() || character == '\u{202e}')
-                    && !(field == "new_content" && matches!(character, '\n' | '\t'))
-                {
-                    character.escape_default().collect::<Vec<_>>()
-                } else {
-                    vec![character]
-                }
-            })
-            .collect();
-        expected.push_str(&format!("{label}: {escaped}\n"));
+    ]
+    .into_iter()
+    .map(|(label, field)| (label, field, request))
+    .collect::<Vec<_>>();
+    for assignment in request["assignments"].as_array().unwrap() {
+        fields.push(("Assignment", "assignment", assignment));
     }
+    for child in request["proposals"].as_array().unwrap() {
+        assert!(
+            format!(
+                "{} {}",
+                child["target"]["key"].as_str().unwrap(),
+                child["target"]["title"].as_str().unwrap()
+            )
+            .contains(target)
+        );
+        fields.extend(
+            [
+                ("Proposal", "id"),
+                ("Action", "action"),
+                ("Status", "status"),
+                ("Target", "target"),
+                ("Proposed name", "new_name"),
+                ("Proposed summary", "new_summary"),
+                ("Content", "new_content"),
+                ("Base version", "base_version"),
+                ("Base name", "base_name"),
+                ("Revision", "revision"),
+                ("Outdated", "outdated"),
+                ("Submitting agent", "requester_agent_name"),
+                ("Last revising agent", "reviser_agent_name"),
+                ("Revised by", "revised_by"),
+                ("Revised at", "revised_at"),
+                ("Decided by", "decided_by"),
+                ("Decided at", "decided_at"),
+                ("Rejection reason", "reject_reason"),
+            ]
+            .into_iter()
+            .map(|(label, field)| (label, field, child)),
+        );
+    }
+    let expected = fields
+        .into_iter()
+        .map(|(label, field, value)| format!("{label}: {}\n", expected_field(value, field)))
+        .collect::<String>();
     assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
+}
+
+fn expected_field(record: &Value, field: &str) -> String {
+    let value = match (field, &record[field]) {
+        ("assignment", _) => format!(
+            "{} -> {}: {} at {}",
+            record["from"]["name"].as_str().unwrap_or("Unassigned"),
+            record["to"]["name"].as_str().unwrap_or("Unassigned"),
+            record["cause"].as_str().unwrap(),
+            record["at"].as_str().unwrap()
+        ),
+        ("target", _) => format!(
+            "{} {}",
+            record["target"]["key"].as_str().unwrap(),
+            record["target"]["title"].as_str().unwrap()
+        ),
+        ("waits_on", Value::Null) => "Unassigned".into(),
+        ("waits_on", person) => person["name"].as_str().unwrap().to_owned(),
+        (_, Value::Null) => String::new(),
+        (_, value) if field.ends_with("_at") => human_time(value),
+        (_, Value::String(value)) => value.clone(),
+        (_, value) => value.to_string(),
+    };
+    value
+        .chars()
+        .flat_map(|character| {
+            if (character.is_control() || character == '\u{202e}')
+                && !(field == "new_content" && matches!(character, '\n' | '\t'))
+            {
+                character.escape_default().collect::<Vec<_>>()
+            } else {
+                vec![character]
+            }
+        })
+        .collect()
 }
 
 pub async fn assert_person_request_pages(
@@ -178,12 +244,10 @@ pub async fn assert_person_request_pages(
             } else {
                 let text = String::from_utf8_lossy(&output.stdout);
                 assert_eq!(text.lines().count(), chunk.len() + 1);
-                assert!(
-                    text.starts_with("Key\tAction\tStatus\tOutdated\tTarget\tProposed summary\n")
-                );
+                assert!(text.starts_with("Key\tStatus\tWaits on\tProposals\n"));
                 for (line, (number, target)) in text.lines().skip(1).zip(chunk) {
                     assert_eq!(line.split('\t').next(), Some(request_key(number).as_str()));
-                    assert_eq!(line.split('\t').nth(4), Some(*target));
+                    assert!(line.split('\t').nth(3).unwrap().contains(target));
                 }
             }
             let hint = if mode == "json" {
@@ -293,13 +357,14 @@ pub async fn assert_person_request_usage(server: &mut Server, space: &str) {
 }
 
 pub async fn assert_person_request_sources(server: &Server, space: &str, path: &Path) {
-    create_entry(server, space, "guide.md", "Keep summary", "Original").await;
+    let entry = create_entry(server, space, "guide.md", "Keep summary", "Original").await;
+    let target = entry["key"].as_str().unwrap();
     fs::write(path, b"File change\r\n\tcontent\n").unwrap();
     let changed = person_request_json(
         server,
         &[
             "change",
-            &knowledge_key(1),
+            target,
             "--space",
             space,
             "--content-file",
@@ -307,8 +372,21 @@ pub async fn assert_person_request_sources(server: &Server, space: &str, path: &
         ],
     )
     .await;
-    assert_eq!(changed["new_content"], "File change\r\n\tcontent\n");
-    assert_eq!(changed["new_summary"], Value::Null);
+    assert_eq!(
+        changed["proposals"][0]["new_content"],
+        "File change\r\n\tcontent\n"
+    );
+    assert_eq!(changed["proposals"][0]["new_summary"], Value::Null);
+    assert_request_stdin_sources(server, space).await;
+    assert_person_request_file_limits(server, space, path, target).await;
+    assert_invalid_person_request_files(server, space, path).await;
+    assert_eq!(
+        knowledge_json(server, &["show", target, "--space", space]).await["content"],
+        "Original"
+    );
+}
+
+async fn assert_request_stdin_sources(server: &Server, space: &str) {
     for arguments in [
         vec![
             "request",
@@ -336,20 +414,14 @@ pub async fn assert_person_request_sources(server: &Server, space: &str, path: &
         let output = content_input(server, &arguments, b"stdin\r\n\tcontent\n").await;
         assert_success(&output);
         assert!(output.stderr.is_empty());
-        let person_request = body(&output).clone();
-        assert_eq!(person_request["new_content"], "stdin\r\n\tcontent\n");
+        let person_request = parent_submission(body(&output).clone());
         assert_eq!(
-            show_person_request(server, space, person_request["key"].as_str().unwrap()).await,
-            person_request
+            person_request["proposals"][0]["new_content"],
+            "stdin\r\n\tcontent\n"
         );
+        assert_request_readback(server, space, &person_request).await;
         assert_usage(&content_input(server, &arguments, &[0xff]).await);
     }
-    assert_person_request_file_limits(server, space, path).await;
-    assert_invalid_person_request_files(server, space, path).await;
-    assert_eq!(
-        knowledge_json(server, &["show", &knowledge_key(1), "--space", space]).await["content"],
-        "Original"
-    );
 }
 
 pub async fn assert_empty_person_request_search(server: &Server, space: &str) {
@@ -365,10 +437,7 @@ pub async fn assert_empty_person_request_search(server: &Server, space: &str) {
         if mode == "json" {
             assert!(list_items(&empty).is_empty());
         } else {
-            assert_eq!(
-                empty.stdout,
-                b"Key\tAction\tStatus\tOutdated\tTarget\tProposed summary\n"
-            );
+            assert_eq!(empty.stdout, b"Key\tStatus\tWaits on\tProposals\n");
         }
     }
 }
@@ -410,7 +479,13 @@ pub async fn propose_rollback(server: &Server, space: &str, target: &str) -> (Va
         .await;
     assert_success(&output);
     assert!(output.stderr.is_empty());
-    let person_request = body(&output).clone();
+    let person_request = parent_submission(body(&output).clone());
+    assert_eq!(
+        person_request["proposals"][0]["decisions"],
+        json!(["decline"])
+    );
+    let mut person_request = person_request;
+    person_request["proposals"][0]["decisions"] = json!(["approve", "decline"]);
     assert_eq!(
         show_person_request(server, space, &request_key(1)).await,
         person_request
@@ -418,7 +493,12 @@ pub async fn propose_rollback(server: &Server, space: &str, target: &str) -> (Va
     (old, person_request)
 }
 
-async fn assert_person_request_file_limits(server: &Server, space: &str, path: &Path) {
+async fn assert_person_request_file_limits(
+    server: &Server,
+    space: &str,
+    path: &Path,
+    target: &str,
+) {
     for bytes in [
         vec![b'x'; 1024 * 1024],
         vec![b'x'; 1024 * 1024 + 1],
@@ -427,16 +507,19 @@ async fn assert_person_request_file_limits(server: &Server, space: &str, path: &
         fs::write(path, &bytes).unwrap();
         for mut arguments in [
             vec!["create", "limit.md", "--space", space, "--summary", "Limit"],
-            vec!["change", &knowledge_key(1), "--space", space],
+            vec!["change", target, "--space", space],
         ] {
             arguments.insert(0, "request");
             arguments.extend(["--content-file", path.to_str().unwrap(), "--json"]);
             let output = server.run(&arguments).await;
             if bytes.len() == 1024 * 1024 {
                 assert_success(&output);
-                let person_request = body(&output).clone();
+                let person_request = parent_submission(body(&output).clone());
                 assert_eq!(
-                    person_request["new_content"].as_str().unwrap().as_bytes(),
+                    person_request["proposals"][0]["new_content"]
+                        .as_str()
+                        .unwrap()
+                        .as_bytes(),
                     bytes
                 );
                 assert_eq!(
@@ -537,19 +620,15 @@ pub async fn assert_withdrawn_request(
 }
 
 fn assert_request_row(row: &Value, request: &Value) {
-    for field in [
-        "key",
-        "action",
-        "status",
-        "requested_by",
-        "requester_agent_name",
-        "target",
-        "new_name",
-        "new_summary",
-        "created_at",
-    ] {
-        assert_eq!(row[field], request[field]);
+    let mut expected = request.clone();
+    let object = expected.as_object_mut().unwrap();
+    for field in ["from_task_key", "decided_by", "decided_at"] {
+        object.remove(field);
     }
+    for child in expected["proposals"].as_array_mut().unwrap() {
+        child.as_object_mut().unwrap().remove("new_content");
+    }
+    assert_eq!(row, &expected);
 }
 
 pub async fn assert_human_request_creation(server: &Server, space: &str, content: &str) {
@@ -579,9 +658,12 @@ pub async fn assert_pending_request_listing(server: &Server, space: &str) {
         .await;
     assert_success(&list);
     let text = String::from_utf8(list.stdout).unwrap();
-    assert!(text.starts_with("Key\tAction\tStatus\tOutdated\tTarget\tProposed summary\n"));
+    assert!(text.starts_with("Key\tStatus\tWaits on\tProposals\n"));
     assert!(text.contains(r#"K-1 guide "quoted"\path.md"#));
-    assert!(text.contains("R-7\tcreate\tpending\tfalse\tdraft \"quoted\"\\new.md\tDraft"));
+    assert!(text.contains("R-7\tpending\t"));
+    assert!(
+        text.contains("draft \"quoted\"\\new.md revision 1 pending create outdated false Draft")
+    );
     assert!(text.contains("New\\n\\t\\u{1b}[31m"));
 }
 
@@ -590,9 +672,9 @@ pub async fn assert_keyword_request_pages(server: &Server, space: &str, keyword:
         server,
         &["request", "list", "--space", space, "--keyword", keyword],
         &[
-            (6, r"K-2 needle 'quoted' %_\ &?"),
-            (5, r"K-2 needle 'quoted' %_\ &?"),
-            (3, r"needle 'quoted' %_\ &?"),
+            (6, r"K-5 needle 'quoted' %_\ &?"),
+            (5, r"K-5 needle 'quoted' %_\ &?"),
+            (3, r"draft/needle 'quoted' %_\ &?"),
             (2, "two.md"),
             (1, "K-1 one.md"),
         ],
@@ -611,9 +693,9 @@ pub async fn assert_keyword_request_pages(server: &Server, space: &str, keyword:
             keyword,
         ],
         &[
-            (6, r"K-2 needle 'quoted' %_\ &?"),
-            (5, r"K-2 needle 'quoted' %_\ &?"),
-            (3, r"needle 'quoted' %_\ &?"),
+            (6, r"K-5 needle 'quoted' %_\ &?"),
+            (5, r"K-5 needle 'quoted' %_\ &?"),
+            (3, r"draft/needle 'quoted' %_\ &?"),
         ],
     )
     .await;
@@ -622,13 +704,14 @@ pub async fn assert_keyword_request_pages(server: &Server, space: &str, keyword:
 
 pub async fn assert_current_request_approval(server: &Server, space: &str, person_request: &Value) {
     let key = request_key(1);
+    let proposal = request_proposal_id(server, space, &key).await;
     let entry_key = knowledge_key(1);
     person_request_json(server, &["revise", &key, "--space", space]).await;
     let approved = server
         .run(&[
             "request",
             "approve",
-            &key,
+            &proposal,
             "--space",
             space,
             "--revision",
@@ -637,14 +720,17 @@ pub async fn assert_current_request_approval(server: &Server, space: &str, perso
         .await;
     let decided = show_person_request(server, space, &key).await;
     assert_person_request_fields(&approved, &decided, "K-1 renamed.md");
-    assert_eq!(decided["status"], "approved");
+    assert_eq!(decided["proposals"][0]["status"], "approved");
     assert_eq!(decided["decided_by"], server.username);
     assert!(decided["decided_at"].as_str().unwrap().ends_with('Z'));
     assert!(decided.get("outdated").is_none());
     let entry = show_entry(server, space, &entry_key).await;
     assert_eq!(entry["name"], "renamed.md");
     assert_eq!(entry["summary"], "Intervening");
-    assert_eq!(entry["content"], person_request["new_content"]);
+    assert_eq!(
+        entry["content"],
+        person_request["proposals"][0]["new_content"]
+    );
     assert_eq!(entry["version"], 3);
 }
 
@@ -683,9 +769,9 @@ pub async fn assert_many_keyword_requests(server: &Server, space: &str, keyword:
         .enumerate()
         .map(|(index, name)| ((32 - index) as u32, name.as_str()))
         .chain([
-            (6, r"K-2 needle 'quoted' %_\ &?"),
-            (5, r"K-2 needle 'quoted' %_\ &?"),
-            (3, r"needle 'quoted' %_\ &?"),
+            (6, r"K-5 needle 'quoted' %_\ &?"),
+            (5, r"K-5 needle 'quoted' %_\ &?"),
+            (3, r"draft/needle 'quoted' %_\ &?"),
             (2, "two.md"),
             (1, "K-1 one.md"),
         ])
@@ -718,4 +804,42 @@ pub async fn create_contributor_request(server: &Server, space: &str) {
         )
         .await;
     assert_success(&created);
+}
+
+pub fn parent_submission(mut value: Value) -> Value {
+    if let Some(ids) = value
+        .as_object_mut()
+        .and_then(|object| object.remove("proposal_ids"))
+    {
+        assert_eq!(ids.as_array().unwrap().len(), 1);
+        assert!(
+            value["proposals"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|proposal| proposal["id"] == ids[0])
+        );
+    }
+    value
+}
+
+pub async fn request_proposal_id(server: &Server, space: &str, key: &str) -> String {
+    let key = key.rsplit_once('#').map_or(key, |(_, key)| key);
+    let parent = server
+        .json(
+            Method::GET,
+            &format!("{}/requests/{key}", space_path(space)),
+            Value::Null,
+            server.credentials()["access_token"].as_str(),
+        )
+        .await;
+    assert_eq!(parent["proposals"].as_array().unwrap().len(), 1);
+    parent["proposals"][0]["id"].as_str().unwrap().to_owned()
+}
+
+async fn assert_request_readback(server: &Server, space: &str, request: &Value) {
+    assert_eq!(
+        show_person_request(server, space, request["key"].as_str().unwrap()).await,
+        *request
+    );
 }

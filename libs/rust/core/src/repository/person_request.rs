@@ -1,7 +1,7 @@
-use sea_orm::sea_query::{Expr, ExprTrait, IntoColumnRef, JoinType, Order, Query, SelectStatement};
+use sea_orm::sea_query::{CaseStatement, Expr, ExprTrait, JoinType, LockType, Query};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, DeriveIden,
-    EntityTrait, FromQueryResult, Iterable, QueryFilter, QueryResult, QuerySelect, RelationTrait,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
+    QueryFilter, QueryOrder, QuerySelect, RelationTrait,
 };
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
@@ -10,7 +10,9 @@ use uuid::Uuid;
 use crate::domain::key::ItemRef;
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::space_person_request::{ActiveModel, Column, Entity, Model, Relation};
-use crate::entity::{space, space_knowledge as entry, space_task as task};
+use crate::entity::{
+    member, space, space_knowledge as entry, space_knowledge_proposal as proposal, space_person,
+};
 
 use super::knowledge::keyword_condition;
 
@@ -18,17 +20,6 @@ use super::knowledge::keyword_condition;
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct PersonRequestRepository<'a, C> {
     pub connection: &'a C,
-}
-
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub(crate) struct PersonRequestRow {
-    pub model: Model,
-    pub target_name: Option<String>,
-    pub target_number: Option<i64>,
-    pub latest_version: Option<i64>,
-    pub task_number: Option<i64>,
-    pub task_random_id: Option<Uuid>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -49,93 +40,164 @@ pub(crate) struct PersonRequestAfter {
 }
 
 impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
-    pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
-        model.insert(self.connection).await
+    pub async fn insert_many(&self, models: Vec<ActiveModel>) -> Result<(), DbErr> {
+        if models.is_empty() {
+            return Ok(());
+        }
+        Entity::insert_many(models)
+            .exec_without_returning(self.connection)
+            .await?;
+        Ok(())
     }
-
     pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.update(self.connection).await
     }
-
     pub async fn locked(&self, space: &str, item: ItemRef<'_>) -> Result<Option<Model>, DbErr> {
         let Some(condition) = item.condition(Column::Number, Column::Id) else {
             return Ok(None);
         };
-        let query = Entity::find()
+        let mut query = Entity::find()
             .filter(Column::SpaceId.eq(stored_id(space)))
             .filter(condition);
-        let query = if self.connection.get_database_backend() == DbBackend::Postgres {
-            query.lock_exclusive()
-        } else {
-            query
-        };
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock_exclusive();
+        }
         query.one(self.connection).await
     }
+    pub async fn locked_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        let mut query = Entity::find()
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .order_by_asc(Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::NoKeyUpdate);
+        }
+        query.all(self.connection).await
+    }
 
-    pub async fn read(
-        &self,
-        space: &str,
-        item: ItemRef<'_>,
-    ) -> Result<Option<PersonRequestRow>, DbErr> {
+    pub async fn set_waiters(&self, changes: &[(Uuid, Option<Uuid>)]) -> Result<(), DbErr> {
+        if changes.is_empty() {
+            return Ok(());
+        }
+        let mut value = CaseStatement::new();
+        for (id, waiter) in changes {
+            value = value.case(Expr::col(Column::Id).eq(*id), *waiter);
+        }
+        Entity::update_many()
+            .col_expr(
+                Column::WaitsOn,
+                value.finally(Expr::col(Column::WaitsOn)).into(),
+            )
+            .filter(Column::Id.is_in(changes.iter().map(|(id, _)| *id)))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn read(&self, space: &str, item: ItemRef<'_>) -> Result<Option<Model>, DbErr> {
         let Some(condition) = item.condition(Column::Number, Column::Id) else {
             return Ok(None);
         };
-        let mut query = rows(space, true);
-        query.and_where(condition);
-        self.connection
-            .query_one(&query)
-            .await?
-            .as_ref()
-            .map(row)
-            .transpose()
+        Entity::find()
+            .filter(Column::SpaceId.eq(stored_id(space)))
+            .filter(condition)
+            .one(self.connection)
+            .await
     }
-
-    pub async fn list(
+    pub async fn open_task(&self, task: Uuid) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::OpenTaskId.eq(task))
+            .one(self.connection)
+            .await
+    }
+    pub async fn pending_waiting_on(
         &self,
-        request: PersonRequestListRequest<'_>,
-    ) -> Result<Vec<PersonRequestRow>, DbErr> {
-        let mut query = rows(request.space, false);
+        spaces: &[Uuid],
+        person: Uuid,
+    ) -> Result<Vec<Model>, DbErr> {
+        if spaces.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::SpaceId.is_in(spaces.iter().copied()))
+            .filter(Column::Status.eq("pending"))
+            .filter(Column::WaitsOn.eq(person))
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+    pub async fn list(&self, request: PersonRequestListRequest<'_>) -> Result<Vec<Model>, DbErr> {
+        let mut query = Entity::find().filter(Column::SpaceId.eq(stored_id(request.space)));
         if let Some(status) = request.status {
-            query.and_where(Expr::col((Entity, Column::Status)).eq(status));
+            query = query.filter(Column::Status.eq(status));
         }
         if let Some(after) = request.after {
-            query.cond_where(
+            query = query.filter(
                 Condition::any()
-                    .add(Expr::col((Entity, Column::CreatedAt)).lt(stored_time(after.created_at)?))
+                    .add(Column::CreatedAt.lt(stored_time(after.created_at)?))
                     .add(
                         Condition::all()
-                            .add(
-                                Expr::col((Entity, Column::CreatedAt))
-                                    .eq(stored_time(after.created_at)?),
-                            )
-                            .add(Expr::col((Entity, Column::Number)).lt(after.number)),
+                            .add(Column::CreatedAt.eq(stored_time(after.created_at)?))
+                            .add(Column::Number.lt(after.number)),
                     ),
             );
         }
         if let Some(keyword) = request.keyword {
-            query.cond_where(keyword_condition(
-                self.connection.get_database_backend(),
-                keyword,
-                [
-                    (Entity, Column::NewName).into_column_ref(),
-                    (Entity, Column::NewSummary).into_column_ref(),
-                    (entry::Entity, entry::Column::Name).into_column_ref(),
-                ],
-            ));
+            let mut matching = Query::select();
+            matching
+                .column((proposal::Entity, proposal::Column::RequestId))
+                .from(proposal::Entity)
+                .left_join(
+                    entry::Entity,
+                    Expr::col((proposal::Entity, proposal::Column::KnowledgeId))
+                        .equals((entry::Entity, entry::Column::Id)),
+                )
+                .cond_where(keyword_condition(
+                    self.connection.get_database_backend(),
+                    keyword,
+                    [
+                        (proposal::Entity, proposal::Column::NewName).into(),
+                        (proposal::Entity, proposal::Column::NewSummary).into(),
+                        (entry::Entity, entry::Column::Name).into(),
+                    ],
+                ));
+            query = query.filter(Column::Id.in_subquery(matching.to_owned()));
         }
         query
-            .order_by((Entity, Column::CreatedAt), Order::Desc)
-            .order_by((Entity, Column::Number), Order::Desc)
-            .limit(request.limit);
-        self.connection
-            .query_all(&query)
-            .await?
-            .iter()
-            .map(row)
-            .collect()
+            .order_by_desc(Column::CreatedAt)
+            .order_by_desc(Column::Number)
+            .limit(request.limit)
+            .all(self.connection)
+            .await
+    }
+    pub async fn asked_by_agent(
+        &self,
+        tenant: &str,
+        person: &str,
+        agent: &str,
+    ) -> Result<Vec<Model>, DbErr> {
+        let accessible = Query::select()
+            .column(member::Column::SpaceId)
+            .from(member::Entity)
+            .and_where(Expr::col(member::Column::AccountId).eq(stored_id(person)))
+            .to_owned();
+        let active = Query::select()
+            .column(space_person::Column::Id)
+            .from(space_person::Entity)
+            .and_where(Expr::col(space_person::Column::TenantId).eq(stored_id(tenant)))
+            .and_where(Expr::col(space_person::Column::RemovedAt).is_null())
+            .to_owned();
+        Entity::find()
+            .join(JoinType::InnerJoin, Relation::Space.def())
+            .filter(space::Column::TenantId.eq(stored_id(tenant)))
+            .filter(Column::RequestedBy.eq(stored_id(person)))
+            .filter(Column::RequestedBy.in_subquery(active))
+            .filter(Column::RequesterAgentName.eq(agent))
+            .filter(Column::Status.eq("pending"))
+            .filter(Column::SpaceId.in_subquery(accessible))
+            .all(self.connection)
+            .await
     }
 
-    /// The space of a request in the given tenant; `None` for a malformed ID or a request in another tenant.
     pub async fn space_of(&self, tenant: &str, id: &str) -> Result<Option<Uuid>, DbErr> {
         let (Some(tenant), Some(id)) = (stored_id(tenant), stored_id(id)) else {
             return Ok(None);
@@ -149,70 +211,4 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .one(self.connection)
             .await
     }
-}
-
-#[derive(DeriveIden)]
-enum Projection {
-    LatestVersion,
-    TargetName,
-    TargetNumber,
-    TaskNumber,
-    TaskRandomId,
-}
-
-fn rows(space: &str, content: bool) -> SelectStatement {
-    let mut query = Query::select();
-    for column in Column::iter() {
-        if matches!(column, Column::NewContent) && !content {
-            query.expr_as(Expr::value(None::<String>), column);
-        } else {
-            query.column((Entity, column));
-        }
-    }
-    query
-        .from(Entity)
-        .expr_as(
-            Expr::col((entry::Entity, entry::Column::Name)),
-            Projection::TargetName,
-        )
-        .expr_as(
-            Expr::col((entry::Entity, entry::Column::Number)),
-            Projection::TargetNumber,
-        )
-        .expr_as(
-            Expr::col((entry::Entity, entry::Column::LatestVersion)),
-            Projection::LatestVersion,
-        )
-        .expr_as(
-            Expr::col((task::Entity, task::Column::Number)),
-            Projection::TaskNumber,
-        )
-        .expr_as(
-            Expr::col((task::Entity, task::Column::RandomId)),
-            Projection::TaskRandomId,
-        )
-        .join(
-            JoinType::LeftJoin,
-            entry::Entity,
-            Expr::col((Entity, Column::KnowledgeId))
-                .eq(Expr::col((entry::Entity, entry::Column::Id))),
-        )
-        .join(
-            JoinType::LeftJoin,
-            task::Entity,
-            Expr::col((Entity, Column::FromTaskId)).eq(Expr::col((task::Entity, task::Column::Id))),
-        )
-        .and_where(Expr::col((Entity, Column::SpaceId)).eq(stored_id(space)));
-    query
-}
-
-fn row(row: &QueryResult) -> Result<PersonRequestRow, DbErr> {
-    Ok(PersonRequestRow {
-        model: Model::from_query_result(row, "")?,
-        target_name: row.try_get("", "target_name")?,
-        target_number: row.try_get("", "target_number")?,
-        latest_version: row.try_get("", "latest_version")?,
-        task_number: row.try_get("", "task_number")?,
-        task_random_id: row.try_get("", "task_random_id")?,
-    })
 }

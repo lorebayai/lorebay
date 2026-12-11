@@ -34,12 +34,20 @@ pub struct KnowledgeEntry {
     pub id: String,
     pub key: String,
     pub name: String,
-    pub version: i64,
-    pub kind: KnowledgeVersionKind,
+    pub version: Option<i64>,
+    pub kind: Option<KnowledgeVersionKind>,
+    pub state: KnowledgeEntryState,
     pub summary: Option<String>,
     pub content: Option<String>,
-    pub applied_by: String,
-    pub applied_at: i64,
+    pub applied_by: Option<String>,
+    pub applied_at: Option<i64>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KnowledgeEntryState {
+    InForce,
+    Proposed,
 }
 
 impl TryFrom<&str> for KnowledgeVersionKind {
@@ -69,7 +77,7 @@ pub async fn create_knowledge_entry(
         .await??;
     let space_id = direct_space(write, caller, space).await?;
     ensure_name_available(write.transaction(), &space_id, &input.name, None).await?;
-    let entry = insert_entry(write.transaction(), &space_id, &input.name).await?;
+    let entry = insert_entry(write.transaction(), &space_id, &input.name, Some(1)).await?;
     let version = append_version(
         write.transaction(),
         caller,
@@ -146,7 +154,7 @@ pub async fn delete_knowledge_entry(
     check_version(&entry, target.version)?;
     let now = now_millis()?;
     let mut model = entry.into_active_model();
-    model.latest_version = Set(next_version(*model.latest_version.as_ref())?);
+    model.latest_version = Set(Some(next_version(*model.latest_version.as_ref())?));
     model.deleted_at = Set(Some(stored_time(now)?));
     model.updated_at = Set(stored_time(now)?);
     let entry = KnowledgeRepository::builder()
@@ -236,6 +244,7 @@ pub async fn roll_back_knowledge_entry(
         .build()
         .target(&space_id, &target.target, true)
         .await?
+        .filter(|entry| entry.latest_version.is_some())
         .ok_or(KnowledgeError::NotFound)?;
     check_version(&entry, target.version)?;
     let source = KnowledgeVersionRepository::builder()
@@ -280,12 +289,13 @@ pub(super) async fn named_entry(
         id: entry.id.to_string(),
         key: format_key(KeyKind::Knowledge, entry.number),
         name: entry.name,
-        version: version.version,
-        kind,
+        version: Some(version.version),
+        kind: Some(kind),
+        state: KnowledgeEntryState::InForce,
         summary: version.summary,
         content: version.content,
-        applied_by,
-        applied_at: wire_time(version.created_at),
+        applied_by: Some(applied_by),
+        applied_at: Some(wire_time(version.created_at)),
     })
 }
 
@@ -312,6 +322,7 @@ pub(super) async fn insert_entry(
     transaction: &DatabaseTransaction,
     space_id: &str,
     name: &str,
+    latest_version: Option<i64>,
 ) -> Result<entry::Model, KnowledgeError> {
     let number = SpaceRepository::builder()
         .connection(transaction)
@@ -324,8 +335,8 @@ pub(super) async fn insert_entry(
         space_id: require_stored_id(space_id)?,
         number,
         name: name.to_owned(),
-        name_key: name.to_lowercase(),
-        latest_version: 1,
+        name_key: Some(name.to_lowercase()),
+        latest_version,
         deleted_at: None,
         created_at: stored_time(now)?,
         updated_at: stored_time(now)?,
@@ -371,11 +382,11 @@ pub(super) async fn apply_changes(
         };
     let mut model = entry.into_active_model();
     if let Some(name) = changes.name {
-        model.name_key = Set(name.to_lowercase());
+        model.name_key = Set(Some(name.to_lowercase()));
         model.name = Set(name);
     }
     if content.is_some() {
-        model.latest_version = Set(next_version(*model.latest_version.as_ref())?);
+        model.latest_version = Set(Some(next_version(*model.latest_version.as_ref())?));
         model.deleted_at = Set(None);
     }
     model.updated_at = Set(stored_time(now_millis()?)?);
@@ -421,7 +432,9 @@ pub(super) async fn append_version(
         .insert(version::ActiveModel {
             id: Set(primary_key()),
             knowledge_id: Set(entry.id),
-            version: Set(entry.latest_version),
+            version: Set(entry
+                .latest_version
+                .ok_or_else(|| anyhow::anyhow!("Knowledge has no effective version"))?),
             kind: Set(kind.to_owned()),
             content: Set(content),
             summary: Set(summary),
@@ -437,14 +450,15 @@ pub(super) async fn append_version(
 }
 
 fn check_version(entry: &entry::Model, version: i64) -> Result<(), KnowledgeError> {
-    if entry.latest_version != version {
+    if entry.latest_version != Some(version) {
         return Err(KnowledgeError::VersionChanged);
     }
     Ok(())
 }
 
-pub(super) fn next_version(version: i64) -> Result<i64, KnowledgeError> {
+pub(super) fn next_version(version: Option<i64>) -> Result<i64, KnowledgeError> {
     version
+        .unwrap_or(0)
         .checked_add(1)
         .ok_or_else(|| anyhow::anyhow!("Knowledge version exhausted").into())
 }
@@ -472,7 +486,7 @@ async fn locked_entry(
         .build()
         .target(space, target, true)
         .await?
-        .filter(|entry| entry.deleted_at.is_none())
+        .filter(|entry| entry.deleted_at.is_none() && entry.latest_version.is_some())
         .ok_or(KnowledgeError::NotFound)
 }
 
@@ -483,7 +497,10 @@ async fn latest(
     Ok(KnowledgeVersionRepository::builder()
         .connection(transaction)
         .build()
-        .by_number(&entry.id.to_string(), entry.latest_version)
+        .by_number(
+            &entry.id.to_string(),
+            entry.latest_version.ok_or(KnowledgeError::NotFound)?,
+        )
         .await?)
 }
 
@@ -503,6 +520,23 @@ async fn entry_in_space(
         .ok_or(KnowledgeError::NotFound)?;
     if entry.deleted_at.is_some() && caller.agent_name.is_some() {
         return Err(KnowledgeError::NotFound);
+    }
+    if entry.latest_version.is_none() {
+        if entry.deleted_at.is_some() || caller.agent_name.is_some() {
+            return Err(KnowledgeError::NotFound);
+        }
+        return Ok(KnowledgeEntry {
+            id: entry.id.to_string(),
+            key: format_key(KeyKind::Knowledge, entry.number),
+            name: entry.name,
+            version: None,
+            kind: None,
+            state: KnowledgeEntryState::Proposed,
+            summary: None,
+            content: None,
+            applied_by: None,
+            applied_at: None,
+        });
     }
     let version = latest(handle.transaction(), &entry).await?;
     named_entry(&caller.tenant_id, handle, entry, version).await

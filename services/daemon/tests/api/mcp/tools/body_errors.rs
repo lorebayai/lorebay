@@ -5,7 +5,7 @@ use crate::helpers::{
     NEWEST_VERSION, Server, assert_problem, authorize_for, call_error, create_space, invoke,
     knowledge_key, list_page, request, task_key, with_message,
 };
-use crate::person_requests::helpers::{requests_path, submit_path};
+use crate::person_requests::helpers::{batch, requests_path, submit_path};
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 
 const MALFORMED: (StatusCode, &str) = (StatusCode::BAD_REQUEST, "validation.malformed");
@@ -288,7 +288,7 @@ async fn request_errors(
     let error = call_error(server, agent, "create_request", arguments.clone()).await;
     assert_eq!(error["message"], "Bad Request");
     for (caller, body) in [(agent, web_names(&arguments)), (person, web_names(&body))] {
-        let response = request(server, caller, Method::POST, &submit_path(), body).await;
+        let response = request(server, caller, Method::POST, &submit_path(), batch(body)).await;
         let problem = assert_problem(response, status, code).await;
         if status == StatusCode::UNPROCESSABLE_ENTITY {
             assert_eq!(

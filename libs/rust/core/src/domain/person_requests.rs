@@ -1,26 +1,34 @@
-use super::people::people_names;
-use std::slice::from_ref;
-
-use lorebay_types::Secret;
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, IntoActiveModel};
 use serde::Serialize;
+use std::slice::from_ref;
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use lorebay_types::Secret;
 
 use crate::domain::stored::{require_stored_id, stored_time, wire_time};
-use crate::entity::{space, space_person_request as person_request};
-use crate::operation::OperationAccess;
-use crate::operation::object_refs;
-use crate::repository::{KnowledgeRepository, PersonRequestRepository, SpaceRepository};
+use crate::entity::{
+    space, space_knowledge as entry, space_knowledge_proposal as proposal,
+    space_person_request as person_request, space_task,
+};
+use crate::events::KNOWLEDGE_PROPOSED;
+use crate::operation::{OperationAccess, object_refs};
+use crate::repository::{
+    KnowledgeProposalRepository, KnowledgeRepository, PersonRequestRepository, SpaceRepository,
+    TaskRepository,
+};
 use crate::{
     CallTarget, Caller, LibraryState, OperationHandle, Refs, TargetKind, Write, WriteOperation,
 };
 
 use super::id::{encode_task_id, primary_key};
 use super::key::{ItemRef, KeyKind, format_key};
-use super::person_request_list::{PersonRequestListItem, named_items};
-use super::space_access::{READ_ROLES, SpaceAccessError, WRITE_ROLES, check_space};
+use super::knowledge::{ensure_name_available, insert_entry};
+use super::person_request_list::{PersonRequestListItem, RequestProjectionMode, project_requests};
+use super::request_routing::{lock_request_space, next_leads};
+use super::space_access::{READ_ROLES, SpaceAccessError, WRITE_ROLES, check_space, tenant_space};
 use super::spaces::{SpaceIdentity, space_identity};
-use super::task_access::{TaskAction, check_task};
+use super::task_access::{TaskAction, check_task, resolve_task};
 use super::time::now_millis;
 use super::{KnowledgeError, PersonRequestContent, PersonRequestError, PersonRequestSource};
 
@@ -29,14 +37,10 @@ use super::{KnowledgeError, PersonRequestContent, PersonRequestError, PersonRequ
 pub struct PersonRequest {
     #[serde(flatten)]
     pub details: PersonRequestListItem,
-    pub new_content: Option<String>,
     pub from_task_id: Option<Secret<String>>,
     pub from_task_key: Option<String>,
-    pub base_version: Option<i64>,
     pub decided_by: Option<String>,
     pub decided_at: Option<i64>,
-    pub reject_reason: Option<String>,
-    pub base_name: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -44,6 +48,7 @@ pub struct PersonRequest {
 pub struct SubmittedPersonRequest {
     #[serde(flatten)]
     pub person_request: PersonRequest,
+    pub proposal_ids: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task_title: Option<String>,
 }
@@ -54,8 +59,10 @@ pub async fn submit_person_request(
     source: PersonRequestSource<'_>,
     content: PersonRequestContent,
 ) -> Result<SubmittedPersonRequest, PersonRequestError> {
-    let (request, _) = submit_request(write, caller, source, content).await?;
-    Ok(request)
+    submit_person_requests(write, caller, source, vec![content])
+        .await?
+        .pop()
+        .ok_or(PersonRequestError::EmptyBatch)
 }
 
 pub async fn submit_person_request_with_space(
@@ -64,9 +71,17 @@ pub async fn submit_person_request_with_space(
     source: PersonRequestSource<'_>,
     content: PersonRequestContent,
 ) -> Result<(SubmittedPersonRequest, SpaceIdentity), PersonRequestError> {
-    let (request, space_id) = submit_request(write, caller, source, content).await?;
-    let space = space_identity(write.transaction(), &space_id).await?;
-    Ok((request, space))
+    let request = submit_person_request(write, caller, source, content).await?;
+    let space = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .space_of(&caller.tenant_id, &request.person_request.details.id)
+        .await?
+        .ok_or(PersonRequestError::NotFound)?;
+    Ok((
+        request,
+        space_identity(write.transaction(), &space.to_string()).await?,
+    ))
 }
 
 pub async fn read_person_request(
@@ -100,82 +115,262 @@ pub async fn read_person_request_by_id(
             caller,
             "get_request",
             CallTarget::Object(TargetKind::Request, request_id),
+            async |handle| read_request_in_tenant(handle, caller, request_id).await,
+        )
+        .await
+}
+
+/// Reads a proposal's actual parent for callers retaining the child identity, including idempotent submissions.
+pub async fn read_person_request_by_proposal_id(
+    state: &LibraryState,
+    caller: &Caller,
+    proposal_id: &str,
+) -> Result<(PersonRequest, SpaceIdentity), PersonRequestError> {
+    state
+        .run_read(
+            caller,
+            "get_request",
+            CallTarget::Object(TargetKind::KnowledgeProposal, proposal_id),
             async |handle| {
-                handle
-                    .check_live_tenant(&caller.tenant_id)
-                    .await
-                    .map_err(SpaceAccessError::from)?;
-                let space = PersonRequestRepository::builder()
+                let child = KnowledgeProposalRepository::builder()
                     .connection(handle.transaction())
                     .build()
-                    .space_of(&caller.tenant_id, request_id)
+                    .by_id(proposal_id)
                     .await?
                     .ok_or(PersonRequestError::NotFound)?;
-                request_in_space(handle, caller, &space.to_string(), ItemRef::Id(request_id))
-                    .await
-                    .map_err(unknown_request)
+                read_request_in_tenant(handle, caller, &child.request_id.to_string()).await
             },
         )
         .await
 }
 
-async fn submit_request(
+async fn read_request_in_tenant(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    request_id: &str,
+) -> Result<(PersonRequest, SpaceIdentity), PersonRequestError> {
+    handle
+        .check_live_tenant(&caller.tenant_id)
+        .await
+        .map_err(SpaceAccessError::from)?;
+    let space = PersonRequestRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .space_of(&caller.tenant_id, request_id)
+        .await?
+        .ok_or(PersonRequestError::NotFound)?;
+    request_in_space(handle, caller, &space.to_string(), ItemRef::Id(request_id))
+        .await
+        .map_err(unknown_request)
+}
+
+pub async fn submit_person_requests(
     write: &mut Write<'_>,
     caller: &Caller,
     source: PersonRequestSource<'_>,
-    content: PersonRequestContent,
-) -> Result<(SubmittedPersonRequest, String), PersonRequestError> {
+    contents: Vec<PersonRequestContent>,
+) -> Result<Vec<SubmittedPersonRequest>, PersonRequestError> {
+    let operation = WriteOperation::SubmitPersonRequest;
     write
-        .begin_operation(
-            caller,
-            WriteOperation::SubmitPersonRequest,
-            call_target(source),
-        )
+        .begin_operation(caller, operation, call_target(source))
         .await??;
-    let wait = matches!(source, PersonRequestSource::WaitingTask(_));
-    let (space_id, task) = submission_space(write, caller, source).await?;
-    let mut model = proposed_model(write.transaction(), caller, &space_id, content).await?;
-    model.from_task_id = task
-        .as_ref()
-        .map(|(id, _)| require_stored_id(id))
-        .transpose()?;
-    model.number = SpaceRepository::builder()
-        .connection(write.transaction())
+    if contents.is_empty() {
+        return Err(PersonRequestError::EmptyBatch);
+    }
+    let (space, task) = submission_space(write, caller, source).await?;
+    let task_id = task.as_ref().map(|task| task.id);
+    let batches = prepare_batches(write, caller, &space, task_id, contents).await?;
+    persist_batches(write.transaction(), &batches).await?;
+    let mut rows = Vec::new();
+    let mut selected = Vec::new();
+    let mut records = Vec::new();
+    for batch in batches {
+        let parent = batch.parent;
+        let ids: Vec<_> = batch
+            .proposals
+            .iter()
+            .map(|proposal| proposal.id.to_string())
+            .collect();
+        let refs = submission_refs(write, caller, &parent, source).await?;
+        records.push((batch.opened, refs));
+        rows.push(parent);
+        selected.push(ids);
+    }
+    let results = project_submissions(write, caller, &rows, selected, task.as_ref()).await?;
+    for (opened, refs) in records {
+        if opened {
+            write.record(WriteOperation::SubmitPersonRequest, &caller.tenant_id, refs);
+        } else {
+            write.record_kind(
+                WriteOperation::SubmitPersonRequest,
+                KNOWLEDGE_PROPOSED,
+                &caller.tenant_id,
+                refs,
+            );
+        }
+    }
+    Ok(results)
+}
+
+async fn prepare_batches(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &str,
+    task_id: Option<Uuid>,
+    contents: Vec<PersonRequestContent>,
+) -> Result<Vec<PreparedBatch>, PersonRequestError> {
+    let parents = submission_parents(write, caller, space, task_id, contents.len()).await?;
+    let entries = lock_targets(write.transaction(), space, &contents).await?;
+    let mut contents = contents.into_iter();
+    let mut batches = Vec::new();
+    for parent in parents {
+        let count = if caller.agent_name.is_some() {
+            contents.len()
+        } else {
+            1
+        };
+        let batch = contents.by_ref().take(count).collect();
+        batches.push(prepare_batch(write, caller, parent, batch, &entries).await?);
+    }
+    Ok(batches)
+}
+
+async fn persist_batches(
+    transaction: &DatabaseTransaction,
+    batches: &[PreparedBatch],
+) -> Result<(), PersonRequestError> {
+    let parents = batches
+        .iter()
+        .filter(|batch| batch.opened)
+        .map(|batch| batch.parent.clone().into_active_model())
+        .collect();
+    let proposals = batches
+        .iter()
+        .flat_map(|batch| &batch.proposals)
+        .cloned()
+        .map(IntoActiveModel::into_active_model)
+        .collect();
+    PersonRequestRepository::builder()
+        .connection(transaction)
         .build()
-        .take_number(&space_id, space::Column::NextPersonRequestNumber)
+        .insert_many(parents)
         .await?;
-    let number = model.number;
-    let task_refs = if wait && let Some((id, _)) = &task {
-        Some(wait_for_request(write, caller, id, &model.id.to_string(), number).await?)
+    KnowledgeProposalRepository::builder()
+        .connection(transaction)
+        .build()
+        .insert_many(proposals)
+        .await?;
+    Ok(())
+}
+
+async fn project_submissions(
+    write: &Write<'_>,
+    caller: &Caller,
+    rows: &[person_request::Model],
+    selected: Vec<Vec<String>>,
+    task: Option<&space_task::Model>,
+) -> Result<Vec<SubmittedPersonRequest>, PersonRequestError> {
+    Ok(
+        project_requests(write.handle(), caller, rows, RequestProjectionMode::Full)
+            .await?
+            .into_iter()
+            .zip(selected)
+            .map(|(details, proposal_ids)| SubmittedPersonRequest {
+                person_request: PersonRequest {
+                    details,
+                    from_task_id: task.map(|task| encode_task_id(task.random_id).into()),
+                    from_task_key: task.map(|task| format_key(KeyKind::Task, task.number)),
+                    // Submissions only project open parents.
+                    decided_by: None,
+                    decided_at: None,
+                },
+                proposal_ids,
+                task_title: task.map(|task| task.title.clone()),
+            })
+            .collect(),
+    )
+}
+
+async fn submission_parents(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &str,
+    task_id: Option<Uuid>,
+    count: usize,
+) -> Result<Vec<person_request::Model>, PersonRequestError> {
+    let requests = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let existing = if caller.agent_name.is_some()
+        && let Some(task) = task_id
+    {
+        requests.open_task(task).await?
     } else {
         None
     };
-    let mut refs = vec![object_refs("request", model.id, Some(model.space_id))];
-    refs.extend(task_refs);
-    PersonRequestRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .insert(model.into_active_model())
-        .await?;
-    let result = person_request_result(
-        &caller.tenant_id,
-        write.handle(),
-        &space_id,
-        ItemRef::Key(number),
-    )
-    .await?;
-    write.record(WriteOperation::SubmitPersonRequest, &caller.tenant_id, refs);
-    Ok((
-        SubmittedPersonRequest {
-            person_request: result,
-            task_title: task.map(|(_, title)| title),
-        },
-        space_id,
-    ))
+    let mut parents = Vec::new();
+    if let Some(parent) = existing {
+        parents.push(
+            requests
+                .locked(space, ItemRef::Id(&parent.id.to_string()))
+                .await?
+                .ok_or(PersonRequestError::NotFound)?,
+        );
+    } else {
+        let count = if caller.agent_name.is_some() {
+            1
+        } else {
+            count
+        };
+        for lead in next_leads(
+            write.transaction(),
+            &caller.tenant_id,
+            require_stored_id(space)?,
+            count,
+        )
+        .await?
+        {
+            parents.push(new_parent(caller, space, task_id, lead)?);
+        }
+    }
+    Ok(parents)
+}
+
+async fn prepare_batch(
+    write: &Write<'_>,
+    caller: &Caller,
+    mut parent: person_request::Model,
+    contents: Vec<PersonRequestContent>,
+    entries: &[entry::Model],
+) -> Result<PreparedBatch, PersonRequestError> {
+    let opened = parent.number == 0;
+    // The existing counter allocator reserves each parent number before its child identities.
+    if opened {
+        parent.number = SpaceRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .take_number(
+                &parent.space_id.to_string(),
+                space::Column::NextPersonRequestNumber,
+            )
+            .await?;
+    }
+    let mut models = Vec::new();
+    // Creates use insert_entry to reserve their K-key and expose each reserved path to the next item.
+    for content in contents {
+        let proposal =
+            proposed_model(write.transaction(), caller, &parent, content, entries).await?;
+        models.push(proposal);
+    }
+    Ok(PreparedBatch {
+        parent,
+        proposals: models,
+        opened,
+    })
 }
 
 pub(super) async fn person_request_result(
-    tenant: &str,
+    caller: &Caller,
     handle: OperationHandle<'_>,
     space: &str,
     item: ItemRef<'_>,
@@ -186,46 +381,34 @@ pub(super) async fn person_request_result(
         .read(space, item)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
-    let names = people_names(
-        handle.transaction(),
-        tenant,
-        &[
-            Some(row.model.requested_by.to_string()),
-            row.model.decided_by.map(|id| id.to_string()),
-            row.model.revised_by.map(|id| id.to_string()),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>(),
-    )
-    .await?;
-    let details = named_items(from_ref(&row), &names, handle.transaction())
+    let details = project_requests(handle, caller, from_ref(&row), RequestProjectionMode::Full)
         .await?
         .pop()
-        .ok_or_else(|| anyhow::anyhow!("Request is missing"))?;
-    let decided_by = row
-        .model
-        .decided_by
-        .as_ref()
-        .map(|id| {
-            names
-                .get(&id.to_string())
-                .cloned()
-                .ok_or_else(|| anyhow::anyhow!("Person name is missing"))
-        })
-        .transpose()?;
+        .ok_or(PersonRequestError::NotFound)?;
+    let task = if let Some(task) = row.from_task_id {
+        TaskRepository::builder()
+            .connection(handle.transaction())
+            .build()
+            .by_id(&task.to_string())
+            .await?
+    } else {
+        None
+    };
+    let decided_by = if let Some(id) = row.decided_by {
+        super::people::people_names(handle.transaction(), &caller.tenant_id, &[id.to_string()])
+            .await?
+            .remove(&id.to_string())
+    } else {
+        None
+    };
     Ok(PersonRequest {
         details,
-        new_content: row.model.new_content,
-        from_task_id: row.task_random_id.map(|id| encode_task_id(id).into()),
-        from_task_key: row
-            .task_number
-            .map(|number| format_key(KeyKind::Task, number)),
-        base_version: row.model.base_version,
+        from_task_id: task
+            .as_ref()
+            .map(|task| encode_task_id(task.random_id).into()),
+        from_task_key: task.map(|task| format_key(KeyKind::Task, task.number)),
         decided_by,
-        decided_at: row.model.decided_at.map(wire_time),
-        reject_reason: row.model.reject_reason,
-        base_name: row.model.base_name,
+        decided_at: row.decided_at.map(wire_time),
     })
 }
 
@@ -233,71 +416,124 @@ async fn submission_space(
     write: &Write<'_>,
     caller: &Caller,
     source: PersonRequestSource<'_>,
-) -> Result<(String, Option<(String, String)>), PersonRequestError> {
+) -> Result<(String, Option<space_task::Model>), PersonRequestError> {
     match source {
         PersonRequestSource::Space(key) => {
-            let space = check_space(write.access(), caller, key, WRITE_ROLES).await?;
-            caller.person()?;
+            let space = lock_request_space(write, caller, key, WRITE_ROLES).await?;
             Ok((space.space.id.to_string(), None))
         }
         PersonRequestSource::Task(target) | PersonRequestSource::WaitingTask(target) => {
-            caller.agent()?;
+            let path = if let Some(path) = target.path_space {
+                Some(tenant_space(write.transaction(), caller, path).await?.0)
+            } else {
+                None
+            };
+            let observed = resolve_task(write.transaction(), caller, path.as_ref(), target.task_id)
+                .await?
+                .filter(|task| path.as_ref().is_none_or(|space| task.space_id == space.id))
+                .ok_or(super::TaskAccessError::NotFound)?;
+            lock_request_space(write, caller, &observed.space_id.to_string(), WRITE_ROLES).await?;
             let task = check_task(
                 write.access(),
                 caller,
                 target.check(TaskAction::SubmitPersonRequest),
             )
             .await?;
-            Ok((
-                task.space_id.to_string(),
-                Some((task.id.to_string(), task.title)),
-            ))
+            Ok((task.space_id.to_string(), Some(task)))
         }
     }
+}
+
+fn new_parent(
+    caller: &Caller,
+    space: &str,
+    task: Option<Uuid>,
+    lead: Option<Uuid>,
+) -> Result<person_request::Model, PersonRequestError> {
+    Ok(person_request::Model {
+        id: primary_key(),
+        space_id: require_stored_id(space)?,
+        number: 0,
+        requested_by: require_stored_id(&caller.person_id)?,
+        requester_agent_name: caller.agent_name.clone(),
+        from_task_id: task,
+        open_task_id: task.filter(|_| caller.agent_name.is_some()),
+        waits_on: lead,
+        status: "pending".to_owned(),
+        decided_by: None,
+        decided_at: None,
+        created_at: stored_time(now_millis()?)?,
+    })
+}
+
+async fn lock_targets(
+    transaction: &DatabaseTransaction,
+    space: &str,
+    contents: &[PersonRequestContent],
+) -> Result<Vec<entry::Model>, PersonRequestError> {
+    let targets: Vec<_> = contents
+        .iter()
+        .filter_map(|content| match content {
+            PersonRequestContent::Change(target, _) | PersonRequestContent::Delete(target) => {
+                Some(target)
+            }
+            PersonRequestContent::Create(_) => None,
+        })
+        .collect();
+    if targets.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(KnowledgeRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_targets(space, &targets)
+        .await?)
 }
 
 async fn proposed_model(
     transaction: &DatabaseTransaction,
     caller: &Caller,
-    space: &str,
+    parent: &person_request::Model,
     content: PersonRequestContent,
-) -> Result<person_request::Model, PersonRequestError> {
-    let (action, target, name, summary, content) = match content {
-        PersonRequestContent::Create(input) => (
-            "create",
-            None,
-            Some(input.name),
-            Some(input.summary),
-            Some(input.content),
-        ),
+    entries: &[entry::Model],
+) -> Result<proposal::Model, PersonRequestError> {
+    let (action, entry, name, summary, content) = match content {
+        PersonRequestContent::Create(input) => {
+            ensure_name_available(transaction, &parent.space_id.to_string(), &input.name, None)
+                .await?;
+            let entry =
+                insert_entry(transaction, &parent.space_id.to_string(), &input.name, None).await?;
+            (
+                "create",
+                entry,
+                Some(input.name),
+                Some(input.summary),
+                Some(input.content),
+            )
+        }
         PersonRequestContent::Change(target, changes) => (
             "change",
-            Some(target),
+            target_entry(&target, entries)?,
             changes.name,
             changes.summary,
             changes.content,
         ),
-        PersonRequestContent::Delete(target) => ("delete", Some(target), None, None, None),
+        PersonRequestContent::Delete(target) => {
+            ("delete", target_entry(&target, entries)?, None, None, None)
+        }
     };
-    let entry = match target {
-        Some(target) => Some(
-            KnowledgeRepository::builder()
-                .connection(transaction)
-                .build()
-                .target(space, &target, false)
-                .await?
-                .ok_or(KnowledgeError::NotFound)?,
-        ),
-        None => None,
-    };
-    Ok(person_request::Model {
+    Ok(proposal::Model {
         id: primary_key(),
-        space_id: require_stored_id(space)?,
-        number: 0,
+        space_id: parent.space_id,
+        request_id: parent.id,
         action: action.to_owned(),
-        knowledge_id: entry.as_ref().map(|entry| entry.id),
-        base_version: entry.as_ref().map(|entry| entry.latest_version),
-        base_name: entry.map(|entry| entry.name),
+        knowledge_id: entry.id,
+        base_version: if action == "create" {
+            None
+        } else {
+            entry.latest_version
+        },
+        base_name: (action != "create").then_some(entry.name),
         revision: 1,
         reviser_agent_name: None,
         revised_by: None,
@@ -307,7 +543,6 @@ async fn proposed_model(
         new_content: content,
         requested_by: require_stored_id(&caller.person_id)?,
         requester_agent_name: caller.agent_name.clone(),
-        from_task_id: None,
         status: "pending".to_owned(),
         decided_by: None,
         decided_at: None,
@@ -316,13 +551,33 @@ async fn proposed_model(
     })
 }
 
+fn target_entry(
+    target: &super::KnowledgeTarget,
+    entries: &[entry::Model],
+) -> Result<entry::Model, PersonRequestError> {
+    entries
+        .iter()
+        .find(|entry| {
+            target
+                .name
+                .as_ref()
+                .is_some_and(|name| entry.name_key.as_ref() == Some(&name.to_lowercase()))
+                || target.key.as_ref().is_some_and(|key| {
+                    *key == entry.id.to_string()
+                        || *key == format_key(KeyKind::Knowledge, entry.number)
+                })
+        })
+        .cloned()
+        .ok_or(KnowledgeError::NotFound.into())
+}
+
 async fn wait_for_request(
     write: &Write<'_>,
     caller: &Caller,
     task_id: &str,
     request_id: &str,
     number: i64,
-) -> Result<Refs, PersonRequestError> {
+) -> Result<Option<Refs>, PersonRequestError> {
     let repository = crate::repository::TaskRepository::builder()
         .connection(write.transaction())
         .build();
@@ -330,6 +585,9 @@ async fn wait_for_request(
         .lock_by_id(task_id)
         .await?
         .ok_or(super::TaskAccessError::NotFound)?;
+    if task.state == "waiting" && task.waiting_request_id == Some(require_stored_id(request_id)?) {
+        return Ok(None);
+    }
     if task.state != "working" {
         return Err(super::TaskAccessError::StateInvalid(task.state).into());
     }
@@ -345,7 +603,7 @@ async fn wait_for_request(
     repository
         .update(task.into_active_model().reset_all())
         .await?;
-    Ok(refs)
+    Ok(Some(refs))
 }
 
 fn call_target(source: PersonRequestSource<'_>) -> CallTarget<'_> {
@@ -365,8 +623,7 @@ async fn request_in_space(
 ) -> Result<(PersonRequest, SpaceIdentity), PersonRequestError> {
     let access = OperationAccess::Read(handle);
     let space = check_space(access, caller, space, READ_ROLES).await?;
-    let request =
-        person_request_result(&caller.tenant_id, handle, &space.space.id.to_string(), item).await?;
+    let request = person_request_result(caller, handle, &space.space.id.to_string(), item).await?;
     Ok((request, space.into()))
 }
 
@@ -376,4 +633,36 @@ pub(super) fn unknown_request(error: PersonRequestError) -> PersonRequestError {
         PersonRequestError::Access(SpaceAccessError::NotFound) => PersonRequestError::NotFound,
         error => error,
     }
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct PreparedBatch {
+    parent: person_request::Model,
+    proposals: Vec<proposal::Model>,
+    opened: bool,
+}
+
+async fn submission_refs(
+    write: &Write<'_>,
+    caller: &Caller,
+    parent: &person_request::Model,
+    source: PersonRequestSource<'_>,
+) -> Result<Vec<Refs>, PersonRequestError> {
+    let mut refs = vec![object_refs("request", parent.id, Some(parent.space_id))];
+    if matches!(source, PersonRequestSource::WaitingTask(_))
+        && let Some(task) = parent.from_task_id
+    {
+        refs.extend(
+            wait_for_request(
+                write,
+                caller,
+                &task.to_string(),
+                &parent.id.to_string(),
+                parent.number,
+            )
+            .await?,
+        );
+    }
+    Ok(refs)
 }

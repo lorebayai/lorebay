@@ -1421,10 +1421,12 @@ impl DatabaseTransactions for RecordingTransactions {
                 .iter()
                 .map(|record| OperationWriteRecord {
                     operation: record.operation,
+                    event_kind: record.event_kind,
                     caller: record.caller.cloned(),
                     scope: record.scope.clone(),
                     space_id: record.space_id.clone(),
                     refs: record.refs.to_vec(),
+                    metadata: record.metadata.clone(),
                 })
                 .collect();
             self.records

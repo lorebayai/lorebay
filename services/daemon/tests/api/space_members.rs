@@ -240,20 +240,20 @@ async fn change_space_member_role_fails_when_admin_changes_another_admin() {
         )
         .await;
     }
-    for (username, role) in [("alice", "admin"), ("bob", "owner")] {
-        assert_problem(
-            mutation(&server, &owner, Method::PATCH, username, role).await,
-            StatusCode::FORBIDDEN,
-            "access.role_not_allowed",
-        )
-        .await;
-    }
+    assert_problem(
+        mutation(&server, &owner, Method::PATCH, "alice", "admin").await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
     assert_target_role(&server, &owner, "alice", "owner").await;
     assert_target_role(&server, &owner, "bob", "admin").await;
     assert_target_role(&server, &owner, "carol", "admin").await;
     assert_target_role(&server, &owner, "dave", "contributor").await;
     change(&server, &owner, "carol", "viewer").await;
     assert_target_role(&server, &owner, "carol", "viewer").await;
+    change(&server, &owner, "bob", "owner").await;
+    assert_target_role(&server, &owner, "bob", "owner").await;
     server.stop().await;
 }
 

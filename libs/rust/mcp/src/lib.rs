@@ -8,10 +8,10 @@ use axum::extract::Request;
 use axum::http::{StatusCode, header, request::Parts};
 use axum::response::{IntoResponse, Response};
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, CustomRequest, CustomResult,
-    ErrorCode, Implementation, ListResourcesResult, ListToolsResult, PaginatedRequestParams,
-    ProtocolVersion, ReadResourceRequestParams, ReadResourceResponse, ServerCapabilities,
-    ServerConfig,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, CustomRequest,
+    CustomResult, ErrorCode, Implementation, ListResourcesResult, ListToolsResult,
+    PaginatedRequestParams, ProtocolVersion, ReadResourceRequestParams, ReadResourceResponse,
+    ServerCapabilities, ServerConfig,
 };
 use rmcp::service::RequestContext;
 use rmcp::transport::streamable_http_server::session::never::NeverSessionManager;
@@ -24,7 +24,7 @@ use url::Url;
 
 use lorebay_core::{
     Caller, FileStreams, KNOWLEDGE_FIELDS_MAX_JSON_BYTES, KNOWLEDGE_NAME_MAX_CHARACTERS,
-    LibraryState,
+    LibraryState, request_arrivals,
 };
 use lorebay_types::Released;
 
@@ -122,10 +122,11 @@ impl ServerHandler for McpServer {
         {
             return Ok(ToolError::feature_unsupported(surface).into_result().into());
         }
-        let result = match self.run(tool, caller, request).await {
+        let result = match self.run(tool, caller.clone(), request).await {
             Ok(result) => result,
             Err(error) => {
-                if error.is_timeout()
+                let timed_out = error.is_timeout();
+                if timed_out
                     && let Some(timeout) = context
                         .extensions
                         .get::<Parts>()
@@ -133,9 +134,13 @@ impl ServerHandler for McpServer {
                 {
                     timeout.0.store(true, Ordering::Relaxed);
                 }
+                if timed_out {
+                    return Ok(error.into_result().into());
+                }
                 error.into_result()
             }
         };
+        let result = self.with_arrivals(&caller, result).await?;
         Ok(result.into())
     }
 
@@ -184,6 +189,48 @@ impl ServerHandler for McpServer {
 }
 
 impl McpServer {
+    async fn with_arrivals(
+        &self,
+        caller: &Caller,
+        mut result: CallToolResult,
+    ) -> Result<CallToolResult, ErrorData> {
+        let arrivals = match request_arrivals(&self.state, caller).await {
+            Ok(arrivals) => arrivals,
+            Err(error) => {
+                tracing::warn!(%error, "Could not attach request arrivals");
+                return Ok(result);
+            }
+        };
+        if arrivals.is_empty() {
+            return Ok(result);
+        }
+        let words = arrivals
+            .iter()
+            .map(|arrival| arrival.words.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let arrived = serde_json::json!({"items":arrivals});
+        if let Some(content) = result
+            .structured_content
+            .as_mut()
+            .and_then(Value::as_object_mut)
+        {
+            content.insert("arrived".to_owned(), arrived.clone());
+        }
+        if let Some(ContentBlock::Text(text)) = result.content.first_mut()
+            && let Ok(Value::Object(mut object)) = serde_json::from_str::<Value>(&text.text)
+        {
+            object.insert("arrived".to_owned(), arrived);
+            text.text = serde_json::to_string(&object).map_err(|_| {
+                ErrorData::internal_error("Cannot serialize request arrivals", None)
+            })?;
+        }
+        result
+            .content
+            .push(ContentBlock::text(format!("Arrived\n{words}")));
+        Ok(result)
+    }
+
     async fn run(
         &self,
         tool: &RegisteredTool,

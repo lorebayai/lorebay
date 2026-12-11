@@ -1,13 +1,12 @@
 use std::collections::BTreeMap;
-use std::slice::from_ref;
 
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, FixedOffset};
 use lorebay_core::{
     Caller, LibraryState, NewTenant, OperationWriteRecord, Person, PersonDetails, RecordRef, Refs,
     TenantDetails, TenantKind, TenantSlug, Write, WriteOperation, WriteScope, add_person,
-    add_person_as, create_tenant, delete_memberships_by_accounts, lock_tenant_for_person_change,
-    people_in_tenant, person_by_id, remove_person,
+    add_person_as, create_tenant, lock_tenant_for_person_change, people_in_tenant, person_by_id,
+    remove_person,
 };
 use lorebay_database::Database;
 use lorebay_types::unix_millis;
@@ -441,7 +440,6 @@ pub(super) async fn remove_credentials(
     person: &Person,
     account: Uuid,
 ) -> Result<()> {
-    delete_memberships_by_accounts(transaction, &person.tenant_id, from_ref(&person.id)).await?;
     delete_tenant_credentials(
         transaction,
         require_stored_id(&person.tenant_id)?,

@@ -5,7 +5,7 @@ pub(crate) use knowledge_version::{KnowledgeVersionRepository, KnowledgeVersionR
 pub(crate) use member::{MemberRecord, MemberRepository, RosterAfter};
 pub(crate) use person::PersonRepository;
 pub(crate) use person_request::{
-    PersonRequestAfter, PersonRequestListRequest, PersonRequestRepository, PersonRequestRow,
+    PersonRequestAfter, PersonRequestListRequest, PersonRequestRepository,
 };
 pub(crate) use space::SpaceRepository;
 pub(crate) use space_slug::SpaceSlugRepository;
@@ -17,6 +17,8 @@ pub(crate) use tenant_slug::TenantSlugRepository;
 mod agent_file;
 mod checkpoint;
 mod knowledge;
+mod knowledge_proposal;
+pub(crate) use knowledge_proposal::KnowledgeProposalRepository;
 mod knowledge_version;
 mod member;
 mod person;
@@ -27,3 +29,8 @@ mod task;
 mod task_result;
 mod tenant;
 mod tenant_slug;
+
+mod request_assignment;
+mod request_rotation;
+pub(crate) use request_assignment::RequestAssignmentRepository;
+pub(crate) use request_rotation::RequestRotationRepository;
