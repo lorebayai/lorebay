@@ -189,7 +189,7 @@ pub async fn assert_viewer_reads_knowledge(server: &Server, space: &str, entry: 
 
 pub async fn assert_content_file_limits(server: &Server, space: &str, path: &Path) {
     for bytes in [
-        vec![0; 1024 * 1024],
+        vec![b'x'; 1024 * 1024],
         vec![b'x'; 1024 * 1024 + 1],
         Vec::new(),
     ] {
@@ -223,7 +223,7 @@ pub async fn assert_content_file_limits(server: &Server, space: &str, path: &Pat
             assert_success(&shown);
             assert!(shown.stderr.is_empty());
             let text = String::from_utf8(shown.stdout).unwrap();
-            assert!(text.contains(&format!("Content: {}\n", "\\u{0}".repeat(bytes.len()))));
+            assert!(text.contains(&format!("Content: {}\n", "x".repeat(bytes.len()))));
         } else {
             assert_knowledge_error(&output, "json", "validation.failed");
         }

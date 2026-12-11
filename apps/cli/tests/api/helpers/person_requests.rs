@@ -420,7 +420,7 @@ pub async fn propose_rollback(server: &Server, space: &str) -> (Value, Value) {
 
 async fn assert_person_request_file_limits(server: &Server, space: &str, path: &Path) {
     for bytes in [
-        vec![0; 1024 * 1024],
+        vec![b'x'; 1024 * 1024],
         vec![b'x'; 1024 * 1024 + 1],
         Vec::new(),
     ] {

@@ -353,7 +353,7 @@ async fn server_failure_escapes_control_characters_in_human_output() {
         if mode == "human" {
             assert_eq!(
                 output.stderr,
-                b"validation.failed (exit 2): Refused\\n\\u{1b}[31m: Detail\\n\\t\\r\\u{7}\\u{202e}\n"
+                b"validation.failed (exit 2): Refused\\n\\u{1b}[31m: Detail\\n\\t\\r\\u{0}\\u{7}\\u{202e}\n"
             );
         } else {
             assert_eq!(
@@ -803,7 +803,7 @@ fn change_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> io::
 
 fn control_character_error() -> Value {
     json!({"detail":"Refused\n\u{1b}[31m", "status":422, "code":"validation.failed", "exit_code":2,
-        "errors":[{"field":"cursor", "detail":"Detail\n\t\r\u{7}\u{202e}"}]})
+        "errors":[{"field":"cursor", "detail":"Detail\n\t\r\u{0}\u{7}\u{202e}"}]})
 }
 
 fn take_fault(fault: &AtomicU8, value: u8) -> bool {
