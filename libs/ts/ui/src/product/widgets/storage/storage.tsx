@@ -94,6 +94,7 @@ export type StorageProps = Omit<
   onTrimOlderVersions?: () => void;
   /** Nothing stored can be trimmed. */
   trimDisabled?: boolean;
+  /** Drawn only with a limit. */
   limitLineEnd?: ReactNode;
   footer?: ReactNode;
   seeAll?:
@@ -113,6 +114,8 @@ function PartsFigure({
 }) {
   const unit = (gb: number) => formatStorage(gb, limitGb);
   const rows = parts.map(({ id, label, gb }) => ({ id, label, value: gb }));
+  // BarList's default scale never drops below 1, which would shrink a small space's bars.
+  const largestGb = Math.max(...parts.map(({ gb }) => gb));
   return (
     <Figure
       className={styles.chart}
@@ -124,7 +127,7 @@ function PartsFigure({
         unit,
       })}
     >
-      <BarList name={partsName} rows={rows} unit={unit} />
+      <BarList name={partsName} rows={rows} unit={unit} max={largestGb} />
     </Figure>
   );
 }
@@ -178,7 +181,7 @@ function ProjectionFigure({
       }
       continuation={
         hasProjection
-          ? `Projected at ${formatStorage(perWeekGb)} a week.`
+          ? `Projected at ${perWeekGb < 0 ? "-" : ""}${formatStorage(Math.abs(perWeekGb))} a week.`
           : undefined
       }
       legend={
