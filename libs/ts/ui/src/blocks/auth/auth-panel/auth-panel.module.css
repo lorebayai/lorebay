@@ -149,6 +149,10 @@
   gap: var(--space-lg);
 }
 
+.content:empty {
+  display: none;
+}
+
 .fields {
   --auth-panel-fields-gap: var(--space-xs);
 

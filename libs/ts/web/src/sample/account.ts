@@ -73,6 +73,18 @@ export const accountProviders = {
   },
 } as const;
 
+export const accountProviderLogos = Object.fromEntries(
+  Object.values(accountProviders).map(({ id, logo }) => [id, logo]),
+);
+
+export const sixProviders = [
+  ...Object.values(accountProviders),
+  { id: "staff", name: "Rowanfield staff" },
+  { id: "lab", name: "Example Lab" },
+  { id: "partners", name: "Example Partners" },
+  { id: "foundation", name: "Example Foundation for Regional Research" },
+];
+
 export const setupData: AuthenticatorSetup = {
   codeRule: authenticatorCodeRule,
   key: "JBSWY3DPEHPK3PXP",

@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
+import type { AuthChallenge } from "../../views/account/accounts/sign-up/account-parts";
 import { passwordRule } from "../../views/account/accounts/sign-up/account-validation";
 import {
   SignInConfirmationSentView,
@@ -17,6 +18,7 @@ import {
   openAuthEntry,
   refusalNotice,
   useEntryDraft,
+  usePressedAction,
 } from "../auth/auth-forms";
 import { BotCheck, type BotCheckConfig } from "../auth/bot-check";
 import type { ChallengeDelivery } from "../auth/challenge-document";
@@ -51,10 +53,14 @@ export function SignUpClient({
   const providerForm = useId();
   const resendForm = useId();
   const changeEmailForm = useId();
-  const { result, formAction, pending, onSubmit } = useAuthSubmission(action, {
+  const submission = useAuthSubmission(action, {
     stripCode: props.setupLink !== undefined,
   });
+  const { result, formAction, pending } = submission;
+  const { busy, onSubmit } = usePressedAction(submission);
   const [entryEmail, setEntryEmail] = useState<string>();
+  const [challenge, setChallenge] = useState<AuthChallenge>();
+  const [outdated, setOutdated] = useState<unknown>();
   const [changingEmail, setChangingEmail] = useState(false);
   const email = result?.draft?.email;
   useEntryDraft(email, setEntryEmail);
@@ -142,8 +148,9 @@ export function SignUpClient({
               !hosted && props.methods.password ? { suggestion } : undefined
             }
             errors={result?.fields}
-            notice={refusalNotice(result)}
-            busy={pending ? "submit" : undefined}
+            notice={refusalNotice(result, outdated)}
+            busy={busy}
+            challenge={challenge}
             onHostedStart={hosted ? () => {} : undefined}
             onSignIn={
               signInHref
@@ -166,6 +173,8 @@ export function SignUpClient({
                   config={botCheck}
                   delivery={delivery}
                   answer={result}
+                  onChallenge={setChallenge}
+                  onFail={setOutdated}
                 />
               )
             }

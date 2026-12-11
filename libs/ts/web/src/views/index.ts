@@ -76,7 +76,6 @@ export {
 } from "./account/accounts/sign-up/email-link-view";
 export {
   SignUpView,
-  type AuthChallenge,
   type SignUpDraft,
   type SignUpViewProps,
 } from "./account/accounts/sign-up/sign-up-view";
@@ -89,6 +88,7 @@ export type {
   AccountMethods,
   AccountNotice,
   AccountProvider,
+  AuthChallenge,
   ProviderRefusal,
 } from "./account/accounts/sign-up/account-parts";
 export type { AccountEntry } from "./account/accounts/sign-up/entry-context";

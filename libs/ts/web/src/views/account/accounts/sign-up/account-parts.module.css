@@ -17,3 +17,51 @@
   display: block;
   text-wrap: balance;
 }
+
+.noticeLink {
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.challengeStatus {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+/* The live region must exist before its sentence does, without a gap in the form. */
+.challengeStatus:not([data-state="ready"]) {
+  position: absolute;
+}
+
+.recovery {
+  justify-self: center;
+}
+
+.suggestion {
+  justify-self: start;
+  max-inline-size: 100%;
+  --button-label-wrap: anywhere;
+}
+
+.usernameGroup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--field-row-gap);
+}
+
+.alternatives {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.alternatives > form {
+  margin-block-end: calc(var(--space-lg) - var(--space-xs));
+}
+
+.alternatives:empty {
+  display: none;
+}

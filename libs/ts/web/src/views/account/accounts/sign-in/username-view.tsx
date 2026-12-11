@@ -1,18 +1,22 @@
 "use client";
 
 import { Button } from "@lorebay/ui/button";
-import { Field, FieldError, FieldLabel } from "@lorebay/ui/field";
-import { FocusedPage } from "@lorebay/ui/focused-page";
-import { Input } from "@lorebay/ui/input";
-import { Logo } from "@lorebay/ui/logo";
-import { PageHeader } from "@lorebay/ui/page-header";
+import {
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldLabel,
+} from "@lorebay/ui/field";
+import { SlugInput } from "@lorebay/ui/slug-field";
 import { useId, useState } from "react";
 import {
   AccountAlert,
+  AccountFocused,
   AccountForm,
+  UsernameSuggestion,
   type AccountFormControls,
 } from "../sign-up/account-parts";
-import styles from "./username-view.module.css";
+import { usernameRule } from "../sign-up/account-validation";
 
 export type UsernameViewProps = {
   suggestion: string;
@@ -43,10 +47,8 @@ export function UsernameView({
   const disabled = busy || offline;
   const canSubmit = !disabled && username.trim().length > 0;
   return (
-    <FocusedPage
-      fullScreen
-      brand={<Logo />}
-      title={<PageHeader title="Choose your username" />}
+    <AccountFocused
+      title="Choose your username"
       primaryAction={
         <Button
           size="lg"
@@ -54,9 +56,10 @@ export function UsernameView({
           form={id}
           variant="primary"
           loading={busy}
+          loadingLabel="Saving…"
           disabled={controls ? disabled : !canSubmit}
         >
-          Continue
+          Confirm
         </Button>
       }
     >
@@ -72,37 +75,32 @@ export function UsernameView({
       >
         <Field name="username" invalid={Boolean(refusal)}>
           <FieldLabel>Username</FieldLabel>
-          <div className={styles.address}>
-            <bdi>{usernameWebBase(webBase)}/</bdi>
-            <Input
-              autoComplete="username"
-              autoCapitalize="none"
-              spellCheck={false}
-              value={username}
-              onValueChange={setUsername}
-              readOnly={disabled}
-              required
-            />
-          </div>
+          <SlugInput
+            prefix={`${usernameWebBase(webBase)}/`}
+            autoComplete="username"
+            value={username}
+            onValueChange={setUsername}
+            readOnly={disabled}
+            required
+          />
           {refusal && <FieldError match>{refusal.sentence}</FieldError>}
           {nextSuggestion && (
-            <Button
-              type={controls ? "submit" : "button"}
-              name={controls ? "suggestion" : undefined}
-              value={controls ? nextSuggestion : undefined}
-              variant="ghost"
-              size="page-action"
+            <UsernameSuggestion
+              suggestion={nextSuggestion}
+              name={controls && "suggestion"}
+              value={controls && nextSuggestion}
               disabled={disabled}
-              onClick={(event) => {
-                if (controls) event.preventDefault();
+              onUse={() => {
                 setUsername(nextSuggestion);
               }}
-            >
-              Use {nextSuggestion}
-            </Button>
+            />
           )}
+          <FieldDescription>
+            {!suggestion && "Type a username. "}
+            {usernameRule}
+          </FieldDescription>
         </Field>
       </AccountForm>
-    </FocusedPage>
+    </AccountFocused>
   );
 }

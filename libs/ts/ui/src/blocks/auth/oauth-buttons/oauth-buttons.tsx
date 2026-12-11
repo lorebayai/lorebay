@@ -27,7 +27,8 @@ export type OAuthButtonProps = Omit<
   ButtonProps,
   "variant" | "size" | "leadingIcon" | "trailingIcon"
 > & {
-  provider: SignInProvider;
+  /** Without a logo, the button carries the provider's name alone. */
+  provider: Omit<SignInProvider, "logo"> & { logo?: SignInProviderLogo };
 };
 
 export function OAuthButtons({
@@ -130,8 +131,8 @@ export function OAuthButton({
     >
       {(state) => (
         <span className={styles.label}>
-          <SignInProviderMark logo={provider.logo} />
-          <span ref={centerProviderLabel}>
+          {provider.logo && <SignInProviderMark logo={provider.logo} />}
+          <span ref={provider.logo ? centerProviderLabel : undefined}>
             {typeof children === "function" ? children(state) : children}
           </span>
         </span>
