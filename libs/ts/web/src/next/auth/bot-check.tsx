@@ -125,7 +125,9 @@ export function BotCheck({
       setFailure({ answer });
     }
     function ask() {
-      if (active) setRetried((retry) => retry && { ...retry, asking: true });
+      if (!active) return;
+      setFailure(undefined);
+      setRetried((retry) => retry && { ...retry, asking: true });
     }
     function renew() {
       if (!active) return;
