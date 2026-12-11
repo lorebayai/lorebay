@@ -209,7 +209,11 @@ export function InboxRecord({
                   </Notice>
                 )}
                 {focusRetry}
-                <FailedWrites retries={writeRetries} returnFocus={focusPane} />
+                <FailedWrites
+                  retries={writeRetries}
+                  phoneRecord={phone}
+                  returnFocus={focusPane}
+                />
                 {receipt && (
                   <OutcomeLine
                     words={receipt.words}
@@ -480,7 +484,11 @@ export function InboxRecord({
                   {knowledgeRefusal}
                 </Notice>
               )}
-              <FailedWrites retries={writeRetries} returnFocus={focusPane} />
+              <FailedWrites
+                retries={writeRetries}
+                phoneRecord={phone}
+                returnFocus={focusPane}
+              />
             </>
           )
         }

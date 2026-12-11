@@ -89,6 +89,12 @@
   gap: var(--space-md);
 }
 
+.failedRows[data-phone-record] .failedRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-xs);
+}
+
 .failedRow:not(:only-child) {
   margin-block-start: var(--space-xs);
   padding-block-start: var(--space-xs);

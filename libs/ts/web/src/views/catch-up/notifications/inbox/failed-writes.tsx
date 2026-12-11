@@ -9,11 +9,13 @@ import css from "./inbox-view.module.css";
 export function FailedWrites({
   retries = [],
   nameOf,
+  phoneRecord,
   returnFocus,
 }: {
   retries?: readonly InboxWriteRetry[];
   /** Names a write's record; leave it out inside that record. */
   nameOf?: (id: string) => string | undefined;
+  phoneRecord?: boolean;
   /** Takes the focus the last answered row held. */
   returnFocus: () => void;
 }) {
@@ -65,7 +67,12 @@ export function FailedWrites({
     >
       {second &&
         `Lorebay couldn’t get the results of ${String(retries.length)} changes.`}
-      <ul ref={rows} className={css.failedRows} role="list">
+      <ul
+        ref={rows}
+        className={css.failedRows}
+        data-phone-record={phoneRecord || undefined}
+        role="list"
+      >
         {retries.map(
           ({ id, key, action, detail, disabled, sending, run }, index) => {
             const name = nameOf?.(id);
