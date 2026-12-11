@@ -68,13 +68,36 @@ const aliases: Readonly<Record<string, string>> = {
   phone: "default",
 };
 
+const joinRefused = (name: string) =>
+  ({
+    kind: "refused",
+    message: `${name} is archived; nothing can be written there.`,
+  }) as const;
+const joinStates: Readonly<Record<string, OrgSpacesViewProps["joins"]>> = {
+  "join-pending": { "company-handbook": { kind: "pending" } },
+  "join-refused": { "company-handbook": joinRefused("Company handbook") },
+  "open-space-refused": {
+    "company-handbook": joinRefused("Company handbook"),
+  },
+  "owner-join-refused": {
+    "commercial-planning": joinRefused("Commercial planning"),
+  },
+};
+
+const receipts: Readonly<Partial<Record<string, string>>> = {
+  joined: "You joined Company handbook.",
+  "left-crew": "You left Crew launch.",
+};
+
 function initialDialog(state: string): DirectoryDialogState | undefined {
   switch (state) {
     case "open-space":
+    case "open-space-refused":
       return { kind: "space", id: "company-handbook" };
     case "archive-detail":
       return { kind: "space", id: "field-pilot" };
     case "owner-join":
+    case "owner-join-refused":
       return { kind: "owner", id: "commercial-planning" };
     case "create-personal":
     case "create":
@@ -152,20 +175,27 @@ export function DirectoryStory({
     state === "search" ? "research" : state === "no-match" ? "maintenance" : "",
   );
   const [page, setPage] = useState(0);
+  const [morePage, setMorePage] = useState(0);
   const [dialog, setDialog] = useState(() => initialDialog(state));
-  const [receipt, setReceipt] = useState(
-    state === "left-crew" ? "You left Crew launch." : undefined,
-  );
+  const [receipt, setReceipt] = useState(receipts[state]);
   const [shortcuts, setShortcuts] = useState(true);
   const [location, setLocation] = useState<string>();
   const [createdHrefs, setCreatedHrefs] = useState<ReadonlyMap<string, string>>(
     () => new Map(),
   );
-  const ownerFixture = ["owner", "owner-join", "archive-detail"].includes(
-    state,
-  );
+  const ownerFixture = [
+    "owner",
+    "owner-join",
+    "owner-join-refused",
+    "archive-detail",
+  ].includes(state);
   const ownSession = useMemberSession();
   const session = memberSession ?? ownSession;
+  const joins = Object.fromEntries(
+    Object.entries(joinStates[state] ?? {}).filter(
+      ([id]) => !spaces.some((space) => space.id === id && space.joined),
+    ),
+  );
   const [joinedRoles, setJoinedRoles] = useState<
     Partial<Record<string, SpaceAccess["role"]>>
   >({});
@@ -393,6 +423,7 @@ export function DirectoryStory({
     setQuery("");
     setFilter("all");
     setPage(0);
+    setMorePage(0);
   }
 
   function navigate(href: string) {
@@ -458,9 +489,8 @@ export function DirectoryStory({
       items.map((item) => (item.id === joined.id ? joined : item)),
     );
     setDialog(undefined);
-    setReceipt(
-      `You joined ${space.name}${space.visibility === "Private" ? " as Space owner" : ""}.`,
-    );
+    if (space.visibility === "Private") setLocation(space.href);
+    else setReceipt(`You joined ${space.name}.`);
     resetList();
   }
 
@@ -644,6 +674,8 @@ export function DirectoryStory({
           query={query}
           filter={filter}
           page={page}
+          morePage={morePage}
+          joins={joins}
           dialog={dialog}
           canJoin={!held}
           canJoinAsOwner={owner}
@@ -653,6 +685,7 @@ export function DirectoryStory({
           onQuery={setQuery}
           onFilter={setFilter}
           onPage={setPage}
+          onMorePage={setMorePage}
           onDialog={setDialog}
           backHref={orgPath}
           onRetry={() => {

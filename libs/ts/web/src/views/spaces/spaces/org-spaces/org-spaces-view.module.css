@@ -98,23 +98,12 @@
 }
 
 .pager {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: var(--space-xs);
   margin-block-start: var(--space-xs);
 }
 
-.pager p {
-  margin: 0;
-  font: var(--type-body-sm);
-}
-
-.pager > div {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-xs);
+.receipt {
+  justify-self: start;
+  border-radius: var(--radius-sm);
 }
 
 @container spaces (inline-size < 640px) {
@@ -174,11 +163,17 @@
   padding: var(--space-sm) var(--space-md);
 }
 
-.joinableRow + .joinableRow {
-  border-block-start: 1px solid var(--color-outline-subtle);
+.outcome {
+  grid-row: 2;
+  grid-column: 1 / -1;
+}
+
+.list > li + li {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 
 .join {
+  grid-row: 1;
   grid-column: 3;
   justify-self: end;
 }
@@ -232,9 +227,13 @@
 
 .chevron {
   flex: none;
-  inline-size: var(--icon-sm);
-  block-size: var(--icon-sm);
+  inline-size: var(--space-icon-sm);
+  block-size: var(--space-icon-sm);
   color: var(--color-on-surface-muted);
+}
+
+.chevron:dir(rtl) {
+  transform: scaleX(-1);
 }
 
 .visibility {
@@ -250,7 +249,12 @@
     padding: var(--space-sm);
   }
 
+  .outcome {
+    grid-row: auto;
+  }
+
   .join {
+    grid-row: auto;
     grid-column: auto;
     justify-self: stretch;
     min-block-size: var(--space-target-touch);

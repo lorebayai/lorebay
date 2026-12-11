@@ -12,6 +12,7 @@ import {
   SpaceTile,
   type DirectorySpace as Space,
 } from "@lorebay/ui/space-card";
+import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import type { RefObject } from "react";
 import { DirectoryDialog } from "./directory-dialog";
 
@@ -24,6 +25,8 @@ export function SpaceRecord({
   offline,
   canJoin,
   canRestore,
+  joining,
+  outcome,
   onClose,
   onJoin,
   onConfirmOwner,
@@ -39,6 +42,8 @@ export function SpaceRecord({
   offline: boolean;
   canJoin: boolean;
   canRestore: boolean;
+  joining?: boolean;
+  outcome?: WriteOutcome;
   onClose: () => void;
   onJoin: (space: Space) => void;
   onConfirmOwner: (space: Space) => void;
@@ -65,6 +70,7 @@ export function SpaceRecord({
       size={size}
       variant="primary"
       disabled={offline}
+      loading={joining}
       onClick={() => {
         if (privateTeaser) onConfirmOwner(space);
         else onJoin(space);
@@ -141,6 +147,7 @@ export function SpaceRecord({
           />
         </>
       )}
+      <OutcomeLine outcome={outcome} />
     </DirectoryDialog>
   );
 }
@@ -149,6 +156,8 @@ export function OwnerJoin({
   lifecycle,
   space,
   phone,
+  joining,
+  outcome,
   onClose,
   onJoin,
   origin,
@@ -158,6 +167,8 @@ export function OwnerJoin({
   space: Space;
   organization: string;
   phone: boolean;
+  joining?: boolean;
+  outcome?: WriteOutcome;
   onClose: () => void;
   onJoin: (space: Space) => void;
   origin: RefObject<HTMLElement | null>;
@@ -178,6 +189,7 @@ export function OwnerJoin({
           <Button
             size={phone ? "touch" : "lg"}
             variant="primary"
+            loading={joining}
             onClick={() => {
               onJoin(space);
             }}
@@ -198,6 +210,7 @@ export function OwnerJoin({
         You’ll be able to read and decide in this space. Its Owners and Admins
         will be told, and {organization}’s audit log will record your join.
       </p>
+      <OutcomeLine outcome={outcome} />
     </DirectoryDialog>
   );
 }

@@ -164,6 +164,24 @@ const stressSpaces: Space[] = Array.from({ length: 118 }, (_, index) => ({
   changed: index === 0,
 }));
 
+const joinableSpaces: Space[] = [
+  ...stressNames,
+  "Accounts payable",
+  "Benefits and wellbeing",
+  "Customer onboarding",
+  "Design system",
+  "Hiring",
+  "Quarterly planning",
+].map((name, index) => ({
+  ...training,
+  id: `joinable-${String(index + 1)}`,
+  name,
+  icon: (["wrench", "layers", "flag"] as const)[index % 3] ?? "layers",
+  tint: index % 3 === 0 ? 1 : index % 3 === 1 ? 2 : 3,
+  people: index ? 3 + index : 1240,
+  agents: index ? index % 4 : 340,
+}));
+
 export function afterJoining(space: Space, viewer: string): Space {
   const former = yours.find(({ id }) => id === space.id);
   return {
@@ -191,6 +209,7 @@ export function initialSpaces(state: string, worst: boolean): Space[] {
   if (state === "empty" || state === "empty-member" || state === "loading")
     return [];
   if (state === "no-memberships") return [handbook, training];
+  if (state === "many-joinable") return [...yours, ...joinableSpaces];
   if (worst) return [...stressSpaces, handbook, training];
   const memberSpaces = yours
     .map((space) => {
@@ -220,7 +239,9 @@ export function initialSpaces(state: string, worst: boolean): Space[] {
     ...memberSpaces,
     ...discoverable,
     ...(state === "viewer" ? [] : [archivedSpace]),
-    ...(["owner", "owner-join"].includes(state) ? [privateSpace] : []),
+    ...(["owner", "owner-join", "owner-join-refused"].includes(state)
+      ? [privateSpace]
+      : []),
   ];
 }
 

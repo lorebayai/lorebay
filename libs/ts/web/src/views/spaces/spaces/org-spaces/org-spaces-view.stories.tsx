@@ -40,6 +40,55 @@ export const OwnerJoinPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const ManyJoinable: Story = {
+  name: "Many spaces to join",
+  args: { state: "many-joinable" },
+};
+
+export const ManyJoinablePhone: Story = {
+  name: "Many spaces to join on a phone",
+  args: { state: "many-joinable", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const JoinPending: Story = {
+  name: "Joining a space",
+  args: { state: "join-pending" },
+};
+
+export const JoinPendingPhone: Story = {
+  name: "Joining a space on a phone",
+  args: { state: "join-pending", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const JoinRefused: Story = {
+  name: "Join refused",
+  args: { state: "join-refused" },
+};
+
+export const JoinRefusedPhone: Story = {
+  name: "Join refused on a phone",
+  args: { state: "join-refused", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const OpenSpaceJoinRefused: Story = {
+  name: "Join refused in an open space",
+  args: { state: "open-space-refused" },
+};
+
+export const OwnerJoinRefused: Story = {
+  name: "Join as Space owner refused",
+  args: { state: "owner-join-refused" },
+};
+
+export const OwnerJoinRefusedPhone: Story = {
+  name: "Join as Space owner refused on a phone",
+  args: { state: "owner-join-refused", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const CannotCreate: Story = {
   name: "Member who can’t create",
   args: { state: "cannot-create" },
