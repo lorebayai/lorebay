@@ -88,20 +88,27 @@ export function BotCheck({
   config,
   delivery,
   answer,
+  refused = false,
+  forms = [],
   onChallenge,
   onFail,
 }: {
   config: BotCheckConfig;
   delivery?: ChallengeDelivery;
   answer: unknown;
-  /** Reports a check that failed or can't run, and a retry that runs unseen or has passed; otherwise undefined. */
+  /** True where `answer` refuses the check, so the page offers Try again while the next check runs. */
+  refused?: boolean;
+  /** The IDs of the page's other forms that post the token. */
+  forms?: readonly string[];
+  /** Reports a check that was refused, failed or can't run, and a retry that runs unseen or has passed; otherwise undefined. */
   onChallenge: (challenge: AuthChallenge | undefined) => void;
-  /** Gives `answer` once a check that ran after it fails, so its own refusal of a check is out of date. */
+  /** Gives `answer` once this check reports a failure or a refusal itself, so the answer's own sentence is out of date. */
   onFail: (answer: unknown) => void;
 }) {
   const { provider, site_key: siteKey } = config;
   const container = useRef<HTMLDivElement>(null);
   const [attempt, setAttempt] = useState(0);
+  const [settled, setSettled] = useState<{ answer: unknown }>();
   const [token, setToken] = useState<{ value: string; answer: unknown }>();
   const [failure, setFailure] = useState<{ answer: unknown }>();
   const [retried, setRetried] = useState<{
@@ -120,6 +127,7 @@ export function BotCheck({
     });
     if (!providerNonce) return;
     let active = true;
+    let asked = false;
     let release: (() => void) | undefined;
     function fail() {
       if (!active) return;
@@ -128,6 +136,7 @@ export function BotCheck({
     }
     function ask() {
       if (!active) return;
+      asked = true;
       setFailure(undefined);
       setRetried((retry) => retry && { ...retry, asking: true });
     }
@@ -146,6 +155,11 @@ export function BotCheck({
             if (!active) return;
             setToken(value ? { value, answer } : undefined);
             setFailure(value ? undefined : { answer });
+            // A person who did what the check asked needs to know it passed.
+            if (value && refused && asked) {
+              setSettled({ answer });
+              setRetried({ answer, asking: true });
+            }
           },
           "error-callback": fail,
           // Turnstile renews an expired token itself; hCaptcha needs the person again.
@@ -171,7 +185,7 @@ export function BotCheck({
       active = false;
       release?.();
     };
-  }, [answer, attempt, nonce, provider, siteKey, softNavigation]);
+  }, [answer, attempt, nonce, provider, refused, siteKey, softNavigation]);
 
   const canRun =
     (provider === "turnstile" || provider === "hcaptcha") &&
@@ -183,7 +197,7 @@ export function BotCheck({
   else if (retried !== undefined && retried.answer === answer) {
     if (passed) state = "ready";
     else if (!retried.asking) state = "checking";
-  }
+  } else if (refused && settled?.answer !== answer) state = "refused";
 
   // A widget can stay silent, and a running retry holds the form.
   useEffect(() => {
@@ -197,7 +211,7 @@ export function BotCheck({
   }, [answer, state]);
 
   useLayoutEffect(() => {
-    if (failed) onFail(answer);
+    if (failed || state === "refused") onFail(answer);
     onChallenge(
       state && {
         state,
@@ -206,6 +220,7 @@ export function BotCheck({
               setToken(undefined);
               setFailure(undefined);
               setRetried({ answer });
+              setSettled({ answer });
               setAttempt((previous) => previous + 1);
             }
           : undefined,
@@ -227,7 +242,16 @@ export function BotCheck({
         ref={container}
         data-check-open={!passed || undefined}
       />
-      {passed && <input type="hidden" name="botCheck" value={token.value} />}
+      {passed &&
+        [undefined, ...forms].map((form) => (
+          <input
+            key={form ?? ""}
+            type="hidden"
+            form={form}
+            name="botCheck"
+            value={token.value}
+          />
+        ))}
       <noscript>
         <AccountAlert
           notice={{

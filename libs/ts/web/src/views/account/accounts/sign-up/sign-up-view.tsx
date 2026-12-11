@@ -18,6 +18,7 @@ import {
   AccountPasswordField,
   AccountProviders,
   AccountTextField,
+  holdForChallenge,
   providerRefusalNotice,
   UsernameSuggestion,
   type AccountBusy,
@@ -66,6 +67,8 @@ export type SignUpViewProps = {
   controls?: AccountFormControls;
   emailControls?: AccountFormControls;
   providerForm?: string;
+  /** The ID for the email link's own form, which a hosted sign-up draws. */
+  emailForm?: string;
   challengeField?: ReactNode;
   signUpNotice?: ReactNode;
 };
@@ -118,10 +121,12 @@ export function SignUpView({
   controls,
   emailControls,
   providerForm,
+  emailForm,
   challengeField,
   signUpNotice,
 }: SignUpViewProps) {
-  const emailFormId = useId();
+  const generatedEmailForm = useId();
+  const emailFormId = emailForm ?? generatedEmailForm;
   const mainFormId = useId();
   const [name, setName] = useState(initialDraft?.name ?? "");
   const [email, setEmail] = useState(
@@ -160,6 +165,7 @@ export function SignUpView({
   const closed =
     signUp === "closed" || (signUp === "invite_only" && !setupLink);
   const cannotSubmit = offline || busy !== undefined;
+  const checking = challenge?.state === "checking" && busy === undefined;
   const passwordForm = methods.password && !onHostedStart;
   const emailOnly = methods.emailLink && !passwordForm && !onHostedStart;
   const showForm =
@@ -189,6 +195,7 @@ export function SignUpView({
       offline={closed ? undefined : offline}
       busy={busy}
       challenge={closed ? undefined : challenge}
+      checksEmailLink
       submitLabel={emailOnly ? "Email me a sign-in link" : "Create account"}
       submitIntent={emailOnly ? "email-link" : "submit"}
       submitDisabled={emailOnly && !onEmailLink && !controls}
@@ -227,9 +234,11 @@ export function SignUpView({
             logos={providerLogos}
             busy={busy}
             disabled={offline}
+            waiting={checking}
             divider={Boolean(showForm || methods.passkey)}
             onPick={(provider) => {
-              onProvider(provider, currentEntry);
+              if (!holdForChallenge(challenge))
+                onProvider(provider, currentEntry);
             }}
           />
         )
@@ -242,6 +251,7 @@ export function SignUpView({
                 id={emailFormId}
                 busy={cannotSubmit || (!onEmailLink && !emailControls)}
                 controls={emailControls}
+                challenge={challenge}
                 errors={errors}
                 onSubmit={() => {
                   onEmailLink?.(email, currentEntry);
@@ -272,14 +282,18 @@ export function SignUpView({
                 }
                 name={controls && !onHostedStart ? "intent" : undefined}
                 value={controls && !onHostedStart ? "email_link" : undefined}
-                disabled={cannotSubmit || (!onEmailLink && !controls)}
+                disabled={
+                  cannotSubmit || checking || (!onEmailLink && !controls)
+                }
+                focusableWhenDisabled={checking}
                 loading={busy === "email-link"}
                 loadingLabel="Sending the link…"
                 onClick={
                   onHostedStart || controls
                     ? undefined
                     : () => {
-                        onEmailLink?.(email, currentEntry);
+                        if (!holdForChallenge(challenge))
+                          onEmailLink?.(email, currentEntry);
                       }
                 }
               >

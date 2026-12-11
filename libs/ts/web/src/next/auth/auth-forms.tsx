@@ -42,7 +42,7 @@ export function DocumentContinuation({
   ) : null;
 }
 
-/** True for a refused security check once a newer check has failed; `outdated` is what `BotCheck` gave `onFail`. */
+/** True when `BotCheck` reports a failure or refusal for the same refused answer. */
 export function refusalOutdated(
   result: AuthState<unknown, unknown> | null,
   outdated: unknown,
