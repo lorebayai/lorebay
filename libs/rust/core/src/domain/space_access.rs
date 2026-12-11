@@ -7,7 +7,7 @@ use crate::entity::space::Model;
 use crate::operation::OperationAccess;
 use crate::repository::{SpaceRepository, SpaceSlugRepository};
 use crate::{
-    CallTarget, Caller, LibraryState, TenantError, TenantKind, person_by_id, read_role,
+    CallTarget, Caller, LibraryState, OrgRole, TenantError, TenantKind, person_by_id, read_role,
     require_live_tenant, resolve_tenant_slug,
 };
 
@@ -47,6 +47,9 @@ pub struct Namespace {
     pub slug: String,
     pub name: String,
     pub kind: TenantKind,
+    pub address: String,
+    pub role: Option<OrgRole>,
+    pub permissions: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -126,11 +129,27 @@ pub async fn read_namespace(
                 .await?
                 .filter(|person| person.removed_at.is_none())
                 .ok_or(TenantError::NotFound)?;
+            if caller.tenant_kind == TenantKind::Org && caller.org_role.is_none() {
+                return Err(anyhow::anyhow!("missing org role").into());
+            }
+            let permissions = state.permissions(transaction, caller).await?;
+            let address = format!(
+                "{}/{}",
+                state.settings().web_base.trim_end_matches('/'),
+                tenant.slug
+            );
             Ok(Namespace::builder()
                 .id(tenant.id)
                 .slug(tenant.slug)
                 .name(tenant.name)
                 .kind(caller.tenant_kind)
+                .address(address)
+                .role(if caller.tenant_kind == TenantKind::Org {
+                    caller.org_role
+                } else {
+                    None
+                })
+                .permissions(permissions)
                 .build())
         })
         .await

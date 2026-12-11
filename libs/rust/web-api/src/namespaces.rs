@@ -1,7 +1,7 @@
 use axum::extract::State;
 use axum::routing::get;
 use axum::{Json, Router};
-use lorebay_core::{TenantKind, read_namespace};
+use lorebay_core::{OrgRole, TenantKind, read_namespace};
 use lorebay_problem::ProblemDocument;
 use serde::Serialize;
 use typed_builder::TypedBuilder;
@@ -18,6 +18,17 @@ pub(crate) struct NamespaceResponse {
     slug: String,
     name: String,
     kind: &'static str,
+    address: String,
+    #[schema(required = true)]
+    role: Option<NamespaceRole>,
+    permissions: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum NamespaceRole {
+    Admin,
+    Member,
 }
 
 #[utoipa::path(
@@ -46,6 +57,12 @@ pub(crate) async fn read<S: WebApiState>(
     let namespace = read_namespace(state.library(), &caller, &namespace).await?;
     Ok(Json(
         NamespaceResponse::builder()
+            .address(namespace.address)
+            .role(namespace.role.map(|role| match role {
+                OrgRole::Admin => NamespaceRole::Admin,
+                OrgRole::Member => NamespaceRole::Member,
+            }))
+            .permissions(namespace.permissions)
             .id(namespace.id)
             .slug(namespace.slug)
             .name(namespace.name)

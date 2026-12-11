@@ -318,7 +318,7 @@ pub(super) async fn request(address: SocketAddr, method: &str, path: &str, body:
     request_headers(address, method, path, body, "").await
 }
 
-async fn request_headers(
+pub(super) async fn request_headers(
     address: SocketAddr,
     method: &str,
     path: &str,

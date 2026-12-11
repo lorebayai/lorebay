@@ -8,6 +8,8 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Namespace reads return the canonical web address, the caller's org role
+  (null for Personal), and permissions supplied by the caller policy.
 - With the `serve` role, `GET /openapi.json` on Internal serves the full
   OpenAPI document merged from the Web API and auth documents. While
   `api_reference` is released, `GET <api base>/v1/openapi.json` on Public
@@ -448,6 +450,11 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** Core callers carry `org_role`, `LibrarySettings` requires
+  `web_base`, and `CallerPolicy::permissions` supplies namespace permissions
+  in the read transaction. `Namespace` includes `address`, `role` and
+  `permissions`. `OrgRole` lives in Core and remains re-exported by auth;
+  verified person and agent callers carry their linked org role.
 - `lorebay_web_api::openapi()` and `lorebay_auth::openapi()` return the
   crates' OpenAPI documents with a bearer security scheme. Hosts can use
   `lorebay_http::set_openapi_bearer_auth` to apply the same document default.

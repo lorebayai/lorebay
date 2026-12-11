@@ -843,14 +843,7 @@ async fn assert_browser_token_refused(server: &Server, session_body: &Value) {
             .iter()
             .any(|person| person["username"] == TEST_USERNAME)
     );
-    let org = server
-        .internal(Method::GET, "/v1/namespaces/team", "127.0.0.1")
-        .bearer_auth(access)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(org.status(), StatusCode::OK);
-    assert_eq!(org.json::<Value>().await.unwrap()["kind"], "org");
+    assert_browser_namespace(server, access).await;
     let profile = server
         .internal(Method::GET, "/v1/me/profile", "127.0.0.1")
         .bearer_auth(access)
@@ -1476,4 +1469,35 @@ async fn seed_old_and_young_devices(
         recent["refresh_token"].as_str().unwrap().to_owned(),
         recent["session"]["id"].as_str().unwrap().to_owned(),
     )
+}
+
+async fn assert_browser_namespace(server: &Server, access: &str) {
+    let org = server
+        .internal(Method::GET, "/v1/namespaces/team", "127.0.0.1")
+        .bearer_auth(access)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(org.status(), StatusCode::OK);
+    let org = org.json::<Value>().await.unwrap();
+    assert_eq!(org["kind"], "org");
+    assert_eq!(org["slug"], "team");
+    assert_eq!(org["name"], "Team");
+    assert!(org["id"].is_string());
+    assert_eq!(
+        org["address"],
+        format!("{}/team", server.public_url.trim_end_matches('/'))
+    );
+    assert_eq!(org["role"], "member");
+    let mut permissions: Vec<_> = org["permissions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.as_str().unwrap())
+        .collect();
+    permissions.sort_unstable();
+    assert_eq!(
+        permissions,
+        ["read_content", "read_tenant", "write_content"]
+    );
 }
