@@ -8,6 +8,7 @@ import {
   FieldLabel,
 } from "@lorebay/ui/field";
 import { Input } from "@lorebay/ui/input";
+import { SlugInput } from "@lorebay/ui/slug-field";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import {
   Select,
@@ -19,6 +20,7 @@ import {
 } from "@lorebay/ui/select";
 import { useEffect, useId, useRef, useState, type SubmitEvent } from "react";
 import { usernameWebBase } from "../sign-in/username-view";
+import { usernameRule } from "../sign-up/account-validation";
 import { profileFields, type ProfileField, type ProfileSave } from "./model";
 import styles from "./profile-view.module.css";
 
@@ -31,7 +33,7 @@ function validate(field: ProfileField, value: string, invalidEmail: boolean) {
   )
     return "Enter a name of 1 to 100 characters.";
   if (field === "username" && !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/u.test(value))
-    return "Use 3 to 63 lowercase letters, numbers or hyphens. Start and end with a letter or number.";
+    return usernameRule;
   if (field === "email" && (!value || invalidEmail))
     return "Enter a valid email address.";
 }
@@ -79,6 +81,20 @@ export function ProfileEditor({
     ...(hasTokens ? ["tokens"] : []),
     ...(hasWebhooks ? ["webhooks"] : []),
   ]);
+
+  const inputProps = {
+    ref: (node: HTMLInputElement | null) => {
+      input.current = node;
+      control.current = node;
+    },
+    className: styles.control,
+    name: field,
+    value: draft,
+    required: true,
+    readOnly: saving,
+    onValueChange: change,
+    autoComplete: field,
+  };
 
   useEffect(() => {
     control.current?.focus({ preventScroll: true });
@@ -168,30 +184,20 @@ export function ProfileEditor({
       ) : (
         <Field invalid={!!message}>
           <FieldLabel>{label}</FieldLabel>
-          <div
-            className={field === "username" ? styles.usernameField : undefined}
-          >
-            {field === "username" && <bdi>{usernameWebBase(webBase)}/</bdi>}
+          {field === "username" ? (
+            <SlugInput
+              {...inputProps}
+              prefix={`${usernameWebBase(webBase)}/`}
+            />
+          ) : (
             <Input
-              ref={(node) => {
-                input.current = node;
-                control.current = node;
-              }}
-              className={styles.control}
-              name={field}
+              {...inputProps}
               type={field === "email" ? "email" : "text"}
               dir={field === "name" ? "auto" : undefined}
-              value={draft}
-              required
-              readOnly={saving}
-              onChange={(event) => {
-                change(event.currentTarget.value);
-              }}
-              autoComplete={field}
               autoCapitalize={field === "name" ? "words" : "off"}
               spellCheck={field === "name"}
             />
-          </div>
+          )}
           {field === "username" && (
             <FieldDescription>
               Old links work until someone else takes the address. Your{" "}

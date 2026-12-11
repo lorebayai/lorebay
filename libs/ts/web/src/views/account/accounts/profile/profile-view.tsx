@@ -91,9 +91,25 @@ function PendingEmail({
     return null;
   let message: ReactNode;
   if (change.state === "expired") {
-    message = confirmBoth
-      ? "Confirmation links expired"
-      : "Confirmation link expired";
+    const bothOpen =
+      confirmBoth && !change.currentConfirmed && !change.newConfirmed;
+    message = bothOpen ? (
+      <>
+        The links to <Address value={currentAddress} /> and{" "}
+        <Address value={change.address} /> expired. Edit your email to send new
+        ones.
+      </>
+    ) : (
+      <>
+        The link to{" "}
+        <Address
+          value={
+            confirmBoth && change.newConfirmed ? currentAddress : change.address
+          }
+        />{" "}
+        expired. Edit your email to send a new one.
+      </>
+    );
   } else if (confirmBoth) {
     const status = change.currentConfirmed
       ? "Waiting for the new address."

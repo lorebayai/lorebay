@@ -32,6 +32,7 @@ type StoryProps = {
   initial?: StepUpGateState | "unlinked";
   method?: StepUpMethod;
   longAccount?: boolean;
+  failed?: string;
   relay?: "ask" | "approved";
 };
 
@@ -68,6 +69,7 @@ function Security({
   initial = "ask",
   method = primaryMethod,
   longAccount,
+  failed,
 }: StoryProps) {
   const [open, setOpen] = useState(initial !== "unlinked");
   const [state, setState] = useState<StepUpGateState>(
@@ -125,6 +127,7 @@ function Security({
               open={open}
               state={state}
               method={method}
+              labels={failed ? { failed } : undefined}
               trigger={
                 <Button className={styles.trigger}>Unlink {linkedName}</Button>
               }
@@ -288,11 +291,62 @@ export const Platform: Story = {
 };
 export const Passkey: Story = { args: { method: { kind: "passkey" } } };
 export const Waiting: Story = { args: { initial: "waiting" } };
+export const WaitingForPassword: Story = {
+  args: { initial: "waiting", method: { kind: "password" } },
+};
+export const WaitingForPlatform: Story = {
+  args: { initial: "waiting", method: { kind: "platform", name: "Acme ID" } },
+};
+export const WaitingForPasskey: Story = {
+  args: { initial: "waiting", method: { kind: "passkey" } },
+};
 export const Failed: Story = { args: { initial: "failed" } };
+export const FailedPassword: Story = {
+  args: {
+    initial: "failed",
+    method: { kind: "password" },
+    failed: "That password doesn’t match. Nothing was recorded.",
+  },
+};
+export const FailedPlatform: Story = {
+  args: { initial: "failed", method: { kind: "platform", name: "Acme ID" } },
+};
+export const FailedPasskey: Story = {
+  args: { initial: "failed", method: { kind: "passkey" } },
+};
+export const LongProvider: Story = {
+  args: {
+    method: { kind: "platform", name: world.worstCase.org.name },
+  },
+};
 export const Confirmed: Story = { args: { initial: "confirmed" } };
 export const Unlinked: Story = { args: { initial: "unlinked" } };
 export const AskOnPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
+};
+export const PasswordOnPhone: Story = {
+  ...Password,
+  globals: AskOnPhone.globals,
+};
+export const PlatformOnPhone: Story = {
+  ...Platform,
+  globals: AskOnPhone.globals,
+};
+export const PasskeyOnPhone: Story = {
+  ...Passkey,
+  globals: AskOnPhone.globals,
+};
+export const WaitingOnPhone: Story = {
+  ...Waiting,
+  globals: AskOnPhone.globals,
+};
+export const FailedOnPhone: Story = {
+  ...Failed,
+  globals: AskOnPhone.globals,
+};
+export const LongProviderWaitingOnPhone: Story = {
+  args: { ...LongProvider.args, initial: "waiting" },
+  globals: AskOnPhone.globals,
 };
 export const LongAccount: Story = {
   args: { longAccount: true },

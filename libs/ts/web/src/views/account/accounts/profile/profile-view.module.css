@@ -202,21 +202,3 @@
 .loadingRow > :nth-child(2) {
   inline-size: 65%;
 }
-
-.usernameField {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-xs);
-  overflow-wrap: anywhere;
-}
-
-.usernameField > input {
-  flex: 1;
-  min-inline-size: min(100%, 12ch);
-}
-
-.profile[data-compact] .usernameField {
-  align-items: stretch;
-  flex-direction: column;
-}
