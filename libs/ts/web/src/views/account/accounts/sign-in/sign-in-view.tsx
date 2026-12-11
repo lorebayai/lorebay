@@ -10,18 +10,19 @@ import {
   AccountPasswordField,
   AccountProviders,
   AccountTextField,
+  challengeNotice,
+  NoticeLink,
   providerRefusalNotice,
   type AccountBusy,
   type AccountFormControls,
   type AccountMethods,
   type AccountNotice,
   type AccountProvider,
+  type AuthChallenge,
   type ProviderRefusal,
 } from "../sign-up/account-parts";
 import { retryMessage } from "../sign-up/account-validation";
 import type { AccountEntry } from "../sign-up/entry-context";
-import type { AuthChallenge } from "../sign-up/sign-up-view";
-import styles from "./sign-in-view.module.css";
 
 export type SignInDraft = {
   login: string;
@@ -52,13 +53,9 @@ export function signInNotice(
           <>
             Confirm your email first.{" "}
             {(onResend || resendForm) && (
-              <AccountLink
-                className={styles.noticeLink}
-                onClick={onResend}
-                form={resendForm}
-              >
+              <NoticeLink onClick={onResend} form={resendForm}>
                 Send it again
-              </AccountLink>
+              </NoticeLink>
             )}
             {resendFailed && (
               <>
@@ -142,8 +139,6 @@ export function SignInView({
     ...entry,
     email: login.includes("@") ? login : undefined,
   };
-  const checking = challenge?.state === "checking";
-  const needsCheck = challenge && challenge.state !== "ready";
   const cannotSubmit = offline || busy !== undefined;
   const refusalNotice =
     refusal &&
@@ -164,29 +159,11 @@ export function SignInView({
     : providerRefused
       ? refusalNotice?.message
       : undefined;
-  const notice = needsCheck
-    ? {
-        message: (
-          <>
-            <span>
-              We couldn’t finish the security check. Your details are kept.
-            </span>{" "}
-            <AccountLink
-              onClick={challenge.onRetry}
-              disabled={checking || busy !== undefined || offline}
-            >
-              Try again
-            </AccountLink>
-            {providerMessage && (
-              <>
-                <br />
-                {providerMessage}
-              </>
-            )}
-          </>
-        ),
-      }
-    : (refusalNotice ?? suppliedNotice);
+  const notice = challengeNotice(challenge, {
+    disabled: busy !== undefined || offline,
+    detail: providerMessage,
+    refusal: refusalNotice ?? suppliedNotice,
+  });
   const showForm = methods.password || methods.emailLink;
   const recovery = (recoveryHref || onForgotPassword) && (
     <AccountLink
@@ -224,37 +201,26 @@ export function SignInView({
         entry?.returnTo ? "Sign in to open this link" : "Sign in to Lorebay"
       }
       notice={notice}
-      noticeBeforeProviders={
-        needsCheck || (!offline && refusal?.kind === "allowlist")
-      }
+      noticeBeforeProviders={!offline && refusal?.kind === "allowlist"}
       errors={errors}
-      offline={needsCheck ? undefined : offline}
-      busy={checking ? "submit" : busy}
+      offline={offline}
+      busy={busy}
+      challenge={challenge}
       submitLabel={methods.password ? "Sign in" : "Email me a sign-in link"}
       submitIntent={methods.password ? "submit" : "email-link"}
       submitDisabled={!controls && !methods.password && !onEmailLink}
       controls={controls}
       formId={id}
-      loadingLabel={
-        checking
-          ? "Checking…"
-          : methods.password
-            ? "Signing in…"
-            : "Sending the link…"
-      }
+      loadingLabel={methods.password ? "Signing in…" : "Sending the link…"}
       onSubmit={
         showForm
           ? () => {
-              if (cannotSubmit) return;
               if (!methods.password) {
                 onEmailLink?.(login, currentEntry);
                 return;
               }
-              if (challenge?.state === "failed") challenge.onRetry();
-              if (!needsCheck) {
-                setAttemptedLogin(login);
-                onSubmit({ login, password }, currentEntry);
-              }
+              setAttemptedLogin(login);
+              onSubmit({ login, password }, currentEntry);
             }
           : undefined
       }
@@ -263,7 +229,7 @@ export function SignInView({
           choices={providers}
           form={providerForm}
           logos={providerLogos}
-          busy={needsCheck && busy === "submit" ? undefined : busy}
+          busy={busy}
           disabled={offline}
           divider={showForm || methods.passkey}
           onPick={(provider) => {
@@ -330,19 +296,6 @@ export function SignInView({
         />
       )}
       {challengeField}
-      {challenge && (
-        <p
-          role="status"
-          style={{
-            font: "var(--type-body-sm)",
-            margin: 0,
-            position: challenge.state === "ready" ? undefined : "absolute",
-          }}
-        >
-          {challenge.state === "ready" &&
-            "Security check ready. Your details are kept."}
-        </p>
-      )}
     </AccountAuthPanel>
   );
 }

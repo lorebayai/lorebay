@@ -20,12 +20,14 @@ import {
   AccountPasswordField,
   AccountProviders,
   AccountTextField,
+  challengeNotice,
   providerRefusalNotice,
   type AccountBusy,
   type AccountFormControls,
   type AccountMethods,
   type AccountNotice,
   type AccountProvider,
+  type AuthChallenge,
   type ProviderRefusal,
 } from "./account-parts";
 import type { AccountEntry } from "./entry-context";
@@ -36,11 +38,6 @@ export type SignUpDraft = {
   password: string;
   username?: string;
   timeZone?: string;
-};
-
-export type AuthChallenge = {
-  state: "failed" | "checking" | "ready";
-  onRetry: () => void;
 };
 
 export type SignUpViewProps = {
@@ -145,35 +142,15 @@ export function SignUpView({
   const timeZone = editedTimeZone ?? initialDraft?.timeZone ?? deviceTimeZone;
 
   const currentEntry = { ...entry, email };
-  const checking = challenge?.state === "checking";
-  const needsCheck = challenge && challenge.state !== "ready";
   const refusalNotice = refusal && providerRefusalNotice(refusal);
   const providerMessage = offline
     ? accountOfflineMessage
     : refusalNotice?.message;
-  const notice = needsCheck
-    ? {
-        message: (
-          <>
-            <span>
-              We couldn’t finish the security check. Your details are kept.
-            </span>{" "}
-            <AccountLink
-              onClick={challenge.onRetry}
-              disabled={checking || busy !== undefined || offline}
-            >
-              Try again
-            </AccountLink>
-            {providerMessage && (
-              <>
-                <br />
-                {providerMessage}
-              </>
-            )}
-          </>
-        ),
-      }
-    : (refusalNotice ?? suppliedNotice);
+  const notice = challengeNotice(challenge, {
+    disabled: busy !== undefined || offline,
+    detail: providerMessage,
+    refusal: refusalNotice ?? suppliedNotice,
+  });
   const closed =
     signUp === "closed" || (signUp === "invite_only" && !setupLink);
   const cannotSubmit = offline || busy !== undefined;
@@ -196,30 +173,26 @@ export function SignUpView({
       description={lead && <FocusedPageLead>{lead}</FocusedPageLead>}
       notice={closed ? undefined : notice}
       before={signUpNotice}
-      noticeBeforeProviders={needsCheck || refusal?.kind === "allowlist"}
+      noticeBeforeProviders={refusal?.kind === "allowlist"}
       errors={errors}
-      offline={closed || needsCheck ? undefined : offline}
-      busy={checking ? "submit" : busy}
+      offline={closed ? undefined : offline}
+      busy={busy}
+      challenge={closed ? undefined : challenge}
       submitLabel={emailOnly ? "Email me a sign-in link" : "Create account"}
       submitIntent={emailOnly ? "email-link" : "submit"}
       submitDisabled={emailOnly && !onEmailLink && !controls}
       controls={controls}
       formId={mainFormId}
       loadingLabel={
-        checking
-          ? "Checking…"
-          : emailOnly
-            ? "Sending the link…"
-            : onHostedStart
-              ? "Opening…"
-              : "Creating your account…"
+        emailOnly
+          ? "Sending the link…"
+          : onHostedStart
+            ? "Opening…"
+            : "Creating your account…"
       }
       onSubmit={
         showForm
           ? () => {
-              if (cannotSubmit) return;
-              if (challenge?.state === "failed") challenge.onRetry();
-              if (needsCheck) return;
               if (onHostedStart) onHostedStart({ returnTo: entry?.returnTo });
               else if (passwordForm)
                 onSubmit(
@@ -241,7 +214,7 @@ export function SignUpView({
             choices={providers}
             form={providerForm}
             logos={providerLogos}
-            busy={needsCheck && busy === "submit" ? undefined : busy}
+            busy={busy}
             disabled={offline}
             divider={Boolean(showForm || methods.passkey)}
             onPick={(provider) => {
@@ -438,19 +411,6 @@ export function SignUpView({
           ),
         )}
       {challengeField}
-      {challenge && (
-        <p
-          role="status"
-          style={{
-            font: "var(--type-body-sm)",
-            margin: 0,
-            position: challenge.state === "ready" ? undefined : "absolute",
-          }}
-        >
-          {challenge.state === "ready" &&
-            "Security check ready. Your details are kept."}
-        </p>
-      )}
     </AccountAuthPanel>
   );
 }

@@ -18,6 +18,25 @@
   text-wrap: balance;
 }
 
+.noticeLink {
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.challengeStatus {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+/* The live region must exist before its sentence does, without a gap in the form. */
+.challengeStatus:empty {
+  position: absolute;
+}
+
 .alternatives {
   display: grid;
   gap: var(--space-xs);

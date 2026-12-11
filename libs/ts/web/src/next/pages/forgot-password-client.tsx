@@ -5,6 +5,10 @@ import {
   ForgotPasswordView,
   RecoveryEmailSentView,
 } from "../../views/account/accounts/sign-in/forgot-password-view";
+import {
+  holdForChallenge,
+  type AuthChallenge,
+} from "../../views/account/accounts/sign-up/account-parts";
 import type { AccountEntry } from "../../views/account/accounts/sign-up/entry-context";
 import type { RecoveryResult } from "../actions/forgot-password";
 import {
@@ -42,8 +46,14 @@ export function ForgotPasswordClient({
   const [entryEmail, setEntryEmail] = useState<string>();
   const email = result?.draft?.email;
   useEntryDraft(email, setEntryEmail);
-  const challenge = botCheck && (
-    <BotCheck config={botCheck} delivery={delivery} answer={result} />
+  const [challenge, setChallenge] = useState<AuthChallenge>();
+  const challengeField = botCheck && (
+    <BotCheck
+      config={botCheck}
+      delivery={delivery}
+      answer={result}
+      onChallenge={setChallenge}
+    />
   );
 
   return (
@@ -53,11 +63,19 @@ export function ForgotPasswordClient({
       />
       {result?.receipt ? (
         <>
-          <form id={resendForm} action={formAction} onSubmit={onSubmit}>
+          <form
+            id={resendForm}
+            action={formAction}
+            onSubmit={(event) => {
+              if (holdForChallenge(challenge)) event.preventDefault();
+              else onSubmit(event);
+            }}
+          >
             <HiddenFields values={{ email }} />
-            {challenge}
+            {challengeField}
           </form>
           <RecoveryEmailSentView
+            challenge={challenge}
             signInHref={signInHref}
             onSignIn={
               signInHref
@@ -100,7 +118,8 @@ export function ForgotPasswordClient({
           onSubmit={() => {}}
           onHostedStart={hosted ? () => {} : undefined}
           controls={{ action: formAction, onSubmit }}
-          challengeField={challenge}
+          challenge={challenge}
+          challengeField={challengeField}
         />
       )}
     </>

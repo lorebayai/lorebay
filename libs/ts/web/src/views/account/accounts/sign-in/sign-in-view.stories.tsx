@@ -19,7 +19,7 @@ import {
 } from "../../../../sample/ways-in";
 import { renderWaysInHandoff } from "../../../../sample/ways-in-handoff";
 import { WaysInStory } from "../../../../sample/ways-in-story";
-import type { AuthChallenge } from "../sign-up/sign-up-view";
+import type { AuthChallenge } from "../sign-up/account-parts";
 import { SignInView, type SignInViewProps } from "./sign-in-view";
 
 const meta = {
@@ -304,6 +304,7 @@ function SignInChallengeStory({ state }: { state: AuthChallenge["state"] }) {
   return (
     <SignInView
       providers={Object.values(accountProviders)}
+      providerLogos={accountProviderLogos}
       methods={{ password: true, emailLink: false, passkey: false }}
       initialDraft={signInChallengeDraft()}
       challenge={{

@@ -19,6 +19,7 @@ import styles from "./email-link-view.module.css";
 
 export type ResendEmail = {
   status?: "sending" | "sent";
+  checking?: boolean;
   onResend: () => void;
   form?: string;
   failed?: boolean;
@@ -28,6 +29,7 @@ export type EmailSentViewProps = {
   title: string;
   children?: ReactNode;
   resend?: ResendEmail;
+  notice?: AccountNotice;
   before?: ReactNode;
   after?: ReactNode;
 };
@@ -36,6 +38,7 @@ export function EmailSentView({
   title,
   children,
   resend,
+  notice,
   before,
   after,
 }: EmailSentViewProps) {
@@ -52,6 +55,11 @@ export function EmailSentView({
             : undefined
       }
     >
+      <AccountAlert
+        notice={
+          notice ?? (resend?.failed ? { message: retryMessage } : undefined)
+        }
+      />
       {(resend || before || after) && (
         <div className={styles.lines}>
           {before}
@@ -68,16 +76,18 @@ export function EmailSentView({
                   onClick={resend.onResend}
                   form={resend.form}
                   disabled={resend.status === "sending"}
+                  waiting={resend.checking}
                 >
-                  {resend.status === "sending" ? "Sending…" : "Send it again"}
+                  {resend.status === "sending"
+                    ? "Sending…"
+                    : resend.checking
+                      ? "Checking…"
+                      : "Send it again"}
                 </AccountLink>
               )}
             </p>
           )}
           {after}
-          {resend?.failed && (
-            <AccountAlert notice={{ message: retryMessage }} />
-          )}
         </div>
       )}
     </AccountFocused>

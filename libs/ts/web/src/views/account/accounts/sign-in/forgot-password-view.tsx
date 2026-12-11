@@ -4,11 +4,17 @@ import { useState, type ReactNode } from "react";
 import {
   AccountAuthPanel,
   AccountLink,
+  accountOfflineMessage,
   AccountTextField,
+  challengeNotice,
+  ChallengeStatus,
+  holdForChallenge,
   type AccountNotice,
   type AccountFormControls,
+  type AuthChallenge,
 } from "../sign-up/account-parts";
 import { EmailSentView, type ResendEmail } from "../sign-up/email-link-view";
+import { retryMessage } from "../sign-up/account-validation";
 import type { AccountEntry } from "../sign-up/entry-context";
 
 export type ForgotPasswordViewProps = {
@@ -22,6 +28,7 @@ export type ForgotPasswordViewProps = {
   onSignIn?: (entry: AccountEntry) => void;
   signInHref?: string | null;
   controls?: AccountFormControls;
+  challenge?: AuthChallenge;
   challengeField?: ReactNode;
 };
 
@@ -36,6 +43,7 @@ export function ForgotPasswordView({
   onSignIn,
   signInHref,
   controls,
+  challenge,
   challengeField,
 }: ForgotPasswordViewProps) {
   const [email, setEmail] = useState(entry?.email ?? "");
@@ -46,7 +54,12 @@ export function ForgotPasswordView({
       title="Forgot your password?"
       errors={error}
       controls={controls}
-      notice={notice}
+      challenge={challenge}
+      notice={challengeNotice(challenge, {
+        disabled: busy || offline,
+        detail: offline && accountOfflineMessage,
+        refusal: notice,
+      })}
       offline={offline}
       busy={busy ? "submit" : undefined}
       submitLabel={onHostedStart ? "Continue" : "Send the link"}
@@ -91,12 +104,14 @@ export function ForgotPasswordView({
 }
 
 export type RecoveryEmailSentViewProps = {
+  challenge?: AuthChallenge;
   onSignIn?: () => void;
   resend?: ResendEmail;
   signInHref?: string | null;
 };
 
 export function RecoveryEmailSentView({
+  challenge,
   onSignIn,
   resend,
   signInHref,
@@ -104,7 +119,20 @@ export function RecoveryEmailSentView({
   return (
     <EmailSentView
       title="If an account uses that address, a link is on its way."
-      resend={resend}
+      resend={
+        resend && {
+          ...resend,
+          checking: challenge?.state === "checking",
+          onResend: () => {
+            if (!holdForChallenge(challenge)) resend.onResend();
+          },
+        }
+      }
+      notice={challengeNotice(challenge, {
+        disabled: resend?.status === "sending",
+        refusal: resend?.failed ? { message: retryMessage } : undefined,
+      })}
+      before={challenge && <ChallengeStatus challenge={challenge} />}
       after={
         signInHref !== null &&
         (signInHref || onSignIn) && (

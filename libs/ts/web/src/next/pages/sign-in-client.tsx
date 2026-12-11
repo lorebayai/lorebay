@@ -8,6 +8,7 @@ import {
 import type {
   AccountMethods,
   AccountProvider,
+  AuthChallenge,
 } from "../../views/account/accounts/sign-up/account-parts";
 import { SignInConfirmationSentView } from "../../views/account/accounts/sign-up/email-link-view";
 import type { AccountEntry } from "../../views/account/accounts/sign-up/entry-context";
@@ -18,6 +19,7 @@ import {
   openAuthEntry,
   refusalNotice,
   useEntryDraft,
+  usePressedAction,
 } from "../auth/auth-forms";
 import { BotCheck, type BotCheckConfig } from "../auth/bot-check";
 import type { ChallengeDelivery } from "../auth/challenge-document";
@@ -71,8 +73,11 @@ export function SignInClient({
 }) {
   const providerForm = useId();
   const resendForm = useId();
-  const { result, formAction, pending, onSubmit } = useAuthSubmission(action);
+  const submission = useAuthSubmission(action);
+  const { result, formAction, pending } = submission;
+  const { busy, onSubmit } = usePressedAction(submission);
   const [entryEmail, setEntryEmail] = useState<string>();
+  const [challenge, setChallenge] = useState<AuthChallenge>();
   useEntryDraft(result?.draft?.login, setEntryEmail);
   const value = result?.ok ? result.value : undefined;
   const code = result?.ok === false ? result.code : undefined;
@@ -135,7 +140,8 @@ export function SignInClient({
             key={entryEmail}
             entry={{ ...entry, email: entryEmail }}
             initialDraft={{ login }}
-            busy={pending ? "submit" : undefined}
+            busy={busy}
+            challenge={challenge}
             errors={result?.fields}
             refusal={
               refusal ??
@@ -158,6 +164,7 @@ export function SignInClient({
                   config={botCheck}
                   delivery={delivery}
                   answer={result}
+                  onChallenge={setChallenge}
                 />
               )
             }

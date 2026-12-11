@@ -36,7 +36,7 @@ export type AccountMethods = {
   passkey: boolean;
 };
 export type AccountBusy =
-  "submit" | "email-link" | "passkey" | { provider: string };
+  "submit" | "email-link" | "resend" | "passkey" | { provider: string };
 export type AccountFormAction = (formData: FormData) => void | Promise<void>;
 export type AccountFormControls = {
   action: AccountFormAction;
@@ -46,6 +46,12 @@ export type AccountFormControls = {
 export type AccountNotice = {
   message: ReactNode;
   tone?: "danger" | "warning" | "info";
+};
+
+export type AuthChallenge = {
+  state: "failed" | "checking" | "ready";
+  /** Absent where the check can't run again in this document. */
+  onRetry?: () => void;
 };
 
 export { passwordRule } from "./account-validation";
@@ -98,12 +104,79 @@ export function AccountAlert({
   );
 }
 
+/** True while an action must wait for the check; a failed check runs again. */
+export function holdForChallenge(challenge: AuthChallenge | undefined) {
+  if (challenge?.state === "checking") return true;
+  if (challenge?.state !== "failed" || !challenge.onRetry) return false;
+  challenge.onRetry();
+  return true;
+}
+
+export function challengeNotice(
+  challenge: AuthChallenge | undefined,
+  {
+    disabled,
+    detail,
+    refusal,
+  }: {
+    disabled?: boolean;
+    detail?: ReactNode;
+    /** The server's answer, shown in place of a check that can't run again. */
+    refusal?: AccountNotice;
+  } = {},
+): AccountNotice | undefined {
+  if (
+    !challenge ||
+    challenge.state === "ready" ||
+    (refusal && !challenge.onRetry)
+  )
+    return refusal;
+  return {
+    message: (
+      <>
+        <span>
+          We couldn’t finish the security check. Your details are kept.
+        </span>
+        {challenge.onRetry && (
+          <>
+            {" "}
+            <NoticeLink
+              onClick={challenge.onRetry}
+              waiting={challenge.state === "checking"}
+              disabled={disabled}
+            >
+              Try again
+            </NoticeLink>
+          </>
+        )}
+        {detail && (
+          <>
+            <br />
+            {detail}
+          </>
+        )}
+      </>
+    ),
+  };
+}
+
+export function ChallengeStatus({ challenge }: { challenge?: AuthChallenge }) {
+  if (!challenge) return null;
+  return (
+    <p role="status" className={styles.challengeStatus}>
+      {challenge.state === "ready" &&
+        "Security check ready. Your details are kept."}
+    </p>
+  );
+}
+
 export function AccountLink({
   onClick,
   href,
   form,
   children,
   disabled,
+  waiting,
   className,
 }: {
   onClick?: () => void;
@@ -111,6 +184,8 @@ export function AccountLink({
   form?: string;
   children: ReactNode;
   disabled?: boolean;
+  /** Blocks the action without taking the focus off it. */
+  waiting?: boolean;
   className?: string;
 }) {
   if (href && !disabled) {
@@ -130,17 +205,24 @@ export function AccountLink({
     <Link
       render={
         <button
-          type={form ? "submit" : "button"}
+          type={form && !waiting ? "submit" : "button"}
           form={form}
           disabled={disabled}
+          aria-disabled={waiting || undefined}
         />
       }
       className={className}
-      onClick={form ? undefined : onClick}
+      onClick={form || waiting ? undefined : onClick}
     >
       {children}
     </Link>
   );
+}
+
+export function NoticeLink(
+  props: Omit<ComponentProps<typeof AccountLink>, "className">,
+) {
+  return <AccountLink {...props} className={styles.noticeLink} />;
 }
 
 export function AccountProviders({
@@ -313,6 +395,7 @@ export function AccountForm({
   onSubmit,
   action,
   controls,
+  challenge,
   getHref,
   children,
 }: {
@@ -322,6 +405,7 @@ export function AccountForm({
   onSubmit: () => void;
   action?: AccountFormAction;
   controls?: AccountFormControls;
+  challenge?: AuthChallenge;
   getHref?: string;
   children: ReactNode;
 }) {
@@ -347,13 +431,16 @@ export function AccountForm({
       noValidate
       onSubmit={(event) => {
         if (getHref) return;
-        if (controls) {
-          if (busy) event.preventDefault();
-          else controls.onSubmit?.(event);
-          return;
+        // The server runs no check for a button with its own intent, such as the email link.
+        const checked =
+          event.nativeEvent.submitter?.getAttribute("name") !== "intent";
+        if (busy || (checked && holdForChallenge(challenge)))
+          event.preventDefault();
+        else if (controls) controls.onSubmit?.(event);
+        else {
+          event.preventDefault();
+          onSubmit();
         }
-        event.preventDefault();
-        if (!busy) onSubmit();
       }}
     >
       {controls?.hidden}
@@ -377,6 +464,7 @@ export function AccountAuthPanel({
   onSubmit,
   action,
   controls,
+  challenge,
   formId,
   errors,
   providers,
@@ -398,6 +486,7 @@ export function AccountAuthPanel({
   onSubmit?: () => void;
   action?: AccountFormAction;
   controls?: AccountFormControls;
+  challenge?: AuthChallenge;
   formId?: string;
   errors?: object | string;
   providers?: ReactNode;
@@ -407,7 +496,13 @@ export function AccountAuthPanel({
 }) {
   const generatedId = useId();
   const id = formId ?? generatedId;
-  const alert = <AccountAlert notice={notice} offline={offline} />;
+  const checking = challenge?.state === "checking" && busy === undefined;
+  const needsCheck = challenge !== undefined && challenge.state !== "ready";
+  const alertFirst = noticeBeforeProviders || needsCheck;
+  const disabled = busy !== undefined || offline || submitDisabled;
+  const alert = (
+    <AccountAlert notice={notice} offline={offline && !needsCheck} />
+  );
   return (
     <AuthPanel
       fullScreen
@@ -416,29 +511,31 @@ export function AccountAuthPanel({
       footer={footer}
     >
       {before}
-      {noticeBeforeProviders && alert}
+      {alertFirst && alert}
       {providers}
-      {!noticeBeforeProviders && alert}
+      {!alertFirst && alert}
       {onSubmit && (
         <>
           <AccountForm
             id={id}
-            busy={busy !== undefined || offline || submitDisabled}
+            busy={disabled}
             errors={errors}
             onSubmit={onSubmit}
             action={action}
             controls={controls}
+            challenge={challenge}
           >
             {children}
+            <ChallengeStatus challenge={challenge} />
           </AccountForm>
           <Button
             size="lg"
             variant="primary"
             type="submit"
             form={id}
-            loading={busy === submitIntent}
-            loadingLabel={loadingLabel}
-            disabled={busy !== undefined || offline || submitDisabled}
+            loading={checking || busy === "submit" || busy === submitIntent}
+            loadingLabel={checking ? "Checking…" : loadingLabel}
+            disabled={disabled}
           >
             {submitLabel}
           </Button>

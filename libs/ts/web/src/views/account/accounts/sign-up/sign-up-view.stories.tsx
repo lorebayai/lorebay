@@ -3,7 +3,10 @@ import { routePath } from "../../../../routes";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import { action } from "storybook/actions";
-import { accountProviders } from "../../../../sample/account";
+import {
+  accountProviderLogos,
+  accountProviders,
+} from "../../../../sample/account";
 import { passwordRule } from "./account-validation";
 import {
   signUpChallengeDraft,
@@ -12,7 +15,8 @@ import {
 } from "../../../../sample/ways-in";
 import { renderWaysInHandoff } from "../../../../sample/ways-in-handoff";
 import { WaysInStory } from "../../../../sample/ways-in-story";
-import { SignUpView, type AuthChallenge } from "./sign-up-view";
+import type { AuthChallenge } from "./account-parts";
+import { SignUpView } from "./sign-up-view";
 import { EmailChangeConfirmedView } from "./email-link-view";
 
 const meta = {
@@ -196,6 +200,7 @@ function SignUpChallengeStory({ state }: { state: AuthChallenge["state"] }) {
       signUp="open"
       passwordRule={passwordRule}
       providers={Object.values(accountProviders)}
+      providerLogos={accountProviderLogos}
       methods={{ password: true, emailLink: false, passkey: false }}
       initialDraft={signUpChallengeDraft()}
       challenge={{

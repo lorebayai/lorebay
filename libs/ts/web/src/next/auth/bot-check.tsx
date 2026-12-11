@@ -1,8 +1,11 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Capabilities } from "../../api/discovery";
-import { AccountLink } from "../../views/account/accounts/sign-up/account-parts";
+import {
+  AccountAlert,
+  type AuthChallenge,
+} from "../../views/account/accounts/sign-up/account-parts";
 
 import {
   challengeDocumentNonce,
@@ -82,16 +85,20 @@ export function BotCheck({
   config,
   delivery,
   answer,
+  onChallenge,
 }: {
   config: BotCheckConfig;
   delivery?: ChallengeDelivery;
   answer: unknown;
+  /** Reports a check the page must show; a first check that runs unseen reports nothing. */
+  onChallenge: (challenge: AuthChallenge | undefined) => void;
 }) {
   const { provider, site_key: siteKey } = config;
   const container = useRef<HTMLDivElement>(null);
   const [attempt, setAttempt] = useState(0);
   const [token, setToken] = useState<{ value: string; answer: unknown }>();
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<{ answer: unknown }>();
+  const [retried, setRetried] = useState<{ answer: unknown }>();
 
   const { nonce, softNavigation = false } = delivery ?? {};
 
@@ -108,7 +115,7 @@ export function BotCheck({
     function fail() {
       if (!active) return;
       setToken(undefined);
-      setFailed(true);
+      setFailure({ answer });
     }
 
     void load(provider, providerNonce)
@@ -119,7 +126,7 @@ export function BotCheck({
           callback: (value) => {
             if (!active) return;
             setToken(value ? { value, answer } : undefined);
-            setFailed(!value);
+            setFailure(value ? undefined : { answer });
           },
           "error-callback": fail,
           "expired-callback": fail,
@@ -142,29 +149,50 @@ export function BotCheck({
     };
   }, [answer, attempt, nonce, provider, siteKey, softNavigation]);
 
-  const supported = provider === "turnstile" || provider === "hcaptcha";
+  const canRun =
+    (provider === "turnstile" || provider === "hcaptcha") &&
+    (Boolean(nonce) || softNavigation);
+  const passed = token !== undefined && token.answer === answer;
+  const failed = failure !== undefined && failure.answer === answer;
+  let state: AuthChallenge["state"] | undefined;
+  if (failed || !canRun) state = "failed";
+  else if (retried !== undefined && retried.answer === answer)
+    state = passed ? "ready" : "checking";
+
+  useEffect(() => {
+    onChallenge(
+      state && {
+        state,
+        onRetry: canRun
+          ? () => {
+              setToken(undefined);
+              setFailure(undefined);
+              setRetried({ answer });
+              setAttempt((previous) => previous + 1);
+            }
+          : undefined,
+      },
+    );
+  }, [answer, canRun, onChallenge, state]);
+
+  useEffect(
+    () => () => {
+      onChallenge(undefined);
+    },
+    [onChallenge],
+  );
+
   return (
     <>
       <div key={attempt} ref={container} />
-      {token?.answer === answer && token && (
-        <input type="hidden" name="botCheck" value={token.value} />
-      )}
-      {(failed || !supported || (!nonce && !softNavigation)) && (
-        <p role="status">
-          We couldn’t finish the security check. Your details are kept.{" "}
-          {supported && (
-            <AccountLink
-              onClick={() => {
-                setFailed(false);
-                setAttempt(attempt + 1);
-              }}
-            >
-              Try again
-            </AccountLink>
-          )}
-        </p>
-      )}
-      <noscript>Turn on JavaScript to complete the security check.</noscript>
+      {passed && <input type="hidden" name="botCheck" value={token.value} />}
+      <noscript>
+        <AccountAlert
+          notice={{
+            message: "Turn on JavaScript to complete the security check.",
+          }}
+        />
+      </noscript>
     </>
   );
 }
