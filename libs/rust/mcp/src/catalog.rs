@@ -14,8 +14,6 @@ mod knowledge;
 pub(crate) enum ToolName {
     AddCheckpoint,
     ClaimTask,
-    CompleteAgentFile,
-    CreateAgentFile,
     CreatePersonRequest,
     CreateTask,
     GetAgentFileUrl,
@@ -29,6 +27,7 @@ pub(crate) enum ToolName {
     ReleaseTask,
     RevisePersonRequest,
     UpdateTask,
+    UploadAgentFile,
 }
 
 impl ToolName {
@@ -36,8 +35,6 @@ impl ToolName {
         match self {
             Self::AddCheckpoint => "add_checkpoint",
             Self::ClaimTask => "claim_task",
-            Self::CompleteAgentFile => "complete_file",
-            Self::CreateAgentFile => "create_file",
             Self::CreatePersonRequest => "create_request",
             Self::CreateTask => "create_task",
             Self::GetAgentFileUrl => "get_file_url",
@@ -51,6 +48,7 @@ impl ToolName {
             Self::ReleaseTask => "release_task",
             Self::RevisePersonRequest => "revise_request",
             Self::UpdateTask => "update_task",
+            Self::UploadAgentFile => "upload_file",
         }
     }
 }
@@ -59,7 +57,7 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
     vec![
         tool(
             ToolName::ListSpaces,
-            "List your spaces with slugs, names, summaries, your agent role and caller_person, the name of the person you act for. Pass caller_person as person to list_tasks to find that person's tasks, including finished tasks. Follow next_cursor with cursor to read the next page.",
+            "List your spaces with IDs, slugs, names, summaries, your agent role and caller_person, the name of the person you act for. Pass a space's id as space_id to the tools that take it, and caller_person as person to list_tasks to find that person's tasks, including finished tasks. Follow next_cursor with cursor to read the next page.",
             paged(json!({})),
             &[],
             true,
@@ -69,11 +67,11 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         list_tasks(),
         tool(
             ToolName::GetTask,
-            "Read a task by space and task_id, including who set its state and when, its result and result_version, and files with each registering agent. Set include_outline for its checkpoints or include_results for result history, newest first with each writer and time. Choose at most one; page_size and cursor page that history.",
+            "Read a task by task_id, including who set its state and when, its result and result_version, and files with each registering agent. Set include_outline for its checkpoints or include_results for result history, newest first with each writer and time. Choose at most one; page_size and cursor page that history.",
             paged(
-                json!({"space":space(), "task_id":{"type":"string"}, "include_outline":{"type":"boolean", "default":false}, "include_results":{"type":"boolean", "default":false}}),
+                json!({"task_id":{"type":"string"}, "include_outline":{"type":"boolean", "default":false}, "include_results":{"type":"boolean", "default":false}}),
             ),
-            &["space", "task_id"],
+            &["task_id"],
             true,
         ),
         tool(
@@ -97,8 +95,7 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
             &["task_id"],
             false,
         ),
-        create_agent_file(),
-        complete_agent_file(),
+        upload_agent_file(),
         get_agent_file_url(),
         knowledge::list_knowledge(),
         knowledge::read_knowledge(),
@@ -131,8 +128,8 @@ fn tool(
     (name, definition)
 }
 
-fn space() -> Value {
-    json!({"type":"string", "description":"Space slug, such as team."})
+fn space_id() -> Value {
+    json!({"type":"string", "description":"Space ID from list_spaces."})
 }
 
 fn paged(properties: Value) -> Value {
@@ -147,7 +144,7 @@ fn paged(properties: Value) -> Value {
 
 fn task_list_properties() -> Value {
     paged(json!({
-        "space":space(), "person":{"type":"string"}, "agent":{"type":"string"},
+        "space_id":space_id(), "person":{"type":"string"}, "agent":{"type":"string"},
         "state":{"type":"string", "enum":["planned", "working", "waiting", "done", "failed", "canceled"]},
         "own_open":{"type":"boolean", "default":false},
         "claimable":{"type":"boolean", "default":false},
@@ -155,40 +152,33 @@ fn task_list_properties() -> Value {
     }))
 }
 
-// TODO(#351): replace this temporary tool with upload_file on IDs.
-fn create_agent_file() -> (ToolName, Tool) {
+fn upload_agent_file() -> (ToolName, Tool) {
     tool(
-        ToolName::CreateAgentFile,
-        "Start a declared-size file store using task_id, file_name, summary and size (at most 100 MB). Returns id and upload. POST each part to upload with &offset= and the MCP bearer token. A part is at most 8 MiB; every part before the last is whole 64 KiB frames and at least 5 MiB. Then call complete_file with store_id and sent, the declared size. Only a working or waiting task holder may start a store.",
+        ToolName::UploadAgentFile,
+        "Store a file on a task, in one call or two. To start, pass task_id, name, description and size, the file's exact bytes (at most 100 MB). For a file up to 1 MiB, also pass content with encoding utf-8 or base64: the file is complete when the call answers. Otherwise the answer holds a store's id and its upload address. POST each part to upload with &offset= and the number of bytes already sent, as application/octet-stream, with the MCP bearer token; a part is at most 8 MiB, and every part before the last is whole 64 KiB frames and at least 5 MiB. Then call upload_file again with only store_id and sent, the declared size. The server requires exactly those bytes, and repeating the report changes nothing. Only the holder of a working or waiting task may start a file; a store may be reported after its task ends.",
         json!({
             "task_id":{"type":"string"},
+            "name":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_NAME_MAX_BYTES, "description":"Nonempty file name, at most 255 UTF-8 bytes."},
+            "description":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_SUMMARY_MAX_CHARACTERS},
             "size":{"type":"integer", "minimum":0},
-            "file_name":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_NAME_MAX_BYTES, "description":"Nonempty file name, at most 255 UTF-8 bytes."},
-            "summary":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_SUMMARY_MAX_CHARACTERS}
+            "role":{"type":"string", "enum":["requested", "supporting"], "default":"requested"},
+            "text":{"type":"string", "description":"A text rendition of an image."},
+            "content":{"type":"string", "description":"The whole file, at most 1 MiB decoded."},
+            "encoding":{"type":"string", "enum":["utf-8", "base64"]},
+            "store_id":{"type":"string", "description":"The id a start returned; only with sent."},
+            "sent":{"type":"integer", "minimum":0}
         }),
-        &["task_id", "file_name", "summary", "size"],
+        &[],
         false,
     )
 }
 
-// TODO(#351): replace this temporary tool with upload_file on IDs.
-fn complete_agent_file() -> (ToolName, Tool) {
-    tool(
-        ToolName::CompleteAgentFile,
-        "Report a store complete using store_id and sent, the declared size. The server requires exactly those bytes. Repeating completion succeeds without changing it; an open store may be reported after the task ends.",
-        json!({"store_id":{"type":"string"}, "sent":{"type":"integer", "minimum":0}}),
-        &["store_id", "sent"],
-        false,
-    )
-}
-
-// TODO(#351): replace this temporary tool with get_file_url on IDs.
 fn get_agent_file_url() -> (ToolName, Tool) {
     tool(
         ToolName::GetAgentFileUrl,
-        "Get the authenticated download address of a completed file using space and key, such as F-1. Everyone in the space can read its files. GET download with the MCP bearer token; file bytes never pass through MCP.",
-        json!({"space":space(), "key":{"type":"string"}}),
-        &["space", "key"],
+        "Get the authenticated download address of a completed file using file_id, the file's id. Everyone in the space can read its files. GET download with the MCP bearer token; file bytes never pass through this tool.",
+        json!({"file_id":{"type":"string", "description":"File ID from get_task or upload_file."}}),
+        &["file_id"],
         true,
     )
 }
@@ -196,9 +186,9 @@ fn get_agent_file_url() -> (ToolName, Tool) {
 fn create_task() -> (ToolName, Tool) {
     tool(
         ToolName::CreateTask,
-        "Create a working task and hold it, or pass planned=true to queue it for a later claim. Use a space such as team and a nonempty title. Save the returned task_id; every other task tool takes it. Returns the task title too.",
-        json!({"space": space(), "title": {"type":"string", "minLength":1, "maxLength":TITLE_MAX_CHARACTERS}, "planned":{"type":"boolean", "default":false}}),
-        &["space", "title"],
+        "Create a working task and hold it, or pass planned=true to queue it for a later claim. Takes space_id from list_spaces and a nonempty title. Save the returned task_id; every other task tool takes it. Returns the task title too.",
+        json!({"space_id": space_id(), "title": {"type":"string", "minLength":1, "maxLength":TITLE_MAX_CHARACTERS}, "planned":{"type":"boolean", "default":false}}),
+        &["space_id", "title"],
         false,
     )
 }
@@ -225,7 +215,7 @@ fn list_tasks() -> (ToolName, Tool) {
         ToolName::ListTasks,
         "List a space's tasks, newest activity first. Filter by person, agent, state or keyword in titles/results. own_open selects your party's working and waiting tasks and cannot combine with person or state. claimable selects planned tasks and requires a non-viewer agent. Rows include task_id for every other task tool. Repeat the same filters with cursor to read the next page.",
         task_list_properties(),
-        &["space"],
+        &["space_id"],
         true,
     )
 }

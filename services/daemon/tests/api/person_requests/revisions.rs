@@ -39,7 +39,7 @@ async fn revise_request_keeps_key_and_records_person_and_each_agent() {
         &peer,
         "revise_request",
         json!({
-            "space":"team","key":request_key(1),"name":"Revised guide","content":"Agent revision"
+            "request_id":first["id"],"name":"Revised guide","content":"Agent revision"
         }),
     )
     .await;
@@ -49,7 +49,7 @@ async fn revise_request_keeps_key_and_records_person_and_each_agent() {
     assert_eq!(third["reviser_agent_name"], "Revising agent");
     assert_eq!(third["new_summary"], "Person revision");
     let web_record = read(&server, &person, &request_key(1)).await;
-    assert_mcp_revision_record(&web_record, &third, false);
+    assert_mcp_revision_record(&server, &web_record, &third, false, &task["task_id"]);
     assert_list_attribution(&server, &peer, &third).await;
     refuse_other_decisions(&server, &person, &web_record).await;
     let approved = approve_revision(&server, &person, &request_key(1), 3).await;
@@ -63,7 +63,7 @@ async fn revise_request_keeps_key_and_records_person_and_each_agent() {
             &server,
             &peer,
             "revise_request",
-            json!({"space":"team","key":request_key(1)})
+            json!({"request_id":first["id"]})
         )
         .await["code"],
         "person_request.decided"
@@ -98,7 +98,7 @@ async fn approve_request_refuses_changed_content_summary_and_name_until_revised(
             &server,
             &agent,
             "list_requests",
-            json!({"space":"team","status":"pending"}),
+            json!({"space_id":server.space_id(),"status":"pending"}),
         )
         .await;
         assert_eq!(listed["data"][0]["outdated"], true);
@@ -109,7 +109,7 @@ async fn approve_request_refuses_changed_content_summary_and_name_until_revised(
             &server,
             &agent,
             "revise_request",
-            json!({"space":"team","key":key,"content":"Reconciled"}),
+            json!({"request_id":initial["id"],"content":"Reconciled"}),
         )
         .await;
         assert_eq!(revised["revision"], 2);
@@ -231,13 +231,13 @@ async fn revise_request_reports_outdated_change_through_web_api() {
 async fn revise_request_reports_taken_create_name_through_mcp() {
     let (server, person) = setup().await;
     let agent = authorize_for(&server, &person, "Reconciler").await;
-    submit(&server, &person, creation("Guide")).await;
+    let submitted = submit(&server, &person, creation("Guide")).await;
     let original = seed(&server, &person, "GUIDE").await;
     let unchanged = call(
         &server,
         &agent,
         "revise_request",
-        json!({"space":"team","key":request_key(1)}),
+        json!({"request_id":submitted["id"]}),
     )
     .await;
     assert_eq!(unchanged["was_outdated"], true);
@@ -247,13 +247,13 @@ async fn revise_request_reports_taken_create_name_through_mcp() {
         &agent,
         "revise_request",
         json!({
-            "space":"team","key":request_key(1),"name":"Available"
+            "request_id":submitted["id"],"name":"Available"
         }),
     )
     .await;
     assert_eq!(renamed["outdated"], false);
     let web_record = read(&server, &person, &request_key(1)).await;
-    assert_mcp_revision_record(&web_record, &renamed, true);
+    assert_mcp_revision_record(&server, &web_record, &renamed, true, &Value::Null);
     assert_eq!(entry(&server, &person, &knowledge_key(1)).await, original);
     approve_revision(&server, &person, &request_key(1), 3).await;
     assert_eq!(
@@ -364,7 +364,7 @@ async fn refuse_other_decisions(server: &Server, person: &Value, third: &Value) 
             server,
             &other,
             "revise_request",
-            json!({"space":"team","key":request_key(1),"content":"Forbidden"})
+            json!({"request_id":third["id"],"content":"Forbidden"})
         )
         .await["code"],
         "space.permission_required"
@@ -386,16 +386,28 @@ async fn refuse_missing_versions(server: &Server, person: &Value, path: &str) {
     }
 }
 
-fn assert_mcp_revision_record(web_record: &Value, mcp_record: &Value, was_outdated: bool) {
+fn assert_mcp_revision_record(
+    server: &Server,
+    web_record: &Value,
+    mcp_record: &Value,
+    was_outdated: bool,
+    from_task_id: &Value,
+) {
     let mut expected = with_millis(web_record.clone());
-    expected["space_key"] = json!("team");
-    expected["space_name"] = json!("Team");
+    expected["space"] = json!({"id":server.space_id(), "slug":"team", "name":"Team"});
+    expected["from_task_id"] = from_task_id.clone();
     expected["was_outdated"] = json!(was_outdated);
     assert_eq!(&expected, mcp_record);
 }
 
 async fn assert_list_attribution(server: &Server, peer: &Value, third: &Value) {
-    let listed = call(server, peer, "list_requests", json!({"space":"team"})).await;
+    let listed = call(
+        server,
+        peer,
+        "list_requests",
+        json!({"space_id":server.space_id()}),
+    )
+    .await;
     assert!(listed["data"][0].get("was_outdated").is_none());
     for field in [
         "revision",

@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 use crate::helpers::{
     Server, assert_problem, authorize_for, call, call_error, create_space, list_page,
-    list_response, login, task_key, with_message, with_millis,
+    list_response, login, namespace_space_path, task_key, with_message, with_millis,
 };
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 
@@ -23,7 +23,7 @@ async fn call_list_tasks_returns_only_planned_tasks_when_claimable() {
                 &server,
                 party,
                 "create_task",
-                json!({"space":SPACE,"title":format!("Work as {state}"),"planned":state == "planned"}),
+                json!({"space_id":server.space_id(),"title":format!("Work as {state}"),"planned":state == "planned"}),
             )
             .await;
             let mut changes = json!({"task_id":task["task_id"],"state":state});
@@ -41,7 +41,7 @@ async fn call_list_tasks_returns_only_planned_tasks_when_claimable() {
             );
         }
     }
-    let arguments = json!({"space":SPACE,"claimable":true});
+    let arguments = json!({"space_id":server.space_id(),"claimable":true});
     let page = call(&server, &agent, "list_tasks", arguments.clone()).await;
     let rows = page["data"].as_array().unwrap();
     let mut ids = rows
@@ -73,7 +73,7 @@ async fn call_list_tasks_returns_own_party_tasks_not_ended() {
     .await;
     let bob_agent = add_bob_agent(&server, &person).await;
     tasks::create(&server, &bob_agent, SPACE, "Other party").await;
-    let mut arguments = json!({"space":SPACE, "own_open":true, "page_size":1});
+    let mut arguments = json!({"space_id":server.space_id(), "own_open":true, "page_size":1});
     let mut rows = Vec::new();
     loop {
         let page = call(&server, &agent, "list_tasks", arguments.clone()).await;
@@ -102,7 +102,7 @@ async fn call_list_tasks_returns_own_party_tasks_not_ended() {
         &server,
         &agent,
         "list_tasks",
-        json!({"space":SPACE,"own_open":true,"agent":"Research agent","keyword":"first"}),
+        json!({"space_id":server.space_id(),"own_open":true,"agent":"Research agent","keyword":"first"}),
     )
     .await;
     assert_eq!(page["data"].as_array().unwrap().len(), 1);
@@ -143,7 +143,7 @@ async fn call_list_tasks_applies_filters_and_binds_cursors() {
         (json!({"person":"unknown"}), 0),
     ] {
         let mut arguments = filters;
-        arguments["space"] = json!(SPACE);
+        arguments["space_id"] = json!(server.space_id());
         let page = call(&server, &agent, "list_tasks", arguments.clone()).await;
         assert_eq!(page["data"].as_array().unwrap().len(), count);
         assert_api_page(&server, &agent, &arguments, &page).await;
@@ -169,7 +169,7 @@ async fn call_list_tasks_fails_when_filters_are_invalid() {
         (json!({"unknown":"private-sentinel"}), None),
     ] {
         let mut arguments = filters.clone();
-        arguments["space"] = json!(SPACE);
+        arguments["space_id"] = json!(server.space_id());
         let error = call_error(&server, &agent, "list_tasks", arguments).await;
         assert_eq!(error["code"], "request.invalid_query");
         assert_eq!(error["message"], "Bad Request");
@@ -206,7 +206,7 @@ async fn assert_party_tasks(server: &Server, agent: &Value) {
     let spaces = call(server, agent, "list_spaces", json!({})).await;
     let person = &spaces["data"][0]["caller_person"];
     assert_eq!(person, "alice");
-    let arguments = json!({"space":SPACE, "person":person});
+    let arguments = json!({"space_id":server.space_id(), "person":person});
     let page = call(server, agent, "list_tasks", arguments.clone()).await;
     assert_api_page(server, agent, &arguments, &page).await;
     let rows = page["data"].as_array().unwrap();
@@ -230,7 +230,7 @@ async fn assert_bound_cursor(
     initial: Value,
     changed: Value,
 ) {
-    let mut arguments = json!({"space":SPACE,"page_size":1});
+    let mut arguments = json!({"space_id":server.space_id(),"page_size":1});
     arguments[field] = initial;
     let first = call(server, agent, "list_tasks", arguments.clone()).await;
     assert_api_page(server, agent, &arguments, &first).await;
@@ -252,7 +252,8 @@ async fn assert_api_page(server: &Server, agent: &Value, arguments: &Value, page
         .iter()
         .map(|(key, value)| (key.as_str(), value.as_str()))
         .collect::<Vec<_>>();
-    let web = with_millis(list_page(server, agent, &tasks_path(), &pairs).await);
+    let path = format!("{}/tasks", namespace_space_path(server.space_id()));
+    let web = with_millis(list_page(server, agent, &path, &pairs).await);
     assert_eq!(
         (&page["data"], &page["meta"]["next_cursor"]),
         (&web["items"], &web["next_cursor"])
@@ -264,7 +265,7 @@ fn query(arguments: &Value) -> Vec<(String, String)> {
         .as_object()
         .unwrap()
         .iter()
-        .filter(|(key, _)| key.as_str() != "space")
+        .filter(|(key, _)| key.as_str() != "space_id")
         .map(|(key, value)| {
             (
                 if key == "page_size" {

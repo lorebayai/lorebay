@@ -124,9 +124,7 @@ pub async fn invoke(
         && matches!(name, "create_request" | "get_request" | "revise_request")
     {
         let fields = structured_record.as_object_mut().unwrap();
-        for key in ["space_key", "space_name"] {
-            assert!(fields.remove(key).unwrap().is_string());
-        }
+        assert!(fields.remove("space").unwrap().is_object());
     }
     assert_eq!(text_record, structured_record);
     if version == NEWEST_VERSION {

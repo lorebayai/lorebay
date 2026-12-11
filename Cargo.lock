@@ -3157,6 +3157,7 @@ version = "0.1.4"
 dependencies = [
  "anyhow",
  "axum",
+ "base64 0.23.1",
  "futures-util",
  "lorebay-core",
  "lorebay-database",
@@ -3169,6 +3170,7 @@ dependencies = [
  "tracing",
  "typed-builder",
  "url",
+ "uuid",
 ]
 
 [[package]]

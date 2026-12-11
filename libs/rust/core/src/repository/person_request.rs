@@ -28,6 +28,7 @@ pub(crate) struct PersonRequestRow {
     pub target_number: Option<i64>,
     pub latest_version: Option<i64>,
     pub task_number: Option<i64>,
+    pub task_random_id: Option<Uuid>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -156,6 +157,7 @@ enum Projection {
     TargetName,
     TargetNumber,
     TaskNumber,
+    TaskRandomId,
 }
 
 fn rows(space: &str, content: bool) -> SelectStatement {
@@ -185,6 +187,10 @@ fn rows(space: &str, content: bool) -> SelectStatement {
             Expr::col((task::Entity, task::Column::Number)),
             Projection::TaskNumber,
         )
+        .expr_as(
+            Expr::col((task::Entity, task::Column::RandomId)),
+            Projection::TaskRandomId,
+        )
         .join(
             JoinType::LeftJoin,
             entry::Entity,
@@ -207,5 +213,6 @@ fn row(row: &QueryResult) -> Result<PersonRequestRow, DbErr> {
         target_number: row.try_get("", "target_number")?,
         latest_version: row.try_get("", "latest_version")?,
         task_number: row.try_get("", "task_number")?,
+        task_random_id: row.try_get("", "task_random_id")?,
     })
 }

@@ -1,7 +1,7 @@
 use lorebay_core::{
     Caller, KnowledgeChanges, LibraryState, PersonRequestSource, PersonRequestSpace,
-    list_knowledge, list_person_requests, read_knowledge_entry, read_person_request_with_space,
-    revise_person_request_with_space, submit_person_request_with_space,
+    list_knowledge, list_person_requests, read_knowledge_entry, read_knowledge_entry_by_id,
+    read_person_request_by_id, revise_person_request_by_id, submit_person_request_with_space,
 };
 use rmcp::model::CallToolResult;
 use serde::Serialize;
@@ -18,7 +18,7 @@ pub(super) async fn list(
         list_knowledge(
             state,
             caller,
-            &arguments.string("space")?,
+            &arguments.id("space_id")?,
             arguments.page()?,
             arguments.knowledge_filters()?,
         )
@@ -31,15 +31,14 @@ pub(super) async fn read(
     caller: &Caller,
     arguments: &Arguments,
 ) -> Result<Value, ToolError> {
-    value(
-        read_knowledge_entry(
-            state,
-            caller,
-            &arguments.string("space")?,
-            arguments.knowledge_target()?,
-        )
-        .await?,
-    )
+    let entry = match arguments.entry_id()? {
+        Some(entry_id) => read_knowledge_entry_by_id(state, caller, &entry_id).await?,
+        None => {
+            let space = arguments.id("space_id")?;
+            read_knowledge_entry(state, caller, &space, arguments.knowledge_target()?).await?
+        }
+    };
+    value(entry)
 }
 
 pub(super) async fn propose(
@@ -71,7 +70,7 @@ pub(super) async fn person_requests(
         list_person_requests(
             state,
             caller,
-            &arguments.string("space")?,
+            &arguments.id("space_id")?,
             arguments.page()?,
             arguments.person_request_filters()?,
         )
@@ -84,13 +83,8 @@ pub(super) async fn person_request(
     caller: &Caller,
     arguments: &Arguments,
 ) -> Result<CallToolResult, ToolError> {
-    let (request, space) = read_person_request_with_space(
-        state,
-        caller,
-        &arguments.string("space")?,
-        &arguments.string("key")?,
-    )
-    .await?;
+    let (request, space) =
+        read_person_request_by_id(state, caller, &arguments.string("request_id")?).await?;
     request_result(request, space)
 }
 
@@ -99,8 +93,7 @@ pub(super) async fn revise(
     caller: &Caller,
     arguments: &Arguments,
 ) -> Result<CallToolResult, ToolError> {
-    let space = arguments.string("space")?;
-    let key = arguments.string("key")?;
+    let request_id = arguments.string("request_id")?;
     let name = arguments.optional_string("name");
     let summary = arguments.optional_string("summary");
     let content = arguments.optional_string("content");
@@ -111,7 +104,7 @@ pub(super) async fn revise(
     };
     let (request, space) = state
         .run_write(async |write| {
-            revise_person_request_with_space(write, caller, &space, &key, changes).await
+            revise_person_request_by_id(write, caller, &request_id, changes).await
         })
         .await?;
     request_result(request, space)
@@ -123,8 +116,7 @@ fn request_result(
 ) -> Result<CallToolResult, ToolError> {
     let mut result = CallToolResult::structured(value(request)?);
     if let Some(content) = &mut result.structured_content {
-        content["space_key"] = json!(space.slug);
-        content["space_name"] = json!(space.name);
+        content["space"] = json!({"id": space.id, "slug": space.slug, "name": space.name});
     }
     Ok(result)
 }

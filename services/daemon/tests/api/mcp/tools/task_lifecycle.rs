@@ -116,7 +116,7 @@ async fn update_task_requires_one_line_reason_before_waiting_or_stopping() {
         &server,
         &agent,
         "list_tasks",
-        json!({"space":SPACE,"own_open":true}),
+        json!({"space_id":server.space_id(),"own_open":true}),
     )
     .await;
     assert_eq!(open["data"][0]["state"], "waiting");
@@ -184,7 +184,7 @@ async fn claim_task_takes_over_and_old_holder_completes_upload() {
         &server,
         &agent,
         "create_task",
-        json!({"space":SPACE,"title":"Agent's queue","planned":true}),
+        json!({"space_id":server.space_id(),"title":"Agent's queue","planned":true}),
     )
     .await;
     let planned = tasks::read(&server, &person, &task_key(1)).await;
@@ -195,8 +195,8 @@ async fn claim_task_takes_over_and_old_holder_completes_upload() {
     let file = call(
         &server,
         &agent,
-        "create_file",
-        json!({"task_id":task["task_id"],"file_name":"report.txt","summary":"Report","size":12}),
+        "upload_file",
+        json!({"task_id":task["task_id"],"name":"report.txt","description":"Report","size":12}),
     )
     .await;
     assert_eq!(
@@ -219,7 +219,7 @@ async fn claim_task_takes_over_and_old_holder_completes_upload() {
     let complete = call(
         &server,
         &agent,
-        "complete_file",
+        "upload_file",
         json!({"store_id":file["id"],"sent":12}),
     )
     .await;
@@ -308,8 +308,8 @@ async fn assert_non_holder_refusals(server: &Server, peer: &Value, task: &Value)
     for (tool, extra) in [
         ("add_checkpoint", json!({"content":"Wrong writer"})),
         (
-            "create_file",
-            json!({"file_name":"wrong.txt","summary":"Wrong writer","size":0}),
+            "upload_file",
+            json!({"name":"wrong.txt","description":"Wrong writer","size":0}),
         ),
         ("update_task", json!({"result":"Wrong writer"})),
     ] {
@@ -336,7 +336,7 @@ async fn claim_task_refuses_viewer_and_person_cancels_planned_task() {
         &server,
         &agent,
         "create_task",
-        json!({"space":SPACE,"title":"Planned work","planned":true}),
+        json!({"space_id":server.space_id(),"title":"Planned work","planned":true}),
     )
     .await;
     assert_eq!(

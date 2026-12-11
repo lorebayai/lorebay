@@ -42,7 +42,7 @@ async fn create_task_names_invalid_body_fields() {
         ),
     ] {
         let mut arguments = body.clone();
-        arguments["space"] = json!(SPACE);
+        arguments["space_id"] = json!(server.space_id());
         let error = call_error(&server, &agent, "create_task", arguments).await;
         assert_error(&error, field, code, message);
         assert_eq!(error["message"], "Bad Request");
@@ -61,7 +61,7 @@ async fn create_task_names_invalid_body_fields() {
         json!([
             {"field":"planned", "code":"invalid", "message":"`planned` must be a boolean."},
             {"field":"unknown", "code":"invalid", "message":"`unknown` is not accepted."},
-            {"field":"space", "code":"required", "message":"`space` is required."},
+            {"field":"space_id", "code":"required", "message":"`space_id` is required."},
             {"field":"title", "code":"required", "message":"`title` is required."}
         ])
     );
@@ -103,13 +103,13 @@ async fn create_request_names_invalid_action_fields() {
             "`action` must be one of `change`, `create`, `delete`.",
         ),
         (
-            json!({"action":"create", "name":"Guide", "summary":"Summary", "content":"Content", "target_key":"private-sentinel"}),
-            "target_key",
+            json!({"action":"create", "name":"Guide", "summary":"Summary", "content":"Content", "target_entry_id":"private-sentinel"}),
+            "target_entry_id",
             "invalid",
-            "`target_key` is not accepted.",
+            "`target_entry_id` is not accepted.",
         ),
         (
-            json!({"action":"delete", "target_key":knowledge_key(1), "name":"private-sentinel"}),
+            json!({"action":"delete", "target_entry_id":knowledge_key(1), "name":"private-sentinel"}),
             "name",
             "invalid",
             "`name` is not accepted.",
@@ -121,7 +121,7 @@ async fn create_request_names_invalid_action_fields() {
     for (body, field, code, message) in [
         (json!({}), "action", "required", "`action` is required."),
         (
-            json!({"action":"delete", "target_key":knowledge_key(1), "a`b":"private-sentinel"}),
+            json!({"action":"delete", "target_entry_id":knowledge_key(1), "a`b":"private-sentinel"}),
             "a`b",
             "invalid",
             "`a`b` is not accepted.",
@@ -152,13 +152,16 @@ async fn create_request_names_wrongly_typed_body_fields() {
             json!({"action":"create", "name":{"private-sentinel":true}, "summary":"Summary", "content":"Content"}),
             "name",
         ),
-        (json!({"action":"delete", "target_key":5}), "target_key"),
         (
-            json!({"action":"delete", "target_key":["private-sentinel"]}),
-            "target_key",
+            json!({"action":"delete", "target_entry_id":5}),
+            "target_entry_id",
         ),
         (
-            json!({"action":"change", "target_key":knowledge_key(1), "summary":false}),
+            json!({"action":"delete", "target_entry_id":["private-sentinel"]}),
+            "target_entry_id",
+        ),
+        (
+            json!({"action":"change", "target_entry_id":knowledge_key(1), "summary":false}),
             "summary",
         ),
     ] {
@@ -284,14 +287,21 @@ async fn request_errors(
     arguments["task_id"] = task["task_id"].clone();
     let error = call_error(server, agent, "create_request", arguments.clone()).await;
     assert_eq!(error["message"], "Bad Request");
-    for (caller, body) in [(agent, arguments), (person, body)] {
+    for (caller, body) in [(agent, web_names(&arguments)), (person, web_names(&body))] {
         let response = request(server, caller, Method::POST, &submit_path(), body).await;
         let problem = assert_problem(response, status, code).await;
         if status == StatusCode::UNPROCESSABLE_ENTITY {
-            assert_eq!(with_message(&problem["errors"]), error["errors"]);
+            assert_eq!(
+                with_message(&problem["errors"]),
+                web_names(&error["errors"])
+            );
         }
     }
     error
+}
+
+fn web_names(value: &Value) -> Value {
+    serde_json::from_str(&value.to_string().replace("target_entry_id", "target_key")).unwrap()
 }
 
 async fn assert_nothing_requested(server: &Server, person: &Value, original: &Value) {
@@ -307,7 +317,7 @@ async fn assert_refused_request_fields(server: &Server, agent: &Value, task: &Va
         server,
         agent,
         "create_request",
-        json!({"task_id":task["task_id"], "action":"delete", "target_key":knowledge_key(1),
+        json!({"task_id":task["task_id"], "action":"delete", "target_entry_id":knowledge_key(1),
             "name":"private-sentinel", "summary":"private-sentinel", "content":"private-sentinel"}),
     )
     .await;

@@ -479,7 +479,7 @@ async fn assert_historical_task(server: &Server, owner: &Value, task: &Value) {
         server,
         &viewer.tokens,
         "get_task",
-        json!({"space":SPACE,"task_id":task["task_id"],"include_results":true}),
+        json!({"task_id":task["task_id"],"include_results":true}),
     )
     .await;
     assert_eq!(fetched["person"], "bob");

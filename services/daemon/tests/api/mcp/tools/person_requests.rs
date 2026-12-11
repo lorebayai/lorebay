@@ -3,7 +3,8 @@ use serde_json::{Value, json};
 
 use crate::helpers::{
     ACCEPT_TYPES, NEWEST_VERSION, Server, VERSION_HEADER, authorize_for, call, call_error,
-    knowledge_key, list_page, login, mcp_path, request_body, request_key, task_key, with_millis,
+    knowledge_key, list_page, login, mcp_path, namespace_space_path, request_body, request_key,
+    task_key, with_millis,
 };
 use crate::knowledge::helpers::{CONTENT_LIMIT, padded_body};
 use crate::person_requests::helpers::{self as person_requests, requests_path};
@@ -13,7 +14,7 @@ use crate::tasks::helpers::{self as tasks, SPACE};
 async fn call_create_person_request_returns_task_title_and_pending_person_request() {
     let (server, person, agent) = tasks::setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Improve guide").await;
-    person_requests::seed(&server, &person, "Existing").await;
+    let existing = person_requests::seed(&server, &person, "Existing").await;
     call(
         &server,
         &agent,
@@ -24,7 +25,7 @@ async fn call_create_person_request_returns_task_title_and_pending_person_reques
     for (index, body) in [
         person_requests::creation("New guide"),
         json!({"action":"change", "target_name":"Existing", "name":"Renamed", "summary":"New summary", "content":"New content"}),
-        json!({"action":"delete", "target_key":knowledge_key(1)}),
+        json!({"action":"delete", "target_entry_id":existing["id"]}),
     ].into_iter().enumerate() {
         let mut arguments = body;
         arguments["task_id"] = task["task_id"].clone();
@@ -37,8 +38,8 @@ async fn call_create_person_request_returns_task_title_and_pending_person_reques
         let key = request_key(index + 1);
         let mut read = person_requests::read(&server, &person, &key).await;
         read["task_title"] = json!("Improve guide");
-        read["space_key"] = json!(SPACE);
-        read["space_name"] = json!("Team");
+        read["space"] = json!({"id":server.space_id(), "slug":SPACE, "name":"Team"});
+        read["from_task_id"] = task["task_id"].clone();
         assert_eq!(result, with_millis(read));
     }
     assert_eq!(
@@ -149,7 +150,8 @@ async fn call_list_person_requests_matches_keyword() {
     ] {
         person_requests::submit(&server, &person, body).await;
     }
-    let mut arguments = json!({"space":SPACE, "keyword":"NEEDLE", "page_size":1});
+    let path = format!("{}/requests", namespace_space_path(server.space_id()));
+    let mut arguments = json!({"space_id":server.space_id(), "keyword":"NEEDLE", "page_size":1});
     let mut rows = Vec::new();
     loop {
         let page = call(&server, &agent, "list_requests", arguments.clone()).await;
@@ -157,7 +159,7 @@ async fn call_list_person_requests_matches_keyword() {
         if let Some(cursor) = arguments["cursor"].as_str() {
             query.push(("cursor", cursor));
         }
-        let web = with_millis(list_page(&server, &person, &requests_path(), &query).await);
+        let web = with_millis(list_page(&server, &person, &path, &query).await);
         assert_eq!(
             (&page["data"], &page["meta"]["next_cursor"]),
             (&web["items"], &web["next_cursor"])
@@ -190,6 +192,7 @@ async fn call_list_person_requests_returns_only_matching_status() {
     }
     person_requests::approve(&server, &person, &request_key(2)).await;
     person_requests::reject(&server, &person, &request_key(3)).await;
+    let path = format!("{}/requests", namespace_space_path(server.space_id()));
     for (status, key) in [
         ("pending", request_key(1)),
         ("approved", request_key(2)),
@@ -199,14 +202,14 @@ async fn call_list_person_requests_returns_only_matching_status() {
             &server,
             &agent,
             "list_requests",
-            json!({"space":SPACE, "status":status, "keyword":"guide"}),
+            json!({"space_id":server.space_id(), "status":status, "keyword":"guide"}),
         )
         .await;
         let web = with_millis(
             list_page(
                 &server,
                 &person,
-                &requests_path(),
+                &path,
                 &[("status", status), ("keyword", "guide")],
             )
             .await,
@@ -226,17 +229,17 @@ async fn call_list_person_requests_returns_only_matching_status() {
 async fn call_get_person_request_returns_rejection_reason() {
     let (server, person, agent) = tasks::setup().await;
     let guide = person_requests::seed(&server, &person, "Guide").await;
-    person_requests::submit(
+    let submitted = person_requests::submit(
         &server,
         &person,
         json!({"action":"change", "target_key":knowledge_key(1), "content":"Proposed content"}),
     )
     .await;
-    let arguments = json!({"space":SPACE, "key":request_key(1)});
+    let space = json!({"id":server.space_id(), "slug":SPACE, "name":"Team"});
+    let arguments = json!({"request_id":submitted["id"]});
     let pending = call(&server, &agent, "get_request", arguments.clone()).await;
     assert_eq!(pending["outdated"], false);
-    assert_eq!(pending["space_key"], SPACE);
-    assert_eq!(pending["space_name"], "Team");
+    assert_eq!(pending["space"], space);
     assert_eq!(
         pending["target"],
         json!({"id":guide["id"],"key":knowledge_key(1),"name":"Guide"})
@@ -254,8 +257,8 @@ async fn call_get_person_request_returns_rejection_reason() {
     person_requests::reject(&server, &person, &request_key(1)).await;
     let rejected = call(&server, &agent, "get_request", arguments).await;
     let mut read = person_requests::read(&server, &person, &request_key(1)).await;
-    read["space_key"] = json!(SPACE);
-    read["space_name"] = json!("Team");
+    read["space"] = space;
+    read["from_task_id"] = Value::Null;
     assert_eq!(rejected, with_millis(read));
     assert_eq!(rejected["new_content"], "Proposed content");
     assert_eq!(rejected["status"], "rejected");
@@ -268,7 +271,7 @@ async fn call_get_person_request_returns_rejection_reason() {
             &server,
             &agent,
             "get_request",
-            json!({"space":SPACE, "key":request_key(99)})
+            json!({"request_id":request_key(1)})
         )
         .await["code"],
         "person_request.not_found"
@@ -278,7 +281,7 @@ async fn call_get_person_request_returns_rejection_reason() {
             &server,
             &agent,
             "get_request",
-            json!({"space":SPACE, "key":request_key(1), "unknown":"refused"})
+            json!({"request_id":submitted["id"], "unknown":"refused"})
         )
         .await["code"],
         "request.invalid_body"
@@ -297,13 +300,13 @@ async fn assert_invalid_person_requests(server: &Server, agent: &Value, task: &V
         json!({"action":"create", "name":"Guide", "summary":"x".repeat(501), "content":"Content"}),
         json!({"action":"create", "name":"Guide", "summary":"Summary", "content":""}),
         json!({"action":"create", "name":"Guide", "summary":"Summary", "content":false}),
-        json!({"action":"create", "name":"Guide", "summary":"Summary", "content":"Content", "target_key":knowledge_key(1)}),
-        json!({"action":"change", "target_key":knowledge_key(1)}),
-        json!({"action":"change", "target_key":knowledge_key(1), "target_name":"Existing", "content":"Content"}),
+        json!({"action":"create", "name":"Guide", "summary":"Summary", "content":"Content", "target_entry_id":knowledge_key(1)}),
+        json!({"action":"change", "target_entry_id":knowledge_key(1)}),
+        json!({"action":"change", "target_entry_id":knowledge_key(1), "target_name":"Existing", "content":"Content"}),
         json!({"action":"delete"}),
-        json!({"action":"delete", "target_key":knowledge_key(1), "content":"Content"}),
-        json!({"action":"delete", "target_key":knowledge_key(1), "space":SPACE}),
-        json!({"action":"delete", "target_key":knowledge_key(1), "unknown":"refused"}),
+        json!({"action":"delete", "target_entry_id":knowledge_key(1), "content":"Content"}),
+        json!({"action":"delete", "target_entry_id":knowledge_key(1), "space":SPACE}),
+        json!({"action":"delete", "target_entry_id":knowledge_key(1), "unknown":"refused"}),
     ] {
         let mut arguments = body;
         arguments["task_id"] = task["task_id"].clone();
@@ -325,7 +328,7 @@ async fn assert_invalid_filters(server: &Server, agent: &Value) {
         (json!({"status":false}), None),
         (json!({"unknown":"refused"}), None),
     ] {
-        let mut arguments = json!({"space":SPACE});
+        let mut arguments = json!({"space_id":server.space_id()});
         arguments
             .as_object_mut()
             .unwrap()

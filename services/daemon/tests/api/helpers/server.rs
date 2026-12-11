@@ -3,6 +3,7 @@ use std::fs;
 use std::net::{SocketAddr, TcpListener as BoundListener};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::OnceLock;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -52,6 +53,7 @@ pub struct Server {
     pub public_url: String,
     pub mcp_resource: String,
     pub api_issuer: String,
+    space_id: OnceLock<String>,
     task: ServerTask,
     pub directory: Directory,
 }
@@ -114,6 +116,7 @@ impl Server {
             api_issuer: format!("{}/api", public_url.trim_end_matches('/')),
             public_url,
             directory,
+            space_id: OnceLock::new(),
             task,
         };
         server
@@ -190,6 +193,10 @@ impl Server {
         configure: impl FnOnce(&mut Value),
     ) -> Self {
         Self::start_with(TempDir::new().unwrap(), users, configure, None).await
+    }
+
+    pub fn space_id(&self) -> &str {
+        self.space_id.get().unwrap()
     }
 
     pub fn api_base(&self) -> String {
@@ -449,6 +456,7 @@ impl Server {
             api_issuer,
             public_url,
             directory,
+            space_id: OnceLock::new(),
             task,
         };
         server
@@ -556,7 +564,11 @@ pub async fn create_space(server: &Server, tokens: &Value, name: &str, summary: 
     )
     .await;
     assert_eq!(response.status(), StatusCode::CREATED);
-    response.json().await.unwrap()
+    let space: Value = response.json().await.unwrap();
+    server
+        .space_id
+        .get_or_init(|| space["id"].as_str().unwrap().to_owned());
+    space
 }
 
 pub async fn list_page(

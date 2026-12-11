@@ -16,6 +16,7 @@ sqlite = ["lorebay-core/sqlite"]
 [dependencies]
 anyhow.workspace = true
 axum.workspace = true
+base64.workspace = true
 futures-util.workspace = true
 lorebay-core.workspace = true
 lorebay-database.workspace = true
@@ -28,6 +29,7 @@ serde_json.workspace = true
 tracing.workspace = true
 typed-builder.workspace = true
 url.workspace = true
+uuid.workspace = true
 
 [lints]
 workspace = true

@@ -11,7 +11,7 @@
       "tool": "create_task",
       "agent": "owner",
       "arguments": {
-        "space": "{space}",
+        "space_id": "{space_id}",
         "title": "Continue the release notes",
         "planned": false
       },

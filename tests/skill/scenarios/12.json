@@ -11,7 +11,7 @@
       "tool": "create_task",
       "agent": "other",
       "arguments": {
-        "space": "{space}",
+        "space_id": "{space_id}",
         "title": "Propose the team review policy",
         "planned": false
       },

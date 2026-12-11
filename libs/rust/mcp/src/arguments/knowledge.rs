@@ -1,5 +1,3 @@
-use serde_json::json;
-
 use lorebay_core::{
     KnowledgeChanges, KnowledgeFilters, KnowledgeTarget, NewKnowledgeEntry, PersonRequestContent,
     PersonRequestFilters, PersonRequestStatus,
@@ -17,9 +15,25 @@ impl Arguments {
         .map_err(Into::into)
     }
 
+    /// `None` when the call names the entry by its space and name.
+    pub fn entry_id(&self) -> Result<Option<String>, ToolError> {
+        if let Some(entry_id) = self.optional_string("entry_id") {
+            self.refuse_fields(&["space_id", "name"])?;
+            return Ok(Some(entry_id));
+        }
+        if !self.contains("space_id") && !self.contains("name") {
+            return Err(ToolError::body_field(
+                "entry_id",
+                "required",
+                "Provide `entry_id`, or `space_id` with `name`.",
+            ));
+        }
+        self.require_fields(&["space_id", "name"])?;
+        Ok(None)
+    }
+
     pub fn knowledge_target(&self) -> Result<KnowledgeTarget, ToolError> {
-        KnowledgeTarget::new(self.optional_string("name"), self.optional_string("key"))
-            .map_err(Into::into)
+        KnowledgeTarget::new(self.optional_string("name"), None).map_err(Into::into)
     }
 
     pub fn person_request_filters(&self) -> Result<PersonRequestFilters, ToolError> {
@@ -35,7 +49,7 @@ impl Arguments {
     pub fn person_request(&self) -> Result<PersonRequestContent, ToolError> {
         match self.string("action")?.as_str() {
             "create" => {
-                self.refuse_fields(&["target_name", "target_key"])?;
+                self.refuse_fields(&["target_name", "target_entry_id"])?;
                 Ok(PersonRequestContent::Create(NewKnowledgeEntry::new(
                     self.string("name")?,
                     self.string("summary")?,
@@ -63,27 +77,17 @@ impl Arguments {
     }
 
     fn person_request_target(&self) -> Result<KnowledgeTarget, ToolError> {
+        if self.contains("target_name") == self.contains("target_entry_id") {
+            return Err(ToolError::body_field(
+                "target_entry_id",
+                "invalid",
+                "Provide exactly one of `target_name` and `target_entry_id`.",
+            ));
+        }
         KnowledgeTarget::new(
             self.optional_string("target_name"),
-            self.optional_string("target_key"),
+            self.optional_id("target_entry_id"),
         )
         .map_err(Into::into)
-    }
-
-    fn refuse_fields(&self, names: &[&str]) -> Result<(), ToolError> {
-        let errors: Vec<_> = names
-            .iter()
-            .copied()
-            .filter(|name| self.values.contains_key(*name))
-            .map(|name| {
-                json!({
-                    "field":name, "code":"invalid", "message":format!("`{name}` is not accepted.")
-                })
-            })
-            .collect();
-        if !errors.is_empty() {
-            return Err(ToolError::body_fields(errors));
-        }
-        Ok(())
     }
 }

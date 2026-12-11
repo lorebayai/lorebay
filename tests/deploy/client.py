@@ -38,8 +38,8 @@ def login(person, wrong=False, origin=None, home=None, refused=False):
     return CLIENTS.login(person, wrong, origin, home, refused)
 
 
-def download(space, key, agent):
-    return CLIENTS.download(agent.call("get_file_url", space=space, key=key)["download"], agent.token)
+def download(file, agent):
+    return CLIENTS.download(agent.call("get_file_url", file_id=file)["download"], agent.token)
 
 
 def journeys():
@@ -50,10 +50,10 @@ def journeys():
 
 def large():
     login(0)
-    space = cli("space", "create", "--name", "Streaming and persistence", "--summary", "Deployment operation")["slug"]
+    space = cli("space", "create", "--name", "Streaming and persistence", "--summary", "Deployment operation")
     agent = Agent(CLIENTS, 0, "Deployment probe")
-    state = {"space": space, "agent": agent.token}
-    task = agent.call("create_task", space=space, title="Large file persistence")
+    state = {"space": space["slug"], "agent": agent.token}
+    task = agent.call("create_task", space_id=space["id"], title="Large file persistence")
     size = 100_000_000
     payload = Path("/work/large.bin")
     try:
@@ -62,14 +62,14 @@ def large():
             stream.truncate(size)
         with payload.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        registered = agent.call("create_file", task_id=task["task_id"], file_name="large.bin",
-                                summary="Streaming probe", size=size)
+        registered = agent.call("upload_file", task_id=task["task_id"], name="large.bin",
+                                description="Streaming probe", size=size)
         with payload.open("rb") as stream:
             CLIENTS.upload(registered, stream, agent.token)
-        file = agent.call("complete_file", store_id=registered["id"], sent=size)
+        file = agent.call("upload_file", store_id=registered["id"], sent=size)
         require(file["size"] == size, "Large file size changed")
-        require(download(space, file["key"], agent) == (size, digest), "Large file bytes changed")
-        STATE.write_text(json.dumps(state | {"file": file["key"], "size": size, "sha256": digest}))
+        require(download(file["id"], agent) == (size, digest), "Large file bytes changed")
+        STATE.write_text(json.dumps(state | {"file": file["id"], "size": size, "sha256": digest}))
         STATE.chmod(0o600)
         print(f"PASS large_file_round_trips {size} bytes SHA256 {digest}", flush=True)
     finally:
@@ -80,7 +80,7 @@ def persist():
     state = json.loads(STATE.read_text())
     require(cli("space", "show", state["space"])["slug"] == state["space"], "Space did not persist")
     require(
-        download(state["space"], state["file"], Agent(CLIENTS, 0, "Deployment probe", token=state["agent"]))
+        download(state["file"], Agent(CLIENTS, 0, "Deployment probe", token=state["agent"]))
         == (state["size"], state["sha256"]),
         "Persistent file bytes changed",
     )

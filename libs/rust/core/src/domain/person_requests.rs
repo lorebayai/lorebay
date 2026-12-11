@@ -1,6 +1,7 @@
 use super::people::people_names;
 use std::slice::from_ref;
 
+use lorebay_types::Secret;
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, IntoActiveModel};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
@@ -16,7 +17,7 @@ use crate::{
     CallTarget, Caller, LibraryState, OperationHandle, Refs, TargetKind, Write, WriteOperation,
 };
 
-use super::id::primary_key;
+use super::id::{encode_task_id, primary_key};
 use super::key::{ItemRef, KeyKind, format_key};
 use super::person_request_list::{PersonRequestListItem, named_items};
 use super::space_access::{
@@ -32,6 +33,7 @@ pub struct PersonRequest {
     #[serde(flatten)]
     pub details: PersonRequestListItem,
     pub new_content: Option<String>,
+    pub from_task_id: Option<Secret<String>>,
     pub from_task_key: Option<String>,
     pub base_version: Option<i64>,
     pub decided_by: Option<String>,
@@ -112,16 +114,6 @@ pub async fn read_person_request(
     space: &str,
     key: &str,
 ) -> Result<PersonRequest, PersonRequestError> {
-    let (request, _) = read_person_request_with_space(state, caller, space, key).await?;
-    Ok(request)
-}
-
-pub async fn read_person_request_with_space(
-    state: &LibraryState,
-    caller: &Caller,
-    space: &str,
-    key: &str,
-) -> Result<(PersonRequest, PersonRequestSpace), PersonRequestError> {
     state
         .run_read(
             caller,
@@ -129,13 +121,14 @@ pub async fn read_person_request_with_space(
             CallTarget::Space(space),
             async |handle| {
                 let item = ItemRef::parse(KeyKind::Request, key);
-                request_in_space(handle, caller, space, item).await
+                let (request, _) = request_in_space(handle, caller, space, item).await?;
+                Ok(request)
             },
         )
         .await
 }
 
-/// Reads a request by its ID alone, with its space, as `read_person_request_with_space` would; one in no space the caller can read is `NotFound`.
+/// Reads a request by its ID alone, with its space, as `read_person_request` would; one in no space the caller can read is `NotFound`.
 pub async fn read_person_request_by_id(
     state: &LibraryState,
     caller: &Caller,
@@ -263,6 +256,7 @@ pub(super) async fn person_request_result(
     Ok(PersonRequest {
         details,
         new_content: row.model.new_content,
+        from_task_id: row.task_random_id.map(|id| encode_task_id(id).into()),
         from_task_key: row
             .task_number
             .map(|number| format_key(KeyKind::Task, number)),
