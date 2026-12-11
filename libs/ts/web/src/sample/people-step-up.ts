@@ -208,9 +208,9 @@ const ruleDecision = {
 };
 const ruleEntry = {
   id: rule.entryId,
-  key: rule.entryId,
+  key: "K-3",
   short_link: ruleLink.href,
-  path: ruleLink.href,
+  path: `pricing/${rule.entryId}`,
 };
 const ruleRequest = {
   id: ruleProposal.id,
@@ -441,7 +441,7 @@ export const stepUpRecords = {
                   files: [],
                 },
                 folder: [ruleProposal.folder],
-                difference: rule.after.split("\n"),
+                difference: [`{+${rule.after}+}`],
               },
             },
           ],

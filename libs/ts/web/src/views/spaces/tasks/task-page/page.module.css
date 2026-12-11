@@ -203,6 +203,8 @@
 
 @media (height < 600px) {
   .footBar {
+    --pinned-review-size: none;
+
     position: static;
   }
 }
@@ -345,6 +347,13 @@
   margin-inline: calc(-1 * var(--shell-inset-left, 0px))
     calc(-1 * var(--shell-inset-right, 0px));
   overflow: clip;
+}
+
+/* The side panel is as tall as the screen here, so a shorter frame would cut off its actions. */
+@media (width < 640px) {
+  .split {
+    block-size: auto;
+  }
 }
 
 .panelLayout {

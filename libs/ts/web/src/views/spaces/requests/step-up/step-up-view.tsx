@@ -517,6 +517,7 @@ function DecisionScreen({
       <section className={css.evidence} aria-label="What you’re deciding">
         <Evidence
           request={request}
+          phone={phone}
           base={webBase}
           navigation={navigation}
           passed={passed}

@@ -450,12 +450,7 @@ function ScopedChangeCard({
             </Notice>
           )}
           {decisionReview && (
-            <GoalProposal
-              review={decisionReview}
-              previewPips
-              redline
-              showPreview={preview}
-            />
+            <GoalProposal review={decisionReview} showPreview={preview} />
           )}
           {editing ? (
             <dl className={css.terms}>
