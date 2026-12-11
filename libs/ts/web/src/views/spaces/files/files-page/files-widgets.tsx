@@ -2,7 +2,12 @@ import { Icon } from "@lorebay/ui/icon";
 import type { EvidenceForChecksProps } from "@lorebay/ui/evidence-for-checks";
 import type { PinnedRecord } from "@lorebay/ui/pinned";
 import { LatestResultsSample } from "@lorebay/ui/latest-results";
-import type { StorageProps, StorageUsage } from "@lorebay/ui/storage";
+import {
+  HomeStorage,
+  shownStorage,
+  type StorageProps,
+  type StorageUsage,
+} from "@lorebay/ui/storage";
 import { Rows } from "@lorebay/ui/widget-content";
 import { ChevronRight, Link2 } from "lucide-react";
 import { PromptCopyAction } from "../../prompt-copy-action";
@@ -30,9 +35,11 @@ export type FileWidgetData = {
 export function FileWidgetBody({
   kind,
   content,
+  spaceId,
 }: {
   kind: string;
   content: FileWidgetData;
+  spaceId: string;
 }) {
   switch (kind) {
     case "latest":
@@ -70,6 +77,22 @@ export function FileWidgetBody({
           {content.isLead && <p>Owners and admins pin files here</p>}
         </>
       );
+    // The page draws its own Storage; this case is the layout gallery's preview.
+    case "storage": {
+      if (!content.storage) return null;
+      const { usage, breakdowns } = content.storage;
+      const breakdown = breakdowns?.find(
+        ({ spaceIds }) => spaceIds.length === 1 && spaceIds[0] === spaceId,
+      );
+      return (
+        <HomeStorage
+          {...shownStorage(usage, breakdown)}
+          size="S"
+          phone={false}
+          preview
+        />
+      );
+    }
     default:
       return null;
   }

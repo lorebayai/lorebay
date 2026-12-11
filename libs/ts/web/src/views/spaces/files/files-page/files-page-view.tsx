@@ -239,7 +239,9 @@ function FilesPage(
     isLead && canWrite && !props.phone
       ? props.layout
       : { items: props.layout.items },
-    (kind) => <FileWidgetBody kind={kind} content={widgetData} />,
+    (kind) => (
+      <FileWidgetBody kind={kind} content={widgetData} spaceId={spaceId} />
+    ),
     isReleased("layout_versions", released),
   );
   const wide = useMedia("(min-width: 1440px)");
@@ -677,7 +679,11 @@ function FilesPage(
             );
           return (
             <WidgetFrame title={widget.name} {...frame}>
-              <FileWidgetBody kind={entry.kind} content={widgetData} />
+              <FileWidgetBody
+                kind={entry.kind}
+                content={widgetData}
+                spaceId={spaceId}
+              />
             </WidgetFrame>
           );
         }}
