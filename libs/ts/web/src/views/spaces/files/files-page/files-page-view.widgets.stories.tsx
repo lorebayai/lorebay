@@ -77,10 +77,6 @@ export const StorageTrend: Story = {
   ...story("storage-trend"),
   name: "Storage over 12 weeks",
 };
-export const StorageTrendPhone: Story = {
-  ...story("storage-trend", true),
-  name: "Storage over 12 weeks on a phone",
-};
 export const Trim: Story = {
   ...story("trim"),
   name: "Versions eligible for trimming",

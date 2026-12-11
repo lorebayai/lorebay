@@ -108,6 +108,7 @@ export type FilesPageViewProps = SceneNavigation & {
   library?: AllFilesViewProps & { display: "panel" | "page" | "search" };
   file?: FileViewProps;
   review?: FileReview;
+  /** Stop passing it once the trim lands. A refusal keeps the dialog open. */
   trim?: Omit<
     Extract<ConfirmDialogProps, { variant: "required-reason" }>,
     "onConfirm"
@@ -413,6 +414,9 @@ function FilesPage(
       />
     ) : undefined;
   const verdictOutcome = file ? undefined : verdictAction?.outcome;
+  const verdictOutcomeShows =
+    verdictOutcome &&
+    (verdictOutcome.kind !== "pending" || Boolean(verdictOutcome.message));
   const opened = Boolean(file || review) || library?.display === "panel";
   const selectedFile =
     file && (file.state === undefined || file.state === "ready")
@@ -438,7 +442,7 @@ function FilesPage(
     closeLabel: "Close",
     contentKey: swap.contentKey,
     footer:
-      verdictActions || verdictOutcome ? (
+      verdictActions || verdictOutcomeShows ? (
         <TaskNavigation.Provider value={scope}>
           <OutcomeLine className={css.outcome} outcome={verdictOutcome} />
           {verdictActions}
@@ -707,6 +711,7 @@ function FilesPage(
             );
           }}
         >
+          {trim.children}
           <OutcomeLine
             outcome={
               trimTried || trimAction.pending ? trimAction.outcome : undefined
