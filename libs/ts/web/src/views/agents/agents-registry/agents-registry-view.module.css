@@ -38,10 +38,10 @@
   min-inline-size: 0;
 }
 
-/* The docked bar covers the list's end, so a focused row stops above it. The bar's buttons are left out so focus moving in it doesn't scroll. */
-.list :is([role="listitem"], [role="listitem"] button) {
+/* The docked bar covers the list's end, so focus in a row stops above it and its failure line. The bar's buttons are left out so focus moving in it doesn't scroll. */
+.list :is([role="listitem"], [role="listitem"] :is(a, button)) {
   scroll-margin-block-end: calc(
-    var(--bulk-action-bar-docked-height) + var(--space-xl)
+    var(--bulk-action-bar-docked-height) + var(--space-3xl)
   );
 }
 
