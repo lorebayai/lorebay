@@ -2,7 +2,7 @@
 
 import { MenuCheckboxItem } from "@ui-sdk/react/menu";
 import { ChevronDown, ListFilter, Search, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../../icon";
 import { Button } from "../../primitives/button";
 import { Checkbox, CheckboxIndicator } from "../../primitives/checkbox";
@@ -17,6 +17,7 @@ import {
   MenuItemIndicator,
   MenuTrigger,
 } from "../../primitives/menu";
+import { ChoiceChip, ToggleChips } from "../../primitives/toggle-chips";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
 import { cx } from "../../styles/cx";
 import { InlineOverflow } from "../../styles/inline-overflow";
@@ -33,14 +34,16 @@ export type FilterSelections = Readonly<Record<string, readonly string[]>>;
 export type FilterOption = {
   value: string;
   label?: string;
-  /** Number available before applying the current selection. */
-  count: number;
+  /** Number available before applying the current selection; omit it when the server doesn't count. */
+  count?: number;
 };
 
 export type FilterField = {
   id: string;
   label: string;
   triggerLabel?: string;
+  /** Holds one value; choosing another replaces it. */
+  single?: boolean;
   options: readonly FilterOption[];
 };
 
@@ -69,6 +72,8 @@ export interface FilterBarLabels {
   selected: string;
   /** The staged apply button, given the `results` text. */
   show: (results: string) => string;
+  /** The staged apply button when the bar has no result count. */
+  apply: string;
   /** The disabled staged apply button when nothing matches. */
   noMatches: string;
 }
@@ -85,6 +90,7 @@ const defaultLabels: FilterBarLabels = {
   removeSelection: (caption) => `Remove ${caption}`,
   selected: "Selected",
   show: (results) => `Show ${results}`,
+  apply: "Apply filters",
   noMatches: "No results match",
 };
 
@@ -99,6 +105,8 @@ type SharedProps = {
 type InlineProps = SharedProps & {
   variant?: "inline";
   search?: FilterSearch;
+  /** Other list controls, drawn before Clear all. */
+  children?: ReactNode;
   getResultCount?: (value: FilterSelections) => number;
 };
 
@@ -110,7 +118,7 @@ type StagedProps = SharedProps & {
   triggerLabel?: string;
   defaultOpen?: boolean;
   /** Count results for the current draft, including any search applied by the caller. */
-  getResultCount: (value: FilterSelections) => number;
+  getResultCount?: (value: FilterSelections) => number;
 };
 
 export type FilterBarProps = InlineProps | StagedProps;
@@ -121,14 +129,16 @@ function selectionCount(value: FilterSelections) {
 
 function select(
   value: FilterSelections,
-  field: string,
+  { id, single }: FilterField,
   option: string,
   checked: boolean,
 ): FilterSelections {
-  const selected = value[field] ?? [];
+  if (single) return { ...value, [id]: checked ? [option] : [] };
+
+  const selected = value[id] ?? [];
   return {
     ...value,
-    [field]: checked
+    [id]: checked
       ? [...selected, option]
       : selected.filter((entry) => entry !== option),
   };
@@ -197,14 +207,10 @@ function InlineField({
                   onChange(option, checked);
                 }}
               >
-                <InlineOverflow
-                  as="span"
-                  className={styles.caption}
-                  scrollFromControl
-                >
-                  {label}
-                </InlineOverflow>
-                <span className={styles.count}>{count.toLocaleString()}</span>
+                <span className={styles.optionLabel}>{label}</span>
+                {count !== undefined && (
+                  <span className={styles.count}>{count.toLocaleString()}</span>
+                )}
                 <MenuItemIndicator keepMounted />
               </MenuCheckboxItem>
             ))}
@@ -235,6 +241,7 @@ function InlineFilterBar({
   search,
   getResultCount,
   labels: customLabels,
+  children,
 }: InlineProps) {
   const labels = { ...defaultLabels, ...customLabels };
   const input = useRef<HTMLInputElement>(null);
@@ -314,7 +321,7 @@ function InlineFilterBar({
           field={field}
           value={value[field.id] ?? []}
           onChange={(option, checked) => {
-            update(select(value, field.id, option, checked));
+            update(select(value, field, option, checked));
           }}
           onClear={() => {
             update({ ...value, [field.id]: [] });
@@ -322,6 +329,7 @@ function InlineFilterBar({
           removeLabel={labels.removeField(field.label)}
         />
       ))}
+      {children}
       {showClearAll && (
         <button
           className={styles.clear}
@@ -360,11 +368,11 @@ function StagedFilterBar({
   const labels = { ...defaultLabels, ...customLabels };
   const [open, setOpen] = useState(defaultOpen);
   const [draft, setDraft] = useState(value);
-  const matches = getResultCount(draft);
+  const matches = getResultCount?.(draft);
   const active = selectionCount(value);
   const selected = [...fields, ...selectionOnlyFields].flatMap((field) =>
     (draft[field.id] ?? []).map((option) => ({
-      field: field.id,
+      field,
       option,
       caption: `${field.label}: ${optionLabel(field, option)}`,
     })),
@@ -417,7 +425,7 @@ function StagedFilterBar({
                   {selected.map(({ field, option, caption }) => (
                     <span
                       className={styles.chip}
-                      key={`${String(field.length)}:${field}${option}`}
+                      key={`${String(field.id.length)}:${field.id}${option}`}
                     >
                       <InlineOverflow as="span" className={styles.caption}>
                         {caption}
@@ -437,7 +445,7 @@ function StagedFilterBar({
                             chip
                               ?.closest("[role='dialog']")
                               ?.querySelector(
-                                "[role='checkbox']:not(:disabled)",
+                                ":is([role='checkbox'], [aria-pressed]):not(:disabled)",
                               );
                           if (target instanceof HTMLElement) target.focus();
                           setDraft((current) =>
@@ -453,34 +461,55 @@ function StagedFilterBar({
             {fields.map((field) => (
               <fieldset key={field.id} className={styles.section}>
                 <legend>{field.label}</legend>
-                {field.options.map(
-                  ({ value: option, label = option, count }) => (
-                    <label
-                      key={option}
-                      className={styles.choice}
-                      data-disabled={count === 0 ? "" : undefined}
-                      title={label}
-                    >
-                      <Checkbox
-                        className={styles.checkbox}
-                        checked={draft[field.id]?.includes(option) ?? false}
-                        disabled={count === 0}
-                        onCheckedChange={(checked) => {
-                          setDraft((current) =>
-                            select(current, field.id, option, checked === true),
-                          );
-                        }}
+                {field.single ? (
+                  <ToggleChips className={styles.choices}>
+                    {field.options.map(
+                      ({ value: option, label = option, count }) => (
+                        <ChoiceChip
+                          key={option}
+                          count={count?.toLocaleString()}
+                          disabled={count === 0}
+                          pressed={draft[field.id]?.includes(option) ?? false}
+                          onPressedChange={(pressed) => {
+                            setDraft((current) =>
+                              select(current, field, option, pressed),
+                            );
+                          }}
+                        >
+                          {label}
+                        </ChoiceChip>
+                      ),
+                    )}
+                  </ToggleChips>
+                ) : (
+                  field.options.map(
+                    ({ value: option, label = option, count }) => (
+                      <label
+                        key={option}
+                        className={styles.choice}
+                        data-disabled={count === 0 ? "" : undefined}
                       >
-                        <CheckboxIndicator />
-                      </Checkbox>
-                      <InlineOverflow as="span" className={styles.caption}>
-                        {label}
-                      </InlineOverflow>
-                      <span className={styles.count}>
-                        {count.toLocaleString()}
-                      </span>
-                    </label>
-                  ),
+                        <Checkbox
+                          className={styles.checkbox}
+                          checked={draft[field.id]?.includes(option) ?? false}
+                          disabled={count === 0}
+                          onCheckedChange={(checked) => {
+                            setDraft((current) =>
+                              select(current, field, option, checked === true),
+                            );
+                          }}
+                        >
+                          <CheckboxIndicator />
+                        </Checkbox>
+                        <span className={styles.optionLabel}>{label}</span>
+                        {count !== undefined && (
+                          <span className={styles.count}>
+                            {count.toLocaleString()}
+                          </span>
+                        )}
+                      </label>
+                    ),
+                  )
                 )}
               </fieldset>
             ))}
@@ -494,9 +523,11 @@ function StagedFilterBar({
             onValueChange(draft);
           }}
         >
-          {matches === 0
-            ? labels.noMatches
-            : labels.show(labels.results(matches))}
+          {matches === undefined
+            ? labels.apply
+            : matches === 0
+              ? labels.noMatches
+              : labels.show(labels.results(matches))}
         </PhoneSheetAction>
         <Button
           size="touch"
