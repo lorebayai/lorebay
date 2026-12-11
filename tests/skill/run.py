@@ -9,7 +9,7 @@ from pathlib import Path
 
 from configuration import ConfigurationError, RunInterrupted, load_configuration, load_scenarios
 from harness import Harness, sanitize, scrub
-from server import managed_server
+from server import managed_server, mcp_address
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "common"))
@@ -193,6 +193,7 @@ def main():
             print("FAIL Invalid configuration value or format")
             return 1
         with managed_server(options, config["origin"], config["authority"]):
+            config["mcp"] = mcp_address(config["origin"], config["namespace"], config["authority"])
             return run(config)
     except HomeInUse as error:
         print("FAIL " + str(error))

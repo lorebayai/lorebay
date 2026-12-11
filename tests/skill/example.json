@@ -1,6 +1,7 @@
 {
   "origin": "https://lorebay.example.com",
   "authority": "/path/to/authority.pem",
+  "namespace": "team",
   "cli": "/path/to/lorebay",
   "output": "/path/to/evidence",
   "timeout": 600,
@@ -66,14 +67,14 @@
   },
   "script_agents": {
     "owner": {
-      "command": ["/path/to/mcp", "mcp-owner"],
-      "home": "/path/to/homes/mcp-owner",
-      "lock": "/path/to/homes/.locks/mcp-owner.lock"
+      "command": ["/path/to/script-agent", "script-owner"],
+      "home": "/path/to/homes/script-owner",
+      "lock": "/path/to/homes/.locks/script-owner.lock"
     },
     "other": {
-      "command": ["/path/to/mcp", "mcp-other"],
-      "home": "/path/to/homes/mcp-other",
-      "lock": "/path/to/homes/.locks/mcp-other.lock"
+      "command": ["/path/to/script-agent", "script-other"],
+      "home": "/path/to/homes/script-other",
+      "lock": "/path/to/homes/.locks/script-other.lock"
     }
   }
 }

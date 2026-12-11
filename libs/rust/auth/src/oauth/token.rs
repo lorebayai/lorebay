@@ -34,7 +34,6 @@ impl TokenRequest {
         let mcp = mcp_resource(bases);
         if self.resource.as_deref().is_some_and(|resource| {
             resource != authorization_server_metadata(bases).issuer
-                && resource != mcp
                 && !resource.starts_with(&format!("{mcp}/"))
         }) {
             return Err(OAuthError::InvalidTarget);
@@ -90,8 +89,7 @@ pub(super) async fn token(
         && resource.starts_with(&format!("{}/", mcp_resource(&state.bases)))
     {
         let transaction = state.database.connection().begin().await?;
-        let tenant =
-            resolve_resource(&transaction, &state.bases, &state.org_tenant, resource).await?;
+        let tenant = resolve_resource(&transaction, &state.bases, resource).await?;
         transaction.commit().await?;
         grant.set_target_tenant(tenant);
     }

@@ -233,13 +233,14 @@ def body_cap():
     exact = prefix + b" " * (6306358 - len(prefix) - len(suffix)) + suffix
     require(len(exact) == 6306358, "Unexpected exact MCP payload length")
     request = urllib.request.Request(
-        ORIGIN + "/mcp", exact, {"Content-Type": "application/json"} | mcp_headers, method="POST",
+        CLIENTS.mcp, exact, {"Content-Type": "application/json"} | mcp_headers, method="POST",
     )
     with urllib.request.urlopen(request, context=CONTEXT, timeout=60) as response:
         require(response.status == 200, f"Exact MCP payload returned {response.status}")
         payload = json.load(response)
         require("result" in payload and not payload["result"].get("isError"), "Unexpected MCP answer")
-    over = open_partial_post("/mcp", 7 * 1024 * 1024 + 1, body_prefix=b"", headers=mcp_headers)
+    over = open_partial_post(urllib.parse.urlsplit(CLIENTS.mcp).path, 7 * 1024 * 1024 + 1, body_prefix=b"",
+                             headers=mcp_headers)
     try:
         status, head, rest = read_http_head(over)
         require(status == 413, f"Over-cap body returned {status}, expected 413")

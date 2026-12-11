@@ -188,7 +188,7 @@ fn origin_routes(state: &AppState, host_routes: Vec<HostRoute>) -> Vec<(Url, Rou
     let mut branches = vec![
         (&bases.web, web),
         (&bases.api, api.merge(protocol)),
-        (&bases.mcp, endpoint("/", "/mcp", transport(state), state)),
+        (&bases.mcp, transport(state)),
     ];
     if let Some(base) = &bases.previews {
         branches.push((base, preview(state)));
@@ -239,14 +239,12 @@ fn metadata(state: &AppState) -> Router<AppState> {
         oauth(state),
         state,
     )
-    .merge(endpoint(
+    .merge(Router::new().nest(
         &format!(
             "/.well-known/oauth-protected-resource{}",
             state.bases.mcp.path().trim_end_matches('/')
         ),
-        "/.well-known/oauth-protected-resource/mcp",
         gate(lorebay_mcp::metadata_routes(), state, MCP_SURFACE, None),
-        state,
     ))
 }
 

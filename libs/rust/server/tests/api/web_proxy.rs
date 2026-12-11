@@ -484,7 +484,7 @@ async fn check_native(config: &ServerConfig) {
         ("GET", "/api/missing", "404 Not Found"),
         ("GET", "/previews/x", "404 Not Found"),
         ("PUT", "/api/v1/sign-in", "405 Method Not Allowed"),
-        ("GET", "/mcp/missing", "404 Not Found"),
+        ("GET", "/mcp", "404 Not Found"),
     ] {
         let response = request(config.listen_address, method, path, "").await;
         assert!(

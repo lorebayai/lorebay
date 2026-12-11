@@ -79,7 +79,7 @@ Each harness home must name its Lorebay MCP server `lorebay`.
 
 | Key | Value |
 | --- | --- |
-| `origin`, `authority` | Running origin and trusted PEM authority; HTTP may use `null` authority |
+| `origin`, `namespace`, `authority` | Running origin, the org's slug and trusted PEM authority; HTTP may use `null` authority |
 | `cli`, `output`, `timeout` | CLI executable, external evidence directory, seconds per turn (default 600) |
 | `scenarios`, `harnesses` | Scenario numbers 1 to 13; `claude` and/or `codex` |
 | `people.owner`, `people.other`, `people.admin` | `username`, persistent CLI `home`, shared `lock` |

@@ -48,5 +48,5 @@ pub fn oauth(path: &str) -> String {
 }
 
 pub fn mcp_path() -> String {
-    "/mcp".to_owned()
+    format!("/mcp/{NAMESPACE}")
 }

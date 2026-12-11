@@ -7,6 +7,7 @@ use std::mem::take;
 use std::net::SocketAddr;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::slice::from_ref;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime};
@@ -31,7 +32,7 @@ use lorebay_core::{
     Caller, CallerResolver, DatabaseTransactions, LibraryInterfaces, LibrarySettings, LibraryState,
     NewTenant, OperationWriteRecord, Person, RecordRef, Refs, Tenant, TenantDetails, TenantKind,
     TenantSlug, WriteOperation, WriteRecord, WriteScope, create_tenant, delete_tenant,
-    people_in_tenant, resolve_tenant_slug,
+    people_in_tenant, resolve_tenant_slug, tenants_by_id,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read, migrate};
 use lorebay_http::{
@@ -1083,6 +1084,18 @@ pub(super) async fn cli_sign_in(state: &AuthState, username: &str) -> Result<Val
     response_json(response, StatusCode::OK).await
 }
 
+async fn org_slug(state: &AuthState) -> Result<String> {
+    let org = state.org_tenant.get().context("missing org")?.to_owned();
+    let transaction = begin_read(state.database.connection()).await?;
+    let slug = tenants_by_id(&transaction, from_ref(&org))
+        .await?
+        .remove(&org)
+        .context("missing org tenant")?
+        .slug;
+    transaction.commit().await?;
+    Ok(slug)
+}
+
 pub(super) async fn register_and_authorize(
     state: &AuthState,
     bearer: &str,
@@ -1112,7 +1125,7 @@ pub(super) async fn register_and_authorize(
         "client_id": client_id, "redirect_uri": OAUTH_REDIRECT,
         "response_type": "code", "code_challenge": PKCE_CHALLENGE,
         "code_challenge_method": "S256",
-        "resource": state.bases.mcp.as_str().trim_end_matches('/')
+        "resource": format!("{}/{}", state.bases.mcp.as_str().trim_end_matches('/'), org_slug(state).await?)
     });
     let details = read_sign_in_request(state, bearer, &input).await?;
     assert_eq!(details["kind"], "first_sign_in");

@@ -15,7 +15,7 @@ use typed_builder::TypedBuilder;
 use url::Url;
 use uuid::Uuid;
 
-use super::{Server, TEST_PASSWORD, TEST_USERNAME, agents_path, api, oauth};
+use super::{NAMESPACE, Server, TEST_PASSWORD, TEST_USERNAME, agents_path, api, oauth};
 
 pub const DEVICE_A: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 
@@ -190,6 +190,7 @@ impl Server {
         person_token: &str,
         resource: Option<&str>,
     ) -> String {
+        let team = format!("{}/{NAMESPACE}", self.mcp_resource);
         let response = self
             .json(
                 Method::POST,
@@ -197,7 +198,7 @@ impl Server {
                 json!({"client_id": client_id, "redirect_uri": REDIRECT_URI,
                     "response_type": "code", "code_challenge": PKCE_CHALLENGE,
                     "code_challenge_method": "S256", "decision": "approve",
-                    "agent_name": name, "resource": resource.unwrap_or(&self.mcp_resource)}),
+                    "agent_name": name, "resource": resource.unwrap_or(&team)}),
                 Some(person_token),
             )
             .await;
@@ -219,7 +220,6 @@ impl Server {
             ("code", code),
             ("redirect_uri", REDIRECT_URI),
             ("code_verifier", PKCE_VERIFIER),
-            ("resource", &self.mcp_resource),
         ])
         .await
     }
@@ -238,7 +238,6 @@ impl Server {
             ("grant_type", "refresh_token"),
             ("client_id", client_id),
             ("refresh_token", token),
-            ("resource", &self.mcp_resource),
         ])
         .await
     }

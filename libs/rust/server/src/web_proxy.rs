@@ -67,6 +67,7 @@ impl WebProxy {
                 .chain(bases.previews.iter())
                 .filter(|base| base.origin() == bases.web.origin())
                 .map(|base| base.path().trim_end_matches('/').to_owned())
+                .chain(["/.well-known/oauth-protected-resource".to_owned()])
                 .chain(
                     bases
                         .previews

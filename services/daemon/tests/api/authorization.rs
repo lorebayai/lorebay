@@ -311,8 +311,8 @@ async fn get_sign_in_request_fails_when_code_challenge_is_missing() {
         Value::Null,
         json!(server.api_base()),
         json!(format!("http://{}{}/", server.address, mcp_path())),
-        json!(format!("http://{}{}/nobody", server.address, mcp_path())),
-        json!(format!("http://{}{}/team/x", server.address, mcp_path())),
+        json!(format!("{}/nobody", server.mcp_resource)),
+        json!(server.mcp_resource),
     ] {
         let mut invalid = input.clone();
         invalid["resource"] = resource;

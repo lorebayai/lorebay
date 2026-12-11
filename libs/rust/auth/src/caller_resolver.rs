@@ -18,7 +18,7 @@ use crate::domain::{authorization_server_metadata, mcp_resource};
 use crate::token_verifier::{AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD, TokenVerifier, Verified};
 use crate::{Identity, OrgTenant, VerifiedCaller};
 
-/// Tokens whose audiences include the MCP base may call this surface.
+/// Agents' tokens whose audiences include the MCP base may call this surface.
 pub const MCP_SURFACE: Surface = Surface("mcp");
 /// Tokens whose audiences include the API base may call this surface; browser sessions require the Internal listener.
 pub const WEB_API_SURFACE: Surface = Surface("web_api");
@@ -80,7 +80,7 @@ impl Debug for CallerAccess<'_> {
     }
 }
 
-/// Accepts tokens whose audiences include the surface's base (refusing browser sessions off Internal and unknown surfaces); requires `Arc<dyn TokenVerifier>`, `Bases`, `DatabaseConnection`, and `OrgTenant` (or `Arc<Identity>`) in `Parts`.
+/// Accepts tokens whose audiences include the surface's base (refusing browser sessions off Internal, sign-ins other than agents' on MCP, and unknown surfaces); requires `Arc<dyn TokenVerifier>`, `Bases`, `DatabaseConnection`, and `OrgTenant` (or `Arc<Identity>`) in `Parts`.
 pub fn caller_resolver(parts: &Parts, surface: Surface) -> Result<Arc<dyn CallerResolver>> {
     ensure!(
         matches!(surface, MCP_SURFACE | WEB_API_SURFACE),
@@ -181,10 +181,7 @@ pub(crate) async fn authenticate(
     let Some(verified) = verify_bearer(access, headers, extensions, surface).await? else {
         return Ok(None);
     };
-    // TODO(#351): serve MCP at each namespace's address instead of checking the bootstrap org.
-    if surface == MCP_SURFACE
-        && (verified.tenant.is_none() || verified.tenant.as_deref() != access.org_tenant.get())
-    {
+    if surface == MCP_SURFACE && verified.method != AGENT_SIGN_IN_METHOD {
         return Ok(None);
     }
     match load_verified_caller(
