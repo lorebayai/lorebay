@@ -33,7 +33,7 @@ type FileSeed = {
   versions: readonly StoredCopy[];
   keep: Readonly<Record<number, "check" | "result" | undefined>>;
 };
-export const megabyte = 1_000_000;
+const megabyte = 1_000_000;
 export const gigabyte = 1_000 * megabyte;
 
 function copyBytes(file: LibraryFile, source?: string) {
@@ -69,7 +69,7 @@ export type Catalog = {
     older: number;
     evidence: number;
     other: number;
-    cap: number;
+    cap?: number;
   };
   versions: Readonly<Record<string, FileSeed>>;
   pinSeed: SpaceFilePins;
@@ -209,13 +209,14 @@ export function landedFiles(): Stored {
     fileFixtures("default").map((file) => [file.id, file]),
   );
 }
-export function nearStorage(state: string) {
+function nearStorage(state: string) {
   return [
     "near-limit",
     "near-limit-admin",
     "trim",
     "trimmed",
     "storage-stop",
+    "storage-past",
     "storage-trend",
   ].includes(state);
 }
@@ -230,6 +231,14 @@ export function fileCatalog(
     ? []
     : allFiles(state === "worst-case", state === "evidence-covered");
   const near = nearStorage(state);
+  const other =
+    state === "storage-past"
+      ? 61.4
+      : state === "storage-stop"
+        ? 55
+        : near
+          ? 53
+          : 102;
   const resultVersions = new Map(
     [...new Set(initial.map(({ task }) => task))].map((key) => [
       key,
@@ -241,8 +250,11 @@ export function fileCatalog(
       current: (empty ? 0 : near ? 49 : 24) * gigabyte,
       older: (empty ? 0 : 12) * gigabyte,
       evidence: (empty ? 0 : near ? 4 : 6) * gigabyte,
-      other: (state === "storage-stop" ? 55 : near ? 53 : 102) * gigabyte,
-      cap: (near && state !== "storage-trend" ? 120 : 320) * gigabyte,
+      other: other * gigabyte,
+      cap:
+        state === "storage-no-limit"
+          ? undefined
+          : (near && state !== "storage-trend" ? 120 : 320) * gigabyte,
     },
     versions: Object.fromEntries(
       initial.map((file) => {

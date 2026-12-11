@@ -37,7 +37,9 @@ import { storyLiveNowInput } from "../live-now/live-now.fixtures";
 import { HomeStorage } from "../storage/home-content";
 import {
   storyStorageInOps,
+  storyStorageNearLimit,
   storyStorageNoLimit,
+  storyStoragePastLimit,
   storyStorageWorstCase,
 } from "../storage/storage.fixtures";
 import { HomeThisWeek } from "../this-week/home-content";
@@ -462,9 +464,10 @@ export const GetStartedPreview: Story = {
   ),
 };
 
-const storageParts = storyStorageInOps.breakdowns
-  .find(({ spaceIds }) => spaceIds.includes(storyStorageInOps.spaceId))
-  ?.parts.filter(({ id }) => id !== "other");
+const longTitle = world.worstCase.org.name;
+const storageParts = storyStorageInOps.breakdowns.find(({ spaceIds }) =>
+  spaceIds.includes(storyStorageInOps.spaceId),
+)?.parts;
 
 export const Storage: Story = {
   render: () => (
@@ -490,6 +493,7 @@ const goalStorageParts = [
       : [];
   }),
   { id: "unassigned", label: "Files outside a goal", gb: 11 },
+  { id: "other", label: "Other spaces", gb: 147 },
 ];
 
 export const StorageByGoal: Story = {
@@ -504,11 +508,49 @@ export const StorageByGoal: Story = {
     </Surface>
   ),
 };
+const manyGoalParts = [
+  ...[96, 64, 48, 36, 28, 24, 20, 16, 14, 11.4, 9, 7].map((gb, index) => ({
+    id: `G-${String(index + 1)}`,
+    label: `${longTitle} ${String(index + 1)}`,
+    gb,
+  })),
+  { id: "other", label: "Other spaces", gb: 150 },
+];
+
+export const StorageManyGoals: Story = {
+  render: () => (
+    <Surface title="Storage">
+      <HomeStorage
+        usage={storyStoragePastLimit.usage}
+        parts={manyGoalParts}
+        size="M"
+        phone={false}
+      />
+    </Surface>
+  ),
+};
+export const StorageNearLimitSmall: Story = {
+  render: () => (
+    <Surface title="Storage">
+      <HomeStorage
+        usage={storyStorageNearLimit.usage}
+        parts={storyStorageNearLimit.breakdowns[0]?.parts}
+        size="S"
+        phone={false}
+      />
+    </Surface>
+  ),
+};
 export const StoragePhone: Story = {
   globals: phoneViewport,
   render: () => (
     <Surface title="Storage" phone>
-      <HomeStorage usage={storyStorageWorstCase.usage} size="M" phone />
+      <HomeStorage
+        usage={storyStorageWorstCase.usage}
+        parts={storyStorageWorstCase.breakdowns[0]?.parts}
+        size="M"
+        phone
+      />
     </Surface>
   ),
 };
@@ -517,7 +559,7 @@ export const StorageNoLimit: Story = {
     <Surface title="Storage">
       <HomeStorage
         usage={storyStorageNoLimit.usage}
-        parts={storageParts}
+        parts={storyStorageNoLimit.breakdowns[0]?.parts}
         size="M"
         phone={false}
       />
@@ -528,7 +570,12 @@ export const StorageNoLimitPhone: Story = {
   globals: phoneViewport,
   render: () => (
     <Surface title="Storage" phone>
-      <HomeStorage usage={storyStorageNoLimit.usage} size="M" phone />
+      <HomeStorage
+        usage={storyStorageNoLimit.usage}
+        parts={storyStorageNoLimit.breakdowns[0]?.parts}
+        size="M"
+        phone
+      />
     </Surface>
   ),
 };
@@ -540,7 +587,6 @@ export const StorageEmpty: Story = {
   ),
 };
 
-const longTitle = world.worstCase.org.name;
 export const NarrowAndLong: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
   render: () => (

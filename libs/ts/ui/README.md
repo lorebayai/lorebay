@@ -25,9 +25,9 @@ load `@lorebay/ui/styles.css` once. Import the shared sample data from
 `storyDoneLatelyHome`, `storyKnowledgeToReviewInput`, `storyLatestResults`,
 `storyLiveNowInput`, `storyMyGoals`, `storyPinnedInput` and `storyStorageInput`.
 
-The Home Storage widget accepts attribution rows with an ID, a label and
-a size in GB. Its rows can name goals or storage categories. The Storage
-widget and StorageBar use the four storage categories.
+StorageBar and the Home Storage widget take parts with an ID, a label and a
+size in GB, which can name goals or storage categories. The Storage widget
+uses the four storage categories.
 
 ## Invariants
 

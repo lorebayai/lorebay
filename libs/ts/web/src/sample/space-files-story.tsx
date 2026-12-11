@@ -32,12 +32,10 @@ import {
   catalogPinSeed,
   fileCatalog,
   landedFiles,
-  nearStorage,
   landedFile,
   restoreCatalogCopy,
   trimProtection,
   versionVerdict,
-  megabyte,
   gigabyte,
   type Catalog,
 } from "./space-file-catalog";
@@ -62,6 +60,8 @@ import { type FileShelfItem } from "@lorebay/ui/file-shelf";
 import type { FilterField, FilterSelections } from "@lorebay/ui/filter-bar";
 import { type LatestResult } from "@lorebay/ui/latest-results";
 
+import type { StorageBreakdown, StorageProjection } from "@lorebay/ui/storage";
+import { formatStorage } from "@lorebay/ui/storage-bar";
 import type { PageWidget } from "@lorebay/ui/widget-grid";
 import {
   Check,
@@ -133,7 +133,27 @@ import {
 } from "./space-files-data";
 import css from "../views/spaces/spaces/space-content.module.css";
 
-const weeks = [35, 38, 42, 45, 45, 47, 49, 52, 54, 56, 58, 65];
+const trendToday = Date.UTC(2026, 10, 25);
+const trendDay = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  timeZone: "UTC",
+});
+function storageTrend(usedGb: number): StorageProjection {
+  const perWeekGb = 4;
+  const week = (offset: number, gb: number) => {
+    const date = new Date(trendToday + offset * 7 * 86_400_000);
+    return { id: date.toISOString(), label: trendDay.format(date), gb };
+  };
+  const behind = [43, 40, 36, 33, 33, 31, 29, 23, 19, 13, 6, 0];
+  return {
+    recorded: behind.map((gb, index) => week(index - 11, usedGb - gb)),
+    projected: [1, 2, 3, 4].map((ahead) =>
+      week(ahead, usedGb + ahead * perWeekGb),
+    ),
+    perWeekGb,
+  };
+}
 const arrivals = [
   0, 1, 0, 3, 1, 1, 3, 0, 3, 1, 4, 3, 5, 0, 2, 1, 4, 2, 4, 1, 3, 1, 5, 2, 5, 4,
   2, 5, 6, 8,
@@ -146,6 +166,9 @@ const order: readonly PageWidget[] = [
   { id: "storage", kind: "storage", size: "S" },
   { id: "evidence", kind: "evidence", size: "L" },
 ];
+const trendOrder = order.map((item) =>
+  item.kind === "storage" ? { ...item, size: "L" as const } : item,
+);
 const otherOrder = [0, 2, 1, 3, 4, 5].map((index) =>
   requiredFixture(order[index], "Files layout"),
 );
@@ -296,7 +319,6 @@ function SpaceFilesStory({
   const scopedFileHref = (file: LibraryFile) =>
     fileHref(file.filename, file.task).replace(crewAddress, spaceHref);
   const [landed] = useState(landedFiles);
-  const near = nearStorage(state);
   const [seedCatalog] = useState(() => fileCatalog(state, reader, landed));
   const [openingCatalog] = useState(() => linkSession.catalog ?? seedCatalog);
   const catalog = linkSession.catalog ?? openingCatalog;
@@ -354,7 +376,7 @@ function SpaceFilesStory({
     linkSession,
     "crew",
     "files",
-    order,
+    state === "storage-trend" ? trendOrder : order,
   );
   const [trimOpen, setTrimOpen] = useState(state === "trim");
   const [trimNote, setTrimNote] = useState("");
@@ -365,7 +387,13 @@ function SpaceFilesStory({
   );
   const [conflict, setConflict] = useState(state === "conflict");
   const [recovered, setRecovered] = useState(false);
-  const [failed, setFailed] = useState(state === "widget-failed");
+  const [failed, setFailed] = useState<WidgetKey | undefined>(
+    state === "widget-failed"
+      ? "evidence"
+      : state === "results-failed"
+        ? "latest"
+        : undefined,
+  );
   const [showGroups, setShowGroups] = useState<
     Readonly<Record<string, boolean>>
   >({});
@@ -427,18 +455,30 @@ function SpaceFilesStory({
     (state !== "offline" || recovered);
   const raw = Object.values(versions);
   const { currentBytes, olderBytes, here, total } = catalogUsage(catalog);
-  const storage = total / gigabyte;
-  const localStorage = here / gigabyte;
-  const cap = limits.cap / gigabyte;
-  const storageNumber = new Intl.NumberFormat("en-US", {
-    maximumFractionDigits: 2,
-  });
-  const storageParts = [
-    ["Current files here", currentBytes / gigabyte],
-    ["Older versions here", olderBytes / gigabyte],
-    ["Evidence copies here", limits.evidence / gigabyte],
-    ["Other spaces", limits.other / gigabyte],
-  ] as const;
+  const limited = limits.cap !== undefined;
+  const storage = (limited ? total : here) / gigabyte;
+  const storageParts: StorageBreakdown["parts"] = [
+    {
+      id: "current",
+      label: "Current files here",
+      gb: currentBytes / gigabyte,
+    },
+    { id: "versions", label: "Older versions here", gb: olderBytes / gigabyte },
+    {
+      id: "evidence",
+      label: "Evidence copies here",
+      gb: limits.evidence / gigabyte,
+    },
+    ...(limited
+      ? [
+          {
+            id: "other",
+            label: "Other spaces",
+            gb: limits.other / gigabyte,
+          },
+        ]
+      : []),
+  ];
   const resultHistory = linkSession.members.state?.results;
   function submittedVerdict(record: LibraryFile, copy?: FileCopy) {
     if (copy?.result === undefined || copy.deleted) return;
@@ -503,7 +543,9 @@ function SpaceFilesStory({
       )
       .map(({ number, bytes }) => ({ id: item.record.id, number, bytes })),
   );
-  const trimSize = `${storageNumber.format(eligible.reduce((sum, copy) => sum + copy.bytes, 0) / megabyte)} MB`;
+  const trimSize = formatStorage(
+    eligible.reduce((sum, copy) => sum + copy.bytes, 0) / gigabyte,
+  );
   const protectedCopies = raw.flatMap((item) =>
     item.versions
       .filter(({ deleted }) => !deleted)
@@ -1301,7 +1343,8 @@ function SpaceFilesStory({
         return refusal;
       if (
         act.kind === "restore" &&
-        catalogUsage(active).total + chosen.bytes > active.limits.cap
+        catalogUsage(active).total + chosen.bytes >
+          (active.limits.cap ?? Infinity)
       ) {
         setLimitWarning(true);
         return {
@@ -1741,24 +1784,26 @@ function SpaceFilesStory({
       })),
     evidence: fileEvidence.widget,
     storage: {
-      namespace: orgName,
-      value: storage,
-      limit: cap,
-      local: storageNumber.format(localStorage),
-      parts: near
-        ? storageParts.map(
-            ([label, amount]) => [label, storageNumber.format(amount)] as const,
-          )
-        : undefined,
-      trend: state === "storage-trend" ? weeks : undefined,
-      trim: canDelete
-        ? {
-            enabled: eligible.length > 0,
-            open: () => {
-              setTrimOpen(true);
-            },
+      orgName,
+      usage: {
+        usedGb: storage,
+        limitGb: limits.cap && limits.cap / gigabyte,
+      },
+      breakdowns: [
+        {
+          spaceIds: ["crew"],
+          label: spaceName,
+          totalGb: here / gigabyte,
+          parts: storageParts,
+        },
+      ],
+      projection: state === "storage-trend" ? storageTrend(storage) : undefined,
+      onTrimOlderVersions: canDelete
+        ? () => {
+            setTrimOpen(true);
           }
         : undefined,
+      trimDisabled: !eligible.length,
     },
   };
   const widgets = Object.fromEntries(
@@ -1808,9 +1853,9 @@ function SpaceFilesStory({
             setPhoneFiltersOpen(false);
           },
           onRetry:
-            id === "evidence" && failed
+            id === failed
               ? () => {
-                  setFailed(false);
+                  setFailed(undefined);
                 }
               : undefined,
           onAddToHome:

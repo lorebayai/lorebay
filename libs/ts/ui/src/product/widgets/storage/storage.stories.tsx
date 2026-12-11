@@ -10,6 +10,7 @@ import {
   storyStorageInput,
   storyStorageNearLimit,
   storyStorageNoLimit,
+  storyStoragePastLimit,
   storyStorageWorstCase,
 } from "./storage.fixtures";
 import { Storage, type StorageProps } from "./storage";
@@ -73,22 +74,43 @@ export const PhoneNearLimit: Story = {
   args: { ...storyStorageNearLimit, size: "phone" },
 };
 
-export const NothingStored: Story = {
-  args: {
-    size: "S",
-    usage: { ...world.storage, usedGb: 0 },
-    breakdowns: [],
-    projection: undefined,
-  },
+const nothingStored = {
+  usage: { ...world.storage, usedGb: 0 },
+  breakdowns: [],
+  projection: undefined,
+};
+export const NothingStored: Story = { args: { ...nothingStored, size: "S" } };
+export const PhoneNothingStored: Story = {
+  ...Phone,
+  args: { ...nothingStored, size: "phone" },
 };
 export const NearLimit: Story = {
   args: { ...storyStorageNearLimit, size: "S" },
+};
+export const PastLimit: Story = {
+  args: {
+    ...storyStoragePastLimit,
+    size: "M",
+    onTrimOlderVersions: fn(),
+  },
+};
+export const PhonePastLimit: Story = {
+  ...Phone,
+  args: {
+    ...storyStoragePastLimit,
+    size: "phone",
+    onTrimOlderVersions: fn(),
+  },
 };
 export const WithFooter: Story = {
   args: { footer: <SlotPlaceholder name="storageFooter" layout="block" /> },
 };
 export const NoLimit: Story = {
   args: storyStorageNoLimit,
+};
+export const PhoneNoLimit: Story = {
+  ...Phone,
+  args: { ...storyStorageNoLimit, size: "phone" },
 };
 export const TrimOffered: Story = {
   args: { ...storyStorageNearLimit, onTrimOlderVersions: fn() },

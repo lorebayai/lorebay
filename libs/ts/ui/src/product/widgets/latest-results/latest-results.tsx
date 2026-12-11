@@ -103,6 +103,8 @@ export type LatestResultsProps = Omit<
 > & {
   /** Results the reader can open, before applying the saved scope. */
   results: readonly LatestResult[];
+  /** Every delivered result, where `results` leaves out ones another widget shows. */
+  delivered?: readonly LatestResult[];
   /** Additional results by day from the same visible spaces, excluding records in results. */
   historicalArrivals?: readonly LatestResultsHistoricalArrival[];
   /** Local calendar date as YYYY-MM-DD in the reporting time zone. */
@@ -117,6 +119,10 @@ export type LatestResultsProps = Omit<
   onOrderChange?: (order: LatestResultsOrder) => void;
   seeAll?: Destination;
   variant?: "cover-shelf";
+  /** Cards to show. Defaults to the size's own number, and to every result on a computer's cover shelf. */
+  limit?: number;
+  /** Set false to leave out the 30 days of arrivals at L. */
+  arrivals?: boolean;
   onOpenResult?: (result: LatestResult) => void;
 };
 
@@ -229,6 +235,7 @@ export function LatestResultsSample() {
 
 export function LatestResults({
   results,
+  delivered = results,
   historicalArrivals = [],
   today,
   readerId,
@@ -244,6 +251,10 @@ export function LatestResults({
   className,
   cardClassName,
   variant,
+  limit = variant === "cover-shelf" && size !== "phone"
+    ? undefined
+    : latestResultsSizeLimits[size],
+  arrivals = true,
   onOpenResult,
   ...frameProps
 }: LatestResultsProps) {
@@ -266,10 +277,7 @@ export function LatestResults({
     }
     return newest;
   });
-  const displayed =
-    variant === "cover-shelf" && size !== "phone"
-      ? sorted
-      : sorted.slice(0, latestResultsSizeLimits[size]);
+  const displayed = sorted.slice(0, limit);
   const empty = {
     kind: "empty",
     message: "No results yet",
@@ -278,9 +286,9 @@ export function LatestResults({
   const isLarge = size === "L";
   const showsData = !state || state.kind === "ready" || state.kind === "stale";
   const points =
-    isLarge && showsData
+    isLarge && showsData && arrivals
       ? arrivalPoints(
-          visible,
+          delivered.filter(({ space }) => inScope(space.id)),
           historicalArrivals.filter(({ spaceId }) => inScope(spaceId)),
           today,
         )
@@ -307,10 +315,11 @@ export function LatestResults({
   return (
     <WidgetFrame
       {...frameProps}
+      data-variant={variant}
       className={cx(styles.frame, className)}
       cardClassName={cx(
         styles.card,
-        variant === "cover-shelf" && styles.filesCard,
+        variant === "cover-shelf" && ready && styles.filesCard,
         cardClassName,
       )}
       size={size}
@@ -336,6 +345,7 @@ export function LatestResults({
           <Button
             variant="ghost"
             size="sm"
+            aria-label={`See all · ${title}`}
             onClick={seeAll.onClick}
             render={seeAll.href ? <a href={seeAll.href} /> : undefined}
           >
@@ -357,29 +367,31 @@ export function LatestResults({
     >
       {ready && variant === "cover-shelf" && (
         <>
-          <FileShelf
-            title="Latest results"
-            variant="deliveries"
-            items={displayed.map((result) => ({
-              id: result.id,
-              title: result.title,
-              preview: result.file.preview ?? {
-                kind: "kind",
-                icon: Archive,
-                extension: result.file.kind,
-                size: result.file.facts,
-              },
-              author: <AgentMark {...result.agent} nested />,
-              state: result.review === "to-review" ? "To review" : undefined,
-              href: onOpenResult ? undefined : result.href,
-              onOpen: onOpenResult
-                ? () => {
-                    onOpenResult(result);
-                  }
-                : undefined,
-            }))}
-          />
-          {points && points.some(({ value }) => value > 0) && (
+          {hasCards && (
+            <FileShelf
+              title="Latest results"
+              variant="deliveries"
+              items={displayed.map((result) => ({
+                id: result.id,
+                title: result.title,
+                preview: result.file.preview ?? {
+                  kind: "kind",
+                  icon: Archive,
+                  extension: result.file.kind,
+                  size: result.file.facts,
+                },
+                author: <AgentMark {...result.agent} nested />,
+                state: result.review === "to-review" ? "To review" : undefined,
+                href: result.href,
+                onOpen: onOpenResult
+                  ? () => {
+                      onOpenResult(result);
+                    }
+                  : undefined,
+              }))}
+            />
+          )}
+          {points && hasArrivals && (
             <div className={styles.fileArrivals}>
               <span>
                 Files delivered <small>Last 30 days</small>

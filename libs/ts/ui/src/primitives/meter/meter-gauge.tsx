@@ -33,11 +33,12 @@ export interface MeterGaugeProps {
   form?: "above" | "right";
   labelWidth?: number;
   ticks?: readonly MeterTick[];
-  end?: string | null;
+  end?: string;
   /** Amounts that make up the used part of the range, in track order. */
   segments?: readonly MeterSegment[];
   segmentLabels?: boolean;
-  tickLabels?: boolean;
+  /** Set for names people wrote, such as goals, so the key never lowercases them. */
+  keepLabelCase?: boolean;
   usedLabel?: string;
   restLabel?: string;
   overLabel?: string;
@@ -66,7 +67,7 @@ export function MeterGauge({
   end,
   segments,
   segmentLabels = true,
-  tickLabels = true,
+  keepLabelCase = false,
   usedLabel = "Used",
   restLabel = `Left of ${formatLabel(max)}`,
   overLabel = `Past ${formatLabel(max)}`,
@@ -79,7 +80,8 @@ export function MeterGauge({
   const bounded = Math.min(Math.max(reading, min), max);
   const used = bounded - min;
   const over = reading > max;
-  const scale = Math.max(reading, max) - min;
+  // At least 4% of the track, so a small excess still shows past the end mark.
+  const scale = over ? Math.max(reading - min, (max - min) * 1.04) : max - min;
   const position = (amount: number) =>
     scale > 0 ? (Math.max(0, Math.min(amount, scale)) / scale) * 100 : 0;
   const trackEnd = position(max - min);
@@ -137,7 +139,8 @@ export function MeterGauge({
       });
       offset += part;
     }
-    if (offset < used) {
+    // Summing decimal parts can leave a remainder far below what a bar can show.
+    if (used - offset > used * 1e-9) {
       marks.push({
         key: "used",
         label: usedLabel,
@@ -256,18 +259,21 @@ export function MeterGauge({
             </div>
           )}
           {bar}
-          {tickLabels && descriptions.length > 0 && (
+          {descriptions.length > 0 && (
             <MeterTickLabels labels={labels.filter((tick) => tick.label)} />
           )}
-          {split.length > 0 && segmentLabels ? (
-            <p className={styles.segmentLabels} aria-hidden="true">
-              {split.map((segment) => (
+          {!draft && segments?.length && segmentLabels ? (
+            <p
+              className={styles.segmentLabels}
+              aria-hidden={split.length > 0 || undefined}
+            >
+              {segments.map((segment, index) => (
                 <span
-                  key={segment.label}
+                  key={`${String(index)}-${segment.label}`}
                   data-zero={!segment.value || undefined}
                 >
                   <strong>{formatLabel(segment.value)}</strong>{" "}
-                  {/^[A-Z][a-z]/.test(segment.label)
+                  {!keepLabelCase && /^[A-Z][a-z]/.test(segment.label)
                     ? segment.label.charAt(0).toLowerCase() +
                       segment.label.slice(1)
                     : segment.label}

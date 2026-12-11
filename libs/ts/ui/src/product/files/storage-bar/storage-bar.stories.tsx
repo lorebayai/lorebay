@@ -43,10 +43,41 @@ export const AtEightyPercent: Story = {
   args: { usedGb: 412, updated: "2 min" },
 };
 
+export const PastTheLimit: Story = {
+  args: {
+    usedGb: 523.4,
+    parts: world.storage.parts.map((part, index) => ({
+      ...part,
+      gb: [300, 136.4, 45, 42][index] ?? 0,
+    })),
+    updated: "2 min",
+  },
+};
+
+export const JustPastTheLimit: Story = { args: { usedGb: 500.04 } };
+
+export const UnderOnePercent: Story = { args: { usedGb: 0.42 } };
+
+export const LargeAmounts: Story = {
+  args: { usedGb: 99_812.4, limitGb: 100_000 },
+};
+
 export const NoLimit: Story = { args: { limitGb: undefined } };
+
+export const NoLimitWithParts: Story = {
+  args: {
+    usedGb: 185,
+    limitGb: undefined,
+    parts: world.storage.parts.filter(({ id }) => id !== "other"),
+  },
+};
 
 export const NothingStored: Story = {
   args: { usedGb: 0 },
+};
+
+export const NothingStoredWithNoLimit: Story = {
+  args: { usedGb: 0, limitGb: undefined },
 };
 
 export const Stale: Story = {

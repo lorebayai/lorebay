@@ -26,15 +26,20 @@ import {
 } from "@lorebay/ui/confirm-dialog";
 import { Pinned, type PinnedRecord } from "@lorebay/ui/pinned";
 import { EvidenceForChecks } from "@lorebay/ui/evidence-for-checks";
-import type { LatestResultsProps } from "@lorebay/ui/latest-results";
+import {
+  LatestResults,
+  type LatestResultsProps,
+} from "@lorebay/ui/latest-results";
 import {
   FileReviewQueue,
   type FileReviewQueueProps,
 } from "@lorebay/ui/file-shelf";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { PageHeader } from "@lorebay/ui/page-header";
 import { SearchField } from "@lorebay/ui/search-field";
 import { SidePanel } from "@lorebay/ui/side-panel";
 import { Skeleton } from "@lorebay/ui/skeleton";
+import { Storage } from "@lorebay/ui/storage";
 import { WidgetFrame } from "@lorebay/ui/widget-frame";
 import { WidgetPage } from "@lorebay/ui/widget-grid";
 import { ChevronRight, type LucideIcon } from "lucide-react";
@@ -44,11 +49,7 @@ import {
   type SpaceLayout,
 } from "../../spaces/space-layout-editor";
 import { useMedia } from "@lorebay/ui/goal-live-road";
-import {
-  FileWidgetBody,
-  LatestFileResults,
-  type FileWidgetData,
-} from "./files-widgets";
+import { FileWidgetBody, type FileWidgetData } from "./files-widgets";
 import {
   AllFilesView,
   type AllFilesViewProps,
@@ -107,6 +108,7 @@ export type FilesPageViewProps = SceneNavigation & {
   library?: AllFilesViewProps & { display: "panel" | "page" | "search" };
   file?: FileViewProps;
   review?: FileReview;
+  /** Stop passing it once the trim lands. A refusal keeps the dialog open. */
   trim?: Omit<
     Extract<ConfirmDialogProps, { variant: "required-reason" }>,
     "onConfirm"
@@ -122,6 +124,10 @@ export type FilesPageViewProps = SceneNavigation & {
   onBack: () => void;
   receipt?: string;
 };
+
+function isInFlight(outcome: FileActionResult) {
+  return outcome?.kind === "pending" && !outcome.message;
+}
 
 function Loading() {
   return (
@@ -228,18 +234,14 @@ function FilesPage(
     ...props.widgetData,
     prompt: canWrite ? props.widgetData.prompt : undefined,
     isLead,
-    storageFooter: props.storageFooter,
-    limitLineEnd: props.limitLineEnd,
-    storage: {
-      ...props.widgetData.storage,
-      trim: canTrim ? props.widgetData.storage.trim : undefined,
-    },
   };
   const layout = useSpaceLayout(
     isLead && canWrite && !props.phone
       ? props.layout
       : { items: props.layout.items },
-    (kind) => <FileWidgetBody kind={kind} content={widgetData} />,
+    (kind) => (
+      <FileWidgetBody kind={kind} content={widgetData} spaceId={spaceId} />
+    ),
     isReleased("layout_versions", released),
   );
   const wide = useMedia("(min-width: 1440px)");
@@ -265,6 +267,7 @@ function FilesPage(
         viewStateKey("trim", namespace, spaceId, trim.planId),
       )
     : undefined;
+  const [trimTried, setTrimTried] = useState(false);
   const reviewRoutes = ["task", "task_link", ...fileRoutes] as const;
   const reviewDestination = (href?: string) =>
     allowedRouteHref(webBase, navigation, href, reviewRoutes, { spaceId });
@@ -386,7 +389,7 @@ function FilesPage(
       latestLimit = count;
     }
   }
-  const footer =
+  const verdictActions =
     !file &&
     review?.onVerdict &&
     canWrite &&
@@ -416,6 +419,7 @@ function FilesPage(
         actionSize="page-action"
       />
     ) : undefined;
+  const verdictOutcome = file ? undefined : verdictAction?.outcome;
   const opened = Boolean(file || review) || library?.display === "panel";
   const selectedFile =
     file && (file.state === undefined || file.state === "ready")
@@ -440,9 +444,13 @@ function FilesPage(
           : (review?.title ?? "All files"),
     closeLabel: "Close",
     contentKey: swap.contentKey,
-    footer: (
-      <TaskNavigation.Provider value={scope}>{footer}</TaskNavigation.Provider>
-    ),
+    footer:
+      verdictActions || (verdictOutcome && !isInFlight(verdictOutcome)) ? (
+        <TaskNavigation.Provider value={scope}>
+          <OutcomeLine className={css.outcome} outcome={verdictOutcome} />
+          {verdictActions}
+        </TaskNavigation.Provider>
+      ) : undefined,
   };
   const record = file ? (
     <FileView
@@ -552,15 +560,26 @@ function FilesPage(
           if (entry.kind === "pinned" && !pinsReleased) return null;
           if (entry.kind === "latest" && props.latest) {
             return (
-              <LatestFileResults
+              <LatestResults
                 {...props.latest}
+                variant="cover-shelf"
+                headingLevel={2}
                 results={latest}
+                delivered={spaceResults}
                 limit={latestLimit}
                 spaceId={spaceId}
-                spaceResults={spaceResults}
-                figures={isReleased("figures", released)}
+                arrivals={isReleased("figures", released)}
                 size={props.phone ? "phone" : entry.size}
-                onSeeAll={editing ? undefined : widget?.onOpen}
+                state={
+                  widget?.onRetry
+                    ? { kind: "failed", onRetry: widget.onRetry }
+                    : undefined
+                }
+                seeAll={
+                  editing || !widget?.onOpen
+                    ? undefined
+                    : { onClick: widget.onOpen }
+                }
                 menu={
                   widget?.onAddToHome && isReleased("home", released)
                     ? { onAddToHome: widget.onAddToHome }
@@ -615,6 +634,32 @@ function FilesPage(
                 ? { onAddToHome: widget.onAddToHome }
                 : undefined,
           };
+          if (entry.kind === "storage") {
+            const { storage } = widgetData;
+            if (!storage && frame.state)
+              return (
+                <Storage {...frame} state={frame.state} orgName={namespace} />
+              );
+            return (
+              storage && (
+                <Storage
+                  {...storage}
+                  {...frame}
+                  spaceId={spaceId}
+                  projection={
+                    isReleased("figures", released)
+                      ? storage.projection
+                      : undefined
+                  }
+                  onTrimOlderVersions={
+                    canTrim ? storage.onTrimOlderVersions : undefined
+                  }
+                  limitLineEnd={props.limitLineEnd}
+                  footer={props.storageFooter}
+                />
+              )
+            );
+          }
           if (entry.kind === "evidence") {
             return (
               <EvidenceForChecks
@@ -634,7 +679,11 @@ function FilesPage(
             );
           return (
             <WidgetFrame title={widget.name} {...frame}>
-              <FileWidgetBody kind={entry.kind} content={widgetData} />
+              <FileWidgetBody
+                kind={entry.kind}
+                content={widgetData}
+                spaceId={spaceId}
+              />
             </WidgetFrame>
           );
         }}
@@ -654,20 +703,34 @@ function FilesPage(
       {phonePanel}
       {trim && trimAction && (
         <ConfirmDialog
+          open
           {...trim}
           confirmDisabled={trim.confirmDisabled || trimAction.pending}
+          confirmLoading={trim.confirmLoading || isInFlight(trimAction.outcome)}
+          onOpenChange={(open, details) => {
+            // The host closes the dialog once the trim lands, so a refusal stays readable.
+            if (!open && details.reason === "action") {
+              details.cancel();
+              return;
+            }
+            // Nobody has read the answer to a trim that still runs.
+            setTrimTried(trimAction.pending);
+            trim.onOpenChange?.(open, details);
+          }}
           onConfirm={() => {
+            setTrimTried(true);
             trimAction.submit(() =>
               trim.onConfirm({ namespace, spaceId, planId: trim.planId }),
             );
           }}
-        />
-      )}
-      {verdictAction?.outcome?.message && (
-        <p role="status">{verdictAction.outcome.message}</p>
-      )}
-      {trimAction?.outcome?.message && (
-        <p role="status">{trimAction.outcome.message}</p>
+        >
+          {trim.children}
+          <OutcomeLine
+            outcome={
+              trimTried || trimAction.pending ? trimAction.outcome : undefined
+            }
+          />
+        </ConfirmDialog>
       )}
     </>
   );
