@@ -63,6 +63,9 @@ use crate::helpers::{
     wait_for_person_tenant_lock, write_users_file,
 };
 
+use crate::helpers::{cli_credentials, network_cli_credentials};
+use crate::sign_in_cleanup::approve_code;
+
 const COMMIT_REFUSED: &str = "commit refused by host adapter";
 pub(super) const AGENTS: &str = "/namespaces/team/agents";
 pub(super) const PASSWORD: &str = "test-password";
@@ -195,6 +198,7 @@ pub(super) async fn with_auth(
 struct Mounted {
     auth: AuthState,
     public: SocketAddr,
+    internal: SocketAddr,
     parts: Parts,
     accounts: BTreeMap<String, Uuid>,
 }
@@ -244,13 +248,12 @@ async fn with_mounted_with(
     );
     let result = async {
         let (auth, parts) = receive_auth.await?;
-        let public = timeout(Duration::from_secs(10), listening)
-            .await??
-            .0
-            .context("Public listener missing")?;
+        let (public, internal, _) = timeout(Duration::from_secs(10), listening).await??;
+        let public = public.context("Public listener missing")?;
         run(Mounted {
             auth,
             public,
+            internal,
             parts,
             accounts: map.accounts(),
         })
@@ -286,12 +289,7 @@ pub(super) async fn log_in(auth: &AuthState) -> Result<String> {
 }
 
 async fn log_in_as(auth: &AuthState, username: &str) -> Result<String> {
-    sign_in_with(
-        &lorebay_auth::routes().with_state(auth.clone()),
-        "/sign-in",
-        username,
-    )
-    .await
+    sign_in_with(auth, username).await
 }
 
 async fn request(
@@ -891,6 +889,7 @@ async fn assert_personal_alias_refused(
                         "Bob namespace".into(),
                         TenantSlug::try_from(slug.to_owned())?,
                     )?,
+                    TenantKind::Personal,
                 )
                 .await
             })
@@ -1734,6 +1733,7 @@ pub(super) async fn credential_request_with_device(
             .merge(lorebay_auth::oauth_routes())
             .merge(lorebay_auth::session_routes())
             .merge(lorebay_auth::cli_sign_in_routes())
+            .merge(lorebay_auth::consent_routes())
             .with_state(auth.clone()),
         settings,
     )
@@ -2022,7 +2022,7 @@ async fn credentials_replay_revokes_rotation_committed_between_discovery_reads()
         return;
     }
     with_auth(&fixture, async |auth, _| {
-        let tokens = credential_body(credential_request(&auth, (Method::POST, "/sign-in", json!({"username":"alice","password":PASSWORD}), None)).await?, StatusCode::OK).await?;
+        let tokens = cli_credentials(&auth, "alice").await?;
         let refresh = tokens["refresh_token"].clone();
         let (entered, observed) = oneshot::channel();
         let (release, resume) = mpsc::channel();
@@ -2053,16 +2053,14 @@ async fn credentials_replay_revokes_rotation_committed_between_discovery_reads()
 pub(super) const SESSION_DEVICE: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 
 pub(super) fn credential_authorization(auth: &AuthState, client: &str) -> Value {
-    json!({
+    json!({"request": {
         "client_id": client,
         "redirect_uri": CREDENTIAL_REDIRECT,
         "response_type": "code",
         "code_challenge": CREDENTIAL_CHALLENGE,
         "code_challenge_method": "S256",
-        "decision": "approve",
-        "agent_name": "Worker",
         "resource": format!("{}/team", auth.bases.mcp.as_str().trim_end_matches('/'))
-    })
+    }, "decision": "connect", "posts": false})
 }
 
 async fn credential_code(
@@ -2076,18 +2074,14 @@ async fn credential_code(
         observer,
         (
             Method::POST,
-            "/authorization-decision",
+            "/namespaces/team/sign-ins",
             credential_authorization(auth, client),
             Some(bearer),
         ),
-        StatusCode::OK,
+        StatusCode::CREATED,
     )
     .await?;
-    let redirect = Url::parse(
-        issued["redirect_url"]
-            .as_str()
-            .context("missing redirect")?,
-    )?;
+    let redirect = Url::parse(issued["redirect"].as_str().context("missing redirect")?)?;
     let code = redirect
         .query_pairs()
         .find(|(key, _)| key == "code")
@@ -2170,7 +2164,7 @@ async fn credentials_keep_oauth_code_rotation_replay_and_revoke_under_tenant_loc
         assert_eq!(replay["error"], "invalid_grant");
         credential_body(credential_request(&auth, (Method::GET, PEOPLE, json!({}), Some(credential_bearer(&rotated)))).await?, StatusCode::UNAUTHORIZED).await?;
 
-        let cli_tokens = credential_body(credential_request(&auth, (Method::POST, "/sign-in", json!({"username":"alice","password":PASSWORD}), None)).await?, StatusCode::OK).await?;
+        let cli_tokens = cli_credentials(&auth, "alice").await?;
         set_tenant_deleted(&observer, &org, deleted_at).await?;
         let cli_missing = credential_refusal(&fixture, (&auth, &source_parts), &cli_tokens, "lorebay-cli").await?;
         set_tenant_deleted(&observer, &org, None).await?;
@@ -2236,13 +2230,13 @@ async fn assert_authorization_removal(
         .remove(0);
     let before = account_rows(auth, "oauth_code").await?.len();
     let mut approval = credential_authorization(auth, client);
-    approval["decision"] = json!("approve");
+    approval["decision"] = json!("connect");
     let refusal = credential_step_removing(
         auth,
         observer,
         (
             Method::POST,
-            "/authorization-decision",
+            "/namespaces/team/sign-ins",
             approval,
             Some(bearer),
         ),
@@ -2296,6 +2290,7 @@ async fn credentials_keep_bound_device_slowdown_and_exchange_under_tenant_lock()
         auth.library = recording_library(&fixture, &auth.database, records.clone()).await?;
         let observer = credential_observer(&fixture).await?;
         let bearer = log_in(&auth).await?;
+        records.lock().unwrap().clear();
         let global_holder = if fixture.postgres.is_some() {
             let transaction = observer.begin().await?;
             transaction.query_all(Query::select().column(Asterisk).from(Alias::new("space_tenant")).lock(LockType::Update)).await?;
@@ -2523,6 +2518,14 @@ pub(super) async fn mounted_request(
     address: SocketAddr,
     call: (&str, &str, Option<&str>, &str, &str),
 ) -> String {
+    mounted_request_at(address, &address.to_string(), call).await
+}
+
+pub(super) async fn mounted_request_at(
+    address: SocketAddr,
+    authority: &str,
+    call: (&str, &str, Option<&str>, &str, &str),
+) -> String {
     let (method, path, bearer, headers, body) = call;
     timeout(Duration::from_secs(10), async {
         let mut connection = loop {
@@ -2533,7 +2536,7 @@ pub(super) async fn mounted_request(
         };
         let authorization = bearer.map(|token| format!("Authorization: Bearer {token}\r\n")).unwrap_or_default();
         connection.write_all(format!(
-            "{method} {path} HTTP/1.1\r\nHost: {address}\r\n{authorization}{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len(),
+            "{method} {path} HTTP/1.1\r\nHost: {authority}\r\n{authorization}{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len(),
         ).as_bytes()).await.unwrap();
         let mut response = String::new();
         connection.read_to_string(&mut response).await.unwrap();
@@ -2560,9 +2563,7 @@ async fn mounted_callers_and_signed_files_keep_active_outcomes() {
         let person = log_in(auth).await?;
         let registered = credential_body(credential_request(auth, (Method::POST, "/oauth/register", json!({"client_name":"Worker", "redirect_uris":[CREDENTIAL_REDIRECT], "token_endpoint_auth_method":"none"}), None)).await?, StatusCode::CREATED).await?;
         let client = registered["client_id"].as_str().unwrap();
-        let decision = credential_body(credential_request(auth, (Method::POST, "/authorization-decision", credential_authorization(auth, client), Some(&person))).await?, StatusCode::OK).await?;
-        let redirect = Url::parse(decision["redirect_url"].as_str().unwrap())?;
-        let code = redirect.query_pairs().find(|(key, _)| key == "code").unwrap().1.into_owned();
+        let code = approve_code(auth, client, &person).await?;
         let tokens = credential_body(credential_request(auth, (Method::POST, "/oauth/token", json!({"grant_type":"authorization_code", "client_id":client, "code":code, "redirect_uri":CREDENTIAL_REDIRECT, "code_verifier":CREDENTIAL_VERIFIER}), None)).await?, StatusCode::OK).await?;
         let agent = credential_bearer(&tokens);
         let owner = people_in_tenant(auth.database.connection(), auth.org_tenant.get().unwrap()).await?.remove(0);
@@ -2634,7 +2635,7 @@ async fn mounted_callers_and_signed_files_refuse_after_org_deletion() {
         let pending = &pending;
         let pending_url = Url::parse(&format!("{}&offset=0", pending["upload"].as_str().unwrap()))?;
         let pending_headers = "Content-Type: application/octet-stream\r\n";
-        let login = credential_body(credential_request(&auth, (Method::POST, "/sign-in", json!({"username":"alice","password":PASSWORD}), None)).await?, StatusCode::OK).await?;
+        let login = cli_credentials(&auth, "alice").await?;
         let retained = sign_in_rows(&auth).await?;
         let org = auth.org_tenant.get().context("missing org")?;
         use sea_orm::FromQueryResult;
@@ -2923,15 +2924,14 @@ pub(super) async fn stored_content(fixture: &Fixture) -> Result<(String, String)
     with_mounted(fixture, async |mounted| {
         let address = mounted.public;
         let json_header = "Content-Type: application/json\r\n";
-        let login = mounted_body(&mounted_request(address,("POST","/api/v1/sign-in",None,json_header,
-            &json!({"username":"alice","password":"test-password"}).to_string())).await,200);
+        let login = network_cli_credentials(address, mounted.internal, mounted.auth.bases.api.as_str()).await;
         let person = login["access_token"].as_str().context("missing person token")?;
         let client = mounted_body(&mounted_request(address,("POST","/api/oauth/register",None,json_header,
             &json!({"client_name":"Worker","redirect_uris":[CREDENTIAL_REDIRECT],"token_endpoint_auth_method":"none"}).to_string())).await,201);
         let client = client["client_id"].as_str().context("missing client")?;
-        let decision = mounted_body(&mounted_request(address,("POST","/api/v1/authorization-decision",Some(person),json_header,
-            &credential_authorization(&mounted.auth,client).to_string())).await,200);
-        let redirect = Url::parse(decision["redirect_url"].as_str().context("missing redirect")?)?;
+        let decision = mounted_body(&mounted_request(mounted.internal,("POST","/v1/namespaces/team/sign-ins",Some(person),json_header,
+            &credential_authorization(&mounted.auth,client).to_string())).await,201);
+        let redirect = Url::parse(decision["redirect"].as_str().context("missing redirect")?)?;
         let code = redirect.query_pairs().find(|(key,_)|key=="code").context("missing code")?.1.into_owned();
         let form = form_urlencoded::Serializer::new(String::new()).extend_pairs([
             ("grant_type", "authorization_code"), ("client_id", client), ("code", &code),

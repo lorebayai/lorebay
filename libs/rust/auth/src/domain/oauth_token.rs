@@ -112,9 +112,6 @@ impl From<LoginError> for TokenError {
             LoginError::Internal(error) => Self::Internal(error),
             LoginError::Tenant(error) => Self::Tenant(error),
             LoginError::InvalidTarget => Self::InvalidTarget,
-            LoginError::RateLimited { .. } => Self::Internal(anyhow::anyhow!(
-                "unexpected rate limit during token issuance"
-            )),
         }
     }
 }
@@ -165,17 +162,9 @@ async fn exchange_code(
         return Err(TokenError::InvalidGrant);
     }
     active_account(&transaction, code.account_id, code.tenant_id).await?;
-    if let Some(id) = &code.replaces_sign_in_id {
-        AgentSignInRepository::builder()
-            .connection(&transaction)
-            .build()
-            .delete(*id, code.account_id)
-            .await?;
-    }
     let (id, tokens) = create_agent(state, &transaction, code.clone(), now).await?;
     let mut model: oauth_code::ActiveModel = code.into();
     model.exchanged_at = Set(Some(stored_time(now)?));
-    model.replaces_sign_in_id = Set(None);
     model.agent_sign_in_id = Set(Some(id));
     repository.update(model).await?;
     database.commit_write(transaction).await?;

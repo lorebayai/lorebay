@@ -125,6 +125,11 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- **Breaking:** CLI sign-in uses approved device authorization. Password
+  `POST /v1/sign-in` and the old authorization request/decision routes are
+  removed. Renamed org slugs stop resolving and are immediately available;
+  old usernames stop resolving but remain reserved until profile propagation
+  completes. Existing credentials keep their identities.
 - **Breaking:** the web process serves OAuth consent at the unchanged
   `<web base>/oauth/authorize` address. `lorebayd` proxies every page and
   serves no page without `web_process_url`; web and API origins may differ.
@@ -482,6 +487,16 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** Auth removes password `POST /v1/sign-in` and both
+  `POST /v1/authorization-request` and `POST /v1/authorization-decision`.
+  CLI credentials issue only through approved device authorization. The
+  unfrozen Auth create schema removes OAuth code replacement references.
+- **Breaking:** Core `change_tenant` requires the Host's `TenantKind`.
+  Namespace lookup accepts only current slugs. Org renames immediately
+  release old slugs; old account usernames remain reserved without resolving
+  until Auth atomically completes the current profile revision and releases
+  its non-current reservations. Sessions, credentials and attribution keep
+  their IDs. `release_tenant_slug_reservations` supports Auth's completion.
 - **Breaking:** `lorebay-auth` removes `ConsentPages`,
   `default_consent_pages` and `AuthState.consent_pages`; OAuth routes no
   longer serve consent HTML. `lorebay-server` removes the `consent_pages`

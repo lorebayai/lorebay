@@ -14,11 +14,15 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jsonwebtoken::jwk::JwkSet;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
 use lorebay_auth::{
-    AuthProblem, AuthState, ProfileChange, UsersFileAccounts, VerifiedCaller, WEB_API_SURFACE,
-    caller_resolver, change_profile, token_verifier,
+    AuthProblem, AuthState, ProfileChange, UsersFileAccounts, Verified, VerifiedCaller,
+    WEB_API_SURFACE, caller_resolver, change_profile, token_verifier,
 };
-use lorebay_core::{CallerError, TenantKind, TenantSlug, person_by_id};
-use lorebay_http::{ApiTime, ListenerKind};
+use lorebay_core::{
+    Caller, CallerError, LibraryState, NewSpace, PageOptions, Person, SpaceRole, TaskFilters,
+    TenantKind, TenantSlug, add_space_member, create_space_as_owner, create_task, list_tasks,
+    person_by_id, tenant_slug_availability, tenants_by_slug,
+};
+use lorebay_http::{ApiTime, ListenerKind, TargetNamespace};
 use lorebay_types::{Bases, Parts};
 use sea_orm::TransactionTrait;
 use serde_json::{Value, json};
@@ -175,53 +179,55 @@ async fn token_outlives_username_rename() -> Result<()> {
         let org_a = past_org_id(1);
         let harness = AuthHarness::new(db).await?;
         harness.create_org(org_a, "org-a").await?;
-        let (auth_a, parts_a) = harness.apply_org(org_a, "org-a", &["alice"]).await?;
+        let (auth_a, parts_a) = harness.apply_org(org_a, "org-a", &["alice", "bob"]).await?;
+        let (past_org, removed) = removed_history(&harness).await?;
         let alice_account = account_id_of(&harness, "alice").await?;
         let cli = cli_sign_in(&auth_a, "alice").await?;
         let cli_token = token(&cli)?;
-        let (_, agent) = agent_sign_in(&auth_a, cli_token, "s1-agent").await?;
+        let (agent_client, agent) = agent_sign_in(&auth_a, cli_token, "s1-agent").await?;
         let agent_token = token(&agent)?;
-        let person_id = harness.people_in(&org_a.to_string()).await?[0].id.clone();
+        let person_id = harness
+            .people_in(&org_a.to_string())
+            .await?
+            .into_iter()
+            .find(|person| person.username == "alice")
+            .context("missing Alice")?
+            .id;
+        let browser = create_browser_session(&auth_a, "alice").await?;
+        let browser_before = verify_token(&parts_a, token(&browser)?)
+            .await?
+            .context("missing browser")?;
+        let personal_before = token_caller(&auth_a, token(&browser)?, "alice").await?;
+        let owner = token_caller(&auth_a, cli_token, "org-a").await?;
+        let author = resolve_agent(&parts_a, agent_token)
+            .await?
+            .context("missing task author")?;
+        let work = earlier_task(&harness.state.library, &owner, &author).await?;
 
-        let cli_before = verify_token(&parts_a, cli_token)
-            .await?
-            .context("missing cli verified before rename")?;
-        assert_eq!(cli_before.account, alice_account.to_string());
-        assert_eq!(cli_before.audiences, vec![API_BASE]);
-        assert_eq!(cli_before.tenant, Some(org_a.to_string()));
-        let agent_before = verify_token(&parts_a, agent_token)
-            .await?
-            .context("missing agent verified before rename")?;
-        assert_eq!(agent_before.account, alice_account.to_string());
-        assert_eq!(agent_before.audiences, vec![MCP_BASE, API_BASE]);
-        assert_eq!(agent_before.tenant, Some(org_a.to_string()));
+        let (cli_before, agent_before) =
+            initial_bindings(&parts_a, alice_account, org_a, (&cli, &agent)).await?;
 
         rename_and_wait(db, &harness, alice_account, (org_a, &person_id), "alicia").await?;
-
-        let cli_res = auth_request(
+        assert!(harness.personal_tenant("alice").await.is_err());
+        let holder = claim_renamed_username(db, &harness, &auth_a).await?;
+        verify_rename_identity(
             &auth_a,
-            Method::GET,
-            "/namespaces/org-a/people",
-            json!({}),
-            Some(cli_token),
+            &parts_a,
+            &browser,
+            &browser_before,
+            &personal_before,
         )
         .await?;
-        assert_eq!(cli_res.status(), StatusCode::OK);
-        let caller = resolve_agent(&parts_a, agent_token)
-            .await?
-            .context("missing agent caller after rename")?;
-        assert!(caller.agent().is_ok());
-        assert_eq!(caller.person_id, person_id);
-        let cli_after = verify_token(&parts_a, cli_token)
-            .await?
-            .context("missing cli verified after rename")?;
-        assert_eq!(cli_after.account, cli_before.account);
-        assert_eq!(cli_after.session, cli_before.session);
-        let agent_after = verify_token(&parts_a, agent_token)
-            .await?
-            .context("missing agent verified after rename")?;
-        assert_eq!(agent_after.account, agent_before.account);
-        assert_eq!(agent_after.session, agent_before.session);
+        assert_earlier_task(&harness.state.library, (&owner, &holder), &work).await?;
+        verify_removed_history(&harness, past_org, removed).await?;
+        verify_token_continuity(
+            (&auth_a, &parts_a),
+            (&cli, &agent),
+            (&cli_before, &agent_before),
+            &person_id,
+            &agent_client,
+        )
+        .await?;
         Ok(())
     })
     .await
@@ -438,6 +444,306 @@ async fn assert_foreign_issuer_refused(
     assert_unauthorized_problem(refused).await
 }
 
+async fn initial_bindings(
+    parts: &Parts,
+    account: Uuid,
+    org: Uuid,
+    (cli, agent): (&Value, &Value),
+) -> Result<(Verified, Verified)> {
+    let cli = verify_token(parts, token(cli)?)
+        .await?
+        .context("missing initial CLI")?;
+    let agent = verify_token(parts, token(agent)?)
+        .await?
+        .context("missing initial agent")?;
+    for verified in [&cli, &agent] {
+        assert_eq!(verified.account, account.to_string());
+        assert_eq!(verified.tenant, Some(org.to_string()));
+    }
+    assert_eq!(cli.audiences, vec![API_BASE]);
+    assert_eq!(agent.audiences, vec![MCP_BASE, API_BASE]);
+    Ok((cli, agent))
+}
+
+async fn verify_removed_history(
+    harness: &AuthHarness,
+    past_org: Uuid,
+    removed: Person,
+) -> Result<()> {
+    let after = person_by_id(
+        harness.state.database.connection(),
+        &past_org.to_string(),
+        &removed.id,
+    )
+    .await?
+    .context("missing removed history")?;
+    assert_eq!(
+        (after.id, after.username, after.name, after.removed_at),
+        (
+            removed.id,
+            removed.username,
+            removed.name,
+            removed.removed_at
+        )
+    );
+
+    Ok(())
+}
+
+async fn removed_history(harness: &AuthHarness) -> Result<(Uuid, Person)> {
+    let past_org = past_org_id(2);
+    harness.create_org(past_org, "past-org").await?;
+    harness
+        .apply_users(past_org, "past-org", &["alice"])
+        .await?;
+    harness
+        .apply_users(past_org, "past-org", &["carol"])
+        .await?;
+    let removed = harness
+        .people_in(&past_org.to_string())
+        .await?
+        .into_iter()
+        .find(|person| person.username == "alice")
+        .context("missing removed Alice")?;
+    Ok((past_org, removed))
+}
+
+async fn claim_renamed_username(
+    db: &TestDatabase,
+    harness: &AuthHarness,
+    auth_a: &AuthState,
+) -> Result<Caller> {
+    let bob = account_id_of(harness, "bob").await?;
+    let original_personal = harness.personal_tenant("bob").await?;
+    change_profile(
+        &harness.state,
+        bob,
+        ProfileChange::builder()
+            .username(TenantSlug::try_from("alice".to_owned())?)
+            .build(),
+    )
+    .await?;
+    let bob_personal = harness.personal_tenant("alice").await?;
+    assert_eq!(bob_personal.id, original_personal.id);
+    let transaction = harness.state.database.connection().begin().await?;
+    assert!(
+        !tenant_slug_availability(&transaction, &TenantSlug::try_from("alice".to_owned())?)
+            .await?
+            .available
+    );
+    transaction.commit().await?;
+    assert_ne!(bob_personal.id, harness.personal_tenant("alicia").await?.id);
+    let runner = harness.start_job(db).await?;
+    until(Duration::from_secs(10), async || {
+        let tx = harness.state.database.connection().begin().await?;
+        let free = tenant_slug_availability(&tx, &TenantSlug::try_from("bob".to_owned())?)
+            .await?
+            .available;
+        tx.commit().await?;
+        Ok(free.then_some(()))
+    })
+    .await?;
+    runner.stop().await;
+    let bob_token = cli_sign_in(auth_a, "bob").await?;
+    let holder = token_caller(auth_a, token(&bob_token)?, "org-a").await?;
+    Ok(holder)
+}
+
+async fn verify_token_continuity(
+    (auth_a, parts_a): (&AuthState, &Parts),
+    (cli, agent): (&Value, &Value),
+    (cli_before, agent_before): (&Verified, &Verified),
+    person_id: &str,
+    agent_client: &str,
+) -> Result<()> {
+    let cli_token = token(cli)?;
+    let agent_token = token(agent)?;
+    let cli_res = auth_request(
+        auth_a,
+        Method::GET,
+        "/namespaces/org-a/people",
+        json!({}),
+        Some(cli_token),
+    )
+    .await?;
+    assert_eq!(cli_res.status(), StatusCode::OK);
+    let caller = resolve_agent(parts_a, agent_token)
+        .await?
+        .context("missing agent caller after rename")?;
+    assert!(caller.agent().is_ok());
+    assert_eq!(caller.person_id, person_id);
+    let cli_after = verify_token(parts_a, cli_token)
+        .await?
+        .context("missing cli verified after rename")?;
+    assert_eq!(cli_after.account, cli_before.account);
+    assert_eq!(cli_after.session, cli_before.session);
+    let agent_after = verify_token(parts_a, agent_token)
+        .await?
+        .context("missing agent verified after rename")?;
+    assert_eq!(agent_after.account, agent_before.account);
+    assert_eq!(agent_after.session, agent_before.session);
+    assert_refreshed_identity(auth_a, parts_a, cli, cli_before, None).await?;
+    assert_refreshed_identity(auth_a, parts_a, agent, agent_before, Some(agent_client)).await?;
+    Ok(())
+}
+
+async fn token_caller(auth: &AuthState, bearer: &str, namespace: &str) -> Result<Caller> {
+    let (mut parts, ()) = Request::builder()
+        .uri(format!("/namespaces/{namespace}/people"))
+        .extension(ListenerKind::Internal)
+        .extension(TargetNamespace(namespace.to_owned()))
+        .header("authorization", format!("Bearer {bearer}"))
+        .body(())?
+        .into_parts();
+    Ok(VerifiedCaller::from_request_parts(&mut parts, auth)
+        .await
+        .map_err(|error| anyhow::anyhow!("valid person caller refused: {error:?}"))?
+        .library_caller())
+}
+
+async fn earlier_task(library: &LibraryState, owner: &Caller, author: &Caller) -> Result<String> {
+    create_space_as_owner(
+        library,
+        owner,
+        NewSpace::new("Earlier".into(), "Before rename".into(), None)?,
+    )
+    .await?;
+    add_space_member(library, owner, "earlier", "bob", SpaceRole::Contributor).await?;
+    let title = "Earlier work".to_owned().try_into()?;
+    let task = library
+        .run_write(async |write| create_task(write, author, "earlier", title).await)
+        .await?;
+    Ok(task.task_id.expose().clone())
+}
+
+async fn assert_earlier_task(
+    library: &LibraryState,
+    (owner, holder): (&Caller, &Caller),
+    task: &str,
+) -> Result<()> {
+    for (caller, owns) in [(owner, true), (holder, false)] {
+        let tasks = list_tasks(
+            library,
+            caller,
+            "earlier",
+            PageOptions::new(None, None)?,
+            TaskFilters::builder()
+                .person(None)
+                .agent(None)
+                .state(None)
+                .own_open(true)
+                .keyword(None)
+                .build(),
+        )
+        .await?;
+        assert_eq!(
+            tasks.items.iter().any(|item| item.task_id.expose() == task),
+            owns
+        );
+    }
+    Ok(())
+}
+
+async fn verify_rename_identity(
+    auth: &AuthState,
+    parts: &Parts,
+    browser: &Value,
+    before: &Verified,
+    personal_before: &Caller,
+) -> Result<()> {
+    let current_caller = token_caller(auth, token(browser)?, "alicia").await?;
+    assert_eq!(
+        (&current_caller.person_id, &current_caller.tenant_id),
+        (&personal_before.person_id, &personal_before.tenant_id)
+    );
+    response_json(
+        auth_request(
+            auth,
+            Method::GET,
+            "/namespaces/alicia/people",
+            Value::Null,
+            Some(token(browser)?),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    response_json(
+        auth_request(
+            auth,
+            Method::GET,
+            "/namespaces/alice/people",
+            Value::Null,
+            Some(token(browser)?),
+        )
+        .await?,
+        StatusCode::NOT_FOUND,
+    )
+    .await?;
+    let after = verify_token(parts, token(browser)?)
+        .await?
+        .context("missing browser after rename")?;
+    assert_eq!(
+        (&after.account, &after.session, &after.tenant),
+        (&before.account, &before.session, &before.tenant)
+    );
+    response_json(
+        auth_request(
+            auth,
+            Method::GET,
+            "/me/profile",
+            Value::Null,
+            Some(token(browser)?),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_refreshed_identity(auth, parts, browser, before, None).await?;
+    Ok(())
+}
+
+async fn assert_refreshed_identity(
+    auth: &AuthState,
+    parts: &Parts,
+    tokens: &Value,
+    before: &Verified,
+    client: Option<&str>,
+) -> Result<()> {
+    let (path, body) = client.map_or_else(
+        || {
+            (
+                "/sign-in/refresh",
+                json!({"refresh_token": tokens["refresh_token"]}),
+            )
+        },
+        |client| {
+            (
+                "/oauth/token",
+                json!({"grant_type":"refresh_token",
+            "client_id":client,"refresh_token":tokens["refresh_token"]}),
+            )
+        },
+    );
+    let refreshed = response_json(
+        auth_request(auth, Method::POST, path, body, None).await?,
+        StatusCode::OK,
+    )
+    .await?;
+    let after = verify_token(parts, token(&refreshed)?)
+        .await?
+        .context("missing refreshed identity")?;
+    assert_eq!(
+        (after.account, after.session, after.tenant),
+        (
+            before.account.clone(),
+            before.session.clone(),
+            before.tenant.clone()
+        )
+    );
+    Ok(())
+}
+
 async fn rename_and_wait(
     db: &TestDatabase,
     harness: &AuthHarness,
@@ -459,6 +765,16 @@ async fn rename_and_wait(
         let person = person_by_id(&tx, &org_a.to_string(), person_id).await?;
         tx.commit().await?;
         Ok(person.filter(|p| p.username == new_username).map(|_| ()))
+    })
+    .await?;
+    until(Duration::from_secs(10), async || {
+        let tx = harness.state.database.connection().begin().await?;
+        let free = tenant_slug_availability(&tx, &TenantSlug::try_from("alice".to_owned())?)
+            .await?
+            .available;
+        let old = tenants_by_slug(&tx, &["alice".to_owned()]).await?;
+        tx.commit().await?;
+        Ok((free && old.is_empty()).then_some(()))
     })
     .await?;
     runner.stop().await;

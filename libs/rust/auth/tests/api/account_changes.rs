@@ -4,8 +4,8 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use lorebay_auth::{AuthState, ProfileChange, ProfileError, change_profile, delete_account};
 use lorebay_core::{
-    OperationWriteRecord, Person, PersonError, TenantSlug, WriteOperation, WriteScope,
-    person_by_id, tenants_by_id,
+    OperationWriteRecord, Person, PersonError, TenantError, TenantSlug, WriteOperation, WriteScope,
+    person_by_id, tenant_slug_availability, tenants_by_id, tenants_by_slug,
 };
 use sea_orm::sea_query::LockType;
 use sea_orm::{DatabaseConnection, TransactionTrait};
@@ -65,21 +65,76 @@ async fn change_profile_renames_person_in_every_active_tenant() -> Result<()> {
         let removed_c = person_id_in(&harness, org_c, "alice").await?;
         harness.take_records();
 
+        verify_rename(db, &harness, &alice, bob.account, (org_c, removed_c)).await?;
         let runner = harness.start_job(db).await?;
-        verify_rename(&harness, &alice, (org_c, removed_c)).await?;
         verify_same_values(&harness, alice.account).await?;
         verify_wake_name_only(&harness, &alice).await?;
         runner.stop().await;
 
         verify_nothing_left(db, &harness, &bob).await?;
+        verify_reclaim_and_org_claim(db, &harness, &alice).await?;
         Ok(())
     })
     .await
 }
 
-async fn verify_rename(
+async fn verify_reclaim_and_org_claim(
+    db: &TestDatabase,
     harness: &AuthHarness,
     alice: &Subject,
+) -> Result<()> {
+    for username in ["alice", "alice-2", "alice"] {
+        change_profile(
+            &harness.state,
+            alice.account,
+            ProfileChange::builder()
+                .username(TenantSlug::try_from(username.to_owned())?)
+                .build(),
+        )
+        .await?;
+        let reserved = if username == "alice" {
+            "alice-2"
+        } else {
+            "alice"
+        };
+        assert_slug_state(harness, &[reserved], false).await?;
+    }
+    assert_claimed_slug(harness, "alice", &alice.personal.to_string()).await?;
+    let runner = harness.start_job(db).await?;
+    until(LONG_WAIT, async || {
+        let tx = harness.state.database.connection().begin().await?;
+        let free = tenant_slug_availability(&tx, &TenantSlug::try_from("alice-2".to_owned())?)
+            .await?
+            .available;
+        tx.commit().await?;
+        Ok(free.then_some(()))
+    })
+    .await?;
+    runner.stop().await;
+    assert_claimed_slug(harness, "alice", &alice.personal.to_string()).await?;
+    assert_slug_state(harness, &["alice-2"], true).await?;
+    let claimed = harness.create_org(past_org_id(5), "alice-2").await?;
+    assert_claimed_slug(harness, "alice-2", &claimed.id).await?;
+    Ok(())
+}
+
+async fn assert_claimed_slug(harness: &AuthHarness, slug: &str, tenant: &str) -> Result<()> {
+    assert_eq!(harness.personal_tenant(slug).await?.id, tenant);
+    let transaction = harness.state.database.connection().begin().await?;
+    assert!(
+        !tenant_slug_availability(&transaction, &TenantSlug::try_from(slug.to_owned())?)
+            .await?
+            .available
+    );
+    transaction.commit().await?;
+    Ok(())
+}
+
+async fn verify_rename(
+    db: &TestDatabase,
+    harness: &AuthHarness,
+    alice: &Subject,
+    bob: Uuid,
     (org_c, removed_c): (Uuid, Uuid),
 ) -> Result<()> {
     change_profile(
@@ -92,11 +147,33 @@ async fn verify_rename(
     )
     .await?;
     assert_eq!(personal_slug(harness, alice.personal).await?, "alice-2");
-    assert_eq!(
-        harness.personal_tenant("alice").await?.id,
-        alice.personal.to_string()
-    );
+    assert_slug_state(harness, &["alice"], false).await?;
+    let refused = change_profile(
+        &harness.state,
+        bob,
+        ProfileChange::builder()
+            .username(TenantSlug::try_from("alice".to_owned())?)
+            .build(),
+    )
+    .await;
+    assert!(matches!(
+        refused,
+        Err(ProfileError::Tenant(TenantError::SlugTaken { .. }))
+    ));
+    assert!(matches!(harness.create_org(past_org_id(5), "alice").await,
+        Err(error) if error.downcast_ref::<TenantError>().is_some_and(|e| matches!(e, TenantError::SlugTaken { .. }))));
+    let runner = harness.start_job(db).await?;
     wait_for_people_and_commits(harness, alice, ("alice-2", "Alice Two"), 5, LONG_WAIT).await?;
+    until(LONG_WAIT, async || {
+        let read = harness.state.database.connection().begin().await?;
+        let free =
+            tenant_slug_availability(&read, &TenantSlug::try_from("alice".to_owned())?).await?;
+        read.commit().await?;
+        Ok(free.available.then_some(()))
+    })
+    .await?;
+    runner.stop().await;
+    assert_slug_state(harness, &["alice"], true).await?;
     let c_person = read_person(harness, org_c, removed_c)
         .await?
         .context("missing removed person in org C")?;
@@ -111,6 +188,25 @@ async fn verify_rename(
         vec![profile_record(alice.account), tenant_record(alice.personal)],
     );
     assert_commits(&commits, &expected);
+    Ok(())
+}
+
+async fn assert_slug_state(harness: &AuthHarness, slugs: &[&str], available: bool) -> Result<()> {
+    let tx = harness.state.database.connection().begin().await?;
+    for slug in slugs {
+        assert!(
+            tenants_by_slug(&tx, &[(*slug).to_owned()])
+                .await?
+                .is_empty()
+        );
+        assert_eq!(
+            tenant_slug_availability(&tx, &TenantSlug::try_from((*slug).to_owned())?)
+                .await?
+                .available,
+            available
+        );
+    }
+    tx.commit().await?;
     Ok(())
 }
 
@@ -178,7 +274,10 @@ async fn change_profile_restarts_job_from_first_tenant_when_newer_change_commits
         change_profile(
             &harness.state,
             alice.account,
-            ProfileChange::builder().name("One".to_owned()).build(),
+            ProfileChange::builder()
+                .name("One".to_owned())
+                .username(TenantSlug::try_from("alice-2".to_owned())?)
+                .build(),
         )
         .await?;
         until(LONG_WAIT, async || {
@@ -194,19 +293,24 @@ async fn change_profile_restarts_job_from_first_tenant_when_newer_change_commits
         change_profile(
             &harness.state,
             alice.account,
-            ProfileChange::builder().name("Two".to_owned()).build(),
+            ProfileChange::builder()
+                .name("Two".to_owned())
+                .username(TenantSlug::try_from("alice-3".to_owned())?)
+                .build(),
         )
         .await?;
+        assert_slug_state(&harness, &["alice", "alice-2"], false).await?;
         held_b.rollback().await?;
 
-        wait_for_people_and_commits(&harness, &alice, ("alice", "Two"), 7, LONG_WAIT).await?;
+        wait_for_people_and_commits(&harness, &alice, ("alice-3", "Two"), 7, LONG_WAIT).await?;
         runner.stop().await;
 
+        assert_slug_state(&harness, &["alice", "alice-2"], true).await?;
         let commits = harness.take_records();
         let expected = vec![
-            vec![profile_record(alice.account)],
+            vec![profile_record(alice.account), tenant_record(alice.personal)],
             vec![person_record(alice.persons[0].0, alice.persons[0].1)],
-            vec![profile_record(alice.account)],
+            vec![profile_record(alice.account), tenant_record(alice.personal)],
             vec![person_record(alice.persons[0].0, alice.persons[0].1)],
             vec![person_record(alice.persons[1].0, alice.persons[1].1)],
             vec![person_record(alice.persons[2].0, alice.persons[2].1)],
@@ -221,57 +325,124 @@ async fn change_profile_restarts_job_from_first_tenant_when_newer_change_commits
 #[tokio::test]
 async fn account_change_job_resumes_from_last_finished_tenant_when_stopped_between_tenants()
 -> Result<()> {
-    with_database(async |db| {
-        let (harness, alice, _org_a, _org_b) = setup_alice_two_orgs(db).await?;
-        change_profile(
-            &harness.state,
-            alice.account,
-            ProfileChange::builder()
-                .name("Alice Resumed".to_owned())
-                .build(),
-        )
-        .await?;
-        harness.take_records();
-
-        let aborted = harness.hold.arm(2);
-        let runner = harness.start_job(db).await?;
-        harness.hold.wait_entered().await?;
-        drop(runner);
-        let _ = aborted.await;
-
-        for (&(tenant, person_id), expected_name) in
-            alice
-                .persons
-                .iter()
-                .zip(["Alice Resumed", "alice", "alice"])
-        {
-            let person = read_person(&harness, tenant, person_id)
-                .await?
-                .context("missing person")?;
-            assert_eq!(person.name, expected_name);
-        }
-        let run1 = harness.take_records();
-        assert_commits(
-            &run1,
-            &[vec![person_record(alice.persons[0].0, alice.persons[0].1)]],
-        );
-
-        let runner = harness.start_job(db).await?;
-        wait_for_people_and_commits(&harness, &alice, ("alice", "Alice Resumed"), 3, WAKE_WAIT)
+    for newer_save in [false, true] {
+        with_database(async |db| {
+            let (harness, alice, _org_a, _org_b) = setup_alice_two_orgs(db).await?;
+            change_profile(
+                &harness.state,
+                alice.account,
+                ProfileChange::builder()
+                    .name("Alice Resumed".to_owned())
+                    .username(TenantSlug::try_from("alice-2".to_owned())?)
+                    .build(),
+            )
             .await?;
-        runner.stop().await;
-        let run2 = harness.take_records();
-        assert_commits(
-            &run2,
-            &[
-                vec![person_record(alice.persons[1].0, alice.persons[1].1)],
-                vec![person_record(alice.persons[2].0, alice.persons[2].1)],
-                vec![],
-            ],
-        );
-        Ok(())
-    })
-    .await
+            harness.take_records();
+
+            verify_first_pass_stops(db, &harness, &alice).await?;
+            assert_slug_state(&harness, &["alice"], false).await?;
+            if newer_save {
+                change_profile(
+                    &harness.state,
+                    alice.account,
+                    ProfileChange::builder()
+                        .name("Alice Latest".to_owned())
+                        .username(TenantSlug::try_from("alice-3".to_owned())?)
+                        .build(),
+                )
+                .await?;
+                assert_slug_state(&harness, &["alice", "alice-2"], false).await?;
+                assert_commits(
+                    &harness.take_records(),
+                    &[vec![
+                        profile_record(alice.account),
+                        tenant_record(alice.personal),
+                    ]],
+                );
+            }
+
+            verify_resumed_profile(db, &harness, &alice, newer_save).await?;
+            Ok(())
+        })
+        .await?;
+    }
+    Ok(())
+}
+
+async fn verify_resumed_profile(
+    db: &TestDatabase,
+    harness: &AuthHarness,
+    alice: &Subject,
+    newer_save: bool,
+) -> Result<()> {
+    let runner = harness.start_job(db).await?;
+    let expected = if newer_save {
+        ("alice-3", "Alice Latest")
+    } else {
+        ("alice-2", "Alice Resumed")
+    };
+    wait_for_people_and_commits(
+        harness,
+        alice,
+        expected,
+        if newer_save { 4 } else { 3 },
+        WAKE_WAIT,
+    )
+    .await?;
+    runner.stop().await;
+    let run2 = harness.take_records();
+    let mut expected = Vec::new();
+    if newer_save {
+        expected.push(vec![person_record(alice.persons[0].0, alice.persons[0].1)]);
+    }
+    expected.extend([
+        vec![person_record(alice.persons[1].0, alice.persons[1].1)],
+        vec![person_record(alice.persons[2].0, alice.persons[2].1)],
+        vec![],
+    ]);
+    assert_commits(&run2, &expected);
+    assert_slug_state(
+        harness,
+        if newer_save {
+            &["alice", "alice-2"]
+        } else {
+            &["alice"]
+        },
+        true,
+    )
+    .await?;
+    Ok(())
+}
+
+async fn verify_first_pass_stops(
+    db: &TestDatabase,
+    harness: &AuthHarness,
+    alice: &Subject,
+) -> Result<()> {
+    let aborted = harness.hold.arm(2);
+    let runner = harness.start_job(db).await?;
+    harness.hold.wait_entered().await?;
+    drop(runner);
+    let _ = aborted.await;
+
+    for (&(tenant, person_id), expected_name) in
+        alice
+            .persons
+            .iter()
+            .zip(["Alice Resumed", "alice", "alice"])
+    {
+        let person = read_person(harness, tenant, person_id)
+            .await?
+            .context("missing person")?;
+        assert_eq!(person.name, expected_name);
+    }
+    let run1 = harness.take_records();
+    assert_commits(
+        &run1,
+        &[vec![person_record(alice.persons[0].0, alice.persons[0].1)]],
+    );
+
+    Ok(())
 }
 
 #[derive(Clone, Copy)]

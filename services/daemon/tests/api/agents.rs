@@ -5,10 +5,11 @@ use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 use url::Url;
 
+use crate::authorization::read_request;
 use crate::helpers::{
     AuthorizedAgent, REDIRECT_URI, Server, Settings, TEST_PASSWORD, TEST_TIMEOUT, agent_path,
-    agents_path, api, assert_problem, authorize_for_client, list_page, list_response, login,
-    two_people, walk,
+    agents_path, assert_problem, authorize_for_client, list_page, list_response, login, two_people,
+    walk,
 };
 
 #[tokio::test]
@@ -16,14 +17,16 @@ async fn list_agents_returns_own_agents_only() {
     let server = two_people().await;
     let alice = server.tokens().await;
     let bob = login(&server, "bob").await;
-    let client = server.register_client("Shared client").await;
-    for (name, person) in [
-        ("Shared name", &alice),
-        ("Alice only", &alice),
-        ("Shared name", &bob),
-        ("Bob only", &bob),
+    let shared = server.register_client("Shared name").await;
+    let alice_only = server.register_client("Alice only").await;
+    let bob_only = server.register_client("Bob only").await;
+    for (client, person) in [
+        (&shared, &alice),
+        (&alice_only, &alice),
+        (&shared, &bob),
+        (&bob_only, &bob),
     ] {
-        authorize_for_client(&server, &client, name, person).await;
+        authorize_for_client(&server, client, person).await;
     }
     for (person, expected) in [
         (&alice, json!(["Alice only", "Shared name"])),
@@ -34,7 +37,13 @@ async fn list_agents_returns_own_agents_only() {
         assert_eq!(page.get("next_cursor"), Some(&Value::Null));
         for agent in page["items"].as_array().unwrap() {
             assert_eq!(agent.as_object().unwrap().len(), 3);
-            assert_eq!(agent["client_id"], client);
+            let expected_client = match agent["name"].as_str().unwrap() {
+                "Shared name" => &shared,
+                "Alice only" => &alice_only,
+                "Bob only" => &bob_only,
+                name => panic!("unexpected agent {name}"),
+            };
+            assert_eq!(agent["client_id"], *expected_client);
             assert!(agent["created_at"].is_string());
         }
     }
@@ -57,7 +66,13 @@ async fn list_agents_returns_own_agents_only() {
 
 #[tokio::test]
 async fn list_agents_returns_next_page_when_cursor_is_given() {
-    let server = two_people().await;
+    let server = Server::configured_with_users(
+        &[("alice", TEST_PASSWORD), ("bob", TEST_PASSWORD)],
+        |config| {
+            config["identity"]["registration_rate_limit"] = json!(200);
+        },
+    )
+    .await;
     let person = server.tokens().await;
     seed_agents(&server, &person).await;
     let expected: Vec<_> = (0..101).map(|i| format!("Agent-{i:03}")).collect();
@@ -242,26 +257,23 @@ async fn list_agents_fails_when_caller_is_agent() {
         .await,
     )
     .await;
-    let request = json!({"client_id": agent.client_id, "redirect_uri": REDIRECT_URI,
+    let input = json!({"client_id": agent.client_id, "redirect_uri": REDIRECT_URI,
         "response_type": "code", "code_challenge": PKCE_CHALLENGE,
-        "code_challenge_method": "S256", "decision": "approve",
-        "agent_name": "Another agent"});
-    for path in [
-        &api("/authorization-request"),
-        &api("/authorization-decision"),
-    ] {
-        assert_contract_person_required(
-            server
-                .json(
-                    Method::POST,
-                    path,
-                    request.clone(),
-                    agent.tokens["access_token"].as_str(),
-                )
-                .await,
-        )
-        .await;
-    }
+        "code_challenge_method": "S256"});
+    assert_contract_person_required(
+        read_request(&server, input.clone(), Some(&agent.tokens)).await,
+    )
+    .await;
+    assert_contract_person_required(
+        server
+            .internal(Method::POST, "/v1/namespaces/team/sign-ins", "127.0.0.1")
+            .bearer_auth(agent.tokens["access_token"].as_str().unwrap())
+            .json(&json!({"request": input, "decision": "connect", "posts": false}))
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
     assert_contract_person_required(server.log_out(agent.tokens["access_token"].as_str()).await)
         .await;
     assert_eq!(
@@ -306,7 +318,7 @@ async fn list_agents_omits_agent_when_agent_sign_in_has_expired() {
     )
     .await;
     assert_invalid_refresh(&server, &agent).await;
-    let replacement = authorize_for_client(&server, &agent.client_id, "Build agent", &person).await;
+    let replacement = authorize_for_client(&server, &agent.client_id, &person).await;
     assert_ne!(
         replacement.tokens["access_token"],
         agent.tokens["access_token"]
@@ -425,9 +437,9 @@ async fn call_web_api_fails_when_agent_account_was_removed() {
 const PKCE_CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 
 async fn seed_agents(server: &Server, person: &Value) {
-    let client = server.register_client("Pagination client").await;
     for i in (0..101).rev() {
-        authorize_for_client(server, &client, &format!("Agent-{i:03}"), person).await;
+        let client = server.register_client(&format!("Agent-{i:03}")).await;
+        authorize_for_client(server, &client, person).await;
     }
 }
 
@@ -524,7 +536,7 @@ async fn assert_reauthorized_agent(
     revoked: &AuthorizedAgent,
     name: &str,
 ) {
-    let replacement = authorize_for_client(server, &revoked.client_id, name, person).await;
+    let replacement = authorize_for_client(server, &revoked.client_id, person).await;
     assert_ne!(
         replacement.tokens["access_token"],
         revoked.tokens["access_token"]

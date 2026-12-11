@@ -1,14 +1,11 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use lorebay_core::tenants_without_creator;
 use reqwest::{Method, StatusCode};
-use sea_orm::prelude::{DateTimeWithTimeZone, Uuid};
+use sea_orm::prelude::Uuid;
 use sea_orm::sea_query::{Alias, Asterisk, ColumnDef, Expr, ExprTrait, Func, Query, Table};
-use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DbBackend, FromQueryResult, Order, TransactionTrait,
-};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, FromQueryResult, Order};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::process::Command;
@@ -421,7 +418,7 @@ async fn startup_without_org_keys_creates_the_default_org() {
     assert_org(&server, "Acme", "acme").await;
     let owner = server.tokens().await;
     assert_eq!(
-        list(&server, &owner, &namespace_path("/spaces")).await[0]["name"],
+        list(&server, &owner, "/v1/namespaces/acme/spaces").await[0]["name"],
         "Team"
     );
     server.stop().await;
@@ -440,7 +437,7 @@ async fn startup_keeps_spaces_when_org_slug_changes() {
         .await;
         let owner = server.tokens().await;
         assert_eq!(
-            list(&server, &owner, &namespace_path("/spaces")).await[0]["name"],
+            list(&server, &owner, &format!("/v1/namespaces/{slug}/spaces")).await[0]["name"],
             "Team"
         );
         directory = server.stop().await;
@@ -463,14 +460,20 @@ async fn startup_keeps_spaces_when_org_slug_changes() {
 }
 
 async fn assert_org(server: &Server, name: &str, slug: &str) {
-    let database = server.open_database().await;
-    let transaction = database.begin().await.unwrap();
-    let orgs = tenants_without_creator(&transaction).await.unwrap();
-    assert_eq!(orgs.len(), 1);
-    assert_eq!(orgs[0].name, name);
-    assert_eq!(orgs[0].slug, slug);
-    transaction.commit().await.unwrap();
-    database.close().await.unwrap();
+    let tokens = server.tokens().await;
+    let response = request(
+        server,
+        &tokens,
+        Method::GET,
+        &format!("/v1/namespaces/{slug}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let org: Value = response.json().await.unwrap();
+    assert_eq!(org["name"], name);
+    assert_eq!(org["slug"], slug);
+    assert_eq!(org["kind"], "org");
 }
 
 async fn assert_historical_task(server: &Server, owner: &Value, task: &Value) {
@@ -798,10 +801,8 @@ async fn username_held_by_org_slug_refused() {
     let server = Server::start().await;
     let mut directory = server.stop().await;
     let malformed = "Use 1 to 63 lowercase ASCII letters, digits or hyphens, starting and ending with a letter or digit.";
-    let taken = "Tenant slug is already in use; try team-2";
     for (username, slug, message, mixed) in [
         ("team", "team", "This name is the org's slug.", false),
-        ("team", "acme", taken, false),
         ("inbox", "acme", "This tenant slug is reserved.", true),
         ("Bad_Name", "acme", malformed, false),
         ("bad name", "acme", malformed, false),
@@ -825,10 +826,9 @@ async fn username_held_by_org_slug_refused() {
         let mut config: Value = serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
         config["org"]["slug"] = json!(slug);
         fs::write(&config_path, config.to_string()).unwrap();
-        let location =
-            (!(username == "team" && slug == "acme")).then_some((users_path.as_path(), 1));
+        let location = Some((users_path.as_path(), 1));
         refused_users_file(&config_path, location, username, message).await;
-        assert_refused_username(&database, username, slug).await;
+        assert_refused_username(&database, username).await;
         if let Some(before) = before {
             assert_eq!(
                 sync_snapshot(&database).await,
@@ -841,7 +841,7 @@ async fn username_held_by_org_slug_refused() {
             Server::restart_configured(directory, |config| config["org"]["slug"] = json!(slug))
                 .await;
         let owner = server.tokens().await;
-        let listed = list(&server, &owner, &namespace_path("/people")).await;
+        let listed = list(&server, &owner, &format!("/v1/namespaces/{slug}/people")).await;
         let items = listed.as_array().unwrap();
         assert_eq!(items.len(), 1);
         assert!(Uuid::parse_str(items[0]["id"].as_str().unwrap()).is_ok());
@@ -896,7 +896,7 @@ async fn refused_users_file(
     }
 }
 
-async fn assert_refused_username(database: &DatabaseConnection, username: &str, slug: &str) {
+async fn assert_refused_username(database: &DatabaseConnection, username: &str) {
     for (table, column) in [
         ("account", "name"),
         ("space_person", "username"),
@@ -922,43 +922,6 @@ async fn assert_refused_username(database: &DatabaseConnection, username: &str, 
         .await
         .unwrap();
     assert_eq!(links.len(), 2);
-    assert_org_claims(database, slug).await;
-}
-
-async fn assert_org_claims(database: &DatabaseConnection, slug: &str) {
-    let slugs = database
-        .query_all(
-            Query::select()
-                .column(Alias::new("slug"))
-                .column(Alias::new("tenant_id"))
-                .column(Alias::new("retained_at"))
-                .from(Alias::new("space_tenant_slug")),
-        )
-        .await
-        .unwrap();
-    let names: BTreeSet<String> = slugs
-        .iter()
-        .map(|row| row.try_get_by_index(0).unwrap())
-        .collect();
-    let expected = if slug == "team" {
-        vec!["alice", "team"]
-    } else {
-        vec!["acme", "alice", "team"]
-    };
-    assert_eq!(names, expected.into_iter().map(str::to_owned).collect());
-    let transaction = database.begin().await.unwrap();
-    let orgs = tenants_without_creator(&transaction).await.unwrap();
-    assert_eq!(orgs.len(), 1);
-    let org_id = Uuid::parse_str(&orgs[0].id).unwrap();
-    for row in &slugs {
-        let name: String = row.try_get_by_index(0).unwrap();
-        if ["team", "acme"].contains(&name.as_str()) {
-            assert_eq!(row.try_get_by_index::<Uuid>(1).unwrap(), org_id);
-            let retained: Option<DateTimeWithTimeZone> = row.try_get_by_index(2).unwrap();
-            assert_eq!(retained.is_some(), name != slug);
-        }
-    }
-    transaction.commit().await.unwrap();
 }
 
 async fn sync_snapshot(database: &DatabaseConnection) -> BTreeMap<String, Vec<Value>> {

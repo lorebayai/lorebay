@@ -182,10 +182,6 @@ impl From<LoginError> for AuthProblem {
                 "The resource must name a namespace MCP address.",
             )
             .into(),
-            LoginError::RateLimited {
-                retry_after,
-                retry_at,
-            } => Self::locked(retry_after, retry_at),
             LoginError::SessionEnded => Problem::builder()
                 .code(SESSION_ENDED)
                 .detail(error.to_string())

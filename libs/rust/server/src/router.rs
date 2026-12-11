@@ -92,8 +92,6 @@ pub(crate) const OSS_ROUTES: &[&str] = &[
     "/v1/me/device-requests",
     "/v1/me/username",
     "/v1/me/sign-in-requests",
-    "/v1/authorization-request",
-    "/v1/authorization-decision",
     "/v1/sign-in",
     "/oauth/authorize",
     "/oauth/token",

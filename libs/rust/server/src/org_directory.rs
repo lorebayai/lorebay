@@ -5,8 +5,8 @@ use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
 use lorebay_auth::begin_org_write;
 use lorebay_core::{
-    LibraryState, NewTenant, Tenant, TenantDetails, WriteOutcome, change_tenant, create_tenant,
-    tenants_without_creator,
+    LibraryState, NewTenant, Tenant, TenantDetails, TenantKind, WriteOutcome, change_tenant,
+    create_tenant, tenants_without_creator,
 };
 use lorebay_database::Database;
 use sea_orm::DatabaseTransaction;
@@ -103,7 +103,7 @@ impl ConfigOrg {
             [tenant] => {
                 let outcome = library
                     .run_write_in_transaction(transaction, async |write| {
-                        change_tenant(write, None, &tenant.id, input).await
+                        change_tenant(write, None, &tenant.id, input, TenantKind::Org).await
                     })
                     .await
                     .context("could not rename org using org.slug")?;

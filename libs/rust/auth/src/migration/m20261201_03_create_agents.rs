@@ -127,7 +127,6 @@ fn oauth_code() -> TableCreateStatement {
         .col(text(OauthCode::CodeChallenge))
         .col(text(OauthCode::AgentName))
         .col(boolean_null(OauthCode::Posts))
-        .col(uuid_null(OauthCode::ReplacesSignInId))
         .col(timestamp_with_time_zone(OauthCode::CreatedAt))
         .col(timestamp_with_time_zone(OauthCode::ExpiresAt))
         .col(timestamp_with_time_zone_null(OauthCode::ExchangedAt))
@@ -148,12 +147,6 @@ fn oauth_code() -> TableCreateStatement {
                 .name("oauth_code_tenant_id_fkey")
                 .from(OauthCode::Table, OauthCode::TenantId)
                 .to(SpaceTenant::Table, SpaceTenant::Id),
-        )
-        .foreign_key(
-            ForeignKey::create()
-                .from(OauthCode::Table, OauthCode::ReplacesSignInId)
-                .to(AgentSignIn::Table, AgentSignIn::Id)
-                .on_delete(ForeignKeyAction::SetNull),
         )
         .foreign_key(
             ForeignKey::create()

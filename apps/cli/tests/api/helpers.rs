@@ -18,7 +18,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::process::{Child, ChildStderr, Command};
 use tokio::time::{Instant, sleep, timeout};
-use url::Url;
+use url::{Url, form_urlencoded};
 
 const TEST_HASH_KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -130,7 +130,7 @@ impl Server {
             let api = config["bases"]["api"]
                 .as_str()
                 .map_or_else(|| format!("{url}{api_prefix}"), str::to_owned);
-            if ready(&client, &api, &mut process, &username).await {
+            if ready(&client, &api, &internal_url, &mut process, &username).await {
                 return Self {
                     client,
                     directory,
@@ -310,7 +310,10 @@ impl Server {
         body: Value,
         token: Option<&str>,
     ) -> Value {
-        let mut request = self.client.request(method.clone(), url);
+        let mut request = self
+            .client
+            .request(method.clone(), url)
+            .header("Lorebay-Client-Address", "127.0.0.1");
         if method != Method::GET {
             request = request
                 .header("Idempotency-Key", Uuid::now_v7().to_string())
@@ -339,16 +342,6 @@ impl Server {
             .unwrap_or_else(|_| panic!("HTTP {status}: {}", String::from_utf8_lossy(&bytes)))
     }
 
-    pub async fn person_as(&self, username: &str) -> Value {
-        self.json(
-            Method::POST,
-            &api("/sign-in"),
-            json!({"username": username, "password": PASSWORD}),
-            None,
-        )
-        .await
-    }
-
     pub async fn agent(&self, name: &str) -> Value {
         self.agent_as(name, &self.username).await
     }
@@ -367,26 +360,33 @@ impl Server {
             .json(
                 Method::POST,
                 &oauth("/register"),
-                json!({"client_name": "Scenario client",
+                json!({"client_name": name,
             "redirect_uris": [REDIRECT], "token_endpoint_auth_method": "none"}),
                 None,
             )
             .await;
-        let person = self.person_as(username).await;
-        let body = self
-            .json(
+        let person = self
+            .internal_json(
                 Method::POST,
-                &api("/authorization-decision"),
-                json!({
-            "client_id": client["client_id"], "redirect_uri": REDIRECT, "response_type": "code",
-            "code_challenge": CHALLENGE, "code_challenge_method": "S256", "decision": "approve",
-            "agent_name": name,
-            "resource": format!("{}/team", discovery["bases"]["mcp"].as_str().unwrap().trim_end_matches('/'))}),
-                person["access_token"].as_str(),
+                "/v1/me/sessions",
+                json!({"method":"password","login":username,"password":PASSWORD}),
+                None,
             )
             .await;
-        let redirect = Url::parse(body["redirect_url"].as_str().unwrap()).unwrap();
-        let code = query(&redirect, "code");
+        let resource = format!(
+            "{}/team",
+            discovery["bases"]["mcp"]
+                .as_str()
+                .unwrap()
+                .trim_end_matches('/')
+        );
+        let code = self
+            .approve_agent(
+                client["client_id"].as_str().unwrap(),
+                &resource,
+                person["access_token"].as_str().unwrap(),
+            )
+            .await;
         self.token(&[
             ("grant_type", "authorization_code"),
             ("client_id", client["client_id"].as_str().unwrap()),
@@ -395,6 +395,38 @@ impl Server {
             ("code_verifier", VERIFIER),
         ])
         .await
+    }
+
+    async fn approve_agent(&self, client: &str, resource: &str, bearer: &str) -> String {
+        let request = json!({"client_id":client,"redirect_uri":REDIRECT,"response_type":"code",
+            "code_challenge":CHALLENGE,"code_challenge_method":"S256","resource":resource});
+        let mut query_string = form_urlencoded::Serializer::new(String::new());
+        for (key, value) in request.as_object().unwrap() {
+            query_string.append_pair(key, value.as_str().unwrap());
+        }
+        let details = self
+            .internal_json(
+                Method::GET,
+                &format!(
+                    "/v1/me/sign-in-requests/authorize?{}",
+                    query_string.finish()
+                ),
+                Value::Null,
+                Some(bearer),
+            )
+            .await;
+        assert_eq!(details["kind"], "first_sign_in");
+        let namespace = details["tenant"]["slug"].as_str().unwrap();
+        let body = self
+            .internal_json(
+                Method::POST,
+                &format!("/v1/namespaces/{namespace}/sign-ins"),
+                json!({"request":request,"decision":"connect","posts":false}),
+                Some(bearer),
+            )
+            .await;
+        let redirect = Url::parse(body["redirect"].as_str().unwrap()).unwrap();
+        query(&redirect, "code")
     }
 
     pub async fn token(&self, form: &[(&str, &str)]) -> Value {
@@ -425,6 +457,7 @@ impl Server {
             ready(
                 &self.client,
                 &format!("{}{}", self.url, self.api_prefix),
+                &self.internal_url,
                 &mut self.process,
                 &self.username
             )
@@ -616,7 +649,13 @@ async fn password_hash() -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
-async fn ready(client: &Client, url: &str, process: &mut Daemon, username: &str) -> bool {
+async fn ready(
+    client: &Client,
+    url: &str,
+    internal_url: &str,
+    process: &mut Daemon,
+    username: &str,
+) -> bool {
     let deadline = Instant::now() + WAIT;
     while Instant::now() < deadline {
         if process.0.try_wait().unwrap().is_some() {
@@ -630,7 +669,7 @@ async fn ready(client: &Client, url: &str, process: &mut Daemon, username: &str)
             .send()
             .await
             && response.status() == StatusCode::OK
-            && owns_server(client, url, username).await
+            && owns_server(client, internal_url, username).await
             && process.0.try_wait().unwrap().is_none()
         {
             return true;
@@ -640,17 +679,22 @@ async fn ready(client: &Client, url: &str, process: &mut Daemon, username: &str)
     false
 }
 
-async fn owns_server(client: &Client, url: &str, username: &str) -> bool {
+async fn owns_server(client: &Client, internal_url: &str, username: &str) -> bool {
     let Ok(response) = client
-        .post(format!("{url}{}", api("/sign-in")))
+        .post(format!("{internal_url}/v1/me/sessions"))
+        .header("Lorebay-Client-Address", "127.0.0.1")
+        .header(
+            "Lorebay-Device",
+            "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        )
         .header("Idempotency-Key", Uuid::now_v7().to_string())
-        .json(&json!({"username": username, "password": PASSWORD}))
+        .json(&json!({"method": "password", "login": username, "password": PASSWORD}))
         .send()
         .await
     else {
         return false;
     };
-    if response.status() != StatusCode::OK {
+    if response.status() != StatusCode::CREATED {
         return false;
     }
     let Ok(body) = response.json::<Value>().await else {
@@ -660,7 +704,8 @@ async fn owns_server(client: &Client, url: &str, username: &str) -> bool {
         return false;
     };
     client
-        .delete(format!("{url}{}", api("/sign-in")))
+        .delete(format!("{internal_url}/v1/sign-in"))
+        .header("Lorebay-Client-Address", "127.0.0.1")
         .bearer_auth(token)
         .header("Idempotency-Key", Uuid::now_v7().to_string())
         .send()

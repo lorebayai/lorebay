@@ -438,7 +438,8 @@ async fn assert_erased_tenant(fixture: &Fixture) {
                 write,
                 Some(&fixture.person),
                 TENANT_ID,
-                details
+                details,
+                TenantKind::Org
             )
             .await)
             .await

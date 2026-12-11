@@ -5,12 +5,13 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use futures_util::stream::{self, StreamExt};
 use lorebay_core::{
-    PersonDetails, Tenant, TenantError, change_person, lock_tenant_for_person_change, person_by_id,
-    remove_person, tenants_by_id,
+    PersonDetails, Tenant, TenantError, change_person, lock_tenant_for_person_change,
+    lock_tenant_for_rename, person_by_id, release_tenant_slug_reservations, remove_person,
+    tenants_by_id,
 };
 use lorebay_jobs::JobContext;
 use lorebay_types::now_millis;
-use sea_orm::{ActiveEnum as _, DatabaseConnection, DatabaseTransaction};
+use sea_orm::{ActiveEnum as _, ConnectionTrait, DatabaseExecutor, DatabaseTransaction};
 use tokio::time::sleep;
 use uuid::Uuid;
 
@@ -102,7 +103,7 @@ async fn process_change(context: &JobContext, state: &AuthState, change_id: Uuid
             }
             continue;
         }
-        match next_candidate_for(state, &change, None).await? {
+        match next_candidate_for(state.database.connection(), &change, None).await? {
             Some(link) => {
                 context
                     .step(write_tenant(
@@ -114,10 +115,7 @@ async fn process_change(context: &JobContext, state: &AuthState, change_id: Uuid
                     .await?;
             }
             None => {
-                if context
-                    .step(delete_finished_change(state, change.id, change.revision))
-                    .await?
-                {
+                if context.step(delete_finished_change(state, &change)).await? {
                     return Ok(());
                 }
             }
@@ -125,12 +123,15 @@ async fn process_change(context: &JobContext, state: &AuthState, change_id: Uuid
     }
 }
 
-pub(super) async fn next_candidate_for(
-    state: &AuthState,
+pub(super) async fn next_candidate_for<'a, C>(
+    connection: &'a C,
     change: &account_change::Model,
     excluded_tenant: Option<Uuid>,
-) -> Result<Option<account_person::Model>> {
-    let connection = state.database.connection();
+) -> Result<Option<account_person::Model>>
+where
+    C: ConnectionTrait,
+    &'a C: Into<DatabaseExecutor<'a>>,
+{
     let mut links = AccountPersonRepository::builder()
         .connection(connection)
         .build()
@@ -151,10 +152,11 @@ pub(super) async fn next_candidate_for(
     Ok(None)
 }
 
-async fn candidate_active(
-    connection: &DatabaseConnection,
-    link: &account_person::Model,
-) -> Result<bool> {
+async fn candidate_active<'a, C>(connection: &'a C, link: &account_person::Model) -> Result<bool>
+where
+    C: ConnectionTrait,
+    &'a C: Into<DatabaseExecutor<'a>>,
+{
     let tenant_id = link.tenant_id.to_string();
     let person_id = link.person_id.to_string();
     // Each tenant checks its own live-tenant gate; no bulk read spans tenants.
@@ -165,16 +167,9 @@ async fn candidate_active(
     }
 }
 
-async fn delete_finished_change(state: &AuthState, change_id: Uuid, revision: i64) -> Result<bool> {
+async fn delete_finished_change(state: &AuthState, change: &account_change::Model) -> Result<bool> {
     let transaction = state.database.begin_write().await?;
-    let deleted = AccountChangeRepository::builder()
-        .connection(&transaction)
-        .build()
-        .delete_if_revision(change_id, revision)
-        .await;
-    let prepared = deleted
-        .map(|rows| (rows > 0).then(|| PreparedWrite::empty(())))
-        .map_err(anyhow::Error::from);
+    let prepared = finish_profile_change(&transaction, change).await;
     Ok(finish_optional_write(
         &state.library,
         transaction,
@@ -183,6 +178,46 @@ async fn delete_finished_change(state: &AuthState, change_id: Uuid, revision: i6
     )
     .await?
     .is_some())
+}
+
+async fn finish_profile_change(
+    transaction: &DatabaseTransaction,
+    expected: &account_change::Model,
+) -> Result<Option<PreparedWrite<()>>> {
+    let Some(account) = AccountRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_for_no_key_update(expected.account_id)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let personal =
+        lock_tenant_for_rename(transaction, &account.namespace_tenant_id.to_string()).await?;
+    let changes = AccountChangeRepository::builder()
+        .connection(transaction)
+        .build();
+    let Some(current) = changes.lock_for_update(expected.id).await? else {
+        return Ok(None);
+    };
+    if current.revision != expected.revision
+        || current.finished_tenant_id != expected.finished_tenant_id
+        || current.kind != AccountChangeKind::Profile.to_value()
+        || next_candidate_for(transaction, &current, None)
+            .await?
+            .is_some()
+    {
+        return Ok(None);
+    }
+    release_tenant_slug_reservations(transaction, &personal).await?;
+    anyhow::ensure!(
+        changes
+            .delete_if_revision(current.id, current.revision)
+            .await?
+            == 1,
+        "profile completion lost its locked revision"
+    );
+    Ok(Some(PreparedWrite::empty(())))
 }
 
 pub(super) async fn write_tenant(

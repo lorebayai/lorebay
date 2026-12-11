@@ -156,6 +156,14 @@ impl Server {
         Self::start_with(directory, users, |_| {}, None).await
     }
 
+    pub async fn restart_with_users_configured(
+        directory: impl Into<Directory>,
+        users: &[(&str, &str)],
+        configure: impl FnOnce(&mut Value),
+    ) -> Self {
+        Self::start_with(directory, users, configure, None).await
+    }
+
     pub async fn start_with_settings(settings: Settings) -> Self {
         Self::configured(|config| {
             config["identity"]["access_token_lifetime_seconds"] = json!(settings.access_seconds);

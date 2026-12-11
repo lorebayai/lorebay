@@ -1141,15 +1141,34 @@ pub(super) async fn response_json(response: Response, expected: StatusCode) -> R
 }
 
 pub(super) async fn cli_sign_in(state: &AuthState, username: &str) -> Result<Value> {
-    let response = auth_request(
-        state,
-        Method::POST,
-        "/sign-in",
-        json!({ "username": username, "password": "test-password" }),
-        None,
+    let session = create_browser_session(state, username).await?;
+    let code = approved_device_code(state, token(&session)?).await?;
+    let tokens = response_json(
+        auth_request(
+            state,
+            Method::POST,
+            "/oauth/token",
+            json!({"grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+            "client_id": "lorebay-cli", "device_code": code}),
+            None,
+        )
+        .await?,
+        StatusCode::OK,
     )
     .await?;
-    response_json(response, StatusCode::OK).await
+    response_json(
+        auth_request(
+            state,
+            Method::DELETE,
+            "/sign-in",
+            Value::Null,
+            Some(token(&session)?),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    Ok(tokens)
 }
 
 async fn org_slug(state: &AuthState) -> Result<String> {

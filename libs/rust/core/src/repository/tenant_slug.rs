@@ -61,6 +61,31 @@ impl<C: ConnectionTrait> TenantSlugRepository<'_, C> {
         Ok(())
     }
 
+    pub async fn delete_slug(&self, slug: &str, tenant: &str) -> Result<(), DbErr> {
+        let Some(tenant) = stored_id(tenant) else {
+            return Ok(());
+        };
+        Entity::delete_many()
+            .filter(Column::Slug.eq(slug))
+            .filter(Column::TenantId.eq(tenant))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn delete_reservations(&self, tenant: &str, current: &str) -> Result<(), DbErr> {
+        let Some(tenant) = stored_id(tenant) else {
+            return Ok(());
+        };
+        Entity::delete_many()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::RetainedAt.is_not_null())
+            .filter(Column::Slug.ne(current))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
     pub async fn delete_for_tenant(&self, tenant: &str) -> Result<(), DbErr> {
         let Some(tenant) = stored_id(tenant) else {
             return Ok(());

@@ -10,7 +10,7 @@ use tokio::task::JoinHandle;
 use tower::ServiceExt;
 use url::Url;
 
-use crate::helpers::{Fixture, users_file_builder, write_users_file};
+use crate::helpers::{Fixture, sign_in_config, users_file_builder, write_users_file};
 use crate::release::{CORE_SURFACES, DEFAULT_OFF_SURFACES};
 use crate::web_proxy::serve;
 
@@ -53,10 +53,18 @@ async fn same_paths_under_one_two_and_three_hosts() {
         let previews = bases["previews"]
             .as_str()
             .map(|base| Url::parse(base).unwrap());
+        let token = sign_in_config(config.clone(), "alice").await.unwrap();
         let router = users_file_builder(config).build().await.unwrap();
         assert_host_dispatch(&router, &[web.clone(), api.clone(), mcp.clone()]).await;
         assert!(calls.try_recv().is_err());
-        assert_topology(router, &[web, api, mcp], previews.as_ref(), &mut calls).await;
+        assert_topology(
+            router,
+            &token,
+            &[web, api, mcp],
+            previews.as_ref(),
+            &mut calls,
+        )
+        .await;
         upstream.abort();
         fixture.close().await;
     }
@@ -122,13 +130,14 @@ async fn assert_host_dispatch(router: &Router, bases: &[Url; 3]) {
 
 async fn assert_topology(
     router: Router,
+    token: &str,
     bases: &[Url; 3],
     previews: Option<&Url>,
     calls: &mut mpsc::UnboundedReceiver<()>,
 ) {
     let (public, serving) = serve(router).await;
     let call = caller(public);
-    let token = assert_api_and_mcp(bases, &call).await;
+    let token = assert_api_and_mcp(bases, token, &call).await;
     assert!(calls.try_recv().is_err());
     assert_metadata_mirrors(bases, &call).await;
     if let Some(previews) = previews {
@@ -161,6 +170,7 @@ async fn assert_topology(
 
 async fn assert_api_and_mcp(
     bases: &[Url; 3],
+    token: &str,
     call: &impl AsyncFn(&str, &str, &str, Option<&str>, Value) -> Reply,
 ) -> String {
     let [_, api, mcp] = bases;
@@ -170,17 +180,6 @@ async fn assert_api_and_mcp(
         api.port_or_known_default().unwrap()
     );
     let api_path = api.path().trim_end_matches('/');
-    let (status, _, body) = call(
-        "POST",
-        &format!("{api_path}/v1/sign-in"),
-        &api_host,
-        None,
-        json!({"username":"alice", "password":"test-password"}),
-    )
-    .await;
-    assert_eq!(status, 200);
-    let tokens: Value = serde_json::from_slice(&body).unwrap();
-    let token = tokens["access_token"].as_str().unwrap();
     let (status, _, body) = call(
         "GET",
         &format!("{api_path}/v1/namespaces/team/people"),

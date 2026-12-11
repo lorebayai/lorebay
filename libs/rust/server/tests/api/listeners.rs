@@ -52,16 +52,16 @@ async fn health_answers_on_both_listeners() {
         assert_health_and_application_fallbacks(address, prefix).await;
         let response = request(
             address,
-            "POST",
-            &format!("{prefix}/v1/sign-in"),
-            r#"{"username":"unknown","password":"incorrect"}"#,
+            "GET",
+            &format!("{prefix}/v1/namespaces/team/people"),
+            "",
         )
         .await;
         assert!(
             response.starts_with("HTTP/1.1 401 Unauthorized"),
             "{response}"
         );
-        assert!(response.contains("sign_in.failed"), "{response}");
+        assert!(response.contains("auth.unauthorized"), "{response}");
     }
     assert_unassigned_missing(internal).await;
     let response = request(render.unwrap(), "GET", "/readyz", "").await;
@@ -556,7 +556,7 @@ async fn assert_only_health(address: SocketAddr) {
     assert_unassigned_missing(address).await;
     for (method, path) in [
         ("GET", "/.well-known/oauth-protected-resource/agents/team"),
-        ("POST", "/v1/sign-in"),
+        ("POST", "/v1/me/sessions"),
         ("GET", "/v1/namespaces/team/spaces"),
         ("GET", "/help/plain"),
     ] {

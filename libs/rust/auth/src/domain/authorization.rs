@@ -26,17 +26,8 @@ use crate::repository::oauth_code::OauthCodeRepository;
 pub(crate) const CLI_CLIENT_ID: &str = "lorebay-cli";
 
 #[derive(Clone, Debug)]
-pub(crate) enum AgentNameConflict {
-    Reject,
-    Replace,
-}
-
-#[derive(Clone, Debug)]
 pub(crate) enum AuthorizationDecision {
-    Approve {
-        agent_name: Option<String>,
-        conflict: AgentNameConflict,
-    },
+    Approve,
     Decline,
 }
 
@@ -106,8 +97,6 @@ pub(crate) struct AuthorizationInput {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct AuthorizationDetails {
     pub client_name: String,
-    pub redirect_host: String,
-    pub default_agent_name: String,
     pub oauth_client_id: Uuid,
 }
 
@@ -117,16 +106,6 @@ pub(crate) struct SignInRequestDetails {
     pub authorization: AuthorizationDetails,
     pub person: Person,
     pub tenant: Tenant,
-}
-
-pub(crate) async fn read_authorization_request(
-    state: &AuthState,
-    caller: &VerifiedCaller,
-    input: &AuthorizationInput,
-) -> Result<AuthorizationDetails, AuthorizationError> {
-    Ok(read_sign_in_request(state, caller, input)
-        .await?
-        .authorization)
 }
 
 pub(crate) async fn read_sign_in_request(
@@ -181,23 +160,19 @@ pub(crate) async fn decide_authorization(
         .await?;
     let details = client_details(&transaction, &input).await?;
     let response = match decision {
-        AuthorizationDecision::Approve {
-            agent_name,
-            conflict,
-        } => {
+        AuthorizationDecision::Approve => {
             active_linked_person(&transaction, &tenant_id, link)
                 .await?
                 .ok_or(AuthorizationError::Unauthorized)?;
             let oauth_client_id = details.oauth_client_id;
-            let agent_name = chosen_agent_name(details, agent_name)?;
+            let agent_name = chosen_agent_name(details)?;
             let target = TargetAgent::builder()
                 .client_id(oauth_client_id)
                 .name(agent_name)
                 .tenant_id(require_stored_id(&tenant_id)?)
                 .posts(input.posts)
                 .build();
-            let code =
-                issue_code(&transaction, &caller.account_id, &input, target, conflict).await?;
+            let code = issue_code(&transaction, &caller.account_id, &input, target).await?;
             ("code", code)
         }
         AuthorizationDecision::Decline => ("error", Secret::from("access_denied".to_owned())),
@@ -257,20 +232,15 @@ async fn issue_code<C: ConnectionTrait>(
     account_id: &str,
     input: &AuthorizationInput,
     target: TargetAgent,
-    conflict: AgentNameConflict,
 ) -> Result<Secret<String>, AuthorizationError> {
     let existing = AgentSignInRepository::builder()
         .connection(connection)
         .build()
         .by_account_and_name(account_id, &target.name)
         .await?;
-    let replaces_sign_in_id = match (existing, conflict) {
-        (Some(sign_in), _) if sign_in.tenant_id != target.tenant_id => {
-            return Err(AuthorizationError::AgentNameTaken);
-        }
-        (Some(_), AgentNameConflict::Reject) => return Err(AuthorizationError::AgentNameTaken),
-        (existing, _) => existing.map(|sign_in| sign_in.id),
-    };
+    if existing.is_some() {
+        return Err(AuthorizationError::AgentNameTaken);
+    }
     let code = Secret::from(random_id().map_err(anyhow::Error::from)?);
     let now = now_millis().map_err(anyhow::Error::from)?;
     let model = ActiveModel {
@@ -283,7 +253,6 @@ async fn issue_code<C: ConnectionTrait>(
         code_challenge: Set(input.code_challenge.clone()),
         agent_name: Set(target.name),
         posts: Set(target.posts),
-        replaces_sign_in_id: Set(replaces_sign_in_id),
         created_at: Set(stored_time(now)?),
         expires_at: Set(stored_time(now + CODE_LIFETIME_MILLIS)?),
         exchanged_at: Set(None),
@@ -301,7 +270,7 @@ async fn client_details<C: ConnectionTrait>(
     connection: &C,
     input: &AuthorizationInput,
 ) -> Result<AuthorizationDetails, AuthorizationError> {
-    let redirect = Url::parse(&input.redirect_uri)
+    Url::parse(&input.redirect_uri)
         .map_err(|_| AuthorizationError::InvalidParameter("redirect_uri"))?;
     let client = OAuthClientRepository::new(connection)
         .by_client_id(&input.client_id)
@@ -317,9 +286,7 @@ async fn client_details<C: ConnectionTrait>(
         return Err(AuthorizationError::InvalidParameter("redirect_uri"));
     }
     Ok(AuthorizationDetails::builder()
-        .client_name(client.client_name.clone())
-        .redirect_host(redirect.host_str().unwrap_or_default())
-        .default_agent_name(client.client_name)
+        .client_name(client.client_name)
         .oauth_client_id(client.id)
         .build())
 }
@@ -360,19 +327,16 @@ fn loopback_parts(uri: &str) -> Option<(&str, &str, &str)> {
     Some((scheme, host, suffix))
 }
 
-fn chosen_agent_name(
-    details: AuthorizationDetails,
-    name: Option<String>,
-) -> Result<String, AuthorizationError> {
-    let name = name.unwrap_or_else(|| {
+fn chosen_agent_name(details: AuthorizationDetails) -> Result<String, AuthorizationError> {
+    let name = {
         let default = details
-            .default_agent_name
+            .client_name
             .trim()
             .chars()
             .take(AGENT_NAME_MAX_CHARACTERS)
             .collect::<String>();
         default.trim_end().to_owned()
-    });
+    };
     validate_agent_name(&name)?;
     Ok(name)
 }

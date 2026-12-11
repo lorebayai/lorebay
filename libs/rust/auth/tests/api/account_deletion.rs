@@ -233,18 +233,15 @@ async fn authorization_answers_name_taken_when_agent_name_in_other_org() -> Resu
             auth_request(
                 &creds_b.state,
                 Method::POST,
-                "/authorization-decision",
-                json!({
+                "/namespaces/org-b/sign-ins",
+                json!({"request": {
                     "client_id": client_id,
                     "redirect_uri": OAUTH_REDIRECT,
                     "response_type": "code",
                     "code_challenge": PKCE_CHALLENGE,
                     "code_challenge_method": "S256",
-                    "decision": "approve",
-                    "agent_name": "alice-org-a",
-                    "replace_existing": true,
                     "resource": format!("{}/org-b", creds_b.state.bases.mcp.as_str().trim_end_matches('/'))
-                }),
+                }, "decision": "connect", "posts": false}),
                 Some(token(&creds_b.alice.cli)?),
             )
             .await?,
@@ -915,8 +912,8 @@ async fn assert_s1_post_deletion_api(
         auth_request(
             auth_a,
             Method::POST,
-            "/sign-in",
-            json!({ "username": "alice", "password": "test-password" }),
+            "/me/sessions",
+            json!({ "method": "password", "login": "alice", "password": "test-password" }),
             None,
         )
         .await?,
@@ -1069,14 +1066,6 @@ async fn assert_s5_auth_refusals(creds: &OrgCreds, session: &Value) -> Result<()
         Method::POST,
         "/sign-in/refresh",
         json!({ "refresh_token": refresh(session)? }),
-        None,
-    )
-    .await?;
-    assert_auth_deleted(
-        &creds.state,
-        Method::POST,
-        "/sign-in",
-        json!({ "username": "alice", "password": "test-password" }),
         None,
     )
     .await?;

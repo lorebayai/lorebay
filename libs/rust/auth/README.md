@@ -62,11 +62,11 @@ Callers carry their linked tenant person and a kind from account ownership.
 Account-bound calls take account and live-tenant key-share locks and a link
 share lock before credential locks and writes, including replay revocation.
 Unbound device requests are global. Exchange rechecks binding under their lock.
-CLI sign-ins bind tenant, person, `Lorebay CLI` and `last_used_at`.
-Agent sign-ins and refresh keep their bindings. Device-code token answers
-include the bound `namespace` slug.
-Browser session creation takes `FOR NO KEY UPDATE` on the
-account and writes the session and device as account-scoped `CreateSession`,
+Only the device grant issues CLI sign-ins, binding tenant, person,
+`Lorebay CLI` and `last_used_at`. Agent sign-ins and refresh keep their
+bindings. Device-code token answers include the bound `namespace` slug.
+Browser session creation takes `FOR NO KEY UPDATE` on the account and writes
+the session and device as account-scoped `CreateSession`,
 keeping existing sessions live. Password sign-in resets the source address
 rate limit on commit. Browser refresh tokens rotate on `/v1/sign-in/refresh`,
 end sessions on replay across refresh endpoints and fail after 400 days

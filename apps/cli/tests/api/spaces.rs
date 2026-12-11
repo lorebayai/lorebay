@@ -424,8 +424,5 @@ async fn paging_team() -> (Server, Vec<String>) {
     let server = Server::configured_users(json!({}), &people).await;
     server.login().await;
     server.login_as(SECOND_USERNAME).await;
-    for person in &people {
-        server.person_as(person).await;
-    }
     (server, people)
 }

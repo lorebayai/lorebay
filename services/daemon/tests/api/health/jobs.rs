@@ -1,13 +1,14 @@
 use std::time::Duration;
 
-use reqwest::{Method, StatusCode};
+use reqwest::StatusCode;
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, Func, Query};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::time::timeout;
 
-use crate::helpers::{Directory, REDIRECT_URI, Server, api, assert_problem, request};
+use crate::authorization::read_request;
+use crate::helpers::{Directory, REDIRECT_URI, Server, assert_problem};
 
 const MESSAGES: [&str; 1] = ["expired credential cleanup finished"];
 
@@ -110,22 +111,9 @@ async fn split_roles_cleanup(serve: &mut Server, url: &str) {
         }),
         "Serve must run no cleanup while Work performs its rounds"
     );
-    let response = request(
-        serve,
-        &person,
-        Method::POST,
-        &api("/authorization-request"),
-        input,
-    )
-    .await;
+    let response = read_request(serve, input, Some(&person)).await;
     assert!(!response.headers().contains_key("location"));
-    let problem = assert_problem(
-        response,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "validation.failed",
-    )
-    .await;
-    assert_eq!(problem["errors"][0]["field"], "client_id");
+    let problem = assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
     assert!(problem.get("redirect_url").is_none());
     work.stop().await;
 }
@@ -138,22 +126,11 @@ async fn unused_client_request(serve: &Server) -> (Value, Value) {
         "code_challenge":"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
         "code_challenge_method":"S256", "resource":format!("{}/team", serve.mcp_resource),
     });
-    let response = request(
-        serve,
-        &person,
-        Method::POST,
-        &api("/authorization-request"),
-        input.clone(),
-    )
-    .await;
+    let response = read_request(serve, input.clone(), Some(&person)).await;
     assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(
-        response.json::<Value>().await.unwrap(),
-        json!({
-            "client_name": "Split roles",
-            "redirect_host": "127.0.0.1",
-            "default_agent_name": "Split roles"
-        })
-    );
+    let details: Value = response.json().await.unwrap();
+    assert_eq!(details["kind"], "first_sign_in");
+    assert_eq!(details["tool"]["name"], "Split roles");
+    assert_eq!(details["tenant"]["slug"], "team");
     (person, input)
 }

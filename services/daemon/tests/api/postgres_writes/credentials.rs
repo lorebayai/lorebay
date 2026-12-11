@@ -4,11 +4,9 @@ use sea_orm::ConnectionTrait;
 use serde_json::{Value, json};
 use url::Url;
 
-use crate::helpers::{
-    REDIRECT_URI, Server, api, create_space, namespace_space_path, oauth, request,
-};
+use crate::helpers::{REDIRECT_URI, Server, create_space, namespace_space_path, oauth, request};
 
-use super::helpers::{Gate, expire_client, postgres, send, wait, wait_for_cleanup};
+use super::helpers::{Gate, expire_client, postgres, wait, wait_for_cleanup};
 
 #[tokio::test]
 async fn authorize_client_keeps_first_code_when_cleanup_contends() {
@@ -27,24 +25,24 @@ async fn authorize_client_keeps_first_code_when_cleanup_contends() {
     let client = server.register_client("Concurrent consent").await;
     expire_client(&server, &client).await;
     wait(&server, 1).await;
-    let approval = send(
-        &server,
-        &person,
-        Method::POST,
-        &api("/authorization-decision"),
-        json!({"client_id":client, "redirect_uri":REDIRECT_URI, "response_type":"code",
-            "code_challenge":"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
-            "code_challenge_method":"S256", "decision":"approve", "agent_name":"Concurrent agent",
-            "resource":format!("{}/team", server.mcp_resource)}),
-    );
+    let approval = server
+        .internal(Method::POST, "/v1/namespaces/team/sign-ins", "127.0.0.1")
+        .bearer_auth(person["access_token"].as_str().unwrap())
+        .json(
+            &json!({"request": {"client_id":client, "redirect_uri":REDIRECT_URI,
+            "response_type":"code", "code_challenge":"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+            "code_challenge_method":"S256", "resource":format!("{}/team", server.mcp_resource)},
+            "decision":"connect", "posts":false}),
+        );
+    let approval = tokio::spawn(async move { approval.send().await.unwrap() });
     wait(&server, 2).await;
     cleanup.release().await;
     wait_for_cleanup(&server).await;
     gate.release().await;
     let approval = approval.await.unwrap();
-    assert_eq!(approval.status(), StatusCode::OK);
+    assert_eq!(approval.status(), StatusCode::CREATED);
     let body = approval.json::<Value>().await.unwrap();
-    let redirect = Url::parse(body["redirect_url"].as_str().unwrap()).unwrap();
+    let redirect = Url::parse(body["redirect"].as_str().unwrap()).unwrap();
     let code = redirect
         .query_pairs()
         .find(|(name, _)| name == "code")

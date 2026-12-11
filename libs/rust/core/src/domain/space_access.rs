@@ -39,7 +39,7 @@ impl SpaceAccessError {
     }
 }
 
-/// The caller's own namespace, by a current or retained slug.
+/// The caller's own namespace, by its current slug.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct Namespace {

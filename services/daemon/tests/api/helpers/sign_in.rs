@@ -12,8 +12,10 @@ use sea_orm::sea_query::{Alias, Expr, Query, SimpleExpr};
 use sea_orm::{ConnectionTrait, DeriveIden, ExprTrait};
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
-use url::Url;
+use url::{Url, form_urlencoded};
 use uuid::Uuid;
+
+use crate::device_sign_in::{codes, decide, exchange};
 
 use super::{NAMESPACE, Server, TEST_PASSWORD, TEST_USERNAME, agents_path, api, oauth};
 
@@ -90,16 +92,6 @@ impl Server {
         request.json(&body).send().await.unwrap()
     }
 
-    pub async fn log_in(&self, username: &str, password: &str) -> Response {
-        self.json(
-            Method::POST,
-            &api("/sign-in"),
-            json!({"username": username, "password": password}),
-            None,
-        )
-        .await
-    }
-
     pub async fn tokens(&self) -> Value {
         login(self, TEST_USERNAME).await
     }
@@ -172,39 +164,55 @@ impl Server {
             .to_owned()
     }
 
-    pub async fn approve_code(&self, client_id: &str, name: Option<&str>) -> String {
+    pub async fn approve_code(&self, client_id: &str) -> String {
         let tokens = self.tokens().await;
-        self.approve_code_for(
-            client_id,
-            name,
-            tokens["access_token"].as_str().unwrap(),
-            None,
-        )
-        .await
+        self.approve_code_for(client_id, tokens["access_token"].as_str().unwrap(), None)
+            .await
     }
 
     pub async fn approve_code_for(
         &self,
         client_id: &str,
-        name: Option<&str>,
         person_token: &str,
         resource: Option<&str>,
     ) -> String {
         let team = format!("{}/{NAMESPACE}", self.mcp_resource);
-        let response = self
-            .json(
-                Method::POST,
-                &api("/authorization-decision"),
-                json!({"client_id": client_id, "redirect_uri": REDIRECT_URI,
-                    "response_type": "code", "code_challenge": PKCE_CHALLENGE,
-                    "code_challenge_method": "S256", "decision": "approve",
-                    "agent_name": name, "resource": resource.unwrap_or(&team)}),
-                Some(person_token),
+        let resource = resource.unwrap_or(&team);
+        let namespace = resource.rsplit('/').next().unwrap();
+        let input = json!({"client_id": client_id, "redirect_uri": REDIRECT_URI,
+            "response_type": "code", "code_challenge": PKCE_CHALLENGE,
+            "code_challenge_method": "S256", "resource": resource});
+        let mut query = form_urlencoded::Serializer::new(String::new());
+        for (key, value) in input.as_object().unwrap() {
+            query.append_pair(key, value.as_str().unwrap());
+        }
+        let details = self
+            .internal(
+                Method::GET,
+                &format!("/v1/me/sign-in-requests/authorize?{}", query.finish()),
+                "127.0.0.1",
             )
-            .await;
-        assert_eq!(response.status(), StatusCode::OK);
+            .bearer_auth(person_token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(details.status(), StatusCode::OK);
+        let details: Value = details.json().await.unwrap();
+        assert_eq!(details["tenant"]["slug"], namespace);
+        let response = self
+            .internal(
+                Method::POST,
+                &format!("/v1/namespaces/{namespace}/sign-ins"),
+                "127.0.0.1",
+            )
+            .bearer_auth(person_token)
+            .json(&json!({"request":input, "decision":"connect","posts":false}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
         let body = response.json::<Value>().await.unwrap();
-        let redirect = Url::parse(body["redirect_url"].as_str().unwrap()).unwrap();
+        let redirect = Url::parse(body["redirect"].as_str().unwrap()).unwrap();
         redirect
             .query_pairs()
             .find(|(key, _)| key == "code")
@@ -245,7 +253,7 @@ impl Server {
     pub async fn authorize_agent(&self, name: &str) -> AuthorizedAgent {
         let client_id = self.register_client(name).await;
         let tokens = self.tokens().await;
-        authorize_for_client(self, &client_id, name, &tokens).await
+        authorize_for_client(self, &client_id, &tokens).await
     }
 
     pub async fn agent_names(&self, tokens: &Value) -> Vec<String> {
@@ -329,18 +337,6 @@ impl Server {
         database.close().await.unwrap();
     }
 
-    pub async fn set_agent_sign_in_name(&self, current_name: &str, name: &str) {
-        let database = self.open_database().await;
-        let statement = Query::update()
-            .table(AgentSignIn::Table)
-            .value(AgentSignIn::Name, Expr::value(name))
-            .and_where(Expr::col(AgentSignIn::Name).eq(current_name))
-            .to_owned();
-        let result = database.execute(&statement).await.unwrap();
-        assert_eq!(result.rows_affected(), 1);
-        database.close().await.unwrap();
-    }
-
     pub async fn set_oauth_code_agent_name(&self, code: &str, name: &str) {
         let hash = digest(&SHA256, code.as_bytes()).as_ref().iter().fold(
             String::with_capacity(64),
@@ -362,24 +358,31 @@ impl Server {
 }
 
 pub async fn login(server: &Server, username: &str) -> Value {
-    let response = server.log_in(username, TEST_PASSWORD).await;
-    assert_eq!(response.status(), StatusCode::OK);
-    response.json::<Value>().await.unwrap()
+    let session = server
+        .create_session(
+            "127.0.0.1",
+            Some(DEVICE_A),
+            None,
+            password_session(username, TEST_PASSWORD),
+        )
+        .await;
+    assert_eq!(session.status(), StatusCode::CREATED);
+    let session: Value = session.json().await.unwrap();
+    let codes = codes(server).await;
+    let decision = decide(server, &codes, &session, "confirm").await;
+    assert_eq!(decision.status(), StatusCode::OK);
+    let tokens = exchange(server, "lorebay-cli", &codes).await;
+    assert_eq!(tokens.status(), StatusCode::OK);
+    tokens.json().await.unwrap()
 }
 
 pub async fn authorize_for_client(
     server: &Server,
     client: &str,
-    name: &str,
     person: &Value,
 ) -> AuthorizedAgent {
     let code = server
-        .approve_code_for(
-            client,
-            Some(name),
-            person["access_token"].as_str().unwrap(),
-            None,
-        )
+        .approve_code_for(client, person["access_token"].as_str().unwrap(), None)
         .await;
     let response = server.exchange_code(client, &code).await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -391,9 +394,7 @@ pub async fn authorize_for_client(
 
 pub async fn authorize_for(server: &Server, tokens: &Value, name: &str) -> Value {
     let client = server.register_client(name).await;
-    authorize_for_client(server, &client, name, tokens)
-        .await
-        .tokens
+    authorize_for_client(server, &client, tokens).await.tokens
 }
 
 pub async fn assert_taken(response: Response) {
@@ -420,12 +421,6 @@ pub async fn assert_taken(response: Response) {
 pub const SECOND_LOOPBACK: IpAddr = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2));
 
 const PKCE_CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
-
-#[derive(DeriveIden)]
-enum AgentSignIn {
-    Name,
-    Table,
-}
 
 #[derive(DeriveIden)]
 enum OauthCode {
