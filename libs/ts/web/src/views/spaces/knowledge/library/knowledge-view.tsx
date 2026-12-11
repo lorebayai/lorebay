@@ -303,9 +303,9 @@ function KnowledgeLibrary(
 
   function focusRow() {
     const request = focus.current;
+    focus.current = undefined;
     const trail = trailRef.current;
     if (!request || !trail) return;
-    focus.current = undefined;
     const columns = Array.from(
       trail.querySelectorAll<HTMLElement>("[data-column]"),
     );
@@ -365,7 +365,10 @@ function KnowledgeLibrary(
     if (keyboard)
       focus.current = { id: depth < path.length ? path[depth] : entry?.id };
     if (depth !== path.length && !phone) prepareMotion(-1, keyboard);
-    onLocation({ path: path.slice(0, depth) });
+    onLocation({
+      path: path.slice(0, depth),
+      order: depth === path.length ? order : undefined,
+    });
   }
 
   function stepInto(depth: number) {
@@ -585,6 +588,7 @@ function KnowledgeLibrary(
     item: TrailItem,
     keyboard: boolean,
   ) {
+    if (!rowHref(folder, depth, item)) return;
     if (item.kind === "folder") {
       focus.current = keyboard ? {} : undefined;
       if (path[depth] !== item.id || depth + 1 !== path.length) {
@@ -603,7 +607,6 @@ function KnowledgeLibrary(
         ({ id, canonicalPath }) => id === item.id && canonicalPath,
       )
     ) {
-      if (keyboard) focus.current = { id: item.id };
       onEntry(item.id);
       return;
     }

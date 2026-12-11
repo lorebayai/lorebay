@@ -240,11 +240,18 @@ export function Column({
   function move(event: KeyboardEvent<HTMLElement>) {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
       return;
+    if (!(event.target instanceof HTMLElement)) return;
+    const rtl = getComputedStyle(event.currentTarget).direction === "rtl";
     if (
-      !(event.target instanceof HTMLElement) ||
-      !event.target.hasAttribute("data-trail-row")
-    )
+      event.target === event.currentTarget &&
+      event.key === (rtl ? "ArrowRight" : "ArrowLeft") &&
+      onBack
+    ) {
+      event.preventDefault();
+      onBack();
       return;
+    }
+    if (!event.target.hasAttribute("data-trail-row")) return;
     const rows = Array.from(
       event.currentTarget.querySelectorAll<HTMLElement>(
         ":scope > ul > li > [data-trail-row], :scope > ul > li > h2 > [data-trail-row]",
@@ -252,7 +259,6 @@ export function Column({
     );
     const row = event.target;
     if (!rows.includes(row)) return;
-    const rtl = getComputedStyle(event.currentTarget).direction === "rtl";
     if (event.key === (rtl ? "ArrowRight" : "ArrowLeft")) {
       if (!onBack) return;
       event.preventDefault();
