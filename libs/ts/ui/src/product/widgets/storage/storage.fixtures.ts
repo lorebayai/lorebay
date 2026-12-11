@@ -66,7 +66,27 @@ export const storyStorageNearLimit = {
 } satisfies Partial<StorageProps>;
 
 export const storyStorageNoLimit = {
-  usage: { usedGb: 200 },
+  usage: { usedGb: ops.totalGb },
+  breakdowns: [
+    { ...ops, parts: storageParts.filter(({ id }) => id !== "other") },
+  ],
+  projection: undefined,
+} satisfies Partial<StorageProps>;
+
+export const storyStoragePastLimit = {
+  usage: { usedGb: 523.4, limitGb: 500 },
+  projection: undefined,
+  breakdowns: [
+    {
+      ...ops,
+      label: world.worstCase.org.name,
+      totalGb: 481.4,
+      parts: world.storage.longNameParts.map((part, index) => ({
+        ...part,
+        gb: [300, 136.4, 45, 42][index] ?? 0,
+      })),
+    },
+  ],
 } satisfies Partial<StorageProps>;
 
 export const storyStorageWorstCase = {
