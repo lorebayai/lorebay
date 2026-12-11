@@ -595,7 +595,7 @@ function KnowledgeLibrary(
         if (!phone) prepareMotion(1, keyboard);
       } else if (!entry) {
         focusRow();
-        return;
+        if (!props.entryEditor) return;
       }
       onLocation({ path: [...path.slice(0, depth), item.id] });
       return;

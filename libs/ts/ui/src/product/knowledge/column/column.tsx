@@ -243,6 +243,7 @@ export function Column({
     if (!(event.target instanceof HTMLElement)) return;
     const rtl = getComputedStyle(event.currentTarget).direction === "rtl";
     if (
+      !visible.length &&
       event.target === event.currentTarget &&
       event.key === (rtl ? "ArrowRight" : "ArrowLeft") &&
       onBack
