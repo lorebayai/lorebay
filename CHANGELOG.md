@@ -406,11 +406,12 @@ that depends on a crate under `libs/rust/` can observe.
   `id`, the object's ID; a Knowledge folder row carries none.
 - **Breaking:** MCP tools name objects by ID alone. `space_id` replaces
   `space` on `create_task`, `list_tasks`, `list_knowledge` and
-  `list_requests`; `get_task` takes only `task_id`; `get_request` and
+  `list_requests`; `get_task` no longer takes `space`; `get_request` and
   `revise_request` take `request_id`; `read_knowledge` takes `entry_id`, or
   `space_id` with `name`; `create_request` takes `target_entry_id` instead of
   `target_key`; `get_file_url` takes `file_id`. A slug or a key answers not
-  found. Request answers add `space` and `from_task_id`.
+  found. `create_request`, `get_request` and `revise_request` answers add
+  `space` and `from_task_id`.
 - **Breaking:** MCP `upload_file` replaces `create_file` and `complete_file`.
   It starts a file with `task_id`, `name`, `description` and `size`, takes up
   to 1 MiB inline as `content` with `encoding`, and reports a store with
@@ -1902,11 +1903,11 @@ Version 0.1.0, the first version, not yet tagged.
 - **Breaking:** `WriteOperation::StartTask` records a task's start;
   `CreateTask` records a planned task.
 - `lorebay-core` adds `read_task_by_id`, `read_person_request_by_id`,
-  `revise_person_request_by_id`, `read_knowledge_entry_by_id` and
-  `get_agent_file_download`. Each finds an item by its ID alone in
-  the caller's tenant and refuses what its space-scoped call refuses; an item
-  in no space the caller can reach is the item's not found. Every Core call
-  that takes a space slug takes the space's ID too.
+  `revise_person_request_by_id` and `read_knowledge_entry_by_id`. Each finds
+  an item by its ID alone in the caller's tenant and refuses what its
+  space-scoped call refuses; an item in no space the caller can reach is the
+  item's not found. Every Core call that takes a space slug takes the space's
+  ID too.
 - **Breaking:** `CallContext.space` and `WriteAsk.space` hold the space as
   the call names it, its slug or its ID, so a caller policy or Entitlements
   rule keyed on slugs also sees IDs; both are `None` on a call by item ID.
@@ -1919,10 +1920,15 @@ Version 0.1.0, the first version, not yet tagged.
   than the stored one; another name still answers `IdTaken`. Users-file
   synchronization brings a removed person back under their account's
   current username, keeping their person ID and name.
-- **Breaking:** `lorebay_core::get_agent_file_download` takes the file's ID
-  alone. `AgentFileStore` adds `space_id`, which no answer shows, and
-  `PersonRequest` adds `from_task_id`. `read_person_request_with_space` and
-  `revise_person_request_with_space` are removed; use the `_by_id` calls.
+- **Breaking:** `lorebay_core::get_agent_file_download` replaces
+  `get_agent_file_download_url`. It takes the file's ID alone and returns its
+  authenticated content address; a file in no space the caller can read is not
+  found. `AgentFileStore` adds `space_id`, which no answer shows, and
+  `PersonRequest` adds `from_task_id`.
+- **Breaking:** Agent practices 1, 5 and 6, which a product's skill restates,
+  change. Practice 1 passes the space's ID to the tools. Practice 5 no longer
+  lists upload and download addresses as secrets, since they carry no
+  credential. Practice 6 uploads with `upload_file`.
 
 ## 0.1.4
 
