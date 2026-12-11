@@ -119,8 +119,6 @@ export type AgentsRegistryViewProps = {
 
 type DisconnectReview = {
   agents: readonly RegistryAgentRecord[];
-  /** IDs of the agents the confirmation names with their sponsor, decided when Disconnect is pressed. */
-  sponsored: ReadonlySet<string>;
   confirm: NonNullable<AgentsRegistryViewProps["disconnect"]>["confirm"];
 } & (
   | { kind: "pending" | "failed" }
@@ -144,7 +142,11 @@ const harness = ({ vendor }: RegistryAgentRecord) => vendor.code ?? vendor.name;
 const sharesName = (
   agent: RegistryAgentRecord,
   others: readonly RegistryAgentRecord[],
-) => others.some(({ id, name }) => id !== agent.id && name === agent.name);
+) =>
+  others.some(
+    ({ id, name }) =>
+      id !== agent.id && name.toLowerCase() === agent.name.toLowerCase(),
+  );
 const displayName = (agent: RegistryAgentRecord, shared: boolean) =>
   shared ? `${agent.sponsor.name}’s ${agent.name}` : agent.name;
 const targets = (agents: readonly RegistryAgentRecord[]) =>
@@ -490,6 +492,8 @@ function RegistryScope({
   const [picked, setPicked] = useState<readonly RegistryAgentRecord[]>(() =>
     result.items.filter(({ id }) => initialSelection.includes(id)),
   );
+  // Once two agents have shared a name, both keep their sponsor in it while the view is open.
+  const [shared, setShared] = useState<ReadonlySet<string>>(new Set());
   const [review, setReview] = useState<DisconnectReview>();
   const [disconnected, setDisconnected] = useState(0);
   const [local, setLocal] = useState<ReadonlyMap<string, LocalDisconnection>>(
@@ -533,7 +537,12 @@ function RegistryScope({
       (page ? withReceipt(agent) : undefined);
     return current && !current.disconnected ? [current] : [];
   });
-  const named = [...agents, ...picked];
+  const known = [...agents, ...picked];
+  const twins = known.filter(
+    (agent) => !shared.has(agent.id) && sharesName(agent, known),
+  );
+  if (twins.length > 0)
+    setShared(new Set([...shared, ...twins.map(({ id }) => id)]));
   const visible = page
     ? agents
     : matchingRegistryAgents(agents, query, filters);
@@ -588,11 +597,6 @@ function RegistryScope({
     const pending: DisconnectReview = {
       kind: "pending",
       agents: selected,
-      sponsored: new Set(
-        selected
-          .filter((agent) => sharesName(agent, named))
-          .map(({ id }) => id),
-      ),
       confirm: disconnect.confirm,
     };
     const settle = (next: DisconnectReview) => {
@@ -741,7 +745,7 @@ function RegistryScope({
                     key={agent.id}
                     id={`${rowId}${agent.id}`}
                     agent={agent}
-                    called={displayName(agent, sharesName(agent, named))}
+                    called={displayName(agent, shared.has(agent.id))}
                     detail={statusDetails?.[agent.id]}
                     viewerId={viewerId}
                     asOf={asOf}
@@ -877,9 +881,7 @@ function RegistryScope({
             agents: currentReview.agents.map((agent) => ({
               id: agent.id,
               name: agent.name,
-              sponsor: currentReview.sponsored.has(agent.id)
-                ? agent.sponsor.name
-                : undefined,
+              sponsor: shared.has(agent.id) ? agent.sponsor.name : undefined,
               harness: harness(agent),
               stops:
                 currentReview.effects.agents.find(({ id }) => id === agent.id)
