@@ -109,11 +109,9 @@ async function signInOnce(
         exact: true,
       });
       await expect(confirm).toBeVisible();
-      // Until hydration the page offers a native select; the radio group replaces it.
-      await expect(
-        page.getByRole("combobox", { name: "Works in" }),
-      ).toBeHidden();
       const worksIn = page.getByRole("radiogroup", { name: "Works in" });
+      // Hydration replaces the native radios; a check made during the swap is lost.
+      await expect(worksIn.locator('input[name="namespace"]')).toHaveCount(0);
       if (await worksIn.isVisible()) {
         await worksIn
           .getByRole("radio", { name: org.name, exact: true })

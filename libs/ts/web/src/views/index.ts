@@ -20,6 +20,7 @@ export {
   CliCodeView,
   CliCodeLapsedView,
   CliSignedInView,
+  CliNotSignedInView,
   type CliNamespace,
   type CliSignInViewProps,
   type CliCodeViewProps,

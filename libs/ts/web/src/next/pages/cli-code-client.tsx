@@ -5,11 +5,11 @@ import { useState } from "react";
 import {
   CliCodeLapsedView,
   CliCodeView,
+  CliNotSignedInView,
   CliSignInView,
   CliSignedInView,
   type CliNamespace,
 } from "../../views/account/accounts/sign-in/cli-sign-in-view";
-import { AccountFocused } from "../../views/account/accounts/sign-up/account-parts";
 import type { CliCodeResult } from "../actions/cli-code";
 import { HiddenFields, useHydrated } from "../auth/auth-forms";
 import { useAuthSubmission, useStripCode } from "../auth/use-auth-submission";
@@ -60,25 +60,10 @@ function CliDecision({
     return result.value === "confirm" ? (
       <CliSignedInView device={device} />
     ) : (
-      <AccountFocused
-        title="The Lorebay CLI is not signed in"
-        titleSize="section"
-      />
+      <CliNotSignedInView />
     );
   if (result?.code === "not_found.generic") return <CliCodeLapsedView />;
-  const nativeChoice = !hydrated && namespaces.length > 1 && (
-    <label>
-      Works in{" "}
-      <select name="namespace" defaultValue={namespace}>
-        <option value="">Choose a namespace</option>
-        {namespaces.map(({ id, name }) => (
-          <option key={id} value={id}>
-            {name}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
+  const native = !hydrated && namespaces.length > 1;
   return (
     <CliSignInView
       code={code}
@@ -101,11 +86,11 @@ function CliDecision({
       controls={{
         action: formAction,
         onSubmit,
-        hidden: !nativeChoice && (
+        hidden: !native && (
           <HiddenFields values={{ namespace: namespace || undefined }} />
         ),
       }}
-      nativeChoice={nativeChoice || undefined}
+      native={native}
       onNamespaceChange={setNamespace}
       onConfirm={() => {}}
       onCancel={() => {}}

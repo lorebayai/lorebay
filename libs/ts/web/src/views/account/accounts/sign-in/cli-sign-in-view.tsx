@@ -2,9 +2,13 @@
 
 import { Button } from "@lorebay/ui/button";
 import { FocusedPageFacts, FocusedPageLead } from "@lorebay/ui/focused-page";
-import { RadioGroup, RadioOption } from "@lorebay/ui/radio-group";
+import {
+  NativeRadioGroup,
+  RadioGroup,
+  RadioOption,
+} from "@lorebay/ui/radio-group";
 import { Seal } from "@lorebay/ui/seal";
-import { useId, useState, type ReactNode } from "react";
+import { useId, useState } from "react";
 import {
   AccountAlert,
   AccountFocused,
@@ -39,8 +43,13 @@ export type CliSignInViewProps = {
   onCancel: () => void;
   refusal?: string;
   controls?: AccountFormControls;
-  nativeChoice?: ReactNode;
+  /** Offers the choice as form controls until the page's script runs. */
+  native?: boolean;
 };
+
+function namespaceName({ kind, name }: CliNamespace) {
+  return kind === "personal" ? `${name}, your Personal namespace` : name;
+}
 
 export function CliSignInView({
   code,
@@ -57,7 +66,7 @@ export function CliSignInView({
   onCancel,
   refusal,
   controls,
-  nativeChoice,
+  native,
 }: CliSignInViewProps) {
   const namespaceLabel = useId();
   const formId = useId();
@@ -76,7 +85,7 @@ export function CliSignInView({
           variant="primary"
           loading={busy}
           loadingLabel="Signing in…"
-          disabled={(!selected && !nativeChoice) || offline}
+          disabled={(!selected && !native) || offline}
           type={controls ? "submit" : "button"}
           form={controls ? formId : undefined}
           name={controls ? "decision" : undefined}
@@ -113,7 +122,6 @@ export function CliSignInView({
       {controls && (
         <form id={formId} action={controls.action} onSubmit={controls.onSubmit}>
           {controls.hidden}
-          {nativeChoice}
         </form>
       )}
       <div className={styles.code}>
@@ -128,33 +136,43 @@ export function CliSignInView({
           ...(email ? ([["Signed in as", email]] as const) : []),
         ]}
       />
-      {available.length > 1 && !nativeChoice && (
+      {available.length > 1 && (
         <fieldset className={styles.namespaces} disabled={busy || offline}>
           <legend id={namespaceLabel}>Works in</legend>
-          <RadioGroup
-            aria-labelledby={namespaceLabel}
-            disabled={busy || offline}
-            value={selected ?? ""}
-            onValueChange={(next) => {
-              if (
-                next !== null &&
-                available.some((option) => option.id === next)
-              )
-                onNamespaceChange(next);
-            }}
-          >
-            {available.map((option) => (
-              <RadioOption
-                key={option.id}
-                value={option.id}
-                label={
-                  option.kind === "personal"
-                    ? `${option.name}, your Personal namespace`
-                    : option.name
-                }
-              />
-            ))}
-          </RadioGroup>
+          {native ? (
+            <NativeRadioGroup
+              aria-labelledby={namespaceLabel}
+              name="namespace"
+              form={formId}
+              options={available.map((option) => ({
+                value: option.id,
+                label: namespaceName(option),
+              }))}
+              defaultValue={selected}
+              onPicked={onNamespaceChange}
+            />
+          ) : (
+            <RadioGroup
+              aria-labelledby={namespaceLabel}
+              disabled={busy || offline}
+              value={selected ?? ""}
+              onValueChange={(next) => {
+                if (
+                  next !== null &&
+                  available.some((option) => option.id === next)
+                )
+                  onNamespaceChange(next);
+              }}
+            >
+              {available.map((option) => (
+                <RadioOption
+                  key={option.id}
+                  value={option.id}
+                  label={namespaceName(option)}
+                />
+              ))}
+            </RadioGroup>
+          )}
         </fieldset>
       )}
     </AccountFocused>
@@ -232,6 +250,15 @@ export function CliCodeLapsedView() {
       title="This code has lapsed"
       titleSize="section"
       description={<FocusedPageLead>{cliCodeRefusal}</FocusedPageLead>}
+    />
+  );
+}
+
+export function CliNotSignedInView() {
+  return (
+    <AccountFocused
+      title="The Lorebay CLI is not signed in"
+      titleSize="section"
     />
   );
 }
