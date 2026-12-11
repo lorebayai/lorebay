@@ -33,13 +33,12 @@ export interface MeterGaugeProps {
   form?: "above" | "right";
   labelWidth?: number;
   ticks?: readonly MeterTick[];
-  end?: string | null;
+  end?: string;
   /** Amounts that make up the used part of the range, in track order. */
   segments?: readonly MeterSegment[];
   segmentLabels?: boolean;
   /** Set for names people wrote, such as goals, so the key never lowercases them. */
   keepLabelCase?: boolean;
-  tickLabels?: boolean;
   usedLabel?: string;
   restLabel?: string;
   overLabel?: string;
@@ -69,7 +68,6 @@ export function MeterGauge({
   segments,
   segmentLabels = true,
   keepLabelCase = false,
-  tickLabels = true,
   usedLabel = "Used",
   restLabel = `Left of ${formatLabel(max)}`,
   overLabel = `Past ${formatLabel(max)}`,
@@ -261,7 +259,7 @@ export function MeterGauge({
             </div>
           )}
           {bar}
-          {tickLabels && descriptions.length > 0 && (
+          {descriptions.length > 0 && (
             <MeterTickLabels labels={labels.filter((tick) => tick.label)} />
           )}
           {!draft && segments?.length && segmentLabels ? (
