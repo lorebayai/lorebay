@@ -33,8 +33,9 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
 
     sessions, result, checks = {}, {"expectations": [], "sessions": {}, "error": None}, None
     try:
-        space = clients.cli("space", "create", "--name", "Skill acceptance " + uuid.uuid4().hex[:12],
-                            "--summary", scenario["name"])["slug"]
+        created = clients.cli("space", "create", "--name", "Skill acceptance " + uuid.uuid4().hex[:12],
+                              "--summary", scenario["name"])
+        space = created["slug"]
         clients.cli("member", "add", space, people[1]["username"], "--role", "contributor")
         clients.cli("member", "add", space, people[2]["username"], "--role", "contributor")
         clients.cli("member", "set-role", space, people[2]["username"], "--role", "admin")
@@ -44,7 +45,8 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
         (project / "AGENTS.md").write_text(f'- Lorebay space: `{space}`\n')
         (project / "CLAUDE.md").symlink_to("AGENTS.md")
         same_home = "codex" if selected == "claude" else "claude"
-        variables = {"space": space, "owner": people[0]["username"], "other": people[1]["username"],
+        variables = {"space": space, "space_id": created["id"],
+                     "owner": people[0]["username"], "other": people[1]["username"],
                      "primary_agent": config["homes"][selected]["agent"],
                      "same_agent": config["homes"][same_home]["agent"],
                      "other_agent": config["homes"]["other"]["agent"]}

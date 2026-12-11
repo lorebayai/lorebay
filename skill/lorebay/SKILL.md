@@ -34,6 +34,9 @@ files, and in the file the harness loads when the project has neither.
   Tell the person so, and to create a space with `lorebay space create` or ask
   a space's owner or an admin to add them.
 
+The tools take IDs, not slugs: pass the `id` of the space's `list_spaces` row as
+`space_id`.
+
 ### 2. Create the task
 
 After the person's first ask, check whether it continues earlier work
@@ -132,10 +135,9 @@ Write checkpoints with `add_checkpoint`:
   further work is a step, with its checkpoint before the result.
 - **No closing checkpoint:** the conclusion goes in the result.
 
-Never write secrets, such as keys, passwords, credentials, or upload and
-download URLs, into checkpoints, a task's title or result, or a file's name or
-summary. A person can delete a checkpoint that holds a secret with
-`lorebay checkpoint delete`.
+Never write secrets, such as keys, passwords or credentials, into checkpoints, a
+task's title or result, or a file's name or summary. A person can delete a
+checkpoint that holds a secret with `lorebay checkpoint delete`.
 
 ### 6. Upload files
 
@@ -155,12 +157,15 @@ request, the result names the repository, the branch and the changed files,
 and says whether the change is committed; once it is there, link the commit or
 pull request in Deliverables.
 
-Upload with the URL and headers that `create_file` returns, then call
-`complete_file`, also when the upload returns 412: the file is already
-uploaded. If the upload URL expires first, register the file again. A
-failed upload does not stop the work. If `complete_file` refuses the file
-as over the size limit, the refusal is final: don't report that file
-again, and register a new file to upload a smaller file.
+Upload with `upload_file`. For a file up to 1 MiB, pass its bytes as
+`content` with `encoding`, `utf-8` or `base64`: the file is complete when the
+call answers. For a larger one, start it with `task_id`, `name`,
+`description` and `size`, send each part to the `upload` address it returns
+as `application/octet-stream`, then call `upload_file` again with `store_id`
+and `sent`. If the store expires first, start again. A failed upload does not
+stop the work. If the server refuses the file as over the size limit, the
+refusal is final: don't start that file again, and upload a smaller file
+instead.
 
 ### 7. Write references
 
