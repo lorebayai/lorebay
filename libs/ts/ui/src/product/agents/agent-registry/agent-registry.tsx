@@ -131,8 +131,8 @@ export function RegistryAgentFacts({
         <strong dir="auto">{agent.name}</strong>
         <small>{`\u00a0· ${vendor}`}</small>
       </span>
-      <span className={css.sponsor} dir="auto">
-        {sponsor}
+      <span className={css.sponsor}>
+        <bdi>{sponsor}</bdi>
       </span>
       <span className={css.state}>
         {status}

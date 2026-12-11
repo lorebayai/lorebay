@@ -157,7 +157,7 @@
   .rowBoundary:not([data-selected]):has(
       > .row:not([aria-expanded="true"])
     ):hover {
-    background: var(--color-surface-sunken);
+    background: var(--color-surface-hover);
   }
 }
 
