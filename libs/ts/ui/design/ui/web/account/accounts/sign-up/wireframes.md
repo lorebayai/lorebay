@@ -19,7 +19,27 @@ Stories in Storybook
 - Sign up
 - Sign up on a phone
 - Sign up from a setup link
+- Setup link for a long address
+- Setup link that keeps its address private
 - Unverified provider address
+- Six providers
+- Six providers on a phone
+
+Where sign-up is closed, the page says who may sign up and keeps the link
+to Sign in.
+
+- Closed sign-up
+- Closed sign-up on a phone
+
+Where the server runs sign-up itself, the form ends with a username filled
+in from the name. A taken one is refused under the field with a free
+suggestion that fills it. The time zone comes from the device, and a field
+asks for it only when the server refuses that one.
+
+- Choose a username while signing up
+- Username taken while signing up
+- Username taken while signing up on a phone
+- Time zone the server can’t use
 
 ## The security check failed
 

@@ -26,7 +26,7 @@ use super::agent_files::{
 };
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
-use super::space_access::{SpaceAccessError, tenant_space};
+use super::space_access::{READ_ROLES, SpaceAccessError, check_space, tenant_space};
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::task_access::{TaskAccessError, TaskAction, check_task};
 use super::time::now_millis;
@@ -85,6 +85,13 @@ pub struct StoreReport<'a> {
     pub sent: u64,
 }
 
+/// A report whose object is finished, ready for `complete_agent_file`.
+#[derive(Clone, Debug)]
+pub struct PreparedReport<'a> {
+    report: StoreReport<'a>,
+    reported_at: i64,
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct FileContentRead<'a> {
@@ -105,6 +112,13 @@ pub struct AgentFileStore {
     pub received: u64,
     pub expires_at: i64,
     pub task_title: String,
+}
+
+/// A started file as it stands.
+#[derive(Clone, Debug)]
+pub enum StartedAgentFile {
+    Completed(AgentFileCompleted),
+    Open(AgentFileStore),
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -232,26 +246,63 @@ pub async fn start_agent_file_store(
     let (row, task_title) = insert_registration(write, caller, target, input.file, store).await?;
     check_scopes(write.transaction(), caller, &row).await?;
     record_bytes(write.transaction(), &location, PurgeClass::Hour, expires).await?;
-    Ok(AgentFileStore {
-        id: id.to_string(),
-        key: format_key(KeyKind::File, row.number),
-        space_id: row.space_id.to_string(),
-        upload: format!(
-            "{}?store={id}",
-            content_address(
-                write.access().handle(),
-                caller,
-                &row,
-                &write.state().settings().authorization_server,
-                "upload"
-            )
-            .await?
-        ),
-        declared_size: input.size,
-        received: 0,
-        expires_at: wire_time(row.expires_at),
+    store_answer(
+        write.handle(),
+        caller,
+        &row,
+        &write.state().settings().authorization_server,
         task_title,
-    })
+    )
+    .await
+}
+
+/// Reads a started file as the repeat of its start or report answers it: the store while it is open, then the file it became.
+pub async fn read_started_agent_file(
+    state: &LibraryState,
+    caller: &Caller,
+    file_id: &str,
+) -> Result<StartedAgentFile, AgentFileError> {
+    state
+        .run_read(
+            caller,
+            WriteOperation::CompleteAgentFile,
+            store_target(None, file_id),
+            async |handle| {
+                handle
+                    .check_live_tenant(&caller.tenant_id)
+                    .await
+                    .map_err(SpaceAccessError::from)?;
+                let (row, task) = AgentFileRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .by_id(&caller.tenant_id, file_id, false)
+                    .await?
+                    .ok_or(AgentFileError::NotFound)?;
+                check_space(
+                    OperationAccess::Read(handle),
+                    caller,
+                    &row.space_id.to_string(),
+                    READ_ROLES,
+                )
+                .await
+                .map_err(|error| unknown_file(error.into()))?;
+                check_scopes(handle.transaction(), caller, &row).await?;
+                if row.completed_at.is_some() {
+                    return Ok(StartedAgentFile::Completed(completed(row, task.title)?));
+                }
+                part_open(&row, row.received as u64)?;
+                let store = store_answer(
+                    handle,
+                    caller,
+                    &row,
+                    &state.settings().authorization_server,
+                    task.title,
+                )
+                .await?;
+                Ok(StartedAgentFile::Open(store))
+            },
+        )
+        .await
 }
 
 /// Sends one aligned part; a retry after an unfinished attempt must carry the same bytes.
@@ -313,57 +364,82 @@ pub async fn report_agent_file(
     caller: &Caller,
     report: StoreReport<'_>,
 ) -> Result<AgentFileCompleted, AgentFileError> {
+    let prepared = prepare_agent_file_report(state, streams, caller, report).await?;
+    state
+        .run_write(async |write| complete_agent_file(write, caller, prepared).await)
+        .await
+}
+
+/// Checks a report and finishes its object, so no write waits on the blob store.
+pub async fn prepare_agent_file_report<'a>(
+    state: &LibraryState,
+    streams: &FileStreams,
+    caller: &Caller,
+    report: StoreReport<'a>,
+) -> Result<PreparedReport<'a>, AgentFileError> {
     let reported_at = now_millis()?;
     let (_, row) = read_store(state, caller, report.at.clone(), report.store).await?;
     report_ready(&row, report.sent)?;
     if row.completed_at.is_none() {
         finish_object(streams, caller, &row).await?;
     }
-    state
-        .run_write(async |write| {
-            write
-                .begin_operation(
-                    caller,
-                    WriteOperation::CompleteAgentFile,
-                    store_target(report.at.as_ref(), report.store),
-                )
-                .await??;
-            let (task, row) =
-                checked_store(write.access(), caller, report.at.as_ref(), report.store).await?;
-            report_ready(&row, report.sent)?;
-            check_scopes(write.transaction(), caller, &row).await?;
-            if row.completed_at.is_some() {
-                write.finish_without_record();
-                return completed(row, task.title);
-            }
-            let location = version_location(&row.storage_key)?.ok_or(AgentFileError::NotFound)?;
-            lock_scope_for_publish(write.transaction(), &scope_chain(caller, &row)?).await?;
-            if !take_bytes(write.transaction(), &location).await? {
-                return Err(AgentFileError::StoreEnded);
-            }
-            let id = row.id;
-            let size = row.received;
-            let refs = agent_file_refs(&row);
-            let time = reported_at.max(wire_time(task.last_activity_at));
-            let mut row = row.into_active_model();
-            row.size = Set(Some(size));
-            row.completed_at = Set(Some(stored_time(time)?));
-            row.multipart = Set(None);
-            let row = AgentFileRepository::builder()
-                .connection(write.transaction())
-                .build()
-                .update(row)
-                .await?;
-            let title = record_file_work(write, task, time).await?;
-            write.settle_store(id, Some(size as u64)).await?;
-            write.record(
-                WriteOperation::CompleteAgentFile,
-                &caller.tenant_id,
-                vec![refs],
-            );
-            completed(row, title)
-        })
-        .await
+    Ok(PreparedReport {
+        report,
+        reported_at,
+    })
+}
+
+/// Publishes a prepared report's version; a completed store answers the same file and writes nothing.
+pub async fn complete_agent_file(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    prepared: PreparedReport<'_>,
+) -> Result<AgentFileCompleted, AgentFileError> {
+    let PreparedReport {
+        report,
+        reported_at,
+    } = prepared;
+    write
+        .begin_operation(
+            caller,
+            WriteOperation::CompleteAgentFile,
+            store_target(report.at.as_ref(), report.store),
+        )
+        .await??;
+    let (task, row) =
+        checked_store(write.access(), caller, report.at.as_ref(), report.store).await?;
+    report_ready(&row, report.sent)?;
+    check_scopes(write.transaction(), caller, &row).await?;
+    if row.completed_at.is_some() {
+        write.finish_without_record();
+        return completed(row, task.title);
+    }
+    let location = version_location(&row.storage_key)?.ok_or(AgentFileError::NotFound)?;
+    lock_scope_for_publish(write.transaction(), &scope_chain(caller, &row)?).await?;
+    if !take_bytes(write.transaction(), &location).await? {
+        return Err(AgentFileError::StoreEnded);
+    }
+    let id = row.id;
+    let size = row.received;
+    let refs = agent_file_refs(&row);
+    let time = reported_at.max(wire_time(task.last_activity_at));
+    let mut row = row.into_active_model();
+    row.size = Set(Some(size));
+    row.completed_at = Set(Some(stored_time(time)?));
+    row.multipart = Set(None);
+    let row = AgentFileRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(row)
+        .await?;
+    let title = record_file_work(write, task, time).await?;
+    write.settle_store(id, Some(size as u64)).await?;
+    write.record(
+        WriteOperation::CompleteAgentFile,
+        &caller.tenant_id,
+        vec![refs],
+    );
+    completed(row, title)
 }
 
 /// Checks the caller and covering tombstones on every whole or range read.
@@ -432,6 +508,29 @@ pub async fn get_agent_file_download(
             },
         )
         .await
+}
+
+async fn store_answer(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    row: &file::Model,
+    base: &str,
+    task_title: String,
+) -> Result<AgentFileStore, AgentFileError> {
+    let id = row.id;
+    Ok(AgentFileStore {
+        id: id.to_string(),
+        key: format_key(KeyKind::File, row.number),
+        space_id: row.space_id.to_string(),
+        upload: format!(
+            "{}?store={id}",
+            content_address(handle, caller, row, base, "upload").await?
+        ),
+        declared_size: row.declared_size as u64,
+        received: row.received as u64,
+        expires_at: wire_time(row.expires_at),
+        task_title,
+    })
 }
 
 fn unknown_file(error: AgentFileError) -> AgentFileError {

@@ -565,6 +565,7 @@ async fn test_interfaces(
 fn build_test_library(interfaces: LibraryInterfaces) -> Result<LibraryState> {
     Ok(LibraryState::new(
         LibrarySettings::builder()
+            .web_base("http://localhost")
             .public_url("http://127.0.0.1:8080".to_owned())
             .mcp_path("/mcp".to_owned())
             .server_name("test".to_owned())

@@ -199,7 +199,8 @@ impl McpServer {
                 {
                     return Err(ToolError::invalid_body());
                 }
-                let arguments = Arguments::parse(*name, &tool.definition, request.arguments)?;
+                let arguments =
+                    Arguments::parse(&caller, *name, &tool.definition, request.arguments)?;
                 tools::call(&self.state, &self.streams, &caller, *name, arguments).await
             }
             ToolHandler::Host(host) => {
@@ -280,6 +281,7 @@ mod address;
 mod arguments;
 mod catalog;
 mod error;
+mod idempotency;
 mod mcp_tool;
 mod registry;
 mod request_card;

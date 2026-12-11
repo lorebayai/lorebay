@@ -1,4 +1,5 @@
 import { ChevronRight, Landmark } from "lucide-react";
+import type { ReactNode } from "react";
 import { Icon } from "../../../icon";
 import { Avatar, AvatarFallback } from "../../../primitives/avatar";
 import { Button } from "../../../primitives/button";
@@ -48,11 +49,26 @@ function ActorName({
   );
 }
 
-export function AuditActor({ actor }: { actor: AuditIdentity }) {
+export function AuditActor({
+  actor,
+  children,
+}: {
+  actor: AuditIdentity;
+  /** Words that follow the name and wrap under it. */
+  children?: ReactNode;
+}) {
   return (
     <span className={styles.actor}>
-      <ActorMark actor={actor} />
-      <ActorName actor={actor} />
+      <span className={styles.actorMark}>
+        <ActorMark actor={actor} />
+      </span>
+      <span className={styles.actorWords}>
+        {/* The sentence is English regardless of the script its names use. */}
+        <bdi dir="ltr">
+          <ActorName actor={actor} />
+          {children}
+        </bdi>
+      </span>
     </span>
   );
 }

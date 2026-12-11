@@ -32,8 +32,22 @@
 
 .actor {
   display: flex;
-  align-items: center;
+  align-items: start;
   gap: var(--space-sm);
+}
+
+.actorMark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: var(--avatar-size);
+  min-block-size: var(--avatar-size);
+}
+
+.actorWords {
+  min-inline-size: 0;
+  padding-block: calc((var(--avatar-size) - 1lh) / 2);
+  overflow-wrap: anywhere;
 }
 
 .mark {
@@ -106,6 +120,10 @@
   .actor {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .actorWords {
+    padding-block: 0;
   }
 
   .actorName {

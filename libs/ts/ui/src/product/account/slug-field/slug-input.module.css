@@ -1,0 +1,98 @@
+.address {
+  display: grid;
+  gap: 6px;
+  min-inline-size: 0;
+}
+
+.prefix {
+  color: var(--color-on-surface-muted);
+  font: var(--slug-field-typography);
+  overflow-wrap: anywhere;
+}
+
+.address .input[data-size] {
+  font: var(--slug-field-typography);
+}
+
+@media (width <= 640px), (pointer: coarse) {
+  .address .input[data-size] {
+    font-size: var(--slug-field-touch-size);
+  }
+}
+
+.address .input[data-invalid] {
+  border-color: var(--color-outline-strong);
+}
+
+.address .input[data-invalid]:focus {
+  border-color: var(--color-primary);
+}
+
+@media (width > 640px) {
+  .address {
+    grid-template-columns: fit-content(60%) minmax(0, 1fr);
+    gap: 0;
+    overflow: hidden;
+    border: var(--space-border) solid var(--color-outline-strong);
+    border-radius: var(--input-rounded);
+    background: var(--color-surface-raised);
+    transition:
+      border-color var(--input-focus-duration-size) var(--easing-out),
+      box-shadow var(--input-focus-duration-size) var(--easing-out);
+  }
+
+  .address:has(.input[data-readonly]) {
+    border-style: dashed;
+    background: var(--input-read-only-background-color);
+  }
+
+  .address:focus-within {
+    border-color: var(--color-primary);
+    box-shadow: 0 0 0 var(--input-focus-size)
+      var(--input-focus-background-color);
+  }
+
+  .address:has(.input:focus-visible:not([data-focus-origin="pointer"])) {
+    outline: var(--space-focus-ring) solid var(--color-primary);
+    outline-offset: var(--space-focus-offset);
+  }
+
+  .prefix {
+    display: grid;
+    align-content: center;
+    padding: var(--space-2xs) 9px var(--space-2xs) var(--input-padding);
+    border-inline-end: var(--space-border) solid var(--color-outline);
+    background: var(--color-surface-sunken);
+  }
+
+  .address .input[data-size] {
+    border: 0;
+    border-radius: 0;
+    outline: none;
+    background: none;
+    box-shadow: none;
+    min-height: max(calc(var(--input-height) - var(--space-border) * 2), 1lh);
+  }
+}
+
+@media (width > 640px) and (pointer: coarse) {
+  .address .input[data-size] {
+    min-height: max(
+      calc(
+        var(--full-page-control-height, var(--space-target-touch)) -
+          var(--space-border) * 2
+      ),
+      1lh
+    );
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .address {
+    transition: none;
+  }
+}
+
+:global(:root[data-motion="reduce"]) .address {
+  transition: none;
+}

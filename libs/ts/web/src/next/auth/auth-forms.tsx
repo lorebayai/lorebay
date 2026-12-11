@@ -1,10 +1,22 @@
 "use client";
 
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type SubmitEvent,
+} from "react";
 
-import type { AccountNotice } from "../../views/account/accounts/sign-up/account-parts";
+import type {
+  AccountBusy,
+  AccountNotice,
+} from "../../views/account/accounts/sign-up/account-parts";
 import type { AccountEntry } from "../../views/account/accounts/sign-up/entry-context";
-import { retryMessage } from "../../views/account/accounts/sign-up/account-validation";
+import {
+  retryMessage,
+  securityCheckMessage,
+} from "../../views/account/accounts/sign-up/account-validation";
 import type { AuthState } from "./auth-action";
 import { useStripCode } from "./use-auth-submission";
 
@@ -30,15 +42,67 @@ export function DocumentContinuation({
   ) : null;
 }
 
+/** True for a refused security check once a newer check has failed; `outdated` is what `BotCheck` gave `onFail`. */
+export function refusalOutdated(
+  result: AuthState<unknown, unknown> | null,
+  outdated: unknown,
+) {
+  return (
+    result === outdated &&
+    result?.ok === false &&
+    result.code === "bot_check.failed"
+  );
+}
+
 export function refusalNotice(
   result: AuthState<unknown, unknown> | null,
+  outdated?: unknown,
 ): AccountNotice | undefined {
   if (!result || result.ok || result.fields) return undefined;
-  if (result.code === "bot_check.failed" && !result.detail)
-    return {
-      message: "We couldn’t finish the security check. Your details are kept.",
-    };
-  return { message: result.detail ?? retryMessage };
+  if (refusalOutdated(result, outdated)) return undefined;
+  return {
+    message:
+      result.detail ??
+      (result.code === "bot_check.failed"
+        ? securityCheckMessage
+        : retryMessage),
+  };
+}
+
+/** Names the pending action, so only the button that started it shows progress. */
+export function usePressedAction({
+  pending,
+  onSubmit,
+}: {
+  pending: boolean;
+  onSubmit: (event: SubmitEvent<HTMLFormElement>) => void;
+}) {
+  const [pressed, setPressed] = useState<AccountBusy>("submit");
+  return {
+    busy: pending ? pressed : undefined,
+    onSubmit: (event: SubmitEvent<HTMLFormElement>) => {
+      onSubmit(event);
+      if (!event.defaultPrevented) setPressed(pressedAction(event));
+    },
+  };
+}
+
+function pressedAction({
+  currentTarget,
+  nativeEvent,
+}: SubmitEvent<HTMLFormElement>): AccountBusy {
+  const form = new FormData(currentTarget, nativeEvent.submitter);
+  const provider = form.get("provider");
+  if (typeof provider === "string") return { provider };
+  switch (form.get("intent")) {
+    case "email_link":
+      return "email-link";
+    case "resend":
+    case "resend_email_link":
+      return "resend";
+    default:
+      return "submit";
+  }
 }
 
 export function HiddenFields({

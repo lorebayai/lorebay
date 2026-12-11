@@ -10,10 +10,10 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::AuthState;
+use crate::OrgRole;
 use crate::domain::access::AccessError;
 use crate::domain::account_change::read_personal_slug;
 use crate::domain::account_deletion::refuse_deleted_account;
-use crate::domain::people_admin::OrgRole;
 use crate::domain::primary_key;
 use crate::domain::write::{PreparedWrite, finish_write};
 use crate::entity::account_person;
@@ -104,6 +104,7 @@ pub async fn create_org(state: &AuthState, org: NewOrg) -> Result<CreatedOrg, Cr
     let tenant_id = primary_key();
     let person_id = primary_key();
     let caller = Caller {
+        org_role: Some(OrgRole::Admin),
         person_id: person_id.to_string(),
         agent_name: None,
         tenant_id: tenant_id.to_string(),

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { VerbCount } from "@lorebay/ui/verb-counts";
-import type { FilterField, FilterSelections } from "@lorebay/ui/filter-bar";
+import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import type { ProvenanceSegment } from "@lorebay/ui/provenance-line";
 import type {
@@ -33,9 +33,18 @@ export type InboxSelection = {
 export type InboxWriteRetry = {
   id: string;
   key: string;
+  /** What the person tried, such as "Mark all read". */
+  action: string;
   detail: string;
   run: () => void;
   disabled?: boolean;
+  /** This write is being sent again. */
+  sending?: boolean;
+};
+export type InboxWriteReceipt = {
+  row: string;
+  message: string;
+  refused: boolean;
 };
 export type InboxStatus =
   "ready" | "loading" | "list-error" | "stale" | "no-access";
@@ -102,9 +111,7 @@ interface InboxContentProps {
     alsoDecide?: number;
     resolved?: number;
   };
-  filterFields?: readonly FilterField[];
   filterChoices?: readonly InboxFilterChoices[];
-  filterCount?: (filters: FilterSelections) => number;
   /** The newest visible update code, in the caller’s authorized order. */
   markThrough?: string;
   shortcutsEnabled?: boolean;
@@ -136,6 +143,9 @@ interface InboxContentProps {
   >;
   focusRetry?: { id: string; run: () => void; detail?: string };
   writeRetries?: readonly InboxWriteRetry[];
+  /** Why the list on screen is an earlier read. */
+  readError?: string;
+  receipt?: InboxWriteReceipt;
   recordDialog?: { id: string; content: ReactNode };
   detailNavigation?: { id: string; value: RouteNavigation };
   history?: Readonly<Record<string, readonly Activity[] | undefined>>;

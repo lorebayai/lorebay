@@ -1,6 +1,8 @@
 import { z } from "zod";
 
 export const passwordRule = "Use at least 12 characters.";
+export const usernameRule =
+  "Use 3 to 63 lowercase letters, numbers or hyphens. Start and end with a letter or number.";
 export const samePasswordMessage =
   "Choose a password you don't use here already.";
 
@@ -32,3 +34,5 @@ export const signUpInput = z.object({
 });
 
 export const retryMessage = "Try again in a minute.";
+export const securityCheckMessage =
+  "We couldn’t finish the security check. Your details are kept.";

@@ -11,6 +11,7 @@ use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 mod agent_files;
 mod body_errors;
 mod filters;
+mod idempotency;
 mod knowledge;
 mod person_requests;
 mod task_lifecycle;

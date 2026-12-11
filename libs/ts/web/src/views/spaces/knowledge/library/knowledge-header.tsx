@@ -228,7 +228,7 @@ export function KnowledgeHeader({
         )}
         {!desktopSpacePage && status}
       </header>
-      {facts && <div className={styles.phoneFacts}>{facts}</div>}
+      {facts}
       {phone && searchable && !blocked && (
         <div
           id={searchId}

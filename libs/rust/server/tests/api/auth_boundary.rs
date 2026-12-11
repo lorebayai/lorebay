@@ -685,6 +685,7 @@ async fn sync_people_forwards_add_remove_and_restore_records_with_original_effec
             tenant_id: tenant.clone(),
             agent_name: None,
             tenant_kind: TenantKind::Org,
+            org_role: Some(lorebay_core::OrgRole::Member),
         };
         let space = create_space_as_owner(
             &auth.library,
@@ -1391,6 +1392,7 @@ async fn sync_people_removes_by_link_and_restores_the_linked_person_among_userna
             tenant_id: tenant.clone(),
             agent_name: None,
             tenant_kind: TenantKind::Org,
+            org_role: Some(lorebay_core::OrgRole::Member),
         };
         let space = create_space_as_owner(
             &auth.library,
@@ -2253,6 +2255,14 @@ async fn assert_authorization_removal(
 struct DenyCreateCliSignIn;
 
 impl CallerPolicy for DenyCreateCliSignIn {
+    fn permissions<'a>(
+        &'a self,
+        transaction: &'a sea_orm::DatabaseTransaction,
+        caller: &'a lorebay_core::Caller,
+    ) -> BoxFuture<'a, anyhow::Result<Vec<String>>> {
+        lorebay_core::AllowAll.permissions(transaction, caller)
+    }
+
     fn allow<'a>(
         &'a self,
         _transaction: &'a sea_orm::DatabaseTransaction,

@@ -8,7 +8,7 @@ use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
 use lorebay_core::{
     Allowance, AuditLog, CallContext, CallOperation, Caller, CallerError, CallerPolicy,
-    CreatedTask, LibraryState, MemberAddition, NewSpace, NewTenant, Person, PersonChange,
+    CreatedTask, LibraryState, MemberAddition, NewSpace, NewTenant, OrgRole, Person, PersonChange,
     PersonDetails, PersonError, Refusal, RefusalKind, RoleChange, SpaceChanges, SpaceError,
     SpaceRole, Tenant, TenantDetails, TenantError, TenantInputError, TenantKind, TenantSlug, Write,
     WriteOperation, WriteScope, add_person, add_space_member, change_person, change_person_as,
@@ -729,6 +729,14 @@ struct PersonWritePolicy {
 }
 
 impl CallerPolicy for PersonWritePolicy {
+    fn permissions<'a>(
+        &'a self,
+        transaction: &'a sea_orm::DatabaseTransaction,
+        caller: &'a lorebay_core::Caller,
+    ) -> BoxFuture<'a, anyhow::Result<Vec<String>>> {
+        lorebay_core::AllowAll.permissions(transaction, caller)
+    }
+
     fn allow<'a>(
         &'a self,
         _transaction: &'a sea_orm::DatabaseTransaction,
@@ -962,6 +970,7 @@ async fn assert_leaving_person_record(state: &LibraryState, records: &super::hel
         agent_name: None,
         tenant_id: TENANT_ID.to_owned(),
         tenant_kind: TenantKind::Org,
+        org_role: Some(lorebay_core::OrgRole::Member),
     };
     let left = state
         .run_write(async |write| remove_person_as(write, &second_caller, &second_id).await)
@@ -2155,5 +2164,235 @@ async fn assert_restored_person_has_no_membership(
     let space = resolve_space(&transaction, &fixture.person, SPACE).await?;
     assert_eq!(read_role(&transaction, bob, &space.id).await?, None);
     transaction.commit().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn namespace_read_returns_role_permissions_and_hides_other_tenants() {
+    with_postgres(async |fixture| namespace_defaults(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| namespace_defaults(fixture).await.unwrap()).await;
+}
+
+async fn namespace_defaults(fixture: &Fixture) -> anyhow::Result<()> {
+    for (role, expected) in [
+        (
+            OrgRole::Admin,
+            vec![
+                "read_tenant",
+                "manage_tenant",
+                "manage_members",
+                "manage_agents",
+                "read_audit_log",
+                "export_org",
+                "read_content",
+                "write_content",
+            ],
+        ),
+        (
+            OrgRole::Member,
+            vec!["read_tenant", "read_content", "write_content"],
+        ),
+    ] {
+        for original in [&fixture.person, &fixture.agent] {
+            let caller = Caller {
+                org_role: Some(role),
+                ..original.clone()
+            };
+            let namespace = read_namespace(&fixture.state, &caller, SPACE).await?;
+            assert_eq!(namespace.id, TENANT_ID);
+            assert_eq!(namespace.slug, SPACE);
+            assert_eq!(namespace.name, "Team");
+            assert_eq!(namespace.kind, TenantKind::Org);
+            assert_eq!(namespace.address, "http://localhost/team");
+            assert_eq!(namespace.role, Some(role));
+            assert_namespace_permissions(&namespace.permissions, &expected);
+        }
+    }
+    namespace_personal(fixture).await
+}
+
+async fn namespace_personal(fixture: &Fixture) -> anyhow::Result<()> {
+    create(fixture, FIRST_TENANT_ID, "Alex", "alex-own").await?;
+    let person_id = Uuid::now_v7().to_string();
+    add_identity(
+        &fixture.state,
+        FIRST_TENANT_ID,
+        TenantKind::Personal,
+        &person_id,
+    )
+    .await?;
+    let personal = Caller {
+        person_id,
+        tenant_id: FIRST_TENANT_ID.into(),
+        tenant_kind: TenantKind::Personal,
+        org_role: None,
+        ..fixture.person.clone()
+    };
+    let namespace = read_namespace(&fixture.state, &personal, "alex-own").await?;
+    assert_eq!(namespace.id, FIRST_TENANT_ID);
+    assert_eq!(namespace.slug, "alex-own");
+    assert_eq!(namespace.name, "Alex");
+    assert_eq!(namespace.kind, TenantKind::Personal);
+    assert_eq!(namespace.address, "http://localhost/alex-own");
+    assert_eq!(namespace.role, None);
+    assert_namespace_permissions(
+        &namespace.permissions,
+        &[
+            "read_tenant",
+            "manage_agents",
+            "read_content",
+            "write_content",
+        ],
+    );
+    namespace_hidden(fixture).await
+}
+
+async fn namespace_hidden(fixture: &Fixture) -> anyhow::Result<()> {
+    for slug in ["alex-own", "unknown"] {
+        assert!(matches!(
+            read_namespace(&fixture.state, &fixture.person, slug).await,
+            Err(TenantError::NotFound)
+        ));
+    }
+    let missing = Caller {
+        org_role: None,
+        ..fixture.person.clone()
+    };
+    assert!(matches!(
+        read_namespace(&fixture.state, &missing, SPACE).await,
+        Err(TenantError::Internal(_))
+    ));
+    fixture
+        .state
+        .run_write(async |write| remove_person(write, TENANT_ID, PERSON_ID).await)
+        .await?;
+    assert!(matches!(
+        read_namespace(&fixture.state, &fixture.person, SPACE).await,
+        Err(TenantError::NotFound)
+    ));
+    fixture
+        .state
+        .run_write(async |write| {
+            add_person(
+                write,
+                TENANT_ID,
+                TenantKind::Org,
+                PERSON_ID,
+                PersonDetails::new("alice".into(), "alice".into())?,
+            )
+            .await
+        })
+        .await?;
+    assert_eq!(
+        read_namespace(&fixture.state, &fixture.person, SPACE)
+            .await?
+            .id,
+        TENANT_ID
+    );
+    fixture
+        .state
+        .run_write(async |write| {
+            delete_tenant(write, None, TENANT_ID, TenantKind::Org, &fixture.registry).await
+        })
+        .await?;
+    assert!(matches!(
+        read_namespace(&fixture.state, &fixture.person, SPACE).await,
+        Err(TenantError::NotFound)
+    ));
+    Ok(())
+}
+
+fn assert_namespace_permissions(actual: &[String], expected: &[&str]) {
+    let mut actual: Vec<_> = actual.iter().map(String::as_str).collect();
+    let mut expected = expected.to_vec();
+    actual.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(actual, expected);
+}
+
+#[derive(Default)]
+struct NamespacePolicy {
+    refused: AtomicBool,
+    fail_projection: AtomicBool,
+}
+
+impl CallerPolicy for NamespacePolicy {
+    fn allow<'a>(
+        &'a self,
+        _transaction: &'a sea_orm::DatabaseTransaction,
+        _call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
+        ready(Ok(if self.refused.load(Ordering::SeqCst) {
+            Allowance::Refused(
+                Refusal::builder()
+                    .kind(RefusalKind::Rule)
+                    .code("test.namespace_refused")
+                    .sentence("This namespace read is refused.")
+                    .build(),
+            )
+        } else {
+            Allowance::Allowed
+        }))
+        .boxed()
+    }
+
+    fn permissions<'a>(
+        &'a self,
+        _transaction: &'a sea_orm::DatabaseTransaction,
+        _caller: &'a Caller,
+    ) -> BoxFuture<'a, anyhow::Result<Vec<String>>> {
+        ready(if self.fail_projection.load(Ordering::SeqCst) {
+            Err(anyhow::anyhow!("namespace projection failed"))
+        } else {
+            Ok(vec![
+                "read_tenant".into(),
+                "read_content".into(),
+                "test.review".into(),
+            ])
+        })
+        .boxed()
+    }
+}
+
+#[tokio::test]
+async fn namespace_read_preserves_host_permissions_and_refusals() {
+    with_postgres(async |fixture| namespace_policy(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| namespace_policy(fixture).await.unwrap()).await;
+}
+
+async fn namespace_policy(fixture: &Fixture) -> anyhow::Result<()> {
+    let policy = Arc::new(NamespacePolicy::default());
+    let state = fixture.state_with(Gates {
+        caller_policy: Some(policy.clone()),
+        ..Gates::default()
+    });
+    let caller = Caller {
+        org_role: Some(OrgRole::Admin),
+        ..fixture.person.clone()
+    };
+    let namespace = read_namespace(&state, &caller, SPACE).await?;
+    assert_eq!(namespace.role, Some(OrgRole::Admin));
+    assert_namespace_permissions(
+        &namespace.permissions,
+        &["read_tenant", "read_content", "test.review"],
+    );
+    let missing = Caller {
+        org_role: None,
+        ..caller.clone()
+    };
+    assert!(matches!(
+        read_namespace(&state, &missing, SPACE).await,
+        Err(TenantError::Internal(_))
+    ));
+    policy.fail_projection.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        read_namespace(&state, &caller, SPACE).await,
+        Err(TenantError::Internal(_))
+    ));
+    policy.refused.store(true, Ordering::SeqCst);
+    let Err(refused) = read_namespace(&state, &caller, SPACE).await else {
+        anyhow::bail!("expected namespace policy refusal");
+    };
+    assert_eq!(refused.code(), "test.namespace_refused");
     Ok(())
 }

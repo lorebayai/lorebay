@@ -18,14 +18,15 @@ use crate::repository::{
 };
 use crate::{
     CallTarget, Caller, LibraryState, Membership, MembershipPage, MembershipPosition,
-    OperationHandle, Write, WriteOperation, read_memberships,
+    OperationHandle, Write, WriteOperation, read_memberships, space_of_target,
 };
 
 use super::CallerError;
 use super::id::primary_key;
 use super::pagination::{Page, PageOptions, PageSizeError};
 use super::space_access::{
-    AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceReference, SpaceRole, check_space,
+    AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceReference, SpaceRole, WRITE_ROLES,
+    check_space,
 };
 use super::space_slug::{
     SETTINGS_SLUG, checked_slug, claim_space_slug, rename_space_slug, slug_from_name,
@@ -370,6 +371,30 @@ pub async fn change_space(
         caller_person,
     )
         .into())
+}
+
+/// Authorizes the repeat of a committed write as the write itself, without running it: the caller policy, then a role that writes in the target's space.
+/// It asks no Entitlements, which the first run already passed, and lets a target in no space the caller is in pass, since the read that answers the repeat refuses it.
+pub async fn authorize_repeat(
+    state: &LibraryState,
+    caller: &Caller,
+    operation: WriteOperation,
+    target: CallTarget<'_>,
+) -> Result<(), SpaceError> {
+    state
+        .run_read(caller, operation, target, async |handle| {
+            let space = match target {
+                CallTarget::Space(space) => Some(space.to_owned()),
+                _ => space_of_target(handle.transaction(), caller, target)
+                    .await?
+                    .map(|space| space.id),
+            };
+            if let Some(space) = space {
+                check_space(OperationAccess::Read(handle), caller, &space, WRITE_ROLES).await?;
+            }
+            Ok(())
+        })
+        .await
 }
 
 async fn lock_space(

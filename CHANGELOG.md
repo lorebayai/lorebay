@@ -8,6 +8,8 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Namespace reads return the canonical web address, the caller's org role
+  (null for Personal), and permissions supplied by the caller policy.
 - With the `serve` role, `GET /openapi.json` on Internal serves the full
   OpenAPI document merged from the Web API and auth documents. While
   `api_reference` is released, `GET <api base>/v1/openapi.json` on Public
@@ -107,6 +109,17 @@ that depends on a crate under `libs/rust/` can observe.
   requires a four-digit UTC year and a time within the past 24 hours or up to
   60 seconds ahead. A live recorded session keeps its original sign-in and
   new-device values. Ended and idle-expired sessions return `session.ended`.
+- MCP tools that write (`add_checkpoint`, `claim_task`, `create_request`,
+  `create_task`, `release_task`, `revise_request`, `update_task` and
+  `upload_file`) take an optional `idempotency_key`, any UUID. The same call
+  with the same key writes once for 30 days and answers the first write's
+  records as they stand, if the agent may still write there. A key belongs to
+  the agent, whichever sign-in it uses. Another tool or other arguments answer
+  `idempotency.key_reused`, and a value that isn't a UUID answers
+  `validation.failed`. A key older than 30 days answers `idempotency.key_expired`
+  while the server still holds it. Once the server removes the key, the same
+  call writes again. A call that overlaps the first can return the saved answer,
+  `idempotency.in_progress` or, on SQLite, `server.timeout`.
 
 ### Changed
 
@@ -456,6 +469,11 @@ that depends on a crate under `libs/rust/` can observe.
   `default_consent_pages` and `AuthState.consent_pages`; OAuth routes no
   longer serve consent HTML. `lorebay-server` removes the `consent_pages`
   builder setter and forwards the unchanged consent path to the web process.
+- **Breaking:** Core callers carry `org_role`, `LibrarySettings` requires
+  `web_base`, and `CallerPolicy::permissions` supplies namespace permissions
+  in the read transaction. `Namespace` includes `address`, `role` and
+  `permissions`. `OrgRole` lives in Core and remains re-exported by auth;
+  verified person and agent callers carry their linked org role.
 - `lorebay_web_api::openapi()` and `lorebay_auth::openapi()` return the
   crates' OpenAPI documents with a bearer security scheme. Hosts can use
   `lorebay_http::set_openapi_bearer_auth` to apply the same document default.
@@ -1941,6 +1959,19 @@ Version 0.1.0, the first version, not yet tagged.
   change. Practice 1 passes the space's ID to the tools. Practice 5 no longer
   lists upload and download addresses as secrets, since they carry no
   credential. Practice 6 uploads with `upload_file`.
+- `lorebay-core` adds `authorize_repeat`, `read_checkpoint`,
+  `read_started_agent_file` with `StartedAgentFile`, `decode_task_id` and
+  `encode_task_id`, makes `LibraryState::run_server_read` public, and splits
+  `report_agent_file` into `prepare_agent_file_report`, which answers a
+  `PreparedReport`, and `complete_agent_file`.
+- **Breaking:** `CheckpointAdded` gains `id`, which no answer shows.
+- `lorebay-http` adds `IdempotencyKey::parse_any`, for a key that may be any
+  UUID, `IdempotencyCaller::agent`, for an agent known by its person and its
+  name, and `find_outcome`, which looks a key up without claiming it.
+- **Breaking:** Agent practice 9, which a product's skill restates, changes.
+  Each write gets a new `idempotency_key`, and a write with no answer or a
+  server error is repeated once with it before the server counts as
+  unreachable, or again after `idempotency.in_progress`.
 
 ## 0.1.4
 

@@ -2,8 +2,6 @@
 
 import { Button } from "@lorebay/ui/button";
 import type { SignInProviderLogo } from "@lorebay/ui/oauth-buttons";
-import { FocusedPageLead } from "@lorebay/ui/focused-page";
-import { Link } from "@lorebay/ui/link";
 import {
   useSyncExternalStore,
   useId,
@@ -12,22 +10,26 @@ import {
   type ReactNode,
 } from "react";
 import { isReservedRoot } from "../../../../routes/reserved";
+import { EmailAddress } from "../../../../shell/dialog-parts";
 import {
   AccountAuthPanel,
   AccountForm,
   AccountLink,
-  accountOfflineMessage,
   AccountPasswordField,
   AccountProviders,
   AccountTextField,
   providerRefusalNotice,
+  UsernameSuggestion,
   type AccountBusy,
   type AccountFormControls,
   type AccountMethods,
   type AccountNotice,
   type AccountProvider,
+  type AuthChallenge,
   type ProviderRefusal,
 } from "./account-parts";
+import parts from "./account-parts.module.css";
+import { usernameRule } from "./account-validation";
 import type { AccountEntry } from "./entry-context";
 
 export type SignUpDraft = {
@@ -36,11 +38,6 @@ export type SignUpDraft = {
   password: string;
   username?: string;
   timeZone?: string;
-};
-
-export type AuthChallenge = {
-  state: "failed" | "checking" | "ready";
-  onRetry: () => void;
 };
 
 export type SignUpViewProps = {
@@ -109,7 +106,7 @@ export function SignUpView({
   offline,
   busy,
   challenge,
-  notice: suppliedNotice,
+  notice,
   signInHref,
   onSignIn,
   onSubmit,
@@ -143,37 +140,23 @@ export function SignUpView({
     () => "",
   );
   const timeZone = editedTimeZone ?? initialDraft?.timeZone ?? deviceTimeZone;
+  const askTimeZone =
+    errors?.timeZone !== undefined || editedTimeZone !== undefined;
+  const timeZoneField = (
+    <AccountTextField
+      label="Time zone"
+      name="timeZone"
+      autoComplete="off"
+      value={timeZone}
+      hint="Use a time zone like Europe/Berlin or UTC."
+      error={errors?.timeZone}
+      readOnly={busy !== undefined}
+      onChange={setTimeZone}
+    />
+  );
 
   const currentEntry = { ...entry, email };
-  const checking = challenge?.state === "checking";
-  const needsCheck = challenge && challenge.state !== "ready";
   const refusalNotice = refusal && providerRefusalNotice(refusal);
-  const providerMessage = offline
-    ? accountOfflineMessage
-    : refusalNotice?.message;
-  const notice = needsCheck
-    ? {
-        message: (
-          <>
-            <span>
-              We couldn’t finish the security check. Your details are kept.
-            </span>{" "}
-            <AccountLink
-              onClick={challenge.onRetry}
-              disabled={checking || busy !== undefined || offline}
-            >
-              Try again
-            </AccountLink>
-            {providerMessage && (
-              <>
-                <br />
-                {providerMessage}
-              </>
-            )}
-          </>
-        ),
-      }
-    : (refusalNotice ?? suppliedNotice);
   const closed =
     signUp === "closed" || (signUp === "invite_only" && !setupLink);
   const cannotSubmit = offline || busy !== undefined;
@@ -181,11 +164,16 @@ export function SignUpView({
   const emailOnly = methods.emailLink && !passwordForm && !onHostedStart;
   const showForm =
     !closed && (passwordForm || methods.emailLink || onHostedStart);
-  let lead: string | undefined;
+  let lead: ReactNode;
   if (closed)
     lead = "Sign-up on this server is open only to people its admins let in.";
   else if (setupLink?.addressFor)
-    lead = `Sign up with ${setupLink.addressFor}, the email address this setup link was made for.`;
+    lead = (
+      <>
+        Sign up with <EmailAddress address={setupLink.addressFor} />, the email
+        address this setup link was made for.
+      </>
+    );
   else if (setupLink?.namesAddress)
     lead = "Sign up with the email address this setup link was made for.";
   else if (setupLink?.org) lead = `Sign up to join ${setupLink.org}.`;
@@ -193,33 +181,29 @@ export function SignUpView({
   return (
     <AccountAuthPanel
       title="Create your Lorebay account"
-      description={lead && <FocusedPageLead>{lead}</FocusedPageLead>}
-      notice={closed ? undefined : notice}
+      description={lead}
+      notice={closed ? undefined : (refusalNotice ?? notice)}
       before={signUpNotice}
-      noticeBeforeProviders={needsCheck || refusal?.kind === "allowlist"}
+      noticeBeforeProviders={refusal?.kind === "allowlist"}
       errors={errors}
-      offline={closed || needsCheck ? undefined : offline}
-      busy={checking ? "submit" : busy}
+      offline={closed ? undefined : offline}
+      busy={busy}
+      challenge={closed ? undefined : challenge}
       submitLabel={emailOnly ? "Email me a sign-in link" : "Create account"}
       submitIntent={emailOnly ? "email-link" : "submit"}
       submitDisabled={emailOnly && !onEmailLink && !controls}
       controls={controls}
       formId={mainFormId}
       loadingLabel={
-        checking
-          ? "Checking…"
-          : emailOnly
-            ? "Sending the link…"
-            : onHostedStart
-              ? "Opening…"
-              : "Creating your account…"
+        emailOnly
+          ? "Sending the link…"
+          : onHostedStart
+            ? "Opening…"
+            : "Creating your account…"
       }
       onSubmit={
         showForm
           ? () => {
-              if (cannotSubmit) return;
-              if (challenge?.state === "failed") challenge.onRetry();
-              if (needsCheck) return;
               if (onHostedStart) onHostedStart({ returnTo: entry?.returnTo });
               else if (passwordForm)
                 onSubmit(
@@ -241,7 +225,7 @@ export function SignUpView({
             choices={providers}
             form={providerForm}
             logos={providerLogos}
-            busy={needsCheck && busy === "submit" ? undefined : busy}
+            busy={busy}
             disabled={offline}
             divider={Boolean(showForm || methods.passkey)}
             onPick={(provider) => {
@@ -336,9 +320,6 @@ export function SignUpView({
         )
       }
     >
-      {controls && passwordForm && usernameChoice?.suggestion && (
-        <button type="submit" hidden disabled={cannotSubmit} />
-      )}
       {passwordForm && (
         <AccountTextField
           label="Name"
@@ -379,48 +360,40 @@ export function SignUpView({
       )}
       {passwordForm && usernameChoice && (
         <>
-          <AccountTextField
-            label="Username"
-            name="username"
-            autoComplete="username"
-            value={username}
-            error={errors?.username}
-            readOnly={busy !== undefined}
-            onChange={(value) => {
-              chosenUsername.current = true;
-              setUsername(value);
-            }}
-          />
-          {usernameChoice.suggestion && (
-            <Link
-              render={
-                <button
-                  type={controls ? "submit" : "button"}
-                  name={controls ? "intent" : undefined}
-                  value={controls ? "use_suggestion" : undefined}
-                  formNoValidate={controls ? true : undefined}
-                  disabled={cannotSubmit}
-                />
-              }
-              onClick={(event) => {
-                event.preventDefault();
+          <div className={parts.usernameGroup}>
+            <AccountTextField
+              label="Username"
+              name="username"
+              autoComplete="username"
+              value={username}
+              hint={usernameRule}
+              error={errors?.username}
+              readOnly={busy !== undefined}
+              onChange={(value) => {
                 chosenUsername.current = true;
-                setUsername(usernameChoice.suggestion ?? "");
+                setUsername(value);
               }}
-            >
-              Use {usernameChoice.suggestion}
-            </Link>
+            />
+            {usernameChoice.suggestion && (
+              <UsernameSuggestion
+                suggestion={usernameChoice.suggestion}
+                name={controls && "intent"}
+                value={controls && "use_suggestion"}
+                disabled={cannotSubmit}
+                onUse={() => {
+                  chosenUsername.current = true;
+                  setUsername(usernameChoice.suggestion ?? "");
+                }}
+              />
+            )}
+          </div>
+          {askTimeZone ? (
+            timeZoneField
+          ) : deviceTimeZone ? (
+            <input type="hidden" name="timeZone" value={timeZone} />
+          ) : (
+            <noscript>{timeZoneField}</noscript>
           )}
-          <AccountTextField
-            label="Time zone"
-            name="timeZone"
-            autoComplete="off"
-            value={timeZone}
-            hint="Use a time zone like Europe/Berlin or UTC."
-            error={errors?.timeZone}
-            readOnly={busy !== undefined}
-            onChange={setTimeZone}
-          />
         </>
       )}
       {passwordForm &&
@@ -438,19 +411,6 @@ export function SignUpView({
           ),
         )}
       {challengeField}
-      {challenge && (
-        <p
-          role="status"
-          style={{
-            font: "var(--type-body-sm)",
-            margin: 0,
-            position: challenge.state === "ready" ? undefined : "absolute",
-          }}
-        >
-          {challenge.state === "ready" &&
-            "Security check ready. Your details are kept."}
-        </p>
-      )}
     </AccountAuthPanel>
   );
 }

@@ -23,11 +23,11 @@ import {
 } from "../../../spaces/requests/waiting-on-you/request-detail";
 import { ActivityDetail } from "./all";
 import { isOpenRequest, type Activity } from "./activity";
+import { FailedWrites } from "./failed-writes";
 import {
   requestWords,
   type InboxDecisionBinding,
   type InboxViewProps,
-  type InboxWriteRetry,
 } from "./inbox-model";
 import { requestActor } from "./waiting-list";
 import css from "./inbox-view.module.css";
@@ -73,25 +73,12 @@ export function receiptOf(
   };
 }
 
-export function WriteRetryNotices({
-  retries,
-}: {
-  retries?: readonly InboxWriteRetry[];
-}) {
-  return retries?.map((retry) => (
-    <Notice key={retry.key} tone="danger" role="alert">
-      {retry.detail}{" "}
-      <Button size="sm" onClick={retry.run} disabled={retry.disabled}>
-        Try again
-      </Button>
-    </Notice>
-  ));
-}
-
 export function InboxRecord({
   view,
   request,
   activity,
+  foldChild,
+  onFoldChildChange,
   answerScope,
   focusPane,
   viewed,
@@ -108,6 +95,8 @@ export function InboxRecord({
   view: InboxViewProps;
   request?: Request;
   activity?: Activity;
+  foldChild?: Request;
+  onFoldChildChange: (id?: string) => void;
   answerScope: RefObject<HTMLElement | null>;
   focusPane: () => void;
   viewed: Readonly<Record<string, readonly string[]>>;
@@ -136,7 +125,6 @@ export function InboxRecord({
   const [mode, setMode] = useState<ManagementMode>(
     view.initiallyManage ?? "menu",
   );
-  const [foldId, setFoldId] = useState<string>();
   const [lastEditor, setLastEditor] = useState<{
     read: object;
     callbacks: NonNullable<InboxViewProps["decisions"]>[string];
@@ -146,6 +134,7 @@ export function InboxRecord({
   }>();
   const { phone, actors, spaces, readTime } = view;
   const detailId = request?.id ?? activity?.id;
+  const current = foldChild ?? request;
   const navigation =
     view.detailNavigation && view.detailNavigation.id === detailId
       ? {
@@ -153,12 +142,21 @@ export function InboxRecord({
           onNavigate: view.navigation.onNavigate,
         }
       : view.navigation;
-  const writeRetries = view.writeRetries?.filter(({ id }) => id === detailId);
+  const writeRetries = view.writeRetries?.filter(
+    ({ id }) => id === (current?.id ?? activity?.id),
+  );
   const retry = view.focusRetry?.id === detailId ? view.focusRetry : undefined;
   const focusRetry = retry && (
-    <Button size="sm" onClick={retry.run}>
-      Try again
-    </Button>
+    <>
+      {retry.detail && (
+        <Notice tone="danger" role="alert">
+          {retry.detail}
+        </Notice>
+      )}
+      <Button size="sm" onClick={retry.run}>
+        Try again
+      </Button>
+    </>
   );
   const readAction =
     phone &&
@@ -175,9 +173,8 @@ export function InboxRecord({
       : undefined;
 
   function openFoldChild(id?: string) {
-    setFoldId(id);
+    onFoldChildChange(id);
     setMode("menu");
-    focusPane();
   }
 
   const takeBackAction = activity && takeBack(activity);
@@ -191,7 +188,8 @@ export function InboxRecord({
       takeBack(activity, true),
     );
 
-  if (!request)
+  const error = detailId && view.errors?.[detailId];
+  if (!current)
     return (
       activity && (
         <ActivityDetail
@@ -203,15 +201,19 @@ export function InboxRecord({
           readAction={readAction}
           navigation={navigation}
           receipt={
-            (retry || receipt || Boolean(writeRetries?.length)) && (
+            (retry || receipt || error || Boolean(writeRetries?.length)) && (
               <>
-                {retry?.detail && (
+                {error && (
                   <Notice tone="danger" role="alert">
-                    {retry.detail}
+                    {error}
                   </Notice>
                 )}
                 {focusRetry}
-                <WriteRetryNotices retries={writeRetries} />
+                <FailedWrites
+                  retries={writeRetries}
+                  phoneRecord={phone}
+                  returnFocus={focusPane}
+                />
                 {receipt && (
                   <OutcomeLine
                     words={receipt.words}
@@ -226,7 +228,6 @@ export function InboxRecord({
       )
     );
 
-  const current = request.fold?.find(({ id }) => id === foldId) ?? request;
   const { id } = current;
   const targetSpace = spaces[current.target.spaceId];
   const space = targetSpace && {
@@ -403,7 +404,7 @@ export function InboxRecord({
       if (suspended || !transfer) return;
       writeManagement(current, "transfer", person, reason, () => {
         if (transfer.intent === "reassign") return;
-        if (foldId) openFoldChild();
+        if (foldChild) openFoldChild();
         else next(id);
       });
     },
@@ -435,6 +436,11 @@ export function InboxRecord({
   const detailRequest = knowledgeDraft
     ? { ...current, review: knowledgeDraft }
     : current;
+  const refusal = view.errors?.[id];
+  const knowledgeRefusal =
+    detailRequest.changes && !detailRequest.review && !detailRequest.reviewError
+      ? refusal
+      : undefined;
   return (
     <>
       <RequestDetail
@@ -451,7 +457,7 @@ export function InboxRecord({
         chatHint={view.chatHints?.[id]}
         details={view.inboxPaneDetails?.[id]}
         back={
-          foldId && (
+          foldChild && (
             <Button
               size="sm"
               variant="ghost"
@@ -467,16 +473,23 @@ export function InboxRecord({
           managed && !suspended && <RequestManagementMenu {...management} />
         }
         actionOverride={reassigning ? undefined : form || undefined}
-        error={
-          writeRetries?.some((retry) => retry.detail === view.errors?.[id])
-            ? undefined
-            : view.errors?.[id]
-        }
+        error={knowledgeRefusal ? undefined : refusal}
         phone={phone}
         offline={view.offline}
         recovery={
-          Boolean(writeRetries?.length) && (
-            <WriteRetryNotices retries={writeRetries} />
+          (knowledgeRefusal || Boolean(writeRetries?.length)) && (
+            <>
+              {knowledgeRefusal && (
+                <Notice tone="danger" role="alert">
+                  {knowledgeRefusal}
+                </Notice>
+              )}
+              <FailedWrites
+                retries={writeRetries}
+                phoneRecord={phone}
+                returnFocus={focusPane}
+              />
+            </>
           )
         }
         afterActions={

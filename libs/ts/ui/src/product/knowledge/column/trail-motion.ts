@@ -4,13 +4,22 @@ import { useLayoutEffect, useRef, type RefObject } from "react";
 
 type Snapshot = {
   direction: -1 | 1;
-  tracks: Map<string, { left: number; spine: boolean }>;
+  tracks: Map<string, { start: number; spine: boolean }>;
 };
 
 function tracks(container: HTMLElement) {
   return Array.from(
     container.querySelectorAll<HTMLElement>("[data-trail-track]"),
   );
+}
+
+function isRtl(container: HTMLElement) {
+  return getComputedStyle(container).direction === "rtl";
+}
+
+function startEdge(track: HTMLElement, rtl: boolean) {
+  const { left, right } = track.getBoundingClientRect();
+  return rtl ? right : left;
 }
 
 export function useTrailMotion(
@@ -33,7 +42,7 @@ export function useTrailMotion(
               tracks(container).map((track) => [
                 track.getAttribute("data-trail-track") ?? "",
                 {
-                  left: track.getBoundingClientRect().left,
+                  start: startEdge(track, isRtl(container)),
                   spine: track.hasAttribute("data-spine"),
                 },
               ]),
@@ -49,21 +58,26 @@ export function useTrailMotion(
     const before = snapshot.current;
     snapshot.current = undefined;
     if (!container || !before) return;
+    const rtl = isRtl(container);
     for (const track of tracks(container)) {
       const key = track.getAttribute("data-trail-track") ?? "";
       const prior = before.tracks.get(key);
-      const left = prior
-        ? prior.left - track.getBoundingClientRect().left
-        : before.direction * 28;
+      const shift = prior
+        ? prior.start - startEdge(track, rtl)
+        : before.direction * (rtl ? -28 : 28);
       const spine = track.hasAttribute("data-spine");
       const folding = !!prior && spine && !prior.spine;
       const unfolding = !!prior?.spine && !spine;
-      if (Math.abs(left) < 1 && !folding && !unfolding) continue;
+      if (Math.abs(shift) < 1 && !folding && !unfolding) continue;
       const animation = track.animate(
         [
           {
-            transform: `translateX(${String(left)}px) scaleX(${folding ? "1.65" : "1"})`,
-            clipPath: unfolding ? "inset(0 72% 0 0)" : "inset(0)",
+            transform: `translateX(${String(shift)}px) scaleX(${folding ? "1.65" : "1"})`,
+            clipPath: unfolding
+              ? rtl
+                ? "inset(0 0 0 72%)"
+                : "inset(0 72% 0 0)"
+              : "inset(0)",
             opacity: prior ? 1 : 0.72,
           },
           { transform: "none", clipPath: "inset(0)", opacity: 1 },

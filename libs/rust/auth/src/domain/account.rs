@@ -16,12 +16,12 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::account_change::read_personal_slug;
-use super::people_admin::OrgRole;
 use super::stored::stored_time;
 use super::tenant_deletion::delete_tenant_credentials;
 use super::users::{UsersFileAccountMap, UsersFileAccounts};
 use super::write::{PreparedWrite, finish_write};
 use super::{primary_key, stored::require_stored_id};
+use crate::OrgRole;
 use crate::entity::{account, account_person};
 use crate::repository::{account::AccountRepository, account_person::AccountPersonRepository};
 use crate::{AuthState, begin_org_write};

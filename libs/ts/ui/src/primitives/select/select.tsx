@@ -133,6 +133,8 @@ export type SelectContentProps = Omit<
   className?: string;
   variant?: "choices" | "search";
   size?: "lg";
+  /** Long options wrap instead of ending in an ellipsis. */
+  wrap?: boolean;
   sheetTitle?: ReactNode;
 };
 
@@ -142,6 +144,7 @@ export function SelectContent({
   sideOffset = 6,
   variant = "choices",
   size,
+  wrap,
   sheetTitle,
   className,
   children,
@@ -157,6 +160,7 @@ export function SelectContent({
       sideOffset={sideOffset}
       data-variant={variant}
       data-size={size}
+      data-wrap={wrap || undefined}
       data-select-motion={motion}
       className={cx(styles.content, className)}
     >

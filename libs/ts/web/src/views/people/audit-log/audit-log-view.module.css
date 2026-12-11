@@ -4,21 +4,20 @@
   min-inline-size: 0;
 }
 
-.header,
+.export {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: end;
+  gap: var(--space-xs) var(--space-md);
+  min-inline-size: 0;
+}
+
 .filters {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-xs);
-}
-
-.header {
-  justify-content: space-between;
-}
-
-.header h2 {
-  margin: 0;
-  font: var(--type-headline-md);
 }
 
 .events {
@@ -31,7 +30,6 @@
 .event {
   display: grid;
   grid-template-columns: minmax(12ch, 17%) minmax(0, 1fr);
-  align-items: baseline;
   gap: var(--space-2xs) var(--space-sm);
   padding-block: var(--space-xs);
   border-block-end: var(--space-border) solid var(--color-outline-subtle);
@@ -44,11 +42,29 @@
   font-variant-numeric: tabular-nums;
 }
 
-.summary {
+.event time {
+  padding-block: calc((var(--avatar-size) - 1lh) / 2);
+}
+
+.loadingActor {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2xs) var(--space-xs);
+  gap: var(--space-sm);
+}
+
+.loadingMark {
+  flex: none;
+  inline-size: var(--avatar-size);
+  block-size: var(--avatar-size);
+}
+
+.loadingTime {
+  align-self: center;
+  inline-size: 10ch;
+}
+
+.loadingWords {
+  inline-size: min(100%, 24rem);
 }
 
 .hiddenEvents {
@@ -68,8 +84,22 @@
 }
 
 @container settings-page (width < 30rem) {
+  .export {
+    display: contents;
+  }
+
+  .exportOutcome {
+    order: 1;
+    flex-basis: 100%;
+    justify-content: end;
+  }
+
   .event {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .event time {
+    padding-block: 0;
   }
 }
 

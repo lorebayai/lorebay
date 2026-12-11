@@ -24,7 +24,7 @@ use url::Url;
 
 use super::access::{
     AccessError, PersonCaller, PersonSignIn, account_has_active_person, active_linked_person,
-    linked_person, lock_account_link, tenant_kind,
+    linked_caller_person, linked_person, lock_account_link, tenant_kind,
 };
 use super::account_deletion::refuse_deleted_account;
 use super::authorization::CLI_CLIENT_ID;
@@ -646,10 +646,11 @@ pub(crate) async fn verify(
     if !account_has_active_person(&transaction, sign_in.account_id, sign_in.tenant_id).await? {
         return Err(LoginError::Unauthorized);
     }
-    let person = linked_person(&transaction, sign_in.account_id, &tenant_id)
-        .await?
-        .ok_or(LoginError::Unauthorized)?;
     let kind = tenant_kind(&transaction, &tenant_id).await?;
+    let (person, org_role) =
+        linked_caller_person(&transaction, sign_in.account_id, &tenant_id, kind)
+            .await?
+            .ok_or(LoginError::Unauthorized)?;
     transaction.commit().await?;
     let current_hour = truncate_hour(now);
     if truncate_hour(wire_time(sign_in.last_used_at)) != current_hour {
@@ -666,6 +667,7 @@ pub(crate) async fn verify(
         .account_id(sign_in.account_id.to_string())
         .person_id(person.id)
         .tenant_kind(kind)
+        .org_role(org_role)
         .sign_in(PersonSignIn::Cli(sign_in.id.to_string()))
         .build())
 }

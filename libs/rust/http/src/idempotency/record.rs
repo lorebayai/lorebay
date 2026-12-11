@@ -14,7 +14,7 @@ use serde::Serialize;
 use thiserror::Error;
 use tracing::error;
 use typed_builder::TypedBuilder;
-use uuid::Uuid;
+use uuid::{Builder, Uuid};
 
 use super::IdempotencyKey;
 use crate::entity::idempotency_run::{ActiveModel, Column, Entity, Model};
@@ -122,6 +122,19 @@ pub enum IdempotencyError {
     TooManyItems,
 }
 
+impl IdempotencyCaller {
+    /// An agent known by its person and its name, whose sign-ins share one key space.
+    pub fn agent(person_id: Uuid, name: &str) -> Self {
+        let hash = digest(
+            &SHA256,
+            &[person_id.as_bytes().as_slice(), name.as_bytes()].concat(),
+        );
+        let mut id = [0; 16];
+        id.copy_from_slice(&hash.as_ref()[..16]);
+        Self::Agent(Builder::from_custom_bytes(id).into_uuid())
+    }
+}
+
 impl RequestDigest {
     /// Wraps the bytes of a SHA-256 digest the Host decoded from the wire.
     /// Bulk registration stores the bytes exactly as given.
@@ -222,11 +235,22 @@ pub async fn claim_write(
     let Some(first) = insert_or_find(transaction, &run, write).await? else {
         return Ok(Claim::Fresh(FreshRun { run_id: run.id }));
     };
-    check_replay(&first, &run)?;
-    Ok(Claim::Recorded(recorded_outcome(
-        first.status,
-        first.result_ids,
-    )?))
+    replayed_outcome(first, &run).map(Claim::Recorded)
+}
+
+/// Finds the outcome a key already holds and refuses the key as `claim_write` does,
+/// without claiming it or waiting on a first call still running.
+pub async fn find_outcome(
+    connection: &impl ConnectionTrait,
+    write: &KeyedWrite,
+) -> Result<Option<RecordedOutcome>, IdempotencyError> {
+    let run = new_run(write, Mode::Single)?;
+    Entity::find()
+        .filter(run_key(write.caller, write.key))
+        .one(connection)
+        .await?
+        .map(|first| replayed_outcome(first, &run))
+        .transpose()
 }
 
 const LOCK_TIMEOUT: &str = "lock_timeout";
@@ -344,6 +368,11 @@ pub(super) fn check_replay(first: &Model, run: &Model) -> Result<(), Idempotency
         return Err(IdempotencyError::KeyReused);
     }
     Ok(())
+}
+
+fn replayed_outcome(first: Model, run: &Model) -> Result<RecordedOutcome, IdempotencyError> {
+    check_replay(&first, run)?;
+    Ok(recorded_outcome(first.status, first.result_ids)?)
 }
 
 pub(super) fn run_key(caller: IdempotencyCaller, key: IdempotencyKey) -> Condition {

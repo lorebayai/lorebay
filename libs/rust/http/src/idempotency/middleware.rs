@@ -17,7 +17,7 @@ pub const IDEMPOTENCY_KEY_HEADER: &str = "idempotency-key";
 /// Header for the index of a write in a bulk run.
 pub const IDEMPOTENCY_ITEM_HEADER: &str = "idempotency-item";
 
-/// A UUIDv7 a caller sent to make a write safe to send again.
+/// A UUID a caller sent to make a write safe to send again.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct IdempotencyKey(Uuid);
 
@@ -33,7 +33,12 @@ impl IdempotencyKey {
             .then_some(Self(key))
     }
 
-    /// Returns the validated UUIDv7.
+    /// Accepts any UUID, for a key sent as a tool's argument.
+    pub fn parse_any(value: &str) -> Option<Self> {
+        Uuid::parse_str(value).ok().map(Self)
+    }
+
+    /// Returns the validated UUID.
     pub fn get(self) -> Uuid {
         self.0
     }

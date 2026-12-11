@@ -5,6 +5,10 @@ import {
   ForgotPasswordView,
   RecoveryEmailSentView,
 } from "../../views/account/accounts/sign-in/forgot-password-view";
+import {
+  holdForChallenge,
+  type AuthChallenge,
+} from "../../views/account/accounts/sign-up/account-parts";
 import type { AccountEntry } from "../../views/account/accounts/sign-up/entry-context";
 import type { RecoveryResult } from "../actions/forgot-password";
 import {
@@ -12,6 +16,7 @@ import {
   HiddenFields,
   openAuthEntry,
   refusalNotice,
+  refusalOutdated,
   useEntryDraft,
 } from "../auth/auth-forms";
 import { BotCheck, type BotCheckConfig } from "../auth/bot-check";
@@ -42,8 +47,16 @@ export function ForgotPasswordClient({
   const [entryEmail, setEntryEmail] = useState<string>();
   const email = result?.draft?.email;
   useEntryDraft(email, setEntryEmail);
-  const challenge = botCheck && (
-    <BotCheck config={botCheck} delivery={delivery} answer={result} />
+  const [challenge, setChallenge] = useState<AuthChallenge>();
+  const [outdated, setOutdated] = useState<unknown>();
+  const challengeField = botCheck && (
+    <BotCheck
+      config={botCheck}
+      delivery={delivery}
+      answer={result}
+      onChallenge={setChallenge}
+      onFail={setOutdated}
+    />
   );
 
   return (
@@ -53,11 +66,24 @@ export function ForgotPasswordClient({
       />
       {result?.receipt ? (
         <>
-          <form id={resendForm} action={formAction} onSubmit={onSubmit}>
+          <form
+            id={resendForm}
+            action={formAction}
+            onSubmit={(event) => {
+              if (holdForChallenge(challenge)) event.preventDefault();
+              else onSubmit(event);
+            }}
+          >
             <HiddenFields values={{ email }} />
-            {challenge}
+            {email && result.resend !== "sent" && challengeField}
           </form>
           <RecoveryEmailSentView
+            challenge={challenge}
+            notice={
+              !result.ok && result.code === "bot_check.failed"
+                ? refusalNotice(result, outdated)
+                : undefined
+            }
             signInHref={signInHref}
             onSignIn={
               signInHref
@@ -76,7 +102,9 @@ export function ForgotPasswordClient({
                       : result.resend === "sent"
                         ? "sent"
                         : undefined,
-                    failed: result.resend === "failed",
+                    failed:
+                      result.resend === "failed" &&
+                      !refusalOutdated(result, outdated),
                   }
                 : undefined
             }
@@ -88,7 +116,7 @@ export function ForgotPasswordClient({
           entry={{ ...entry, email: email ?? entryEmail }}
           error={result?.fields?.email}
           busy={pending}
-          notice={refusalNotice(result)}
+          notice={refusalNotice(result, outdated)}
           signInHref={signInHref}
           onSignIn={
             signInHref
@@ -100,7 +128,8 @@ export function ForgotPasswordClient({
           onSubmit={() => {}}
           onHostedStart={hosted ? () => {} : undefined}
           controls={{ action: formAction, onSubmit }}
-          challengeField={challenge}
+          challenge={challenge}
+          challengeField={challengeField}
         />
       )}
     </>

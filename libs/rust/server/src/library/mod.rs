@@ -14,6 +14,7 @@ pub(crate) fn library_settings(bases: &Bases, server_name: &str) -> LibrarySetti
     let origin = bases.mcp.origin().ascii_serialization();
     LibrarySettings::builder()
         .public_url(origin.clone())
+        .web_base(bases.web.as_str())
         .mcp_path(bases.mcp.path().trim_end_matches('/').to_owned())
         .server_name(server_name)
         .server_version(env!("CARGO_PKG_VERSION").to_owned())

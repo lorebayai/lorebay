@@ -3,7 +3,7 @@ import { person, world } from "@lorebay/ui/story-data";
 import { useSpaceStorySession } from "./story-session";
 import type { StoryAdminGrant } from "./story-account";
 import { requiredFixture } from "./required-fixture";
-import { accountProviders } from "./account";
+import { accountProviderLogos, accountProviders } from "./account";
 import type { SignedInStoryReader } from "./space-story-route";
 import { AuthPanelLoading } from "@lorebay/ui/auth-panel";
 import { Button } from "@lorebay/ui/button";
@@ -1037,6 +1037,7 @@ function WaysInScenario({
             title={`Sign in again to make ${freshTarget.name} an admin`}
             person={freshActor}
             providers={[accountProviders.google]}
+            providerLogos={accountProviderLogos}
             initialPassword={password}
             error={errors.password}
             notice={refusal && signInNotice(refusal)}
@@ -1078,6 +1079,7 @@ function WaysInScenario({
           signUpNotice={signUpNotice}
           entry={entry}
           providers={Object.values(accountProviders)}
+          providerLogos={accountProviderLogos}
           methods={accountMethods}
           signUp="open"
           setupLink={
@@ -1143,6 +1145,7 @@ function WaysInScenario({
         key={formKey}
         entry={entry}
         providers={Object.values(accountProviders)}
+        providerLogos={accountProviderLogos}
         methods={accountMethods}
         initialDraft={{ login: email, password }}
         errors={{ login: errors.email, password: errors.password }}

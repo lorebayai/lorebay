@@ -66,3 +66,21 @@ export const LongContent: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
   parameters: { viewport: { defaultViewport: "phone" } },
 };
+
+export const WithoutALogo: Story = {
+  name: "A provider without a logo",
+  args: {
+    children: [
+      ...sampleProviders,
+      { id: "example", name: "Example Sign-On" },
+      {
+        id: "example-regional",
+        name: "Example Foundation for Regional Research Single Sign-On",
+      },
+    ].map((provider) => (
+      <OAuthButton key={provider.id} provider={provider}>
+        {`Continue with ${provider.name}`}
+      </OAuthButton>
+    )),
+  },
+};

@@ -230,7 +230,8 @@ function KnowledgeLibrary(
     : undefined;
   const pageRef = useRef<HTMLElement>(null);
   const trailRef = useRef<HTMLDivElement>(null);
-  const focus = useRef<{ id?: string } | undefined>(undefined);
+  const focus = useRef<{ id?: string; column?: string } | undefined>(undefined);
+  const [opened, setOpened] = useState(0);
   const [width, setWidth] = useState(0);
   const [manualCopy, setManualCopy] = useState<string>();
   const [copyStatus, setCopyStatus] = useState("");
@@ -300,13 +301,17 @@ function KnowledgeLibrary(
     };
   }, [invalidAddress]);
 
-  useLayoutEffect(() => {
+  function focusRow() {
     const request = focus.current;
+    focus.current = undefined;
     const trail = trailRef.current;
     if (!request || !trail) return;
-    focus.current = undefined;
-    const columns = trail.querySelectorAll<HTMLElement>("[data-column]");
-    const current = columns[columns.length - 1];
+    const columns = Array.from(
+      trail.querySelectorAll<HTMLElement>("[data-column]"),
+    );
+    const current =
+      columns.find(({ dataset }) => dataset.trailTrack === request.column) ??
+      columns.at(-1);
     const rows = Array.from(
       current?.querySelectorAll<HTMLElement>(
         "a[data-trail-row], button[data-trail-row]",
@@ -318,7 +323,9 @@ function KnowledgeLibrary(
       current ??
       trail
     ).focus();
-  }, [pathKey, location.entryId, searching]);
+  }
+
+  useLayoutEffect(focusRow, [pathKey, location.entryId, searching]);
 
   const availableEntries = new Set(
     all
@@ -335,11 +342,16 @@ function KnowledgeLibrary(
   const placeWords = new Intl.ListFormat("en-US", {
     style: "long",
     type: "conjunction",
-  }).format(places);
+  }).format(
+    places.length > 3
+      ? [...places.slice(0, 2), `${String(places.length - 2)} more`]
+      : places,
+  );
 
   function onEntry(id: string) {
     const address = entryAddress(root, id);
     if (address) {
+      if (id === location.entryId) setOpened((count) => count + 1);
       if (id !== location.entryId || query) focus.current = { id };
       if (query) onQuery("");
       const projected = at.entries.find(
@@ -353,7 +365,18 @@ function KnowledgeLibrary(
     if (keyboard)
       focus.current = { id: depth < path.length ? path[depth] : entry?.id };
     if (depth !== path.length && !phone) prepareMotion(-1, keyboard);
-    onLocation({ path: path.slice(0, depth) });
+    onLocation({
+      path: path.slice(0, depth),
+      order: depth === path.length ? order : undefined,
+    });
+  }
+
+  function stepInto(depth: number) {
+    focus.current = {
+      id: path[depth + 1] ?? entry?.id,
+      column: levels[depth + 1]?.id,
+    };
+    focusRow();
   }
 
   const columnOptions = {
@@ -565,10 +588,14 @@ function KnowledgeLibrary(
     item: TrailItem,
     keyboard: boolean,
   ) {
+    if (!rowHref(folder, depth, item)) return;
     if (item.kind === "folder") {
+      focus.current = keyboard ? {} : undefined;
       if (path[depth] !== item.id || depth + 1 !== path.length) {
-        focus.current = keyboard ? {} : undefined;
         if (!phone) prepareMotion(1, keyboard);
+      } else if (!entry) {
+        focusRow();
+        if (!props.entryEditor) return;
       }
       onLocation({ path: [...path.slice(0, depth), item.id] });
       return;
@@ -580,7 +607,6 @@ function KnowledgeLibrary(
         ({ id, canonicalPath }) => id === item.id && canonicalPath,
       )
     ) {
-      if (keyboard) focus.current = { id: item.id };
       onEntry(item.id);
       return;
     }
@@ -836,6 +862,7 @@ function KnowledgeLibrary(
                 folder={root}
                 depth={0}
                 {...{ path, levels, entry }}
+                rowHref={rowHref}
                 options={columnOptions}
                 tight={columnWidth === 224}
                 onStep={step}
@@ -874,11 +901,11 @@ function KnowledgeLibrary(
               </>
             ) : (
               <KnowledgeColumn
-                key={order}
+                key={`${at.id}:${order}`}
                 folder={at}
                 order={order}
                 depth={path.length}
-                {...{ path, levels, entry, reading, limit }}
+                {...{ path, levels, entry, opened, reading, limit }}
                 rowHref={rowHref}
                 options={columnOptions}
                 phone
@@ -906,16 +933,17 @@ function KnowledgeLibrary(
               })}
               {levels.slice(folded).map((folder, index) => (
                 <KnowledgeColumn
-                  key={folder === at ? `${folder.id}:${order}` : folder.id}
+                  key={`${folder.id}:${folder === at ? order : "name"}`}
                   folder={folder}
                   order={folder === at ? order : undefined}
                   depth={index + folded}
-                  {...{ path, levels, entry }}
+                  {...{ path, levels, entry, opened }}
                   rowHref={rowHref}
                   limit={folder === at ? limit : undefined}
                   options={columnOptions}
                   tight={columnWidth === 224}
                   onStep={step}
+                  onForward={stepInto}
                   onOpen={openColumn}
                 />
               ))}

@@ -2,8 +2,8 @@ use std::slice::from_ref;
 
 use axum::http::{Method, StatusCode};
 use lorebay_core::{
-    Caller, CallerError, Namespace, Person, PersonChange, PersonDetails, PersonError, RoleChange,
-    TenantError, TenantKind, Write, WriteOperation, change_person_as,
+    Caller, CallerError, Namespace, OrgRole, Person, PersonChange, PersonDetails, PersonError,
+    RoleChange, TenantError, TenantKind, Write, WriteOperation, change_person_as,
     lock_tenant_for_person_change, person_by_id, remove_person_as,
 };
 use lorebay_database::begin_read;
@@ -24,30 +24,6 @@ use crate::entity::account_person;
 use crate::repository::account::AccountRepository;
 use crate::repository::account_person::AccountPersonRepository;
 use crate::{AuthState, PeopleSource};
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum OrgRole {
-    Admin,
-    Member,
-}
-
-impl OrgRole {
-    pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::Admin => "admin",
-            Self::Member => "member",
-        }
-    }
-
-    pub(crate) fn parse(value: &str) -> Option<Self> {
-        match value {
-            "admin" => Some(Self::Admin),
-            "member" => Some(Self::Member),
-            _ => None,
-        }
-    }
-}
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -234,6 +210,7 @@ impl WriteContext {
     fn new(caller: &PersonCaller, target: PeopleTarget) -> Result<Self, PeopleError> {
         Ok(Self {
             library_caller: Caller {
+                org_role: caller.org_role,
                 person_id: caller.person_id.clone(),
                 agent_name: None,
                 tenant_id: caller.tenant_id.clone(),

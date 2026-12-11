@@ -1,7 +1,13 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { action } from "storybook/actions";
 import { type WaysInState } from "../../../../sample/ways-in";
 import { renderWaysInHandoff } from "../../../../sample/ways-in-handoff";
 import { WaysInStory } from "../../../../sample/ways-in-story";
+import type { AuthChallenge } from "../sign-up/account-parts";
+import {
+  ForgotPasswordView,
+  RecoveryEmailSentView,
+} from "./forgot-password-view";
 
 const meta = {
   title: "Account/Accounts/Forgot password",
@@ -103,4 +109,50 @@ export const WorstCase: Story = {
 export const WorstCasePhone: Story = {
   ...story("forgot-password:worst-case", true),
   name: "WorstCase on a phone",
+};
+
+function ForgotChallengeStory({ state }: { state: AuthChallenge["state"] }) {
+  return (
+    <ForgotPasswordView
+      entry={{ email: "maya@example.com" }}
+      challenge={{ state, onRetry: action("Retry security check") }}
+      onSignIn={action("Back to sign in")}
+      onSubmit={action("Send the link")}
+    />
+  );
+}
+
+export const ChallengeFailed: Story = {
+  name: "Security check failed",
+  render: () => <ForgotChallengeStory state="failed" />,
+};
+
+export const ChallengeChecking: Story = {
+  name: "Checking",
+  render: () => <ForgotChallengeStory state="checking" />,
+};
+
+export const ChallengeRecovered: Story = {
+  name: "Security check ready",
+  render: () => <ForgotChallengeStory state="ready" />,
+};
+
+function ResendChallengeStory({ state }: { state: AuthChallenge["state"] }) {
+  return (
+    <RecoveryEmailSentView
+      challenge={{ state, onRetry: action("Retry security check") }}
+      resend={{ onResend: action("Send it again") }}
+      onSignIn={action("Back to sign in")}
+    />
+  );
+}
+
+export const ResendChallengeFailed: Story = {
+  name: "Security check failed before sending again",
+  render: () => <ResendChallengeStory state="failed" />,
+};
+
+export const ResendChallengeChecking: Story = {
+  name: "Checking before sending again",
+  render: () => <ResendChallengeStory state="checking" />,
 };

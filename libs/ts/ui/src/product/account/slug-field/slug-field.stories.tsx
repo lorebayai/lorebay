@@ -14,6 +14,7 @@ import { Breadcrumb } from "../../../patterns/breadcrumb";
 import { SettingsRow } from "../../../patterns/settings-row";
 import { Button } from "../../../primitives/button";
 import { Card } from "../../../primitives/card";
+import { Field, FieldDescription, FieldLabel } from "../../../primitives/field";
 import { Input } from "../../../primitives/input";
 import { Tile } from "../../../primitives/tile";
 import { Tray, TrayHeader } from "../../../primitives/tray";
@@ -24,6 +25,7 @@ import {
   type SlugFieldProps,
   type SlugSaveResult,
 } from "./slug-field";
+import { SlugInput } from "./slug-input";
 import appShellStage from "../../../blocks/shell/app-shell/app-shell-stories.module.css";
 import { cx } from "../../../styles/cx";
 import styles from "./slug-field-stories.module.css";
@@ -338,4 +340,22 @@ export const OnAPhone: Story = {
 export const TakenOnAPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
   render: () => <Phone defaultDraft="elena-ortiz" />,
+};
+
+const usernameInput = (
+  <Field name="username">
+    <FieldLabel>Username</FieldLabel>
+    <SlugInput prefix="lorebay.example.com/" defaultValue="elena-ortiz" />
+    <FieldDescription>
+      Use 3 to 63 lowercase letters, numbers or hyphens.
+    </FieldDescription>
+  </Field>
+);
+export const InAForm: Story = { render: () => usernameInput };
+export const InAFormOnAPhone: Story = {
+  ...InAForm,
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+export const InAFormRightToLeft: Story = {
+  render: () => <div dir="rtl">{usernameInput}</div>,
 };

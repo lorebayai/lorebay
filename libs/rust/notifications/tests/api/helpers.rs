@@ -172,6 +172,7 @@ impl InboxHarness {
             .person_id(person.id)
             .agent_name(None)
             .tenant_kind(TenantKind::Org)
+            .org_role(Some(lorebay_core::OrgRole::Member))
             .build();
         let (space, _) = self
             .auth
@@ -534,6 +535,7 @@ async fn inbox_auth(
 fn inbox_library(host: Arc<InboxHost>) -> Result<LibraryState> {
     Ok(LibraryState::new(
         LibrarySettings::builder()
+            .web_base("http://localhost")
             .public_url("http://localhost:8080")
             .mcp_path("/mcp")
             .server_name("test")
