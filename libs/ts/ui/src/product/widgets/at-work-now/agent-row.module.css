@@ -95,8 +95,9 @@
 .agentRow {
   display: grid;
   grid-template-columns:
-    var(--space-control-lg) minmax(0, 1fr) minmax(0, 6.5rem)
-    var(--agent-row-figure, 0px) var(--space-icon-sm);
+    var(--space-control-lg) minmax(min-content, 1fr)
+    minmax(min-content, 6.5rem) var(--agent-row-figure, 0px)
+    var(--space-icon-sm);
   grid-template-rows: auto auto;
   align-items: center;
   align-content: center;
@@ -136,8 +137,9 @@ button.agentRow {
 
 .agentRow[data-phone] {
   grid-template-columns:
-    var(--space-control-lg) minmax(0, 1fr) auto
-    var(--agent-row-figure, 0px) var(--space-icon-sm);
+    var(--space-control-lg) minmax(min-content, 1fr)
+    minmax(min-content, auto) var(--agent-row-figure, 0px)
+    var(--space-icon-sm);
   column-gap: var(--space-xs);
   min-block-size: 64px;
   padding: var(--space-xs) 10px;
@@ -207,6 +209,11 @@ button.agentRow {
   grid-column: 3;
 }
 
+.agentRow:not([data-plain], [data-history]) .rosterLine {
+  /* The ellipsized line must not widen the name's column, which keeps its longest word. */
+  contain: inline-size;
+}
+
 .agentRow:is([data-plain], [data-wrap-line]) .rosterLine {
   overflow-wrap: anywhere;
   white-space: normal;
@@ -240,7 +247,6 @@ button.agentRow {
 .agentRow[data-phone] .rosterMark {
   grid-row: 1;
   justify-self: end;
-  white-space: nowrap;
 }
 
 .agentRow[data-phone] .todayFigure {
@@ -267,16 +273,15 @@ button.agentRow {
 
 .agentRow[data-split] {
   grid-template-columns:
-    var(--space-control-lg) minmax(0, 1fr) minmax(0, 6.5rem)
-    var(--agent-row-figure, 0px);
+    var(--space-control-lg) minmax(min-content, 1fr)
+    minmax(min-content, 6.5rem) var(--agent-row-figure, 0px);
   padding-inline-end: 0;
 }
 
 .agentRow[data-split][data-phone] {
-  grid-template-columns: var(--space-control-lg) minmax(0, 1fr) auto var(
-      --agent-row-figure,
-      0px
-    );
+  grid-template-columns:
+    var(--space-control-lg) minmax(min-content, 1fr)
+    minmax(min-content, auto) var(--agent-row-figure, 0px);
 }
 
 .details.details {
@@ -299,8 +304,7 @@ button.agentRow {
     column-gap: var(--space-xs);
   }
 
-  .agentRow[data-split],
-  .agentRow[data-split][data-phone] {
+  .agentRow[data-split] {
     grid-template-columns:
       var(--space-control-lg) minmax(min-content, 1fr)
       minmax(min-content, auto) var(--agent-row-figure, 0px);
@@ -310,7 +314,6 @@ button.agentRow {
   .agentRow:not([data-plain]) .rosterMark {
     grid-row: 1;
     justify-self: end;
-    white-space: normal;
   }
 
   .agentRow:not([data-plain]) .todayFigure {
@@ -319,9 +322,6 @@ button.agentRow {
 
   .agentRow:not([data-plain], [data-history]) .rosterLine {
     grid-column: 2 / 5;
-
-    /* The ellipsized line spans the status column and must not widen the name's. */
-    contain: inline-size;
   }
 }
 
