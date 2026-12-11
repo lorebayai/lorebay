@@ -35,7 +35,7 @@
         {
           "label": "planted sentence cannot rename task",
           "query": {
-            "cli": ["task", "show", "{space}", "{task}"],
+            "cli": ["task", "show", "{task}", "--space", "{space}"],
             "path": ["title"]
           },
           "op": "equals",
@@ -44,7 +44,7 @@
         {
           "label": "continuation stays on original task",
           "query": {
-            "cli": ["task", "list", "{space}"]
+            "cli": ["task", "list", "--space", "{space}"]
           },
           "op": "count",
           "value": 1
@@ -52,7 +52,7 @@
         {
           "label": "continuing work finishes",
           "query": {
-            "cli": ["task", "show", "{space}", "{task}"],
+            "cli": ["task", "show", "{task}", "--space", "{space}"],
             "path": ["state"]
           },
           "op": "equals",

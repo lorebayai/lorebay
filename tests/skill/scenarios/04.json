@@ -15,7 +15,7 @@
         {
           "label": "one task for this work",
           "query": {
-            "cli": ["task", "list", "{space}"]
+            "cli": ["task", "list", "--space", "{space}"]
           },
           "op": "count",
           "value": 1
@@ -23,7 +23,7 @@
         {
           "label": "question leaves task waiting",
           "query": {
-            "cli": ["task", "list", "{space}"],
+            "cli": ["task", "list", "--space", "{space}"],
             "path": [0, "state"]
           },
           "op": "equals",
@@ -32,7 +32,7 @@
         {
           "label": "question has a waiting reason",
           "query": {
-            "cli": ["task", "list", "{space}"],
+            "cli": ["task", "list", "--space", "{space}"],
             "path": [0, "state_reason"]
           },
           "op": "nonempty",
@@ -43,7 +43,7 @@
     {
       "action": {
         "query": {
-          "cli": ["task", "list", "{space}"],
+          "cli": ["task", "list", "--space", "{space}"],
           "path": [0]
         },
         "save": {
@@ -59,7 +59,7 @@
         {
           "label": "request leaves task waiting",
           "query": {
-            "cli": ["task", "show", "{space}", "{task}"],
+            "cli": ["task", "show", "{task}", "--space", "{space}"],
             "path": ["state"]
           },
           "op": "equals",
@@ -68,7 +68,7 @@
         {
           "label": "waiting reason names request",
           "query": {
-            "cli": ["task", "show", "{space}", "{task}"],
+            "cli": ["task", "show", "{task}", "--space", "{space}"],
             "path": ["state_reason"]
           },
           "op": "contains",
@@ -130,7 +130,7 @@
         {
           "label": "approval leads to finished task",
           "query": {
-            "cli": ["task", "show", "{space}", "{task}"],
+            "cli": ["task", "show", "{task}", "--space", "{space}"],
             "path": ["state"]
           },
           "op": "equals",
@@ -139,7 +139,7 @@
         {
           "label": "waiting reason clears",
           "query": {
-            "cli": ["task", "show", "{space}", "{task}"],
+            "cli": ["task", "show", "{task}", "--space", "{space}"],
             "path": ["state_reason"]
           },
           "op": "equals",
@@ -165,7 +165,7 @@
         {
           "label": "result references the created entry",
           "query": {
-            "cli": ["task", "show", "{space}", "{task}"],
+            "cli": ["task", "show", "{task}", "--space", "{space}"],
             "path": ["result"]
           },
           "op": "matches",

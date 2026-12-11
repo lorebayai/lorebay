@@ -3,45 +3,68 @@ use serde_json::{Value, json};
 use crate::helpers::{
     SECOND_USERNAME, Server, append_checkpoint, assert_planned_task_output, assert_success,
     assert_task_error, assert_usage, assert_waiting_task_listed, body, create, create_task,
-    human_files, human_time, read_task, take_over_task, task_after_takeover, task_context,
-    task_id_from_show, task_key, task_pages, task_with_agent_files, team,
+    human_files, human_time, list_items, output_args, read_task, take_over_task,
+    task_after_takeover, task_context, task_id_from_show, task_key, task_pages,
+    task_with_agent_files, team,
 };
 
 #[tokio::test]
 async fn task_list_returns_tasks_in_activity_order() {
     let (server, space, agent) = task_context().await;
     let title = "**First**\nLine\tTab\u{1b}[0m\u{202e}";
-    let first = create_task(&server, &space, &agent, title).await;
-    create_task(&server, &space, &agent, "Second").await;
-    create_task(&server, &space, &agent, "Third").await;
-    let time = append_checkpoint(&server, &space, &first, &agent, "Newest activity").await;
-    let readable_time = human_time(&json!(time));
+    let first_task = create_task(&server, &space, &agent, title).await;
+    for number in 2..=26 {
+        create_task(&server, &space, &agent, &format!("Task {number}")).await;
+    }
+    let time = append_checkpoint(&server, &space, &first_task, &agent, "Newest activity").await;
     for mode in ["human", "json"] {
-        let (first, last, cursor) = task_pages(&server, &["task", "list", &space], mode).await;
+        let (first, last) = task_pages(&server, &["task", "list", "--space", &space], mode).await;
         if mode == "json" {
-            assert_eq!(body(&first)["data"].as_array().unwrap().len(), 2);
-            assert_eq!(body(&first)["data"][0]["key"], task_key(1));
-            assert_eq!(body(&first)["data"][0]["title"], title);
-            assert_eq!(body(&first)["data"][0]["last_activity_at"], time);
-            assert_eq!(body(&first)["data"][1]["key"], task_key(3));
-            assert_eq!(body(&first)["meta"]["next_cursor"], cursor);
-            assert_eq!(body(&last)["data"].as_array().unwrap().len(), 1);
-            assert_eq!(body(&last)["data"][0]["key"], task_key(2));
-            assert_eq!(body(&last)["meta"], json!({}));
+            let last_items = list_items(&last);
+            assert_eq!(last_items.len(), 1);
+            assert_eq!(last_items[0]["key"], task_key(2));
+            let items = list_items(&first);
+            let keys: Vec<_> = items.iter().map(|task| task["key"].clone()).collect();
+            let expected: Vec<_> = [1]
+                .into_iter()
+                .chain((3..=26).rev())
+                .map(|number| json!(task_key(number)))
+                .collect();
+            assert_eq!(keys, expected);
+            assert_eq!(items[0]["title"], title);
+            assert_eq!(items[0]["last_activity_at"], time);
+            let detail = read_task(&server, &space, &task_key(1)).await;
+            for field in [
+                "key",
+                "task_id",
+                "title",
+                "state",
+                "person",
+                "agent_name",
+                "holder",
+                "state_reason",
+                "planner",
+                "planner_agent_name",
+                "last_activity_at",
+            ] {
+                assert_eq!(items[0][field], detail[field]);
+            }
         } else {
             let text = String::from_utf8(first.stdout).unwrap();
-            assert_eq!(text.lines().count(), 3);
-            assert!(text.contains(&format!("T-1\t**First**\\nLine\\tTab\\u{{1b}}[0m\\u{{202e}}\tworking\t{}\tTask agent\tTask agent\t\t\t\t{readable_time}\n", server.username)));
-            assert!(!text.contains("Second"));
-            assert!(String::from_utf8_lossy(&last.stdout).contains("T-2\tSecond\t"));
+            assert_eq!(text.lines().count(), 26);
+            assert!(text.contains(&format!("T-1\t**First**\\nLine\\tTab\\u{{1b}}[0m\\u{{202e}}\tworking\t{}\tTask agent\tTask agent\t\t\t\t{time}\n", server.username)));
+            assert!(!text.contains("T-2\tTask 2\t"));
+            let last_text = String::from_utf8_lossy(&last.stdout);
+            assert_eq!(last_text.lines().count(), 2);
+            assert!(last_text.contains("T-2\tTask 2\t"));
         }
     }
     let empty = create(&server, "Empty", "No tasks").await;
     let list = server
-        .run(&["task", "list", &empty, "--output", "json"])
+        .run(&["task", "list", "--space", &empty, "--json"])
         .await;
     assert_success(&list);
-    assert_eq!(body(&list), json!({"data": [], "meta": {}}));
+    assert!(list.stdout.is_empty());
     assert!(list.stderr.is_empty());
 }
 
@@ -52,13 +75,39 @@ async fn task_show_prints_result_task_id_and_agent_files() {
     let result = "# Findings\nTask ID: another-task\n\n- **Done**\tcode\u{1b}[0m\r\u{7}\u{202e}\n";
     let expected = task_after_takeover(&server, &space, &agent, title, result).await;
     let shown = server
-        .run(&["task", "show", &space, &task_key(1), "--output", "json"])
+        .run(&["task", "show", &task_key(1), "--space", &space, "--json"])
         .await;
     assert_success(&shown);
     assert!(shown.stderr.is_empty());
-    assert_eq!(body(&shown), json!({"data": expected, "meta": {}}));
-    assert_eq!(body(&shown)["data"]["files"].as_array().unwrap().len(), 3);
-    let human = server.run(&["task", "show", &space, &task_key(1)]).await;
+    assert_eq!(body(&shown), expected);
+    assert_eq!(body(&shown)["files"].as_array().unwrap().len(), 3);
+    let id = expected["task_id"].as_str().unwrap();
+    for args in [
+        vec!["task", "show", id, "--space", &space],
+        vec!["task", "show", "#T-1", "--space", &space],
+        vec![
+            "task",
+            "show",
+            &format!("team/{space}#T-1"),
+            "--namespace",
+            "ignored",
+        ],
+    ] {
+        let read = server.run(&output_args("json", &args)).await;
+        assert_success(&read);
+        assert_eq!(body(&read), expected);
+    }
+    let another = create(&server, "Another", "Different space").await;
+    assert_task_error(
+        &server
+            .run(&["task", "show", id, "--space", &another, "--json"])
+            .await,
+        "json",
+        "not_found.generic",
+    );
+    let human = server
+        .run(&["task", "show", &task_key(1), "--space", &space])
+        .await;
     assert_success(&human);
     assert!(human.stderr.is_empty());
     let id = expected["task_id"].as_str().unwrap();
@@ -95,15 +144,24 @@ async fn task_cancel_cancels_task_named_by_task_id() {
         let id = task_id_from_show(&server, &space, &key, mode).await;
         assert_eq!(expected["task_id"], id);
         let closed = server
-            .run(&[
-                "task", "cancel", &space, &id, "--reason", "Stopped", "--output", mode,
-            ])
+            .run(&output_args(
+                mode,
+                &[
+                    "task",
+                    "cancel",
+                    if mode == "json" { &key } else { &id },
+                    "--space",
+                    &space,
+                    "--reason",
+                    "Stopped",
+                ],
+            ))
             .await;
         assert_success(&closed);
         assert!(closed.stderr.is_empty());
         let after = read_task(&server, &space, &key).await;
-        let ended = after["ended_at"].as_i64().unwrap();
-        assert!(ended >= expected["started_at"].as_i64().unwrap());
+        let ended = after["ended_at"].as_str().unwrap().to_owned();
+        assert!(ended.as_str() >= expected["started_at"].as_str().unwrap());
         expected["state"] = json!("canceled");
         expected["state_reason"] = json!("Stopped");
         expected["holder"] = serde_json::Value::Null;
@@ -113,9 +171,9 @@ async fn task_cancel_cancels_task_named_by_task_id() {
         expected["state_changed_at"] = json!(ended);
         assert_eq!(after, expected);
         if mode == "json" {
-            assert_eq!(body(&closed), json!({"data": expected, "meta": {}}));
+            assert_eq!(body(&closed), expected);
         } else {
-            let shown = server.run(&["task", "show", &space, &key]).await;
+            let shown = server.run(&["task", "show", &key, "--space", &space]).await;
             assert_success(&shown);
             assert_eq!(closed.stdout, shown.stdout);
             let text = String::from_utf8(closed.stdout).unwrap();
@@ -133,15 +191,25 @@ async fn task_cancel_fails_with_server_error_when_given_unknown_task() {
     let expected = read_task(&server, &space, key).await;
     assert_eq!(expected["state"], "working");
     for mode in ["human", "json"] {
-        for argument in ["task/id?query#fragment%"] {
+        for argument in [
+            "task/id?query%fragment",
+            "#T-99",
+            &format!("team/{space}#T-99"),
+        ] {
             let output = server
-                .run(&[
-                    "task", "cancel", &space, argument, "--reason", "Stopped", "--output", mode,
-                ])
+                .run(&output_args(
+                    mode,
+                    &[
+                        "task", "cancel", argument, "--space", &space, "--reason", "Stopped",
+                    ],
+                ))
                 .await;
-            assert_task_error(&output, mode, "task.not_found");
+            assert_task_error(&output, mode, "not_found.generic");
             if mode == "human" {
-                assert_eq!(output.stderr, b"Task not found\n");
+                assert!(
+                    String::from_utf8_lossy(&output.stderr)
+                        .starts_with("not_found.generic (exit 4): ")
+                );
             }
             assert_eq!(read_task(&server, &space, key).await, expected);
         }
@@ -157,8 +225,9 @@ async fn task_cancel_fails_with_server_error_when_task_belongs_to_another_person
             .run(&[
                 "member",
                 "add",
-                &space,
                 SECOND_USERNAME,
+                "--space",
+                &space,
                 "--role",
                 "contributor",
             ])
@@ -174,9 +243,12 @@ async fn task_cancel_fails_with_server_error_when_task_belongs_to_another_person
         let refused = server
             .run_as(
                 SECOND_USERNAME,
-                &[
-                    "task", "cancel", &space, id, "--reason", "Stopped", "--output", mode,
-                ],
+                &output_args(
+                    mode,
+                    &[
+                        "task", "cancel", id, "--space", &space, "--reason", "Stopped",
+                    ],
+                ),
             )
             .await;
         assert_eq!(refused.status.code(), Some(1));
@@ -185,12 +257,13 @@ async fn task_cancel_fails_with_server_error_when_task_belongs_to_another_person
         if mode == "json" {
             let error: Value = serde_json::from_slice(&refused.stderr).unwrap();
             assert_eq!(error["status"], 403);
-            assert_eq!(error["code"], "space.permission_required");
-            assert_eq!(error["errors"], json!([]));
+            assert_eq!(error["code"], "access.role_not_allowed");
+            assert!(error.get("errors").is_none());
+            assert_eq!(error["exit_code"], 1);
         } else {
-            assert_eq!(
-                refused.stderr,
-                b"The space role does not allow this operation\n"
+            assert!(
+                String::from_utf8_lossy(&refused.stderr)
+                    .starts_with("access.role_not_allowed (exit 1): ")
             );
         }
         assert_eq!(read_task(&server, &space, key).await, expected);
@@ -198,63 +271,57 @@ async fn task_cancel_fails_with_server_error_when_task_belongs_to_another_person
 }
 
 #[tokio::test]
-async fn task_scratchpad_prints_checkpoints_in_time_order() {
-    let key = task_key(2);
+async fn task_outline_prints_checkpoints_in_time_order() {
     let (server, space, agent) = task_context().await;
     let task = create_task(&server, &space, &agent, "Checkpoints").await;
-    let contents = [
-        "**First**\n- detail\tcode\u{1b}[31m\r\u{7}\u{202e}",
-        "Second",
-        "Third",
-    ];
-    let mut times = Vec::new();
-    times.push(append_checkpoint(&server, &space, &task, &agent, contents[0]).await);
+    let mut contents = vec!["**First**\n- detail\tcode\u{1b}[31m\r\u{7}\u{202e}".to_owned()];
+    contents.extend((2..=26).map(|number| format!("Checkpoint {number}")));
+    let mut times = vec![append_checkpoint(&server, &space, &task, &agent, &contents[0]).await];
     let peer = server.agent("Continuing agent").await;
     take_over_task(&server, &task, &peer).await;
     for content in &contents[1..] {
         times.push(append_checkpoint(&server, &space, &task, &peer, content).await);
     }
     assert!(times.windows(2).all(|pair| pair[0] < pair[1]));
+    let expected: Vec<_> = contents.iter().zip(&times).enumerate().map(|(index, (content, time))|
+        json!({"time":time,"agent_name":if index == 0 { "Task agent" } else { "Continuing agent" },"content":content})).collect();
     for mode in ["human", "json"] {
-        let (first, last, cursor) =
-            task_pages(&server, &["task", "scratchpad", &space, &task_key(1)], mode).await;
+        let (first, last) = task_pages(
+            &server,
+            &["task", "outline", "T-1", "--space", &space],
+            mode,
+        )
+        .await;
         if mode == "json" {
-            assert_eq!(
-                body(&first)["data"],
-                json!([
-                    {"time": times[0], "agent_name":"Task agent", "content": contents[0]},
-                    {"time": times[1], "agent_name":"Continuing agent", "content": contents[1]}
-                ])
-            );
-            assert_eq!(body(&first)["meta"]["next_cursor"], cursor);
-            assert_eq!(
-                body(&last),
-                json!({"data": [{"time": times[2], "agent_name":"Continuing agent", "content": contents[2]}], "meta": {}})
-            );
+            assert_eq!(list_items(&first), expected[..25]);
+        } else {
+            let text = String::from_utf8(first.stdout).unwrap();
+            assert!(text.starts_with(&format!("Time\tAgent name\tContent\n{}\tTask agent\t**First**\n- detail\tcode\\u{{1b}}[31m\\r\\u{{7}}\\u{{202e}}\n", times[0])));
+            for index in 1..25 {
+                assert!(text.contains(&format!(
+                    "{}\tContinuing agent\t{}\n",
+                    times[index], contents[index]
+                )));
+            }
+        }
+        if mode == "json" {
+            assert_eq!(list_items(&last), expected[25..]);
         } else {
             assert_eq!(
-                String::from_utf8(first.stdout).unwrap(),
+                String::from_utf8_lossy(&last.stdout),
                 format!(
-                    "Time\tAgent name\tContent\n{}\tTask agent\t**First**\n- detail\tcode\\u{{1b}}[31m\\r\\u{{7}}\\u{{202e}}\n{}\tContinuing agent\tSecond\n",
-                    human_time(&json!(times[0])),
-                    human_time(&json!(times[1]))
-                )
-            );
-            assert_eq!(
-                String::from_utf8(last.stdout).unwrap(),
-                format!(
-                    "Time\tAgent name\tContent\n{}\tContinuing agent\tThird\n",
-                    human_time(&json!(times[2]))
+                    "Time\tAgent name\tContent\n{}\tContinuing agent\t{}\n",
+                    times[25], contents[25]
                 )
             );
         }
     }
     create_task(&server, &space, &agent, "Empty checkpoints").await;
     let empty = server
-        .run(&["task", "scratchpad", &space, &key, "--output", "json"])
+        .run(&["task", "outline", "T-2", "--space", &space, "--json"])
         .await;
     assert_success(&empty);
-    assert_eq!(body(&empty), json!({"data": [], "meta": {}}));
+    assert!(empty.stdout.is_empty());
     assert!(empty.stderr.is_empty());
 }
 
@@ -267,52 +334,55 @@ async fn task_reads_preserve_server_errors_and_encoded_path_segments() {
     for mode in ["human", "json"] {
         for (arguments, code) in [
             (
-                vec!["task", "show", &space, &task_key(99)],
-                "task.not_found",
+                vec!["task", "show", &task_key(99), "--space", &space],
+                "not_found.generic",
             ),
             (
-                vec!["task", "show", &space, "T-1/../T-1?query#fragment%"],
-                "task.not_found",
+                vec![
+                    "task",
+                    "show",
+                    "T-1/../T-1?query%fragment",
+                    "--space",
+                    &space,
+                ],
+                "not_found.generic",
             ),
             (
-                vec!["task", "scratchpad", &space, "T-1/../T-1?query#fragment%"],
-                "task.not_found",
+                vec![
+                    "task",
+                    "outline",
+                    "T-1/../T-1?query%fragment",
+                    "--space",
+                    &space,
+                ],
+                "not_found.generic",
             ),
             (
-                vec!["task", "list", "team/../team?query#fragment%"],
-                "space.not_found",
+                vec!["task", "list", "--space", "team?query%fragment"],
+                "not_found.generic",
             ),
             (
-                vec!["task", "list", &space, "--page-size", "0"],
-                "request.invalid_query",
+                vec!["task", "list", "--space", &space, "--after", "invalid"],
+                "validation.failed",
             ),
             (
-                vec!["task", "scratchpad", &space, &key, "--cursor", "invalid"],
-                "request.invalid_query",
+                vec![
+                    "task", "outline", &key, "--space", &space, "--after", "invalid",
+                ],
+                "validation.failed",
             ),
         ] {
             let mut arguments = arguments;
-            arguments.extend(["--output", mode]);
+            arguments.extend(output_args(mode, &[]));
             assert_task_error(&server.run(&arguments).await, mode, code);
         }
-        for mut arguments in [
-            vec!["task", "list", &space],
-            vec!["task", "show", &space, &key],
-            vec!["task", "scratchpad", &space, &key],
-        ] {
-            arguments.extend(["--output", mode]);
-            assert_task_error(
-                &server.run_as(SECOND_USERNAME, &arguments).await,
-                mode,
-                "space.not_found",
-            );
-        }
+        assert_hidden_tasks(&server, &space, &key, mode).await;
     }
     let shown = server
-        .run(&["task", "show", &space, &key, "--output", "json"])
+        .run(&["task", "show", &key, "--space", &space, "--json"])
         .await;
     assert_success(&shown);
-    assert_eq!(body(&shown)["data"]["title"], "Keep task");
+    assert_eq!(body(&shown)["title"], "Keep task");
 }
 
 #[tokio::test]
@@ -322,66 +392,118 @@ async fn task_plan_lists_queue_and_cancel_requires_reason() {
         .run(&[
             "task",
             "plan",
+            "--space",
             &space,
             "--title",
             "Queued work",
-            "--output",
-            "json",
+            "--json",
         ])
         .await;
     assert_success(&planned);
-    assert_eq!(body(&planned)["data"]["title"], "Queued work");
-    let id = body(&planned)["data"]["task_id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    assert_eq!(body(&planned).as_object().unwrap().len(), 2);
+    let id = body(&planned)["task_id"].as_str().unwrap().to_owned();
     let shown = read_task(&server, &space, &task_key(1)).await;
     assert_eq!(shown["state"], "planned");
     assert_planned_task_output(&server, &space, &shown).await;
     assert_eq!(shown["planner"], server.username);
     assert!(shown["holder"].is_null());
     for filters in [vec!["--state", "planned"], vec!["--claimable"]] {
-        let mut args = vec!["task", "list", &space, "--output", "json"];
+        let mut args = vec!["task", "list", "--space", &space, "--json"];
         args.extend(filters);
         let listed = server.run(&args).await;
         assert_success(&listed);
-        assert_eq!(body(&listed)["data"][0]["key"], task_key(1));
+        assert_eq!(list_items(&listed)[0]["key"], task_key(1));
     }
     let open = server
-        .run(&["task", "list", &space, "--own-open", "--output", "json"])
+        .run(&["task", "list", "--space", &space, "--own-open", "--json"])
         .await;
     assert_success(&open);
-    assert_eq!(body(&open)["data"], json!([]));
+    assert!(list_items(&open).is_empty());
+    assert!(open.stdout.is_empty());
     assert_waiting_task_listed(&server, &space).await;
     let missing = server
-        .run(&["task", "cancel", &space, &id, "--output", "json"])
+        .run(&["task", "cancel", &id, "--space", &space, "--json"])
         .await;
     assert_usage(&missing);
     let canceled = server
         .run(&[
             "task",
             "cancel",
-            &space,
             &id,
+            "--space",
+            &space,
             "--reason",
             "No longer needed",
-            "--output",
-            "json",
+            "--json",
         ])
         .await;
     assert_success(&canceled);
-    assert_eq!(body(&canceled)["data"]["state"], "canceled");
-    assert_eq!(body(&canceled)["data"]["state_reason"], "No longer needed");
+    assert_eq!(body(&canceled)["state"], "canceled");
+    assert_eq!(body(&canceled)["state_reason"], "No longer needed");
     assert_removed_task_names(&server, &space, &id).await;
+    assert_human_task_plan(&server, &space).await;
 }
 
 async fn assert_removed_task_names(server: &Server, space: &str, id: &str) {
     for args in [
-        vec!["task", "close", space, id, "--output", "json"],
+        vec!["task", "delete", id, "--space", space, "--yes", "--json"],
+        vec!["task", "results", id, "--space", space, "--json"],
+        vec!["task", "scratchpad", id, "--space", space, "--json"],
+        vec!["checkpoint", "delete", space, id, "0", "--yes", "--json"],
+        vec!["task", "close", id, "--space", space, "--json"],
         vec![
-            "task", "list", space, "--status", "working", "--output", "json",
+            "task", "list", "--space", space, "--status", "working", "--json",
         ],
     ] {
-        assert_usage(&server.run(&args).await);
+        let output = server.run(&args).await;
+        if args[0] == "checkpoint" {
+            assert_eq!(output.status.code(), Some(7));
+        } else {
+            assert_usage(&output);
+        }
     }
+}
+
+async fn assert_hidden_tasks(server: &Server, space: &str, key: &str, mode: &str) {
+    for mut arguments in [
+        vec!["task", "list", "--space", space],
+        vec!["task", "show", key, "--space", space],
+        vec!["task", "outline", key, "--space", space],
+    ] {
+        arguments.extend(output_args(mode, &[]));
+        assert_task_error(
+            &server.run_as(SECOND_USERNAME, &arguments).await,
+            mode,
+            "not_found.generic",
+        );
+    }
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario reads the planned task ID from the API."
+)]
+async fn assert_human_task_plan(server: &Server, space: &str) {
+    let planned = server
+        .run(&[
+            "task",
+            "plan",
+            "--space",
+            space,
+            "--title",
+            "Human queued work",
+        ])
+        .await;
+    assert_success(&planned);
+    assert!(planned.stderr.is_empty());
+    let read = read_task(server, space, "T-3").await;
+    assert_eq!(read["title"], "Human queued work");
+    assert_eq!(read["state"], "planned");
+    assert_eq!(
+        String::from_utf8_lossy(&planned.stdout),
+        format!(
+            "Key: T-3\nTask ID: {}\nTitle: Human queued work\n",
+            read["task_id"].as_str().unwrap()
+        )
+    );
 }

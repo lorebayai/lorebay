@@ -5,9 +5,10 @@ use clap::error::ErrorKind;
 use clap::{CommandFactory, FromArgMatches};
 
 use crate::args::{Cli, Command, OutputMode};
-use crate::constants::WEB_API_SURFACE;
+use crate::constants::{WEB_API_GROUPS, WEB_API_SURFACE};
 use crate::error::{Failure, Result};
 
+mod addressing;
 mod args;
 mod commands;
 mod constants;
@@ -17,7 +18,6 @@ mod error;
 mod http;
 mod login;
 mod output;
-mod time;
 mod writes;
 
 #[tokio::main]
@@ -80,7 +80,9 @@ fn help_command() -> clap::Command {
             .iter()
             .any(|surface| surface == WEB_API_SURFACE)
     }) {
-        command.mut_subcommand("agent", |command| command.hide(true))
+        WEB_API_GROUPS.into_iter().fold(command, |command, name| {
+            command.mut_subcommand(name, |command| command.hide(true))
+        })
     } else {
         command
     }

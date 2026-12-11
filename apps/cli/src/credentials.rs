@@ -46,6 +46,13 @@ pub(crate) struct Store {
     pub namespace: Option<String>,
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct Session {
+    pub store: Store,
+    pub sign_in: CliSignIn,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct Saved {
@@ -143,6 +150,14 @@ impl Store {
                 ),
             )),
         }
+    }
+
+    pub fn session(&self) -> Result<Session> {
+        let sign_in = self.load()?.ok_or_else(Failure::login_required)?;
+        Ok(Session::builder()
+            .store(self.clone())
+            .sign_in(sign_in)
+            .build())
     }
 
     pub fn read(&self) -> Result<Saved> {

@@ -16,7 +16,7 @@ pub(crate) async fn delete(
         output::confirm("Delete", target)?;
     }
     let body = Http::new()?
-        .authorized(store, Method::DELETE, path, None)
+        .authorized(&store.session()?, Method::DELETE, path, None)
         .await?;
     let mut outcome = Outcome::completion(message);
     outcome.body = body;

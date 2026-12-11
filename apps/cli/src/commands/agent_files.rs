@@ -31,7 +31,7 @@ pub(super) async fn run(command: AgentFileCommand, store: &Store) -> Result<Outc
         AgentFileCommand::Url { space, file } => {
             let body = Http::new()?
                 .authorized(
-                    store,
+                    &store.session()?,
                     Method::GET,
                     &api_path(&[SPACES, &space, AGENT_FILES, &file, URL])?,
                     None,

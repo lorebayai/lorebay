@@ -1,3 +1,4 @@
+pub(crate) const AGENT_GROUP: &str = "agent";
 pub(crate) const CLIENT_ID_FIELD: &str = "client_id";
 pub(crate) const CLI_CANCELLED: &str = "cli.cancelled";
 pub(crate) const CLI_CONNECTION: &str = "cli.connection";
@@ -27,3 +28,16 @@ pub(crate) const SIGN_IN_PATH: &str = "/v1/sign-in";
 pub(crate) const UNSUPPORTED_EXIT: u8 = 7;
 pub(crate) const USAGE_EXIT: u8 = 2;
 pub(crate) const WEB_API_SURFACE: &str = "web_api";
+pub(crate) const MEMBER_GROUP: &str = "member";
+pub(crate) const NAMESPACES: &str = "namespaces";
+pub(crate) const SPACE_GROUP: &str = "space";
+pub(crate) const SPACES: &str = "spaces";
+pub(crate) const TASK_GROUP: &str = "task";
+pub(crate) const USER_GROUP: &str = "user";
+pub(crate) const WEB_API_GROUPS: [&str; 5] = [
+    AGENT_GROUP,
+    SPACE_GROUP,
+    MEMBER_GROUP,
+    TASK_GROUP,
+    USER_GROUP,
+];

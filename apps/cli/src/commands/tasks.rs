@@ -1,14 +1,15 @@
 use reqwest::Method;
 use serde_json::{Value, json};
 
+use crate::addressing::Space;
 use crate::args::{Page, TaskCommand, TaskFilters};
-use crate::constants::DATA;
+use crate::constants::TASK_GROUP;
 use crate::credentials::Store;
 use crate::error::Result;
 use crate::http::Http;
 use crate::output::{self, Field, Fields, Outcome, Render, Table};
 
-use super::{Listing, api_path, delete, display_field, display_value, list_page};
+use super::{Listing, display_field, display_value, list_page};
 
 pub(super) async fn run(command: TaskCommand, store: &Store) -> Result<Outcome> {
     match command {
@@ -16,37 +17,33 @@ pub(super) async fn run(command: TaskCommand, store: &Store) -> Result<Outcome> 
             space,
             task_id,
             reason,
-        } => cancel(store, &space, &task_id, &reason).await,
-        TaskCommand::Plan { space, title } => plan(store, &space, &title).await,
-        TaskCommand::Delete {
-            space,
-            task_id,
-            yes,
         } => {
-            delete(
-                store,
-                &api_path(&[SPACES, &space, TASKS, &task_id])?,
-                &format!("task {task_id} in {space}"),
-                yes,
-                "Task deleted.",
-            )
-            .await
+            let (space, task) = Space::task(store, space.as_deref(), &task_id)?;
+            cancel(&space, &task, &reason).await
+        }
+        TaskCommand::Plan { space, title } => {
+            let space = Space::resolve(store, &space, TASK_GROUP)?;
+            plan(&space, &title).await
         }
         TaskCommand::List {
             space,
             page,
             filters,
-        } => list(store, &space, page, filters).await,
-        TaskCommand::Scratchpad { space, task, page } => {
-            scratchpad(store, &space, &task, page).await
+        } => {
+            let space = Space::resolve(store, &space, TASK_GROUP)?;
+            list(&space, page, filters).await
         }
-        TaskCommand::Results { space, task, page } => results(store, &space, &task, page).await,
+        TaskCommand::Outline { space, task, page } => {
+            let (space, task) = Space::task(store, space.as_deref(), &task)?;
+            outline(&space, &task, page).await
+        }
         TaskCommand::Show { space, task } => {
+            let (space, task) = Space::task(store, space.as_deref(), &task)?;
             let body = Http::new()?
                 .authorized(
-                    store,
+                    &space.session,
                     Method::GET,
-                    &api_path(&[SPACES, &space, TASKS, &task])?,
+                    &space.path(&[TASKS, &task])?,
                     None,
                 )
                 .await?;
@@ -57,24 +54,23 @@ pub(super) async fn run(command: TaskCommand, store: &Store) -> Result<Outcome> 
 
 const OWN_OPEN: &str = "own_open";
 const OUTLINE: &str = "outline";
-const SPACES: &str = "spaces";
 const TASKS: &str = "tasks";
 
-async fn cancel(store: &Store, space: &str, task_id: &str, reason: &str) -> Result<Outcome> {
+async fn cancel(space: &Space, task_id: &str, reason: &str) -> Result<Outcome> {
     let body = Http::new()?
         .authorized(
-            store,
-            Method::PATCH,
-            &api_path(&[SPACES, space, TASKS, task_id])?,
-            Some(&json!({"state": "canceled", "state_reason":reason})),
+            &space.session,
+            Method::POST,
+            &space.path(&[TASKS, task_id, "cancel"])?,
+            Some(&json!({"reason":reason})),
         )
         .await?;
     Ok(task_output(body))
 }
 
-async fn list(store: &Store, space: &str, page: Page, filters: TaskFilters) -> Result<Outcome> {
+async fn list(space: &Space, page: Page, filters: TaskFilters) -> Result<Outcome> {
     let query = filter_query(filters);
-    let mut command = format!("task list {}", output::shell_word(space));
+    let mut command = format!("task list --space {}", space.argument());
     for (name, value) in &query {
         if matches!(*name, OWN_OPEN | "claimable") {
             command.push_str(&format!(" --{}", name.replace('_', "-")));
@@ -83,10 +79,10 @@ async fn list(store: &Store, space: &str, page: Page, filters: TaskFilters) -> R
         }
     }
     list_page(
-        store,
+        &space.session,
         page,
         Listing::builder()
-            .path(api_path(&[SPACES, space, TASKS])?)
+            .path(space.path(&[TASKS])?)
             .command(command)
             .query(query)
             .columns(vec![
@@ -118,51 +114,20 @@ async fn list(store: &Store, space: &str, page: Page, filters: TaskFilters) -> R
     .await
 }
 
-async fn scratchpad(store: &Store, space: &str, task: &str, page: Page) -> Result<Outcome> {
+async fn outline(space: &Space, task: &str, page: Page) -> Result<Outcome> {
     list_page(
-        store,
+        &space.session,
         page,
         Listing::builder()
-            .path(api_path(&[SPACES, space, TASKS, task, OUTLINE])?)
+            .path(space.path(&[TASKS, task, OUTLINE])?)
             .command(format!(
-                "task scratchpad {} {}",
-                output::shell_word(space),
-                output::shell_word(task)
+                "task outline {} --space {}",
+                output::shell_word(task),
+                space.argument()
             ))
             .columns(vec!["Time", "Agent name", "Content"])
             .fields(vec!["time", "agent_name", "content"])
             .multiline_columns(vec![2])
-            .build(),
-    )
-    .await
-}
-
-async fn results(store: &Store, space: &str, task: &str, page: Page) -> Result<Outcome> {
-    list_page(
-        store,
-        page,
-        Listing::builder()
-            .path(api_path(&[SPACES, space, TASKS, task, "results"])?)
-            .command(format!(
-                "task results {} {}",
-                output::shell_word(space),
-                output::shell_word(task)
-            ))
-            .columns(vec![
-                "Version",
-                "Person",
-                "Agent name",
-                "Created at",
-                "Result",
-            ])
-            .fields(vec![
-                "version",
-                "person",
-                "agent_name",
-                "created_at",
-                "result",
-            ])
-            .multiline_columns(vec![4])
             .build(),
     )
     .await
@@ -219,9 +184,9 @@ fn task_output(body: Value) -> Outcome {
             ]
             .into_iter()
             .map(|(label, field)| {
-                let value = display_field(&body[DATA], field);
+                let value = display_field(&body, field);
                 if field == "files" {
-                    Field::Multiline(label, task_files(&body[DATA][field]))
+                    Field::Multiline(label, task_files(&body[field]))
                 } else if matches!(field, "title" | "result") {
                     Field::Multiline(label, value.replace('\n', "\n  "))
                 } else {
@@ -270,19 +235,27 @@ fn task_files(files: &Value) -> String {
     format!("\n  {}", table.replace('\n', "\n  "))
 }
 
-async fn plan(store: &Store, space: &str, title: &str) -> Result<Outcome> {
-    let mut body = Http::new()?
+async fn plan(space: &Space, title: &str) -> Result<Outcome> {
+    let body = Http::new()?
         .authorized(
-            store,
+            &space.session,
             Method::POST,
-            &api_path(&[SPACES, space, TASKS])?,
+            &space.path(&[TASKS])?,
             Some(&json!({"title":title,"planned":true})),
         )
         .await?;
-    body[DATA]["title"] = json!(title);
     let values = [("Key", "key"), ("Task ID", "task_id"), ("Title", "title")]
         .into_iter()
-        .map(|(label, field)| Field::SingleLine(label, display_value(&body[DATA][field])))
+        .map(|(label, field)| {
+            Field::SingleLine(
+                label,
+                if field == "title" {
+                    title.to_owned()
+                } else {
+                    display_value(&body[field])
+                },
+            )
+        })
         .collect::<Vec<_>>();
     Ok(Outcome::new(body, Fields::builder().values(values).build()))
 }
