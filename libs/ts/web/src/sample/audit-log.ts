@@ -183,7 +183,7 @@ export const auditLongEvents: AuditEvent[] = [
       label: `${refundTask.key} ${refundTask.title}`,
       href: routePath("task", {
         namespace: world.org.slug,
-        space: crew.id,
+        space: refundTask.space,
         key: refundTask.key,
       }),
     },
