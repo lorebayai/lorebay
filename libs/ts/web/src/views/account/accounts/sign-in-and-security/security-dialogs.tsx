@@ -228,12 +228,12 @@ export function AuthenticatorSetupView({
                 {symbol}
               </>
             )}
-            {!phone && controls && setup.authenticatorHref && (
-              <noscript>
+            {!phone && setup.authenticatorHref && (
+              <div className={styles.appLink}>
                 <Link href={setup.authenticatorHref}>
                   Open in your authenticator
                 </Link>
-              </noscript>
+              </div>
             )}
             <div className={styles.manual}>
               <span>{keyOnly ? "Enter this key" : "Or enter this key"}</span>

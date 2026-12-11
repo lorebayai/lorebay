@@ -75,7 +75,8 @@ Stories: Sign in, the second step · No code typed.
 
 A person who signed in with a backup code sets the authenticator app up
 again before the destination opens. A computer shows the QR code and the
-key. A phone leads with the link that opens the app, then the key, and
+key. A touch screen wider than a phone also shows the link that opens the
+app, under the QR code. A phone leads with that link, then the key, and
 keeps the QR code closed. A setup with no app link shows the key alone. A
 refused code keeps the setup.
 
