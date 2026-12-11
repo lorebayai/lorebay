@@ -61,9 +61,9 @@ Storybook: Remove a member with many effects.
 
 A role change keeps its answer beside the role: on its way, saved, refused
 in the server's own words, or unanswered. A removal keeps its answer in the
-confirmation, which stays open until the server replies. After a change with
-no answer, the role and Remove both stay locked until the page reloads. After
-a removal, the record stays open as a former member's.
+confirmation, which stays open until the server replies. After a change
+with no answer, the role and Remove both stay locked while the record is
+open. After a removal, the record stays open as a former member's.
 
 Storybook: A role change on its way · A role change saved · A role change
 refused · A role change with no answer · A removal being checked · A
