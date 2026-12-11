@@ -1002,7 +1002,8 @@ export function resolvedActivity(resolved: readonly Resolved[]): Activity[] {
         channel,
         reply,
         effect,
-        notMe: !!relayedBy,
+        takeBack: relayedBy ? { operation: "void", version: 1 } : undefined,
+        undoTakeBack: relayedBy ? { operation: "void", version: 1 } : undefined,
       },
       ...(relayedBy && {
         actor: relayedBy,
