@@ -5,3 +5,4 @@ pub mod object_store;
 
 mod conformance;
 mod container;
+mod fixture;

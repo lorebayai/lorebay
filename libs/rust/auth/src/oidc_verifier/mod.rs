@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use anyhow::{Context, Result, anyhow};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -29,16 +31,18 @@ pub struct OutsideTokens {
 
 impl OutsideTokens {
     pub(crate) fn new(config: &Config) -> Result<Self> {
+        let access_token_lifetime = Duration::from_secs(config.access_token_lifetime_seconds);
         let issuers = config
             .issuers
             .iter()
             .map(|config| {
-                let keys = SigningKeys::new(config.jwks_uri.clone()).with_context(|| {
-                    format!(
-                        "could not initialize the signing key client for {}",
-                        config.issuer
-                    )
-                })?;
+                let keys = SigningKeys::new(config.jwks_uri.clone(), access_token_lifetime)
+                    .with_context(|| {
+                        format!(
+                            "could not initialize the signing key client for {}",
+                            config.issuer
+                        )
+                    })?;
                 Ok(Issuer::builder().config(config.clone()).keys(keys).build())
             })
             .collect::<Result<Vec<_>>>()?;

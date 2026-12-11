@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
+use axum::Router;
 use axum::body::{Body, Bytes, to_bytes};
 use axum::http::{Extensions, HeaderMap, Method, Request, StatusCode};
 use axum::response::Response;
@@ -29,10 +30,10 @@ use lorebay_auth::{
     token_verifier,
 };
 use lorebay_core::{
-    Caller, CallerResolver, DatabaseTransactions, LibraryInterfaces, LibrarySettings, LibraryState,
-    NewTenant, OperationWriteRecord, Person, RecordRef, Refs, Tenant, TenantDetails, TenantKind,
-    TenantSlug, WriteOperation, WriteRecord, WriteScope, create_tenant, delete_tenant,
-    people_in_tenant, resolve_tenant_slug, tenants_by_id,
+    Caller, CallerResolver, ChangeConsumer, DatabaseTransactions, EventLog, EventWake,
+    LibraryInterfaces, LibrarySettings, LibraryState, NewTenant, OperationWriteRecord, Person,
+    RecordRef, Refs, Tenant, TenantDetails, TenantKind, TenantSlug, WriteOperation, WriteRecord,
+    WriteScope, create_tenant, delete_tenant, people_in_tenant, resolve_tenant_slug, tenants_by_id,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read, migrate};
 use lorebay_http::{
@@ -82,6 +83,15 @@ pub(super) type RecordFields = (
     Option<String>,
     Vec<Refs>,
 );
+
+#[derive(Clone, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct KeySource {
+    #[builder(default = None)]
+    pub file: Option<PathBuf>,
+    #[builder(default = None)]
+    pub provider: Option<Arc<dyn KeyProvider>>,
+}
 
 #[derive(Clone, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -382,6 +392,15 @@ impl AccountStore for RecordingAccountStore {
     }
 }
 
+impl Debug for KeySource {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
+        formatter
+            .debug_struct("KeySource")
+            .field("file", &self.file)
+            .finish_non_exhaustive()
+    }
+}
+
 impl AuthHarness {
     pub async fn new(db: &TestDatabase) -> Result<Self> {
         Self::open_with(db, None, default_bases()?, None, None).await
@@ -394,13 +413,29 @@ impl AuthHarness {
         account_store: Option<Arc<dyn AccountStore>>,
         org_id: Option<Uuid>,
     ) -> Result<Self> {
+        Self::open_with_keys(
+            db,
+            KeySource::builder().file(key_file).build(),
+            bases,
+            account_store,
+            org_id,
+        )
+        .await
+    }
+
+    pub async fn open_with_keys(
+        db: &TestDatabase,
+        key_source: KeySource,
+        bases: Bases,
+        account_store: Option<Arc<dyn AccountStore>>,
+        org_id: Option<Uuid>,
+    ) -> Result<Self> {
         let dir = Arc::new(tempfile::tempdir()?);
-        let key_file = key_file.unwrap_or_else(|| dir.path().join("keys"));
+        let key_file = key_source.file.unwrap_or_else(|| dir.path().join("keys"));
         let records = Records::default();
         let hold = Arc::new(CommitHold::default());
         let map = Arc::new(InMemoryAccountMap::default());
         let library = build_library_state(db.database.clone(), records.clone(), hold.clone())?;
-        let erasure = ErasureRegistry::new(purge_functions(), Vec::new())?;
         let blobs = Arc::new(JournalingBlobStore::new(
             default_blob_store(
                 &StorageConfig::builder()
@@ -425,12 +460,13 @@ impl AuthHarness {
         parts.insert(db.database.clone());
         parts.insert(db.database.connection().clone());
         parts.insert(library);
-        parts.insert(erasure);
+        parts.insert(ErasureRegistry::new(purge_functions(), Vec::new())?);
         parts.insert(blobs.clone() as Arc<dyn BlobStore>);
         parts.insert(default_consent_pages());
         let clock = Arc::new(SettableClock::default());
         parts.insert(clock.clone() as Arc<dyn Clock>);
-        parts.insert(Arc::new(LocalKeyFile::new(Some(key_file.clone()))) as Arc<dyn KeyProvider>);
+        let keys: Arc<dyn KeyProvider> = Arc::new(LocalKeyFile::new(Some(key_file.clone())));
+        parts.insert(key_source.provider.unwrap_or(keys));
         parts.insert(bases.clone());
         parts.insert(store.clone() as Arc<dyn AccountStore>);
         parts.insert(default_rate_limit_store(&lorebay_http::Config::default()));
@@ -452,6 +488,37 @@ impl AuthHarness {
             .map(map)
             .files_written(Arc::new(AtomicUsize::new(0)))
             .build())
+    }
+
+    pub async fn configure(
+        &mut self,
+        config: Config,
+        store: Arc<dyn AccountStore>,
+        consumers: Vec<Arc<dyn ChangeConsumer>>,
+    ) -> Result<()> {
+        let parts = Arc::get_mut(&mut self.parts).context("harness parts already shared")?;
+        let library = build_library_state_with_consumers(
+            self.state.database.clone(),
+            self.records.clone(),
+            self.hold.clone(),
+            consumers,
+        )?;
+        parts.insert(library);
+        parts.insert(config.clone());
+        parts.insert(store);
+        parts.insert(default_sign_up_policy(&config));
+        parts.insert(Arc::new(
+            Identity::new(
+                &config,
+                self.state.bases.api.as_str(),
+                parts,
+                self.state.org_tenant.clone(),
+            )
+            .await?,
+        ));
+        parts.insert(token_verifier(parts)?);
+        self.state = auth_state(parts)?;
+        Ok(())
     }
 
     pub fn take_records(&self) -> Vec<Vec<OperationWriteRecord>> {
@@ -945,7 +1012,13 @@ pub(super) async fn auth_request(
     if let Some(token) = token {
         request = request.header("authorization", format!("Bearer {token}"));
     }
-    Ok(apply_problems(
+    Ok(auth_router(state)
+        .oneshot(request.body(Body::from(body))?)
+        .await?)
+}
+
+pub(super) fn auth_router(state: &AuthState) -> Router {
+    apply_problems(
         routes()
             .merge(oauth_routes())
             .merge(session_routes())
@@ -958,8 +1031,6 @@ pub(super) async fn auth_request(
             .exit_codes(ExitCodes::Include)
             .build(),
     )
-    .oneshot(request.body(Body::from(body))?)
-    .await?)
 }
 
 pub(super) async fn create_browser_session(state: &AuthState, username: &str) -> Result<Value> {
@@ -1394,6 +1465,15 @@ fn build_library_state(
     records: Records,
     hold: Arc<CommitHold>,
 ) -> Result<LibraryState> {
+    build_library_state_with_consumers(database, records, hold, Vec::new())
+}
+
+fn build_library_state_with_consumers(
+    database: Database,
+    records: Records,
+    hold: Arc<CommitHold>,
+    consumers: Vec<Arc<dyn ChangeConsumer>>,
+) -> Result<LibraryState> {
     Ok(LibraryState::new(
         LibrarySettings::builder()
             .public_url("http://127.0.0.1:8080")
@@ -1403,6 +1483,7 @@ fn build_library_state(
             .authorization_server("http://127.0.0.1:8080/api")
             .build(),
         LibraryInterfaces::builder()
+            .events(EventLog::new(consumers, EventWake::default()))
             .caller(Arc::new(NoIdentity))
             .database(Arc::new(
                 RecordingTransactions::builder()
