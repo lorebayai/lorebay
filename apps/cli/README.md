@@ -65,9 +65,9 @@ The CLI keeps one sign-in per server and namespace. Use `--namespace` when
 several namespaces are signed in to the current server. `--json` prints
 records or list items as JSON lines; a non-final list ends with a `next`
 command. `--space acme/team` supplies this command's space; a bare slug uses
-the selected namespace. Task, Knowledge, request and file targets also take full text references
-such as `acme/team#T-1`; a key, ID or `#T-1` needs `--space`. Redirecting output
-keeps the human format unless `--json` is set.
+the selected namespace. Task, Knowledge, request and file targets also take
+full text references such as `acme/team#T-1`; a key, ID or `#T-1` needs
+`--space`. Redirecting output keeps the human format unless `--json` is set.
 
 Downloads use the current version and a safe response filename in the existing
 `--to` directory (the current directory by default). Only `--replace` permits

@@ -137,7 +137,6 @@ that depends on a crate under `libs/rust/` can observe.
   only `--replace` permits overwriting. Remove unsupported `file delete` and
   `knowledge deleted`, and obsolete task/checkpoint deletion instructions
   from the shipped skill and installation guide.
-
 - **Breaking:** MCP answers at one address per namespace, `bases.mcp`
   followed by `/` and the namespace's slug, such as
   `https://lorebay.example.com/mcp/team`. Each address has its own protected
