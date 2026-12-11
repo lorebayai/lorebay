@@ -2,6 +2,7 @@
 
 import { Button } from "@lorebay/ui/button";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { useEffect, useRef } from "react";
 
 import type { GoalConfirmation } from "../../../../api/goal-confirmation";
 import { ActionDialog, DialogCancel } from "../../../../shell/dialog-parts";
@@ -42,6 +43,10 @@ export function GoalConfirmationView({
     ({ state }) => state === "claimed_pass",
   ).length;
   const size = phone ? "touch" : "lg";
+  const outcome = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (error) outcome.current?.scrollIntoView({ block: "nearest" });
+  }, [error]);
   return (
     <ActionDialog
       title="Confirm achieved"
@@ -56,7 +61,7 @@ export function GoalConfirmationView({
               size={size}
               variant="primary"
               onClick={retry}
-              disabled={pending}
+              loading={pending}
             >
               Try again
             </Button>
@@ -75,7 +80,8 @@ export function GoalConfirmationView({
             <Button
               size={size}
               variant="primary"
-              disabled={left > 0 || pending}
+              disabled={left > 0}
+              loading={pending}
               onClick={onConfirm}
             >
               Confirm achieved
@@ -84,12 +90,6 @@ export function GoalConfirmationView({
         </>
       }
     >
-      {error && (
-        <OutcomeLine
-          className={css.refusal}
-          outcome={{ kind: retry ? "failed" : "refused", message: error }}
-        />
-      )}
       {left > 0 && <p role="status">{left} to check</p>}
       <ol aria-label="Checks" className={css.checks} role="list">
         {preview.checks.map((check) => (
@@ -115,6 +115,13 @@ export function GoalConfirmationView({
             <p key={index}>{line}</p>
           ))}
         </section>
+      )}
+      {error && (
+        <OutcomeLine
+          ref={outcome}
+          className={css.outcome}
+          outcome={{ kind: retry ? "failed" : "refused", message: error }}
+        />
       )}
     </ActionDialog>
   );

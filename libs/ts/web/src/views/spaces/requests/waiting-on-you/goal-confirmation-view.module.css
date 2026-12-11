@@ -1,5 +1,6 @@
-.refusal {
-  margin-block-end: var(--space-xs);
+.outcome {
+  margin-block-start: var(--space-sm);
+  scroll-margin-block-end: var(--space-lg);
 }
 
 .checks {

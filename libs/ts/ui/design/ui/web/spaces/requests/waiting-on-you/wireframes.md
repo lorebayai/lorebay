@@ -59,8 +59,9 @@ Stories in Storybook, under Full review
 
 Confirm achieved opens over the pane. It lists every check with its state,
 who set it and the evidence, then what confirming changes and the reported
-spend. A refused confirmation stays open and says why. A goal with claims
-nobody has checked says how many are left and continues on the approval page.
+spend. A refused confirmation stays open and says why just above the buttons.
+A goal with claims nobody has checked says how many are left and continues on
+the approval page.
 
 Stories in Storybook, under Full review
 
