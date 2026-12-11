@@ -151,6 +151,14 @@ export const JoinedReachPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const NoMatch: Story = { name: "No match", args: { state: "no-match" } };
+
+export const NoMatchPhone: Story = {
+  name: "No match on a phone",
+  args: { state: "no-match", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const Loading: Story = { name: "Loading", args: { state: "loading" } };
 
 export const LoadingPhone: Story = {
