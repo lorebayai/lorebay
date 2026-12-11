@@ -189,7 +189,7 @@ impl OAuthError {
             Self::InvalidTarget => (
                 StatusCode::BAD_REQUEST,
                 "invalid_target",
-                "The resource must be a namespace MCP URL, the MCP endpoint URL, or the public URL.",
+                "The resource must be a namespace MCP URL or the API base URL.",
             ),
             Self::InvalidTokenRequest(status) => (
                 status,

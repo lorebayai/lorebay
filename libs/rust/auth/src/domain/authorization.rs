@@ -215,8 +215,7 @@ async fn resolve_authorized_tenant(
 ) -> Result<(String, Person), AuthorizationError> {
     let resource = resource.ok_or(AuthorizationError::InvalidTarget)?;
     let account_id = require_stored_id(&caller.account_id)?;
-    let tenant_id =
-        resolve_resource(transaction, &state.bases, &state.org_tenant, resource).await?;
+    let tenant_id = resolve_resource(transaction, &state.bases, resource).await?;
     let person = match linked_person(transaction, account_id, &tenant_id).await {
         Ok(person) => person.ok_or(AuthorizationError::InvalidTarget)?,
         Err(TenantError::NotFound) => return Err(AuthorizationError::InvalidTarget),

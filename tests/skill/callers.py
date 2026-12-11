@@ -26,7 +26,8 @@ class PersistentClients(Clients):
     def __init__(self, config, directory, locks):
         self.profiles = [config["people"][name] for name in ("owner", "other", "admin")]
         self.locks = locks
-        super().__init__(config["origin"], self.profiles, directory, config["cli"], config["authority"])
+        super().__init__(config["origin"], self.profiles, directory, config["cli"], config["authority"],
+                         mcp=config["mcp"])
 
     def environment(self, person=0, home=None):
         require(home is None, "A persistent CLI home cannot be overridden")
@@ -40,11 +41,11 @@ class PersistentClients(Clients):
 
 
 class CommandAPI:
-    def __init__(self, origin, profile, descriptor):
-        self.origin, self.profile, self.descriptor = origin, profile, descriptor
+    def __init__(self, origin, mcp, profile, descriptor):
+        self.origin, self.mcp, self.profile, self.descriptor = origin, mcp, profile, descriptor
 
     def api(self, method, path, body=None, token=None, expected=200, **_options):
-        require(method == "POST" and path == "/mcp" and expected == 200, "Script agents accept MCP requests only")
+        require(method == "POST" and path == self.mcp and expected == 200, "Script agents accept MCP requests only")
         environment = os.environ | {
             "LOREBAY_TEST_HOME_LOCK_FD": str(self.descriptor), "LOREBAY_TEST_EXPECTED_ORIGIN": self.origin,
         }
@@ -64,7 +65,7 @@ class ScriptAgent(Agent):
 def prepare_callers(config, directory, locks):
     clients = PersistentClients(config, directory, locks)
     agents: dict[str, Agent] = {
-        name: ScriptAgent(CommandAPI(config["origin"], profile, locks[profile["lock"]]))
+        name: ScriptAgent(CommandAPI(config["origin"], config["mcp"], profile, locks[profile["lock"]]))
         for name, profile in config["script_agents"].items()
     }
     return Callers(clients, agents, locks=locks)

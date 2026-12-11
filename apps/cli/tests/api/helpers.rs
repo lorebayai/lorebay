@@ -366,7 +366,7 @@ impl Server {
                 json!({
             "client_id": client["client_id"], "redirect_uri": REDIRECT, "response_type": "code",
             "code_challenge": CHALLENGE, "code_challenge_method": "S256", "decision": "approve",
-            "agent_name": name, "resource": format!("{}/mcp", self.url)}),
+            "agent_name": name, "resource": format!("{}/mcp/team", self.url)}),
                 person["access_token"].as_str(),
             )
             .await;

@@ -8,7 +8,10 @@ use lorebay_http::{RouteLimits, apply_limits, idempotency_layer};
 
 use crate::WebApiState;
 
+pub(crate) use content::__path_content;
 pub use slots::UploadSlots;
+pub(crate) use start::__path_start;
+pub(crate) use upload::__path_upload;
 
 mod content;
 mod headers;

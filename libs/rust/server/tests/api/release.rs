@@ -299,7 +299,7 @@ async fn unreleased_surface_answers_not_released() {
         .await
         .unwrap();
     for (method, path, feature) in [
-        ("GET", "/mcp", "mcp"),
+        ("GET", "/mcp/team", "mcp"),
         ("GET", "/api/v1/ref/closed", "personal_spaces"),
     ] {
         let response = call(&router, method, path, None).await;
@@ -695,13 +695,13 @@ async fn unreleased_surface_verifies_a_sent_credential_first() {
         assert_eq!(response_json(response).await["code"], "auth.unauthorized");
         assert_unsupported(call(&router, "POST", path, Some(&token)).await, "web_api").await;
     }
-    assert_unsupported(call(&router, "POST", "/mcp", None).await, "mcp").await;
-    let response = call(&router, "POST", "/mcp", Some("bad")).await;
+    assert_unsupported(call(&router, "POST", "/mcp/team", None).await, "mcp").await;
+    let response = call(&router, "POST", "/mcp/team", Some("bad")).await;
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(
         response.headers()["www-authenticate"],
         format!(
-            "Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp\"",
+            "Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp/team\"",
             "http://127.0.0.1:8080"
         )
     );
@@ -794,7 +794,7 @@ async fn protected_resource_metadata_follows_the_mcp_gate() {
             let response = call(
                 &router,
                 "GET",
-                "/.well-known/oauth-protected-resource/mcp",
+                "/.well-known/oauth-protected-resource/mcp/team",
                 bearer,
             )
             .await;
@@ -804,15 +804,16 @@ async fn protected_resource_metadata_follows_the_mcp_gate() {
                 assert_eq!(
                     response_json(response).await,
                     json!({
-                        "resource": format!("{}/mcp", "http://127.0.0.1:8080"),
+                        "resource": format!("{}/mcp/team", "http://127.0.0.1:8080"),
                         "authorization_servers": ["http://127.0.0.1:8080/api"],
+                        "bearer_methods_supported": ["header"],
                     })
                 );
             } else {
                 assert_unsupported(response, "mcp").await;
             }
         }
-        let response = call(&router, "POST", "/mcp", None).await;
+        let response = call(&router, "POST", "/mcp/team", None).await;
         if mcp {
             assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
             assert!(response.headers().contains_key("www-authenticate"));

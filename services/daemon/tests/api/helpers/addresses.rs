@@ -22,11 +22,6 @@ pub fn namespace_space_path(space: impl Display) -> String {
     namespace_path(&format!("/spaces/{space}"))
 }
 
-// TODO(#349): file records move under namespace_space_path.
-pub fn space_path(space: impl Display) -> String {
-    api(&format!("/spaces/{space}"))
-}
-
 pub fn task_key(number: impl Display) -> String {
     format!("T-{number}")
 }
@@ -53,5 +48,5 @@ pub fn oauth(path: &str) -> String {
 }
 
 pub fn mcp_path() -> String {
-    "/mcp".to_owned()
+    format!("/mcp/{NAMESPACE}")
 }

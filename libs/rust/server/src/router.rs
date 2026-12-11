@@ -9,7 +9,7 @@ use axum::response::IntoResponse;
 use lorebay_auth::{MCP_SURFACE, WEB_API_SURFACE};
 use lorebay_http::{
     Config, ListenerKind, NOT_FOUND_GENERIC, ProblemResponse, ProblemSettings, apply_limits,
-    apply_listener, apply_problems,
+    apply_listener, apply_problems, openapi_route,
 };
 use lorebay_jobs::ProcessRole;
 use lorebay_problem::{ExitCodes, Problem};
@@ -24,7 +24,7 @@ use crate::release_gate::gate;
 use crate::signature::{apply_signature, apply_signed_limits};
 use crate::web_proxy::{WebProxy, public_web};
 use crate::{AppState, HostRoute, Listener, fallback, health};
-use crate::{discovery, previews};
+use crate::{discovery, openapi, previews};
 
 pub(crate) struct Routers {
     pub public: Router,
@@ -45,6 +45,7 @@ impl Routers {
         let internal = api
             .merge(web)
             .merge(internal_auth_routes(&state))
+            .merge(Router::new().route("/openapi.json", openapi_route(openapi::full())))
             .with_state(state.clone());
         Self {
             public: finish(problems(public, &state), ready.clone()),
@@ -82,7 +83,9 @@ impl Routers {
 
 /// Logical OSS route families; edits to OSS or health routes must update this list.
 pub(crate) const OSS_ROUTES: &[&str] = &[
+    "/openapi.json",
     DISCOVERY_PATH,
+    "/v1/openapi.json",
     "/v1/namespaces",
     "/v1/me/profile",
     "/v1/me/sessions",
@@ -92,7 +95,6 @@ pub(crate) const OSS_ROUTES: &[&str] = &[
     "/v1/authorization-request",
     "/v1/authorization-decision",
     "/v1/sign-in",
-    "/v1/spaces",
     "/oauth/authorize",
     "/oauth/token",
     "/oauth/device",
@@ -186,7 +188,7 @@ fn origin_routes(state: &AppState, host_routes: Vec<HostRoute>) -> Vec<(Url, Rou
     let mut branches = vec![
         (&bases.web, web),
         (&bases.api, api.merge(protocol)),
-        (&bases.mcp, endpoint("/", "/mcp", transport(state), state)),
+        (&bases.mcp, transport(state)),
     ];
     if let Some(base) = &bases.previews {
         branches.push((base, preview(state)));
@@ -237,14 +239,12 @@ fn metadata(state: &AppState) -> Router<AppState> {
         oauth(state),
         state,
     )
-    .merge(endpoint(
+    .merge(Router::new().nest(
         &format!(
             "/.well-known/oauth-protected-resource{}",
             state.bases.mcp.path().trim_end_matches('/')
         ),
-        "/.well-known/oauth-protected-resource/mcp",
         gate(lorebay_mcp::metadata_routes(), state, MCP_SURFACE, None),
-        state,
     ))
 }
 
@@ -257,6 +257,12 @@ fn branches(
         "/v1",
         web_api_routes(state, listener)
             .merge(discovery::routes())
+            .merge(gate(
+                Router::new().route("/openapi.json", openapi_route(openapi::public())),
+                state,
+                Surface("api_reference"),
+                None,
+            ))
             .merge(lorebay_live::routes())
             .merge(lorebay_notifications::routes()),
     );

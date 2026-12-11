@@ -15,11 +15,11 @@ and reports `Option<FlowMode>` (`None` for an unavailable flow), `SecondStep`
 An outside identity adapter uses `AccountInbound::new(state)` to run
 `ensure_account`, `change_account_email`, `delete_account_sessions`,
 `add_account_event` and `get_sign_up_policy` in-process as the server.
-`state(&Parts)` assembles `AuthState` and reports missing parts, including
-`Arc<dyn TokenVerifier>` and `Arc<dyn SignUpPolicy>`. `profile_routes()` serves
-`GET /me/profile` behind `profile`. Unprefixed `routes()` serves browser
-`POST /namespaces/{namespace}/people` with `setup_link` and `revision`.
-Addressed links need a verified address match. Addressless links need `code`.
+`state(&Parts)` needs `Arc<dyn TokenVerifier>` and `Arc<dyn SignUpPolicy>` to
+assemble `AuthState`. `profile_routes()` serves `GET /me/profile` behind
+`profile`. `openapi()` documents the contract routes. Unprefixed `routes()`
+serves browser `POST /namespaces/{namespace}/people` with `setup_link` and
+`revision`. Addressed links need a verified address match. Others need `code`.
 `session_routes()` exports Internal `POST /me/username/accept`,
 `POST /me/sessions` and `GET /me/setup-links/by-code` behind `sign_in`.
 The by-code read takes `?code=` without a caller. Session `method` is
@@ -44,8 +44,8 @@ audiences and bound tenant. `Identity` matches `identity.issuers` token issuer,
 subject and session ID to a linked account and live recorded session.
 `caller_resolver(&Parts, Surface)` requires `Arc<dyn TokenVerifier>`, `Bases`,
 `DatabaseConnection` and `OrgTenant` (or `Arc<Identity>`) in `Parts`. Tokens
-need the API base for `WEB_API_SURFACE` or the MCP base for `MCP_SURFACE` in
-their audiences. Browser session tokens work on the Internal listener only.
+need the API base for `WEB_API_SURFACE` or the MCP base for `MCP_SURFACE`, which
+takes agents' tokens only, in their audiences. Browser tokens are Internal-only.
 
 `UsersFileAccounts` implements `AccountStore` for password verification only.
 `apply(&state, org_tenant_id)` syncs users via the Host's `UsersFileAccountMap`.

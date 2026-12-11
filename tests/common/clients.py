@@ -34,8 +34,10 @@ def redact(message, credentials=()):
 
 
 class Clients:
-    def __init__(self, origin, people, root, executable="lorebay", authority=None, chromium=None):
+    def __init__(self, origin, people, root, executable="lorebay", authority=None, chromium=None,
+                 mcp=None):
         self.origin = origin.rstrip("/")
+        self.mcp = mcp or self.origin + "/mcp/team"
         self.people = people
         self.root = Path(root)
         self.executable = str(executable)
@@ -76,7 +78,7 @@ class Clients:
         if token:
             headers["Authorization"] = "Bearer " + token
         data = None if body is None else (urllib.parse.urlencode(body) if form else json.dumps(body)).encode()
-        request = urllib.request.Request(self.origin + path, data, headers, method=method)
+        request = urllib.request.Request(urllib.parse.urljoin(self.origin, path), data, headers, method=method)
         try:
             response = urllib.request.urlopen(request, context=self.context, timeout=120)
         except urllib.error.HTTPError as error:
@@ -221,7 +223,7 @@ class Clients:
             parameters = {
                 "client_id": registered["client_id"], "redirect_uri": redirect, "response_type": "code",
                 "code_challenge": challenge, "code_challenge_method": "S256", "state": state,
-                "resource": self.origin + "/mcp",
+                "resource": self.mcp,
             }
             metadata = self.api("GET", "/.well-known/oauth-authorization-server/api")
             context, page = self.page()
@@ -283,7 +285,7 @@ class Agent:
         clients.secrets.append(self.token)
 
     def call(self, tool, *, failure=None, http_status=200, **arguments):
-        response = self.clients.api("POST", "/mcp", {
+        response = self.clients.api("POST", self.clients.mcp, {
             "jsonrpc": "2.0", "id": 1, "method": "tools/call",
             "params": {"name": tool, "arguments": arguments, "_meta": {
                 "io.modelcontextprotocol/protocolVersion": "2026-07-28",

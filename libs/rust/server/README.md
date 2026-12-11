@@ -12,7 +12,7 @@ identity and constructs the library, auth and Web API states, returning the
 Public router without binding listeners. Both entry points insert absent
 `server_setting` defaults: unlimited quotas, everyone as creators and admins
 as ownerless takers; existing values and timestamps survive restarts. It adds
-health, readiness, discovery and problem fallback routes. With `org.bootstrap`
+health, readiness, discovery, OpenAPI and problem fallback routes. With `org.bootstrap`
 on, it creates or renames the org at start, with or without a users file.
 Org changes commit through Core's `finish_write` with their full records; an
 unchanged org forwards an empty batch. A `users_file` requires
@@ -58,7 +58,7 @@ moon run libs/rust/server:entities-check
 | `web_process_url` | None | HTTP(S) upstream origin (default ports normalize) for streamed Public web fallback; unset forwards nothing; native consent page, health and API/MCP win; Internal/Render never forward |
 | `bases.web` | `http://127.0.0.1:8080` | Public web base; omission logs one notice |
 | `bases.api` | Web origin + `/api` | Web API `/v1`, OAuth protocol and issuer base |
-| `bases.mcp` | Web origin + `/mcp` | MCP endpoint and allowed Origin |
+| `bases.mcp` | Web origin + `/mcp` | Base of each namespace's MCP address, `<base>/<namespace>`, and allowed Origin |
 | `bases.previews` | None | Optional preview base; omission serves native `/previews` beneath web |
 | `users_file` | None | Optional YAML or JSON users file |
 | `org.name`, `org.slug` | `Team`, `team` | Name and slug of the bootstrap org |

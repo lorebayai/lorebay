@@ -135,7 +135,7 @@ async fn unused_client_request(serve: &Server) -> (Value, Value) {
     let input = json!({
         "client_id":client, "redirect_uri":REDIRECT_URI, "response_type":"code",
         "code_challenge":"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
-        "code_challenge_method":"S256", "resource":serve.mcp_resource,
+        "code_challenge_method":"S256", "resource":format!("{}/team", serve.mcp_resource),
     });
     let response = request(
         serve,

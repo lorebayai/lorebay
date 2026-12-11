@@ -199,7 +199,7 @@ async fn update_and_reopen(
     assert_eq!(checkpoint["task_title"], "Revised title");
     let key = task["key"].as_str().unwrap();
     assert_eq!(
-        with_millis(tasks::scratchpad(server, person, key).await),
+        with_millis(tasks::outline(server, person, key).await),
         json!([{"time":checkpoint["time"], "agent_name":"Continuing agent", "content":"After reopening"}])
     );
 }

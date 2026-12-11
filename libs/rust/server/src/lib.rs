@@ -34,6 +34,7 @@ mod library;
 mod listeners;
 mod migration;
 mod migrations;
+mod openapi;
 mod org_directory;
 mod previews;
 mod refusals;

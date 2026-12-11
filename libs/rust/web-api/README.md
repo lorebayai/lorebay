@@ -3,8 +3,10 @@
 `lorebay-web-api` serves Core's Web API through `WebApiState`. Hosts supply
 Core's `LibraryState`, a `CallerResolver` accepting person and agent sign-ins,
 and shared `FileStreams` and `UploadSlots`. `routes()` exports paths relative
-to the host's API prefix; `file_routes()` serves authenticated namespace
-content routes under `/v1`, with streaming limits and download security headers.
+to the host's API prefix. `file_routes()` serves authenticated namespace
+upload and content routes under `/v1` with streaming limits and download
+security headers.
+`openapi()` documents every route served by both routers.
 Neither router installs a global fallback. A space's path segment is its slug
 or its ID, and an item's is its key, such as `T-41`, or its ID.
 

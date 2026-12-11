@@ -59,7 +59,7 @@ pub enum ListenerKind {
     Render,
 }
 
-/// The namespace slug a request's address names, read by caller resolution for browser sessions.
+/// The namespace slug a request's address names, read by browser-session caller resolution and the MCP address check.
 #[derive(Clone, Debug)]
 pub struct TargetNamespace(pub String);
 

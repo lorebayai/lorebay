@@ -3,10 +3,11 @@ use axum::extract::{Request, State};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{CallerError, TenantError, TenantInputError, TenantSlug};
 use lorebay_http::ApiTime;
-use lorebay_problem::Problem;
+use lorebay_problem::{Problem, ProblemDocument};
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use url::Position;
+use utoipa::ToSchema;
 
 use crate::AuthState;
 use crate::caller::SignedInAccount;
@@ -14,17 +15,40 @@ use crate::domain::profile::{ProfileChange, ProfileError, change_profile, read_p
 use crate::me::AccountRecord;
 use crate::oauth::no_store_headers;
 use crate::problem::{
-    AuthProblem, PROFILE_USERNAME_FIXED, field_problem, internal_problem, not_found_problem,
-    read_json,
+    AuthProblem, AuthProblemBody, PROFILE_USERNAME_FIXED, field_problem, internal_problem,
+    not_found_problem, read_json,
 };
 
-#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AcceptUsernameRequest {
+    /// Nonempty username to confirm as the slug of the Personal namespace.
+    #[schema(required = true, nullable = false, min_length = 1)]
     username: Option<String>,
 }
 
+#[utoipa::path(
+    post,
+    path = "/v1/me/username/accept",
+    operation_id = "accept_username",
+    request_body = AcceptUsernameRequest,
+    responses(
+        (status = 200, body = AcceptUsernameResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.browser_only", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "profile.username_fixed; tenant.slug_taken. tenant.slug_taken includes a suggestion.", body = AuthProblemBody, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json"),
+    ),
+    extensions(("x-internal" = json!(true))),
+)]
 pub(crate) async fn accept(
     State(state): State<AuthState>,
     caller: SignedInAccount,
@@ -73,7 +97,7 @@ pub(crate) async fn accept(
     Ok((no_store_headers(), Json(body)).into_response())
 }
 
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct AcceptUsernameResponse {
     outcome: &'static str,

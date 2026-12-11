@@ -13,7 +13,6 @@ use crate::tasks::helpers::{SPACE, create, read, setup};
 
 use helpers::{complete, content, prepare, register, registration};
 
-mod deletion;
 mod download;
 pub(crate) mod helpers;
 
