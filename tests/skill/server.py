@@ -70,3 +70,9 @@ def wait_ready(child, origin, authority):
             raise RuntimeError("Managed server readiness did not arrive")
         time.sleep(0.1)
     raise RuntimeError("Managed server exited before readiness")
+
+
+def mcp_address(origin, namespace, authority):
+    context = ssl.create_default_context(cafile=authority) if authority else ssl.create_default_context()
+    with urllib.request.urlopen(origin.rstrip("/") + "/v1/discovery", timeout=10, context=context) as response:
+        return json.load(response)["bases"]["mcp"].rstrip("/") + "/" + namespace

@@ -11,7 +11,7 @@ checks = [
   { id = "C4", fixed_by = 348, state = "enforced", run = "cargo test --locked schema_has_account_table" },
   { id = "C5", fixed_by = 349, state = "enforced", run = '''absent -P '\b(TK|KN|FL|RQ)-[0-9]' ''' },
   { id = "C7", fixed_by = 357, state = "pending", run = '''absent -F device/verify && git grep -qF 'reaches MCP at a namespace address' -- 'tests/e2e/*.ts' ''' },
-  { id = "C8", fixed_by = 351, state = "pending", run = '''absent -F '"/mcp"' -- tests/skill && git grep -qF /v1/discovery -- tests/skill''' },
+  { id = "C8", fixed_by = 351, state = "enforced", run = '''absent -F '"/mcp"' -- tests/skill && git grep -qF /v1/discovery -- tests/skill''' },
   { id = "C9", fixed_by = 348, state = "enforced", run = "cargo test --locked reserved_list_pinned" },
   { id = "C10", fixed_by = 348, state = "enforced", run = '''! grep -Pzq 'non_exhaustive\]\s*\n\s*pub enum WriteOperation' $(git ls-files '*.rs') && git grep -qE '^\s*DeleteTenant,$' -- libs/rust/core/src/operation.rs ''' },
   { id = "C11", fixed_by = 356, state = "pending", run = "cargo test --locked isolation_sweep_user_only" },

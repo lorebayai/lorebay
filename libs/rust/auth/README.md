@@ -44,8 +44,8 @@ audiences and bound tenant. `Identity` matches `identity.issuers` token issuer,
 subject and session ID to a linked account and live recorded session.
 `caller_resolver(&Parts, Surface)` requires `Arc<dyn TokenVerifier>`, `Bases`,
 `DatabaseConnection` and `OrgTenant` (or `Arc<Identity>`) in `Parts`. Tokens
-need the API base for `WEB_API_SURFACE` or the MCP base for `MCP_SURFACE` in
-their audiences. Browser session tokens work on the Internal listener only.
+need the API base for `WEB_API_SURFACE` or the MCP base for `MCP_SURFACE`, which
+takes agents' tokens only, in their audiences. Browser tokens are Internal-only.
 
 `UsersFileAccounts` implements `AccountStore` for password verification only.
 `apply(&state, org_tenant_id)` syncs users via the Host's `UsersFileAccountMap`.

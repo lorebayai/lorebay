@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context, Result};
 use axum::Json;
-use axum::extract::{Request, State};
+use axum::extract::Request;
 use axum::http::{StatusCode, header, request::Parts};
 use axum::response::{IntoResponse, Response};
 use rmcp::model::{
@@ -23,24 +23,19 @@ use typed_builder::TypedBuilder;
 use url::Url;
 
 use lorebay_core::{
-    Caller, CallerError, FileStreams, KNOWLEDGE_FIELDS_MAX_JSON_BYTES,
-    KNOWLEDGE_NAME_MAX_CHARACTERS, LibraryState, TenantError,
+    Caller, FileStreams, KNOWLEDGE_FIELDS_MAX_JSON_BYTES, KNOWLEDGE_NAME_MAX_CHARACTERS,
+    LibraryState,
 };
-use lorebay_database::is_database_timeout;
-use lorebay_http::{CALLER_ACCOUNT_DELETED, ProblemResponse};
-use lorebay_problem::Problem;
 use lorebay_types::Released;
 
 use arguments::Arguments;
-use error::{ToolError, not_found_response, timeout_response};
+use error::{ToolError, timeout_response};
 use registry::{RegisteredTool, ToolHandler, ToolRegistry};
 
+pub use address::verify_call;
 pub use mcp_tool::*;
 pub use routes::*;
 pub use state::*;
-
-// TODO(#351): serve MCP at each namespace's address, then drop this path.
-pub const MCP_PATH: &str = "/mcp";
 
 const MCP_ENVELOPE_MAX_BYTES: usize = 4096;
 const MCP_REQUEST_BODY_MAX_BYTES: usize =
@@ -256,39 +251,7 @@ fn transport(
     ))
 }
 
-async fn authenticated(
-    state: &LibraryState,
-    mut request: Request,
-    handle: impl AsyncFnOnce(Request) -> Response,
-) -> Response {
-    let caller = match state
-        .resolve_caller(request.headers(), request.extensions())
-        .await
-    {
-        Ok(Some(caller)) => caller,
-        Ok(None) => return challenge(state),
-        Err(error) => {
-            if is_database_timeout(error.as_ref()) {
-                tracing::warn!(%error, "caller resolution failed");
-                return timeout_response();
-            }
-            if matches!(
-                error.downcast_ref::<CallerError>(),
-                Some(CallerError::AccountDeleted)
-            ) {
-                return account_deleted(state);
-            }
-            if matches!(
-                error.downcast_ref::<TenantError>(),
-                Some(TenantError::NotFound)
-            ) {
-                return not_found_response();
-            }
-            tracing::error!(%error, "caller resolution failed");
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
-    };
-    request.extensions_mut().insert(caller);
+async fn serve(state: &McpState, mut request: Request) -> Response {
     if request
         .headers()
         .get(PROTOCOL_VERSION_HEADER)
@@ -302,7 +265,7 @@ async fn authenticated(
     }
     let timeout = PoolTimeout(Arc::new(AtomicBool::new(false)));
     request.extensions_mut().insert(timeout.clone());
-    let response = handle(request).await;
+    let response = state.transport.handle(request).await.into_response();
     if timeout.0.load(Ordering::Relaxed) {
         timeout_response()
     } else {
@@ -313,34 +276,7 @@ async fn authenticated(
 #[derive(Clone)]
 struct PoolTimeout(Arc<AtomicBool>);
 
-/// Answers 401 with a `caller.account_deleted` problem and this server's protected-resource metadata challenge.
-pub fn account_deleted(state: &LibraryState) -> Response {
-    let problem = Problem::builder()
-        .code(CALLER_ACCOUNT_DELETED)
-        .detail(CallerError::AccountDeleted.to_string())
-        .build();
-    (
-        [(header::WWW_AUTHENTICATE, resource_challenge(state))],
-        ProblemResponse::from(problem),
-    )
-        .into_response()
-}
-
-/// Answers 401 with this server's protected-resource metadata challenge.
-pub fn challenge(state: &LibraryState) -> Response {
-    (
-        StatusCode::UNAUTHORIZED,
-        [(header::WWW_AUTHENTICATE, resource_challenge(state))],
-    )
-        .into_response()
-}
-
-fn resource_challenge(state: &LibraryState) -> String {
-    let origin = state.settings().public_url.trim_end_matches('/');
-    let metadata = metadata_path(&state.settings().mcp_path);
-    format!("Bearer resource_metadata=\"{origin}{metadata}\"")
-}
-
+mod address;
 mod arguments;
 mod catalog;
 mod error;
@@ -356,6 +292,7 @@ mod tools;
 struct ProtectedResourceResponse {
     resource: String,
     authorization_servers: [String; 1],
+    bearer_methods_supported: [&'static str; 1],
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -365,18 +302,17 @@ struct ResourceMethodError {
     error_description: &'static str,
 }
 
-async fn protected_resource(State(state): State<LibraryState>) -> Json<ProtectedResourceResponse> {
-    let settings = state.settings();
-    Json(
-        ProtectedResourceResponse::builder()
-            .resource(format!(
-                "{}{}",
-                settings.public_url.trim_end_matches('/'),
-                settings.mcp_path
-            ))
-            .authorization_servers([settings.authorization_server.clone()])
-            .build(),
-    )
+fn protected_resource(library: &LibraryState, slug: &str) -> ProtectedResourceResponse {
+    let settings = library.settings();
+    ProtectedResourceResponse::builder()
+        .resource(format!(
+            "{}{}/{slug}",
+            settings.public_url.trim_end_matches('/'),
+            settings.mcp_path
+        ))
+        .authorization_servers([settings.authorization_server.clone()])
+        .bearer_methods_supported(["header"])
+        .build()
 }
 
 async fn resource_method_not_allowed() -> impl IntoResponse {
@@ -393,8 +329,4 @@ async fn resource_method_not_allowed() -> impl IntoResponse {
                 .build(),
         ),
     )
-}
-
-fn metadata_path(mcp_path: &str) -> String {
-    format!("/.well-known/oauth-protected-resource{mcp_path}")
 }

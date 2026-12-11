@@ -110,6 +110,16 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- **Breaking:** MCP answers at one address per namespace, `bases.mcp`
+  followed by `/` and the namespace's slug, such as
+  `https://lorebay.example.com/mcp/team`. Each address has its own protected
+  resource metadata, which lists `bearer_methods_supported`. An agent's token
+  works only at its own namespace's address, current or retained slug;
+  another namespace's address answers 401 with a challenge naming the called
+  address. A browser that opens an address goes to
+  `agents?namespace=<namespace>` under the web base. The bare MCP base answers
+  404, and an authorization or token request naming it as `resource` is
+  refused with `invalid_target`. Read the base from `GET /v1/discovery`.
 - **Breaking:** `lorebayd` defaults `release.sign_in_security`,
   `release.account_deletion`, `release.appearance`,
   `release.single_key_shortcuts`, `release.notifications`,
@@ -613,10 +623,9 @@ that depends on a crate under `libs/rust/` can observe.
   `lorebay_core::delete_personal_namespace` delete accounts, personal namespaces
   and scope keys and journal each erasure, while refusing deleted accounts'
   credentials with `caller.account_deleted` (401);
-  `lorebay_core::lock_tenant_for_deletion` locks a live tenant `FOR UPDATE`, and
-  `lorebay_mcp::account_deleted(&LibraryState) -> Response` answers 401
-  `caller.account_deleted` with the server's protected-resource metadata
-  challenge.
+  `lorebay_core::lock_tenant_for_deletion` locks a live tenant `FOR UPDATE`. An
+  MCP call from a deleted account answers 401 `caller.account_deleted` with its
+  address's protected-resource metadata challenge.
 - **Breaking:** `create_accounts` adds `account_change` (in `OSS_TABLES`),
   adds `account.updated_at` (set on account creation and name changes), and
   bounds `account.name` to 1–100 characters; recreate existing databases.
@@ -735,9 +744,9 @@ that depends on a crate under `libs/rust/` can observe.
   whose `surface` isn't released is left out of `tools/list`, and calling it
   answers the tool error `server.feature_unsupported`. A host tool's database
   timeout answers HTTP 503 `server.timeout` with `Retry-After: 1`, as Core's
-  tools do. `lorebay_mcp::state(&Parts)` requires `Released` in `Parts` and
-  reads any `Vec<McpTool>` stored there. `McpTool.input_schema` is a JSON
-  object (`serde_json::Map`).
+  tools do. `lorebay_mcp::state(&Parts)` requires `Bases`, `Database` and
+  `Released` in `Parts` and reads any `Vec<McpTool>` stored there.
+  `McpTool.input_schema` is a JSON object (`serde_json::Map`).
 - **Breaking:** `TaskInclude::Outline`, `TaskRead.outline` and `read_outline`
   replace the scratchpad names; `TaskTarget.task_id` also takes the task's key
   when `path_space` names its space; `KnowledgeInputError::KeyShapedName` and
@@ -854,9 +863,9 @@ that depends on a crate under `libs/rust/` can observe.
 - `lorebay-http` exposes listener classes on requests, `internal_only` and
   `feature_unsupported`. Wrap `internal_only` in `apply_problems` to render
   its refusal body.
-- `lorebay-mcp::challenge` exposes its authentication challenge;
-  `transport_routes` and `metadata_routes` allow separate MCP and OAuth
-  release gates.
+- `lorebay_mcp::verify_call` checks an MCP call's token and address and returns
+  the caller or the whole refusal; `transport_routes` and `metadata_routes`
+  allow separate MCP and OAuth release gates.
 - **Breaking:** `lorebay-server` removes `.release_gates()`, `ReleaseGates`,
   `ReleaseGatesCapabilities`, `AllReleased` and `default_release_gates`.
   `lorebay-types::Released` in `Parts` and route state replaces them;
@@ -926,11 +935,13 @@ that depends on a crate under `libs/rust/` can observe.
   a lookup by a non-UUID ID answers not found.
 - **Breaking:** `lorebay_mcp::state` returns a `Result`, reporting a missing
   `LibraryState` or a public URL without a host or port. `McpState` holds
-  Core's state and the built MCP transport and no longer implements `Default`.
-- **Breaking:** `lorebay_mcp::transport_routes()` serves `/mcp` and
-  `metadata_routes()` serves `/.well-known/oauth-protected-resource/mcp`.
+  Core's state, the built MCP transport, the database and the web base, and no
+  longer implements `Default`.
+- **Breaking:** `lorebay_mcp::transport_routes()` and `metadata_routes()` each
+  serve `/{namespace}`; mount the first under the MCP base and the second under
+  `/.well-known/oauth-protected-resource` plus the base's path.
   The `routes`, `router` and `router_with_display_name` functions are removed.
-- **Breaking:** `MCP_PATH` moves from `lorebay-auth` to `lorebay-mcp`.
+- **Breaking:** `lorebay-auth` no longer exports `MCP_PATH`.
 - **Breaking:** `ServerConfig` gains `org` for the bootstrap org.
 - **Breaking:** `ServerBuilder::build()` adds `/healthz`, `/readyz` and 404
   and 405 problem fallbacks. With `org.bootstrap` on it creates or renames

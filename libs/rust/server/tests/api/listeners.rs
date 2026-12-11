@@ -535,7 +535,7 @@ async fn assert_only_health(address: SocketAddr) {
     assert_health(address).await;
     assert_unassigned_missing(address).await;
     for (method, path) in [
-        ("GET", "/.well-known/oauth-protected-resource/mcp"),
+        ("GET", "/.well-known/oauth-protected-resource/mcp/team"),
         ("POST", "/v1/sign-in"),
         ("GET", "/v1/namespaces/team/spaces"),
         ("GET", "/help/plain"),
@@ -548,7 +548,7 @@ async fn assert_unassigned_missing(address: SocketAddr) {
     for (method, path) in [
         ("POST", "/oauth/token"),
         ("GET", "/.well-known/oauth-authorization-server"),
-        ("POST", "/mcp"),
+        ("POST", "/mcp/team"),
         ("GET", "/oauth/authorize"),
     ] {
         assert_not_found(address, method, path).await;

@@ -14,7 +14,6 @@ use typed_builder::TypedBuilder;
 use crate::rate_limit::FixedRateLimit;
 use crate::{Config, ConsentPages, Identity, SignUpPolicy, TokenVerifier};
 
-// TODO(#351): remove this handle when MCP routes resolve each namespace address.
 /// Holds the bootstrap org's ID once startup has made or found it.
 #[derive(Clone, Debug, Default)]
 pub struct OrgTenant(Arc<OnceLock<String>>);

@@ -172,7 +172,12 @@ async fn seed_deleted_tenant_rows(auth: &AuthState) -> Result<String> {
     let hidden_client = register_client(auth, "Hidden Client").await?;
     expire_client(auth, "Hidden Client", epoch_time()?).await?;
     let del_bearer = log_in(&deleted_auth).await?;
-    let hidden_code = approve_code(&deleted_auth, &hidden_client, &del_bearer, None).await?;
+    let mut hidden_input = credential_authorization(&deleted_auth, &hidden_client);
+    hidden_input["resource"] = json!(format!(
+        "{}/deleted-org",
+        auth.bases.mcp.as_str().trim_end_matches('/')
+    ));
+    let hidden_code = approve_input(&deleted_auth, hidden_input, &del_bearer).await?;
     set_time_by_hash(
         auth,
         ("oauth_code", "code_hash", "expires_at"),
@@ -921,7 +926,7 @@ async fn read_auth_request(auth: &AuthState, client: &str, bearer: &str) -> Resu
                 "response_type": "code",
                 "code_challenge": CREDENTIAL_CHALLENGE,
                 "code_challenge_method": "S256",
-                "resource": auth.bases.mcp.as_str().trim_end_matches('/')
+                "resource": format!("{}/team", auth.bases.mcp.as_str().trim_end_matches('/'))
             }),
             Some(bearer),
         ),
@@ -940,6 +945,10 @@ pub(super) async fn approve_code(
     if let Some(name) = agent_name {
         input["agent_name"] = json!(name);
     }
+    approve_input(auth, input, bearer).await
+}
+
+async fn approve_input(auth: &AuthState, input: Value, bearer: &str) -> Result<String> {
     let body = credential_body(
         credential_request(
             auth,

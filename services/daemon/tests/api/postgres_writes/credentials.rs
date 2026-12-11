@@ -35,7 +35,7 @@ async fn authorize_client_keeps_first_code_when_cleanup_contends() {
         json!({"client_id":client, "redirect_uri":REDIRECT_URI, "response_type":"code",
             "code_challenge":"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
             "code_challenge_method":"S256", "decision":"approve", "agent_name":"Concurrent agent",
-            "resource":server.mcp_resource}),
+            "resource":format!("{}/team", server.mcp_resource)}),
     );
     wait(&server, 2).await;
     cleanup.release().await;
