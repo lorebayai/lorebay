@@ -10,11 +10,13 @@ import {
   PaginationNext,
   PaginationPrevious,
 } from "@lorebay/ui/pagination";
+import { SettingsHandoff } from "@lorebay/ui/settings-layout";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
+import { Monitor } from "lucide-react";
 import { useContext, useId } from "react";
 import { FrameWebBase } from "../../../shell/app-frame";
-import { ComputerHandoff } from "../../../shell/computer-handoff";
 import { Choice } from "../../../shell/dialog-parts";
+import { followRouteLink } from "../../../shell/route-navigation";
 import {
   counted,
   formatCount,
@@ -111,18 +113,17 @@ export function AuditLogView({
         { ...navigation, webBase: webBase ?? frameBase },
       );
     return (
-      <ComputerHandoff
+      <SettingsHandoff
+        icon={Monitor}
         message="Open the audit log on a computer."
-        back={
-          back
-            ? {
-                href: back,
-                label: `Back to ${peopleText(namespace.name)} settings`,
-                onBack,
-                onNavigate: navigation.onNavigate,
-              }
-            : undefined
+        backLabel={
+          back ? `Back to ${peopleText(namespace.name)} settings` : undefined
         }
+        backHref={back && !onBack ? back : undefined}
+        onBack={(event) => {
+          if (onBack) onBack();
+          else if (back) followRouteLink(event, back, navigation.onNavigate);
+        }}
       />
     );
   }
