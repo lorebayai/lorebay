@@ -4,23 +4,24 @@ use reqwest::{Method, StatusCode};
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, Func, Query};
 use serde_json::{Value, json};
+use tempfile::TempDir;
 use tokio::time::timeout;
 
-use crate::helpers::{REDIRECT_URI, Server, api, assert_problem, request};
+use crate::helpers::{Directory, REDIRECT_URI, Server, api, assert_problem, request};
 
 const MESSAGES: [&str; 1] = ["expired credential cleanup finished"];
 
 #[tokio::test]
 async fn two_daemons_run_each_cleanup_once() {
-    let mut first = Server::configured(|config| {
+    let directory = Directory::from(TempDir::new().unwrap()).prepare().await;
+    let Some(url) = directory.database_url() else {
+        return;
+    };
+    let mut first = Server::restart_configured(directory, |config| {
         configure(config);
         config["roles"] = json!(["serve"]);
     })
     .await;
-    let Some(url) = first.directory.database_url() else {
-        first.stop().await;
-        return;
-    };
     split_roles_cleanup(&mut first, &url).await;
     let mut first = Server::restart_configured(first.stop().await, configure).await;
     let database = first.open_database().await;

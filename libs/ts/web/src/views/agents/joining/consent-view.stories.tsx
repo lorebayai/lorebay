@@ -1,8 +1,16 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { action } from "storybook/actions";
+import {
+  consentFixture,
+  consentTools,
+  waysInFixture,
+  waysInNamespaces,
+} from "../../../sample/ways-in";
 import {
   ConsentStory,
   type ConsentStoryState,
 } from "../../../sample/ways-in-joining-story";
+import { ConsentView } from "./consent-view";
 
 const meta = {
   title: "Agents/Joining",
@@ -220,4 +228,58 @@ export const WorstCasePhone: Story = {
 export const ChooseTheOrg: Story = {
   ...story("choose-org"),
   name: "Choose the org",
+};
+
+const namespaces = waysInNamespaces(waysInFixture.demo);
+
+function withoutScript(picked?: (typeof namespaces)[number]): Story["render"] {
+  return () => (
+    <ConsentView
+      state="prompt"
+      tool={consentTools.ledger}
+      org={picked && { ...picked, initial: picked.letter }}
+      request={consentFixture.connect}
+      namespacePick={{
+        options: namespaces,
+        value: picked?.id ?? "",
+        onChange: action("Choose namespace"),
+        review: true,
+      }}
+      posting={{
+        kind: "choose",
+        value: null,
+        onChange: action("Choose where it posts"),
+      }}
+      form={{
+        id: "consent",
+        action: action("Submit"),
+        onSubmit: action("Submit"),
+        fields: null,
+        native: true,
+      }}
+      onConfirm={action("Connect")}
+      onCancel={action("Cancel")}
+    />
+  );
+}
+
+export const ChooseWithoutScript: Story = {
+  ...story("default"),
+  name: "Choose the namespace without script",
+  render: withoutScript(),
+};
+export const ChooseWithoutScriptPhone: Story = {
+  ...ChooseWithoutScript,
+  name: "Choose the namespace without script on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+export const ReviewWithoutScript: Story = {
+  ...story("default"),
+  name: "Review permissions without script",
+  render: withoutScript(namespaces[0]),
+};
+export const ReviewWithoutScriptPhone: Story = {
+  ...ReviewWithoutScript,
+  name: "Review permissions without script on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
 };

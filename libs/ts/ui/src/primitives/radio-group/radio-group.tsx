@@ -6,7 +6,14 @@ import {
   RadioIndicator as UiRadioIndicator,
 } from "@ui-sdk/react/radio";
 import { Lock, type LucideIcon } from "lucide-react";
-import { useId, type ComponentProps, type ReactNode } from "react";
+import {
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { Icon } from "../../icon";
 import { cx } from "../../styles/cx";
 import styles from "./radio-group.module.css";
@@ -52,6 +59,68 @@ export type RadioIndicatorProps = Omit<
 export function RadioIndicator({ className, ...props }: RadioIndicatorProps) {
   return (
     <UiRadioIndicator {...props} className={cx(styles.indicator, className)} />
+  );
+}
+
+export type NativeRadioGroupProps = {
+  "aria-labelledby": string;
+  name: string;
+  form?: string;
+  options: readonly { value: string; label: string }[];
+  defaultValue?: string;
+  disabled?: boolean;
+  /** Receives a choice made before the page's script ran. */
+  onPicked?: (value: string) => void;
+};
+
+/** The rows of a RadioGroup as the browser's own radios, for a form that works without script. */
+export function NativeRadioGroup({
+  name,
+  form,
+  options,
+  defaultValue,
+  disabled,
+  onPicked,
+  ...props
+}: NativeRadioGroupProps) {
+  const id = useId();
+  const group = useRef<HTMLDivElement>(null);
+  const reportPick = useEffectEvent(() => {
+    const picked =
+      group.current?.querySelector<HTMLInputElement>("input:checked")?.value;
+    if (picked !== undefined && picked !== defaultValue) onPicked?.(picked);
+  });
+  // The page swaps in its styled control right after hydration, so report before that.
+  useLayoutEffect(() => {
+    reportPick();
+  }, []);
+
+  return (
+    <div
+      {...props}
+      ref={group}
+      role="radiogroup"
+      className={styles.group}
+      data-variant="rows"
+    >
+      {options.map(({ value, label }) => (
+        <label key={value} className={styles.option} htmlFor={`${id}-${value}`}>
+          <input
+            id={`${id}-${value}`}
+            type="radio"
+            className={styles.radio}
+            name={name}
+            form={form}
+            value={value}
+            defaultChecked={value === defaultValue}
+            disabled={disabled}
+          />
+          <span className={styles.copy}>
+            <span className={styles.label}>{label}</span>
+          </span>
+        </label>
+      ))}
+    </div>
   );
 }
 

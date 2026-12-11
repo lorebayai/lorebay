@@ -2,7 +2,11 @@ import { world } from "@lorebay/ui/story-data";
 import { useState } from "react";
 import { action } from "storybook/actions";
 import { expect } from "storybook/test";
-import { CliSignInView, CliSignedInView } from "./cli-sign-in-view";
+import {
+  CliNotSignedInView,
+  CliSignInView,
+  CliSignedInView,
+} from "./cli-sign-in-view";
 import { waysInCliCode, waysInFixture } from "../../../../sample/ways-in";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { type WaysInState } from "../../../../sample/ways-in";
@@ -155,4 +159,40 @@ export const CliFreshSignInConfirmed: Story = {
   render: () => (
     <CliSignedInView device={waysInFixture.demo.device} freshSignIn />
   ),
+};
+
+export const CliWithoutScript: Story = {
+  name: "Pick the namespace without script",
+  render: () => (
+    <CliSignInView
+      code={waysInCliCode}
+      device={waysInFixture.demo.device}
+      namespace={world.org.slug}
+      namespaces={[
+        { id: world.org.slug, name: world.org.name },
+        { id: "pinecrest", name: waysInFixture.demo.otherOrg },
+        { id: "personal", name: world.me.personal, kind: "personal" },
+      ]}
+      native
+      controls={{ action: action("Submit") }}
+      onNamespaceChange={action("Choose namespace")}
+      onConfirm={action("Confirm")}
+      onCancel={action("Cancel CLI sign-in")}
+    />
+  ),
+};
+export const CliWithoutScriptPhone: Story = {
+  ...CliWithoutScript,
+  name: "Pick the namespace without script on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const CliDeclined: Story = {
+  name: "The CLI sign-in was canceled",
+  render: () => <CliNotSignedInView />,
+};
+export const CliDeclinedPhone: Story = {
+  ...CliDeclined,
+  name: "The CLI sign-in was canceled on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
 };

@@ -71,6 +71,8 @@
 }
 
 .verifyActions .provider {
+  --button-label-wrap: anywhere;
+
   inline-size: 100%;
   min-block-size: var(--space-target-touch);
   font: var(--type-label-button);

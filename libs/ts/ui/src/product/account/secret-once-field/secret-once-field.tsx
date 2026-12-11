@@ -10,7 +10,7 @@ import {
 } from "react";
 import { Icon } from "../../../icon";
 import { PhoneSheet, PhoneSheetContent } from "../../../patterns/phone-sheet";
-import { Button } from "../../../primitives/button";
+import { Button, type ButtonProps } from "../../../primitives/button";
 import { CopyButton } from "../../../primitives/copy-button";
 import { ClipboardCompletion } from "../../../primitives/copy-button/clipboard-completion";
 import {
@@ -413,6 +413,135 @@ export function SecretOnceField(props: SecretOnceFieldProps) {
   );
 }
 
+/** Backup codes on a page of their own, whose main action follows them. */
+export function BackupCodesPanel({
+  codes,
+  copyable = true,
+}: {
+  codes: readonly string[];
+  /** False where the page has no script to copy or download with. */
+  copyable?: boolean;
+}) {
+  return (
+    <div className={styles.setupCodes} data-variant="page">
+      <CodeList
+        values={codes}
+        size="page-action"
+        copyable={copyable}
+        confirmDownload
+      />
+    </div>
+  );
+}
+
+function CodeList({
+  values,
+  size,
+  copyRef,
+  copyable,
+  confirmDownload,
+  onSave,
+}: {
+  values: readonly string[] | undefined;
+  size: ButtonProps["size"];
+  copyRef?: RefObject<HTMLButtonElement | null>;
+  copyable: boolean;
+  confirmDownload: boolean;
+  onSave?: () => void;
+}) {
+  const [download, setDownload] = useState<"idle" | "success" | "failed">(
+    "idle",
+  );
+  const reset = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const overflow = useOverflowProps("inline");
+  const { ref: measureCodes, ...overflowAttrs } = overflow;
+  const codeList = useRef<HTMLOListElement>(null);
+  const copied = useRef(false);
+  useLayoutEffect(
+    () => () => {
+      clearTimeout(reset.current);
+    },
+    [],
+  );
+
+  const count = values?.length ?? 10;
+  const text = values?.join("\n") ?? "";
+
+  function finishCopy(result: "copied" | "failed") {
+    if (result !== "copied" || copied.current) return;
+    copied.current = true;
+    onSave?.();
+  }
+
+  function downloadCodes() {
+    if (!values) return;
+    clearTimeout(reset.current);
+    try {
+      startDownload(`${text}\n`);
+      onSave?.();
+      setDownload("success");
+      reset.current = setTimeout(() => {
+        setDownload("idle");
+      }, 1600);
+    } catch {
+      setDownload("failed");
+    }
+  }
+
+  return (
+    <>
+      <ol
+        className={styles.codes}
+        aria-label={`${String(count)} backup codes`}
+        role="list"
+        {...overflowAttrs}
+        ref={(element) => {
+          measureCodes(element);
+          codeList.current = element;
+        }}
+      >
+        {values?.map((code) => (
+          <li key={code}>{code}</li>
+        ))}
+      </ol>
+      {copyable && (
+        <div className={styles.actions}>
+          {values && (
+            <ClipboardCompletion value={finishCopy}>
+              <CopyButton
+                ref={copyRef}
+                text={text}
+                size={size}
+                selectionRef={codeList}
+                onResult={finishCopy}
+              />
+            </ClipboardCompletion>
+          )}
+          <Button
+            size={size}
+            leadingIcon={Download}
+            successful={confirmDownload && download === "success"}
+            successLabel={confirmDownload ? "Downloaded" : undefined}
+            onClick={downloadCodes}
+          >
+            Download
+          </Button>
+        </div>
+      )}
+      <VisuallyHidden role="status">
+        {download === "success" && `Downloaded ${downloadName}`}
+        {download === "failed" &&
+          "Couldn't download the backup codes. Try again."}
+      </VisuallyHidden>
+      {download === "failed" && (
+        <p className={styles.description}>
+          Couldn't download the backup codes. Try again.
+        </p>
+      )}
+    </>
+  );
+}
+
 function BackupCodes({
   codes,
   copyRef,
@@ -430,96 +559,16 @@ function BackupCodes({
   onSave: () => void;
   onAcknowledge: () => void;
 }) {
-  const [download, setDownload] = useState<"idle" | "success" | "failed">(
-    "idle",
-  );
-  const reset = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const overflow = useOverflowProps("inline");
-  const { ref: measureCodes, ...overflowAttrs } = overflow;
-  const codeList = useRef<HTMLOListElement>(null);
-  const copied = useRef(false);
   const lockId = useId();
-  useLayoutEffect(
-    () => () => {
-      clearTimeout(reset.current);
-    },
-    [],
-  );
-
-  const count = codes?.values.length ?? 10;
-  const text = codes?.values.join("\n") ?? "";
-  const size = setup ? (sheet ? "page-action" : "md") : sheet ? "touch" : "sm";
-
-  function finishCopy(result: "copied" | "failed") {
-    if (result !== "copied" || copied.current) return;
-    copied.current = true;
-    onSave();
-  }
-
-  function downloadCodes() {
-    if (!codes) return;
-    clearTimeout(reset.current);
-    try {
-      startDownload(`${text}\n`);
-      onSave();
-      setDownload("success");
-      reset.current = setTimeout(() => {
-        setDownload("idle");
-      }, 1600);
-    } catch {
-      setDownload("failed");
-    }
-  }
-
   const contents = (
-    <>
-      <ol
-        className={styles.codes}
-        aria-label={`${String(count)} backup codes`}
-        role="list"
-        {...overflowAttrs}
-        ref={(element) => {
-          measureCodes(element);
-          codeList.current = element;
-        }}
-      >
-        {codes?.values.map((code) => (
-          <li key={code}>{code}</li>
-        ))}
-      </ol>
-      <div className={styles.actions}>
-        {codes && (
-          <ClipboardCompletion value={finishCopy}>
-            <CopyButton
-              ref={copyRef}
-              text={text}
-              size={size}
-              selectionRef={codeList}
-              onResult={finishCopy}
-            />
-          </ClipboardCompletion>
-        )}
-        <Button
-          size={size}
-          leadingIcon={Download}
-          successful={!setup && download === "success"}
-          successLabel={setup ? undefined : "Downloaded"}
-          onClick={downloadCodes}
-        >
-          Download
-        </Button>
-      </div>
-      <VisuallyHidden role="status">
-        {download === "success" && `Downloaded ${downloadName}`}
-        {download === "failed" &&
-          "Couldn't download the backup codes. Try again."}
-      </VisuallyHidden>
-      {download === "failed" && (
-        <p className={styles.description}>
-          Couldn't download the backup codes. Try again.
-        </p>
-      )}
-    </>
+    <CodeList
+      values={codes?.values}
+      size={setup ? (sheet ? "page-action" : "md") : sheet ? "touch" : "sm"}
+      copyRef={copyRef}
+      copyable
+      confirmDownload={!setup}
+      onSave={onSave}
+    />
   );
 
   const acknowledgement = (

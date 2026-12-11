@@ -49,7 +49,7 @@ moon run libs/rust/server:entities-check
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `roles` | `["serve", "work"]` | Nonempty list: `serve` opens Public and Internal; `work` opens Render and Internal for health and runs jobs |
+| `roles` | `["serve", "work"]` | Nonempty list: `serve` opens Public and Internal; `work` opens Render and Internal for health and runs jobs. A server on SQLite runs one process with both roles; one role alone refuses the start, naming `roles`: add the other role, or use Postgres with `jobs.leases` at `postgres` |
 | `internal_listen_address` | None | Required by `run` for Internal; port 0 selects a free port |
 | `render_listen_address` | None | Required by `run` when roles include `work`; port 0 selects a free port |
 | `listen_address` | `127.0.0.1:8080` | The address the public listener binds |
@@ -67,7 +67,8 @@ moon run libs/rust/server:entities-check
 | `release.<surface>` | On, except the surfaces listed below | Overrides for Core and host surfaces; unknown names are ignored and logged |
 | `audit` | `false` | On keeps an audit log for every org; a Personal namespace keeps none |
 | `storage` | Local key file under the data directory | Key file, object root and S3 settings |
-| `http`, `jobs`, `telemetry` | Each crate's defaults | HTTP proxies, leases and telemetry |
+| `jobs.leases` | `in_process` | `in_process` serves one process with both roles. `postgres` needs a Postgres `database_url`. Several processes on one Postgres database, split by role or each with both, need `postgres` in every process. One role alone on Postgres with `in_process` refuses the start, naming `jobs.leases`. Several with both roles start without it, since a process can't see the others, but each then runs every leased job itself |
+| `http`, `telemetry` | Each crate's defaults | HTTP proxies and telemetry |
 | `notifier`, `notifications`, `previews`, `live` | Empty | Owning crate's configuration |
 | `credential_cleanup_interval_seconds` | `300` | Credential cleanup job interval in seconds |
 | `timers.<name>` | `claim_lease=30m`, `quiet=4h`, `quiet_early=30m`, `request_reminder=4h`, `lapse=24h`, `digest=24h`, `sign_in_unused=45d`, `sign_in_disconnect=90d`, `oauth_client_unused=7d` | Whole durations with `s`, `m`, `h` or `d`; 1 second to 3650 days |
@@ -76,7 +77,6 @@ Default-off surfaces: `sign_in_security`, `account_deletion`, `appearance`,
 `single_key_shortcuts`, `notifications`, `unsubscribe`, `inbox`, `live`,
 `presence` and `personal_spaces`.
 
-`LOREBAY__ROLES=serve,work` sets roles in dotenv or the environment.
 `ServerConfig::load(&SectionSources)` loads and validates the sectioned config.
 Builder entry points refuse non-HTTPS bases outside loopback, unreserved first
 segments and overlaps (except root web) before directory or database effects.

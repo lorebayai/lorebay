@@ -27,7 +27,8 @@ signs no CLI in.
 
 Where Sam may act in several namespaces, the page asks which one the CLI
 sign-in works in, his Personal namespace or an org he's in, before
-Confirm, and binds the sign-in to the one he picks.
+Confirm, and binds the sign-in to the one he picks. The same rows work
+without script.
 
 ```text
 ┌ lorebay.example.com/sign-in/code?code=4KQ-7XM ───────────────────┐
@@ -102,3 +103,12 @@ fresh sign-in the CLI asked for, such as before it creates a token, ends on
 │ Confirmed. Go back to the Lorebay CLI.                           │
 └──────────────────────────────────────────────────────────────────┘
 ```
+
+## The CLI sign-in was canceled
+
+Cancel ends on "The Lorebay CLI is not signed in", with no action.
+
+Stories in Storybook
+
+- The CLI sign-in was canceled
+- The CLI sign-in was canceled on a phone

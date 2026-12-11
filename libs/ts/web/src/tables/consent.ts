@@ -12,6 +12,8 @@ type ConsentWords = {
     adding: string;
     cancel: string;
     namespace: string;
+    chooseNamespace: string;
+    review: string;
     verified: (tool: string) => string;
     unverified: (tool: string) => string;
     computerWarning: (tool: string) => string;
@@ -83,6 +85,8 @@ export const consentWords = {
     adding: "Adding…",
     cancel: "Cancel",
     namespace: "Which namespace should this tool work in?",
+    chooseNamespace: "Choose a namespace",
+    review: "Review permissions",
     verified: (tool) => `${tool}, verified`,
     unverified: (tool) =>
       `Unverified app name: continue only if you started this from ${tool}.`,

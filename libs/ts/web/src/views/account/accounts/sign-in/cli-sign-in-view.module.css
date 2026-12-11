@@ -1,3 +1,8 @@
+/* The form shows nothing, so its own box would only add a gap to the card. */
+.fields {
+  display: contents;
+}
+
 .code {
   display: grid;
   justify-items: center;

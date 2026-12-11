@@ -4,7 +4,13 @@ import { useId, useState } from "react";
 import { Button } from "../button";
 import { RadioExampleFrame } from "./radio-group.examples";
 import styles from "./radio-group-examples.module.css";
-import { Radio, RadioGroup, RadioIndicator, RadioOption } from "./radio-group";
+import {
+  NativeRadioGroup,
+  Radio,
+  RadioGroup,
+  RadioIndicator,
+  RadioOption,
+} from "./radio-group";
 
 const meta = {
   title: "Primitives/RadioGroup",
@@ -163,3 +169,32 @@ export const WorstCase: Story = {
   render: () => <VisibilityCards phone worst />,
 };
 export const NativeForm: Story = { render: () => <NativeFormExample /> };
+
+function WithoutScriptRows() {
+  const legend = useId();
+  return (
+    <form>
+      <span id={legend} className={styles.legend}>
+        Works in
+      </span>
+      <NativeRadioGroup
+        name="namespace"
+        aria-labelledby={legend}
+        defaultValue="rowanfield"
+        options={[
+          { value: "rowanfield", label: "Rowanfield" },
+          { value: "pinecrest", label: "Pinecrest" },
+          { value: "elena", label: "elena, your Personal namespace" },
+        ]}
+      />
+    </form>
+  );
+}
+export const WithoutScript: Story = { render: () => <WithoutScriptRows /> };
+export const WithoutScriptRightToLeft: Story = {
+  render: () => (
+    <div dir="rtl">
+      <WithoutScriptRows />
+    </div>
+  ),
+};

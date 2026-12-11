@@ -38,7 +38,13 @@ question above its rows: which namespace the tool works in, the person's
 own or an org they're in, as the CLI code page asks. The person picks one
 before Connect. The heading and "Works only in Acme." then name the one
 picked. A person who may act in one namespace alone gets no question.
+Without script, the page asks with a select and Review permissions, then
+names the one picked and asks where the tool posts.
 
 Stories in Storybook
 
 - Choose the org
+- Choose the namespace without script
+- Choose the namespace without script on a phone
+- Review permissions without script
+- Review permissions without script on a phone

@@ -231,6 +231,15 @@
     padding-block-start: 14px;
   }
 
+  /* The script puts the main action first; until then, the row must already look that way. */
+  .card .actions[data-layout="row"] {
+    flex-direction: column-reverse;
+  }
+
+  .card .actions > * {
+    flex: none;
+  }
+
   .page[data-full-screen] .actions {
     margin-block-start: 6px;
     padding-block-start: 0;

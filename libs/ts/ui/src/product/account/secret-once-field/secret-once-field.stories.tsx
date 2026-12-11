@@ -14,7 +14,9 @@ import {
 import { useId, useRef, useState } from "react";
 import { expect, userEvent, waitFor, within } from "storybook/test";
 import { AppShell } from "../../../blocks/shell/app-shell";
+import { Logo } from "../../../brand/logo";
 import { Icon } from "../../../icon";
+import { FocusedPage } from "../../../patterns/focused-page";
 import { SettingsRow } from "../../../patterns/settings-row";
 import { Button } from "../../../primitives/button";
 import { Card } from "../../../primitives/card";
@@ -22,6 +24,7 @@ import { Tray, TrayHeader } from "../../../primitives/tray";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { space, world } from "../../story-data/world";
 import {
+  BackupCodesPanel,
   MaskedToken,
   maskOnceToken,
   SecretOnceField,
@@ -419,5 +422,23 @@ export const AuthenticatorSetup: Story = {
 };
 export const AuthenticatorSetupOnPhone: Story = {
   render: () => <BackupExample stage="authenticator-setup" phone />,
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const BackupCodesOnAPage: Story = {
+  render: () => (
+    <FocusedPage
+      fullScreen
+      appearance="outcome"
+      brand={<Logo />}
+      title={<h1>Save your backup codes</h1>}
+      titleSize="section"
+    >
+      <BackupCodesPanel codes={recoveryCodes} />
+    </FocusedPage>
+  ),
+};
+export const BackupCodesOnAPhonePage: Story = {
+  ...BackupCodesOnAPage,
   globals: { viewport: { value: "phone", isRotated: false } },
 };
