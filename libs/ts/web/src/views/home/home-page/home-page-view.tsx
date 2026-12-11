@@ -405,7 +405,7 @@ function matchingControls(container: HTMLElement, control: HTMLElement) {
 function createWidgetOutlet(waitingRef: RefObject<HTMLDivElement | null>) {
   const outlet =
     typeof document === "undefined" ? null : document.createElement("div");
-  if (outlet) outlet.className = css.widgetOutlet;
+  if (outlet) outlet.className = css.widgetOutlet ?? "";
   let movingFocus: HTMLElement | null = null;
   let inlineFocus: { control: HTMLElement; index: number } | null = null;
 
