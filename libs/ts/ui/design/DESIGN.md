@@ -1110,7 +1110,11 @@ here.
   entry total. The single mark has one dot and one ink word in a fixed
   place. Review precedes Fix, then New. The open row uses the folder's
   quiet selection tint. An ordinary entry row outside the library has
-  no Knowledge mark column.
+  no Knowledge mark column. In a column, each row links to its own address.
+  A long name takes one line, then an ellipsis, and the open row shows it
+  in full. The icon, mark and chevron sit on the name's first line. A folder
+  past 60 entries ends its column with the range and compact steps of
+  ListPage, and each new page starts at its first entry.
 - **Knowledge Byline.** Under the summary, give the approver's face with
   a check, name and approval date on the left. Its action gives the
   entry's provenance in a popover, or a sheet on a phone. The reads and
@@ -1752,6 +1756,9 @@ here.
   the applied choices, show selected chips above counted options, and
   apply together with a button that names the resulting count. Clear all
   inside the sheet resets the draft. Dismissing the sheet drops the draft.
+  A field that holds one value replaces it on the next choice, and its sheet
+  section shows the values as wrapping chips. When the server doesn't count
+  matches, values show no number and the sheet's button reads Apply filters.
 - **SearchField.** List search puts the removable scope inside the field.
   A slash focuses the search in its active context, and the clear action
   replaces the slash hint as soon as the field has a value. Search across
@@ -2106,12 +2113,13 @@ here.
   outcome shows a warning and asks the reader to reload, since the page's
   reads show whether it happened. A pending outcome the server reports shows
   the clock; a call in flight shows only its action's loading state. A read
-  that failed ends its line with Try again. Focus stays on the action, and
-  the line is read aloud once. In a comment composer the line replaces the
-  composer's own failed-send line. While the server reports it still works on
-  the write, or after no answer to a write that isn't safe to send again, the
-  action stays locked, has a disabled button's `button-hover` behind
-  `on-surface-muted` text, and keeps its focus.
+  that failed ends its line with Try again. A write the page can safely send
+  again reads as failed and ends with Try again. Focus stays on the action,
+  and the line is read aloud once. In a comment composer the line replaces
+  the composer's own failed-send line. While the server reports it still
+  works on the write, or after no answer to a write that isn't safe to send
+  again, the action stays locked, has a disabled button's `button-hover`
+  behind `on-surface-muted` text, and keeps its focus.
 - **LoadMore.** A list read in order, such as a feed, an inbox, comments or
   a roster, grows a page at a time from a secondary button centered under
   its last row that names what it loads; on a phone it spans the width.

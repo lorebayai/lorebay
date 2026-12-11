@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { FilterExample } from "./filter-bar.examples";
+import { FilterExample, SingleChoiceExample } from "./filter-bar.examples";
 
 const meta = {
   title: "Patterns/FilterBar",
@@ -21,5 +21,11 @@ export const OpenOnPhone: Story = {
 
 export const PhoneIcon: Story = {
   args: { scenario: "staged", triggerLabel: "" },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const SingleChoice: Story = { render: () => <SingleChoiceExample /> };
+export const SingleChoiceOnPhone: Story = {
+  render: () => <SingleChoiceExample staged />,
   globals: { viewport: { value: "phone", isRotated: false } },
 };

@@ -9,12 +9,16 @@ Pricing opens as a column. Its subfolders precede its entries. The
 pane gives its cover and counts and what agents read most where reads
 are included. Earlier columns fold to spines when space runs out. The
 same row form gives each name, a folder's total and at most one mark.
+A long name takes one line and an ellipsis, and the open row shows it
+whole. Past 60 entries, the column ends in the range and two steps, and
+a new page starts at its first entry.
 
 Stories in Storybook
 
 - Folder page
 - Four levels down
 - Past 60 entries
+- Several pages of long titles
 - Empty folder
 - Search with results
 

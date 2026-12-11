@@ -27,6 +27,57 @@ Stories in Storybook
 - The All tab on a phone
 - Filters on a phone
 
+## Filters with long names and many values
+
+Each filter names its value on its button, such as "Space: Field
+Operations…", with its own remove button. The menu scrolls and shows each
+name whole. Choosing another value replaces the first. Clear all ends the
+row, after Order and Unread. On a phone, Filters says how many apply, and
+the sheet shows each filter's values as chips. The chosen values stay on
+top, each with a remove button.
+
+Stories in Storybook
+
+- A long filter label and many values
+- A long filter label and many values · phone
+
+## More of a list
+
+All ends with Older, then "End of list." Waiting on you ends with Load more
+requests, and drops it once every request is listed. While a page loads, the
+button says so. A page that fails leaves the list as it is, with Try again
+and what failed under it.
+
+Stories in Storybook
+
+- More requests
+- More requests didn’t load
+- All · the end
+
+## Changes without an answer
+
+One block above the tabs lists each change the server didn't answer for:
+the record, what the person tried and its own Try again. A change on the
+open record shows in its pane instead.
+
+Stories in Storybook
+
+- One write got no answer
+- Several writes got no answer
+
+## Taking a decision back
+
+Not me opens a dialog, or a sheet on a phone, that lists what taking the
+decision back undoes, or only asks when nothing else changes. Cancel comes
+first and Take it back confirms. When the list changes in between, the
+dialog stays open with the new list and says so.
+
+Stories in Storybook
+
+- Take back a decision with many effects
+- Take back a decision with one effect
+- Take back a decision with nothing to undo
+
 ## Your agent's product request
 
 Sam's own agent, Harbor (Claude Code), asks Sam for a decision of a kind a
