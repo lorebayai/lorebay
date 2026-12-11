@@ -125,6 +125,10 @@ export type FilesPageViewProps = SceneNavigation & {
   receipt?: string;
 };
 
+function isInFlight(outcome: FileActionResult) {
+  return outcome?.kind === "pending" && !outcome.message;
+}
+
 function Loading() {
   return (
     <>
@@ -414,9 +418,6 @@ function FilesPage(
       />
     ) : undefined;
   const verdictOutcome = file ? undefined : verdictAction?.outcome;
-  const verdictOutcomeShows =
-    verdictOutcome &&
-    (verdictOutcome.kind !== "pending" || Boolean(verdictOutcome.message));
   const opened = Boolean(file || review) || library?.display === "panel";
   const selectedFile =
     file && (file.state === undefined || file.state === "ready")
@@ -442,7 +443,7 @@ function FilesPage(
     closeLabel: "Close",
     contentKey: swap.contentKey,
     footer:
-      verdictActions || verdictOutcomeShows ? (
+      verdictActions || (verdictOutcome && !isInFlight(verdictOutcome)) ? (
         <TaskNavigation.Provider value={scope}>
           <OutcomeLine className={css.outcome} outcome={verdictOutcome} />
           {verdictActions}
@@ -694,7 +695,8 @@ function FilesPage(
         <ConfirmDialog
           open
           {...trim}
-          confirmLoading={trim.confirmLoading || trimAction.pending}
+          confirmDisabled={trim.confirmDisabled || trimAction.pending}
+          confirmLoading={trim.confirmLoading || isInFlight(trimAction.outcome)}
           onOpenChange={(open, details) => {
             // The host closes the dialog once the trim lands, so a refusal stays readable.
             if (!open && details.reason === "action") {
