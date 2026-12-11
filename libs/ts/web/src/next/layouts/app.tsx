@@ -20,7 +20,8 @@ import {
 } from "../../server/session";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
 import { saveSingleKeyShortcutsAction, signOutAction } from "../actions/shell";
-import FrameRoute, { UnavailableInboxFrame } from "./frame-route";
+import NotFoundPage from "../not-found";
+import FrameRoute from "./frame-route";
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
   const [address, restriction] = await Promise.all([
@@ -53,12 +54,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       throw error;
     },
   );
-  if ("scopeDenied" in result)
-    return (
-      <UnavailableInboxFrame brand={host.brand.name}>
-        {children}
-      </UnavailableInboxFrame>
-    );
+  if ("scopeDenied" in result) return <NotFoundPage />;
   if ("detail" in result)
     return (
       <AddressStateView
