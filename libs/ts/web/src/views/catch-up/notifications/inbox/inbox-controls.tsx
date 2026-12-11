@@ -33,7 +33,13 @@ export function InboxControls({ view }: { view: InboxViewProps }) {
   } = view;
   const all = tab === "all";
   // An address can hold a value its list lacks; clearing it keeps the field, and so the focus.
-  const [opened] = useState(filters);
+  const [opened, setOpened] = useState(filters);
+  const selectedFields = Object.fromEntries(
+    Object.entries(filters).filter(([, values]) => values.length > 0),
+  );
+  if (Object.keys(selectedFields).some((id) => !opened[id]?.length)) {
+    setOpened({ ...opened, ...selectedFields });
+  }
   const fields = filterChoices
     .filter(
       ({ id, options }) =>
