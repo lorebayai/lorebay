@@ -2,8 +2,6 @@
 
 import { Button } from "@lorebay/ui/button";
 import type { SignInProviderLogo } from "@lorebay/ui/oauth-buttons";
-import { FocusedPageLead } from "@lorebay/ui/focused-page";
-import { Link } from "@lorebay/ui/link";
 import {
   useSyncExternalStore,
   useId,
@@ -12,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { isReservedRoot } from "../../../../routes/reserved";
+import { EmailAddress } from "../../../../shell/dialog-parts";
 import {
   AccountAuthPanel,
   AccountForm,
@@ -22,6 +21,7 @@ import {
   AccountTextField,
   challengeNotice,
   providerRefusalNotice,
+  UsernameSuggestion,
   type AccountBusy,
   type AccountFormControls,
   type AccountMethods,
@@ -30,6 +30,7 @@ import {
   type AuthChallenge,
   type ProviderRefusal,
 } from "./account-parts";
+import { usernameRule } from "./account-validation";
 import type { AccountEntry } from "./entry-context";
 
 export type SignUpDraft = {
@@ -140,6 +141,20 @@ export function SignUpView({
     () => "",
   );
   const timeZone = editedTimeZone ?? initialDraft?.timeZone ?? deviceTimeZone;
+  const askTimeZone =
+    errors?.timeZone !== undefined || editedTimeZone !== undefined;
+  const timeZoneField = (
+    <AccountTextField
+      label="Time zone"
+      name="timeZone"
+      autoComplete="off"
+      value={timeZone}
+      hint="Use a time zone like Europe/Berlin or UTC."
+      error={errors?.timeZone}
+      readOnly={busy !== undefined}
+      onChange={setTimeZone}
+    />
+  );
 
   const currentEntry = { ...entry, email };
   const refusalNotice = refusal && providerRefusalNotice(refusal);
@@ -158,11 +173,16 @@ export function SignUpView({
   const emailOnly = methods.emailLink && !passwordForm && !onHostedStart;
   const showForm =
     !closed && (passwordForm || methods.emailLink || onHostedStart);
-  let lead: string | undefined;
+  let lead: ReactNode;
   if (closed)
     lead = "Sign-up on this server is open only to people its admins let in.";
   else if (setupLink?.addressFor)
-    lead = `Sign up with ${setupLink.addressFor}, the email address this setup link was made for.`;
+    lead = (
+      <>
+        Sign up with <EmailAddress address={setupLink.addressFor} />, the email
+        address this setup link was made for.
+      </>
+    );
   else if (setupLink?.namesAddress)
     lead = "Sign up with the email address this setup link was made for.";
   else if (setupLink?.org) lead = `Sign up to join ${setupLink.org}.`;
@@ -170,7 +190,7 @@ export function SignUpView({
   return (
     <AccountAuthPanel
       title="Create your Lorebay account"
-      description={lead && <FocusedPageLead>{lead}</FocusedPageLead>}
+      description={lead}
       notice={closed ? undefined : notice}
       before={signUpNotice}
       noticeBeforeProviders={refusal?.kind === "allowlist"}
@@ -309,9 +329,6 @@ export function SignUpView({
         )
       }
     >
-      {controls && passwordForm && usernameChoice?.suggestion && (
-        <button type="submit" hidden disabled={cannotSubmit} />
-      )}
       {passwordForm && (
         <AccountTextField
           label="Name"
@@ -357,6 +374,7 @@ export function SignUpView({
             name="username"
             autoComplete="username"
             value={username}
+            hint={usernameRule}
             error={errors?.username}
             readOnly={busy !== undefined}
             onChange={(value) => {
@@ -365,35 +383,24 @@ export function SignUpView({
             }}
           />
           {usernameChoice.suggestion && (
-            <Link
-              render={
-                <button
-                  type={controls ? "submit" : "button"}
-                  name={controls ? "intent" : undefined}
-                  value={controls ? "use_suggestion" : undefined}
-                  formNoValidate={controls ? true : undefined}
-                  disabled={cannotSubmit}
-                />
-              }
-              onClick={(event) => {
-                event.preventDefault();
+            <UsernameSuggestion
+              suggestion={usernameChoice.suggestion}
+              name={controls && "intent"}
+              value={controls && "use_suggestion"}
+              disabled={cannotSubmit}
+              onUse={() => {
                 chosenUsername.current = true;
                 setUsername(usernameChoice.suggestion ?? "");
               }}
-            >
-              Use {usernameChoice.suggestion}
-            </Link>
+            />
           )}
-          <AccountTextField
-            label="Time zone"
-            name="timeZone"
-            autoComplete="off"
-            value={timeZone}
-            hint="Use a time zone like Europe/Berlin or UTC."
-            error={errors?.timeZone}
-            readOnly={busy !== undefined}
-            onChange={setTimeZone}
-          />
+          {askTimeZone ? (
+            timeZoneField
+          ) : deviceTimeZone ? (
+            <input type="hidden" name="timeZone" value={timeZone} />
+          ) : (
+            <noscript>{timeZoneField}</noscript>
+          )}
         </>
       )}
       {passwordForm &&

@@ -6,6 +6,7 @@ import { action } from "storybook/actions";
 import {
   accountProviderLogos,
   accountProviders,
+  sixProviders,
 } from "../../../../sample/account";
 import { passwordRule } from "./account-validation";
 import {
@@ -16,7 +17,7 @@ import {
 import { renderWaysInHandoff } from "../../../../sample/ways-in-handoff";
 import { WaysInStory } from "../../../../sample/ways-in-story";
 import type { AuthChallenge } from "./account-parts";
-import { SignUpView } from "./sign-up-view";
+import { SignUpView, type SignUpViewProps } from "./sign-up-view";
 import { EmailChangeConfirmedView } from "./email-link-view";
 
 const meta = {
@@ -192,6 +193,109 @@ export const WorstCase: Story = {
 export const WorstCasePhone: Story = {
   ...story("sign-up:worst-case", true),
   name: "WorstCase on a phone",
+};
+
+function SignUpStateStory(props: Partial<SignUpViewProps>) {
+  return (
+    <SignUpView
+      signUp="open"
+      passwordRule={passwordRule}
+      providers={Object.values(accountProviders)}
+      providerLogos={accountProviderLogos}
+      methods={{ password: true, emailLink: false, passkey: false }}
+      onSignIn={action("Sign in")}
+      onSubmit={action("Create account")}
+      onProvider={action("Continue with provider")}
+      {...props}
+    />
+  );
+}
+
+export const Closed: Story = {
+  name: "Closed sign-up",
+  render: () => <SignUpStateStory signUp="closed" />,
+};
+export const ClosedPhone: Story = {
+  ...Closed,
+  name: "Closed sign-up on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const SetupLinkLongAddress: Story = {
+  name: "Setup link for a long address",
+  render: () => (
+    <SignUpStateStory
+      providers={[]}
+      setupLink={{
+        addressFor:
+          "maximiliana.featherstonehaugh@regional-research.rowanfield.example.com",
+      }}
+    />
+  ),
+};
+export const SetupLinkLongAddressPhone: Story = {
+  ...SetupLinkLongAddress,
+  name: "Setup link for a long address on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const SetupLinkNamesAddress: Story = {
+  name: "Setup link that keeps its address private",
+  render: () => <SignUpStateStory setupLink={{ namesAddress: true }} />,
+};
+
+export const SixProviders: Story = {
+  name: "Six providers",
+  render: () => <SignUpStateStory providers={sixProviders} />,
+};
+export const SixProvidersPhone: Story = {
+  ...SixProviders,
+  name: "Six providers on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const ChooseUsername: Story = {
+  name: "Choose a username while signing up",
+  render: () => <SignUpStateStory usernameChoice={{}} />,
+};
+
+export const UsernameTaken: Story = {
+  name: "Username taken while signing up",
+  render: () => (
+    <SignUpStateStory
+      initialDraft={{
+        name: "Maya Chen",
+        email: "maya@example.com",
+        username: "maya",
+      }}
+      errors={{
+        username:
+          "lorebay.example.com/maya is taken. Try lorebay.example.com/maya-2.",
+      }}
+      usernameChoice={{ suggestion: "maya-2" }}
+    />
+  ),
+};
+export const UsernameTakenPhone: Story = {
+  ...UsernameTaken,
+  name: "Username taken while signing up on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const TimeZoneRefused: Story = {
+  name: "Time zone the server can’t use",
+  render: () => (
+    <SignUpStateStory
+      initialDraft={{
+        name: "Maya Chen",
+        email: "maya@example.com",
+        username: "maya-chen",
+        timeZone: "Etc/Unknown",
+      }}
+      errors={{ timeZone: "Enter a time zone like Europe/Berlin or UTC." }}
+      usernameChoice={{}}
+    />
+  ),
 };
 
 function SignUpChallengeStory({ state }: { state: AuthChallenge["state"] }) {

@@ -170,6 +170,43 @@ export function ChallengeStatus({ challenge }: { challenge?: AuthChallenge }) {
   );
 }
 
+export function UsernameSuggestion({
+  suggestion,
+  name,
+  value,
+  disabled,
+  onUse,
+}: {
+  suggestion: string;
+  /** Posts the suggestion where the form works without script. */
+  name?: string;
+  value?: string;
+  disabled?: boolean;
+  onUse: () => void;
+}) {
+  return (
+    <>
+      {/* Enter presses a form's first submit button, which must send what the person typed. */}
+      {name && <button type="submit" hidden disabled={disabled} />}
+      <Button
+        className={styles.suggestion}
+        size="sm"
+        type={name ? "submit" : "button"}
+        name={name}
+        value={value}
+        formNoValidate={name ? true : undefined}
+        disabled={disabled}
+        onClick={(event) => {
+          event.preventDefault();
+          onUse();
+        }}
+      >
+        Use {suggestion}
+      </Button>
+    </>
+  );
+}
+
 export function AccountLink({
   onClick,
   href,

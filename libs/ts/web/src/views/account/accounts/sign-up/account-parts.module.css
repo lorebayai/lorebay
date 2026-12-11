@@ -37,6 +37,12 @@
   position: absolute;
 }
 
+.suggestion {
+  justify-self: start;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+
 .alternatives {
   display: grid;
   gap: var(--space-xs);
