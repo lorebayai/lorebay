@@ -14,6 +14,14 @@
   padding-block-end: var(--space-2xs);
 }
 
+.rosterNotice {
+  margin-block-end: var(--space-sm);
+}
+
+.recordNotice:not(:empty) {
+  margin-block-end: var(--space-md);
+}
+
 .list {
   gap: 0;
   padding: var(--space-3xs);

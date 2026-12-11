@@ -81,23 +81,19 @@ function stoppedEffects(impact: RemovalImpact) {
 }
 
 export function MemberEffects({
-  open,
   name,
   organization,
   impact,
   outcome,
   onClose,
-  onClosed,
   onConfirm,
   finalFocus,
 }: {
-  open: boolean;
   name: string;
   organization: string;
   impact: RemovalImpact;
   outcome?: WriteOutcome;
   onClose: () => void;
-  onClosed: () => void;
   /** Resolves with whether the person was removed; the dialog stays open until then. */
   onConfirm: () => Promise<boolean>;
   finalFocus: () => HTMLElement | null;
@@ -161,7 +157,7 @@ export function MemberEffects({
         ? { variant: "counted-effects", sections }
         : { variant: "with-consequences" })}
       description={sections.length === 1 ? access : undefined}
-      open={open}
+      open
       presentation="dialog"
       layout="sectioned"
       tone="danger"
@@ -173,9 +169,6 @@ export function MemberEffects({
       finalFocus={finalFocus}
       onOpenChange={(open, details) => {
         if (!open && details.reason !== "action") onClose();
-      }}
-      onOpenChangeComplete={(open) => {
-        if (!open) onClosed();
       }}
       onConfirm={async () => {
         // A rejected action keeps the dialog open.

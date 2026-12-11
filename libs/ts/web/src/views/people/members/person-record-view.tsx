@@ -25,7 +25,6 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import type { HostRole, HostRoleAdapter, RoleChange } from "../../../host";
@@ -109,67 +108,22 @@ type RemovalReview = {
 };
 
 /** One change to the person, from the choice to the server's answer. */
-export type MemberOperation =
+export type MemberOperation = (
   | RoleReview
   | RemovalReview
   | { kind: "loading"; intent: Intent }
   | { kind: "saving"; intent: RoleIntent }
   | { kind: "done"; intent: Intent }
-  | { kind: "outcome"; intent: Intent; outcome: WriteOutcome; sent?: boolean };
+  | { kind: "outcome"; intent: Intent; outcome: WriteOutcome; sent?: boolean }
+) & { option?: MemberRoleOption };
 
 type RoleReceipt = {
-  intent: RoleIntent;
-  readyRoleAtAnswer: string | undefined;
+  from: string;
   role: string;
   readyRole?: string;
 };
-type ClosingReview =
-  (RoleReview & { option: MemberRoleOption }) | RemovalReview;
-type PendingWrite = { kind: "pending"; intent: Intent };
-type UnresolvedWrite =
-  | PendingWrite
-  | { kind: "outcome"; intent: Intent; outcome: WriteOutcome; sent: true };
-
 const agentsShown = 3;
 const noAnswer = "No answer came back. Reload to see if it saved.";
-
-// A keyed record can unmount while its write still needs to block another send.
-const unresolvedWrites = new Map<string, UnresolvedWrite>();
-const writeListeners = new Set<() => void>();
-
-function subscribeToWrites(listener: () => void) {
-  writeListeners.add(listener);
-  return () => {
-    writeListeners.delete(listener);
-  };
-}
-
-function publishWrite(identity: string, write?: UnresolvedWrite) {
-  if (write) unresolvedWrites.set(identity, write);
-  else unresolvedWrites.delete(identity);
-  for (const listener of writeListeners) listener();
-}
-
-function beginWrite(identity: string, intent: Intent) {
-  if (unresolvedWrites.has(identity)) return;
-  const pending: PendingWrite = { kind: "pending", intent };
-  publishWrite(identity, pending);
-  return pending;
-}
-
-function settleWrite(
-  identity: string,
-  pending: PendingWrite,
-  outcome?: WriteOutcome,
-) {
-  if (unresolvedWrites.get(identity) !== pending) return;
-  publishWrite(
-    identity,
-    outcome?.kind === "unknown"
-      ? { kind: "outcome", intent: pending.intent, outcome, sent: true }
-      : undefined,
-  );
-}
 
 async function answer(run: () => Promise<WriteResult>) {
   try {
@@ -202,7 +156,7 @@ export function PersonRecordView(props: PersonRecordViewProps) {
   const identity = [viewerId, namespace.id, member.id, member.added_at]
     .map((part) => `${String(part.length)}:${part}`)
     .join("");
-  return <Record key={identity} identity={identity} {...props} />;
+  return <Record key={identity} {...props} />;
 }
 
 function RecordLoading() {
@@ -298,7 +252,9 @@ function SponsoredAgents({
         >
           {all
             ? "Show less"
-            : `Show ${formatCount.format(agents.length - agentsShown)} more`}
+            : unlisted > 0
+              ? "Show more"
+              : `Show ${formatCount.format(agents.length - agentsShown)} more`}
         </Button>
       )}
       {children}
@@ -307,7 +263,6 @@ function SponsoredAgents({
 }
 
 function Record({
-  identity,
   namespace,
   member,
   roles,
@@ -321,7 +276,7 @@ function Record({
   onRetry,
   initialOperation,
   ...suppliedNavigation
-}: PersonRecordViewProps & { identity: string }) {
+}: PersonRecordViewProps) {
   const frameBase = useContext(FrameWebBase);
   const navigation = {
     ...suppliedNavigation,
@@ -333,25 +288,11 @@ function Record({
   const title = useRef<HTMLHeadingElement>(null);
   const picker = useRef<HTMLButtonElement>(null);
   const remove = useRef<HTMLButtonElement>(null);
-  const unresolved = useSyncExternalStore(
-    subscribeToWrites,
-    () => unresolvedWrites.get(identity),
-    () => undefined,
-  );
+  const writing = useRef(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [operation, setOperation] = useState(initialOperation);
   const [roleReceipt, setRoleReceipt] = useState<RoleReceipt>();
-  const [previewOption, setPreviewOption] = useState<{
-    intent: RoleIntent;
-    option: MemberRoleOption;
-  }>();
-  // The dialog stays mounted through closing so it can return focus.
-  const [closingReview, setClosingReview] = useState<ClosingReview>();
   const suppliedRole = memberRole(member, roles);
-  const lastReadyRole = useRef<string>(undefined);
-  useLayoutEffect(() => {
-    if (availability === "ready") lastReadyRole.current = suppliedRole;
-  }, [availability, suppliedRole]);
   const unsentRole =
     operation?.intent.kind === "role" &&
     (operation.kind === "loading" ||
@@ -364,10 +305,7 @@ function Record({
   const unsentOption = unsentRole
     ? roles.find(({ id }) => id === unsentRole.to)
     : undefined;
-  const snapshot =
-    previewOption && previewOption.intent === operation?.intent
-      ? previewOption.option
-      : undefined;
+  const snapshot = operation?.option;
   const invalidPreview =
     unsentRole &&
     (unsentRole.from !== suppliedRole ||
@@ -379,33 +317,13 @@ function Record({
   const readyRole =
     roleReceipt &&
     availability === "ready" &&
-    (roleReceipt.readyRole !== undefined ||
-      suppliedRole !== roleReceipt.readyRoleAtAnswer)
+    (roleReceipt.readyRole !== undefined || suppliedRole !== roleReceipt.from)
       ? suppliedRole
       : roleReceipt?.readyRole;
   if (roleReceipt && readyRole !== roleReceipt.readyRole)
     setRoleReceipt({ ...roleReceipt, readyRole });
-  const superseded =
-    roleReceipt &&
-    operation?.kind === "done" &&
-    operation.intent === roleReceipt.intent &&
-    readyRole !== undefined &&
-    readyRole !== roleReceipt.role;
-  const local = invalidPreview || superseded ? undefined : operation;
-  if (operation && !local) {
-    if (operation.kind === "role" && snapshot)
-      setClosingReview({ ...operation, option: displayRoleOption(snapshot) });
-    setOperation(undefined);
-  }
-  const pending = unresolved?.kind === "pending";
-  const active =
-    unresolved?.kind === "outcome"
-      ? local?.kind === "removal" && local.intent === unresolved.intent
-        ? { ...local, outcome: unresolved.outcome }
-        : unresolved
-      : pending && local?.intent !== unresolved.intent
-        ? undefined
-        : local;
+  const active = invalidPreview ? undefined : operation;
+  if (operation && !active) setOperation(undefined);
   const currentRole = readyRole ?? roleReceipt?.role ?? suppliedRole;
   const self = member.id === viewerId;
   const done = active?.kind === "done" ? active.intent.kind : undefined;
@@ -433,13 +351,11 @@ function Record({
     (active?.kind === "removal" && active.outcome?.kind === "unknown");
   const roleChecking =
     active?.kind === "loading" && active.intent.kind === "role";
-  const roleRunning =
-    roleChecking ||
-    active?.kind === "saving" ||
-    (pending && active?.kind !== "role" && active?.kind !== "removal");
+  const roleRunning = roleChecking || active?.kind === "saving";
   const removalChecking =
     active?.kind === "loading" && active.intent.kind === "removal";
-  const removalPending = pending && unresolved.intent.kind === "removal";
+  const removalPending =
+    active?.kind === "removal" && active.outcome?.kind === "pending";
   const hasOtherRole = roleOptions.some(({ id }) => id !== currentRole);
   const canPick = canStart && (hasOtherRole || locked || roleRunning);
   const phoneRoleNote =
@@ -463,25 +379,16 @@ function Record({
   async function changeRole(
     current: { kind: "saving"; intent: RoleIntent } | RoleReview,
     run: () => Promise<WriteResult>,
-    option?: MemberRoleOption,
   ) {
-    if (locked) return;
+    if (writing.current || locked) return;
+    writing.current = true;
     const { intent } = current;
-    const pending = beginWrite(identity, intent);
-    if (!pending) return;
     if (current.kind === "saving") {
       setOperation(current);
     } else {
-      if (!snapshot) {
-        const currentOption = roles.find(({ id }) => id === intent.to);
-        if (currentOption)
-          setPreviewOption({ intent, option: { ...currentOption } });
-      }
       replace(current, { ...current, sent: true });
     }
     const result = await answer(run);
-    if (current.kind === "role" && option)
-      setClosingReview({ ...current, option });
     if (result.outcome) {
       replace(current, {
         kind: "outcome",
@@ -491,13 +398,12 @@ function Record({
       });
     } else {
       setRoleReceipt({
-        intent,
-        readyRoleAtAnswer: lastReadyRole.current,
+        from: intent.from,
         role: result.role ?? intent.to,
       });
       replace(current, { kind: "done", intent });
     }
-    settleWrite(identity, pending, result.outcome);
+    writing.current = false;
   }
 
   async function pickRole(to: string) {
@@ -506,7 +412,7 @@ function Record({
       !canPick ||
       !roleChange ||
       locked ||
-      unresolvedWrites.has(identity) ||
+      writing.current ||
       to === currentRole ||
       !option ||
       !roleOptions.some(({ id }) => id === to)
@@ -531,16 +437,16 @@ function Record({
       return;
     }
     if (!host) return;
-    const loading = { kind: "loading", intent } as const;
+    const loading = { kind: "loading", intent, option: { ...option } } as const;
     const failed: MemberOperation = {
       kind: "outcome",
       intent,
+      option: loading.option,
       outcome: {
         kind: "failed",
         message: "Couldn’t check what this role changes.",
       },
     };
-    setPreviewOption({ intent, option: { ...option } });
     setOperation(loading);
     try {
       const result = await host(target.namespaceId, target.personId, to, false);
@@ -552,6 +458,7 @@ function Record({
       replace(loading, {
         kind: "role",
         intent,
+        option: loading.option,
         impact: {
           agents: impact.agents.map((agent) => ({
             ...agent,
@@ -592,7 +499,7 @@ function Record({
       locked ||
       roleRunning ||
       removalChecking ||
-      unresolvedWrites.has(identity)
+      writing.current
     )
       return;
     const intent: RemovalIntent = { kind: "removal" };
@@ -626,46 +533,37 @@ function Record({
   }
 
   async function confirmRemoval(review: RemovalReview) {
-    if (locked || review.outcome?.kind === "pending") return false;
+    if (writing.current || locked || review.outcome?.kind === "pending")
+      return false;
+    writing.current = true;
     const { intent } = review;
-    const pending = beginWrite(identity, intent);
-    if (!pending) return false;
     replace(review, { ...review, outcome: { kind: "pending" } });
     const { outcome } = await answer(review.confirm);
     if (outcome) {
       replace(review, { ...review, outcome });
     } else {
-      setClosingReview({ ...review, outcome: undefined });
       replace(review, { kind: "done", intent });
     }
-    settleWrite(identity, pending, outcome);
+    writing.current = false;
     return !outcome;
   }
 
-  const openRoleReview =
+  const roleReview =
     active?.kind === "role" && (active.sent || (canStart && roleChange?.host))
       ? active
       : undefined;
-  const roleReview =
-    openRoleReview ??
-    (closingReview?.kind === "role" ? closingReview : undefined);
-  const selectedRole = openRoleReview
-    ? openRoleReview.sent && snapshot
+  const selectedRole = roleReview
+    ? roleReview.sent && snapshot
       ? displayRoleOption(snapshot)
-      : roleOptions.find(({ id }) => id === openRoleReview.intent.to)
-    : closingReview?.kind === "role"
-      ? closingReview.option
-      : undefined;
-  const openRemovalReview =
+      : roleOptions.find(({ id }) => id === roleReview.intent.to)
+    : undefined;
+  const removalReview =
     active?.kind === "removal" &&
     (active.outcome?.kind === "pending" ||
       active.outcome?.kind === "unknown" ||
       (canStart && removal))
       ? active
       : undefined;
-  const removalReview =
-    openRemovalReview ??
-    (closingReview?.kind === "removal" ? closingReview : undefined);
   const roleOutcome = outcome?.intent.kind === "role" ? outcome : undefined;
   const retryRole =
     roleOutcome?.intent.kind === "role" ? roleOutcome.intent.to : undefined;
@@ -702,11 +600,12 @@ function Record({
                 <span className={styles.muted}>Change on a computer</span>
               )}
               <span role="status">
-                {done === "role" && (
-                  <span className={styles.saved}>
-                    <Icon icon={Check} /> Saved
-                  </span>
-                )}
+                {done === "role" &&
+                  (!roleReceipt || currentRole === roleReceipt.role) && (
+                    <span className={styles.saved}>
+                      <Icon icon={Check} /> Saved
+                    </span>
+                  )}
               </span>
             </span>
             <OutcomeLine
@@ -794,8 +693,12 @@ function Record({
           />
         ) : (
           <>
-            {availability === "stale" && <OfflineNotice onRetry={onRetry} />}
-            <div role="status">
+            {availability === "stale" && (
+              <div className={styles.recordNotice}>
+                <OfflineNotice onRetry={onRetry} />
+              </div>
+            )}
+            <div role="status" className={styles.recordNotice}>
               {done === "removal" && (
                 <Notice tone="success">{person.name} was removed.</Notice>
               )}
@@ -839,10 +742,7 @@ function Record({
                     type="button"
                     disabled={locked || roleRunning || removalPending}
                     focusableWhenDisabled
-                    loading={
-                      removalChecking ||
-                      (removalPending && active?.kind !== "removal")
-                    }
+                    loading={removalChecking}
                     onClick={() => void previewRemoval()}
                   >
                     Remove
@@ -855,7 +755,7 @@ function Record({
       </div>
       {showRecord && roleReview && selectedRole && (
         <RoleImpactDialog
-          open={Boolean(openRoleReview)}
+          open
           person={person}
           impact={roleReview.impact}
           currentLabel={roleValue}
@@ -863,21 +763,13 @@ function Record({
           finalFocus={() => picker.current ?? title.current}
           onOpenChange={(open, details) => {
             if (open || details.reason === "action") return;
-            setClosingReview({ ...roleReview, option: selectedRole });
             replace(roleReview, undefined);
           }}
-          onOpenChangeComplete={(open) => {
-            if (!open) setClosingReview(undefined);
-          }}
-          onConfirm={() =>
-            openRoleReview &&
-            changeRole(openRoleReview, openRoleReview.confirm, selectedRole)
-          }
+          onConfirm={() => changeRole(roleReview, roleReview.confirm)}
         />
       )}
       {showRecord && removalReview && (
         <MemberEffects
-          open={Boolean(openRemovalReview)}
           name={person.name}
           organization={person.organization}
           impact={
@@ -889,16 +781,12 @@ function Record({
           finalFocus={() => remove.current ?? title.current}
           onClose={() => {
             const { intent, outcome } = removalReview;
-            setClosingReview(removalReview);
             replace(
               removalReview,
               outcome?.kind === "unknown"
                 ? { kind: "outcome", intent, outcome }
                 : undefined,
             );
-          }}
-          onClosed={() => {
-            setClosingReview(undefined);
           }}
           onConfirm={() => confirmRemoval(removalReview)}
         />

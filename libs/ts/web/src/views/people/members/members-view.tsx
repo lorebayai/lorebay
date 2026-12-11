@@ -155,26 +155,16 @@ export function MembersView({
     const pane = content.current;
     if (!focusRecord.current || !children || !pane) return;
 
-    const finishFocus = () => {
-      if (!roster.current?.checkVisibility()) {
-        const heading = pane.querySelector<HTMLElement>("[data-pane-heading]");
-        if (!heading) return false;
+    if (!roster.current?.checkVisibility()) {
+      const heading = pane.querySelector<HTMLElement>("[data-pane-heading]");
+      if (!heading) return;
+      if (
+        document.activeElement === document.body ||
+        roster.current?.contains(document.activeElement)
+      )
         heading.focus();
-      }
-      focusRecord.current = false;
-      return true;
-    };
-
-    if (!finishFocus()) {
-      // The record can mount its heading without rendering the roster again.
-      const observer = new MutationObserver(() => {
-        if (finishFocus()) observer.disconnect();
-      });
-      observer.observe(pane, { childList: true, subtree: true });
-      return () => {
-        observer.disconnect();
-      };
     }
+    focusRecord.current = false;
   });
 
   if (phone && children)
@@ -191,7 +181,11 @@ export function MembersView({
     >
       <section className={styles.roster} aria-label="Org members" ref={roster}>
         {membersHeader}
-        {availability === "stale" && <OfflineNotice onRetry={onRetry} />}
+        {availability === "stale" && (
+          <div className={styles.rosterNotice}>
+            <OfflineNotice onRetry={onRetry} />
+          </div>
+        )}
         <div className={styles.filters} data-phone={phone || undefined}>
           <SearchField
             inputRef={search}
