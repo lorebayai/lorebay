@@ -1,5 +1,8 @@
 import { person, world } from "@lorebay/ui/story-data";
-import type { RegistryAgentRecord } from "../views/agents/agents-registry/model";
+import type {
+  RegistryAgentRecord,
+  RegistryDisconnectPreview,
+} from "../views/agents/agents-registry/model";
 import { requiredFixture } from "./required-fixture";
 
 export const registryViewer = requiredFixture(person("jordan"), "Jordan Ellis");
@@ -40,18 +43,25 @@ export const registryItems = world.agents.map((agent): RegistryAgentRecord => {
   };
 });
 
+const stops = [
+  [
+    "G-12 Pricing page v2 loses its agent",
+    "1 working task canceled: T-65",
+    "1 planned task returned for another agent: T-68",
+    "2 requests withdrawn",
+  ],
+  [],
+  ["3 working tasks canceled: T-71, T-72, T-80"],
+];
+
 export function registryDisconnectPreview(
   picked: readonly RegistryAgentRecord[],
-) {
+): RegistryDisconnectPreview {
   return {
-    stops: picked.some(({ id }) => id === "quill")
-      ? [
-          "G-12 Pricing page v2 loses its agent.",
-          "1 working task canceled · T-65",
-          "1 planned task returned · T-68",
-          "2 requests withdrawn",
-        ]
-      : ["No active work to end."],
+    agents: picked.map(({ id }, index) => ({
+      id,
+      stops: stops[index % stops.length] ?? [],
+    })),
     stopPrompt: "Finish the work you are on in Rowanfield, then stop.",
   };
 }

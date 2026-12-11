@@ -198,7 +198,9 @@ export const StaleSelection: Story = {
       canvas.getByRole("checkbox", { name: "Select Quill" }),
     );
     await userEvent.click(canvas.getByRole("button", { name: "Disconnect" }));
-    await expect(await canvas.findByRole("alert")).toBeVisible();
+    await expect(
+      await canvas.findByText(/Couldn’t check what disconnecting changes/u),
+    ).toBeVisible();
     await expect(
       canvas.getByRole("checkbox", { name: "Select Quill" }),
     ).toBeChecked();

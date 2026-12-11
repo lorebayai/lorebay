@@ -103,6 +103,10 @@ export {
 } from "./agents/agents-registry/agents-registry-view";
 export type {
   RegistryAgentRecord,
+  RegistryAvailability,
+  RegistryChoices,
+  RegistryCount,
+  RegistryCounts,
   RegistryDisconnectPreview,
   RegistryDisconnectResult,
   RegistryDisconnection,

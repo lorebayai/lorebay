@@ -18,8 +18,7 @@
   margin: 0;
 }
 
-.filters,
-.selectionBar {
+.filters {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -30,12 +29,21 @@
   inline-size: min(100%, 12rem);
 }
 
-.filters > .filter {
-  inline-size: auto;
+.filter {
+  flex: none;
+  inline-size: max-content;
+  max-inline-size: min(100%, var(--member-row-menu-width));
 }
 
-.selectionBar {
-  justify-content: space-between;
+.list {
+  min-inline-size: 0;
+}
+
+/* The docked bar covers the list's end, so a focused control stops above it. */
+.list :is(button, [role="listitem"]) {
+  scroll-margin-block-end: calc(
+    var(--bulk-action-bar-docked-height) + var(--space-xl)
+  );
 }
 
 .empty,
@@ -47,73 +55,6 @@
 
 .noMatches {
   padding: var(--space-md);
-}
-
-.error {
-  color: var(--color-on-surface);
-  font: var(--type-body-md);
-}
-
-.row {
-  display: grid;
-  grid-area: 1 / 2;
-  grid-template-columns:
-    auto minmax(0, 1fr) minmax(0, 0.75fr) minmax(0, 1.4fr)
-    minmax(0, 0.75fr);
-  align-items: center;
-  gap: var(--space-3xs) var(--space-md);
-  padding: var(--space-sm);
-  min-block-size: 4.25rem;
-  overflow-wrap: anywhere;
-}
-
-.mark {
-  display: flex;
-  grid-row: span 2;
-}
-
-.agent,
-.sponsor {
-  font: var(--type-label-md);
-}
-
-.agent small,
-.seen,
-.spaces {
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
-}
-
-.spaces {
-  grid-column: 2 / -1;
-}
-
-.status {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2xs);
-  font: var(--type-body-sm);
-}
-
-.status::before {
-  content: "";
-  flex: none;
-  inline-size: var(--space-xs);
-  block-size: var(--space-xs);
-  border-radius: var(--radius-full);
-  background: var(--color-on-surface-muted);
-}
-
-.status[data-state="working"]::before {
-  background: var(--color-primary);
-}
-
-.status[data-state^="waiting"]::before {
-  background: var(--color-accent);
-}
-
-.status[data-state="failed"]::before {
-  background: var(--color-dot-warning);
 }
 
 .history {

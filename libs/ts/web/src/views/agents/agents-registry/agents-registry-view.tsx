@@ -1,37 +1,30 @@
 "use client";
 
 import {
-  AgentDepartureEffects,
-  RegistryAgentMark,
+  AgentDepartureDialog,
+  RegistryAgentFacts,
+  RegistryAgentStatus,
   RegistryList,
   RegistryListRow,
 } from "@lorebay/ui/agent-registry";
-import {
-  AlertDialog,
-  AlertDialogBackdrop,
-  AlertDialogClose,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@lorebay/ui/alert-dialog";
-import { Button } from "@lorebay/ui/button";
+import { BulkAction, BulkActionBar } from "@lorebay/ui/bulk-action-bar";
 import { Checkbox, CheckboxIndicator } from "@lorebay/ui/checkbox";
-import { DialogFooter } from "@lorebay/ui/dialog";
 import { Link } from "@lorebay/ui/link";
+import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { SearchField } from "@lorebay/ui/search-field";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectList,
-  SelectTrigger,
-} from "@lorebay/ui/select";
 import { SettingsHandoff } from "@lorebay/ui/settings-layout";
 import { StatusLabel } from "@lorebay/ui/status-label";
 import { Monitor } from "lucide-react";
-import { useContext, useRef, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  useContext,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { FrameWebBase } from "../../../shell/app-frame";
+import { Choice } from "../../../shell/dialog-parts";
 import {
   allowedRouteHref,
   basedRouteHref,
@@ -47,14 +40,16 @@ import {
   agentRegistryStatus,
   matchingRegistryAgents,
   registryAge,
+  registryChoices,
+  registryCounts,
   registryDate,
   registryLastSeen,
-  registryNames,
-  registrySpaces,
   registryStatus,
-  registryVendor,
   withRegistryDisconnection,
   type RegistryAgentRecord,
+  type RegistryAvailability,
+  type RegistryChoices,
+  type RegistryCounts,
   type RegistryDisconnection,
   type RegistryDisconnectPreview,
   type RegistryDisconnectResult,
@@ -65,15 +60,10 @@ import {
 } from "./model";
 import styles from "./agents-registry-view.module.css";
 
-type RegistryChoices = Record<keyof RegistryFilters, readonly FilterChoice[]>;
 type RegistryPage = AgentRosterPage & {
   /** Choices span the authorized registry, including choices absent from this slice. */
   choices: RegistryChoices;
-  summary?: {
-    sponsorCount?: number;
-    liveVendors?: readonly { label: string; count: number }[];
-    liveStatuses?: readonly { label: string; count: number }[];
-  };
+  counts?: RegistryCounts;
 };
 type RegistryQuery = {
   filters: RegistryFilters;
@@ -94,7 +84,10 @@ export type AgentsRegistryViewProps = {
   asOf: number;
   statusDetails?: Readonly<Record<string, RegistryStatusDetail>>;
   pastRequests?: readonly RegistryPastRequest[];
-  offline?: boolean;
+  /** Loading and failed replace the rows, so pass them only while none are at hand. */
+  availability?: RegistryAvailability;
+  /** IDs of the agents picked when the page opens. */
+  initialSelection?: readonly string[];
   disconnect?: {
     preview: (
       agents: readonly RegistryTarget[],
@@ -113,182 +106,117 @@ export type AgentsRegistryViewProps = {
   | ({ result: RegistryResult & { page: RegistryPage } } & RegistryQuery)
 );
 
-type FilterChoice = { value: string; label: string };
-type DisconnectIntent = {
-  agents: readonly Pick<
-    RegistryAgentRecord,
-    "id" | "name" | "vendor" | "sponsor"
-  >[];
-  targets: readonly RegistryTarget[];
-  namespace: string;
+type DisconnectReview = {
+  agents: readonly RegistryAgentRecord[];
+  /** IDs of the agents the confirmation names with their sponsor, fixed when it opens. */
+  sponsored: ReadonlySet<string>;
   confirm: NonNullable<AgentsRegistryViewProps["disconnect"]>["confirm"];
-};
-
-type DisconnectReview =
-  | { kind: "pending" | "failed"; intent: DisconnectIntent }
+} & (
+  | { kind: "pending" | "failed" }
   | {
       kind: "ready";
-      intent: DisconnectIntent;
       effects: RegistryDisconnectPreview;
-    };
+      running?: boolean;
+      outcome?: WriteOutcome;
+    }
+);
 
 type LocalDisconnection = {
   sponsorId: string;
   disconnected: RegistryDisconnection;
 };
 
-function sameTargets(
-  intent: DisconnectIntent,
+const number = new Intl.NumberFormat("en-US");
+const counted = (count: number, one: string, many = `${one}s`) =>
+  `${number.format(count)}\u00a0${count === 1 ? one : many}`;
+const harness = ({ vendor }: RegistryAgentRecord) => vendor.code ?? vendor.name;
+const sharesName = (
+  agent: RegistryAgentRecord,
+  others: readonly RegistryAgentRecord[],
+) => others.some(({ id, name }) => id !== agent.id && name === agent.name);
+const displayName = (agent: RegistryAgentRecord, shared: boolean) =>
+  shared ? `${agent.sponsor.name}’s ${agent.name}` : agent.name;
+const targets = (agents: readonly RegistryAgentRecord[]) =>
+  agents.map(({ id, sponsor }) => ({ id, sponsorId: sponsor.id }));
+
+/** The review as the picks stand now, or nothing once they make it out of date. */
+function reviewOf(
+  review: DisconnectReview,
   selected: readonly RegistryAgentRecord[],
-) {
-  return (
-    intent.agents.length === selected.length &&
-    intent.agents.every((agent) =>
-      selected.some(
-        (current) =>
-          current.id === agent.id &&
-          current.sponsor.id === agent.sponsor.id &&
-          current.name === agent.name,
-      ),
-    )
+): DisconnectReview | undefined {
+  const agents = review.agents.filter((agent) =>
+    selected.some(
+      ({ id, name, sponsor }) =>
+        id === agent.id &&
+        name === agent.name &&
+        sponsor.id === agent.sponsor.id,
+    ),
   );
+  // The rows can turn disconnected before the run answers for every agent.
+  if (review.kind === "ready" && review.running) return review;
+  if (review.kind === "ready")
+    return agents.length ? { ...review, agents } : undefined;
+  return agents.length === review.agents.length &&
+    agents.length === selected.length
+    ? review
+    : undefined;
 }
 
-const waitingOrder = [
-  "waiting_on_you",
-  "failed",
-  "quiet",
-  "working",
-  "waiting_on",
-  "blocked",
-  "idle",
-] as const;
-
-function tally(counts: Map<string, number>, key: string) {
-  counts.set(key, (counts.get(key) ?? 0) + 1);
+/** Keeps each separator with the words before it, so no wrapped line starts with one. */
+function Separated({ items }: { items: readonly ReactNode[] }) {
+  return items.map((item, index) => (
+    <Fragment key={index}>
+      {index > 0 && "\u00a0· "}
+      {item}
+    </Fragment>
+  ));
 }
 
 function RegistrySummary({
-  agents,
-  statusDetails,
-}: {
-  agents: readonly RegistryAgentRecord[];
-  statusDetails?: AgentsRegistryViewProps["statusDetails"];
-}) {
-  const sponsors = new Set(agents.map(({ sponsor }) => sponsor.id));
-  const vendors = new Map<string, number>();
-  const states = new Map<string, number>();
-  for (const agent of agents) tally(vendors, agent.vendor.name);
-  for (const status of waitingOrder) {
-    const { label } = agentRegistryStatus(status);
-    for (const agent of agents) {
-      if (agent.disconnected || agent.status !== status) continue;
-      const who = statusDetails?.[agent.id]?.who?.trim().split(/\s+/u)[0];
-      tally(
-        states,
-        status === "waiting_on" && who ? `Waiting on ${who}` : label,
-      );
-    }
-  }
-  const disconnected = agents.filter((agent) => agent.disconnected).length;
-  const summary =
-    agents.length === 1 ? "1 agent" : `${String(agents.length)} agents`;
-  const people =
-    sponsors.size === 1 ? "1 person" : `${String(sponsors.size)} people`;
+  total,
+  sponsors,
+  vendors = [],
+  statuses = [],
+  disconnected,
+}: RegistryCounts & { total: number }) {
+  const agents = counted(total, "agent");
+  const states = [
+    ...statuses.map(
+      ({ label, count }) =>
+        `${number.format(count)}\u00a0${label.charAt(0).toLowerCase()}${label.slice(1)}`,
+    ),
+    ...(disconnected
+      ? [`${number.format(disconnected)}\u00a0disconnected in the last 30 days`]
+      : []),
+  ];
   return (
     <div className={styles.summary}>
       <p>
-        {[
-          `${summary} run by ${people}`,
-          ...Array.from(
-            vendors,
-            ([vendor, count]) => `${vendor} ${String(count)}`,
-          ),
-        ].join(" · ")}
+        <Separated
+          items={[
+            sponsors
+              ? `${agents} run by ${counted(sponsors, "person", "people")}`
+              : agents,
+            ...vendors.map(
+              ({ label, count }) => `${label}\u00a0${number.format(count)}`,
+            ),
+          ]}
+        />
       </p>
-      <p>
-        {[
-          ...Array.from(
-            states,
-            ([state, count]) =>
-              `${String(count)} ${state.charAt(0).toLowerCase()}${state.slice(1)}`,
-          ),
-          ...(disconnected
-            ? [`${String(disconnected)} disconnected in the last 30 days`]
-            : []),
-        ].join(" · ")}
-      </p>
-    </div>
-  );
-}
-
-function PagedRegistrySummary({ total, summary }: RegistryPage) {
-  const { sponsorCount, liveVendors, liveStatuses } = summary ?? {};
-  return (
-    <div className={styles.summary}>
-      <p>
-        {total} {total === 1 ? "agent" : "agents"}
-        {sponsorCount !== undefined &&
-          ` run by ${String(sponsorCount)} ${sponsorCount === 1 ? "person" : "people"}`}
-      </p>
-      {!!liveVendors?.length && (
+      {states.length > 0 && (
         <p>
-          Live agents by vendor:{" "}
-          {liveVendors
-            .map(({ label, count }) => `${label} ${String(count)}`)
-            .join(" · ")}
-        </p>
-      )}
-      {!!liveStatuses?.length && (
-        <p>
-          Live agents by status:{" "}
-          {liveStatuses
-            .map(
-              ({ label, count }) =>
-                `${String(count)} ${label.toLocaleLowerCase()}`,
-            )
-            .join(" · ")}
+          <Separated items={states} />
         </p>
       )}
     </div>
   );
-}
-
-function choices(agents: readonly RegistryAgentRecord[]): RegistryChoices {
-  const unique = (entries: readonly (readonly [string, string])[]) =>
-    Array.from(new Map(entries), ([value, label]) => ({ value, label })).sort(
-      (a, b) => a.label.localeCompare(b.label),
-    );
-  const statuses = new Set(agents.map(registryStatus));
-  return {
-    sponsor: unique(agents.map(({ sponsor }) => [sponsor.id, sponsor.name])),
-    vendor: unique(
-      agents.map((agent) => [registryVendor(agent), agent.vendor.name]),
-    ),
-    space: unique(
-      agents.flatMap(({ spaces }) =>
-        spaces.map(({ id, name }) => [id, name] as const),
-      ),
-    ),
-    status: [
-      ...waitingOrder
-        .filter((state) => statuses.has(state))
-        .map((state) => ({
-          value: state,
-          label: agentRegistryStatus(state).label,
-        })),
-      ...(statuses.has("disconnected")
-        ? [{ value: "disconnected", label: "Disconnected" }]
-        : []),
-    ],
-  };
 }
 
 const menus = [
-  { id: "sponsor", label: "Sponsor", empty: "Anyone" },
-  { id: "vendor", label: "Vendor", empty: "Any" },
-  { id: "space", label: "Space", empty: "Any" },
-  { id: "status", label: "Status", empty: "Any" },
+  { id: "sponsor", label: "Sponsor", any: "Anyone", search: "Find a sponsor" },
+  { id: "vendor", label: "Vendor", any: "Any", search: undefined },
+  { id: "space", label: "Space", any: "Any", search: "Find a space" },
+  { id: "status", label: "Status", any: "Any", search: undefined },
 ] as const;
 
 function RegistryFiltersBar({
@@ -313,41 +241,63 @@ function RegistryFiltersBar({
         value={query}
         onValueChange={onQuery}
       />
-      {menus.map(({ id, label, empty }) => {
-        const current = filters[id];
-        const choices = options[id];
-        const selected =
-          choices.find(({ value }) => value === current) ??
-          (current ? { value: current, label: "Current filter" } : undefined);
-        const words = `${label}: ${selected?.label ?? empty}`;
+      {menus.map(({ id, label, any, search }) => {
+        const value = filters[id] ?? "";
+        const listed = [{ value: "", label: any }, ...options[id]];
         return (
-          <Select
-            key={id}
-            value={selected?.value ?? ""}
-            onValueChange={(value) => {
-              onChange({ ...filters, [id]: value || undefined });
-            }}
-          >
-            <SelectTrigger className={styles.filter} aria-label={words}>
-              {words}
-            </SelectTrigger>
-            <SelectContent sheetTitle={label}>
-              <SelectList>
-                <SelectItem value="">{empty}</SelectItem>
-                {current && !choices.some(({ value }) => value === current) && (
-                  <SelectItem value={current}>Current filter</SelectItem>
-                )}
-                {choices.map(({ value, label }) => (
-                  <SelectItem key={value} value={value}>
-                    {label}
-                  </SelectItem>
-                ))}
-              </SelectList>
-            </SelectContent>
-          </Select>
+          <div className={styles.filter} key={id}>
+            <Choice
+              named
+              label={label}
+              search={search}
+              value={value}
+              choices={
+                listed.some((choice) => choice.value === value)
+                  ? listed
+                  : [...listed, { value, label: "Current filter" }]
+              }
+              onChange={(next) => {
+                onChange({ ...filters, [id]: next || undefined });
+              }}
+            />
+          </div>
         );
       })}
     </div>
+  );
+}
+
+const shownSpaces = 3;
+
+function RegistrySpaces({
+  spaces,
+  private_spaces,
+}: Pick<RegistryAgentRecord, "spaces" | "private_spaces">) {
+  const [all, setAll] = useState(false);
+  const rest = spaces.length - shownSpaces;
+  const names = (all ? spaces : spaces.slice(0, shownSpaces)).map(
+    ({ id, name }) => <bdi key={id}>{name}</bdi>,
+  );
+  return (
+    <>
+      <Separated items={names} />
+      {private_spaces > 0 &&
+        `${names.length ? ", " : ""}+${number.format(private_spaces)} private`}
+      {rest > 0 && (
+        <>
+          {" "}
+          <Link
+            render={<button type="button" />}
+            aria-expanded={all}
+            onClick={() => {
+              setAll(!all);
+            }}
+          >
+            {all ? "Show less" : `Show ${number.format(rest)} more`}
+          </Link>
+        </>
+      )}
+    </>
   );
 }
 
@@ -356,27 +306,27 @@ function RegistryRow({
   detail,
   viewerId,
   asOf,
+  id,
   selected,
   onSelect,
-  agentRegistryRowEnd,
+  end,
+  called,
 }: {
   agent: RegistryAgentRecord;
+  called: string;
   detail?: RegistryStatusDetail;
   viewerId: string;
   asOf: number;
+  id: string;
   selected: boolean;
   onSelect?: (checked: boolean) => void;
-  agentRegistryRowEnd?: Readonly<Record<string, ReactNode>>;
+  end?: ReactNode;
 }) {
-  const { disconnected } = agent;
+  const { disconnected, spaces, private_spaces } = agent;
   const seen = registryLastSeen(agent, asOf);
   const date = disconnected && registryDate(disconnected.at);
-  const disconnectedBy =
-    disconnected?.by === viewerId
-      ? "disconnected by you"
-      : disconnected?.reason;
-  const availableSpaces = registrySpaces(agent);
   const { object, state } = agentRegistryStatus(agent.status);
+  const placed = spaces.length > 0 || private_spaces > 0;
   const since =
     detail?.since ??
     (agent.status === "idle"
@@ -384,10 +334,14 @@ function RegistryRow({
       : undefined);
   return (
     <RegistryListRow
+      role="listitem"
+      id={id}
+      tabIndex={-1}
+      selected={selected}
       selection={
         onSelect && !disconnected ? (
           <Checkbox
-            aria-label={`Select ${agent.name}`}
+            aria-label={`Select ${called}`}
             checked={selected}
             onCheckedChange={(checked) => {
               onSelect(checked === true);
@@ -397,124 +351,46 @@ function RegistryRow({
           </Checkbox>
         ) : undefined
       }
-      end={agentRegistryRowEnd?.[agent.id]}
+      end={end}
     >
-      <div className={styles.row}>
-        <span className={styles.mark} aria-hidden="true">
-          <RegistryAgentMark
-            agent={{
-              letter: Array.from(agent.name)[0] ?? "",
-              harness: agent.vendor.code ?? agent.vendor.name,
-            }}
+      <RegistryAgentFacts
+        agent={{ name: agent.name, harness: harness(agent) }}
+        vendor={agent.vendor.name}
+        sponsor={agent.sponsor.name}
+        status={
+          <RegistryAgentStatus
+            state={registryStatus(agent)}
+            status={
+              disconnected ? (
+                <Separated
+                  items={[
+                    disconnected.by === viewerId
+                      ? "disconnected by you"
+                      : disconnected.reason,
+                    ...(date ? [date] : []),
+                  ]}
+                />
+              ) : agent.status === "idle" && !placed ? (
+                "Idle\u00a0· no space yet"
+              ) : (
+                <StatusLabel
+                  object={object}
+                  state={state}
+                  who={detail?.who}
+                  since={since === "now" ? undefined : since}
+                />
+              )
+            }
           />
-        </span>
-        <span className={styles.agent}>
-          <strong dir="auto">{agent.name}</strong>
-          <small> · {agent.vendor.name}</small>
-        </span>
-        <span className={styles.sponsor} dir="auto">
-          {agent.sponsor.name}
-        </span>
-        <span className={styles.status} data-state={registryStatus(agent)}>
-          {disconnected ? (
-            <>
-              {disconnectedBy}
-              {date && ` · ${date}`}
-            </>
-          ) : agent.status === "idle" &&
-            !agent.spaces.length &&
-            !agent.private_spaces ? (
-            "Idle · no space yet"
-          ) : (
-            <StatusLabel
-              object={object}
-              state={state}
-              who={detail?.who}
-              since={since === "now" ? undefined : since}
-            />
-          )}
-        </span>
-        <small className={styles.seen}>{seen && `seen ${seen}`}</small>
-        {availableSpaces && (
-          <small className={styles.spaces} dir="auto">
-            {availableSpaces}
-          </small>
-        )}
-      </div>
+        }
+        seen={seen && `seen ${seen}`}
+        spaces={
+          placed && (
+            <RegistrySpaces spaces={spaces} private_spaces={private_spaces} />
+          )
+        }
+      />
     </RegistryListRow>
-  );
-}
-
-function RegistryConfirmation({
-  intent,
-  effects,
-  disabled,
-  onClose,
-  onConfirm,
-}: {
-  intent: DisconnectIntent;
-  effects: RegistryDisconnectPreview;
-  disabled: boolean;
-  onClose: () => void;
-  onConfirm: () => void;
-}) {
-  const keep = useRef<HTMLButtonElement>(null);
-  const { agents, namespace } = intent;
-  const names = registryNames(agents);
-  const noun = agents.length === 1 ? "agent" : "agents";
-  const accesses =
-    agents.length === 1
-      ? `${names} leaves every space in ${namespace}. Each sign-in that carries no other agent ends.`
-      : `${names} leave every space in ${namespace}. Each of their sign-ins that carries no other agent ends.`;
-  return (
-    <AlertDialog
-      open
-      onOpenChange={(open, { returnValue }) => {
-        if (open) return;
-        if (returnValue === "confirm") onConfirm();
-        else onClose();
-      }}
-    >
-      <AlertDialogBackdrop />
-      <AlertDialogContent initialFocus={() => keep.current}>
-        <AlertDialogHeader>
-          <AlertDialogTitle>
-            Disconnect {names} from {namespace}?
-          </AlertDialogTitle>
-        </AlertDialogHeader>
-        <AgentDepartureEffects
-          departure={{
-            agents: agents.map((agent) => ({
-              id: agent.id,
-              name: agent.name,
-              letter: Array.from(agent.name)[0] ?? "",
-              harness: agent.vendor.code ?? agent.vendor.name,
-            })),
-            access: (
-              <AlertDialogDescription>
-                {[accesses, ...(effects.access ?? [])].join(" ")}
-              </AlertDialogDescription>
-            ),
-            stops: effects.stops,
-            stays: effects.stays ?? [
-              "Every record they wrote, marked with the agent and its sponsor.",
-            ],
-            stopPrompt: effects.stopPrompt,
-          }}
-        />
-        <DialogFooter>
-          <AlertDialogClose ref={keep} render={<Button />}>
-            Keep {names}
-          </AlertDialogClose>
-          <AlertDialogClose
-            value="confirm"
-            render={<Button variant="danger" disabled={disabled} />}
-          >
-            Disconnect {agents.length} {noun}
-          </AlertDialogClose>
-        </DialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   );
 }
 
@@ -536,7 +412,8 @@ function RegistryScope({
   query: suppliedQuery,
   onFiltersChange,
   onQueryChange,
-  offline,
+  availability = "ready",
+  initialSelection = [],
   disconnect,
   navigation,
   backHref: suppliedBackHref,
@@ -545,22 +422,23 @@ function RegistryScope({
   agentRegistryRowEnd,
 }: AgentsRegistryViewProps) {
   const base = useContext(FrameWebBase);
+  const rowId = useId();
   const [defaultFilters, setFilters] = useState<RegistryFilters>({});
   const [defaultQuery, setQuery] = useState("");
-  const [selection, setSelection] = useState<readonly string[]>([]);
+  const [picked, setPicked] = useState<readonly RegistryAgentRecord[]>(() =>
+    result.items.filter(({ id }) => initialSelection.includes(id)),
+  );
   const [review, setReview] = useState<DisconnectReview>();
-  const [disconnecting, setDisconnecting] = useState(false);
-  const [error, setError] = useState<string>();
+  const [disconnected, setDisconnected] = useState(0);
   const [local, setLocal] = useState<ReadonlyMap<string, LocalDisconnection>>(
     () => new Map(),
   );
-  const inFlight = useRef(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const region = useRef<HTMLElement>(null);
-  const page = result.page;
+  const returnTo = useRef<string>(undefined);
+  const { page } = result;
   const query = suppliedQuery ?? defaultQuery;
-  const items = page ? uniqueAgentRows(result.items) : result.items;
-  const agents = items.map((agent) => {
+  const withReceipt = (agent: RegistryAgentRecord) => {
     const receipt = local.get(agent.id);
     return withRegistryDisconnection(
       agent,
@@ -568,123 +446,148 @@ function RegistryScope({
         ? receipt.disconnected
         : undefined,
     );
-  });
-  const options = page?.choices ?? choices(agents);
+  };
+  const agents = (page ? uniqueAgentRows(result.items) : result.items).map(
+    withReceipt,
+  );
+  const options = page?.choices ?? registryChoices(agents);
   const rawFilters = suppliedFilters ?? defaultFilters;
+  const listedFilter = (id: keyof RegistryFilters) =>
+    options[id].find(({ value }) => value === rawFilters[id])?.value;
   const filters = page
     ? rawFilters
     : {
-        sponsor: options.sponsor.find(
-          ({ value }) => value === rawFilters.sponsor,
-        )?.value,
-        vendor: options.vendor.find(({ value }) => value === rawFilters.vendor)
-          ?.value,
-        space: options.space.find(({ value }) => value === rawFilters.space)
-          ?.value,
-        status: options.status.find(({ value }) => value === rawFilters.status)
-          ?.value,
+        sponsor: listedFilter("sponsor"),
+        vendor: listedFilter("vendor"),
+        space: listedFilter("space"),
+        status: listedFilter("status"),
       };
-  const selected = agents.filter(
-    (agent) => !agent.disconnected && selection.includes(agent.id),
-  );
+  // A page holds only its matches, so an agent picked before a search keeps its own record.
+  const selected = picked.flatMap((agent) => {
+    const current =
+      agents.find(({ id }) => id === agent.id) ??
+      (page ? withReceipt(agent) : undefined);
+    return current && !current.disconnected ? [current] : [];
+  });
+  const named = [...agents, ...picked];
   const visible = page
     ? agents
     : matchingRegistryAgents(agents, query, filters);
+  const counts = page ? page.counts : registryCounts(agents, statusDetails);
+  const stale = availability === "stale";
   const noAgents =
     (page?.total ?? agents.length) === 0 &&
     (!page || page.continuation.kind === "end");
-  const wholeResult =
-    !page ||
-    (page.continuation.kind === "end" &&
-      !query.trim() &&
-      !Object.values(filters).some(Boolean) &&
-      agents.length === page.total);
   const past = pastRequests?.filter(
     ({ kind, state }) => kind === "approval" && state === "resolved",
   );
 
-  const currentReview =
-    review && sameTargets(review.intent, selected) ? review : undefined;
+  const currentReview = review && reviewOf(review, selected);
   if (review && !currentReview) setReview(undefined);
 
-  function close() {
-    setReview(undefined);
-    requestAnimationFrame(() => (trigger.current ?? region.current)?.focus());
+  function listTarget(id: string | undefined) {
+    const row = id && document.getElementById(`${rowId}${id}`);
+    const target =
+      (row && row.querySelector<HTMLElement>('[role="checkbox"]')) ||
+      row ||
+      region.current?.querySelector<HTMLElement>("input") ||
+      null;
+    target?.scrollIntoView({ block: "nearest" });
+    return target;
+  }
+
+  function changeQuery(next: string) {
+    if (suppliedQuery === undefined) setQuery(next);
+    onQueryChange?.(next);
+  }
+
+  function changeFilters(next: RegistryFilters) {
+    if (suppliedFilters === undefined) setFilters(next);
+    onFiltersChange?.(next);
+  }
+
+  function clearPicks() {
+    listTarget(picked.at(-1)?.id)?.focus();
+    setPicked([]);
+    setDisconnected(0);
   }
 
   async function preview() {
-    if (
-      !disconnect ||
-      offline ||
-      inFlight.current ||
-      !selected.length ||
-      currentReview?.kind === "pending"
-    )
-      return;
-    const intent = {
-      agents: selected.map(({ id, name, vendor, sponsor }) => ({
-        id,
-        name,
-        vendor,
-        sponsor: { ...sponsor },
-      })),
-      targets: selected.map(({ id, sponsor }) => ({
-        id,
-        sponsorId: sponsor.id,
-      })),
+    if (!disconnect || currentReview?.kind === "pending") return;
+    const pending: DisconnectReview = {
+      kind: "pending",
+      agents: selected,
+      sponsored: new Set(
+        selected
+          .filter((agent) => sharesName(agent, named))
+          .map(({ id }) => id),
+      ),
       confirm: disconnect.confirm,
-      namespace: namespace.name,
     };
-    setReview({ kind: "pending", intent });
-    setError(undefined);
+    const settle = (next: DisconnectReview) => {
+      setReview((current) => (current === pending ? next : current));
+    };
+    returnTo.current = undefined;
+    setReview(pending);
     try {
-      const effects = await disconnect.preview(intent.targets);
-      setReview((current) =>
-        current?.intent === intent
-          ? { kind: "ready", intent, effects }
-          : current,
-      );
+      const effects = await disconnect.preview(targets(selected));
+      settle({ ...pending, kind: "ready", effects });
     } catch {
-      setReview((current) =>
-        current?.intent === intent ? { kind: "failed", intent } : current,
-      );
+      settle({ ...pending, kind: "failed" });
     }
   }
 
-  async function confirm(intent: DisconnectIntent) {
-    if (
-      offline ||
-      inFlight.current ||
-      currentReview?.intent !== intent ||
-      currentReview.kind !== "ready"
-    )
-      return;
-    inFlight.current = true;
-    setDisconnecting(true);
-    setError(undefined);
-    setReview(undefined);
+  async function confirm(ready: DisconnectReview & { kind: "ready" }) {
+    let results: readonly RegistryDisconnectResult[] = [];
+    setReview({ ...ready, running: true, outcome: undefined });
     try {
-      const receipts = await intent.confirm(intent.targets);
-      const accepted = new Map(
-        intent.targets.map(({ id, sponsorId }) => [id, sponsorId]),
-      );
-      const confirmed = new Map<string, LocalDisconnection>();
-      for (const { id, disconnected } of receipts) {
-        const sponsorId = accepted.get(id);
-        if (sponsorId !== undefined)
-          confirmed.set(id, { sponsorId, disconnected });
-      }
-      setLocal((previous) => new Map([...previous, ...confirmed]));
-      setSelection((previous) => previous.filter((id) => !confirmed.has(id)));
-      if (confirmed.size < accepted.size)
-        setError("Some agents couldn't be disconnected. Try again.");
+      results = await ready.confirm(targets(ready.agents));
     } catch {
-      setError("Couldn't disconnect the agents. Try again.");
-    } finally {
-      inFlight.current = false;
-      setDisconnecting(false);
-      requestAnimationFrame(() => (trigger.current ?? region.current)?.focus());
+      // No answer at all reads as one that leaves every agent out.
     }
+    const gone = new Map<string, LocalDisconnection>();
+    const refusals = new Set<string>();
+    let unanswered = 0;
+    for (const { id, sponsor } of ready.agents) {
+      const answer = results.find((result) => result.id === id);
+      if (!answer) unanswered++;
+      else if ("disconnected" in answer)
+        gone.set(id, {
+          sponsorId: sponsor.id,
+          disconnected: answer.disconnected,
+        });
+      else refusals.add(answer.refusal);
+    }
+    const left = ready.agents.filter(({ id }) => !gone.has(id));
+    setLocal((previous) => new Map([...previous, ...gone]));
+    setDisconnected(gone.size);
+    setPicked((current) => current.filter(({ id }) => !gone.has(id)));
+    if (!left.length) {
+      returnTo.current = ready.agents.at(-1)?.id;
+      setReview(undefined);
+      return true;
+    }
+    setReview({
+      ...ready,
+      agents: left,
+      outcome: {
+        kind: unanswered ? "failed" : "refused",
+        message: [
+          ...(gone.size
+            ? [`${counted(gone.size, "agent")} disconnected.`]
+            : []),
+          ...refusals,
+          ...(unanswered
+            ? [
+                unanswered === ready.agents.length
+                  ? "No answer came back. Try again."
+                  : `No answer came back for ${counted(unanswered, "agent")}. Try again.`,
+              ]
+            : []),
+        ].join(" "),
+      },
+    });
+    return false;
   }
 
   if (phone) {
@@ -715,12 +618,7 @@ function RegistryScope({
   }
 
   return (
-    <section
-      className={styles.stage}
-      aria-label="Agents"
-      ref={region}
-      tabIndex={-1}
-    >
+    <section className={styles.stage} aria-label="Agents" ref={region}>
       {agentRegistryTop}
       {noAgents ? (
         <p className={styles.empty}>
@@ -728,80 +626,97 @@ function RegistryScope({
         </p>
       ) : (
         <>
-          {wholeResult ? (
-            <RegistrySummary agents={agents} statusDetails={statusDetails} />
-          ) : (
-            <PagedRegistrySummary {...page} />
-          )}
+          <RegistrySummary
+            total={
+              page?.total ??
+              agents.filter((agent) => !agent.disconnected).length
+            }
+            {...counts}
+          />
           <RegistryFiltersBar
             options={options}
             filters={filters}
             query={query}
-            onQuery={(next) => {
-              if (suppliedQuery === undefined) setQuery(next);
-              onQueryChange?.(next);
-            }}
-            onChange={(next) => {
-              if (suppliedFilters === undefined) setFilters(next);
-              onFiltersChange?.(next);
-            }}
+            onQuery={changeQuery}
+            onChange={changeFilters}
           />
-          {disconnect && selected.length > 0 && (
-            <div className={styles.selectionBar}>
-              <span role="status">{selected.length} selected</span>
-              <Button
-                ref={trigger}
-                disabled={offline}
-                loading={disconnecting || currentReview?.kind === "pending"}
-                loadingLabel={disconnecting ? "Disconnecting…" : "Reviewing…"}
-                onClick={() => void preview()}
-              >
-                Disconnect
-              </Button>
-            </div>
-          )}
-          {(error || currentReview?.kind === "failed") && (
-            <p className={styles.error} role="alert">
-              {error ?? "Couldn't review the disconnection. Try again."}
-            </p>
-          )}
-          <RegistryList>
-            {visible.map((agent) => (
-              <RegistryRow
-                key={agent.id}
-                agent={agent}
-                detail={statusDetails?.[agent.id]}
-                viewerId={viewerId}
-                asOf={asOf}
-                selected={selection.includes(agent.id)}
-                agentRegistryRowEnd={agentRegistryRowEnd}
-                onSelect={
-                  disconnect
-                    ? (checked) => {
-                        if (inFlight.current) return;
-                        setSelection((previous) =>
-                          checked
-                            ? [...previous, agent.id]
-                            : previous.filter((id) => id !== agent.id),
-                        );
-                      }
-                    : undefined
-                }
-              />
-            ))}
-            {visible.length === 0 && (
+          <div className={styles.list}>
+            {visible.length ? (
+              <RegistryList role="list">
+                {visible.map((agent) => (
+                  <RegistryRow
+                    key={agent.id}
+                    id={`${rowId}${agent.id}`}
+                    agent={agent}
+                    called={displayName(agent, sharesName(agent, named))}
+                    detail={statusDetails?.[agent.id]}
+                    viewerId={viewerId}
+                    asOf={asOf}
+                    selected={selected.some(({ id }) => id === agent.id)}
+                    end={agentRegistryRowEnd?.[agent.id]}
+                    onSelect={
+                      disconnect
+                        ? (checked) => {
+                            setDisconnected(0);
+                            setPicked(
+                              checked
+                                ? [...selected, agent]
+                                : selected.filter(({ id }) => id !== agent.id),
+                            );
+                          }
+                        : undefined
+                    }
+                  />
+                ))}
+              </RegistryList>
+            ) : (
               <p className={styles.noMatches} role="status">
                 {page && page.continuation.kind !== "end"
                   ? "No agents on this page."
                   : "No matching agents."}
               </p>
             )}
-          </RegistryList>
+            {disconnect && (
+              <BulkActionBar
+                selectedCount={selected.length}
+                labels={{
+                  cleared: disconnected
+                    ? `${counted(disconnected, "agent")} disconnected`
+                    : "Selection cleared",
+                }}
+                outcome={
+                  currentReview?.kind === "failed"
+                    ? {
+                        kind: "failed",
+                        message:
+                          "Couldn’t check what disconnecting changes. Try again.",
+                      }
+                    : undefined
+                }
+                actions={
+                  <>
+                    <BulkAction variant="ghost" onClick={clearPicks}>
+                      Cancel
+                    </BulkAction>
+                    <BulkAction
+                      ref={trigger}
+                      disabled={stale}
+                      loading={currentReview?.kind === "pending"}
+                      loadingLabel="Checking…"
+                      onClick={() => void preview()}
+                    >
+                      Disconnect
+                    </BulkAction>
+                  </>
+                }
+              />
+            )}
+          </div>
           {page && (
             <AgentRosterMore
               page={page}
               shown={visible.length}
-              offline={offline}
+              offline={stale}
             />
           )}
         </>
@@ -826,23 +741,27 @@ function RegistryScope({
               );
               return (
                 <li key={id}>
-                  {destination ? (
-                    <Link
-                      href={destination}
-                      onClick={(event) => {
-                        followRouteLink(
-                          event,
-                          destination,
-                          navigation.onNavigate,
-                        );
-                      }}
-                    >
-                      {title}
-                    </Link>
-                  ) : (
-                    title
-                  )}{" "}
-                  <span> · {decision}</span>
+                  <Separated
+                    items={[
+                      destination ? (
+                        <Link
+                          href={destination}
+                          onClick={(event) => {
+                            followRouteLink(
+                              event,
+                              destination,
+                              navigation.onNavigate,
+                            );
+                          }}
+                        >
+                          {title}
+                        </Link>
+                      ) : (
+                        title
+                      ),
+                      decision,
+                    ]}
+                  />
                 </li>
               );
             })}
@@ -850,12 +769,33 @@ function RegistryScope({
         </section>
       )}
       {currentReview?.kind === "ready" && (
-        <RegistryConfirmation
-          intent={currentReview.intent}
-          effects={currentReview.effects}
-          disabled={Boolean(offline)}
-          onClose={close}
-          onConfirm={() => void confirm(currentReview.intent)}
+        <AgentDepartureDialog
+          departure={{
+            organization: namespace.name,
+            agents: currentReview.agents.map((agent) => ({
+              id: agent.id,
+              name: agent.name,
+              sponsor: currentReview.sponsored.has(agent.id)
+                ? agent.sponsor.name
+                : undefined,
+              harness: harness(agent),
+              stops:
+                currentReview.effects.agents.find(({ id }) => id === agent.id)
+                  ?.stops ?? [],
+            })),
+            access: currentReview.effects.access,
+            stays: currentReview.effects.stays,
+            stopPrompt: currentReview.effects.stopPrompt,
+          }}
+          outcome={currentReview.outcome}
+          disabled={stale}
+          finalFocus={() =>
+            returnTo.current ? listTarget(returnTo.current) : trigger.current
+          }
+          onClose={() => {
+            setReview(undefined);
+          }}
+          onConfirm={() => confirm(currentReview)}
         />
       )}
     </section>
