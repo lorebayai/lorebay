@@ -27,7 +27,6 @@ mod release;
 mod route_limits;
 mod server_settings;
 mod sign_in_cleanup;
-mod sign_in_expiry;
 mod web_proxy;
 mod writes;
 

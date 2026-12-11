@@ -27,15 +27,15 @@ use url::{Url, form_urlencoded};
 use uuid::Uuid;
 
 use crate::auth_boundary::{
-    CREDENTIAL_REDIRECT, CREDENTIAL_VERIFIER, PEOPLE, credential_authorization, credential_body,
-    credential_holder, credential_observer, credential_request, credential_tables, hold_row,
-    log_in, with_auth,
+    CREDENTIAL_REDIRECT, CREDENTIAL_VERIFIER, PASSWORD, PEOPLE, SESSION_DEVICE,
+    credential_authorization, credential_body, credential_holder, credential_observer,
+    credential_request, credential_request_with_device, credential_tables, hold_row, log_in,
+    with_auth,
 };
 use crate::helpers::{
     Fixture, Records, TestUsersFileAccountMap, WriteBoundary, recording_library,
     wait_for_database_lock_waiters, write_users_file,
 };
-use crate::sign_in_expiry::{refresh_session, sign_in_session};
 
 use crate::helpers::cli_credentials;
 
@@ -1013,6 +1013,41 @@ async fn exchange_code(auth: &AuthState, client: &str, code: &str) -> Result<Val
         )
         .await?,
         StatusCode::OK,
+    )
+    .await
+}
+
+async fn sign_in_session(auth: &AuthState) -> Result<Value> {
+    credential_body(
+        credential_request_with_device(
+            auth,
+            (
+                Method::POST,
+                "/me/sessions",
+                json!({"method": "password", "login": "alice", "password": PASSWORD}),
+                None,
+            ),
+            Some(SESSION_DEVICE),
+        )
+        .await?,
+        StatusCode::CREATED,
+    )
+    .await
+}
+
+async fn refresh_session(auth: &AuthState, token: &str, expected: StatusCode) -> Result<Value> {
+    credential_body(
+        credential_request(
+            auth,
+            (
+                Method::POST,
+                "/sign-in/refresh",
+                json!({"refresh_token": token}),
+                None,
+            ),
+        )
+        .await?,
+        expected,
     )
     .await
 }
