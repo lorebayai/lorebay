@@ -33,6 +33,8 @@ accept, above its actions.
   how much it holds, and Tested also says how many checks failed. On a computer
   Tested starts open and the other lists start closed; on a phone they all
   start closed. A part with nothing in it says “None stated” and doesn't open.
+  A failed item says who reported the failure, with their note and evidence,
+  then what the task's agent says, with its own evidence.
 - A Knowledge change starts open and shows its difference as marked text. The
   entry and its folder after approval sit in Preview as approved, which starts
   closed. A difference too large to show gives its size and the most one read

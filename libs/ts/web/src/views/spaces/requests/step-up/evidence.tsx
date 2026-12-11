@@ -247,7 +247,7 @@ export function ProofCheck({
                 ) : (
                   label
                 )}
-                {attached && <> · {attached}</>}
+                {attached && keepTogether(` · ${attached}`)}
               </div>
             );
           })}

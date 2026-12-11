@@ -124,8 +124,6 @@
 
 .itemState {
   justify-self: start;
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
 }
 
 .check {

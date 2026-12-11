@@ -167,21 +167,36 @@ function newestFirst(outcomes: Verified["outcomes"]) {
   return [...outcomes].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 }
 
-/** Whoever recorded the newest outcome that gives the item its state. */
-function verifiedBy({ state, outcomes }: Verified) {
+/** The newest outcome that gives the item its state. */
+function decidingOutcome({ state, outcomes }: Verified) {
   if (state === "not_run") return undefined;
   return newestFirst(outcomes).find(({ independent, pass }) =>
     state === "failed" ? !pass : pass && independent === (state === "checked"),
-  )?.by.name;
+  );
 }
 
 function VerifiedItem({
   item,
+  agent,
   checkpoint,
   ...context
-}: ReviewNavigation & { item: Verified; checkpoint: ReactNode }) {
+}: ReviewNavigation & {
+  item: Verified;
+  agent: string;
+  checkpoint: ReactNode;
+}) {
   const outcomes = newestFirst(item.outcomes);
-  const line = [verifiedBy(item), item.outcome].filter(Boolean).join(" · ");
+  const deciding = decidingOutcome(item);
+  const failed = item.state === "failed";
+  const source =
+    deciding?.by.name ?? (item.state === "claimed_pass" ? agent : undefined);
+  const line = (
+    failed
+      ? [deciding && `Failure reported by ${deciding.by.name}`, deciding?.note]
+      : [source, item.outcome]
+  )
+    .filter(Boolean)
+    .join(" · ");
   return (
     <li className={css.item}>
       <span className={css.itemName}>
@@ -194,6 +209,20 @@ function VerifiedItem({
         state={verifiedStates[item.state]}
       />
       {line && <p className={css.muted}>{keepTogether(line)}</p>}
+      {failed && deciding?.evidence && (
+        <Evidence {...context} fact={deciding.evidence} />
+      )}
+      {failed && (item.outcome || item.evidence) && (
+        <p className={css.muted}>
+          {item.outcome ? (
+            <>
+              {agent} says <q>{item.outcome}</q>
+            </>
+          ) : (
+            `${agent}’s outcome · ${noneStated}`
+          )}
+        </p>
+      )}
       {item.evidence && <Evidence {...context} fact={item.evidence} />}
       {checkpoint && <div>{checkpoint}</div>}
       {!!outcomes.length && (
@@ -279,7 +308,9 @@ export function ResultReview({
                       {file.name}
                     </ReviewLink>
                   </span>
-                  <span className={css.itemState}>{fileRoles[file.role]}</span>
+                  <span className={[css.itemState, css.muted].join(" ")}>
+                    {fileRoles[file.role]}
+                  </span>
                   {!!file.hidden.length && (
                     <div>
                       <p className={css.muted}>Hidden text</p>
@@ -328,6 +359,7 @@ export function ResultReview({
                   key={item.key}
                   {...context}
                   item={item}
+                  agent={task.agent.name}
                   checkpoint={renderCheckpoint?.(item.checkpoint)}
                 />
               ))}
@@ -499,6 +531,7 @@ export function KnowledgeProposal({
   const Title = headingTags[headingLevel];
   const sub = headingLevel === 2 ? 3 : 4;
   const section = { heading: headingLevel === 2 ? "h3" : "h4" } as const;
+  const actionSize = phone ? "touch" : "sm";
   const tooLarge = Array.isArray(change.difference)
     ? undefined
     : change.difference.too_large;
@@ -641,6 +674,7 @@ export function KnowledgeProposal({
                   submit: "Decline change",
                 }}
                 phone={phone}
+                stacked={phone}
                 size="compact"
                 send={(reason, choice) => {
                   decline(reason, {
@@ -656,16 +690,23 @@ export function KnowledgeProposal({
             </div>
           ) : (
             (approve || decline) && (
-              <div className={decisionCss.actions}>
+              <div
+                className={decisionCss.actions}
+                data-stacked={phone || undefined}
+              >
                 {approve && (
-                  <Button size="sm" onClick={approve} disabled={suspended}>
+                  <Button
+                    size={actionSize}
+                    onClick={approve}
+                    disabled={suspended}
+                  >
                     Approve change
                   </Button>
                 )}
                 {decline && (
                   <Button
                     ref={declineButton}
-                    size="sm"
+                    size={actionSize}
                     disabled={suspended}
                     onClick={() => {
                       setDeclining(true);
@@ -708,8 +749,7 @@ function TermWords({ value, none }: { value: TermValue; none?: string }) {
 }
 
 /** Keeps each part's author or "inferred" mark as emphasis, which a redline compares as one word. */
-function termText(value: TermValue, none: string) {
-  if (value === null) return none;
+function termText(value: Exclude<TermValue, null>) {
   if (typeof value === "string") return value;
   return value.parts
     .map((part) =>
@@ -752,14 +792,13 @@ function TermDifference({
   const term = field.toLowerCase();
   const dated = term === "deadline";
   const none = term === "budget" ? noBudget : noneStated;
-  const oldText = termText(before, none);
-  const newText = termText(after, none);
-  if (
-    oldText === newText ||
-    ![before, after].some(
-      (value) => value !== null && typeof value === "object",
-    )
-  )
+  const marked = before !== null &&
+    after !== null &&
+    (typeof before === "object" || typeof after === "object") && {
+      before: termText(before),
+      after: termText(after),
+    };
+  if (!marked || marked.before === marked.after)
     return (
       <>
         <TermWords
@@ -778,7 +817,7 @@ function TermDifference({
     <DiffView
       path=""
       title=""
-      changes={[{ byline: null, body: { before: oldText, after: newText } }]}
+      changes={[{ byline: null, body: marked }]}
       surface="embedded"
       context="full"
       header="legend"
