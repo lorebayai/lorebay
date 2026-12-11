@@ -2083,9 +2083,11 @@ here.
   buttons scroll horizontally.
 - **ManualCopy.** When the clipboard refuses a value the page doesn't show,
   put the value under the action that failed, in CopyField's prompt block,
-  at most eight lines tall and scrolling past that. Select it without moving
-  focus. One muted line above names the platform's copy keys in a keycap, or
-  says to touch and hold on a touch screen. The failure is read aloud once.
+  at most eight lines tall and scrolling past that. On a sunken host, mix 6%
+  `on-surface` into the block's `surface-sunken` fill. Select the value
+  without moving focus. One muted line above names the platform's copy keys
+  in a keycap, or says to touch and hold on a touch screen. The failure is
+  read aloud once.
 - **OutcomeLine.** Put a write's outcome in the form or dialog it answers,
   after the fields and before the actions; the actions and typed text stay.
   A refusal shows the server's sentence with the danger icon. An unknown
@@ -3484,6 +3486,7 @@ components:
   pricing-section-card: {width: 256px}
   site-footer-group: {width: 160px}
   manual-copy: {height: 176px}
+  manual-copy-sunken: {backgroundColor: "color-mix(in oklab, var(--color-on-surface) 6%, var(--color-surface-sunken))"}
 ```
 
 ## Marketing pages

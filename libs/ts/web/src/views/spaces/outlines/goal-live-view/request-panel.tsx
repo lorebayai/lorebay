@@ -9,6 +9,7 @@ import { Button } from "@lorebay/ui/button";
 import { CheckPipsTrack } from "@lorebay/ui/check-pips";
 import { FileThumbnail } from "@lorebay/ui/file-thumbnail";
 import { Link } from "@lorebay/ui/link";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import {
   viewStateKey,
   allowedRouteHref,
@@ -33,7 +34,6 @@ import {
   type QuestionPick,
 } from "../../tasks/task-page/model";
 import { verifiedStamp } from "../task-live-view/result-panel";
-import { Notice } from "@lorebay/ui/notice";
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
@@ -470,11 +470,13 @@ export function RequestPanel({
           <ResultTarget ask={ask} result={result} />
         ))}
       {question && <QuestionDetails ask={ask} view={view} />}
-      {refusal?.key === decisionKey && (
-        <Notice tone="danger" role="alert">
-          {refusal.words}
-        </Notice>
-      )}
+      <OutcomeLine
+        outcome={
+          refusal?.key === decisionKey
+            ? { kind: "refused", message: refusal.words }
+            : undefined
+        }
+      />
       {!confirmation && !question && (
         <div className={css.group}>
           {(ask.why ?? ask.line) !== providedEffect && (
@@ -615,6 +617,7 @@ export function RequestPanel({
             declined: "Declined",
           }[decision];
           const answer = request.result?.name ?? request.target.title;
+          setRefusal(undefined);
           view.decide(
             ask,
             {

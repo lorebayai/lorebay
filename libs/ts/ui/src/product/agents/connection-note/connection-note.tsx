@@ -250,6 +250,7 @@ function RemedyButton({
       {phase === "failed" && action.kind === "copy" && (
         <ManualCopy
           key={manualAttempt}
+          className={styles.copyFallback}
           value={action.command}
           label="Command to copy by hand"
         />

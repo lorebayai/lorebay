@@ -12,7 +12,6 @@ import {
 } from "../../../../sample/space-story-route";
 import { useSpaceStorySession } from "../../../../sample/story-session";
 import { world } from "@lorebay/ui/story-data";
-import { FrameWebBase } from "../../../../shell/app-frame";
 import { basedRouteHref } from "../../../../shell/route-navigation";
 import { trackClipboardRefusal } from "../../../../sample/story-clipboard";
 import { expect, userEvent, within } from "storybook/test";
@@ -895,18 +894,11 @@ export const GoalLiveLinkCopyRefused: Story = {
   name: "Goal live view link copy refused",
   args: { state: "after" },
   beforeEach: liveClipboard.beforeEach,
-  decorators: [
-    (View) => (
-      <FrameWebBase.Provider value="/rowanfield">
-        <View />
-      </FrameWebBase.Provider>
-    ),
-  ],
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
     const expected = requiredFixture(
-      basedRouteHref(sampleStoryWebBase("/rowanfield"), "goal_live", rootGoal),
-      "Mounted Goal Live address",
+      basedRouteHref(sampleStoryWebBase(""), "goal_live", rootGoal),
+      "Goal Live address",
     );
     await userEvent.click(
       await page.findByRole("button", { name: "More for this live view" }),
