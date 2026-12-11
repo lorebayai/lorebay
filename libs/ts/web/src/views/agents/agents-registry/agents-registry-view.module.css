@@ -38,8 +38,8 @@
   min-inline-size: 0;
 }
 
-/* The docked bar covers the list's end, so a focused control stops above it. */
-.list :is(button, [role="listitem"]) {
+/* The docked bar covers the list's end, so a focused row stops above it. The bar's buttons are left out so focus moving in it doesn't scroll. */
+.list :is([role="listitem"], [role="listitem"] button) {
   scroll-margin-block-end: calc(
     var(--bulk-action-bar-docked-height) + var(--space-xl)
   );
