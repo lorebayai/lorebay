@@ -182,21 +182,21 @@ function VerifiedItem({
   ...context
 }: ReviewNavigation & {
   item: Verified;
-  agent: string;
+  agent: { id: string; name: string };
   checkpoint: ReactNode;
 }) {
   const outcomes = newestFirst(item.outcomes);
   const deciding = decidingOutcome(item);
   const failed = item.state === "failed";
-  const source =
-    deciding?.by.name ?? (item.state === "claimed_pass" ? agent : undefined);
-  const line = (
-    failed
-      ? [deciding && `Failure reported by ${deciding.by.name}`, deciding?.note]
-      : [source, item.outcome]
-  )
-    .filter(Boolean)
-    .join(" · ");
+  const finding = failed
+    ? [deciding && `Failure reported by ${deciding.by.name}`, deciding?.note]
+        .filter(Boolean)
+        .join(" · ")
+    : deciding?.by.id !== agent.id && deciding?.by.name;
+  const claims =
+    item.outcome ||
+    item.evidence ||
+    (item.state === "claimed_pass" && !finding);
   return (
     <li className={css.item}>
       <span className={css.itemName}>
@@ -208,18 +208,18 @@ function VerifiedItem({
         object="verified"
         state={verifiedStates[item.state]}
       />
-      {line && <p className={css.muted}>{keepTogether(line)}</p>}
+      {finding && <p className={css.muted}>{keepTogether(finding)}</p>}
       {failed && deciding?.evidence && (
         <Evidence {...context} fact={deciding.evidence} />
       )}
-      {failed && (item.outcome || item.evidence) && (
+      {claims && (
         <p className={css.muted}>
           {item.outcome ? (
             <>
-              {agent} says <q>{item.outcome}</q>
+              {agent.name} says <q>{item.outcome}</q>
             </>
           ) : (
-            `${agent}’s outcome · ${noneStated}`
+            `${agent.name}’s outcome · ${noneStated}`
           )}
         </p>
       )}
@@ -359,7 +359,7 @@ export function ResultReview({
                   key={item.key}
                   {...context}
                   item={item}
-                  agent={task.agent.name}
+                  agent={task.agent}
                   checkpoint={renderCheckpoint?.(item.checkpoint)}
                 />
               ))}
