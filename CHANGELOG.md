@@ -8,6 +8,8 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Full Web API task answers include the task's space ID, current slug and
+  name, including reads with outline or results and task write answers.
 - Namespace reads return the canonical web address, the caller's org role
   (null for Personal), and permissions supplied by the caller policy.
 - With the `serve` role, `GET /openapi.json` on Internal serves the full
@@ -479,6 +481,8 @@ that depends on a crate under `libs/rust/` can observe.
   `default_consent_pages` and `AuthState.consent_pages`; OAuth routes no
   longer serve consent HTML. `lorebay-server` removes the `consent_pages`
   builder setter and forwards the unchanged consent path to the web process.
+- **Breaking:** Core renames `PersonRequestSpace` to `SpaceIdentity` and
+  requires `TaskRead.space` on full task reads and write results.
 - **Breaking:** Core callers carry `org_role`, `LibrarySettings` requires
   `web_base`, and `CallerPolicy::permissions` supplies namespace permissions
   in the read transaction. `Namespace` includes `address`, `role` and

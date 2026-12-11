@@ -32,7 +32,7 @@ function row(
   },
 ) {
   const { privateSpaces, visibleSpaces, ...rest } = facts;
-  const visible = visibleSpaces.join(" · ");
+  const visible = visibleSpaces.join("\u00a0· ");
   return {
     id,
     name,
@@ -104,15 +104,20 @@ export const registryScenario = {
   ana,
   rows: [harborRow, quillRow, larkRow, mossRow, ledgerRow, briarRow],
   departure: {
-    agents: [larkRow, mossRow],
-    access: `Lark and Moss leave every space in ${world.org.name}. Each of their sign-ins that carries no other agent ends.`,
-    stops: [
-      `G-2 ${partnerLaunch} loses its agent: Moss was working on it`,
-      "1 working task canceled: T-65",
-      "1 planned task returned for another agent: T-68",
-      "2 requests withdrawn",
+    organization: world.org.name,
+    agents: [
+      { ...larkRow, sponsor: undefined, stops: [] },
+      {
+        ...mossRow,
+        sponsor: undefined,
+        stops: [
+          `G-2 ${partnerLaunch} loses its agent`,
+          "1 working task canceled: T-65",
+          "1 planned task returned for another agent: T-68",
+          "2 requests withdrawn",
+        ],
+      },
     ],
-    stays: ["Every record they wrote, marked with the agent and Ana."],
     stopPrompt: `Stop any work you are doing for ${world.org.name}.`,
   } satisfies AgentDeparture,
 } as const;

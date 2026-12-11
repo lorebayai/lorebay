@@ -140,13 +140,24 @@
   display: none;
 }
 
+.rowBoundary[data-selected],
 .rowBoundary:has(> .row[aria-expanded="true"]) {
+  /* The tile's own tint is the selection's, so it lifts off a picked row. */
+  --color-agent-tint-1: var(--color-surface-raised);
+
   background: var(--color-primary-subtle);
 }
 
+.rowBoundary:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: calc(-1 * var(--space-focus-ring));
+}
+
 @media (hover: hover) {
-  .rowBoundary:hover {
-    background: var(--color-primary-subtle);
+  .rowBoundary:not([data-selected]):has(
+      > .row:not([aria-expanded="true"])
+    ):hover {
+    background: var(--color-surface-hover);
   }
 }
 
@@ -155,11 +166,16 @@
   grid-template-columns:
     auto minmax(0, 1fr) minmax(0, 0.75fr) minmax(0, 1.4fr)
     minmax(0, 0.75fr);
-  align-items: center;
+  align-items: baseline;
   gap: var(--space-3xs) var(--space-md);
   min-inline-size: 0;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+.rowBoundary > .rowLayout {
+  grid-area: 1 / 2;
+  padding: var(--space-sm);
 }
 
 .rowLayout[data-view="history"] {
@@ -175,17 +191,43 @@
 
 .mark {
   display: flex;
-  grid-row: span 2;
+  grid-area: 1 / 1 / span 2;
+  align-self: start;
 }
 
 .primary,
 .sponsor {
+  grid-row: 1;
   font: var(--type-label-md);
 }
 
+.primary {
+  grid-column: 2;
+}
+
+.sponsor {
+  grid-column: 3;
+}
+
+.state {
+  display: contents;
+}
+
+.status,
+.seen {
+  grid-row: 1 / span 2;
+}
+
+.state > .status {
+  grid-column: 4;
+}
+
+.seen {
+  grid-column: 5;
+}
+
 .spaces {
-  grid-column: 2 / -1;
-  min-block-size: 1lh;
+  grid-area: 2 / 2 / auto / span 2;
 }
 
 .primary small,
@@ -197,9 +239,20 @@
 
 .status {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: var(--space-2xs);
+  min-inline-size: 0;
+  color: var(--status-label-word-text-color);
   font: var(--type-body-sm);
+}
+
+.status > span {
+  min-inline-size: 0;
+}
+
+/* A status label scrolls a word too long for it; a row wraps it, as it does names. */
+.status > span * {
+  overflow-wrap: anywhere;
 }
 
 .status::before {
@@ -211,12 +264,19 @@
   background: var(--color-on-surface-muted);
 }
 
-.status[data-state="Working"]::before {
+.status[data-state="working" i]::before {
   background: var(--color-primary);
 }
 
-.status[data-state^="Waiting"]::before {
+.status:is(
+    [data-state="waiting_on_you"],
+    [data-state^="waiting on you" i]
+  )::before {
   background: var(--color-accent);
+}
+
+.status[data-state="failed" i]::before {
+  background: var(--color-danger);
 }
 
 @container settings-page (width < 49rem) {
@@ -236,20 +296,55 @@
   .segment {
     display: none;
   }
+
+  .rowLayout:not([data-view="history"]) {
+    grid-template: auto 1fr auto / auto minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .mark {
+    grid-row-end: span 3;
+  }
+
+  .sponsor {
+    grid-area: 2 / 2;
+  }
+
+  .state {
+    display: grid;
+    grid-area: 1 / 3 / span 2;
+    gap: var(--space-3xs);
+  }
+
+  .state > .status,
+  .seen {
+    grid-area: auto;
+  }
+
+  .spaces {
+    grid-area: 3 / 2 / auto / -1;
+  }
+
+  .rowEnd {
+    grid-area: 2 / 2 / auto / -1;
+    margin-inline-start: var(--space-sm);
+  }
 }
 
 @container settings-page (width < 30rem) {
   .rowLayout:not([data-view="history"]) {
-    grid-template-columns: auto minmax(0, 1fr);
-    gap: var(--space-2xs) var(--space-xs);
+    grid-template: none / auto minmax(0, 1fr);
   }
 
   .mark {
-    grid-row: 1;
+    grid-row-end: span 4;
   }
 
-  .rowLayout:not([data-view="history"]) > :not(.mark, .primary) {
-    grid-column: 1 / -1;
+  .state {
+    grid-area: 3 / 2;
+  }
+
+  .spaces {
+    grid-row: 4;
   }
 }
 
@@ -276,7 +371,6 @@
 }
 
 .primary strong,
-.status,
 .historyName,
 .historyStatus {
   color: var(--color-on-surface);

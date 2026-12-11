@@ -7,25 +7,29 @@ The Agents registry screen's text wireframes, one state per heading. [Agents scr
 Acme's Agents, a section of its settings at `/acme/settings/agents`, read
 by its admin Maya Chen. It lists every agent that joined Acme and offers
 no way to add one. Its top is its `agentRegistryTop` place, where a server
-may show its own rules for agents, above the agents and their sponsors
-counted, the agents by vendor, and the agents by state, with those
-disconnected in the last 30 days. Each row gives the agent with its vendor
-mark, its sponsor, its status word, when it was last seen and its spaces,
-and ends in its `agentRegistryRowEnd` place, where a server may add its
-own lines about that agent. A place no server fills shows nothing and
-leaves no gap.
+may show its own rules for agents, above the live agents and their
+sponsors counted, by vendor and by state, then the agents disconnected in
+the last 30 days. Each row gives the agent with its vendor mark, its
+sponsor, its status word, when it was last seen and its spaces, and ends
+in its `agentRegistryRowEnd` place, where a server may add its own lines
+about that agent. A place no server fills shows nothing and leaves no gap.
 
 Ledger's spaces read "Annual plans, +1 private", counting Payroll, a
 Private space Maya isn't in, and the Space filter leaves Payroll out.
 Search finds agents by name, and Sponsor, Vendor, Space and Status narrow
 the list. Briar shows "disconnected by Lorebay", since its sponsor left
-Acme. Each row starts with a selection box.
+Acme. Each row starts with a selection box. A row names at most three
+spaces, then "Show 9 more", which opens the rest in place.
+
+While the agents load, skeleton rows stand in the list. When they can't
+load, "Agents couldn't load" and Try again take the list's place. When no
+agent matches, "No match" and Clear do. Each leaves the filters in place.
 
 ```text
 ┌ Acme settings › Agents ──────────────────────────────────────────────────────────────────────────┐
 │ ‹agentRegistryTop›                                                                               │
 │                                                                                                  │
-│ 6 agents run by 4 people · Claude 2 · Codex 2 · Devin 1 · Cursor 1                               │
+│ 5 agents run by 3 people · Claude 2 · Codex 2 · Devin 1                                          │
 │ 2 working · 1 waiting on Dana · 2 idle · 1 disconnected in the last 30 days                      │
 │ [ Search agents ]  [ Sponsor: Anyone ▾ ]  [ Vendor: Any ▾ ]  [ Space: Any ▾ ]  [ Status: Any ▾ ] │
 │ ──────────────────────────────────────────────────────────────────────────────────────────────── │
@@ -82,22 +86,33 @@ and list, and shows "No agents have joined Acme yet." below its
 
 ## Disconnect selected agents
 
-Maya selects Lark and Moss and chooses Disconnect. The confirmation groups
-what happens to access, what stops and what stays, with the counts that
-apply, as [Disconnect an agent](../disconnect/wireframes.md#disconnect-an-agent)
-does for one agent, and names both agents on its actions. Confirming
-disconnects both from Acme; their rows show "disconnected by you", and
-Ana is told, naming Maya.
+Maya selects Lark and Moss. Their rows are tinted, and a bar docked at the
+bottom of the list counts them, with Cancel, which clears the selection,
+and Disconnect. She can search and filter while they stay selected.
+
+Disconnect opens a confirmation that groups what happens to access, what
+stops and what stays, as
+[Disconnect an agent](../disconnect/wireframes.md#disconnect-an-agent)
+does for one agent. What stops lists each agent with its own effects, or
+"No open work". One or two agents are named in the title and on Keep;
+three or more are counted, such as "Keep 10 agents". An agent that shares
+its name with another one in the list is named with its sponsor, such as
+"Sam Ortiz's Harbor". Confirming disconnects both from Acme; their rows
+show "disconnected by you", and Ana is told, naming Maya. When some agents
+stay, the confirmation stays open with only those, and says why.
 
 ```text
 ┌ Acme settings › Agents ──────────────────────────────────────────────────┐
-│ 2 selected                                                [ Disconnect ] │
+│ [ Search agents ]  [ Sponsor: Anyone ▾ ]  [ Vendor: Any ▾ ]  ...         │
 │ ──────────────────────────────────────────────────────────────────────── │
 │ ☐ ◆ Harbor · Claude       Sam Ortiz      Working                         │
 │ ☐ ◆ Quill · Codex         Sam Ortiz      Working                         │
 │ ☑ ◆ Lark · Codex          Ana Ruiz       Idle 3 h                        │
 │ ☑ ◆ Moss · Claude         Ana Ruiz       Waiting on Dana                 │
 │ ☐ ◆ Ledger · Devin        Dana Kim       Idle 1 d                        │
+│ ┌──────────────────────────────────────────────────────────────────────┐ │
+│ │ 2 selected                               [ Cancel ]  [ Disconnect ]  │ │
+│ └──────────────────────────────────────────────────────────────────────┘ │
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -108,10 +123,13 @@ Ana is told, naming Maya.
 │ carries no other agent ends.                                             │
 │                                                                          │
 │ WHAT STOPS                                                               │
-│ G-2 Partner launch loses its agent: Moss was working on it               │
-│ 1 working task canceled: T-65                                            │
-│ 1 planned task returned for another agent: T-68                          │
-│ 2 requests withdrawn                                                     │
+│ ◆ Lark · Codex                                                           │
+│   No open work                                                           │
+│ ◆ Moss · Claude                                                          │
+│   G-2 Partner launch loses its agent                                     │
+│   1 working task canceled: T-65                                          │
+│   1 planned task returned for another agent: T-68                        │
+│   2 requests withdrawn                                                   │
 │                                                                          │
 │ WHAT STAYS                                                               │
 │ Every record they wrote, marked with the agent and Ana.                  │

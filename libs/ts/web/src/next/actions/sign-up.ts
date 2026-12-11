@@ -157,6 +157,24 @@ export async function signUpAction(
     }
   }
 
+  const check = z
+    .object({ botCheck: opaqueCode.optional() })
+    .safeParse(formFields(form, ["botCheck"]));
+  if (!check.success || (capabilities.bot_check && !check.data.botCheck))
+    return {
+      ok: false,
+      code: "bot_check.failed",
+      ...retry,
+      ...(intent === "resend_email_link" &&
+        previous?.receipt &&
+        previous.emailLink && {
+          receipt: true,
+          emailLink: true,
+          resend: "failed",
+        }),
+    };
+  const botCheck = capabilities.bot_check ? check.data.botCheck : undefined;
+
   if (intent === "oidc") {
     const input = startOidc.input.safeParse({
       provider: formText(form, "provider"),
@@ -171,7 +189,12 @@ export async function signUpAction(
     )
       return { ok: false, code: "unavailable", ...retry };
     const result = await localAuthAction(
-      () => host.auth.signIn({ method: "oidc", ...input.data }),
+      () =>
+        host.auth.signIn({
+          method: "oidc",
+          ...input.data,
+          ...(botCheck && { botCheck }),
+        }),
       { device: true },
     );
     return result.ok ? result : { ...result, ...retry };
@@ -189,6 +212,7 @@ export async function signUpAction(
           method: "email_link",
           email: input.data.email,
           next: nextPath,
+          ...(botCheck && { botCheck }),
         }),
       { device: true, receipt: { ...receipt, signInLink: true } },
     );
@@ -212,12 +236,6 @@ export async function signUpAction(
 
   if (intent !== undefined || (previous?.receipt && signUp))
     return { ok: false, code: "unavailable", ...retry };
-  const check = z
-    .object({ botCheck: opaqueCode.optional() })
-    .safeParse(formFields(form, ["botCheck"]));
-  if (!check.success || (capabilities.bot_check && !check.data.botCheck))
-    return { ok: false, code: "bot_check.failed", ...retry };
-  const botCheck = capabilities.bot_check ? check.data.botCheck : undefined;
   if (capabilities.flow_modes.sign_up === "hosted") {
     if (signUp) return { ok: false, code: "unavailable", ...retry };
     return localAuthAction(

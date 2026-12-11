@@ -4,9 +4,9 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use lorebay_core::{
     AgentFile, AgentFileRole, Checkpoint, CheckpointAdded, CheckpointContent, CreatedTask,
-    TaskChanges, TaskFilters, TaskInclude, TaskKeyword, TaskRead, TaskResult, TaskResultVersion,
-    TaskState, TaskSummary, TaskTarget, TaskTitle, add_checkpoint, change_task, claim_task,
-    create_task, list_tasks, plan_task, read_outline, read_task,
+    SpaceIdentity, TaskChanges, TaskFilters, TaskInclude, TaskKeyword, TaskRead, TaskResult,
+    TaskResultVersion, TaskState, TaskSummary, TaskTarget, TaskTitle, add_checkpoint, change_task,
+    claim_task, create_task, list_tasks, plan_task, read_outline, read_task,
 };
 use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_problem::ProblemDocument;
@@ -155,7 +155,16 @@ pub(crate) struct TaskSummaryResponse {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct TaskSpaceResponse {
+    id: String,
+    slug: String,
+    name: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskResponse {
+    space: TaskSpaceResponse,
     #[serde(flatten)]
     summary: TaskSummaryResponse,
     state_changed_by: String,
@@ -408,12 +417,23 @@ impl TryFrom<TaskSummary> for TaskSummaryResponse {
     }
 }
 
+impl From<SpaceIdentity> for TaskSpaceResponse {
+    fn from(space: SpaceIdentity) -> Self {
+        Self {
+            id: space.id,
+            slug: space.slug,
+            name: space.name,
+        }
+    }
+}
+
 impl TryFrom<TaskRead> for TaskResponse {
     type Error = ApiProblem;
 
     fn try_from(read: TaskRead) -> Result<Self, Self::Error> {
         let task = read.task;
         Ok(Self::builder()
+            .space(TaskSpaceResponse::from(read.space))
             .state_changed_by(task.state_changed_by.clone())
             .state_changed_agent_name(task.state_changed_agent_name.clone())
             .state_changed_at(api_time(task.state_changed_at)?)

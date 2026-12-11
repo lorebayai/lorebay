@@ -1,19 +1,18 @@
 "use client";
 
-import { useId, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   AccountAuthPanel,
   AccountLink,
   AccountTextField,
-  challengeNotice,
-  ChallengeStatus,
-  holdForChallenge,
   type AccountNotice,
   type AccountFormControls,
   type AuthChallenge,
 } from "../sign-up/account-parts";
-import { EmailSentView, type ResendEmail } from "../sign-up/email-link-view";
-import { retryMessage } from "../sign-up/account-validation";
+import {
+  EmailSentView,
+  type EmailSentViewProps,
+} from "../sign-up/email-link-view";
 import type { AccountEntry } from "../sign-up/entry-context";
 
 export type ForgotPasswordViewProps = {
@@ -98,44 +97,23 @@ export function ForgotPasswordView({
   );
 }
 
-export type RecoveryEmailSentViewProps = {
-  challenge?: AuthChallenge;
-  /** Replaces "Try again in a minute." after a failed resend. */
-  notice?: AccountNotice;
+export type RecoveryEmailSentViewProps = Pick<
+  EmailSentViewProps,
+  "resend" | "challenge" | "notice"
+> & {
   onSignIn?: () => void;
-  resend?: ResendEmail;
   signInHref?: string | null;
 };
 
 export function RecoveryEmailSentView({
-  challenge,
-  notice,
   onSignIn,
-  resend,
   signInHref,
+  ...props
 }: RecoveryEmailSentViewProps) {
-  const resendId = useId();
-
   return (
     <EmailSentView
+      {...props}
       title="If an account uses that address, a link is on its way."
-      resend={
-        resend && {
-          ...resend,
-          id: resendId,
-          checking: challenge?.state === "checking",
-          onResend: () => {
-            if (!holdForChallenge(challenge)) resend.onResend();
-          },
-        }
-      }
-      notice={challengeNotice(challenge, {
-        disabled: resend?.status === "sending",
-        refusal:
-          notice ?? (resend?.failed ? { message: retryMessage } : undefined),
-        next: resendId,
-      })}
-      before={resend && <ChallengeStatus challenge={challenge} />}
       after={
         signInHref !== null &&
         (signInHref || onSignIn) && (

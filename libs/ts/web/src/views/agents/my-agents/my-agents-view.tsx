@@ -509,6 +509,7 @@ export function MyAgentsView({
   const [more, setMore] = useState(false);
   const [detailFocus, setDetailFocus] = useState<AgentPaneFocusReturn>();
   const searchInput = useRef<HTMLInputElement>(null);
+  const headerActions = useRef<HTMLDivElement>(null);
   const connectTrigger = useRef<HTMLButtonElement>(null);
   const joinDock = useRef<HTMLDivElement>(null);
   const restoreJoinFocus = useRef<
@@ -629,12 +630,10 @@ export function MyAgentsView({
         : []
       : (otherNamespaces?.filter(({ count }) => count > 0) ?? []);
   const showGroups = sponsoredCount >= 6;
-  const showRosterControls =
-    showGroups ||
-    Boolean(
-      page &&
-      (search.trim() || Object.values(filters).some((values) => values.length)),
-    );
+  const narrowed =
+    search.trim() !== "" ||
+    Object.values(filters).some((values) => values.length);
+  const showRosterControls = showGroups || Boolean(page && narrowed);
   const rosterOrder = showRosterControls ? order : "name";
   const visible = page
     ? records
@@ -862,6 +861,15 @@ export function MyAgentsView({
           })
         : renderRows(visible);
 
+  function focusControls() {
+    (
+      searchInput.current ??
+      headerActions.current?.querySelector<HTMLElement>(
+        "button:not([data-section-search])",
+      )
+    )?.focus();
+  }
+
   const searchControl = (
     <SearchField
       data-section-search=""
@@ -1020,7 +1028,7 @@ export function MyAgentsView({
             </span>
           )}
         </div>
-        <div className={styles.headerActions}>
+        <div ref={headerActions} className={styles.headerActions}>
           {showRosterControls && phone && (
             <>
               <IconButton
@@ -1248,6 +1256,7 @@ export function MyAgentsView({
                           : "No agents match"
                       }
                       onClear={() => {
+                        focusControls();
                         onSearch("");
                         onFilters({});
                       }}
@@ -1298,10 +1307,11 @@ export function MyAgentsView({
         )}
         {page && !noAgents && (
           <AgentRosterMore
-            page={page}
-            shown={visible.length + recent.length}
-            offline={offline}
-            phone={phone}
+            key={JSON.stringify([search, filters])}
+            continuation={page.continuation}
+            narrowed={narrowed}
+            empty={visible.length === 0 && recent.length === 0}
+            onNoMatch={focusControls}
           />
         )}
         {receipt && <p role="status">{receipt}</p>}

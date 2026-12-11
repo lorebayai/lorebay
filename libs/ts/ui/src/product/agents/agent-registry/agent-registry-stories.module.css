@@ -33,8 +33,7 @@
   margin: 0;
 }
 
-.filters,
-.selectionBar {
+.filters {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -47,10 +46,6 @@
 
 .filters > .filter {
   inline-size: auto;
-}
-
-.selectionBar {
-  justify-content: space-between;
 }
 
 .empty {

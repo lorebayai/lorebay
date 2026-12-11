@@ -1,0 +1,35 @@
+.agents,
+.agents ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agents {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.agents > li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-xs);
+}
+
+.agents strong {
+  color: var(--color-on-surface);
+}
+
+.agents ul {
+  color: var(--color-on-surface-muted);
+}
+
+.stopPrompt {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-xs);
+}
+
+.outcome {
+  scroll-margin-block-end: var(--space-lg);
+}

@@ -1,8 +1,0 @@
-.more {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-xs);
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
-}

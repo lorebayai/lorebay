@@ -1,9 +1,10 @@
 import { ChevronRight } from "lucide-react";
-import type { CSSProperties, ReactNode } from "react";
+import type { ComponentProps, CSSProperties, ReactNode } from "react";
 import { Icon } from "../../../icon";
 import { Card } from "../../../primitives/card";
 import { Button } from "../../../primitives/button";
-import { Tile, type TileProps } from "../../../primitives/tile";
+import { Tile } from "../../../primitives/tile";
+import { AgentFace, type AgentIdentity } from "../../widgets/at-work-now";
 import { HarnessLogo } from "../harness-logo";
 import { resolveHarness } from "../harness-logo/harness-logo";
 import css from "./agent-registry.module.css";
@@ -61,7 +62,7 @@ export type RegistryAgent = {
   name: string;
   harness: string;
   letter: string;
-  tone?: TileProps["tone"];
+  tone?: AgentIdentity["tone"];
   sponsor: string;
   /** Private spaces the reader cannot see contribute only a count. */
   spaces: string;
@@ -94,10 +95,50 @@ export function RegistryAgentMark({
   );
 }
 
-export function RegistryAgentStatus({ status }: Pick<RegistryAgent, "status">) {
+export function RegistryAgentStatus({
+  status,
+  state,
+}: { state: string; status: ReactNode } | { state?: never; status: string }) {
   return (
-    <span className={css.status} data-state={status}>
-      {status}
+    <span className={css.status} data-state={state ?? status}>
+      <span>{status}</span>
+    </span>
+  );
+}
+
+/** One agent's facts, laid out for the width of its settings page. */
+export function RegistryAgentFacts({
+  agent,
+  vendor,
+  sponsor,
+  status,
+  seen,
+  spaces,
+}: {
+  agent: AgentIdentity;
+  vendor: string;
+  sponsor: ReactNode;
+  status: ReactNode;
+  seen?: ReactNode;
+  spaces?: ReactNode;
+}) {
+  return (
+    <span className={css.rowLayout}>
+      <span className={css.mark}>
+        <AgentFace agent={agent} />
+      </span>
+      <span className={css.primary}>
+        <strong dir="auto">{agent.name}</strong>
+        <small>{`\u00a0· ${vendor}`}</small>
+      </span>
+      <span className={css.sponsor}>
+        <bdi>{sponsor}</bdi>
+      </span>
+      <span className={css.state}>
+        {status}
+        {seen && <small className={css.seen}>{seen}</small>}
+      </span>
+      {spaces && <small className={css.spaces}>{spaces}</small>}
     </span>
   );
 }
@@ -115,7 +156,7 @@ export function RegistryAgentRow({
 }) {
   const { disconnected } = agent;
   const status = disconnected
-    ? `disconnected by ${disconnected.by}${disconnected.on ? ` · ${disconnected.on}` : ""}`
+    ? `disconnected by ${disconnected.by}${disconnected.on ? `\u00a0· ${disconnected.on}` : ""}`
     : agent.status;
   return (
     <Button
@@ -126,38 +167,33 @@ export function RegistryAgentRow({
       aria-expanded={open}
       onClick={onOpen}
     >
-      <span className={css.rowLayout} data-view={view}>
-        {view === "history" ? (
-          <>
-            <span className={css.historyIdentity}>
-              <RegistryAgentMark agent={agent} />
-              <strong className={css.historyName}>{agent.name}</strong>
-            </span>
-            <span className={css.historyStatus}>{agent.status}</span>
-            <Icon icon={ChevronRight} />
-          </>
-        ) : (
-          <>
-            <span className={css.mark} aria-hidden="true">
-              <RegistryAgentMark agent={agent} />
-            </span>
-            <span className={css.primary}>
-              <strong>{agent.name}</strong>
-              <small> · {resolveHarness(agent.harness).name}</small>
-            </span>
-            <span className={css.sponsor}>{agent.sponsor}</span>
-            <RegistryAgentStatus status={status} />
-            <small className={css.seen}>seen {agent.seen}</small>
-            <small className={css.spaces}>{agent.spaces}</small>
-          </>
-        )}
-      </span>
+      {view === "history" ? (
+        <span className={css.rowLayout} data-view={view}>
+          <span className={css.historyIdentity}>
+            <RegistryAgentMark agent={agent} />
+            <strong className={css.historyName}>{agent.name}</strong>
+          </span>
+          <span className={css.historyStatus}>{agent.status}</span>
+          <Icon icon={ChevronRight} />
+        </span>
+      ) : (
+        <RegistryAgentFacts
+          agent={agent}
+          vendor={resolveHarness(agent.harness).name}
+          sponsor={agent.sponsor}
+          status={<RegistryAgentStatus status={status} />}
+          seen={`seen ${agent.seen}`}
+          spaces={agent.spaces}
+        />
+      )}
     </Button>
   );
 }
 
-export function RegistryList({ children }: { children: ReactNode }) {
-  return <Card className={css.list}>{children}</Card>;
+export function RegistryList(
+  props: Omit<ComponentProps<typeof Card>, "className">,
+) {
+  return <Card {...props} className={css.list} />;
 }
 
 export function RegistryGroup({
@@ -177,15 +213,21 @@ export function RegistryGroup({
 
 export function RegistryListRow({
   selection,
+  selected,
   end,
   children,
-}: {
+  ...props
+}: Omit<ComponentProps<"div">, "className"> & {
   selection?: ReactNode;
+  selected?: boolean;
   end?: ReactNode;
-  children: ReactNode;
 }) {
   return (
-    <div className={css.rowBoundary}>
+    <div
+      {...props}
+      className={css.rowBoundary}
+      data-selected={selected || undefined}
+    >
       {selection != null && <div className={css.rowSelection}>{selection}</div>}
       {children}
       {end != null && <div className={css.rowEnd}>{end}</div>}

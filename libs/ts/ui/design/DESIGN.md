@@ -1742,7 +1742,8 @@ here.
   bars keep the file list scrollable and respect safe areas. The docked bar
   expands, fades and translates by 8px over 200ms in each direction. With
   reduced motion, it opens at full height, collapses after the exit fade and
-  fades without translating.
+  fades without translating. An action that can't start says why on a line
+  above the count.
 - **GroupedList.** Omit empty groups. Keep column labels and the current
   group heading sticky in the list's scroll area. A group heading folds
   independently and shows its row count. Show up to three rows when open

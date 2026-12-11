@@ -1,12 +1,14 @@
-use sea_orm::sea_query::{Expr, ExprTrait, LockType, Query};
+use sea_orm::sea_query::{Expr, ExprTrait, JoinType, LockType, Query};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
-    QuerySelect,
+    QuerySelect, RelationTrait,
 };
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use crate::domain::stored::stored_id;
-use crate::entity::space::{ActiveModel, Column, Entity, Model};
+use crate::entity::space::{ActiveModel, Column, Entity, Model, Relation};
+use crate::entity::space_slug;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -26,6 +28,24 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
         Entity::find()
             .filter(Column::Id.is_in(ids.into_iter().filter_map(|id| stored_id(&id))))
             .all(self.connection)
+            .await
+    }
+
+    pub async fn current_identity(
+        &self,
+        id: &str,
+    ) -> Result<Option<(Uuid, String, String)>, DbErr> {
+        let Some(id) = stored_id(id) else {
+            return Ok(None);
+        };
+        Entity::find_by_id(id)
+            .select_only()
+            .columns([Column::Id, Column::Name])
+            .column(space_slug::Column::Slug)
+            .join(JoinType::InnerJoin, Relation::SpaceSlug.def())
+            .filter(space_slug::Column::RetainedAt.is_null())
+            .into_tuple()
+            .one(self.connection)
             .await
     }
 

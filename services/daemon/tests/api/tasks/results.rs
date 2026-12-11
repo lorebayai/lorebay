@@ -6,7 +6,9 @@ use crate::helpers::{
     task_key, with_millis,
 };
 
-use super::helpers::{SPACE, create, read, setup, space_member, tasks_path};
+use super::helpers::{
+    SPACE, assert_task_space, create, mcp_task, read, setup, space_member, tasks_path,
+};
 
 #[tokio::test]
 async fn update_task_keeps_result_versions_and_refuses_stale_replacements() {
@@ -48,14 +50,9 @@ async fn update_task_keeps_result_versions_and_refuses_stale_replacements() {
     assert_eq!(third["result_version"], 3);
     assert_eq!(third["result"], "");
     let history = list_page(&server, &person, &path, &[("include_results", "true")]).await;
-    assert_eq!(
-        with_millis(history["results"]["items"].clone()),
-        json!([
-            {"version":3,"result":"","person":"alice","agent_name":"Continuing agent","created_at":third["last_activity_at"]},
-            {"version":2,"result":"Second result","person":"alice","agent_name":"Continuing agent","created_at":millis(&second["last_activity_at"])},
-            {"version":1,"result":"First result","person":"alice","agent_name":"Research agent","created_at":first["last_activity_at"]}
-        ])
-    );
+    assert_task_space(&server, &person, &history).await;
+    assert_eq!(history["task_id"], task["task_id"]);
+    assert_result_history(&history, &first, &second, &third);
     check_pages(&server, &peer, &history["results"]).await;
     let fourth = with_millis(
         replace(
@@ -173,6 +170,17 @@ async fn read_task_results_checks_membership_and_history_queries() {
     server.stop().await;
 }
 
+fn assert_result_history(history: &Value, first: &Value, second: &Value, third: &Value) {
+    assert_eq!(
+        with_millis(history["results"]["items"].clone()),
+        json!([
+            {"version":3,"result":"","person":"alice","agent_name":"Continuing agent","created_at":third["last_activity_at"]},
+            {"version":2,"result":"Second result","person":"alice","agent_name":"Continuing agent","created_at":millis(&second["last_activity_at"])},
+            {"version":1,"result":"First result","person":"alice","agent_name":"Research agent","created_at":first["last_activity_at"]}
+        ])
+    );
+}
+
 async fn replace(server: &Server, agent: &Value, task: &Value, changes: Value) -> Value {
     let response = request(
         server,
@@ -183,7 +191,10 @@ async fn replace(server: &Server, agent: &Value, task: &Value, changes: Value) -
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
-    response.json::<Value>().await.unwrap()
+    let changed = response.json::<Value>().await.unwrap();
+    assert_task_space(server, agent, &changed).await;
+    assert_eq!(changed["task_id"], task["task_id"]);
+    changed
 }
 
 async fn refuse_stale(server: &Server, agent: &Value, task: &Value, expected: &Value) {
@@ -237,7 +248,7 @@ async fn check_pages(server: &Server, agent: &Value, history: &Value) {
         }),
     )
     .await;
-    let mut web = with_millis(
+    let mut web = mcp_task(
         list_page(
             server,
             agent,

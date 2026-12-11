@@ -2,24 +2,13 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Bot, Monitor } from "lucide-react";
 import { useRef, useState } from "react";
 import { within } from "storybook/test";
+import { BulkAction, BulkActionBar } from "../../../patterns/bulk-action-bar";
 import {
   SettingsHandoff,
   SettingsLayout,
   SettingsOrganizationIndex,
 } from "../../../patterns/settings-layout";
-import {
-  AlertDialog,
-  AlertDialogBackdrop,
-  AlertDialogClose,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "../../../primitives/alert-dialog";
-import { Button } from "../../../primitives/button";
 import { Checkbox, CheckboxIndicator } from "../../../primitives/checkbox";
-import { DialogFooter } from "../../../primitives/dialog";
 import { Input } from "../../../primitives/input";
 import {
   Select,
@@ -30,7 +19,7 @@ import { SlotPlaceholder } from "../../../primitives/slot-placeholder";
 import { registryScenario } from "../../story-data/registry";
 import { world } from "../../story-data/world";
 import {
-  AgentDepartureEffects,
+  AgentDepartureDialog,
   RegistryAgentMark,
   RegistryAgentStatus,
   RegistryAgentRow,
@@ -51,9 +40,22 @@ const phone = { viewport: { value: "phone", isRotated: false } };
 const { rows, departure } = registryScenario;
 const selectedIds = departure.agents.map(({ id }) => id);
 const settingsTitle = `${world.org.name} settings`;
-const departureNames = new Intl.ListFormat("en").format(
-  departure.agents.map(({ name }) => name),
-);
+
+const manyAgents = {
+  ...departure,
+  agents: Array.from({ length: 10 }, (_, index) => {
+    const source = departure.agents[index % departure.agents.length];
+    return {
+      ...source,
+      id: String(index),
+      name:
+        index === 0
+          ? world.worstCase.longNonLatinName
+          : `${source?.name ?? ""} ${String(index + 1)}`,
+      stops: source?.stops ?? [],
+    };
+  }),
+};
 
 type RegistryStoryRow = (typeof rows)[number];
 
@@ -79,14 +81,16 @@ const filters = [
 ] as const;
 
 function RegistrySummary({ agents }: { agents: readonly RegistryStoryRow[] }) {
+  const live = agents.filter(({ disconnected }) => !disconnected);
   const vendors = new Map<string, number>();
   const states = new Map<string, number>();
+  for (const { vendor } of live)
+    vendors.set(vendor, (vendors.get(vendor) ?? 0) + 1);
   for (const agent of agents) {
-    vendors.set(agent.vendor, (vendors.get(agent.vendor) ?? 0) + 1);
     const state = stateLabel(agent);
     states.set(state, (states.get(state) ?? 0) + 1);
   }
-  const sponsors = new Set(agents.map(({ sponsor }) => sponsor));
+  const sponsors = new Set(live.map(({ sponsor }) => sponsor));
   const vendorSummary = Array.from(
     vendors,
     ([vendor, count]) => `${vendor} ${String(count)}`,
@@ -98,66 +102,9 @@ function RegistrySummary({ agents }: { agents: readonly RegistryStoryRow[] }) {
   );
   return (
     <div className={css.summary}>
-      <p>{`${String(agents.length)} agents run by ${String(sponsors.size)} people · ${vendorSummary.join(" · ")}`}</p>
-      <p>{stateSummary.join(" · ")}</p>
+      <p>{`${String(live.length)} agents run by ${String(sponsors.size)} people\u00a0· ${vendorSummary.join("\u00a0· ")}`}</p>
+      <p>{stateSummary.join("\u00a0· ")}</p>
     </div>
-  );
-}
-
-function DisconnectConfirmation({
-  initialOpen,
-  disabled,
-  onConfirm,
-}: {
-  initialOpen: boolean;
-  disabled: boolean;
-  onConfirm: () => void;
-}) {
-  const keep = useRef<HTMLButtonElement>(null);
-  return (
-    <AlertDialog
-      defaultOpen={initialOpen}
-      onOpenChange={(open, { returnValue }) => {
-        if (!open && returnValue === "confirm") onConfirm();
-      }}
-    >
-      <AlertDialogTrigger
-        render={<Button disabled={disabled} />}
-        aria-label={`Disconnect ${departureNames}`}
-      >
-        Disconnect
-      </AlertDialogTrigger>
-      <AlertDialogBackdrop />
-      <AlertDialogContent initialFocus={() => keep.current}>
-        <AlertDialogHeader>
-          <AlertDialogTitle>
-            Disconnect {departureNames} from {world.org.name}?
-          </AlertDialogTitle>
-        </AlertDialogHeader>
-        <AgentDepartureEffects
-          departure={{
-            ...departure,
-            access: (
-              <AlertDialogDescription>
-                {departure.access}
-              </AlertDialogDescription>
-            ),
-          }}
-        />
-        <DialogFooter>
-          <AlertDialogClose ref={keep} render={<Button />}>
-            Keep {departureNames}
-          </AlertDialogClose>
-          <AlertDialogClose
-            value="confirm"
-            render={<Button variant="danger" />}
-            aria-label={`Disconnect 2 agents: ${departureNames}`}
-          >
-            Disconnect 2 agents
-          </AlertDialogClose>
-        </DialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   );
 }
 
@@ -171,6 +118,8 @@ function RegistryExample({ state }: { state?: "selected" | "disconnected" }) {
     Partial<Record<(typeof filters)[number]["label"], string>>
   >({});
   const [open, setOpen] = useState<string>();
+  const [confirming, setConfirming] = useState(state === "selected");
+  const trigger = useRef<HTMLButtonElement>(null);
 
   const agents = rows.map((agent) =>
     disconnected && selectedIds.includes(agent.id)
@@ -186,7 +135,6 @@ function RegistryExample({ state }: { state?: "selected" | "disconnected" }) {
         agent.visibleSpaces.includes(filterValues.Space)) &&
       (!filterValues.Status || stateLabel(agent) === filterValues.Status),
   );
-  const stagedSelection = state === "selected" && !disconnected;
   const canConfirm =
     selection.length === selectedIds.length &&
     selectedIds.every((id) => selection.includes(id));
@@ -195,65 +143,46 @@ function RegistryExample({ state }: { state?: "selected" | "disconnected" }) {
     <main className={css.stage}>
       <h1 className={css.title}>{settingsTitle} › Agents</h1>
       <SlotPlaceholder name="agentRegistryTop" />
-      {!stagedSelection && (
-        <>
-          <RegistrySummary agents={agents} />
-          <div className={css.filters}>
-            <Input
-              aria-label="Search agents"
-              placeholder="Search agents"
-              value={query}
-              onValueChange={setQuery}
-              size="sm"
-            />
-            {filters.map(({ label, any, values }) => {
-              const value = filterValues[label] ?? "";
-              const labelWithValue = `${label}: ${value || any}`;
-              return (
-                <Select
-                  key={label}
-                  items={[
-                    { value: "", label: any },
-                    ...Array.from(new Set<string>(values), (option) => ({
-                      value: option,
-                      label: option,
-                    })),
-                  ]}
-                  value={value}
-                  onValueChange={(next) => {
-                    setFilterValues({ ...filterValues, [label]: next ?? "" });
-                  }}
-                >
-                  <SelectTrigger
-                    className={css.filter}
-                    aria-label={labelWithValue}
-                  >
-                    {labelWithValue}
-                  </SelectTrigger>
-                  <SelectContent />
-                </Select>
-              );
-            })}
-          </div>
-        </>
-      )}
-      {(stagedSelection || canConfirm) && (
-        <div className={css.selectionBar}>
-          <span>{selection.length} selected</span>
-          <DisconnectConfirmation
-            initialOpen={stagedSelection}
-            disabled={!canConfirm}
-            onConfirm={() => {
-              setDisconnected(true);
-              setSelection([]);
-            }}
-          />
-        </div>
-      )}
+      <RegistrySummary agents={agents} />
+      <div className={css.filters}>
+        <Input
+          aria-label="Search agents"
+          placeholder="Search agents"
+          value={query}
+          onValueChange={setQuery}
+          size="sm"
+        />
+        {filters.map(({ label, any, values }) => {
+          const value = filterValues[label] ?? "";
+          const labelWithValue = `${label}: ${value || any}`;
+          return (
+            <Select
+              key={label}
+              items={[
+                { value: "", label: any },
+                ...Array.from(new Set<string>(values), (option) => ({
+                  value: option,
+                  label: option,
+                })),
+              ]}
+              value={value}
+              onValueChange={(next) => {
+                setFilterValues({ ...filterValues, [label]: next ?? "" });
+              }}
+            >
+              <SelectTrigger className={css.filter} aria-label={labelWithValue}>
+                {labelWithValue}
+              </SelectTrigger>
+              <SelectContent />
+            </Select>
+          );
+        })}
+      </div>
       <RegistryList>
         {visible.map((agent) => (
           <RegistryListRow
             key={agent.id}
+            selected={selection.includes(agent.id)}
             selection={
               agent.disconnected ? undefined : (
                 <Checkbox
@@ -286,6 +215,45 @@ function RegistryExample({ state }: { state?: "selected" | "disconnected" }) {
           <p className={css.empty}>No matching agents.</p>
         )}
       </RegistryList>
+      <BulkActionBar
+        selectedCount={selection.length}
+        actions={
+          <>
+            <BulkAction
+              variant="ghost"
+              onClick={() => {
+                setSelection([]);
+              }}
+            >
+              Cancel
+            </BulkAction>
+            <BulkAction
+              ref={trigger}
+              disabled={!canConfirm}
+              onClick={() => {
+                setConfirming(true);
+              }}
+            >
+              Disconnect
+            </BulkAction>
+          </>
+        }
+      />
+      {confirming && (
+        <AgentDepartureDialog
+          departure={departure}
+          finalFocus={() => trigger.current}
+          onClose={() => {
+            setConfirming(false);
+          }}
+          onConfirm={() => {
+            setConfirming(false);
+            setDisconnected(true);
+            setSelection([]);
+            return Promise.resolve(true);
+          }}
+        />
+      )}
     </main>
   );
 }
@@ -358,6 +326,38 @@ export const StopPromptCopyFailed: Story = {
       await page.findByRole("button", { name: /Copy a stop prompt/u }),
     );
   },
+};
+export const DisconnectManyAgents: Story = {
+  render: () => (
+    <AgentDepartureDialog
+      departure={manyAgents}
+      finalFocus={() => null}
+      onClose={() => undefined}
+      onConfirm={() => Promise.resolve(false)}
+    />
+  ),
+};
+export const SomeAgentsStay: Story = {
+  render: () => (
+    <AgentDepartureDialog
+      departure={{
+        ...manyAgents,
+        agents: manyAgents.agents.slice(0, 2).map((agent, index) => ({
+          ...agent,
+          name: "Harbor",
+          sponsor: ["Sam Ortiz", "Dana Kim"][index],
+        })),
+      }}
+      outcome={{
+        kind: "refused",
+        message:
+          "8 agents disconnected. Your role can’t disconnect these agents.",
+      }}
+      finalFocus={() => null}
+      onClose={() => undefined}
+      onConfirm={() => Promise.resolve(false)}
+    />
+  ),
 };
 export const DisconnectedByYou: Story = {
   render: () => <RegistryExample state="disconnected" />,
