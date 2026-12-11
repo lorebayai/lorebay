@@ -15,8 +15,8 @@ use utoipa::{IntoParams, ToSchema};
 
 use crate::AuthState;
 use crate::domain::authorization::{
-    self, AgentNameConflict, AuthorizationDecision, AuthorizationDetails, AuthorizationError,
-    AuthorizationInput, CLI_CLIENT_ID, SignInRequestDetails,
+    self, AuthorizationDecision, AuthorizationError, AuthorizationInput, CLI_CLIENT_ID,
+    SignInRequestDetails,
 };
 use crate::domain::caller::VerifiedCaller;
 use crate::oauth::no_store_headers;
@@ -46,17 +46,6 @@ pub(crate) struct AuthorizationRequest {
     #[param(required = true)]
     #[schema(required = true, nullable = false)]
     resource: Option<String>,
-}
-
-#[derive(Clone, Debug, Deserialize, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub(crate) struct DecisionRequest {
-    #[serde(flatten)]
-    authorization: AuthorizationRequest,
-    decision: Decision,
-    agent_name: Option<String>,
-    #[serde(default)]
-    replace_existing: bool,
 }
 
 impl AuthorizationRequest {
@@ -99,52 +88,6 @@ impl AuthorizationRequest {
             .resource(self.resource)
             .build())
     }
-}
-
-pub(crate) async fn read(
-    State(state): State<AuthState>,
-    caller: VerifiedCaller,
-    request: Request,
-) -> Result<Response, AuthProblem> {
-    let request: AuthorizationRequest = read_json(request, &state).await?;
-    let input = request.validate()?;
-    let details = authorization::read_authorization_request(&state, &caller, &input).await?;
-    Ok((
-        no_store_headers(),
-        Json(AuthorizationResponse::from(details)),
-    )
-        .into_response())
-}
-
-pub(crate) async fn decide(
-    State(state): State<AuthState>,
-    caller: VerifiedCaller,
-    request: Request,
-) -> Result<Response, AuthProblem> {
-    let request: DecisionRequest = read_json(request, &state).await?;
-    let input = request.authorization.validate()?;
-    let decision = match request.decision {
-        Decision::Approve => AuthorizationDecision::Approve {
-            agent_name: request.agent_name,
-            conflict: if request.replace_existing {
-                AgentNameConflict::Replace
-            } else {
-                AgentNameConflict::Reject
-            },
-        },
-        Decision::Decline => AuthorizationDecision::Decline,
-    };
-    let redirect = authorization::decide_authorization(&state, &caller, input, decision).await?;
-    Ok((
-        no_store_headers(),
-        Json(
-            DecisionResponse::builder()
-                .outcome("done")
-                .redirect_url(redirect)
-                .build(),
-        ),
-    )
-        .into_response())
 }
 
 #[utoipa::path(
@@ -228,13 +171,7 @@ pub(crate) async fn create_sign_in(
     input.posts = request.posts;
     let (decision, status) = match request.decision {
         SignInDecision::Cancel => (AuthorizationDecision::Decline, StatusCode::OK),
-        SignInDecision::Connect => (
-            AuthorizationDecision::Approve {
-                agent_name: None,
-                conflict: AgentNameConflict::Reject,
-            },
-            StatusCode::CREATED,
-        ),
+        SignInDecision::Connect => (AuthorizationDecision::Approve, StatusCode::CREATED),
     };
     let redirect = authorization::decide_authorization(&state, &caller, input, decision).await?;
     Ok((
@@ -248,38 +185,6 @@ pub(crate) async fn create_sign_in(
         ),
     )
         .into_response())
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Decision {
-    Approve,
-    Decline,
-}
-
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-struct AuthorizationResponse {
-    client_name: String,
-    redirect_host: String,
-    default_agent_name: String,
-}
-
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-struct DecisionResponse {
-    outcome: &'static str,
-    redirect_url: Secret<String>,
-}
-
-impl From<AuthorizationDetails> for AuthorizationResponse {
-    fn from(details: AuthorizationDetails) -> Self {
-        Self::builder()
-            .client_name(details.client_name)
-            .redirect_host(details.redirect_host)
-            .default_agent_name(details.default_agent_name)
-            .build()
-    }
 }
 
 fn invalid_parameter(field: &str) -> AuthProblem {

@@ -28,7 +28,7 @@ use tokio::time::{Instant, timeout};
 use tower::ServiceExt;
 use uuid::Uuid;
 
-use crate::helpers::{Fixture, sign_in_with, users_file_builder, write_users_file};
+use crate::helpers::{Fixture, sign_in_config, users_file_builder, write_users_file};
 
 const POLICY_REFUSED_DETAIL: &str = "Policy refused this write.";
 
@@ -79,13 +79,11 @@ async fn writes_succeed_through_the_server_on_both_backends() {
     let mut fixture = Fixture::new().await;
     let router = signed_in_server(&mut fixture).await;
     let users_file = fixture.config.users_file.clone().unwrap();
-    let alice = sign_in_with(&router, "/api/v1/sign-in", "alice")
+    let alice = sign_in_config(fixture.config.clone(), "alice")
         .await
         .unwrap();
-    let bob = sign_in_with(&router, "/api/v1/sign-in", "bob")
-        .await
-        .unwrap();
-    let carol = sign_in_with(&router, "/api/v1/sign-in", "carol")
+    let bob = sign_in_config(fixture.config.clone(), "bob").await.unwrap();
+    let carol = sign_in_config(fixture.config.clone(), "carol")
         .await
         .unwrap();
     let space = expect_json(
@@ -536,9 +534,7 @@ async fn assert_restored_cleanup_replay_and_stale_actor(
     assert_eq!(list_people_ids(&users_router, callers.alice).await, *ids);
     let members_path = format!("/api/v1/namespaces/team/spaces/{space_slug}/members");
     assert_bob_cleaned_up(&users_router, callers.alice, callers.bob, &members_path).await;
-    let fresh_bob = sign_in_with(&users_router, "/api/v1/sign-in", "bob")
-        .await
-        .unwrap();
+    let fresh_bob = sign_in_config(fixture.config.clone(), "bob").await.unwrap();
     drop(users_router);
 
     let router = rebuild_accounts_server(fixture, policy).await;
@@ -691,7 +687,7 @@ async fn assert_self_leave(router: &Router, carol: &str, carol_id: &str) {
 async fn write_held_past_the_bound_answers_timeout() {
     let mut fixture = Fixture::new().await;
     let router = signed_in_server(&mut fixture).await;
-    let token = sign_in_with(&router, "/api/v1/sign-in", "alice")
+    let token = sign_in_config(fixture.config.clone(), "alice")
         .await
         .unwrap();
     let options = DatabaseOptions::from_url(fixture.config.database_url.clone().unwrap()).unwrap();

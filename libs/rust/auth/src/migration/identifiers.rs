@@ -61,7 +61,6 @@ pub(super) enum OauthCode {
     OauthClientId,
     Posts,
     RedirectUri,
-    ReplacesSignInId,
     Table,
     TenantId,
 }

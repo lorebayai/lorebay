@@ -1,6 +1,6 @@
 use axum::Router;
 use axum::extract::FromRef;
-use axum::routing::{get, patch, post};
+use axum::routing::{delete, get, patch, post};
 use lorebay_http::idempotency_layer;
 
 use crate::AuthState;
@@ -26,13 +26,7 @@ where
             "/namespaces/{namespace}/people/{person}",
             patch(people::change).delete(people::remove),
         )
-        // TODO(#561): Remove legacy consent routes after the shared page migration.
-        .route("/authorization-request", post(authorization::read))
-        .route("/authorization-decision", post(authorization::decide))
-        .route(
-            "/sign-in",
-            post(person_sign_in::log_in).delete(person_sign_in::log_out),
-        )
+        .route("/sign-in", delete(person_sign_in::log_out))
         .route("/sign-in/refresh", post(person_sign_in::refresh))
         .layer(idempotency_layer())
 }

@@ -37,7 +37,7 @@ pub(super) struct CodeQuery {
     operation_id = "add_person",
     description = "Accept a setup link with a browser session bearer token whose audience includes the API base. The route is mounted on both listeners, and browser session tokens are accepted only on the Internal listener. A matching idempotency key replays the recorded status after checking that the person is still active and the caller is still authorized.",
     params(
-        ("namespace" = String, Path, description = "The namespace's current or retained slug"),
+        ("namespace" = String, Path, description = "The namespace's current slug"),
         ("Idempotency-Key" = Option<String>, Header, nullable = false, description = "UUIDv7 for retrying acceptance of the same setup link in the same namespace as the same account"),
     ),
     request_body(

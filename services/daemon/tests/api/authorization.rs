@@ -8,11 +8,13 @@ use tokio::time::{sleep, timeout};
 use url::{Url, form_urlencoded};
 
 use crate::helpers::{
-    DEVICE_A, NEWEST_VERSION, PKCE_VERIFIER, REDIRECT_URI as TOKEN_REDIRECT_URI, Server,
-    TEST_PASSWORD, TEST_USERNAME, agent_path, api, assert_problem, assert_taken,
-    create_password_session_ok, decode_claims, list, mcp_call, mcp_path, oauth, password_session,
-    request, two_people,
+    ACCEPT_TYPES, DEVICE_A, NEWEST_VERSION, PKCE_VERIFIER, REDIRECT_URI as TOKEN_REDIRECT_URI,
+    Server, TEST_PASSWORD, TEST_USERNAME, VERSION_HEADER, agent_path, api, assert_problem,
+    assert_taken, create_password_session_ok, decode_claims, list, mcp_call, mcp_path, oauth,
+    password_session, request, request_body, two_people,
 };
+
+use crate::helpers::{authorize_for_client, login};
 
 const AGENT_NAME: &str = "Build agent";
 const REDIRECT_URI: &str = "http://127.0.0.1:46137/callback?tenant=example";
@@ -20,7 +22,7 @@ const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 const STATE: &str = "state + /?&=%# unchanged";
 
 fn decision_path() -> String {
-    api("/authorization-decision")
+    "/v1/namespaces/team/sign-ins".to_owned()
 }
 
 #[tokio::test]
@@ -28,6 +30,7 @@ async fn get_sign_in_request_returns_tool_person_and_tenant() {
     let server = Server::start().await;
     let input = registered_request(&server).await;
     let session = create_password_session_ok(&server, DEVICE_A).await;
+    assert_retired_consent_absent(&server, &input, &session).await;
     let cli = server.tokens().await;
     let tenant = read_namespace(&server, &cli, "team").await;
     let people = list(&server, &cli, &api("/namespaces/team/people")).await;
@@ -67,6 +70,34 @@ async fn get_sign_in_request_returns_tool_person_and_tenant() {
     )
     .await;
     assert_consent_unreleased(server, input, session).await;
+}
+
+async fn assert_retired_consent_absent(server: &Server, input: &Value, session: &Value) {
+    for path in ["/authorization-request", "/authorization-decision"] {
+        let public = server
+            .json(
+                Method::POST,
+                &api(path),
+                input.clone(),
+                session["access_token"].as_str(),
+            )
+            .await;
+        let internal = server
+            .internal(Method::POST, &format!("/v1{path}"), "127.0.0.1")
+            .bearer_auth(session["access_token"].as_str().unwrap())
+            .json(&input)
+            .send()
+            .await
+            .unwrap();
+        for response in [public, internal] {
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+            let problem: Value = response.json().await.unwrap();
+            assert_eq!(problem["code"], "not_found.generic");
+            for field in ["redirect", "redirect_url", "access_token", "refresh_token"] {
+                assert!(problem.get(field).is_none());
+            }
+        }
+    }
 }
 
 #[tokio::test]
@@ -173,7 +204,7 @@ async fn get_sign_in_request_fails_when_unused_client_was_removed() {
     let person = create_password_session_ok(&server, DEVICE_A).await;
     let cli = server.tokens().await;
     let code = server
-        .approve_code_for(&pending, None, cli["access_token"].as_str().unwrap(), None)
+        .approve_code_for(&pending, cli["access_token"].as_str().unwrap(), None)
         .await;
     let response = server
         .json(
@@ -260,7 +291,7 @@ async fn create_sign_in_returns_redirect_with_code_when_loopback_port_differs() 
         );
         input["decision"] = json!("connect");
         input["posts"] = json!(false);
-        let query = decide(&server, Some("team"), input, &person).await;
+        let query = decide(&server, "team", input, &person).await;
         let mut form = vec![
             ("grant_type", "authorization_code"),
             ("client_id", client),
@@ -376,7 +407,7 @@ async fn create_sign_in_returns_redirect_with_code_when_person_connects() {
     .await;
     input["decision"] = json!("connect");
     input["posts"] = json!(true);
-    let query = decide(&server, Some("team"), input.clone(), &session).await;
+    let query = decide(&server, "team", input.clone(), &session).await;
     assert_eq!(query["tenant"], "example");
     assert_eq!(query["state"], STATE);
     assert!(!query.contains_key("error"));
@@ -417,7 +448,7 @@ async fn create_sign_in_uses_truncated_client_name_when_name_exceeds_agent_limit
         );
         input["decision"] = json!("connect");
         input["posts"] = json!(false);
-        let code = decide(&server, Some("team"), input, &session).await["code"].clone();
+        let code = decide(&server, "team", input, &session).await["code"].clone();
         successful_tokens(server.exchange_code(&client, &code).await).await;
         names.push(agent_name);
         names.sort();
@@ -432,79 +463,14 @@ async fn decide_authorization_fails_when_agent_name_is_dot_segment() {
     let tokens = server.tokens().await;
     for name in [".", ".."] {
         let client = server.register_client(name).await;
-        let mut input = authorization_request(&client, TOKEN_REDIRECT_URI, &server);
-        input["decision"] = json!("approve");
+        let input = authorization_request(&client, TOKEN_REDIRECT_URI, &server);
         assert_invalid(
-            operation(&server, &decision_path(), input.clone(), Some(&tokens)).await,
+            operation(&server, &decision_path(), input, Some(&tokens)).await,
             "agent_name",
         )
         .await;
-        input["agent_name"] = json!(name);
-        assert_invalid(
-            operation(&server, &decision_path(), input.clone(), Some(&tokens)).await,
-            "agent_name",
-        )
-        .await;
-        input["agent_name"] = json!(format!("Build {name}"));
-        let query = decide(&server, None, input, &tokens).await;
-        assert_eq!(
-            server.exchange_code(&client, &query["code"]).await.status(),
-            StatusCode::OK
-        );
     }
-    assert_eq!(server.agent_names(&tokens).await, ["Build .", "Build .."]);
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn decide_authorization_fails_when_agent_name_is_too_long() {
-    let server = Server::start().await;
-    let person = server.tokens().await;
-    let long_client = server.register_client(&"c".repeat(101)).await;
-    let request = authorization_request(&long_client, TOKEN_REDIRECT_URI, &server);
-    let mut typed_too_long = request.clone();
-    typed_too_long["decision"] = json!("approve");
-    typed_too_long["agent_name"] = json!("x".repeat(101));
-    assert_too_long(operation(&server, &decision_path(), typed_too_long, Some(&person)).await)
-        .await;
-    assert_eq!(server.agent_names(&person).await, Vec::<String>::new());
-
-    let short_name = "Short agent";
-    let mut shortened = request;
-    shortened["decision"] = json!("approve");
-    shortened["agent_name"] = json!(short_name);
-    let code = decide(&server, None, shortened, &person).await["code"].clone();
-    let existing = successful_tokens(server.exchange_code(&long_client, &code).await).await;
-    assert_eq!(server.agent_names(&person).await, vec![short_name]);
-
-    let legacy_name = "\u{4e2d}".repeat(101);
-    server
-        .set_agent_sign_in_name(short_name, &legacy_name)
-        .await;
-    let mut replace_too_long = authorization_request(&long_client, TOKEN_REDIRECT_URI, &server);
-    replace_too_long["decision"] = json!("approve");
-    replace_too_long["replace_existing"] = json!(true);
-    replace_too_long["agent_name"] = json!(legacy_name);
-    assert_too_long(operation(&server, &decision_path(), replace_too_long, Some(&person)).await)
-        .await;
-    assert_eq!(server.agent_names(&person).await, vec![legacy_name.clone()]);
-    successful_tokens(
-        server
-            .refresh_oauth(&long_client, existing["refresh_token"].as_str().unwrap())
-            .await,
-    )
-    .await;
-
-    let multibyte_100 = "\u{4e2d}".repeat(100);
-    let mut exact = authorization_request(&long_client, TOKEN_REDIRECT_URI, &server);
-    exact["decision"] = json!("approve");
-    exact["agent_name"] = json!(multibyte_100);
-    let code = decide(&server, None, exact, &person).await["code"].clone();
-    successful_tokens(server.exchange_code(&long_client, &code).await).await;
-    assert_eq!(
-        server.agent_names(&person).await,
-        vec![multibyte_100, legacy_name]
-    );
+    assert!(server.agent_names(&tokens).await.is_empty());
     server.stop().await;
 }
 
@@ -518,17 +484,29 @@ async fn create_sign_in_returns_access_denied_redirect_when_person_cancels() {
     input["resource"] = json!(format!("https://lorebay.test:8443{}", mcp_path()));
     input["decision"] = json!("cancel");
     let session = create_password_session_ok(&server, DEVICE_A).await;
-    let query = decide(&server, Some("team"), input.clone(), &session).await;
+    let query = decide(&server, "team", input.clone(), &session).await;
     assert_eq!(query["error"], "access_denied");
     assert_eq!(query["state"], STATE);
     assert!(!query.contains_key("code"));
     input.as_object_mut().unwrap().remove("state");
     assert!(
-        !decide(&server, Some("team"), input, &session)
+        !decide(&server, "team", input, &session)
             .await
             .contains_key("state")
     );
-    assert!(server.agent_names(&server.tokens().await).await.is_empty());
+    let listed = server
+        .internal(Method::GET, "/v1/namespaces/team/agents", "127.0.0.1")
+        .bearer_auth(session["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(listed.status(), StatusCode::OK);
+    assert!(
+        listed.json::<Value>().await.unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
     server.stop().await;
 }
 
@@ -542,15 +520,6 @@ async fn create_sign_in_fails_when_client_is_cli() {
         "http://[::1]:63123/callback",
     ] {
         let mut input = authorization_request("lorebay-cli", redirect, &server);
-        assert_rejected_by_both_code(
-            &server,
-            input.clone(),
-            &tokens,
-            "client_id",
-            "unauthorized_client",
-        )
-        .await;
-        input["agent_name"] = json!("Build agent");
         assert_rejected_by_both_code(
             &server,
             input.clone(),
@@ -573,20 +542,10 @@ async fn decide_authorization_fails_when_agent_name_is_taken() {
     let client = server.register_client(AGENT_NAME).await;
     let person = server.tokens().await;
     for client in [&client, &old.client_id] {
-        let mut input = authorization_request(client, TOKEN_REDIRECT_URI, &server);
-        input["decision"] = json!("approve");
-        assert_taken(operation(&server, &decision_path(), input.clone(), Some(&person)).await)
-            .await;
-        let mut explicit = input;
-        explicit["agent_name"] = json!(AGENT_NAME);
-        explicit["replace_existing"] = json!(false);
-        assert_taken(operation(&server, &decision_path(), explicit, Some(&person)).await).await;
+        let input = authorization_request(client, TOKEN_REDIRECT_URI, &server);
+        assert_taken(operation(&server, &decision_path(), input, Some(&person)).await).await;
     }
-    let mut input = authorization_request(&client, TOKEN_REDIRECT_URI, &server);
-    input["decision"] = json!("approve");
-    input["agent_name"] = json!("Another agent");
-    let code = decide(&server, None, input, &person).await["code"].clone();
-    successful_tokens(server.exchange_code(&client, &code).await).await;
+    server.authorize_agent("Another agent").await;
     successful_tokens(
         server
             .refresh_oauth(
@@ -607,26 +566,15 @@ async fn decide_authorization_compares_agent_names_exactly_for_each_person() {
     )
     .await;
     let old = server.authorize_agent(AGENT_NAME).await;
-    let client = server.register_client(AGENT_NAME).await;
-    let person = server.tokens().await;
-    for name in ["build agent", "Build agent "] {
-        let mut input = authorization_request(&client, TOKEN_REDIRECT_URI, &server);
-        input["decision"] = json!("approve");
-        input["agent_name"] = json!(name);
-        let code = decide(&server, None, input, &person).await["code"].clone();
-        successful_tokens(server.exchange_code(&client, &code).await).await;
-    }
-    let response = server.log_in("bob", TEST_PASSWORD).await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let bob = response.json::<Value>().await.unwrap();
-    let mut input = authorization_request(&client, TOKEN_REDIRECT_URI, &server);
-    input["decision"] = json!("approve");
-    input["replace_existing"] = json!(true);
-    let code = decide(&server, None, input, &bob).await["code"].clone();
-    let tokens = successful_tokens(server.exchange_code(&client, &code).await).await;
+    server.authorize_agent("build agent").await;
+    let bob = login(&server, "bob").await;
+    let other = authorize_for_client(&server, &old.client_id, &bob).await;
     successful_tokens(
         server
-            .refresh_oauth(&client, tokens["refresh_token"].as_str().unwrap())
+            .refresh_oauth(
+                &old.client_id,
+                other.tokens["refresh_token"].as_str().unwrap(),
+            )
             .await,
     )
     .await;
@@ -639,9 +587,17 @@ async fn decide_authorization_compares_agent_names_exactly_for_each_person() {
             .await,
     )
     .await;
-    let mut input = authorization_request(&client, TOKEN_REDIRECT_URI, &server);
-    input["decision"] = json!("approve");
-    assert_taken(operation(&server, &decision_path(), input, Some(&person)).await).await;
+    let input = authorization_request(&old.client_id, TOKEN_REDIRECT_URI, &server);
+    assert_taken(
+        operation(
+            &server,
+            &decision_path(),
+            input,
+            Some(&server.tokens().await),
+        )
+        .await,
+    )
+    .await;
     server.stop().await;
 }
 
@@ -669,14 +625,13 @@ fn authorization_request(client: &str, redirect: &str, server: &Server) -> Value
 }
 
 async fn operation(server: &Server, path: &str, input: Value, tokens: Option<&Value>) -> Response {
-    server
-        .json(
-            Method::POST,
-            path,
-            input,
-            tokens.and_then(|tokens| tokens["access_token"].as_str()),
-        )
-        .await
+    let mut request = server
+        .internal(Method::POST, path, "127.0.0.1")
+        .json(&json!({"request": input, "decision": "connect", "posts": false}));
+    if let Some(token) = tokens.and_then(|t| t["access_token"].as_str()) {
+        request = request.bearer_auth(token);
+    }
+    request.send().await.unwrap()
 }
 
 async fn assert_rejected_by_both(server: &Server, input: Value, tokens: &Value, field: &str) {
@@ -721,15 +676,23 @@ async fn assert_rejected_by_both_expect(
         )
         .await;
     }
-    assert!(server.agent_names(&server.tokens().await).await.is_empty());
+    let listed = server
+        .internal(Method::GET, "/v1/namespaces/team/agents", "127.0.0.1")
+        .bearer_auth(tokens["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(listed.status(), StatusCode::OK);
+    assert!(
+        listed.json::<Value>().await.unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
 }
 
 async fn assert_invalid(response: Response, field: &str) {
     assert_invalid_code(response, field, None).await;
-}
-
-async fn assert_too_long(response: Response) {
-    assert_invalid_code(response, "agent_name", Some("too_long")).await;
 }
 
 async fn assert_invalid_code(response: Response, field: &str, code: Option<&str>) {
@@ -747,42 +710,30 @@ async fn assert_invalid_code(response: Response, field: &str, code: Option<&str>
 
 async fn decide(
     server: &Server,
-    namespace: Option<&str>,
+    namespace: &str,
     mut input: Value,
     tokens: &Value,
 ) -> HashMap<String, String> {
     let expected = Url::parse(input["redirect_uri"].as_str().unwrap()).unwrap();
-    let (response, status, field) = if let Some(namespace) = namespace {
-        let decision_value = input.as_object_mut().unwrap().remove("decision").unwrap();
-        let posts = input.as_object_mut().unwrap().remove("posts");
-        let status = if decision_value == "connect" {
-            StatusCode::CREATED
-        } else {
-            StatusCode::OK
-        };
-        (
-            decision(
-                server,
-                namespace,
-                json!({"request": input, "decision": decision_value, "posts": posts}),
-                Some(tokens),
-            )
-            .await,
-            status,
-            "redirect",
-        )
+    let decision_value = input.as_object_mut().unwrap().remove("decision").unwrap();
+    let posts = input.as_object_mut().unwrap().remove("posts");
+    let status = if decision_value == "connect" {
+        StatusCode::CREATED
     } else {
-        (
-            operation(server, &decision_path(), input, Some(tokens)).await,
-            StatusCode::OK,
-            "redirect_url",
-        )
+        StatusCode::OK
     };
+    let response = decision(
+        server,
+        namespace,
+        json!({"request": input, "decision": decision_value, "posts": posts}),
+        Some(tokens),
+    )
+    .await;
     assert_eq!(response.status(), status);
     assert_eq!(response.headers()["cache-control"], "no-store");
     let body = response.json::<Value>().await.unwrap();
     assert_eq!(body["outcome"], "done");
-    let redirect = Url::parse(body[field].as_str().unwrap()).unwrap();
+    let redirect = Url::parse(body["redirect"].as_str().unwrap()).unwrap();
     assert_eq!(redirect.origin(), expected.origin());
     assert_eq!(redirect.path(), expected.path());
     let query: HashMap<_, _> = redirect
@@ -857,22 +808,91 @@ async fn agent_token_binds_resource_tenant() {
     assert_bound_org(&server, &a, "team", &org_id).await;
     b = refresh_bound_agent(&server, &client_b, &b, &personal_id).await;
     assert_bound_personal(&server, &b, &personal_id).await;
+    assert_org_resource_after_rename(
+        server,
+        (&client_a, &a),
+        (&client_b, &b),
+        (&org_id, &personal_id),
+    )
+    .await;
+}
+
+async fn assert_org_resource_after_rename(
+    server: Server,
+    (client_a, a): (&str, &Value),
+    (client_b, b): (&str, &Value),
+    (org_id, personal_id): (&str, &str),
+) {
     let directory = server.stop().await;
     let server = Server::restart_configured(directory, |config| {
         config["org"]["slug"] = json!("acme");
     })
     .await;
+    assert_bound_org(&server, a, "acme", org_id).await;
+    assert_stale_mcp(&server, a).await;
+    let refused = server
+        .token_request(&[
+            ("grant_type", "refresh_token"),
+            ("client_id", client_a),
+            ("refresh_token", a["refresh_token"].as_str().unwrap()),
+            ("resource", &format!("{}/team", server.mcp_resource)),
+        ])
+        .await;
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        refused.json::<Value>().await.unwrap()["error"],
+        "invalid_target"
+    );
     let alice = create_password_session_ok(&server, DEVICE_A).await;
     let (_client_c, c) = authorize_bound_agent(
         &server,
         "Agent C",
         alice["access_token"].as_str().unwrap(),
-        &format!("{}/team", server.mcp_resource),
-        ("acme", Some(&org_id)),
+        &format!("{}/acme", server.mcp_resource),
+        ("acme", Some(org_id)),
     )
     .await;
-    assert_bound_org(&server, &c, "acme", &org_id).await;
-    assert_removed_alice_binding(server, (&client_a, &a), (&client_b, &b), &personal_id).await;
+    assert_bound_org(&server, &c, "acme", org_id).await;
+    let server = assert_reassigned_org_slug(server, a, org_id).await;
+    assert_removed_alice_binding(server, (client_a, a), (client_b, b), personal_id).await;
+}
+
+async fn assert_reassigned_org_slug(server: Server, a: &Value, org_id: &str) -> Server {
+    let server = Server::restart_with_users_configured(
+        server.stop().await,
+        &[
+            (TEST_USERNAME, TEST_PASSWORD),
+            ("bob", TEST_PASSWORD),
+            ("team", TEST_PASSWORD),
+        ],
+        |config| {
+            config["org"]["slug"] = json!("acme");
+        },
+    )
+    .await;
+    assert_bound_org(&server, a, "acme", org_id).await;
+    let new_owner = server
+        .create_session(
+            "127.0.0.1",
+            Some(DEVICE_A),
+            None,
+            password_session("team", TEST_PASSWORD),
+        )
+        .await;
+    assert_eq!(new_owner.status(), StatusCode::CREATED);
+    let new_owner: Value = new_owner.json().await.unwrap();
+    let new_namespace = server
+        .internal(Method::GET, "/v1/namespaces/team", "127.0.0.1")
+        .bearer_auth(new_owner["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(new_namespace.status(), StatusCode::OK);
+    let new_namespace: Value = new_namespace.json().await.unwrap();
+    assert_ne!(new_namespace["id"], org_id);
+    assert_eq!(new_namespace["kind"], "personal");
+    assert_stale_mcp(&server, a).await;
+    server
 }
 
 async fn assert_bob_refused_alice_resource(server: &Server, client: &str) {
@@ -914,7 +934,11 @@ async fn assert_removed_alice_binding(
     let (client_a, a) = agent_a;
     let (client_b, b) = agent_b;
     let directory = server.stop().await;
-    let server = Server::restart_with_users(directory, &[("bob", TEST_PASSWORD)]).await;
+    let server =
+        Server::restart_with_users_configured(directory, &[("bob", TEST_PASSWORD)], |config| {
+            config["org"]["slug"] = json!("acme");
+        })
+        .await;
     assert_problem(
         request(
             &server,
@@ -969,7 +993,7 @@ async fn authorize_bound_agent(
     input["posts"] = json!(false);
     let query = decide(
         server,
-        Some(target.0),
+        target.0,
         input,
         &json!({"access_token": person_token}),
     )
@@ -1031,16 +1055,39 @@ async fn assert_bound_org(server: &Server, tokens: &Value, slug: &str, expected_
         "not_found.generic",
     )
     .await;
-    let mcp = mcp_call(
-        server,
-        "tools/list",
-        NEWEST_VERSION,
-        tokens["access_token"].as_str().unwrap(),
-    )
-    .await;
+    let mcp = bound_mcp(server, tokens, slug).await;
     assert_eq!(mcp.status(), StatusCode::OK);
     let body = mcp.json::<Value>().await.unwrap();
     assert!(body["result"]["tools"].as_array().is_some());
+}
+
+async fn assert_stale_mcp(server: &Server, tokens: &Value) {
+    let response = bound_mcp(server, tokens, "team").await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert!(
+        response.headers()["www-authenticate"]
+            .to_str()
+            .unwrap()
+            .starts_with("Bearer resource_metadata=")
+    );
+    assert_eq!(
+        response.json::<Value>().await.unwrap()["code"],
+        "auth.unauthorized"
+    );
+}
+
+async fn bound_mcp(server: &Server, tokens: &Value, slug: &str) -> Response {
+    server
+        .client
+        .post(format!("{}/{slug}", server.mcp_resource))
+        .header("accept", ACCEPT_TYPES)
+        .header(VERSION_HEADER, NEWEST_VERSION)
+        .header("mcp-method", "tools/list")
+        .bearer_auth(tokens["access_token"].as_str().unwrap())
+        .json(&request_body("tools/list", NEWEST_VERSION))
+        .send()
+        .await
+        .unwrap()
 }
 
 async fn assert_bound_personal(server: &Server, tokens: &Value, expected_id: &str) {
@@ -1099,7 +1146,11 @@ async fn assert_personal_only(server: &Server, tokens: &Value, expected_id: &str
     .await;
 }
 
-async fn read_request(server: &Server, input: Value, session: Option<&Value>) -> Response {
+pub(crate) async fn read_request(
+    server: &Server,
+    input: Value,
+    session: Option<&Value>,
+) -> Response {
     let mut query = form_urlencoded::Serializer::new(String::new());
     for (key, value) in input.as_object().unwrap() {
         if let Some(value) = value.as_str() {

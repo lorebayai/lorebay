@@ -8,8 +8,7 @@ use lorebay_core::{
 use lorebay_database::{Database, DatabaseOptions};
 use lorebay_server::default_org_directory;
 use lorebay_storage::{ErasureRegistry, purge_functions};
-use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
+use sea_orm::sea_query::{Alias, Expr, Func, Query};
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 use tokio::time::{Duration, timeout};
 use tracing::instrument::WithSubscriber;
@@ -43,7 +42,7 @@ async fn first_start_creates_the_org_with_a_generated_id() {
 }
 
 #[tokio::test]
-async fn restart_with_a_new_org_slug_renames_and_retains_the_old() {
+async fn restart_with_new_org_slug_releases_old_slug() {
     let mut fixture = Fixture::new().await;
     fixture.config.org.name = Some("Acme".into());
     fixture.config.org.slug = Some("acme".into());
@@ -63,7 +62,8 @@ async fn restart_with_a_new_org_slug_renames_and_retains_the_old() {
     let transaction = database.begin().await.unwrap();
     let slugs = ["acme".to_owned(), "acme-hq".to_owned()];
     let tenants = tenants_by_slug(&transaction, &slugs).await.unwrap();
-    assert_eq!(tenants.len(), 2);
+    assert_eq!(tenants.len(), 1);
+    assert!(!tenants.contains_key("acme"));
     for tenant in tenants.values() {
         assert_eq!(tenant.id, original.id);
         assert_eq!(tenant.name, "Acme HQ");
@@ -75,19 +75,7 @@ async fn restart_with_a_new_org_slug_renames_and_retains_the_old() {
         tenant_slug_availability(&transaction, &slugs[0].clone().try_into().unwrap())
             .await
             .unwrap();
-    assert!(!availability.available);
-    let row = transaction
-        .query_one(
-            Query::select()
-                .column(Alias::new("retained_at"))
-                .from(Alias::new("space_tenant_slug"))
-                .and_where(Expr::col(Alias::new("slug")).eq(slugs[0].clone())),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    let retained_at: Option<DateTimeWithTimeZone> = row.try_get_by_index(0).unwrap();
-    assert!(retained_at.is_some());
+    assert!(availability.available);
     transaction.commit().await.unwrap();
     database.close().await.unwrap();
     delete_org(&fixture, &original.id).await.unwrap();
@@ -116,7 +104,7 @@ async fn start_refuses_an_org_slug_another_namespace_holds() {
     assert_eq!(tenants["acme"].id, original_id);
     transaction.commit().await.unwrap();
     database.close().await.unwrap();
-    assert_retained_conflict(&mut fixture, &original_id)
+    assert_reserved_personal_conflict(&mut fixture, &original_id)
         .await
         .unwrap();
     fixture.close().await;
@@ -221,7 +209,7 @@ fn assert_slug_conflict(error: &anyhow::Error) {
     );
 }
 
-async fn assert_retained_conflict(fixture: &mut Fixture, other_id: &str) -> Result<()> {
+async fn assert_reserved_personal_conflict(fixture: &mut Fixture, other_id: &str) -> Result<()> {
     fixture.config.org.slug = Some("team".into());
     start_then_stop(fixture.config.clone()).await?;
     let orgs = read_orgs(fixture).await?;
@@ -233,14 +221,23 @@ async fn assert_retained_conflict(fixture: &mut Fixture, other_id: &str) -> Resu
         "acme-personal".to_owned(),
         "team".to_owned(),
     ];
-    let before = read_aliases(fixture, &slugs).await?;
-    assert_eq!(before["acme"].id, other_id);
-    assert_eq!(before["acme"].slug, "acme-personal");
+    let before = read_current_slugs(fixture, &slugs).await?;
+    assert!(!before.contains_key("acme"));
+    assert_eq!(before["acme-personal"].id, other_id);
+    let database = connect(fixture).await?;
+    let tx = database.begin().await?;
+    assert!(
+        !tenant_slug_availability(&tx, &"acme".to_owned().try_into()?)
+            .await?
+            .available
+    );
+    tx.commit().await?;
+    database.close().await?;
     assert_eq!(before["team"].id, *org_id);
     fixture.config.org.slug = Some("acme".into());
     let error = start_then_stop(fixture.config.clone()).await.unwrap_err();
     assert_slug_conflict(&error);
-    let after = read_aliases(fixture, &slugs).await?;
+    let after = read_current_slugs(fixture, &slugs).await?;
     assert_eq!(after.len(), before.len());
     for (slug, original) in before {
         let actual = &after[&slug];
@@ -271,14 +268,19 @@ async fn rename_namespace(fixture: &Fixture, id: &str) -> Result<()> {
         "acme-personal".to_owned().try_into()?,
     )?;
     let result = library
-        .run_write(async |write| change_tenant(write, None, id, details).await)
+        .run_write(async |write| {
+            change_tenant(write, None, id, details, TenantKind::Personal).await
+        })
         .await;
     database.connection().clone().close().await?;
     result?;
     Ok(())
 }
 
-async fn read_aliases(fixture: &Fixture, slugs: &[String]) -> Result<HashMap<String, Tenant>> {
+async fn read_current_slugs(
+    fixture: &Fixture,
+    slugs: &[String],
+) -> Result<HashMap<String, Tenant>> {
     let database = connect(fixture).await?;
     let transaction = database.begin().await?;
     let tenants = tenants_by_slug(&transaction, slugs).await?;

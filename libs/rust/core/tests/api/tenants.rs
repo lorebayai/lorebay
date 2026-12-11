@@ -92,7 +92,7 @@ async fn create_tenant_refuses_duplicate_slug_when_creates_race() {
 }
 
 #[tokio::test]
-async fn change_tenant_refuses_competing_claim_of_a_retained_slug() {
+async fn change_tenant_refuses_competing_claim_of_released_slug() {
     with_postgres(async |fixture| {
         let created = create(fixture, FIRST_TENANT_ID, "Acme", "acme")
             .await
@@ -109,7 +109,9 @@ async fn change_tenant_refuses_competing_claim_of_a_retained_slug() {
         let input = details("Acme", "acme").unwrap();
         let reclaiming = tokio::spawn(async move {
             first
-                .run_write(async |write| change_tenant(write, None, FIRST_TENANT_ID, input).await)
+                .run_write(async |write| {
+                    change_tenant(write, None, FIRST_TENANT_ID, input, TenantKind::Org).await
+                })
                 .await
         });
         held.reached().await;
@@ -117,7 +119,9 @@ async fn change_tenant_refuses_competing_claim_of_a_retained_slug() {
         let input = details("Steal", "acme").unwrap();
         let competing = tokio::spawn(async move {
             second
-                .run_write(async |write| change_tenant(write, None, SECOND_TENANT_ID, input).await)
+                .run_write(async |write| {
+                    change_tenant(write, None, SECOND_TENANT_ID, input, TenantKind::Org).await
+                })
                 .await
         });
         fixture
@@ -138,7 +142,7 @@ async fn change_tenant_refuses_competing_claim_of_a_retained_slug() {
             .await
             .unwrap();
         assert_eq!(aliases["acme"].id, created.id);
-        assert_eq!(aliases["acme-hq"].id, created.id);
+        assert!(!aliases.contains_key("acme-hq"));
         assert!(
             tenant_slug_availability(&transaction, &suggestion.try_into().unwrap())
                 .await
@@ -261,7 +265,7 @@ async fn tenant_name_takes_100_characters() {
 }
 
 #[tokio::test]
-async fn tenant_takes_back_a_slug_it_retains() {
+async fn tenant_releases_old_slug_and_reclaims_when_free() {
     let scenario = async |fixture: &Fixture| {
         let created = create(fixture, FIRST_TENANT_ID, "Acme", "acme")
             .await
@@ -271,16 +275,14 @@ async fn tenant_takes_back_a_slug_it_retains() {
         let read = tenants_by_slug(&transaction, &["acme".to_owned(), "acme-hq".to_owned()])
             .await
             .unwrap();
-        assert_eq!(read["acme"].id, created.id);
-        assert_eq!(read["acme"].slug, "acme-hq");
         assert_eq!(read["acme-hq"].id, created.id);
+        assert!(!read.contains_key("acme"));
         let availability =
             tenant_slug_availability(&transaction, &"acme".to_owned().try_into().unwrap())
                 .await
                 .unwrap();
-        assert!(!availability.available);
+        assert!(availability.available, "renamed org slug must be released");
         transaction.commit().await.unwrap();
-        refuse_other_tenant_claim(fixture).await.unwrap();
         let reclaimed = fixture
             .state
             .run_write(async |write| {
@@ -289,6 +291,7 @@ async fn tenant_takes_back_a_slug_it_retains() {
                     Some(&fixture.person),
                     &created.id,
                     details("Acme", "acme").unwrap(),
+                    TenantKind::Org,
                 )
                 .await
             })
@@ -302,11 +305,22 @@ async fn tenant_takes_back_a_slug_it_retains() {
             .await
             .unwrap();
         assert_eq!(read["acme"].slug, "acme");
-        assert_eq!(read["acme-hq"].id, created.id);
+        assert!(!read.contains_key("acme-hq"));
         transaction.commit().await.unwrap();
+        let other = create(fixture, SECOND_TENANT_ID, "Other", "acme-hq")
+            .await
+            .unwrap();
+        let read = fixture.database.begin().await.unwrap();
+        let current = tenants_by_slug(&read, &["acme".to_owned(), "acme-hq".to_owned()])
+            .await
+            .unwrap();
+        assert_eq!(current["acme"].id, created.id);
+        assert_eq!(current["acme-hq"].id, other.id);
+        read.commit().await.unwrap();
+        assert_long_slug_suggestion(fixture).await.unwrap();
     };
-    with_postgres(scenario).await;
     with_sqlite(async |fixture, _| scenario(fixture).await).await;
+    with_postgres(scenario).await;
 }
 
 #[tokio::test]
@@ -324,6 +338,7 @@ async fn create_and_rename_refuse_a_taken_id_and_a_missing_tenant() {
                     None,
                     FIRST_TENANT_ID,
                     details("Missing", "missing").unwrap(),
+                    TenantKind::Org,
                 )
                 .await
             })
@@ -429,6 +444,7 @@ async fn tenant_operations_refuse_agent_callers_without_changing_tenants() {
                     Some(&fixture.agent),
                     FIRST_TENANT_ID,
                     details("Forbidden", "forbidden").unwrap(),
+                    TenantKind::Org,
                 )
                 .await
             })
@@ -537,35 +553,10 @@ pub(super) async fn create(
 async fn rename(fixture: &Fixture, id: &str, slug: &str) -> Result<Tenant, TenantError> {
     fixture
         .state
-        .run_write(async |write| change_tenant(write, None, id, details("Acme", slug)?).await)
+        .run_write(async |write| {
+            change_tenant(write, None, id, details("Acme", slug)?, TenantKind::Org).await
+        })
         .await
-}
-
-async fn refuse_other_tenant_claim(fixture: &Fixture) -> anyhow::Result<()> {
-    let Err(TenantError::SlugTaken { suggestion }) =
-        create(fixture, SECOND_TENANT_ID, "Other", "acme").await
-    else {
-        anyhow::bail!("expected a held slug");
-    };
-    assert_eq!(suggestion, "acme-2");
-    let transaction = fixture.database.begin().await?;
-    assert!(
-        tenants_by_id(&transaction, &[SECOND_TENANT_ID.to_owned()])
-            .await?
-            .is_empty()
-    );
-    assert!(
-        tenant_slug_availability(&transaction, &suggestion.clone().try_into()?)
-            .await?
-            .available
-    );
-    transaction.commit().await?;
-    create(fixture, SECOND_TENANT_ID, "Other", &suggestion).await?;
-    rename(fixture, SECOND_TENANT_ID, "other-org").await?;
-    assert!(matches!(rename(fixture, SECOND_TENANT_ID, "acme").await,
-        Err(TenantError::SlugTaken { suggestion }) if suggestion == "acme-3"));
-    assert_long_slug_suggestion(fixture).await?;
-    Ok(())
 }
 
 async fn assert_long_slug_suggestion(fixture: &Fixture) -> anyhow::Result<()> {
@@ -613,7 +604,14 @@ async fn apply_tenant_operation(
     if operation == WriteOperation::CreateTenant {
         return create_tenant(write, Some(caller), input).await;
     }
-    change_tenant(write, Some(caller), &input.id, input.details).await
+    change_tenant(
+        write,
+        Some(caller),
+        &input.id,
+        input.details,
+        TenantKind::Org,
+    )
+    .await
 }
 
 #[tokio::test]
@@ -700,6 +698,7 @@ async fn unchanged_people(fixture: &Fixture) {
                 Some(&fixture.person),
                 TENANT_ID,
                 details(&tenant.name, &tenant.slug).unwrap(),
+                TenantKind::Org,
             )
             .await
         })
@@ -1711,7 +1710,7 @@ async fn tenant_lock_races(fixture: &Fixture, other: &Fixture) -> anyhow::Result
         let alias = slug.to_owned();
         assert!(tenants_by_slug(&tx, from_ref(&alias)).await?.is_empty());
         let availability = tenant_slug_availability(&tx, &alias.try_into()?).await?;
-        assert!(!availability.available);
+        assert_eq!(availability.available, slug == "team");
     }
     let missing = "not_found.generic";
     assert!(matches!(person_by_id(&tx, TENANT_ID, PERSON_ID).await, Err(e) if e.code() == missing));
@@ -1852,7 +1851,9 @@ fn spawn_active_writer(
 async fn rename_active_tenant(state: &LibraryState) -> anyhow::Result<()> {
     let input = details(&format!("Team {}", Uuid::now_v7()), "team")?;
     state
-        .run_write(async |write| change_tenant(write, None, TENANT_ID, input).await)
+        .run_write(async |write| {
+            change_tenant(write, None, TENANT_ID, input, TenantKind::Org).await
+        })
         .await?;
     Ok(())
 }

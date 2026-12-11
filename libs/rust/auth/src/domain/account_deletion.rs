@@ -123,8 +123,12 @@ pub(super) async fn run_deletion_step(
             .await?;
         return Ok(false);
     }
-    if let Some(link) =
-        next_candidate_for(state, &change, Some(account.namespace_tenant_id)).await?
+    if let Some(link) = next_candidate_for(
+        state.database.connection(),
+        &change,
+        Some(account.namespace_tenant_id),
+    )
+    .await?
     {
         context
             .step(write_tenant(

@@ -291,7 +291,7 @@ async fn seed_cleanup_expiry_rows(auth: &AuthState, cleanup_at: SystemTime) -> R
     let expiry = timestamp_from(cleanup_at)?;
     let bearer = log_in(auth).await?;
     let client = register_client(auth, "Expiry Client").await?;
-    let code = approve_code(auth, &client, &bearer, Some("Expiry Agent")).await?;
+    let code = approve_code(auth, &client, &bearer).await?;
     let device = request_device(auth).await?;
     let session = sign_in_session(auth).await?;
     let replaced = session["refresh_token"].as_str().unwrap().to_owned();

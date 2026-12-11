@@ -15,6 +15,8 @@ use crate::helpers::{Fixture, users_file_builder, write_users_file};
 use crate::listeners::{configure, request, request_headers, serve};
 use crate::writes::promote_admin;
 
+use crate::helpers::sign_in_config;
+
 const WEB_BASE: &str = "https://lorebay.test:8443/web";
 const ADMIN: &[&str] = &[
     "read_tenant",
@@ -83,7 +85,7 @@ async fn namespace_read_returns_host_permissions_and_canonical_address() {
     let policy = Arc::new(NamespacePolicy::default());
     let (serving, (_, internal, _)) =
         serve(users_file_builder(fixture.config.clone()).caller_policy(policy.clone())).await;
-    let token = sign_in(internal).await;
+    let token = sign_in(&fixture).await;
     let people = get(internal, "/v1/namespaces/team/people", &token).await;
     let alice = people["items"]
         .as_array()
@@ -127,20 +129,14 @@ async fn namespace_read_returns_host_permissions_and_canonical_address() {
     assert_eq!(body(&refusal)["detail"], "This namespace read is refused.");
     serving.abort();
     let _ = serving.await;
-    assert_retained_slug(&fixture, policy, &token, &answer).await;
+    assert_renamed_slug(&fixture, policy, &token, &answer).await;
     fixture.close().await;
 }
 
-async fn sign_in(address: SocketAddr) -> String {
-    let response = request(
-        address,
-        "POST",
-        "/v1/sign-in",
-        &json!({"username":"alice","password":"test-password"}).to_string(),
-    )
-    .await;
-    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
-    body(&response)["access_token"].as_str().unwrap().to_owned()
+async fn sign_in(fixture: &Fixture) -> String {
+    sign_in_config(fixture.config.clone(), "alice")
+        .await
+        .unwrap()
 }
 
 async fn get(address: SocketAddr, path: &str, token: &str) -> Value {
@@ -179,7 +175,7 @@ fn assert_namespace(answer: &Value, slug: &str, expected: &[&str]) {
     assert_eq!(actual, expected);
 }
 
-async fn assert_retained_slug(
+async fn assert_renamed_slug(
     fixture: &Fixture,
     policy: Arc<NamespacePolicy>,
     token: &str,
@@ -189,11 +185,18 @@ async fn assert_retained_slug(
     config.org.slug = Some("acme".into());
     policy.refused.store(false, Ordering::SeqCst);
     let (serving, (_, internal, _)) = serve(users_file_builder(config).caller_policy(policy)).await;
-    let retained = get(internal, "/v1/namespaces/team", token).await;
+    let old = request_headers(
+        internal,
+        "GET",
+        "/v1/namespaces/team",
+        "",
+        &format!("Authorization: Bearer {token}\r\n"),
+    )
+    .await;
+    assert!(old.starts_with("HTTP/1.1 404"), "{old}");
     let current = get(internal, "/v1/namespaces/acme", token).await;
-    assert_namespace(&retained, "acme", NARROWED);
-    assert_eq!(retained, current);
-    assert_eq!(retained["id"], original["id"]);
+    assert_namespace(&current, "acme", NARROWED);
+    assert_eq!(current["id"], original["id"]);
     serving.abort();
     let _ = serving.await;
 }

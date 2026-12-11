@@ -11,18 +11,15 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
-use axum::Router;
-use axum::body::{Body, to_bytes};
-use axum::http::{Extensions, HeaderMap, Method, Request, StatusCode};
+use axum::http::{Extensions, HeaderMap, Method, StatusCode};
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
-use lorebay_auth::{Config as IdentityConfig, UsersFileAccountMap, hash_password};
+use lorebay_auth::{AuthState, Config as IdentityConfig, UsersFileAccountMap, hash_password};
 use lorebay_core::{
     Caller, CallerPolicy, CallerResolver, DatabaseTransactions, LibraryInterfaces, LibrarySettings,
     LibraryState, NewTenant, OperationWriteRecord, WriteRecord, WriteScope, create_tenant,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read};
-use lorebay_http::ClientIp;
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode};
 use lorebay_server::{Server, ServerBuilder, ServerCommand, ServerConfig};
 use lorebay_testkit::database::{PostgresDatabase, SqliteFile, postgres, sqlite};
@@ -38,7 +35,6 @@ use tokio::runtime::Builder;
 use tokio::sync::{Notify, oneshot};
 use tokio::task::yield_now;
 use tokio::time::timeout;
-use tower::ServiceExt;
 use tracing::field::{Field, Visit};
 use tracing::instrument::WithSubscriber;
 use tracing::span::{Attributes, Id};
@@ -47,6 +43,11 @@ use tracing_subscriber::Layer;
 use tracing_subscriber::layer::{Context as LayerContext, SubscriberExt};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
+
+use crate::auth_boundary::{
+    SESSION_DEVICE, credential_body, credential_request, credential_request_with_device,
+    mounted_body, mounted_request,
+};
 
 pub type ListenerAddresses = (Option<SocketAddr>, SocketAddr, Option<SocketAddr>);
 
@@ -149,26 +150,138 @@ pub fn users_file_builder(config: ServerConfig) -> ServerBuilder {
     }
 }
 
-pub async fn sign_in_with(router: &Router, path: &str, username: &str) -> Result<String> {
-    let body = json!({"username": username, "password": "test-password"});
-    let request = Request::builder()
-        .method(Method::POST)
-        .uri(path)
-        .extension("127.0.0.1:12345".parse::<SocketAddr>().unwrap())
-        .extension(ClientIp([127, 0, 0, 1].into()))
-        .header("content-type", "application/json")
-        .body(Body::from(body.to_string()))?;
-    let response = router.clone().oneshot(request).await?;
-    anyhow::ensure!(
-        response.status() == StatusCode::OK,
-        "sign-in failed with {}",
-        response.status()
-    );
-    let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await?)?;
-    Ok(body["access_token"]
+pub async fn sign_in_with(auth: &AuthState, username: &str) -> Result<String> {
+    let tokens = cli_credentials(auth, username).await?;
+    Ok(tokens["access_token"]
         .as_str()
         .context("missing access token")?
         .to_owned())
+}
+
+pub async fn cli_credentials(auth: &AuthState, username: &str) -> Result<Value> {
+    let session = credential_body(
+        credential_request_with_device(
+            auth,
+            (
+                Method::POST,
+                "/me/sessions",
+                json!({"method":"password","login":username,"password":"test-password"}),
+                None,
+            ),
+            Some(SESSION_DEVICE),
+        )
+        .await?,
+        StatusCode::CREATED,
+    )
+    .await?;
+    let bearer = session["access_token"]
+        .as_str()
+        .context("missing browser token")?;
+    let codes = credential_body(
+        credential_request(
+            auth,
+            (
+                Method::POST,
+                "/oauth/device",
+                json!({"client_id":"lorebay-cli"}),
+                None,
+            ),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    let user_code = codes["user_code"].as_str().context("missing user code")?;
+    credential_body(
+        credential_request(
+            auth,
+            (
+                Method::POST,
+                &format!("/me/device-requests/{user_code}"),
+                json!({"decision":"confirm"}),
+                Some(bearer),
+            ),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    credential_body(credential_request(auth, (Method::POST, "/oauth/token",
+        json!({"grant_type":"urn:ietf:params:oauth:grant-type:device_code","client_id":"lorebay-cli",
+            "device_code":codes["device_code"]}), None)).await?, StatusCode::OK).await
+}
+
+pub async fn network_cli_credentials(public: SocketAddr, internal: SocketAddr) -> Value {
+    let session = mounted_body(&mounted_request(internal, ("POST", "/v1/me/sessions", None,
+        &format!("Content-Type: application/json\r\nLorebay-Device: {SESSION_DEVICE}\r\nLorebay-Client-Address: 127.0.0.1\r\n"),
+        r#"{"method":"password","login":"alice","password":"test-password"}"#)).await, 201);
+    let form_header = "Content-Type: application/x-www-form-urlencoded\r\n";
+    let codes = mounted_body(
+        &mounted_request(
+            public,
+            (
+                "POST",
+                "/api/oauth/device",
+                None,
+                form_header,
+                "client_id=lorebay-cli",
+            ),
+        )
+        .await,
+        200,
+    );
+    mounted_body(
+        &mounted_request(
+            internal,
+            (
+                "POST",
+                &format!(
+                    "/v1/me/device-requests/{}",
+                    codes["user_code"].as_str().unwrap()
+                ),
+                session["access_token"].as_str(),
+                "Content-Type: application/json\r\nLorebay-Client-Address: 127.0.0.1\r\n",
+                r#"{"decision":"confirm"}"#,
+            ),
+        )
+        .await,
+        200,
+    );
+    let form = format!(
+        "grant_type=urn:ietf:params:oauth:grant-type:device_code&client_id=lorebay-cli&device_code={}",
+        codes["device_code"].as_str().unwrap()
+    );
+    mounted_body(
+        &mounted_request(
+            public,
+            ("POST", "/api/oauth/token", None, form_header, &form),
+        )
+        .await,
+        200,
+    )
+}
+
+pub async fn sign_in_config(mut config: ServerConfig, username: &str) -> Result<String> {
+    config.listen_address = "127.0.0.1:0".parse()?;
+    config.internal_listen_address = Some("127.0.0.1:0".parse()?);
+    config.render_listen_address = Some("127.0.0.1:0".parse()?);
+    let role = config.roles[0];
+    let (send, receive) = oneshot::channel();
+    let builder = users_file_builder(config).jobs(vec![host_job(
+        "host.credentials",
+        role,
+        3,
+        move |context| {
+            let _ = send.send(lorebay_auth::state(context.parts())?);
+            Ok(())
+        },
+    )]);
+    let serving = tokio::spawn(builder.command(ServerCommand::Serve).run());
+    let auth = receive.await?;
+    let result = sign_in_with(&auth, username).await;
+    serving.abort();
+    let _ = serving.await;
+    result
 }
 
 pub async fn sign_in(fixture: &mut Fixture) -> String {
@@ -178,10 +291,7 @@ pub async fn sign_in(fixture: &mut Fixture) -> String {
         "release-users.json",
         &["alice"],
     ));
-    let router = users_file_builder(config).build().await.unwrap();
-    sign_in_with(&router, "/api/v1/sign-in", "alice")
-        .await
-        .unwrap()
+    sign_in_config(config, "alice").await.unwrap()
 }
 
 pub struct TestUsersFileAccountMap;

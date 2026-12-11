@@ -9,7 +9,7 @@ use lorebay_server::Server;
 use serde_json::{Value, json};
 
 use helpers::Fixture;
-use listeners::{configure, request, serve};
+use listeners::{configure, request, request_headers, serve};
 
 const CONNECT_RETRY_DELAY: Duration = Duration::from_millis(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
@@ -37,13 +37,14 @@ async fn bare_builder_serves_a_working_server() {
     configure(&mut fixture.config);
     let config = fixture.config.clone();
     let builder = Server::builder(config);
-    let (serving, (public, _, _)) = serve(builder).await;
+    let (serving, (public, internal, _)) = serve(builder).await;
     let address = public.unwrap();
-    let response = request(
-        address,
+    let response = request_headers(
+        internal,
         "POST",
-        "/api/v1/sign-in",
-        r#"{"username":"unknown","password":"incorrect"}"#,
+        "/v1/me/sessions",
+        r#"{"method":"password","login":"unknown","password":"incorrect"}"#,
+        "Lorebay-Device: AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\r\n",
     )
     .await;
     let ready = request(address, "GET", "/readyz", "").await;

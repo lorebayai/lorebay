@@ -1,7 +1,7 @@
 use axum::extract::{Request, State};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
-use lorebay_http::{ClientIp, ListenerKind};
+use lorebay_http::ListenerKind;
 use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
@@ -9,17 +9,9 @@ use typed_builder::TypedBuilder;
 use super::people::OutcomeResponse;
 use crate::AuthState;
 use crate::domain::caller::VerifiedCaller;
-use crate::domain::person_sign_in::{self, LoginError, RefreshListener, Tokens};
+use crate::domain::person_sign_in::{self, RefreshListener, Tokens};
 use crate::oauth::no_store_headers;
 use crate::problem::{AuthProblem, read_json, require_non_empty};
-
-#[derive(Clone, Debug, Deserialize, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-#[serde(deny_unknown_fields)]
-pub(crate) struct LoginRequest {
-    username: String,
-    password: Secret<String>,
-}
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -46,36 +38,6 @@ impl From<Tokens> for TokenResponse {
             .expires_in(tokens.expires_in)
             .build()
     }
-}
-
-impl LoginRequest {
-    fn validate(&self) -> Result<(), AuthProblem> {
-        require_non_empty("username", &self.username)?;
-        require_non_empty("password", self.password.expose())?;
-        Ok(())
-    }
-}
-
-pub(crate) async fn log_in(
-    State(state): State<AuthState>,
-    Extension(ClientIp(address)): Extension<ClientIp>,
-    request: Request,
-) -> Result<Response, AuthProblem> {
-    let request: LoginRequest = read_json(request, &state).await?;
-    request.validate()?;
-    let tokens = person_sign_in::log_in(
-        &state,
-        &state.database,
-        address,
-        request.username,
-        request.password,
-    )
-    .await
-    .map_err(|error| match error {
-        LoginError::Unauthorized => AuthProblem::sign_in_failed(),
-        other => AuthProblem::from(other),
-    })?;
-    Ok((no_store_headers(), Json(TokenResponse::from(tokens))).into_response())
 }
 
 pub(crate) async fn refresh(

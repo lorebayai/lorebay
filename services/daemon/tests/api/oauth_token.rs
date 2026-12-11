@@ -2,31 +2,24 @@ use std::time::Duration;
 
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
-use tokio::time::{sleep, timeout};
-use url::Url;
+use tokio::time::sleep;
 use uuid::Uuid;
 
 use crate::helpers::{
-    PKCE_VERIFIER, REDIRECT_URI, Server, Settings, agents_path, api, assert_taken, decode_claims,
-    oauth,
+    PKCE_VERIFIER, REDIRECT_URI, Server, Settings, agents_path, api, decode_claims, oauth,
 };
 
 mod postgres;
 
 const AGENT_NAME: &str = "Build agent";
-const PKCE_CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 const CLI_CLIENT: &str = "lorebay-cli";
 const RENEWAL_WAIT: Duration = Duration::from_millis(1800);
-
-fn decision_path() -> String {
-    api("/authorization-decision")
-}
 
 #[tokio::test]
 async fn exchange_code_returns_access_and_refresh_tokens() {
     let server = Server::start().await;
     let client = server.register_client("Example client").await;
-    let code = server.approve_code(&client, Some("Build agent")).await;
+    let code = server.approve_code(&client).await;
     let grant = server.exchange_code(&client, &code).await;
     assert_eq!(grant.headers()["cache-control"], "no-store");
     assert_eq!(grant.headers()["pragma"], "no-cache");
@@ -60,7 +53,7 @@ async fn exchange_code_returns_access_and_refresh_tokens() {
 async fn exchange_code_fails_when_code_verifier_does_not_match() {
     let server = Server::start().await;
     let client = server.register_client("Example client").await;
-    let code = server.approve_code(&client, None).await;
+    let code = server.approve_code(&client).await;
     let mut form = exchange_form(&client, &code);
     form[4].1 = "wrong-verifier-that-is-still-valid-and-long-enough";
     assert_oauth_error(server.token_request(&form).await, "invalid_grant").await;
@@ -72,7 +65,7 @@ async fn exchange_code_fails_when_code_verifier_does_not_match() {
 async fn exchange_code_fails_when_code_was_already_exchanged() {
     let server = Server::start().await;
     let client = server.register_client("Example client").await;
-    let code = server.approve_code(&client, None).await;
+    let code = server.approve_code(&client).await;
     let (first, second) = tokio::join!(
         server.exchange_code(&client, &code),
         server.exchange_code(&client, &code),
@@ -92,12 +85,12 @@ async fn exchange_code_fails_when_code_was_already_exchanged() {
 async fn exchange_code_fails_when_code_is_expired() {
     let server = Server::start().await;
     let client = server.register_client("Example client").await;
-    let code = server.approve_code(&client, None).await;
+    let code = server.approve_code(&client).await;
     server
         .expire_oauth_credential("oauth_code", "expires_at")
         .await;
     assert_oauth_error(server.exchange_code(&client, &code).await, "invalid_grant").await;
-    let fresh_code = server.approve_code(&client, None).await;
+    let fresh_code = server.approve_code(&client).await;
     assert_tokens(server.exchange_code(&client, &fresh_code).await).await;
     server.stop().await;
 }
@@ -106,7 +99,7 @@ async fn exchange_code_fails_when_code_is_expired() {
 async fn exchange_code_fails_when_redirect_uri_differs() {
     let server = Server::start().await;
     let client = server.register_client("Example client").await;
-    let code = server.approve_code(&client, None).await;
+    let code = server.approve_code(&client).await;
     let mut form = exchange_form(&client, &code);
     form[3].1 = "http://127.0.0.1:46138/callback";
     assert_oauth_error(server.token_request(&form).await, "invalid_grant").await;
@@ -117,10 +110,10 @@ async fn exchange_code_fails_when_redirect_uri_differs() {
 #[tokio::test]
 async fn exchange_code_fails_when_agent_name_was_taken_after_consent() {
     let server = Server::start().await;
-    let first = server.register_client("First client").await;
-    let second = server.register_client("Second client").await;
-    let first_code = server.approve_code(&first, Some("Build agent")).await;
-    let second_code = server.approve_code(&second, Some("Build agent")).await;
+    let first = server.register_client(AGENT_NAME).await;
+    let second = server.register_client(AGENT_NAME).await;
+    let first_code = server.approve_code(&first).await;
+    let second_code = server.approve_code(&second).await;
     let tokens = assert_tokens(server.exchange_code(&first, &first_code).await).await;
     assert_oauth_error(
         server.exchange_code(&second, &second_code).await,
@@ -143,12 +136,7 @@ async fn exchange_code_fails_when_persisted_agent_name_is_too_long() {
     let person = server.tokens().await;
     let client = server.register_client(AGENT_NAME).await;
     let ordinary_code = server
-        .approve_code_for(
-            &client,
-            Some("Pending"),
-            person["access_token"].as_str().unwrap(),
-            None,
-        )
+        .approve_code_for(&client, person["access_token"].as_str().unwrap(), None)
         .await;
     server
         .set_oauth_code_agent_name(&ordinary_code, &"P".repeat(101))
@@ -160,23 +148,6 @@ async fn exchange_code_fails_when_persisted_agent_name_is_too_long() {
     .await;
     assert_eq!(server.agent_names(&person).await, Vec::<String>::new());
 
-    let old = server.authorize_agent(AGENT_NAME).await;
-    let replace_client = server.register_client(AGENT_NAME).await;
-    let replace_code = replacement_code(&server, &replace_client, &person).await;
-    let legacy_name = "R".repeat(101);
-    server
-        .set_agent_sign_in_name(AGENT_NAME, &legacy_name)
-        .await;
-    server
-        .set_oauth_code_agent_name(&replace_code, &legacy_name)
-        .await;
-    assert_oauth_error(
-        server.exchange_code(&replace_client, &replace_code).await,
-        "invalid_grant",
-    )
-    .await;
-    assert_eq!(server.agent_names(&person).await, vec![legacy_name]);
-    assert_live(&server, &old.client_id, &old.tokens).await;
     server.stop().await;
 }
 
@@ -185,7 +156,7 @@ async fn exchange_code_fails_when_client_differs() {
     let server = Server::start().await;
     let client = server.register_client("Example client").await;
     let other = server.register_client("Other client").await;
-    let code = server.approve_code(&client, None).await;
+    let code = server.approve_code(&client).await;
     for wrong_client in [other.as_str(), CLI_CLIENT, "unknown-client"] {
         assert_oauth_error(
             server.exchange_code(wrong_client, &code).await,
@@ -194,147 +165,6 @@ async fn exchange_code_fails_when_client_differs() {
         .await;
     }
     assert_tokens(server.exchange_code(&client, &code).await).await;
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn exchange_code_replaces_old_agent_sign_in_when_person_chose_to_replace() {
-    let server = Server::start().await;
-    let old = server.authorize_agent(AGENT_NAME).await;
-    let client = server.register_client(AGENT_NAME).await;
-    let person = server.tokens().await;
-    let code = replacement_code(&server, &client, &person).await;
-    let old_tokens = assert_tokens(
-        server
-            .refresh_oauth(
-                &old.client_id,
-                old.tokens["refresh_token"].as_str().unwrap(),
-            )
-            .await,
-    )
-    .await;
-    let new = assert_tokens(server.exchange_code(&client, &code).await).await;
-    assert_ne!(new["access_token"], old_tokens["access_token"]);
-    assert_oauth_error(
-        server
-            .refresh_oauth(
-                &old.client_id,
-                old_tokens["refresh_token"].as_str().unwrap(),
-            )
-            .await,
-        "invalid_grant",
-    )
-    .await;
-    assert_tokens(
-        server
-            .refresh_oauth(&client, new["refresh_token"].as_str().unwrap())
-            .await,
-    )
-    .await;
-    assert_taken(submit(&server, decision(&server, &client), &person).await).await;
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn exchange_code_preserves_old_agent_sign_in_when_replacement_verifier_is_wrong() {
-    let server = Server::start().await;
-    let old = server.authorize_agent(AGENT_NAME).await;
-    let client = server.register_client(AGENT_NAME).await;
-    let person = server.tokens().await;
-    let code = replacement_code(&server, &client, &person).await;
-    assert_oauth_error(
-        server
-            .token_request(&[
-                ("grant_type", "authorization_code"),
-                ("client_id", &client),
-                ("code", &code),
-                ("redirect_uri", REDIRECT_URI),
-                ("code_verifier", &PKCE_VERIFIER.repeat(2)),
-            ])
-            .await,
-        "invalid_grant",
-    )
-    .await;
-    assert_tokens(
-        server
-            .refresh_oauth(
-                &old.client_id,
-                old.tokens["refresh_token"].as_str().unwrap(),
-            )
-            .await,
-    )
-    .await;
-    assert_tokens(server.exchange_code(&client, &code).await).await;
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn exchange_code_fails_when_replacement_target_was_already_replaced() {
-    let server = Server::start().await;
-    server.authorize_agent(AGENT_NAME).await;
-    let client = server.register_client(AGENT_NAME).await;
-    let person = server.tokens().await;
-    let first = replacement_code(&server, &client, &person).await;
-    let second = replacement_code(&server, &client, &person).await;
-    let tokens = assert_tokens(server.exchange_code(&client, &first).await).await;
-    assert_oauth_error(
-        server.exchange_code(&client, &second).await,
-        "invalid_grant",
-    )
-    .await;
-    assert_tokens(
-        server
-            .refresh_oauth(&client, tokens["refresh_token"].as_str().unwrap())
-            .await,
-    )
-    .await;
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn exchange_code_succeeds_when_replaced_agent_sign_in_was_removed() {
-    let server = Server::configured(|config| {
-        config["credential_cleanup_interval_seconds"] = json!(1);
-    })
-    .await;
-    let old = server.authorize_agent(AGENT_NAME).await;
-    let person = server.tokens().await;
-    let client = server.register_client(AGENT_NAME).await;
-    let code = replacement_code(&server, &client, &person).await;
-    server
-        .expire_oauth_credential("agent_sign_in", "refresh_expires_at")
-        .await;
-    timeout(Duration::from_secs(5), async {
-        loop {
-            let response = submit(&server, decision(&server, &client), &person).await;
-            if response.status() == StatusCode::OK {
-                approved_code(response).await;
-                break;
-            }
-            assert_taken(response).await;
-            sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .unwrap();
-    let new = assert_tokens(server.exchange_code(&client, &code).await).await;
-    assert_oauth_error(
-        server
-            .refresh_oauth(
-                &old.client_id,
-                old.tokens["refresh_token"].as_str().unwrap(),
-            )
-            .await,
-        "invalid_grant",
-    )
-    .await;
-    assert_tokens(
-        server
-            .refresh_oauth(&client, new["refresh_token"].as_str().unwrap())
-            .await,
-    )
-    .await;
-    assert_taken(submit(&server, decision(&server, &client), &person).await).await;
     server.stop().await;
 }
 
@@ -411,9 +241,7 @@ async fn refresh_token_ends_agent_sign_in_when_refresh_token_was_already_exchang
             "invalid_grant",
         )
         .await;
-        let code = server
-            .approve_code(&agent.client_id, Some("Build agent"))
-            .await;
+        let code = server.approve_code(&agent.client_id).await;
         tokens = assert_tokens(server.exchange_code(&agent.client_id, &code).await).await;
         assert_ne!(claims(&tokens)["sid"], claims(&refreshed)["sid"]);
     }
@@ -600,7 +428,7 @@ async fn refresh_token_fails_when_person_sign_in_is_expired() {
 async fn token_grants_fail_when_resource_is_not_lorebay() {
     let server = Server::start().await;
     let client = server.register_client("Example client").await;
-    let code = server.approve_code(&client, None).await;
+    let code = server.approve_code(&client).await;
     let nobody = format!("{}/nobody", server.mcp_resource);
     let team = format!("{}/team", server.mcp_resource);
     let mut form = exchange_form(&client, &code);
@@ -612,8 +440,9 @@ async fn token_grants_fail_when_resource_is_not_lorebay() {
     let issuer = format!("http://{}/api", server.address);
     form.push(("resource", &issuer));
     let tokens = assert_tokens(server.token_request(&form).await).await;
-    let team_code = server.approve_code(&client, Some("Team resource")).await;
-    let mut team_form = exchange_form(&client, &team_code);
+    let team_client = server.register_client("Team resource").await;
+    let team_code = server.approve_code(&team_client).await;
+    let mut team_form = exchange_form(&team_client, &team_code);
     team_form.push(("resource", &team));
     let team_tokens = assert_tokens(server.token_request(&team_form).await).await;
     let mut refresh = vec![
@@ -643,7 +472,7 @@ async fn token_grants_fail_when_resource_is_not_lorebay() {
         server
             .token_request(&[
                 ("grant_type", "refresh_token"),
-                ("client_id", &client),
+                ("client_id", &team_client),
                 (
                     "refresh_token",
                     team_tokens["refresh_token"].as_str().unwrap(),
@@ -653,7 +482,8 @@ async fn token_grants_fail_when_resource_is_not_lorebay() {
             .await,
     )
     .await;
-    assert_mismatched_namespace_token_grant(&server, &client).await;
+    let scoped = server.register_client("Scoped").await;
+    assert_mismatched_namespace_token_grant(&server, &scoped).await;
     server.stop().await;
 }
 
@@ -663,7 +493,7 @@ async fn assert_mismatched_namespace_token_grant(server: &Server, client: &str) 
     let team = format!("{}/team", server.mcp_resource);
     let personal = format!("{}/alice", server.mcp_resource);
     let code = server
-        .approve_code_for(client, Some("Scoped"), person_token, Some(&team))
+        .approve_code_for(client, person_token, Some(&team))
         .await;
     let mut mismatch_code = exchange_form(client, &code);
     mismatch_code.push(("resource", &personal));
@@ -841,7 +671,7 @@ async fn poll_device(server: &Server, device_code: &str, resource: Option<&str>)
 async fn exchange_code_fails_when_required_parameters_are_invalid() {
     let server = Server::start().await;
     let client = server.register_client("Example client").await;
-    let code = server.approve_code(&client, None).await;
+    let code = server.approve_code(&client).await;
     for field in 0..5 {
         let mut form = exchange_form(&client, &code);
         form.remove(field);
@@ -935,42 +765,6 @@ async fn assert_person(server: &Server, tokens: &Value) {
     assert_eq!(response.status(), StatusCode::OK);
 }
 
-fn decision(server: &Server, client_id: &str) -> Value {
-    json!({"client_id": client_id, "redirect_uri": REDIRECT_URI,
-        "response_type": "code", "code_challenge": PKCE_CHALLENGE,
-        "code_challenge_method": "S256", "decision": "approve",
-        "resource": format!("{}/team", server.mcp_resource)})
-}
-
-async fn submit(server: &Server, input: Value, person: &Value) -> Response {
-    server
-        .json(
-            Method::POST,
-            &decision_path(),
-            input,
-            person["access_token"].as_str(),
-        )
-        .await
-}
-
-async fn approved_code(response: Response) -> String {
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = response.json::<Value>().await.unwrap();
-    Url::parse(body["redirect_url"].as_str().unwrap())
-        .unwrap()
-        .query_pairs()
-        .find(|(key, _)| key == "code")
-        .unwrap()
-        .1
-        .into_owned()
-}
-
-pub async fn replacement_code(server: &Server, client: &str, person: &Value) -> String {
-    let mut input = decision(server, client);
-    input["replace_existing"] = json!(true);
-    approved_code(submit(server, input, person).await).await
-}
-
 #[tokio::test]
 async fn refresh_token_ends_agent_sign_in_when_older_replaced_refresh_token_is_presented() {
     let server = Server::start().await;
@@ -989,9 +783,7 @@ async fn refresh_token_ends_agent_sign_in_when_older_replaced_refresh_token_is_p
     .await;
     assert_ended(&server, &agent.client_id, &newest).await;
     assert_live(&server, &independent.client_id, &independent.tokens).await;
-    let code = server
-        .approve_code(&agent.client_id, Some(AGENT_NAME))
-        .await;
+    let code = server.approve_code(&agent.client_id).await;
     assert_tokens(server.exchange_code(&agent.client_id, &code).await).await;
     server.stop().await;
 }
@@ -1057,9 +849,7 @@ async fn refresh_person_sign_in_ends_agent_sign_in_when_replaced_refresh_token_i
     let server = Server::restart(directory).await;
     assert_ended(&server, &agent.client_id, &newest).await;
     assert_live(&server, &independent.client_id, &independent.tokens).await;
-    let code = server
-        .approve_code(&agent.client_id, Some(AGENT_NAME))
-        .await;
+    let code = server.approve_code(&agent.client_id).await;
     assert_tokens(server.exchange_code(&agent.client_id, &code).await).await;
     server.stop().await;
 }
@@ -1125,13 +915,13 @@ async fn refresh_token_fails_without_ending_person_sign_in_when_replaced_refresh
 async fn exchange_code_ends_agent_sign_in_when_code_was_already_exchanged() {
     let server = Server::start().await;
     let client = server.register_client(AGENT_NAME).await;
-    let code = server.approve_code(&client, Some(AGENT_NAME)).await;
+    let code = server.approve_code(&client).await;
     let original = assert_tokens(server.exchange_code(&client, &code).await).await;
     let newest = refresh_twice(&server, &client, &original).await;
     assert_oauth_error(server.exchange_code(&client, &code).await, "invalid_grant").await;
     assert_ended(&server, &client, &original).await;
     assert_ended(&server, &client, &newest).await;
-    let fresh_code = server.approve_code(&client, Some(AGENT_NAME)).await;
+    let fresh_code = server.approve_code(&client).await;
     let fresh = assert_tokens(server.exchange_code(&client, &fresh_code).await).await;
     assert_oauth_error(server.exchange_code(&client, &code).await, "invalid_grant").await;
     assert_live(&server, &client, &fresh).await;
@@ -1142,7 +932,7 @@ async fn exchange_code_ends_agent_sign_in_when_code_was_already_exchanged() {
 async fn exchange_code_keeps_agent_sign_in_when_replay_verifier_is_wrong() {
     let server = Server::start().await;
     let client = server.register_client(AGENT_NAME).await;
-    let code = server.approve_code(&client, None).await;
+    let code = server.approve_code(&client).await;
     let tokens = assert_tokens(server.exchange_code(&client, &code).await).await;
     let mut form = exchange_form(&client, &code);
     form[4].1 = "wrong-verifier-that-is-still-valid-and-long-enough";
@@ -1156,7 +946,7 @@ async fn exchange_code_keeps_agent_sign_in_when_replay_binding_differs() {
     let server = Server::start().await;
     let client = server.register_client(AGENT_NAME).await;
     let other = server.register_client("Other client").await;
-    let code = server.approve_code(&client, None).await;
+    let code = server.approve_code(&client).await;
     let tokens = assert_tokens(server.exchange_code(&client, &code).await).await;
     for (field, value) in [
         (1, other.as_str()),
@@ -1175,7 +965,7 @@ async fn exchange_code_keeps_agent_sign_in_when_replay_binding_differs() {
 async fn exchange_code_keeps_agent_sign_in_when_exchanged_code_has_expired() {
     let server = Server::start().await;
     let client = server.register_client(AGENT_NAME).await;
-    let code = server.approve_code(&client, None).await;
+    let code = server.approve_code(&client).await;
     let tokens = assert_tokens(server.exchange_code(&client, &code).await).await;
     server
         .expire_oauth_credential("oauth_code", "expires_at")

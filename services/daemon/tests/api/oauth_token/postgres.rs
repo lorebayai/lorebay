@@ -16,7 +16,7 @@ async fn exchange_code_refuses_reuse_when_postgres_requests_contend() {
         return;
     }
     let agent_client = server.register_client("Contention").await;
-    let code = server.approve_code(&agent_client, Some("Contention")).await;
+    let code = server.approve_code(&agent_client).await;
     let transaction = database.begin().await.unwrap();
     transaction
         .query_one(

@@ -147,6 +147,7 @@ pub async fn change_tenant(
     caller: Option<&Caller>,
     tenant_id: &str,
     input: TenantDetails,
+    kind: TenantKind,
 ) -> Result<Tenant, TenantError> {
     begin_tenant_write(write, caller, WriteOperation::ChangeTenant).await?;
     if let Some(caller) = caller {
@@ -176,11 +177,13 @@ pub async fn change_tenant(
             .lock(&input.slug.0)
             .await?;
         claim_slug(write.transaction(), &input.slug.0, &tenant.id.to_string()).await?;
-        TenantSlugRepository::builder()
+        let slugs = TenantSlugRepository::builder()
             .connection(write.transaction())
-            .build()
-            .retain(&tenant.slug, &tenant.id.to_string(), now_millis()?)
-            .await?;
+            .build();
+        match kind {
+            TenantKind::Org => slugs.delete_slug(&tenant.slug, tenant_id).await?,
+            TenantKind::Personal => slugs.retain(&tenant.slug, tenant_id, now_millis()?).await?,
+        }
     }
     let mut model = tenant.into_active_model();
     model.name = Set(input.name);
@@ -192,6 +195,19 @@ pub async fn change_tenant(
         vec![object_refs("tenant", tenant.id, None)],
     );
     Ok(tenant.into())
+}
+
+/// Releases only non-current username reservations; the caller holds the Personal tenant lock.
+pub async fn release_tenant_slug_reservations(
+    transaction: &DatabaseTransaction,
+    tenant: &Tenant,
+) -> Result<(), TenantError> {
+    TenantSlugRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_reservations(&tenant.id, &tenant.slug)
+        .await?;
+    Ok(())
 }
 
 /// The Host authorizes deletion and resolves the target tenant's `kind`; `caller` supplies attribution only.
@@ -362,7 +378,7 @@ pub async fn tenants_without_creator(
         .collect())
 }
 
-/// Keys are the requested slugs, including retained aliases; missing slugs are omitted.
+/// Keys are current slugs; missing or retired slugs are omitted.
 pub async fn tenants_by_slug(
     transaction: &DatabaseTransaction,
     slugs: &[String],
@@ -388,6 +404,7 @@ pub async fn tenants_by_slug(
         .filter_map(|mapping| {
             tenants
                 .get(&mapping.tenant_id.to_string())
+                .filter(|tenant| tenant.slug == mapping.slug)
                 .cloned()
                 .map(|tenant| (mapping.slug, tenant))
         })

@@ -19,7 +19,6 @@ pub struct Model {
     #[sea_orm(column_type = "Text")]
     pub agent_name: String,
     pub posts: Option<bool>,
-    pub replaces_sign_in_id: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
     pub expires_at: DateTimeWithTimeZone,
     pub exchanged_at: Option<DateTimeWithTimeZone>,
@@ -43,15 +42,7 @@ pub enum Relation {
         on_update = "NoAction",
         on_delete = "SetNull"
     )]
-    AgentSignIn2,
-    #[sea_orm(
-        belongs_to = "super::agent_sign_in::Entity",
-        from = "Column::ReplacesSignInId",
-        to = "super::agent_sign_in::Column::Id",
-        on_update = "NoAction",
-        on_delete = "SetNull"
-    )]
-    AgentSignIn1,
+    AgentSignIn,
     #[sea_orm(
         belongs_to = "super::oauth_client::Entity",
         from = "Column::OauthClientId",
@@ -65,6 +56,12 @@ pub enum Relation {
 impl Related<super::account::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Account.def()
+    }
+}
+
+impl Related<super::agent_sign_in::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::AgentSignIn.def()
     }
 }
 

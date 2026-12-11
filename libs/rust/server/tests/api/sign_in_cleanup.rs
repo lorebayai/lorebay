@@ -23,19 +23,21 @@ use tracing::Dispatch;
 use tracing::instrument::WithSubscriber;
 use tracing::subscriber::NoSubscriber;
 use typed_builder::TypedBuilder;
-use url::Url;
+use url::{Url, form_urlencoded};
 use uuid::Uuid;
 
 use crate::auth_boundary::{
-    CREDENTIAL_CHALLENGE, CREDENTIAL_REDIRECT, CREDENTIAL_VERIFIER, PASSWORD, PEOPLE,
-    credential_authorization, credential_body, credential_holder, credential_observer,
-    credential_request, credential_tables, hold_row, log_in, with_auth,
+    CREDENTIAL_REDIRECT, CREDENTIAL_VERIFIER, PEOPLE, credential_authorization, credential_body,
+    credential_holder, credential_observer, credential_request, credential_tables, hold_row,
+    log_in, with_auth,
 };
 use crate::helpers::{
     Fixture, Records, TestUsersFileAccountMap, WriteBoundary, recording_library,
     wait_for_database_lock_waiters, write_users_file,
 };
 use crate::sign_in_expiry::{refresh_session, sign_in_session};
+
+use crate::helpers::cli_credentials;
 
 const BATCH_OVERFLOW_REFRESHES: usize = 105;
 const DAY: Duration = Duration::from_secs(86_400);
@@ -47,6 +49,8 @@ struct FutureRows {
     code: String,
     cli_refresh: String,
     agent_client: String,
+    code_client: String,
+    replay_client: String,
     agent_refresh: String,
     device_code: String,
     device_user_code: String,
@@ -59,7 +63,9 @@ struct FutureRows {
 
 #[tokio::test]
 async fn sign_in_cleanup_records_each_removal() {
-    let fixture = Fixture::new().await;
+    let mut fixture = Fixture::new().await;
+    fixture.config.identity.device_rate_limit = 100;
+    fixture.config.identity.device_verification_rate_limit = 100;
     with_auth(&fixture, async |mut auth, _| {
         let records = Records::default();
         auth.library = recording_library(&fixture, &auth.database, records.clone()).await?;
@@ -113,7 +119,7 @@ async fn deleted_tenant_skips_cleanup_and_keeps_referenced_client() {
         let hidden_client = seed_deleted_tenant_rows(&auth).await?;
         let live_bearer = log_in(&auth).await?;
         let live_client = register_client(&auth, "Live Cleanup Client").await?;
-        let live_code = approve_code(&auth, &live_client, &live_bearer, Some("Live Agent")).await?;
+        let live_code = approve_code(&auth, &live_client, &live_bearer).await?;
         set_time_by_hash(
             &auth,
             ("oauth_code", "code_hash", "expires_at"),
@@ -144,7 +150,14 @@ async fn deleted_tenant_skips_cleanup_and_keeps_referenced_client() {
                 .all(|record| record.scope == WriteScope::Tenant(live_tenant.to_owned()))
         );
         assert_eq!(committed.len(), 2);
-        assert!(read_auth_request(&auth, &hidden_client, &live_bearer).await?);
+        assert!(
+            read_auth_request(
+                &auth,
+                &credential_authorization(&auth, &hidden_client),
+                &live_bearer
+            )
+            .await?
+        );
         Ok(())
     })
     .await
@@ -173,7 +186,7 @@ async fn seed_deleted_tenant_rows(auth: &AuthState) -> Result<String> {
     expire_client(auth, "Hidden Client", epoch_time()?).await?;
     let del_bearer = log_in(&deleted_auth).await?;
     let mut hidden_input = credential_authorization(&deleted_auth, &hidden_client);
-    hidden_input["resource"] = json!(format!(
+    hidden_input["request"]["resource"] = json!(format!(
         "{}/deleted-org",
         auth.bases.mcp.as_str().trim_end_matches('/')
     ));
@@ -234,7 +247,7 @@ async fn seed_cleanup_rows(auth: &AuthState) -> Result<FutureRows> {
     let agent_client = register_client(auth, "Agent Client").await?;
     expire_client(auth, "Expired Unused", epoch_time()?).await?;
 
-    let (code_future, exchanged_code, exchanged_agent_access) =
+    let (code_client, code_future, replay_client, exchanged_code, exchanged_agent_access) =
         seed_code_rows(auth, &agent_client, &bearer).await?;
     let cli_refresh = seed_cli_rows(auth).await?;
     let agent_refresh = seed_agent_rows(auth, &agent_client, &bearer).await?;
@@ -251,6 +264,8 @@ async fn seed_cleanup_rows(auth: &AuthState) -> Result<FutureRows> {
         code: code_future,
         cli_refresh,
         agent_client,
+        code_client,
+        replay_client,
         agent_refresh,
         device_code,
         device_user_code,
@@ -266,14 +281,16 @@ async fn seed_code_rows(
     auth: &AuthState,
     agent_client: &str,
     bearer: &str,
-) -> Result<(String, String, String)> {
-    let code_expired = approve_code(auth, agent_client, bearer, Some("CodeExpired")).await?;
-    let code_expired_exchanged =
-        approve_code(auth, agent_client, bearer, Some("AgentExchanged")).await?;
-    exchange_code(auth, agent_client, &code_expired_exchanged).await?;
-    let code_future = approve_code(auth, agent_client, bearer, Some("CodeFuture")).await?;
-    let exchanged_code = approve_code(auth, agent_client, bearer, Some("AgentCodeReplay")).await?;
-    let exchanged_agent = exchange_code(auth, agent_client, &exchanged_code).await?;
+) -> Result<(String, String, String, String, String)> {
+    let code_expired = approve_code(auth, agent_client, bearer).await?;
+    let exchanged_client = register_client(auth, "AgentExchanged").await?;
+    let code_expired_exchanged = approve_code(auth, &exchanged_client, bearer).await?;
+    exchange_code(auth, &exchanged_client, &code_expired_exchanged).await?;
+    let code_client = register_client(auth, "CodeFuture").await?;
+    let code_future = approve_code(auth, &code_client, bearer).await?;
+    let replay_client = register_client(auth, "AgentCodeReplay").await?;
+    let exchanged_code = approve_code(auth, &replay_client, bearer).await?;
+    let exchanged_agent = exchange_code(auth, &replay_client, &exchanged_code).await?;
     for code in [&code_expired, &code_expired_exchanged] {
         set_time_by_hash(
             auth,
@@ -284,7 +301,9 @@ async fn seed_code_rows(
         .await?;
     }
     Ok((
+        code_client,
         code_future,
+        replay_client,
         exchanged_code,
         exchanged_agent["access_token"].as_str().unwrap().to_owned(),
     ))
@@ -345,11 +364,12 @@ async fn seed_batched_cli_history(auth: &AuthState) -> Result<()> {
 }
 
 async fn seed_agent_rows(auth: &AuthState, client: &str, bearer: &str) -> Result<String> {
-    let expired_code = approve_code(auth, client, bearer, Some("AgentExpired")).await?;
-    let expired_initial = exchange_code(auth, client, &expired_code).await?;
+    let expired_client = register_client(auth, "AgentExpired").await?;
+    let expired_code = approve_code(auth, &expired_client, bearer).await?;
+    let expired_initial = exchange_code(auth, &expired_client, &expired_code).await?;
     let expired = refresh_oauth(
         auth,
-        client,
+        &expired_client,
         expired_initial["refresh_token"].as_str().unwrap(),
     )
     .await?;
@@ -361,12 +381,13 @@ async fn seed_agent_rows(auth: &AuthState, client: &str, bearer: &str) -> Result
     )
     .await?;
 
-    let future_code = approve_code(auth, client, bearer, Some("AgentFuture")).await?;
+    let future_code = approve_code(auth, client, bearer).await?;
     let future = exchange_code(auth, client, &future_code).await?;
-    let hist_code = approve_code(auth, client, bearer, Some("AgentHistory")).await?;
-    let hist = exchange_code(auth, client, &hist_code).await?;
+    let hist_client = register_client(auth, "AgentHistory").await?;
+    let hist_code = approve_code(auth, &hist_client, bearer).await?;
+    let hist = exchange_code(auth, &hist_client, &hist_code).await?;
     let replaced = hist["refresh_token"].as_str().unwrap().to_owned();
-    refresh_oauth(auth, client, &replaced).await?;
+    refresh_oauth(auth, &hist_client, &replaced).await?;
     set_time_by_hash(
         auth,
         ("refresh_token_history", "token_hash", "expires_at"),
@@ -519,7 +540,7 @@ fn assert_member_records(
 }
 
 async fn assert_future_rows_work(auth: &AuthState, future: &FutureRows) -> Result<()> {
-    exchange_code(auth, &future.agent_client, &future.code).await?;
+    exchange_code(auth, &future.code_client, &future.code).await?;
     refresh_cli(auth, &future.cli_refresh).await?;
     refresh_oauth(auth, &future.agent_client, &future.agent_refresh).await?;
 
@@ -549,7 +570,14 @@ async fn assert_future_rows_work(auth: &AuthState, future: &FutureRows) -> Resul
 
     assert_code_replay_ends_agent(auth, future).await?;
 
-    assert!(read_auth_request(auth, &future.younger_client, &bearer).await?);
+    assert!(
+        read_auth_request(
+            auth,
+            &credential_authorization(auth, &future.younger_client),
+            &bearer
+        )
+        .await?
+    );
     Ok(())
 }
 
@@ -562,7 +590,7 @@ async fn assert_code_replay_ends_agent(auth: &AuthState, future: &FutureRows) ->
                 "/oauth/token",
                 json!({
                     "grant_type": "authorization_code",
-                    "client_id": future.agent_client,
+                    "client_id": future.replay_client,
                     "code": future.exchanged_code,
                     "redirect_uri": CREDENTIAL_REDIRECT,
                     "code_verifier": CREDENTIAL_VERIFIER
@@ -616,7 +644,7 @@ async fn assert_tenant_cleanup_lock(
     let postgres = observer.get_database_backend() == DbBackend::Postgres;
     let org = Uuid::parse_str(auth.org_tenant.get().context("missing org")?)?;
     let lock_client = register_client(auth, "Lock Client").await?;
-    let code = approve_code(auth, &lock_client, bearer, Some("Lock Agent")).await?;
+    let code = approve_code(auth, &lock_client, bearer).await?;
     set_time_by_hash(
         auth,
         ("oauth_code", "code_hash", "expires_at"),
@@ -914,51 +942,50 @@ pub(super) async fn register_client(auth: &AuthState, name: &str) -> Result<Stri
     Ok(body["client_id"].as_str().unwrap().to_owned())
 }
 
-async fn read_auth_request(auth: &AuthState, client: &str, bearer: &str) -> Result<bool> {
-    let response = credential_request(
-        auth,
-        (
-            Method::POST,
-            "/authorization-request",
-            json!({
-                "client_id": client,
-                "redirect_uri": CREDENTIAL_REDIRECT,
-                "response_type": "code",
-                "code_challenge": CREDENTIAL_CHALLENGE,
-                "code_challenge_method": "S256",
-                "resource": format!("{}/team", auth.bases.mcp.as_str().trim_end_matches('/'))
-            }),
-            Some(bearer),
-        ),
-    )
-    .await?;
+async fn read_auth_request(auth: &AuthState, input: &Value, bearer: &str) -> Result<bool> {
+    let mut query = form_urlencoded::Serializer::new(String::new());
+    for (key, value) in input["request"].as_object().context("missing request")? {
+        query.append_pair(key, value.as_str().context("non-string parameter")?);
+    }
+    let path = format!("/me/sign-in-requests/authorize?{}", query.finish());
+    let response =
+        credential_request(auth, (Method::GET, &path, Value::Null, Some(bearer))).await?;
     Ok(response.status() == StatusCode::OK)
 }
 
-pub(super) async fn approve_code(
-    auth: &AuthState,
-    client: &str,
-    bearer: &str,
-    agent_name: Option<&str>,
-) -> Result<String> {
-    let mut input = credential_authorization(auth, client);
-    if let Some(name) = agent_name {
-        input["agent_name"] = json!(name);
-    }
+pub(super) async fn approve_code(auth: &AuthState, client: &str, bearer: &str) -> Result<String> {
+    let input = credential_authorization(auth, client);
     approve_input(auth, input, bearer).await
 }
 
 async fn approve_input(auth: &AuthState, input: Value, bearer: &str) -> Result<String> {
+    anyhow::ensure!(
+        read_auth_request(auth, &input, bearer).await?,
+        "consent request read failed"
+    );
     let body = credential_body(
         credential_request(
             auth,
-            (Method::POST, "/authorization-decision", input, Some(bearer)),
+            (
+                Method::POST,
+                &format!(
+                    "/namespaces/{}/sign-ins",
+                    input["request"]["resource"]
+                        .as_str()
+                        .context("missing resource")?
+                        .rsplit('/')
+                        .next()
+                        .context("missing namespace")?
+                ),
+                input,
+                Some(bearer),
+            ),
         )
         .await?,
-        StatusCode::OK,
+        StatusCode::CREATED,
     )
     .await?;
-    let redirect = Url::parse(body["redirect_url"].as_str().unwrap())?;
+    let redirect = Url::parse(body["redirect"].as_str().unwrap())?;
     Ok(redirect
         .query_pairs()
         .find(|(key, _)| key == "code")
@@ -991,20 +1018,7 @@ async fn exchange_code(auth: &AuthState, client: &str, code: &str) -> Result<Val
 }
 
 async fn cli_login(auth: &AuthState) -> Result<Value> {
-    credential_body(
-        credential_request(
-            auth,
-            (
-                Method::POST,
-                "/sign-in",
-                json!({"username": "alice", "password": PASSWORD}),
-                None,
-            ),
-        )
-        .await?,
-        StatusCode::OK,
-    )
-    .await
+    cli_credentials(auth, "alice").await
 }
 
 async fn refresh_cli(auth: &AuthState, refresh_token: &str) -> Result<Value> {

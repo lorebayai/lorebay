@@ -18,8 +18,6 @@ use crate::helpers::{Fixture, host_job, write_users_file};
 const MOUNTED_PATHS: &[&str] = &[
     "/v1/discovery",
     "/v1/namespaces/team",
-    "/v1/authorization-request",
-    "/v1/authorization-decision",
     "/v1/sign-in",
     "/oauth/token",
     "/oauth/device",

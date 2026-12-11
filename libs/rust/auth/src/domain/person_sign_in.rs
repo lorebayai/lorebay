@@ -11,7 +11,7 @@ use anyhow::Context;
 use lorebay_config::SectionsError;
 use lorebay_core::{Person, TenantError};
 use lorebay_database::Database;
-use lorebay_http::{ApiTime, RateLimitStore, address_key};
+use lorebay_http::{RateLimitStore, address_key};
 use lorebay_storage::KeyProvider;
 use lorebay_types::{Clock, Parts, Secret, sha256_hex, unix_millis};
 use sea_orm::sea_query::{Expr, Query, UnionType};
@@ -23,14 +23,14 @@ use typed_builder::TypedBuilder;
 use url::Url;
 
 use super::access::{
-    AccessError, PersonCaller, PersonSignIn, account_has_active_person, active_linked_person,
-    linked_caller_person, linked_person, lock_account_link, tenant_kind,
+    AccessError, PersonCaller, PersonSignIn, account_has_active_person, linked_caller_person,
+    linked_person, lock_account_link, tenant_kind,
 };
 use super::account_deletion::refuse_deleted_account;
 use super::authorization::CLI_CLIENT_ID;
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::mcp_resource;
-use super::session::{self, retry_at};
+use super::session;
 use super::stored::{
     DAY_MILLIS, require_stored_id, stored_id, stored_time, truncate_hour, wire_time,
 };
@@ -40,7 +40,7 @@ use crate::entity::person_sign_in::{ActiveModel, Model};
 use crate::entity::{refresh_token_history, session as session_entity};
 use crate::rate_limit::{
     FixedRateLimit, HashKey, LimiterKey, RateLimitError, SIGN_IN_PREFIX, SIGN_IN_USERNAME_PREFIX,
-    check_two_rate_limits, hit_two_rate_limits, reset_rate_limit,
+    check_two_rate_limits, hit_two_rate_limits,
 };
 use crate::repository::OAuthClientRepository;
 use crate::repository::account::AccountRepository;
@@ -71,11 +71,6 @@ pub(crate) enum LoginError {
     Internal(#[from] anyhow::Error),
     #[error("Invalid target resource")]
     InvalidTarget,
-    #[error("Too Many Requests")]
-    RateLimited {
-        retry_after: Duration,
-        retry_at: ApiTime,
-    },
     #[error("This browser's sign-in ended. Sign in again.")]
     SessionEnded,
     #[error(transparent)]
@@ -204,27 +199,6 @@ pub(super) enum PasswordAttemptError {
     WrongCredentials,
 }
 
-fn map_attempt_error(clock: &dyn Clock, error: PasswordAttemptError) -> LoginError {
-    match error {
-        PasswordAttemptError::CheckedRateLimit(RateLimitError::Exceeded { retry_after })
-        | PasswordAttemptError::HitRateLimit(RateLimitError::Exceeded { retry_after }) => {
-            match retry_at(clock, retry_after) {
-                Ok(retry_at) => LoginError::RateLimited {
-                    retry_after,
-                    retry_at,
-                },
-                Err(error) => LoginError::Internal(error),
-            }
-        }
-        PasswordAttemptError::CheckedRateLimit(RateLimitError::Unavailable(error))
-        | PasswordAttemptError::HitRateLimit(RateLimitError::Unavailable(error)) => {
-            LoginError::Internal(error.context("sign-in rate limiter is unavailable"))
-        }
-        PasswordAttemptError::Internal(error) => LoginError::Internal(error),
-        PasswordAttemptError::WrongCredentials => LoginError::Unauthorized,
-    }
-}
-
 pub(super) async fn check_password_attempt(
     state: &AuthState,
     address: IpAddr,
@@ -259,35 +233,6 @@ pub(super) async fn check_password_attempt(
     let account_id = require_stored_id(&account_id)
         .map_err(|error| PasswordAttemptError::Internal(error.into()))?;
     Ok((address_key, account_id))
-}
-
-pub(crate) async fn log_in(
-    state: &AuthState,
-    database: &Database,
-    address: IpAddr,
-    username: String,
-    password: Secret<String>,
-) -> Result<Tokens, LoginError> {
-    let (address_key, account_id) = check_password_attempt(state, address, &username, &password)
-        .await
-        .map_err(|error| map_attempt_error(state.clock.as_ref(), error))?;
-    let transaction = database.begin_write().await?;
-    let tenant = state.org_tenant.get().ok_or(LoginError::Unauthorized)?;
-    let link = lock_account_link(&transaction, account_id, tenant).await?;
-    let person = active_linked_person(&transaction, tenant, link)
-        .await?
-        .ok_or(LoginError::Unauthorized)?;
-    let (_, tokens) = create_sign_in(state, &transaction, account_id, &person).await?;
-    database.commit_write(transaction).await?;
-    reset_rate_limit(state.identity.rate_limits.as_ref(), &address_key)
-        .await
-        .map_err(|error| {
-            map_attempt_error(
-                state.clock.as_ref(),
-                PasswordAttemptError::HitRateLimit(error),
-            )
-        })?;
-    Ok(tokens)
 }
 
 const PASSWORD_LIMIT_WINDOW: Duration = Duration::from_secs(900);

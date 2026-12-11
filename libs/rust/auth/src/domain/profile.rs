@@ -2,7 +2,7 @@ use std::slice::from_ref;
 
 use chrono::{DateTime, FixedOffset};
 use lorebay_core::{
-    PersonDetails, PersonError, TenantDetails, TenantError, TenantSlug, WriteOperation,
+    PersonDetails, PersonError, TenantDetails, TenantError, TenantKind, TenantSlug, WriteOperation,
     change_tenant, lock_tenant_for_rename, tenants_by_id,
 };
 use lorebay_database::begin_read;
@@ -216,7 +216,7 @@ async fn commit_profile_change(
     let mut outcome = state
         .library
         .run_write_in_transaction(transaction, async |write| {
-            change_tenant(write, None, personal_id, details).await?;
+            change_tenant(write, None, personal_id, details, TenantKind::Personal).await?;
             Ok::<_, ProfileError>(())
         })
         .await?;

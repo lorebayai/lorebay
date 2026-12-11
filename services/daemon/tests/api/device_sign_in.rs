@@ -386,14 +386,14 @@ async fn device_request(server: &Server, client: &str) -> Response {
         .unwrap()
 }
 
-async fn codes(server: &Server) -> Value {
+pub(crate) async fn codes(server: &Server) -> Value {
     let response = device_request(server, CLI_CLIENT).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()["cache-control"], "no-store");
     response.json().await.unwrap()
 }
 
-async fn exchange(server: &Server, client: &str, codes: &Value) -> Response {
+pub(crate) async fn exchange(server: &Server, client: &str, codes: &Value) -> Response {
     server
         .token_request(&[
             ("grant_type", DEVICE_GRANT),
@@ -412,7 +412,12 @@ async fn read(server: &Server, user_code: &str, tokens: &Value) -> Response {
         .unwrap()
 }
 
-async fn decide(server: &Server, codes: &Value, tokens: &Value, decision: &str) -> Response {
+pub(crate) async fn decide(
+    server: &Server,
+    codes: &Value,
+    tokens: &Value,
+    decision: &str,
+) -> Response {
     server
         .internal(
             Method::POST,
@@ -547,9 +552,7 @@ async fn exchange_codes_fails_when_person_was_removed_from_users_file() {
     let server = Server::start().await;
     let person = server.tokens().await;
     let agent_client = server.register_client("Pending agent").await;
-    let agent_code = server
-        .approve_code(&agent_client, Some("Pending agent"))
-        .await;
+    let agent_code = server.approve_code(&agent_client).await;
     let device = codes(&server).await;
     assert_decision(
         decide(&server, &device, &person, "confirm").await,

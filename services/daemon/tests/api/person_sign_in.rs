@@ -9,6 +9,7 @@ use tokio::time::sleep;
 use uuid::Uuid;
 
 use crate::authorization::assert_permission_set;
+use crate::device_sign_in::{codes, decide, exchange};
 use crate::helpers::{
     DEVICE_A, Server, Settings, TEST_PASSWORD, TEST_USERNAME, assert_problem,
     create_password_session_ok, decode_claims, list, login, namespace_path, password_session,
@@ -37,10 +38,27 @@ async fn log_in_returns_access_and_refresh_tokens_when_password_matches() {
             "session_token": null
         })
     );
-    let response = server.log_in(TEST_USERNAME, TEST_PASSWORD).await;
+    assert_password_issuer_absent(&server).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    assert_eq!(
+        decode_claims(browser["access_token"].as_str().unwrap())["kind"],
+        "browser_session"
+    );
+    let device = codes(&server).await;
+    assert_eq!(
+        decide(&server, &device, &browser, "confirm").await.status(),
+        StatusCode::OK
+    );
+    let response = exchange(&server, "lorebay-cli", &device).await;
     assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(response.headers()["cache-control"], "no-store");
     let tokens: Value = response.json().await.unwrap();
+    let repeated = exchange(&server, "lorebay-cli", &device).await;
+    assert_eq!(repeated.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        repeated.json::<Value>().await.unwrap()["error"],
+        "invalid_grant"
+    );
+    assert_eq!(tokens["namespace"], "team");
     server.assert_token_issuer(&tokens).await;
     let access = tokens["access_token"].as_str().unwrap();
     assert_eq!(access.split('.').count(), 3);
@@ -58,11 +76,37 @@ async fn log_in_returns_access_and_refresh_tokens_when_password_matches() {
     server.stop().await;
 }
 
+async fn assert_password_issuer_absent(server: &Server) {
+    for internal in [false, true] {
+        let response = if internal {
+            server
+                .internal(Method::POST, "/v1/sign-in", "127.0.0.1")
+                .json(&json!({"username": TEST_USERNAME, "password": TEST_PASSWORD}))
+                .send()
+                .await
+                .unwrap()
+        } else {
+            server
+                .json(
+                    Method::POST,
+                    "/api/v1/sign-in",
+                    json!({"username": TEST_USERNAME, "password": TEST_PASSWORD}),
+                    None,
+                )
+                .await
+        };
+        assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+        let body: Value = response.json().await.unwrap();
+        assert!(body.get("access_token").is_none());
+        assert!(body.get("refresh_token").is_none());
+    }
+}
+
 #[tokio::test]
 async fn log_in_fails_when_password_is_wrong() {
     let server = Server::start().await;
-    let wrong = server.log_in(TEST_USERNAME, "wrong password").await;
-    let unknown = server.log_in("unknown", TEST_PASSWORD).await;
+    let wrong = password_attempt(&server, TEST_USERNAME, "wrong password").await;
+    let unknown = password_attempt(&server, "unknown", TEST_PASSWORD).await;
     assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(unknown.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(wrong.headers()["www-authenticate"], "Bearer");
@@ -81,8 +125,10 @@ async fn log_in_fails_when_password_is_wrong() {
         })
     );
     assert_eq!(
-        server.log_in(TEST_USERNAME, TEST_PASSWORD).await.status(),
-        StatusCode::OK
+        password_attempt(&server, TEST_USERNAME, TEST_PASSWORD)
+            .await
+            .status(),
+        StatusCode::CREATED
     );
     server.stop().await;
 }
@@ -309,7 +355,9 @@ async fn log_in_fails_when_account_was_removed_from_users_file() {
     let directory = server.stop().await;
     let server = Server::restart_with_users(directory, &[("survivor", TEST_PASSWORD)]).await;
     assert_eq!(
-        server.log_in(TEST_USERNAME, TEST_PASSWORD).await.status(),
+        password_attempt(&server, TEST_USERNAME, TEST_PASSWORD)
+            .await
+            .status(),
         StatusCode::UNAUTHORIZED
     );
     assert_eq!(
@@ -348,11 +396,15 @@ async fn log_in_succeeds_when_removed_account_is_added_back() {
     let directory = server.stop().await;
     let server = Server::restart_with_users(directory, &[(TEST_USERNAME, "new password")]).await;
     assert_eq!(
-        server.log_in(TEST_USERNAME, "new password").await.status(),
-        StatusCode::OK
+        password_attempt(&server, TEST_USERNAME, "new password")
+            .await
+            .status(),
+        StatusCode::CREATED
     );
     assert_eq!(
-        server.log_in(TEST_USERNAME, TEST_PASSWORD).await.status(),
+        password_attempt(&server, TEST_USERNAME, TEST_PASSWORD)
+            .await
+            .status(),
         StatusCode::UNAUTHORIZED
     );
     assert_eq!(
@@ -392,29 +444,39 @@ async fn assert_password_base_waits(server: &Server) {
         "exit_code": 3
     });
     for _ in 0..5 {
-        let response = server.log_in(TEST_USERNAME, "wrong password").await;
+        let response = password_attempt(server, TEST_USERNAME, "wrong password").await;
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
         assert_eq!(response.headers()["www-authenticate"], "Bearer");
         assert_eq!(response.json::<Value>().await.unwrap(), failed);
     }
-    assert_rate_limited(server.log_in(TEST_USERNAME, TEST_PASSWORD).await, None).await;
-    assert_rate_limited(server.log_in("unknown", "wrong password").await, None).await;
+    assert_rate_limited(
+        password_attempt(server, TEST_USERNAME, TEST_PASSWORD).await,
+        None,
+    )
+    .await;
+    assert_rate_limited(
+        password_attempt(server, "unknown", "wrong password").await,
+        None,
+    )
+    .await;
     sleep(Duration::from_millis(1100)).await;
     assert_eq!(
-        server
-            .log_in(TEST_USERNAME, "wrong password")
+        password_attempt(server, TEST_USERNAME, "wrong password")
             .await
             .status(),
         StatusCode::UNAUTHORIZED
     );
-    assert_rate_limited(server.log_in(TEST_USERNAME, TEST_PASSWORD).await, Some(2)).await;
+    assert_rate_limited(
+        password_attempt(server, TEST_USERNAME, TEST_PASSWORD).await,
+        Some(2),
+    )
+    .await;
     sleep(Duration::from_millis(2100)).await;
-    let response = server.log_in(TEST_USERNAME, TEST_PASSWORD).await;
-    assert_eq!(response.status(), StatusCode::OK);
+    let response = password_attempt(server, TEST_USERNAME, TEST_PASSWORD).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
     let tokens = response.json::<Value>().await.unwrap();
     assert_eq!(
-        server
-            .refresh(tokens["refresh_token"].as_str().unwrap())
+        internal_refresh(server, tokens["refresh_token"].as_str().unwrap())
             .await
             .status(),
         StatusCode::OK
@@ -424,14 +486,17 @@ async fn assert_password_base_waits(server: &Server) {
 async fn assert_password_reset_keeps_username_count(server: &Server) {
     for _ in 0..4 {
         assert_eq!(
-            server
-                .log_in(TEST_USERNAME, "wrong password")
+            password_attempt(server, TEST_USERNAME, "wrong password")
                 .await
                 .status(),
             StatusCode::UNAUTHORIZED
         );
     }
-    assert_rate_limited(server.log_in(TEST_USERNAME, TEST_PASSWORD).await, Some(1)).await;
+    assert_rate_limited(
+        password_attempt(server, TEST_USERNAME, TEST_PASSWORD).await,
+        Some(1),
+    )
+    .await;
 }
 
 async fn assert_password_username_across_addresses(server: &Server) {
@@ -452,7 +517,7 @@ async fn assert_password_username_across_addresses(server: &Server) {
     .await;
     sleep(Duration::from_millis(1100)).await;
     let response = internal_log_in(server, "192.0.2.4", TEST_USERNAME, TEST_PASSWORD).await;
-    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.status(), StatusCode::CREATED);
     assert!(response.json::<Value>().await.unwrap()["refresh_token"].is_string());
 }
 
@@ -497,11 +562,17 @@ async fn internal_log_in(
     password: &str,
 ) -> Response {
     server
-        .internal(Method::POST, "/v1/sign-in", address)
-        .json(&json!({"username": username, "password": password}))
-        .send()
+        .create_session(
+            address,
+            Some(DEVICE_A),
+            None,
+            password_session(username, password),
+        )
         .await
-        .unwrap()
+}
+
+async fn password_attempt(server: &Server, username: &str, password: &str) -> Response {
+    internal_log_in(server, "127.0.0.1", username, password).await
 }
 
 async fn assert_rate_limited(response: Response, expected_wait: Option<u64>) {
@@ -544,7 +615,7 @@ async fn call_web_api_takes_access_token_within_expiry_leeway() {
 #[tokio::test]
 async fn log_in_returns_same_error_for_unknown_username_when_hash_uses_nondefault_parameters() {
     let server = Server::start_with_nondefault_hash().await;
-    let response = server.log_in(TEST_USERNAME, "incorrect password").await;
+    let response = password_attempt(&server, TEST_USERNAME, "incorrect password").await;
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(response.headers()["www-authenticate"], "Bearer");
     assert_eq!(
@@ -564,7 +635,7 @@ async fn log_in_returns_same_error_for_unknown_username_when_hash_uses_nondefaul
         })
     );
     for password in ["incorrect password", TEST_PASSWORD] {
-        let response = server.log_in("unknown", password).await;
+        let response = password_attempt(&server, "unknown", password).await;
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
         assert_eq!(
             response.headers()["content-type"],
@@ -572,10 +643,15 @@ async fn log_in_returns_same_error_for_unknown_username_when_hash_uses_nondefaul
         );
         assert_eq!(response.json::<Value>().await.unwrap(), body);
     }
-    let response = server.log_in(TEST_USERNAME, TEST_PASSWORD).await;
-    assert_eq!(response.status(), StatusCode::OK);
+    let response = password_attempt(&server, TEST_USERNAME, TEST_PASSWORD).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
     let tokens: Value = response.json().await.unwrap();
-    let response = server.log_out(tokens["access_token"].as_str()).await;
+    let response = server
+        .internal(Method::DELETE, "/v1/sign-in", "127.0.0.1")
+        .bearer_auth(tokens["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         response.json::<Value>().await.unwrap(),
@@ -587,7 +663,7 @@ async fn log_in_returns_same_error_for_unknown_username_when_hash_uses_nondefaul
         config["org"]["bootstrap"] = json!(true);
     })
     .await;
-    let response = server.log_in(TEST_USERNAME, TEST_PASSWORD).await;
+    let response = password_attempt(&server, TEST_USERNAME, TEST_PASSWORD).await;
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(response.json::<Value>().await.unwrap(), body);
     server.stop().await;
@@ -1164,17 +1240,6 @@ async fn assert_sign_in_gate_refusal_s5() {
         config["http"]["trusted_proxies"] = json!(["127.0.0.1/32"]);
     })
     .await;
-    for _ in 0..4 {
-        let seed = gated
-            .client
-            .post(format!("{}/v1/sign-in", gated.api_base()))
-            .header("X-Forwarded-For", "192.0.2.51")
-            .json(&json!({"username": TEST_USERNAME, "password": "wrong"}))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(seed.status(), StatusCode::UNAUTHORIZED);
-    }
     for password in ["wrong", "wrong", "wrong", "wrong", "wrong", TEST_PASSWORD] {
         let response = gated
             .create_session(
@@ -1193,24 +1258,6 @@ async fn assert_sign_in_gate_refusal_s5() {
             "This Lorebay server doesn't support sign-in."
         );
     }
-    let fifth = gated
-        .client
-        .post(format!("{}/v1/sign-in", gated.api_base()))
-        .header("X-Forwarded-For", "192.0.2.51")
-        .json(&json!({"username": TEST_USERNAME, "password": "wrong"}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(fifth.status(), StatusCode::UNAUTHORIZED);
-    let locked = gated
-        .client
-        .post(format!("{}/v1/sign-in", gated.api_base()))
-        .header("X-Forwarded-For", "192.0.2.51")
-        .json(&json!({"username": TEST_USERNAME, "password": TEST_PASSWORD}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(locked.status(), StatusCode::TOO_MANY_REQUESTS);
     gated.stop().await;
 }
 
