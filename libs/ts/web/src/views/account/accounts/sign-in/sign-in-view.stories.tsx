@@ -7,7 +7,11 @@ import {
 } from "../../../../sample/story-session";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { action } from "storybook/actions";
-import { accountProviders } from "../../../../sample/account";
+import {
+  accountProviderLogos,
+  accountProviders,
+  sixProviders,
+} from "../../../../sample/account";
 import {
   signInChallengeDraft,
   waysInPassword,
@@ -16,7 +20,7 @@ import {
 import { renderWaysInHandoff } from "../../../../sample/ways-in-handoff";
 import { WaysInStory } from "../../../../sample/ways-in-story";
 import type { AuthChallenge } from "../sign-up/sign-up-view";
-import { SignInView } from "./sign-in-view";
+import { SignInView, type SignInViewProps } from "./sign-in-view";
 
 const meta = {
   title: "Account/Accounts/Sign in/Sign in",
@@ -196,6 +200,104 @@ export const WorstCase: Story = {
 export const WorstCasePhone: Story = {
   ...story("sign-in:worst-case", true),
   name: "WorstCase on a phone",
+};
+
+function SignInMethodsStory({
+  recovery,
+  ...props
+}: Pick<SignInViewProps, "providers" | "methods"> & { recovery?: boolean }) {
+  return (
+    <SignInView
+      {...props}
+      providerLogos={accountProviderLogos}
+      onSignUp={action("Sign up")}
+      onForgotPassword={
+        props.methods.password || recovery
+          ? action("Forgot your password?")
+          : undefined
+      }
+      onEmailLink={action("Email me a sign-in link")}
+      onPasskey={action("Sign in with a passkey")}
+      onSubmit={action("Sign in")}
+      onProvider={action("Continue with provider")}
+    />
+  );
+}
+
+const passwordOnly = { password: true, emailLink: false, passkey: false };
+const phone = { value: "phone", isRotated: false };
+
+export const PasswordOnly: Story = {
+  name: "Password only",
+  render: () => <SignInMethodsStory providers={[]} methods={passwordOnly} />,
+};
+
+export const EmailLinkOnly: Story = {
+  name: "Email link only",
+  render: () => (
+    <SignInMethodsStory
+      providers={[]}
+      methods={{ password: false, emailLink: true, passkey: false }}
+      recovery
+    />
+  ),
+};
+
+export const OneProviderOnly: Story = {
+  name: "One provider only",
+  render: () => (
+    <SignInMethodsStory
+      providers={sixProviders.slice(2, 3)}
+      methods={{ password: false, emailLink: false, passkey: false }}
+    />
+  ),
+};
+export const OneProviderOnlyPhone: Story = {
+  ...OneProviderOnly,
+  name: "One provider only on a phone",
+  globals: { viewport: phone },
+};
+
+export const OneProvider: Story = {
+  name: "A password and one provider",
+  render: () => (
+    <SignInMethodsStory
+      providers={[accountProviders.google]}
+      methods={passwordOnly}
+    />
+  ),
+};
+export const OneProviderPhone: Story = {
+  ...OneProvider,
+  name: "A password and one provider on a phone",
+  globals: { viewport: phone },
+};
+
+export const EveryMethod: Story = {
+  name: "Every method",
+  render: () => (
+    <SignInMethodsStory
+      providers={Object.values(accountProviders)}
+      methods={{ password: true, emailLink: true, passkey: true }}
+    />
+  ),
+};
+export const EveryMethodPhone: Story = {
+  ...EveryMethod,
+  name: "Every method on a phone",
+  globals: { viewport: phone },
+};
+
+export const SixProviders: Story = {
+  name: "Six providers",
+  render: () => (
+    <SignInMethodsStory providers={sixProviders} methods={passwordOnly} />
+  ),
+};
+export const SixProvidersPhone: Story = {
+  ...SixProviders,
+  name: "Six providers on a phone",
+  globals: { viewport: phone },
 };
 
 function SignInChallengeStory({ state }: { state: AuthChallenge["state"] }) {

@@ -2,6 +2,7 @@
 
 import { Avatar, AvatarFallback, AvatarImage } from "@lorebay/ui/avatar";
 import { Button } from "@lorebay/ui/button";
+import type { SignInProviderLogo } from "@lorebay/ui/oauth-buttons";
 import { useId, useState } from "react";
 import {
   AccountAlert,
@@ -20,6 +21,7 @@ export type FreshSignInViewProps = {
   title: string;
   person: { name: string; email: string; initial: string; avatarUrl?: string };
   providers: readonly AccountProvider[];
+  providerLogos?: Readonly<Record<string, SignInProviderLogo>>;
   initialPassword?: string;
   error?: string;
   notice?: AccountNotice;
@@ -42,6 +44,7 @@ export function FreshSignInView({
   title,
   person,
   providers,
+  providerLogos,
   initialPassword = "",
   error,
   notice,
@@ -98,6 +101,7 @@ export function FreshSignInView({
       </div>
       <AccountProviders
         choices={providers}
+        logos={providerLogos}
         busy={busy}
         disabled={signInUnavailable}
         onPick={(provider) => {

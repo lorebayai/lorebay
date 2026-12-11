@@ -309,8 +309,9 @@ export function SignInView({
       }
     >
       <AccountTextField
-        label="Username or email"
+        label={methods.password ? "Username or email" : "Email"}
         name="login"
+        type={methods.password ? "text" : "email"}
         autoComplete="username"
         value={login}
         onChange={setLogin}

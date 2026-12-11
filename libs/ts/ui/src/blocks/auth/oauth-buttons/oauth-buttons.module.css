@@ -79,6 +79,11 @@
   overflow-wrap: anywhere;
 }
 
+.label > span:only-child {
+  text-align: center;
+  text-wrap: balance;
+}
+
 @container (width < 16rem) {
   .label {
     inset-inline-start: 0;

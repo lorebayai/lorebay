@@ -184,14 +184,12 @@ export function AccountProviders({
                 },
             children: `Continue with ${provider.name}`,
           };
-          return logo ? (
+          return (
             <OAuthButton
               key={provider.id}
               provider={{ ...provider, logo }}
               {...props}
             />
-          ) : (
-            <Button key={provider.id} size="lg" {...props} />
           );
         })}
       </OAuthButtons>
@@ -446,7 +444,7 @@ export function AccountAuthPanel({
           </Button>
         </>
       )}
-      {alternative}
+      {alternative && <div className={styles.alternatives}>{alternative}</div>}
     </AuthPanel>
   );
 }
