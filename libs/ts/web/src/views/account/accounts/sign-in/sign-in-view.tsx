@@ -226,7 +226,6 @@ export function SignInView({
       alternative={
         <>
           {methods.password && methods.emailLink && emailLink}
-          {!methods.password && recovery}
           {methods.passkey && (
             <Button
               size="lg"
@@ -238,6 +237,7 @@ export function SignInView({
               Sign in with a passkey
             </Button>
           )}
+          {!methods.password && recovery}
         </>
       }
       footer={

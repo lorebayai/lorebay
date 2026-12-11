@@ -75,10 +75,15 @@ export function ForgotPasswordClient({
             }}
           >
             <HiddenFields values={{ email }} />
-            {challengeField}
+            {email && result.resend !== "sent" && challengeField}
           </form>
           <RecoveryEmailSentView
             challenge={challenge}
+            notice={
+              !result.ok && result.code === "bot_check.failed"
+                ? refusalNotice(result, outdated)
+                : undefined
+            }
             signInHref={signInHref}
             onSignIn={
               signInHref

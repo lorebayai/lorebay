@@ -21,6 +21,7 @@ type WidgetOptions = {
   "error-callback": () => void;
   "expired-callback": () => void;
   "before-interactive-callback"?: () => void;
+  "unsupported-callback"?: () => void;
   "response-field"?: boolean;
   appearance?: "interaction-only";
 };
@@ -44,6 +45,7 @@ const scripts: Record<Provider, string> = {
   hcaptcha: "https://js.hcaptcha.com/1/api.js",
 };
 const loads = new Map<Provider, Promise<Widget>>();
+const answerTimeout = 15_000;
 
 function load(provider: Provider, nonce: string): Promise<Widget> {
   const running = loads.get(provider);
@@ -57,7 +59,7 @@ function load(provider: Provider, nonce: string): Promise<Widget> {
     ...(provider === "hcaptcha" && { recaptchacompat: "off" }),
   }).toString();
   const promise = new Promise<Widget>((resolve, reject) => {
-    const timeout = window.setTimeout(failed, 15_000);
+    const timeout = window.setTimeout(failed, answerTimeout);
     function failed() {
       window.clearTimeout(timeout);
       script.remove();
@@ -150,6 +152,7 @@ export function BotCheck({
           "expired-callback": provider === "turnstile" ? renew : fail,
           ...(provider === "turnstile" && {
             "before-interactive-callback": ask,
+            "unsupported-callback": fail,
             "response-field": false,
             appearance: "interaction-only",
           }),
@@ -182,7 +185,18 @@ export function BotCheck({
     else if (!retried.asking) state = "checking";
   }
 
+  // A widget can stay silent, and a running retry holds the form.
   useEffect(() => {
+    if (state !== "checking") return;
+    const timeout = window.setTimeout(() => {
+      setFailure({ answer });
+    }, answerTimeout);
+    return () => {
+      window.clearTimeout(timeout);
+    };
+  }, [answer, state]);
+
+  useLayoutEffect(() => {
     if (failed) onFail(answer);
     onChallenge(
       state && {
@@ -199,7 +213,7 @@ export function BotCheck({
     );
   }, [answer, canRun, failed, onChallenge, onFail, state]);
 
-  useEffect(
+  useLayoutEffect(
     () => () => {
       onChallenge(undefined);
     },

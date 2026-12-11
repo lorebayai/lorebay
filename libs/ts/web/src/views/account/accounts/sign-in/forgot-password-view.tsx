@@ -100,20 +100,21 @@ export function ForgotPasswordView({
 
 export type RecoveryEmailSentViewProps = {
   challenge?: AuthChallenge;
+  /** Replaces "Try again in a minute." after a failed resend. */
+  notice?: AccountNotice;
   onSignIn?: () => void;
   resend?: ResendEmail;
   signInHref?: string | null;
 };
 
 export function RecoveryEmailSentView({
-  challenge: check,
+  challenge,
+  notice,
   onSignIn,
   resend,
   signInHref,
 }: RecoveryEmailSentViewProps) {
   const resendId = useId();
-  // Once the link is sent again nothing waits for the check, so it has nothing to say.
-  const challenge = resend?.status === "sent" ? undefined : check;
 
   return (
     <EmailSentView
@@ -130,7 +131,8 @@ export function RecoveryEmailSentView({
       }
       notice={challengeNotice(challenge, {
         disabled: resend?.status === "sending",
-        refusal: resend?.failed ? { message: retryMessage } : undefined,
+        refusal:
+          notice ?? (resend?.failed ? { message: retryMessage } : undefined),
         next: resendId,
       })}
       before={resend && <ChallengeStatus challenge={challenge} />}
