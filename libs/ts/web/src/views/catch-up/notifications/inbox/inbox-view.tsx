@@ -52,11 +52,13 @@ import {
 } from "../../../../shell/state-view";
 import { isOpenRequest, type Activity } from "./activity";
 import { AllList } from "./all";
+import { FailedWrites } from "./failed-writes";
 import { InboxControls } from "./inbox-controls";
 import {
   countLabel,
   requestWaits,
   requestSubject,
+  requestWords,
   type InboxSubject,
   type InboxDecisionBinding,
   type InboxDecisionResult,
@@ -65,7 +67,7 @@ import {
   type OlderStatus,
 } from "./inbox-model";
 import { InboxPane } from "./inbox-pane";
-import { InboxRecord, receiptOf, WriteRetryNotices } from "./inbox-record";
+import { InboxRecord, receiptOf } from "./inbox-record";
 import { LoadingActivity, LoadingPane, LoadingRows } from "./state-view";
 import { WaitingList } from "./waiting-list";
 import css from "./inbox-view.module.css";
@@ -391,7 +393,21 @@ function InboxContent(projection: InboxViewProps) {
     ...projection,
     ...facts,
     tab,
-    errors: { ...errors, ...projection.errors },
+    errors: Object.fromEntries(
+      Object.entries({ ...errors, ...projection.errors }).filter(
+        ([id]) =>
+          id !== projection.recordDialog?.id &&
+          (projection.errors?.[id] !== undefined ||
+            !projection.writeRetries?.some((retry) => retry.id === id)),
+      ),
+    ),
+    writeRetries: projection.writeRetries?.map((retry) => ({
+      ...retry,
+      run: () => {
+        dropError(retry.id);
+        retry.run();
+      },
+    })),
   };
 
   const flush = useCallback(function flushAccepted() {
@@ -433,16 +449,18 @@ function InboxContent(projection: InboxViewProps) {
     else flush();
   }, [available, projection, flush]);
 
+  function dropError(row: string) {
+    setErrors((previous) =>
+      Object.fromEntries(Object.entries(previous).filter(([id]) => id !== row)),
+    );
+  }
+
   function accept(action: AcceptedAction) {
     if (pending.current.has(action.key)) return;
     pending.current.add(action.key);
     accepted.current.push(action);
     setBusy((previous) => new Set(previous).add(action.key));
-    setErrors((previous) =>
-      Object.fromEntries(
-        Object.entries(previous).filter(([id]) => id !== action.row),
-      ),
-    );
+    dropError(action.row);
     queueMicrotask(flush);
   }
 
@@ -1064,6 +1082,30 @@ function InboxContent(projection: InboxViewProps) {
       {nestedDialog}
     </InboxPane>
   );
+  function recordName(id: string) {
+    const request = inboxRequests(view).find((item) => item.id === id);
+    if (request) return requestWords(request);
+    const item = inboxActivities(view).find((item) => item.id === id);
+    return item?.title ?? item?.text ?? item?.object;
+  }
+  const listVisible = !problem && !loading && !phonePane;
+  const markAllError = tab === "all" ? view.errors?.["mark-all"] : undefined;
+  const refused = Object.entries(projection.errors ?? {}).filter(
+    ([, words]) => words === view.receipt,
+  );
+  const receiptShown = refused.some(
+    ([id]) =>
+      id === view.recordDialog?.id ||
+      (ownsRecord && id === currentId) ||
+      (id === "mark-all" && markAllError) ||
+      (listVisible &&
+        rowNavigation.some(
+          (row) => row.id === id && row.section !== "resolved",
+        )),
+  );
+  const listView = ownsRecord
+    ? { ...view, errors: { ...view.errors, [currentId]: undefined } }
+    : view;
   const headFacts = [
     `${countLabel(view.count)} waiting on you`,
     ...(view.head ? [`${countLabel(view.head.blocking)} blocking`] : []),
@@ -1176,12 +1218,7 @@ function InboxContent(projection: InboxViewProps) {
         data-framed={Boolean(view.frame) || undefined}
       >
         {(phone || !view.frame) && title}
-        <WriteRetryNotices
-          retries={view.writeRetries?.filter(
-            ({ id }) => !ownsRecord || id !== currentId,
-          )}
-        />
-        {view.offline && (
+        {view.offline ? (
           <OfflineNotice
             onRetry={() => {
               view.onRetry("connection");
@@ -1189,6 +1226,36 @@ function InboxContent(projection: InboxViewProps) {
           >
             Offline · Your picks stay held until you’re back online.
           </OfflineNotice>
+        ) : (
+          view.readError &&
+          !problem &&
+          !loading && (
+            <OfflineNotice
+              onRetry={() => {
+                heading.current?.focus();
+                view.onRetry("list");
+              }}
+            >
+              {view.readError} Your last view is shown here.
+            </OfflineNotice>
+          )
+        )}
+        <FailedWrites
+          retries={view.writeRetries?.filter(
+            ({ id }) => !ownsRecord || id !== currentId,
+          )}
+          nameOf={recordName}
+          returnFocus={() => {
+            heading.current?.focus();
+          }}
+        />
+        {view.receipt && !receiptShown && (
+          <Notice
+            tone={refused.length > 0 ? "danger" : "info"}
+            role={refused.length > 0 ? "alert" : "status"}
+          >
+            {view.receipt}
+          </Notice>
         )}
         {view.inboxBanner}
         <InboxTabs
@@ -1240,7 +1307,7 @@ function InboxContent(projection: InboxViewProps) {
                       <WaitingList
                         rows={rows}
                         resolved={resolvedToday}
-                        view={view}
+                        view={listView}
                         list={queueList}
                         viewed={viewed}
                         cues={cues}
@@ -1299,9 +1366,9 @@ function InboxContent(projection: InboxViewProps) {
                     ))}
                 </div>
               )}
-              {errors["mark-all"] && (
+              {markAllError && (
                 <Notice tone="danger" role="alert">
-                  {errors["mark-all"]}
+                  {markAllError}
                 </Notice>
               )}
               {problem ??
@@ -1339,7 +1406,7 @@ function InboxContent(projection: InboxViewProps) {
                           listRef={allList}
                           mark={readChange}
                           readPending={busy}
-                          errors={view.errors}
+                          errors={listView.errors}
                           choose={(item, keyboard) => {
                             if (!isOpenRequest(item) && unread.has(item.id))
                               readChange(item, true);

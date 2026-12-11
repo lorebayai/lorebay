@@ -33,9 +33,13 @@ export type InboxSelection = {
 export type InboxWriteRetry = {
   id: string;
   key: string;
+  /** What the person tried, such as "Mark all read". */
+  action: string;
   detail: string;
   run: () => void;
   disabled?: boolean;
+  /** This write is being sent again. */
+  sending?: boolean;
 };
 export type InboxStatus =
   "ready" | "loading" | "list-error" | "stale" | "no-access";
@@ -134,6 +138,9 @@ interface InboxContentProps {
   >;
   focusRetry?: { id: string; run: () => void; detail?: string };
   writeRetries?: readonly InboxWriteRetry[];
+  /** Why the list on screen is an earlier read. */
+  readError?: string;
+  receipt?: string;
   recordDialog?: { id: string; content: ReactNode };
   detailNavigation?: { id: string; value: RouteNavigation };
   history?: Readonly<Record<string, readonly Activity[] | undefined>>;

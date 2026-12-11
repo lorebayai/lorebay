@@ -55,6 +55,51 @@
   white-space: nowrap;
 }
 
+.failedWrites > div {
+  flex: 1;
+}
+
+.failedRows {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.failedRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+}
+
+.failedRow:not(:only-child) {
+  margin-block-start: var(--space-xs);
+  padding-block-start: var(--space-xs);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.failedRow > span {
+  display: grid;
+  min-inline-size: 0;
+}
+
+.failedRow > button {
+  flex: none;
+}
+
+.failedName {
+  overflow: hidden;
+  color: var(--color-on-surface);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.failedAction {
+  color: var(--color-on-surface-muted);
+}
+
 .tabPanel {
   display: grid;
   gap: var(--space-md);
