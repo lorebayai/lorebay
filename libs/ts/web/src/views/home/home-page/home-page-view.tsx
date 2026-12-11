@@ -799,6 +799,7 @@ function HomePageContent({
 
   const accepted = useRef(new Map<string, () => Promise<void>>());
   const nextLayoutAttempt = useRef(0);
+  const saveSession = useRef(0);
   const latestLayout = useRef(layout);
   const sameEventDraft = useRef<HomeLayout>(undefined);
   const pending = useRef(new Set<string>());
@@ -834,6 +835,7 @@ function HomePageContent({
     key: string,
     run: () => unknown,
     settle?: (saved: boolean) => void,
+    saveSessionId?: number,
   ) {
     if (pending.current.has(key)) return false;
     pending.current.add(key);
@@ -842,7 +844,10 @@ function HomePageContent({
       try {
         saved = (await run()) !== false;
       } catch {
-        if (mounted.current)
+        if (
+          mounted.current &&
+          (saveSessionId === undefined || saveSessionId === saveSession.current)
+        )
           setActionError("Couldn’t save this change. Try again.");
       } finally {
         pending.current.delete(key);
@@ -861,13 +866,14 @@ function HomePageContent({
   function writeLayout(
     update: (layout: HomeLayout) => HomeLayout,
     callback = onLayoutChange,
-    pendingKey?: string,
+    saveSessionId?: number,
   ) {
     if (!ready || !callback) return false;
     const scope = actionScope();
     const snapshot = copyLayout(update(latestLayout.current));
     const attemptId = ++nextLayoutAttempt.current;
-    const action = pendingKey ?? `layout:${String(attemptId)}`;
+    const action =
+      saveSessionId === undefined ? `layout:${String(attemptId)}` : "save";
     const base = {
       ...shownLayout,
       pinIds: shownLayout.pinIds ?? projectedPinIds,
@@ -895,6 +901,7 @@ function HomePageContent({
               attempts.filter(({ id }) => id !== attemptId),
             );
         },
+        saveSessionId,
       )
     )
       return false;
@@ -2327,9 +2334,14 @@ function HomePageContent({
                   error={actionError}
                   onSave={() => {
                     const draft = editDraft(editing.layout);
-                    writeLayout(() => draft, editing.onSave, "save");
+                    writeLayout(
+                      () => draft,
+                      editing.onSave,
+                      saveSession.current,
+                    );
                   }}
                   onCancel={() => {
+                    saveSession.current += 1;
                     setActionError(undefined);
                     editing.onCancel();
                   }}
