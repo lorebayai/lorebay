@@ -98,8 +98,8 @@ function RegistrySummary({ agents }: { agents: readonly RegistryStoryRow[] }) {
   );
   return (
     <div className={css.summary}>
-      <p>{`${String(agents.length)} agents run by ${String(sponsors.size)} people · ${vendorSummary.join(" · ")}`}</p>
-      <p>{stateSummary.join(" · ")}</p>
+      <p>{`${String(agents.length)} agents run by ${String(sponsors.size)} people\u00a0· ${vendorSummary.join("\u00a0· ")}`}</p>
+      <p>{stateSummary.join("\u00a0· ")}</p>
     </div>
   );
 }
@@ -254,6 +254,7 @@ function RegistryExample({ state }: { state?: "selected" | "disconnected" }) {
         {visible.map((agent) => (
           <RegistryListRow
             key={agent.id}
+            selected={selection.includes(agent.id)}
             selection={
               agent.disconnected ? undefined : (
                 <Checkbox
