@@ -101,6 +101,8 @@
 }
 
 .native {
+  --select-press-scale: 1;
+
   position: relative;
   display: grid;
   align-items: center;

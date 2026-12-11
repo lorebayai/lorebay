@@ -235,7 +235,7 @@ export function AuthenticatorSetupView({
                 </Link>
               </div>
             )}
-            <div className={styles.manual}>
+            <div className={styles.manual} data-alone={keyOnly || undefined}>
               <span>{keyOnly ? "Enter this key" : "Or enter this key"}</span>
               <div className={styles.manualRow}>
                 <code ref={key}>{setup.key.match(/.{1,4}/gu)?.join(" ")}</code>

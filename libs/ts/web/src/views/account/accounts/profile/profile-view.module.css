@@ -67,6 +67,8 @@
 }
 
 .control {
+  --input-height: var(--space-control-lg);
+
   inline-size: 100%;
   min-block-size: var(--space-control-lg);
 }
