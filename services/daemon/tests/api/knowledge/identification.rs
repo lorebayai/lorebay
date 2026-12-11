@@ -335,7 +335,7 @@ async fn assert_agent_hidden_entry_dispatch(server: &Server, alice: &Value, agen
         server,
         agent,
         Method::DELETE,
-        &format!("{root}/proposed/entry/history"),
+        &format!("{root}/proposed/entry/history?version=1"),
         Value::Null,
     )
     .await;
@@ -344,18 +344,23 @@ async fn assert_agent_hidden_entry_dispatch(server: &Server, alice: &Value, agen
 
 async fn assert_knowledge_methods(server: &Server, alice: &Value) {
     let root = knowledge_path();
-    for (suffix, method, allow) in [
-        ("", Method::POST, "GET, HEAD, PATCH, DELETE"),
-        ("/history", Method::PATCH, "GET, HEAD"),
-        ("/restore", Method::GET, "POST"),
-        ("/move", Method::DELETE, "POST"),
+    for (suffix, method, body, allow) in [
+        ("", Method::POST, Value::Null, "GET, HEAD, PATCH, DELETE"),
+        (
+            "/history",
+            Method::PATCH,
+            json!({"version": 1, "summary": "Ignored"}),
+            "GET, HEAD",
+        ),
+        ("/restore", Method::GET, Value::Null, "POST"),
+        ("/move?version=1", Method::DELETE, Value::Null, "POST"),
     ] {
         let response = request(
             server,
             alice,
             method,
             &format!("{root}/guides/runbook{suffix}"),
-            Value::Null,
+            body,
         )
         .await;
         assert_eq!(response.headers()["allow"], allow);

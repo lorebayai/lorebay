@@ -478,6 +478,7 @@ async fn assert_knowledge_policy_isolation(
     let entry_path = format!("{base}/{key}");
     policy.deny_get_knowledge.store(true, Ordering::SeqCst);
     assert_knowledge_policy_isolation_probes(router, alice, &base, &entry_path).await;
+    assert_suffix_input_isolation(router, alice, &base, policy).await;
     let missing_path = format!("{base}/missing-guide");
     let (existing_bad_body, _) = send_json(
         router,
@@ -556,6 +557,59 @@ async fn assert_knowledge_policy_isolation_probes(
         (StatusCode::FORBIDDEN, "test.policy_refused"),
     )
     .await;
+    let mut versions = Vec::new();
+    for suffix in ["?r=1", "?%72=1"] {
+        versions.push(
+            expect_json(
+                router,
+                (Method::GET, &format!("{entry_path}{suffix}")),
+                None,
+                (Some(alice), None),
+                StatusCode::OK,
+            )
+            .await,
+        );
+    }
+    assert_eq!(versions[1], versions[0]);
+}
+
+async fn assert_suffix_input_isolation(
+    router: &Router,
+    alice: &str,
+    base: &str,
+    policy: &TestCallerPolicy,
+) {
+    policy.deny_get_knowledge.store(false, Ordering::SeqCst);
+    expect_json(
+        router,
+        (Method::POST, base),
+        Some(json!({"path":"suffix-guide/history","summary":"Initial","content":"Body"})),
+        (Some(alice), None),
+        StatusCode::CREATED,
+    )
+    .await;
+    policy.deny_get_knowledge.store(true, Ordering::SeqCst);
+    for path in [
+        format!("{base}/suffix-guide/history"),
+        format!("{base}/missing-guide/history"),
+    ] {
+        expect_problem(
+            router,
+            (Method::PATCH, &path),
+            Some(Value::Null),
+            (Some(alice), None),
+            (StatusCode::BAD_REQUEST, "validation.malformed"),
+        )
+        .await;
+        expect_problem(
+            router,
+            (Method::DELETE, &path),
+            None,
+            (Some(alice), None),
+            (StatusCode::BAD_REQUEST, "validation.malformed"),
+        )
+        .await;
+    }
 }
 
 async fn assert_removals(
