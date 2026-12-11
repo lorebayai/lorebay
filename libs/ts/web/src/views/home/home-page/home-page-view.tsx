@@ -28,8 +28,8 @@ import { AddressStateView } from "../../../shell/not-found/address-state-view";
 import { PinUndoScope } from "../../../shell/pin-undo";
 import { OfflineNotice, PageListState } from "../../../shell/state-view";
 import { HomeAtWork as AgentList } from "@lorebay/ui/at-work-now";
-import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { Button } from "@lorebay/ui/button";
+import { Card } from "@lorebay/ui/card";
 import { Dock } from "@lorebay/ui/dock";
 import {
   Drawer,
@@ -39,6 +39,7 @@ import {
 } from "@lorebay/ui/drawer";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { HomeGoals as GoalList } from "@lorebay/ui/goals";
+import { Link } from "@lorebay/ui/link";
 import { PageHeader } from "@lorebay/ui/page-header";
 import { Pagination } from "@lorebay/ui/pagination";
 import { HomeSinceYouLooked } from "@lorebay/ui/since-you-looked";
@@ -157,7 +158,7 @@ export interface HomePageViewProps {
   canStart?: boolean;
   canSeeStorage?: boolean;
   canBrowseSpaces?: boolean;
-  spaceOwner?: { name: string; href: string; initial: string };
+  spaceOwner?: { name: string; href: string };
   personal?: PersonalLandingState;
   firstName: string;
   firstVisit?: boolean;
@@ -376,6 +377,14 @@ function arrangement(
   );
 }
 
+// Home, the no-space page and the personal page each draw their own title.
+function focusTitle(page: HTMLElement | null) {
+  const title = page?.querySelector("h1");
+  if (!title) return;
+  title.tabIndex = -1;
+  title.focus({ preventScroll: true });
+}
+
 function EmptySpaceContact({
   owner,
   href,
@@ -385,23 +394,25 @@ function EmptySpaceContact({
   href?: string;
   onNavigate?: (href: string) => void;
 }) {
-  const words = <>Ask {owner.name} to add you to a space.</>;
-  return href ? (
-    <Button
-      variant="primary"
-      size="lg"
-      render={<a href={href} />}
-      onClick={(event) => {
-        followRouteLink(event, href, onNavigate);
-      }}
-    >
-      <Avatar size="sm" className={css.personMark} aria-hidden="true">
-        <AvatarFallback>{owner.initial}</AvatarFallback>
-      </Avatar>
-      {words}
-    </Button>
-  ) : (
-    <p>{words}</p>
+  const name = <bdi>{owner.name}</bdi>;
+  return (
+    <>
+      Ask{" "}
+      {href ? (
+        <Link
+          className={css.ownerLink}
+          href={href}
+          onClick={(event) => {
+            followRouteLink(event, href, onNavigate);
+          }}
+        >
+          {name}
+        </Link>
+      ) : (
+        name
+      )}{" "}
+      to add you to a space.
+    </>
   );
 }
 
@@ -784,6 +795,17 @@ function HomePageContent({
       acceptDraft({ ...draft, pinIds: next });
   }
 
+  const page = useRef<HTMLDivElement>(null);
+  const wasFailed = useRef(failed);
+  useEffect(() => {
+    if (
+      wasFailed.current &&
+      !failed &&
+      document.activeElement === document.body
+    )
+      focusTitle(page.current);
+    wasFailed.current = failed;
+  }, [failed]);
   const receiptFocus = useRef<HTMLDivElement>(null);
   const restoreFocus = useRef<HTMLElement | null>(null);
   const [waitingAboveView, setWaitingAboveView] = useState(false);
@@ -1261,7 +1283,9 @@ function HomePageContent({
       const fill = hostWidget?.[item.id];
       if (filled(fill)) return fill;
       return preview ? null : (
-        <p className={css.widgetMessage}>This widget can’t be shown.</p>
+        <Card>
+          <p className={css.widgetMessage}>This widget can’t be shown.</p>
+        </Card>
       );
     }
     if (!widgetAllowed(kind, item)) {
@@ -1322,24 +1346,18 @@ function HomePageContent({
         <Button
           variant="secondary"
           disabled={!ready || !onLayoutChange}
-          onClick={() =>
+          onClick={() => {
+            focusTitle(page.current);
             writeLayout((current) => ({
               ...current,
               items: current.items.filter(({ id }) => id !== item.id),
-            }))
-          }
+            }));
+          }}
         >
           Remove
         </Button>
       </div>
-    ) : availability === "failed" ? (
-      <div className={css.widgetMessage}>
-        <span>This widget couldn’t load</span>
-        <Button variant="secondary" onClick={() => onRetryWidget?.(kind)}>
-          Retry
-        </Button>
-      </div>
-    ) : availability === "loading" ? (
+    ) : availability === "failed" ? null : availability === "loading" ? (
       <div role="status" className={css.slow}>
         <span />
         <span />
@@ -1556,6 +1574,12 @@ function HomePageContent({
               ? undefined
               : scopes
           }
+          onRetry={
+            !left && availability === "failed"
+              ? () => onRetryWidget?.(kind)
+              : undefined
+          }
+          loading={!left && availability === "loading"}
           onClear={
             actionsUnavailable ||
             !ready ||
@@ -1896,6 +1920,7 @@ function HomePageContent({
         </p>
       )}
       <div
+        ref={page}
         className={unavailable ? undefined : css.page}
         data-home=""
         data-phone={phone || undefined}
@@ -1919,12 +1944,15 @@ function HomePageContent({
             homeEmpty={homeEmpty}
           />
         ) : failed ? (
-          <PageListState
-            title="Home couldn’t load"
-            line="Try loading Home again."
-            pose="error"
-            action={onRefresh && { label: "Retry", onClick: onRefresh }}
-          />
+          <>
+            <PageHeader title="Home" />
+            <PageListState
+              title="Home couldn’t load"
+              line="Try again to see your widgets."
+              pose="error"
+              action={onRefresh && { label: "Try again", onClick: onRefresh }}
+            />
+          </>
         ) : (
           <>
             {noSpace ? (
@@ -2092,9 +2120,17 @@ function HomePageContent({
               <PageListState
                 title={sentence.greeting}
                 line={
-                  canBrowseSpaces && namespaceHref && namespaceName
-                    ? `Find an open space in ${namespaceName}.`
-                    : "An org admin can add you to a space."
+                  canBrowseSpaces && namespaceHref && namespaceName ? (
+                    `Find an open space in ${namespaceName}.`
+                  ) : spaceOwner ? (
+                    <EmptySpaceContact
+                      owner={spaceOwner}
+                      href={permitted(spaceOwner.href)}
+                      onNavigate={navigation.onNavigate}
+                    />
+                  ) : (
+                    "An org admin can add you to a space."
+                  )
                 }
                 actionContent={
                   canBrowseSpaces && namespaceHref && namespaceName ? (
@@ -2112,12 +2148,6 @@ function HomePageContent({
                     >
                       Browse {namespaceName}’s spaces
                     </Button>
-                  ) : spaceOwner ? (
-                    <EmptySpaceContact
-                      owner={spaceOwner}
-                      href={permitted(spaceOwner.href)}
-                      onNavigate={navigation.onNavigate}
-                    />
                   ) : undefined
                 }
               />

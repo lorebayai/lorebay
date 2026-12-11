@@ -692,7 +692,6 @@ function HomeScenario({
             namespace: world.org.slug,
             username: "jordan",
           }),
-          initial: owner.initial,
         }
       }
       personal={{

@@ -265,16 +265,10 @@ button.requestLine:hover {
   inline-size: 55%;
 }
 
-.personMark {
-  display: inline-grid;
-  inline-size: 24px;
-  block-size: 24px;
-  margin-inline: var(--space-3xs);
-  place-items: center;
-  border-radius: 50%;
-  background: var(--color-primary-subtle);
-  color: var(--color-on-primary-subtle);
-  font: var(--type-label-button);
+.page .ownerLink {
+  display: inline;
+  font-size: inherit;
+  line-height: inherit;
 }
 
 .panel.panel {

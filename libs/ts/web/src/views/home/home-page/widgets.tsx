@@ -7,6 +7,7 @@ import type { Request } from "../../spaces/requests/request";
 import { InlineDecision } from "../../spaces/requests/waiting-on-you/inline-decision";
 import { Button } from "@lorebay/ui/button";
 import { Card } from "@lorebay/ui/card";
+import { Figure } from "@lorebay/ui/figure";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
@@ -28,7 +29,7 @@ import { Tray, TrayHeader } from "@lorebay/ui/tray";
 import { Receipt, type DecisionReceipt } from "@lorebay/ui/waiting-card";
 import { widgetTint } from "@lorebay/ui/widget-content";
 import { ChevronRight, Ellipsis, X } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { catalog, type WidgetKind } from "./catalog";
 import css from "./home-page-view.module.css";
 import type { HomeContributor, HomeSpace } from "./model";
@@ -159,6 +160,8 @@ export function WidgetCard({
   scopes,
   savedScopes,
   onClear,
+  onRetry,
+  loading = false,
   preview = false,
   waiting = false,
 }: {
@@ -177,10 +180,16 @@ export function WidgetCard({
   scopes?: readonly string[];
   savedScopes?: readonly string[];
   onClear?: (scope: string) => void;
+  /** The widget couldn't load; this replaces its children with the failure. */
+  onRetry?: () => void;
+  loading?: boolean;
   waiting?: boolean;
   preview?: boolean;
 }) {
   const IconType = catalog[kind].icon;
+  const [hasFailed, setHasFailed] = useState(false);
+  if (onRetry && !hasFailed) setHasFailed(true);
+  const showFailure = Boolean(onRetry) || loading;
   const heading = (
     <h2
       className={css.widgetTitle}
@@ -241,7 +250,30 @@ export function WidgetCard({
           ))}
         </div>
       )}
-      <div className={css.widgetBody}>{children}</div>
+      <div className={css.widgetBody}>
+        {hasFailed ? (
+          // Figure needs the same mount to restore focus and announce retry success.
+          <Figure
+            render={<div />}
+            role="group"
+            name={title}
+            title={title}
+            state={
+              showFailure
+                ? {
+                    kind: "failed",
+                    retrying: loading,
+                    onRetry: () => onRetry?.(),
+                  }
+                : { kind: "ready" }
+            }
+          >
+            {showFailure ? undefined : children}
+          </Figure>
+        ) : (
+          children
+        )}
+      </div>
     </>
   );
   if (waiting) {
