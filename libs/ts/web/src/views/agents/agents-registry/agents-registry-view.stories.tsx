@@ -43,7 +43,7 @@ type StoryProps = Pick<
   search?: string;
   refuse?: boolean;
   /** Reads the registry in pages, with the next page in this state. */
-  more?: "more" | "failed" | "end";
+  more?: "more" | "failed";
 };
 
 const registryPages = (
@@ -54,14 +54,11 @@ const registryPages = (
   return {
     total: live.length,
     choices: registryChoices(items),
-    counts: { ...registryCounts(live), disconnected: undefined },
-    continuation:
-      kind === "end"
-        ? { kind }
-        : {
-            kind,
-            onLoadMore: () => undefined,
-          },
+    counts: {
+      ...registryCounts(live, registryStatusDetails),
+      disconnected: undefined,
+    },
+    continuation: { kind, onLoadMore: () => undefined },
   };
 };
 
@@ -126,7 +123,7 @@ function RegistryStory({
             ? {
                 result: {
                   items: matchingRegistryAgents(
-                    more === "end" ? items : items.slice(0, 8),
+                    items.slice(0, 8),
                     query,
                     filters,
                   ),

@@ -416,21 +416,33 @@ export function AgentsRegistryView(props: AgentsRegistryViewProps) {
 
 function SummaryLoading() {
   return (
-    <Delayed className={styles.loadingSummary} aria-hidden="true">
-      <Skeleton />
-      <Skeleton />
-    </Delayed>
+    <div className={styles.summary} aria-hidden="true">
+      {[1, 2].map((line) => (
+        <div className={styles.loadingLine} key={line}>
+          <Delayed className={styles.loadingBar}>
+            <Skeleton />
+          </Delayed>
+        </div>
+      ))}
+    </div>
   );
 }
 
-function RowsLoading() {
+function RowsLoading({ selectable }: { selectable: boolean }) {
   return (
     <div role="status">
       <Delayed>
         <VisuallyHidden>Loading agents…</VisuallyHidden>
         <RegistryList>
           {[1, 2, 3].map((row) => (
-            <RegistryListRow key={row}>
+            <RegistryListRow
+              key={row}
+              selection={
+                selectable ? (
+                  <Skeleton className={styles.loadingCheckbox} />
+                ) : undefined
+              }
+            >
               <span className={styles.loadingRow}>
                 <Skeleton className={styles.loadingFace} />
                 <Skeleton className={styles.loadingName} />
@@ -497,17 +509,19 @@ function RegistryScope({
     withReceipt,
   );
   const options = page?.choices ?? registryChoices(agents);
+  const shown = availability === "ready" || availability === "stale";
   const rawFilters = suppliedFilters ?? defaultFilters;
   const listedFilter = (id: keyof RegistryFilters) =>
     options[id].find(({ value }) => value === rawFilters[id])?.value;
-  const filters = page
-    ? rawFilters
-    : {
-        sponsor: listedFilter("sponsor"),
-        vendor: listedFilter("vendor"),
-        space: listedFilter("space"),
-        status: listedFilter("status"),
-      };
+  const filters =
+    page || !shown
+      ? rawFilters
+      : {
+          sponsor: listedFilter("sponsor"),
+          vendor: listedFilter("vendor"),
+          space: listedFilter("space"),
+          status: listedFilter("status"),
+        };
   // A page holds only its matches, so an agent picked before a search keeps its own record.
   const selected = picked.flatMap((agent) => {
     const current =
@@ -521,13 +535,12 @@ function RegistryScope({
     : matchingRegistryAgents(agents, query, filters);
   const counts = page ? page.counts : registryCounts(agents, statusDetails);
   const stale = availability === "stale";
-  const shown = availability === "ready" || stale;
   const narrowed =
     query.trim() !== "" || Object.values(filters).some((value) => value);
   const noAgents =
     shown &&
-    (page?.total ?? agents.length) === 0 &&
-    (!page || page.continuation.kind === "end");
+    agents.length === 0 &&
+    (!page || (page.continuation.kind === "end" && !narrowed));
   const past = pastRequests?.filter(
     ({ kind, state }) => kind === "approval" && state === "resolved",
   );
@@ -702,115 +715,109 @@ function RegistryScope({
             onQuery={changeQuery}
             onChange={changeFilters}
           />
-          {availability === "loading" ? (
-            <RowsLoading />
-          ) : availability === "failed" ? (
-            <PageListState
-              pose="error"
-              title="Agents couldn’t load"
-              line="Try again to see the org’s agents."
-              action={{
-                label: "Try again",
-                onClick: () => {
-                  search.current?.focus();
-                  if (onRetry) onRetry();
-                  else window.location.reload();
-                },
-              }}
-            />
-          ) : (
-            <>
-              <div className={styles.list}>
-                {visible.length ? (
-                  <RegistryList role="list">
-                    {visible.map((agent) => (
-                      <RegistryRow
-                        key={agent.id}
-                        id={`${rowId}${agent.id}`}
-                        agent={agent}
-                        called={displayName(agent, sharesName(agent, named))}
-                        detail={statusDetails?.[agent.id]}
-                        viewerId={viewerId}
-                        asOf={asOf}
-                        selected={selected.some(({ id }) => id === agent.id)}
-                        end={agentRegistryRowEnd?.[agent.id]}
-                        onSelect={
-                          disconnect
-                            ? (checked) => {
-                                setDisconnected(0);
-                                setPicked(
-                                  checked
-                                    ? [...selected, agent]
-                                    : selected.filter(
-                                        ({ id }) => id !== agent.id,
-                                      ),
-                                );
-                              }
-                            : undefined
-                        }
-                      />
-                    ))}
-                  </RegistryList>
-                ) : page && page.continuation.kind !== "end" ? (
-                  <p className={styles.empty} role="status">
-                    None so far.
-                  </p>
-                ) : (
-                  <NoListMatches
-                    message="No match"
-                    onClear={() => {
-                      search.current?.focus();
-                      changeQuery("");
-                      changeFilters({});
-                    }}
-                  />
-                )}
-                {disconnect && (
-                  <BulkActionBar
-                    selectedCount={selected.length}
-                    labels={{
-                      cleared: disconnected
-                        ? `${counted(disconnected, "agent")} disconnected`
-                        : "Selection cleared",
-                    }}
-                    outcome={
-                      currentReview?.kind === "failed"
-                        ? {
-                            kind: "failed",
-                            message:
-                              "Couldn’t check what disconnecting changes. Try again.",
+          <div className={styles.list}>
+            {availability === "loading" ? (
+              <RowsLoading selectable={Boolean(disconnect)} />
+            ) : availability === "failed" ? (
+              <PageListState
+                pose="error"
+                title="Agents couldn’t load"
+                line="Try again to see the org’s agents."
+                action={{
+                  label: "Try again",
+                  onClick: () => {
+                    search.current?.focus();
+                    if (onRetry) onRetry();
+                    else window.location.reload();
+                  },
+                }}
+              />
+            ) : visible.length ? (
+              <RegistryList role="list">
+                {visible.map((agent) => (
+                  <RegistryRow
+                    key={agent.id}
+                    id={`${rowId}${agent.id}`}
+                    agent={agent}
+                    called={displayName(agent, sharesName(agent, named))}
+                    detail={statusDetails?.[agent.id]}
+                    viewerId={viewerId}
+                    asOf={asOf}
+                    selected={selected.some(({ id }) => id === agent.id)}
+                    end={agentRegistryRowEnd?.[agent.id]}
+                    onSelect={
+                      disconnect
+                        ? (checked) => {
+                            setDisconnected(0);
+                            setPicked(
+                              checked
+                                ? [...selected, agent]
+                                : selected.filter(({ id }) => id !== agent.id),
+                            );
                           }
                         : undefined
                     }
-                    actions={
-                      <>
-                        <BulkAction variant="ghost" onClick={clearPicks}>
-                          Cancel
-                        </BulkAction>
-                        <BulkAction
-                          ref={trigger}
-                          disabled={stale}
-                          loading={currentReview?.kind === "pending"}
-                          loadingLabel="Checking…"
-                          onClick={() => void preview()}
-                        >
-                          Disconnect
-                        </BulkAction>
-                      </>
-                    }
                   />
-                )}
-              </div>
-              {page && (
-                <AgentRosterMore
-                  key={JSON.stringify([query, filters])}
-                  continuation={page.continuation}
-                  narrowed={narrowed}
-                  empty={visible.length === 0}
-                  onNoMatch={() => search.current?.focus()}
-                />
-              )}
-            </>
+                ))}
+              </RegistryList>
+            ) : page && page.continuation.kind !== "end" ? (
+              <p className={styles.empty} role="status">
+                None so far.
+              </p>
+            ) : (
+              <NoListMatches
+                message="No match"
+                onClear={() => {
+                  search.current?.focus();
+                  changeQuery("");
+                  changeFilters({});
+                }}
+              />
+            )}
+            {disconnect && (
+              <BulkActionBar
+                selectedCount={selected.length}
+                labels={{
+                  cleared: disconnected
+                    ? `${counted(disconnected, "agent")} disconnected`
+                    : "Selection cleared",
+                }}
+                outcome={
+                  currentReview?.kind === "failed"
+                    ? {
+                        kind: "failed",
+                        message:
+                          "Couldn’t check what disconnecting changes. Try again.",
+                      }
+                    : undefined
+                }
+                actions={
+                  <>
+                    <BulkAction variant="ghost" onClick={clearPicks}>
+                      Cancel
+                    </BulkAction>
+                    <BulkAction
+                      ref={trigger}
+                      disabled={stale}
+                      loading={currentReview?.kind === "pending"}
+                      loadingLabel="Checking…"
+                      onClick={() => void preview()}
+                    >
+                      Disconnect
+                    </BulkAction>
+                  </>
+                }
+              />
+            )}
+          </div>
+          {page && shown && (
+            <AgentRosterMore
+              key={JSON.stringify([query, filters])}
+              continuation={page.continuation}
+              narrowed={narrowed}
+              empty={visible.length === 0}
+              onNoMatch={() => search.current?.focus()}
+            />
           )}
         </>
       )}

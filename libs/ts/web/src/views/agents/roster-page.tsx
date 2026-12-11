@@ -42,12 +42,15 @@ export function AgentRosterMore({
   const ended = continuation.kind === "end";
   const [grew, setGrew] = useState(!ended);
   if (!ended && !grew) setGrew(true);
-  const pressed = useRef(false);
+  // Some browsers leave focus on the body when a button is clicked.
+  const pressed = useRef<{ focused: boolean }>(undefined);
   useEffect(() => {
     if (!ended || !pressed.current) return;
-    pressed.current = false;
+    const { focused } = pressed.current;
+    pressed.current = undefined;
     // The focused button left with the footer.
-    if (empty && document.activeElement === document.body) onNoMatch();
+    if (focused && empty && document.activeElement === document.body)
+      onNoMatch();
   }, [ended, empty, onNoMatch]);
   // The total already says where a list that came whole ends.
   if (ended && (empty || (!grew && !narrowed))) return null;
@@ -55,7 +58,7 @@ export function AgentRosterMore({
     <LoadMore
       state={continuation.kind}
       onLoad={() => {
-        pressed.current = true;
+        pressed.current = { focused: document.activeElement !== document.body };
         if (!ended) continuation.onLoadMore();
       }}
       label="Load more agents"

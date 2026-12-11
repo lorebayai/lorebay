@@ -31,17 +31,24 @@ export const registryItems = world.agents.map((agent): RegistryAgentRecord => {
           ? "waiting_on_you"
           : "idle",
     last_task_at: "2026-11-30T09:00:00Z",
-    sign_ins: [{ last_used_at: "2026-11-30T10:00:00Z" }],
+    sign_ins: [
+      {
+        last_used_at:
+          agent.id === "tide" ? "2026-11-12T15:40:00Z" : "2026-11-30T10:00:00Z",
+      },
+    ],
     disconnected:
       agent.id === "tide"
         ? {
             by: null,
-            reason: "An admin disconnected this agent",
+            reason: "disconnected by Lorebay",
             at: "2026-11-12T16:10:00Z",
           }
         : null,
   };
 });
+
+const slug = (name: string) => name.toLowerCase().replaceAll(/\W+/gu, "-");
 
 const manySpaces = [
   "Annual plans",
@@ -56,7 +63,10 @@ const manySpaces = [
   "Partner launch",
   "Data cleanup",
   "Office move",
-].map((name) => ({ id: name.toLowerCase().replaceAll(/\W+/gu, "-"), name }));
+].map((name) => ({
+  id: world.spaces.find((space) => space.name === name)?.id ?? slug(name),
+  name,
+}));
 
 const moreAgents: readonly (Pick<RegistryAgentRecord, "name" | "status"> & {
   vendor: string;
@@ -93,14 +103,16 @@ const moreAgents: readonly (Pick<RegistryAgentRecord, "name" | "status"> & {
 export const registryLargeItems: readonly RegistryAgentRecord[] = [
   ...moreAgents.map(
     ({ name, vendor, sponsor, spaces, hidden = 0, status }) => ({
-      id: name.toLowerCase().replaceAll(/\W+/gu, "-"),
+      id: slug(name),
       name,
       vendor: {
         code: vendor === "Codex" ? "codex" : "claude-code",
         name: vendor,
       },
       sponsor: {
-        id: sponsor.toLowerCase().replaceAll(/\W+/gu, "-"),
+        id:
+          world.people.find(({ name }) => name === sponsor)?.id ??
+          slug(sponsor),
         name: sponsor,
       },
       spaces: manySpaces.slice(0, spaces),
