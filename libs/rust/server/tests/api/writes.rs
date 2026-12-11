@@ -477,22 +477,26 @@ async fn assert_knowledge_policy_isolation(
     let key = created["key"].as_str().unwrap();
     let entry_path = format!("{base}/{key}");
     policy.deny_get_knowledge.store(true, Ordering::SeqCst);
-    expect_problem(
+    assert_knowledge_policy_isolation_probes(router, alice, &base, &entry_path).await;
+    let missing_path = format!("{base}/missing-guide");
+    let (existing_bad_body, _) = send_json(
         router,
-        (Method::GET, &entry_path),
-        None,
+        Method::PATCH,
+        &entry_path,
+        Some(Value::Null),
         (Some(alice), None),
-        (StatusCode::FORBIDDEN, "test.policy_refused"),
     )
     .await;
-    expect_json(
+    let (missing_bad_body, _) = send_json(
         router,
-        (Method::GET, &format!("{entry_path}/history")),
-        None,
+        Method::PATCH,
+        &missing_path,
+        Some(Value::Null),
         (Some(alice), None),
-        StatusCode::OK,
     )
     .await;
+    assert_ne!(existing_bad_body, StatusCode::NOT_FOUND);
+    assert_eq!(missing_bad_body, existing_bad_body);
     expect_json(
         router,
         (Method::PATCH, &entry_path),
@@ -502,6 +506,56 @@ async fn assert_knowledge_policy_isolation(
     )
     .await;
     policy.deny_get_knowledge.store(false, Ordering::SeqCst);
+}
+
+async fn assert_knowledge_policy_isolation_probes(
+    router: &Router,
+    alice: &str,
+    base: &str,
+    entry_path: &str,
+) {
+    for path in [entry_path, &format!("{base}/missing-guide")] {
+        expect_problem(
+            router,
+            (Method::GET, path),
+            None,
+            (Some(alice), None),
+            (StatusCode::FORBIDDEN, "test.policy_refused"),
+        )
+        .await;
+        expect_problem(
+            router,
+            (Method::PUT, path),
+            None,
+            (Some(alice), None),
+            (
+                StatusCode::METHOD_NOT_ALLOWED,
+                "validation.method_not_allowed",
+            ),
+        )
+        .await;
+    }
+    for path in [
+        format!("{entry_path}/history"),
+        format!("{base}/policy-guide/history"),
+    ] {
+        expect_json(
+            router,
+            (Method::GET, &path),
+            None,
+            (Some(alice), None),
+            StatusCode::OK,
+        )
+        .await;
+    }
+    expect_problem(
+        router,
+        (Method::GET, &format!("{base}/missing-guide/history")),
+        None,
+        (Some(alice), None),
+        (StatusCode::FORBIDDEN, "test.policy_refused"),
+    )
+    .await;
 }
 
 async fn assert_removals(

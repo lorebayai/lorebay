@@ -10,7 +10,10 @@ use crate::entity::{space, space_knowledge as entry, space_knowledge_version as 
 use crate::operation::OperationAccess;
 use crate::operation::object_refs;
 use crate::repository::{KnowledgeRepository, KnowledgeVersionRepository, SpaceRepository};
-use crate::{CallTarget, Caller, LibraryState, OperationHandle, TargetKind, Write, WriteOperation};
+use crate::{
+    CallOperation, CallTarget, Caller, LibraryState, OperationHandle, TargetKind, Write,
+    WriteOperation,
+};
 
 use super::id::primary_key;
 use super::key::{KeyKind, format_key};
@@ -20,12 +23,6 @@ use super::{
     KnowledgeChanges, KnowledgeError, KnowledgeInputError, KnowledgeTarget, NewKnowledgeEntry,
     VersionedKnowledgeTarget,
 };
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum KnowledgeTargetMatch {
-    Primary,
-    Secondary,
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -331,29 +328,24 @@ pub async fn resolve_knowledge_target(
     state: &LibraryState,
     caller: &Caller,
     space: &str,
-    primary: Option<&KnowledgeTarget>,
-    secondary: Option<&KnowledgeTarget>,
-) -> Result<Option<KnowledgeTargetMatch>, KnowledgeError> {
+    operation: impl Into<CallOperation>,
+    target: &KnowledgeTarget,
+) -> Result<bool, KnowledgeError> {
     state
-        .run_server_read(async |handle| {
-            let space =
-                check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
-            let space_id = space.space.id.to_string();
-            let repository = KnowledgeRepository::builder()
-                .connection(handle.transaction())
-                .build();
-            if let Some(target) = primary
-                && visible_entry(&repository, &space_id, target, caller).await?
-            {
-                return Ok(Some(KnowledgeTargetMatch::Primary));
-            }
-            if let Some(target) = secondary
-                && visible_entry(&repository, &space_id, target, caller).await?
-            {
-                return Ok(Some(KnowledgeTargetMatch::Secondary));
-            }
-            Ok(None)
-        })
+        .run_read(
+            caller,
+            operation,
+            CallTarget::Space(space),
+            async |handle| {
+                let space =
+                    check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
+                let space_id = space.space.id.to_string();
+                let repository = KnowledgeRepository::builder()
+                    .connection(handle.transaction())
+                    .build();
+                visible_entry(&repository, &space_id, target, caller).await
+            },
+        )
         .await
 }
 

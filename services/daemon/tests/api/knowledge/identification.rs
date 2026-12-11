@@ -321,24 +321,25 @@ async fn assert_agent_hidden_entry_dispatch(server: &Server, alice: &Value, agen
         StatusCode::CREATED,
     )
     .await;
-    for (method, path) in [
-        (
-            Method::POST,
-            format!("{root}/{}", removed["id"].as_str().unwrap()),
-        ),
-        (
-            Method::PUT,
-            format!("{root}/{}", removed["id"].as_str().unwrap()),
-        ),
-        (Method::DELETE, format!("{root}/proposed/entry/history")),
-    ] {
+    let removed_path = format!("{root}/{}", removed["id"].as_str().unwrap());
+    for method in [Method::POST, Method::PUT] {
+        let response = request(server, agent, method, &removed_path, Value::Null).await;
         assert_problem(
-            request(server, agent, method, &path, Value::Null).await,
-            StatusCode::NOT_FOUND,
-            "not_found.generic",
+            response,
+            StatusCode::METHOD_NOT_ALLOWED,
+            "validation.method_not_allowed",
         )
         .await;
     }
+    let response = request(
+        server,
+        agent,
+        Method::DELETE,
+        &format!("{root}/proposed/entry/history"),
+        Value::Null,
+    )
+    .await;
+    assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
 }
 
 async fn assert_knowledge_methods(server: &Server, alice: &Value) {

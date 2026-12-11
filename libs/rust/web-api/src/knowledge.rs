@@ -4,12 +4,13 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
 use axum::{Json, Router};
 use lorebay_core::{
-    KNOWLEDGE_FIELDS_MAX_JSON_BYTES, KNOWLEDGE_NAME_MAX_CHARACTERS, KnowledgeChanges,
-    KnowledgeEntry, KnowledgeFilters, KnowledgeListItem, KnowledgeTarget, KnowledgeTargetMatch,
-    KnowledgeVersion, KnowledgeVersionKind, NewKnowledgeEntry, VersionedKnowledgeTarget,
-    change_knowledge_entry, create_knowledge_entry, delete_knowledge_entry, list_knowledge,
-    list_knowledge_versions, move_knowledge_entry, read_knowledge_entry, read_knowledge_version,
-    resolve_knowledge_target, roll_back_knowledge_entry,
+    CallOperation, CallerError, KNOWLEDGE_FIELDS_MAX_JSON_BYTES, KNOWLEDGE_NAME_MAX_CHARACTERS,
+    KnowledgeChanges, KnowledgeEntry, KnowledgeError, KnowledgeFilters, KnowledgeListItem,
+    KnowledgeTarget, KnowledgeVersion, KnowledgeVersionKind, NewKnowledgeEntry,
+    VersionedKnowledgeTarget, WriteOperation, change_knowledge_entry, create_knowledge_entry,
+    delete_knowledge_entry, list_knowledge, list_knowledge_versions, move_knowledge_entry,
+    read_knowledge_entry, read_knowledge_version, resolve_knowledge_target,
+    roll_back_knowledge_entry,
 };
 use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_problem::ProblemDocument;
@@ -658,6 +659,82 @@ impl EntryAction {
     }
 }
 
+enum PreparedInput {
+    Change(ApiJson<ChangeRequest, KNOWLEDGE_BODY_MAX_BYTES>),
+    Deferred(Request),
+    Move(ApiJson<MoveRequest>),
+    Read(ApiQuery<ReadQuery>),
+    Remove(ApiQuery<RemoveQuery>),
+    Restore(ApiJson<RestoreRequest>),
+}
+
+impl PreparedInput {
+    async fn read_query<S: WebApiState>(
+        self,
+        state: &S,
+    ) -> Result<ApiQuery<ReadQuery>, ApiProblem> {
+        match self {
+            Self::Read(query) => Ok(query),
+            Self::Deferred(request) => {
+                let (mut parts, _) = request.into_parts();
+                Ok(ApiQuery::from_request_parts(&mut parts, state).await?)
+            }
+            _ => Err(ApiProblem::not_found()),
+        }
+    }
+
+    async fn change_body<S: WebApiState>(
+        self,
+        state: &S,
+    ) -> Result<ApiJson<ChangeRequest, KNOWLEDGE_BODY_MAX_BYTES>, ApiProblem> {
+        match self {
+            Self::Change(body) => Ok(body),
+            Self::Deferred(request) => Ok(ApiJson::from_request(request, state).await?),
+            _ => Err(ApiProblem::not_found()),
+        }
+    }
+
+    async fn remove_query<S: WebApiState>(
+        self,
+        state: &S,
+    ) -> Result<ApiQuery<RemoveQuery>, ApiProblem> {
+        match self {
+            Self::Remove(query) => Ok(query),
+            Self::Deferred(request) => {
+                let (mut parts, _) = request.into_parts();
+                Ok(ApiQuery::from_request_parts(&mut parts, state).await?)
+            }
+            _ => Err(ApiProblem::not_found()),
+        }
+    }
+}
+
+fn suffix_pair(entry: &str) -> Option<(&str, EntryOperation)> {
+    entry
+        .rsplit_once('/')
+        .and_then(|(prefix, suffix)| match suffix {
+            "history" => Some((prefix, EntryOperation::History)),
+            "restore" => Some((prefix, EntryOperation::Restore)),
+            "move" => Some((prefix, EntryOperation::Move)),
+            _ => None,
+        })
+}
+
+fn call_operation(action: EntryAction, query: Option<&str>) -> CallOperation {
+    match action {
+        EntryAction::Read if has_version_query(query) => {
+            CallOperation::Read("get_knowledge_history")
+        }
+        EntryAction::Read => CallOperation::Read("get_knowledge"),
+        EntryAction::History => CallOperation::Read("get_knowledge_history"),
+        EntryAction::Change | EntryAction::Move => {
+            CallOperation::Write(WriteOperation::ChangeKnowledgeEntry)
+        }
+        EntryAction::Remove => CallOperation::Write(WriteOperation::DeleteKnowledgeEntry),
+        EntryAction::Restore => CallOperation::Write(WriteOperation::RollBackKnowledgeEntry),
+    }
+}
+
 async fn dispatch<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
@@ -669,49 +746,78 @@ async fn dispatch<S: WebApiState>(
         entry: path.rest,
     };
     let method = request.method().clone();
-    let (path, operation) =
-        resolve_operation(&state, &caller, &method, request.uri().query(), entry_path).await?;
-    let Some(action) = EntryAction::resolve(operation, &method) else {
+    let query = request.uri().query().map(str::to_owned);
+    let request_path = request.uri().path().to_owned();
+    let primary_action = EntryAction::resolve(EntryOperation::Entry, &method);
+    let suffix = suffix_pair(&entry_path.entry).map(|(_, op)| op);
+    let secondary_action = suffix.and_then(|op| EntryAction::resolve(op, &method));
+    if primary_action.is_none() && secondary_action.is_none() {
         return Ok(method_refusal(
-            request.uri().path(),
+            &request_path,
             &method,
-            operation.allow(),
+            suffix.unwrap_or(EntryOperation::Entry).allow(),
         ));
+    }
+    let prepared = match (primary_action, secondary_action, suffix) {
+        (_, Some(EntryAction::Move), _) => {
+            PreparedInput::Move(ApiJson::from_request(request, &state).await?)
+        }
+        (_, Some(EntryAction::Restore), _) => {
+            PreparedInput::Restore(ApiJson::from_request(request, &state).await?)
+        }
+        (Some(EntryAction::Change), _, None) => {
+            PreparedInput::Change(ApiJson::from_request(request, &state).await?)
+        }
+        (Some(EntryAction::Remove), _, None) => {
+            let (mut parts, _) = request.into_parts();
+            PreparedInput::Remove(ApiQuery::from_request_parts(&mut parts, &state).await?)
+        }
+        (Some(EntryAction::Read), _, None) => {
+            let (mut parts, _) = request.into_parts();
+            PreparedInput::Read(ApiQuery::from_request_parts(&mut parts, &state).await?)
+        }
+        _ => PreparedInput::Deferred(request),
     };
-    execute_operation(state, caller, (path, action), request).await
+    let (path, operation) =
+        resolve_operation(&state, &caller, &method, query.as_deref(), entry_path).await?;
+    let Some(action) = EntryAction::resolve(operation, &method) else {
+        return Ok(method_refusal(&request_path, &method, operation.allow()));
+    };
+    execute_operation(state, caller, (path, action), prepared).await
 }
 
 async fn execute_operation<S: WebApiState>(
     state: S,
     caller: lorebay_core::Caller,
     (path, action): (EntryPath, EntryAction),
-    request: Request,
+    prepared: PreparedInput,
 ) -> Result<Response, ApiProblem> {
     let state_extract = State(state.clone());
     let caller = NamespaceCaller(caller);
     let path = ApiPath(path);
     match action {
         EntryAction::Read => {
-            let (mut parts, _) = request.into_parts();
-            let query = ApiQuery::<ReadQuery>::from_request_parts(&mut parts, &state).await?;
+            let query = prepared.read_query(&state).await?;
             Ok(read(state_extract, caller, path, query)
                 .await?
                 .into_response())
         }
         EntryAction::Change => {
-            let body = ApiJson::from_request(request, &state).await?;
+            let body = prepared.change_body(&state).await?;
             Ok(change(state_extract, caller, path, body)
                 .await?
                 .into_response())
         }
         EntryAction::Remove => {
-            let (mut parts, _) = request.into_parts();
-            let query = ApiQuery::<RemoveQuery>::from_request_parts(&mut parts, &state).await?;
+            let query = prepared.remove_query(&state).await?;
             Ok(remove(state_extract, caller, path, query)
                 .await?
                 .into_response())
         }
         EntryAction::History => {
+            let PreparedInput::Deferred(request) = prepared else {
+                return Err(ApiProblem::not_found());
+            };
             let (mut parts, _) = request.into_parts();
             let page = PageQuery::from_request_parts(&mut parts, &state)
                 .await
@@ -721,13 +827,17 @@ async fn execute_operation<S: WebApiState>(
                 .into_response())
         }
         EntryAction::Move => {
-            let body = ApiJson::from_request(request, &state).await?;
+            let PreparedInput::Move(body) = prepared else {
+                return Err(ApiProblem::not_found());
+            };
             Ok(move_entry(state_extract, caller, path, body)
                 .await?
                 .into_response())
         }
         EntryAction::Restore => {
-            let body = ApiJson::from_request(request, &state).await?;
+            let PreparedInput::Restore(body) = prepared else {
+                return Err(ApiProblem::not_found());
+            };
             Ok(restore(state_extract, caller, path, body)
                 .await?
                 .into_response())
@@ -742,45 +852,61 @@ async fn resolve_operation<S: WebApiState>(
     query: Option<&str>,
     mut path: EntryPath,
 ) -> Result<(EntryPath, EntryOperation), ApiProblem> {
-    let primary = path.target().ok();
-    let suffix_pair = path
-        .entry
-        .rsplit_once('/')
-        .and_then(|(prefix, suffix)| match suffix {
-            "history" => Some((prefix, EntryOperation::History)),
-            "restore" => Some((prefix, EntryOperation::Restore)),
-            "move" => Some((prefix, EntryOperation::Move)),
-            _ => None,
-        });
-    let secondary = suffix_pair
+    let primary_action = EntryAction::resolve(EntryOperation::Entry, method);
+    let suffix = suffix_pair(&path.entry).map(|(prefix, op)| (prefix.to_owned(), op));
+    let secondary_action = suffix
         .as_ref()
-        .and_then(|(prefix, _)| KnowledgeTarget::from_reference((*prefix).to_owned()).ok());
-    let matched = resolve_knowledge_target(
-        state.library(),
-        caller,
-        &path.space,
-        primary.as_ref(),
-        secondary.as_ref(),
-    )
-    .await?;
-    match matched {
-        Some(KnowledgeTargetMatch::Primary) => Ok((path, EntryOperation::Entry)),
-        Some(KnowledgeTargetMatch::Secondary) => {
-            let Some((prefix, operation)) = suffix_pair else {
-                return Err(ApiProblem::not_found());
-            };
-            path.entry = prefix.to_owned();
-            Ok((path, operation))
-        }
-        None if caller.agent_name.is_some()
-            && matches!(*method, Method::GET | Method::HEAD)
-            && primary.is_some()
-            && has_version_query(query) =>
+        .and_then(|(_, op)| EntryAction::resolve(*op, method));
+    let primary = path.target().ok();
+    let secondary = suffix
+        .as_ref()
+        .and_then(|(prefix, _)| KnowledgeTarget::from_reference(prefix.clone()).ok());
+    let mut primary_refusal = None;
+    if let (Some(action), Some(target)) = (primary_action, primary.as_ref()) {
+        match resolve_knowledge_target(
+            state.library(),
+            caller,
+            &path.space,
+            call_operation(action, query),
+            target,
+        )
+        .await
         {
-            Ok((path, EntryOperation::Entry))
+            Ok(true) => return Ok((path, EntryOperation::Entry)),
+            Ok(false) => {}
+            Err(KnowledgeError::Caller(error @ CallerError::Refused(_)))
+                if secondary_action.is_some() =>
+            {
+                primary_refusal = Some(KnowledgeError::Caller(error));
+            }
+            Err(error) => return Err(error.into()),
         }
-        None => Err(ApiProblem::not_found()),
     }
+    if let (Some((prefix, operation)), Some(target)) = (suffix, secondary.as_ref())
+        && let Some(action) = secondary_action.or(primary_action)
+        && resolve_knowledge_target(
+            state.library(),
+            caller,
+            &path.space,
+            call_operation(action, query),
+            target,
+        )
+        .await?
+    {
+        path.entry = prefix;
+        return Ok((path, operation));
+    }
+    if let Some(refusal) = primary_refusal {
+        return Err(refusal.into());
+    }
+    if caller.agent_name.is_some()
+        && matches!(*method, Method::GET | Method::HEAD)
+        && primary.is_some()
+        && has_version_query(query)
+    {
+        return Ok((path, EntryOperation::Entry));
+    }
+    Err(ApiProblem::not_found())
 }
 
 fn has_version_query(query: Option<&str>) -> bool {
