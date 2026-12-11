@@ -121,6 +121,10 @@ export function CliSignInView({
       />
       {controls && (
         <form id={formId} action={controls.action} onSubmit={controls.onSubmit}>
+          {/* Enter on a native radio presses the form's first submit button, which would be Cancel. */}
+          {native && (
+            <button type="submit" name="decision" value="confirm" hidden />
+          )}
           {controls.hidden}
         </form>
       )}

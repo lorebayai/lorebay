@@ -15,6 +15,7 @@ import {
   type AccountNotice,
 } from "../sign-up/account-parts";
 import type { AccountEntry } from "../sign-up/entry-context";
+import { useEarlyCode } from "../use-early-code";
 import styles from "./second-step-view.module.css";
 
 type Method = "authenticator" | "backup";
@@ -231,6 +232,8 @@ function SecondStepForm({
   );
   const pending = useRef<Promise<void>>(undefined);
   const usingBackup = method === "backup";
+  const setCode = usingBackup ? setBackup : setAuthenticator;
+  const early = useEarlyCode(setCode);
   const checking = verification.kind === "checking";
   const value = usingBackup ? backup : authenticator;
   const wrong =
@@ -305,7 +308,7 @@ function SecondStepForm({
           authenticator to finish signing in.
         </Notice>
       )}
-      <div className={usingBackup ? undefined : styles.digits}>
+      <div ref={early} className={usingBackup ? undefined : styles.digits}>
         <AccountForm
           id={formId}
           errors={error}
@@ -324,8 +327,7 @@ function SecondStepForm({
             readOnly={checking}
             error={error}
             onChange={(next) => {
-              if (usingBackup) setBackup(next);
-              else setAuthenticator(next);
+              setCode(next);
               onEdit();
             }}
           />

@@ -27,6 +27,7 @@ import {
   type AccountFormControls,
   type AccountNotice,
 } from "../sign-up/account-parts";
+import { useEarlyCode } from "../use-early-code";
 import {
   securityMethodKey,
   securityMethodLabel,
@@ -133,6 +134,7 @@ export function AuthenticatorSetupView({
   const form = useId();
   const key = useRef<HTMLElement>(null);
   const [code, setCode] = useState(setup.verification?.value ?? "");
+  const early = useEarlyCode(setCode);
   const [showManual, setShowManual] = useState(false);
   const feedback =
     setup.verification?.status === "wrong" &&
@@ -191,7 +193,7 @@ export function AuthenticatorSetupView({
         data-recovery={recovery || undefined}
         data-required-marker={!controls || undefined}
       >
-        <div className={styles.setupGrid}>
+        <div ref={early} className={styles.setupGrid}>
           <div className={styles.scan}>
             {phone && !keyOnly && (
               <>
