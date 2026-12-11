@@ -22,6 +22,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { FrameWebBase } from "../../../shell/app-frame";
 import { Choice } from "../../../shell/dialog-parts";
@@ -108,7 +109,7 @@ export type AgentsRegistryViewProps = {
 
 type DisconnectReview = {
   agents: readonly RegistryAgentRecord[];
-  /** IDs of the agents the confirmation names with their sponsor, fixed when it opens. */
+  /** IDs of the agents the confirmation names with their sponsor, decided when Disconnect is pressed. */
   sponsored: ReadonlySet<string>;
   confirm: NonNullable<AgentsRegistryViewProps["disconnect"]>["confirm"];
 } & (
@@ -224,17 +225,20 @@ function RegistryFiltersBar({
   filters,
   onChange,
   query,
+  searchRef,
   onQuery,
 }: {
   options: RegistryChoices;
   filters: RegistryFilters;
   onChange: (filters: RegistryFilters) => void;
   query: string;
+  searchRef: RefObject<HTMLInputElement | null>;
   onQuery: (query: string) => void;
 }) {
   return (
-    <div className={styles.filters}>
+    <div className={styles.filters} role="group" aria-label="Agent filters">
       <SearchField
+        inputRef={searchRef}
         className={styles.search}
         label="Search agents"
         placeholder="Search agents"
@@ -434,7 +438,7 @@ function RegistryScope({
     () => new Map(),
   );
   const trigger = useRef<HTMLButtonElement>(null);
-  const region = useRef<HTMLElement>(null);
+  const search = useRef<HTMLInputElement>(null);
   const returnTo = useRef<string>(undefined);
   const { page } = result;
   const query = suppliedQuery ?? defaultQuery;
@@ -484,13 +488,19 @@ function RegistryScope({
 
   const currentReview = review && reviewOf(review, selected);
   if (review && !currentReview) setReview(undefined);
+  // `selected` holds the loaded rows' own records, so it equals `picked` again after one pass.
+  if (
+    selected.length !== picked.length ||
+    selected.some((agent, index) => agent !== picked[index])
+  )
+    setPicked(selected);
 
   function listTarget(id: string | undefined) {
     const row = id && document.getElementById(`${rowId}${id}`);
     const target =
       (row && row.querySelector<HTMLElement>('[role="checkbox"]')) ||
       row ||
-      region.current?.querySelector<HTMLElement>("input") ||
+      search.current ||
       null;
     target?.scrollIntoView({ block: "nearest" });
     return target;
@@ -560,9 +570,9 @@ function RegistryScope({
     }
     const left = ready.agents.filter(({ id }) => !gone.has(id));
     setLocal((previous) => new Map([...previous, ...gone]));
-    setDisconnected(gone.size);
     setPicked((current) => current.filter(({ id }) => !gone.has(id)));
     if (!left.length) {
+      setDisconnected(gone.size);
       returnTo.current = ready.agents.at(-1)?.id;
       setReview(undefined);
       return true;
@@ -618,7 +628,7 @@ function RegistryScope({
   }
 
   return (
-    <section className={styles.stage} aria-label="Agents" ref={region}>
+    <section className={styles.stage} aria-label="Agents">
       {agentRegistryTop}
       {noAgents ? (
         <p className={styles.empty}>
@@ -637,6 +647,7 @@ function RegistryScope({
             options={options}
             filters={filters}
             query={query}
+            searchRef={search}
             onQuery={changeQuery}
             onChange={changeFilters}
           />
