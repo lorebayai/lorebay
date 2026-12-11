@@ -96,6 +96,15 @@
   min-inline-size: 0;
 }
 
+.rosterNote {
+  padding: var(--space-xs) var(--space-sm);
+}
+
+.rosterNote > p {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
 .search {
   inline-size: min(22ch, 100%);
   min-inline-size: 0;
@@ -268,7 +277,6 @@
 }
 
 .workspace[data-phone] .main {
-  flex: 1;
   gap: var(--space-sm);
 }
 
@@ -301,6 +309,10 @@
 
 .menus {
   flex: 1 1 20rem;
+}
+
+.workspace[data-phone] .controls {
+  align-items: center;
 }
 
 .controls .phoneFilters {

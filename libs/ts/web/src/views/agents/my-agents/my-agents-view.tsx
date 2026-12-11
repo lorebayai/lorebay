@@ -510,9 +510,9 @@ export function MyAgentsView({
   } = useNamedOrderMotion(order);
   const [searchOpen, setSearchOpen] = useState(false);
   const [more, setMore] = useState(false);
+  const [controlsShown, setControlsShown] = useState(false);
   const [detailFocus, setDetailFocus] = useState<AgentPaneFocusReturn>();
   const searchInput = useRef<HTMLInputElement>(null);
-  const title = useRef<HTMLHeadingElement>(null);
   const controls = useRef<HTMLDivElement>(null);
   const connectTrigger = useRef<HTMLButtonElement>(null);
   const joinDock = useRef<HTMLDivElement>(null);
@@ -637,7 +637,9 @@ export function MyAgentsView({
   const narrowed =
     search.trim() !== "" ||
     Object.values(filters).some((values) => values.length);
-  const showRosterControls = showGroups || Boolean(page && narrowed);
+  if (page && narrowed && !controlsShown) setControlsShown(true);
+  const showRosterControls =
+    showGroups || Boolean(page && (narrowed || controlsShown));
   const rosterOrder = showRosterControls ? order : "name";
   const visible = page
     ? records
@@ -1015,9 +1017,7 @@ export function MyAgentsView({
     >
       <header className={styles.header}>
         <div className={styles.titleLine}>
-          <h1 ref={title} tabIndex={-1}>
-            My agents
-          </h1>
+          <h1 tabIndex={-1}>My agents</h1>
           {total > 0 && (
             <span>
               {total} {total === 1 ? "agent" : "agents"}
@@ -1223,21 +1223,23 @@ export function MyAgentsView({
                 rowSelector="[data-roster-row]"
               >
                 <Card ref={orderList} className={styles.rosterSheet}>
-                  {!visible.length &&
-                  page &&
-                  page.continuation.kind !== "end" ? (
-                    <p role="status">None so far.</p>
-                  ) : !visible.length ? (
-                    <NoListMatches
-                      message="No match"
-                      onClear={() => {
-                        // Under six agents a paged roster's controls leave once nothing is narrowed.
-                        if (showGroups) focusControls();
-                        else title.current?.focus();
-                        onSearch("");
-                        onFilters({});
-                      }}
-                    />
+                  {!visible.length ? (
+                    <div className={styles.rosterNote}>
+                      {page && page.continuation.kind !== "end" ? (
+                        <p role="status">None so far.</p>
+                      ) : narrowed ? (
+                        <NoListMatches
+                          message="No match"
+                          onClear={() => {
+                            focusControls();
+                            onSearch("");
+                            onFilters({});
+                          }}
+                        />
+                      ) : (
+                        <p role="status">No current agents</p>
+                      )}
+                    </div>
                   ) : (
                     <ul className={styles.list} role="list">
                       {rosterRows}
