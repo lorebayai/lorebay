@@ -42,7 +42,7 @@ async fn create_task_returns_task_id_and_key() {
     assert_eq!(task["files"], json!([]));
     assert!(task.get("outline").is_none());
     assert_eq!(read(&server, &agent, &task_key(1)).await, task);
-    assert_eq!(scratchpad(&server, &person, &task_key(1)).await, json!([]));
+    assert_eq!(outline(&server, &person, &task_key(1)).await, json!([]));
     server.stop().await;
 }
 
@@ -124,7 +124,7 @@ async fn create_task_fails_when_caller_is_person() {
             );
         }
     }
-    assert_eq!(scratchpad(&server, &person, &task_key(1)).await, json!([]));
+    assert_eq!(outline(&server, &person, &task_key(1)).await, json!([]));
     assert_eq!(
         list_page(&server, &person, &tasks_path(), &[]).await["items"]
             .as_array()
@@ -188,12 +188,12 @@ async fn create_task_fails_when_title_is_empty() {
         .await;
         assert_eq!(error["errors"][0]["field"], "content");
     }
-    assert_eq!(scratchpad(&server, &person, &task_key(1)).await, json!([]));
+    assert_eq!(outline(&server, &person, &task_key(1)).await, json!([]));
     let content = "\u{4e2d}".repeat(10_000);
     append(&server, &agent, &task, &content).await;
     assert_eq!(read(&server, &person, &task_key(1)).await["title"], title);
     assert_eq!(
-        scratchpad(&server, &person, &task_key(1)).await[0]["content"],
+        outline(&server, &person, &task_key(1)).await[0]["content"],
         content
     );
     server.stop().await;
@@ -229,12 +229,12 @@ async fn create_task_fails_when_person_is_viewer() {
         assert_problem(response, StatusCode::FORBIDDEN, "access.role_not_allowed").await;
     }
     assert_eq!(read(&server, &bob, &task_key(1)).await, original);
-    assert_eq!(scratchpad(&server, &bob, &task_key(1)).await, json!([]));
+    assert_eq!(outline(&server, &bob, &task_key(1)).await, json!([]));
     server.stop().await;
 }
 
 #[tokio::test]
-async fn add_checkpoint_appends_to_scratchpad_and_updates_last_activity() {
+async fn add_checkpoint_appends_to_outline_and_updates_last_activity() {
     let (server, person, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "Research").await;
     let initial = read(&server, &person, &task_key(1)).await;
@@ -245,7 +245,7 @@ async fn add_checkpoint_appends_to_scratchpad_and_updates_last_activity() {
     expected["last_activity_at"] = checkpoint["time"].clone();
     assert_eq!(read(&server, &person, &task_key(1)).await, expected);
     assert_eq!(
-        scratchpad(&server, &person, &task_key(1)).await,
+        outline(&server, &person, &task_key(1)).await,
         json!([{"time":checkpoint["time"], "agent_name":"Research agent", "content":"Found #K-999\nDetails"}])
     );
     server.stop().await;
@@ -292,7 +292,7 @@ async fn add_checkpoint_gives_each_checkpoint_a_distinct_increasing_time() {
             .all(|pair| pair[0]["time"].as_str() < pair[1]["time"].as_str())
     );
     assert_eq!(
-        scratchpad(&server, &person, &task_key(1)).await,
+        outline(&server, &person, &task_key(1)).await,
         json!(expected)
     );
     let first_page = list_page(
@@ -335,7 +335,7 @@ async fn add_checkpoint_fails_when_task_id_does_not_exist() {
             expected = Some(error);
         }
     }
-    assert_eq!(scratchpad(&server, &person, &task_key(1)).await, json!([]));
+    assert_eq!(outline(&server, &person, &task_key(1)).await, json!([]));
     server.stop().await;
 }
 
@@ -379,7 +379,7 @@ async fn add_checkpoint_fails_when_task_belongs_to_another_party() {
         .await,
         missing
     );
-    assert_eq!(scratchpad(&server, &person, &task_key(1)).await, json!([]));
+    assert_eq!(outline(&server, &person, &task_key(1)).await, json!([]));
     server.stop().await;
 }
 
@@ -402,7 +402,7 @@ async fn add_checkpoint_succeeds_when_task_was_created_by_another_agent_of_same_
         "Other agent"
     );
     assert_eq!(
-        scratchpad(&server, &second, &task_key(1)).await,
+        outline(&server, &second, &task_key(1)).await,
         json!([{"time":checkpoint["time"], "agent_name":"Other agent","content":"Continuing"}])
     );
     server.stop().await;
@@ -439,7 +439,7 @@ async fn add_checkpoint_fails_when_person_was_removed_from_space() {
         missing
     );
     assert_eq!(read(&server, &person, &task_key(1)).await["person"], "bob");
-    assert_eq!(scratchpad(&server, &person, &task_key(1)).await, json!([]));
+    assert_eq!(outline(&server, &person, &task_key(1)).await, json!([]));
     server.stop().await;
 }
 
@@ -487,12 +487,12 @@ async fn list_tasks_returns_newest_activity_first() {
 }
 
 #[tokio::test]
-async fn read_task_returns_scratchpad_page_when_requested() {
+async fn read_task_returns_outline_page_when_requested() {
     let (server, person, agent) = setup().await;
     let bob = login(&server, "bob").await;
     let other = authorize_for(&server, &bob, "Bob agent").await;
     space_member(&server, &person, Method::POST, "viewer").await;
-    let task = create(&server, &agent, SPACE, "Paged Scratchpad").await;
+    let task = create(&server, &agent, SPACE, "Paged Outline").await;
     let mut expected = Vec::new();
     for number in 0..5 {
         let content = format!("Checkpoint {number}");

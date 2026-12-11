@@ -8,12 +8,13 @@ use axum::routing::{MethodRouter, get};
 use percent_encoding::percent_decode_str;
 use serde_json::Value;
 use utoipa::openapi::path::{Callback, Operation, Parameter, PathItem};
+use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityRequirement, SecurityScheme};
 use utoipa::openapi::{OpenApi, Ref, RefOr, Response};
 
 /// Marks an operation for the Internal listener alone: `extensions(("x-internal" = json!(true)))`.
 pub const INTERNAL_EXTENSION: &str = "x-internal";
 
-/// The public API reference: the full document without internal operations or emptied paths.
+/// Removes Internal operations, paths they empty and unreferenced schemas.
 pub fn public_openapi(full: &OpenApi) -> OpenApi {
     let mut public = full.clone();
     let mut originals = BTreeMap::new();
@@ -51,7 +52,26 @@ pub fn public_openapi(full: &OpenApi) -> OpenApi {
         retained.insert(pointer.to_owned());
     });
     preserve_references(&mut public, &originals, &retained, reserved, metadata);
+    prune_schemas(&mut public);
     public
+}
+
+/// Sets bearer authentication as the document default, preserving each operation's overrides.
+pub fn set_openapi_bearer_auth(document: &mut OpenApi) {
+    let bearer = HttpBuilder::new()
+        .scheme(HttpAuthScheme::Bearer)
+        .description(Some(
+            "Send a bearer token in the Authorization header. Browser session bearer tokens are accepted only on the Internal listener.",
+        ))
+        .build();
+    document
+        .components
+        .get_or_insert_default()
+        .add_security_scheme("bearer", SecurityScheme::Http(bearer));
+    document.security = Some(vec![SecurityRequirement::new(
+        "bearer",
+        Vec::<String>::new(),
+    )]);
 }
 
 /// Answers `document` as JSON at the route it's mounted on (`/openapi.json`, `<api base>/v1/openapi.json`).
@@ -61,6 +81,7 @@ pub fn openapi_route<S: Clone + Send + Sync + 'static>(document: OpenApi) -> Met
 }
 
 const COMPONENT_PATH_ITEMS: &str = "/components/pathItems";
+const COMPONENT_SCHEMAS: &str = "/components/schemas";
 type PathItems = BTreeMap<String, (PathItem, Operations)>;
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
@@ -120,8 +141,66 @@ fn local_pointer(reference: &str) -> Option<Cow<'_, str>> {
 
 fn referenced_component_name(reference: &str, component_path: &str) -> Option<String> {
     let pointer = local_pointer(reference)?;
+    component_name(&pointer, component_path).map(str::to_owned)
+}
+
+fn component_name<'a>(pointer: &'a str, component_path: &str) -> Option<&'a str> {
     let relative = pointer.strip_prefix(component_path)?.strip_prefix('/')?;
-    relative.split('/').next().map(str::to_owned)
+    relative.split('/').next()
+}
+
+fn prune_schemas(public: &mut OpenApi) {
+    let Ok(document) = serde_json::to_value(&*public) else {
+        return;
+    };
+    let retained = referenced_schemas(&document);
+    if let Some(components) = &mut public.components {
+        components.schemas.retain(|name, _| retained.contains(name));
+    }
+}
+
+fn referenced_schemas(document: &Value) -> HashSet<String> {
+    let mut pending = Vec::new();
+    pending.extend(document.get("paths"));
+    pending.extend(document.get("webhooks"));
+    if let Some(components) = document["components"].as_object() {
+        pending.extend(
+            components
+                .iter()
+                .filter_map(|(name, value)| (name != "schemas").then_some(value)),
+        );
+    }
+
+    let mut retained = HashSet::new();
+    let mut visited = HashSet::new();
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::Object(object) => {
+                pending.extend(object.values());
+                let Some(reference) = object.get("$ref").and_then(Value::as_str) else {
+                    continue;
+                };
+                let Some(pointer) = local_pointer(reference).filter(|_| visited.insert(reference))
+                else {
+                    continue;
+                };
+                let Some(name) = component_name(&pointer, COMPONENT_SCHEMAS) else {
+                    pending.extend(document.pointer(&pointer));
+                    continue;
+                };
+                let name = name.replace("~1", "/").replace("~0", "~");
+                // A pointer into a schema still leaves its entire definition in the document.
+                if let Some(schema) = document["components"]["schemas"].get(&name)
+                    && retained.insert(name)
+                {
+                    pending.push(schema);
+                }
+            }
+            Value::Array(values) => pending.extend(values),
+            _ => {}
+        }
+    }
+    retained
 }
 
 fn preserve_references(

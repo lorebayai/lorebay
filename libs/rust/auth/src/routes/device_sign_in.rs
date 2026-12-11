@@ -3,9 +3,11 @@ use axum::extract::{Path, Request, State};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use lorebay_http::{ApiTime, ClientIp};
+use lorebay_problem::ProblemDocument;
 use lorebay_types::{Clock, Secret};
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
 
 use crate::AuthState;
 use crate::domain::caller::VerifiedCaller;
@@ -14,15 +16,40 @@ use crate::domain::device_sign_in::{
 };
 use crate::domain::session::retry_at;
 use crate::oauth::no_store_headers;
-use crate::problem::{AuthProblem, internal_problem, not_found_problem, read_json};
+use crate::problem::{
+    AuthProblem, AuthProblemBody, internal_problem, not_found_problem, read_json,
+};
 use crate::rate_limit::RateLimitError;
 
-#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct DecisionRequest {
+pub(crate) struct DeviceDecisionRequest {
     decision: Decision,
 }
 
+#[utoipa::path(
+    get,
+    path = "/v1/me/device-requests/{user_code}",
+    operation_id = "create_cli_sign_in",
+    description = "Read a pending CLI device sign-in request and the namespace of the signed-in person.",
+    params(("user_code" = String, Path, description = "The code shown by the CLI")),
+    responses(
+        (status = 200, description = "Pending device sign-in request", body = DeviceResponse,
+            headers(("Cache-Control" = String, description = "no-store"), ("Pragma" = String, description = "no-cache"))
+        ),
+        (status = 401, description = "auth.unauthorized, caller.account_deleted, cli_sign_in.ended, or session.ended", body = Object, content_type = "application/problem+json"),
+        (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only or a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic for an unknown, expired or already decided request", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 429, description = "sign_in.locked. retry_at gives the time verification can be retried.", body = AuthProblemBody, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds before retrying"))
+        ),
+        (status = 500, description = "server.internal", body = Object, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout", body = Object, content_type = "application/problem+json"),
+    ),
+    extensions(("x-internal" = json!(true))),
+)]
 pub(crate) async fn read(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
@@ -44,6 +71,34 @@ pub(crate) async fn read(
     Ok((no_store_headers(), Json(DeviceResponse::from(details))).into_response())
 }
 
+#[utoipa::path(
+    post,
+    path = "/v1/me/device-requests/{user_code}",
+    operation_id = "create_cli_sign_in_decide",
+    description = "Confirm or decline a pending CLI device sign-in request. Confirmation binds the sign-in to the signed-in person's namespace.",
+    params(("user_code" = String, Path, description = "The code shown by the CLI")),
+    request_body = DeviceDecisionRequest,
+    responses(
+        (status = 200, description = "Decision recorded", body = DeviceDecisionResponse,
+            headers(("Cache-Control" = String, description = "no-store"), ("Pragma" = String, description = "no-cache"))
+        ),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized, caller.account_deleted, cli_sign_in.ended, or session.ended", body = Object, content_type = "application/problem+json"),
+        (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only or a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic for an unknown, expired or already decided request or an unavailable namespace", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed for malformed idempotency headers", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 429, description = "sign_in.locked. retry_at gives the time verification can be retried.", body = AuthProblemBody, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds before retrying"))
+        ),
+        (status = 500, description = "server.internal", body = Object, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout", body = Object, content_type = "application/problem+json"),
+    ),
+    extensions(("x-internal" = json!(true))),
+)]
 pub(crate) async fn decide(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
@@ -52,7 +107,7 @@ pub(crate) async fn decide(
     request: Request,
 ) -> Result<Response, AuthProblem> {
     let Path(user_code) = path.map_err(|_| not_found_problem())?;
-    let input: DecisionRequest = read_json(request, &state).await?;
+    let input: DeviceDecisionRequest = read_json(request, &state).await?;
     let decision = match input.decision {
         Decision::Confirm => DeviceDecision::Approve,
         Decision::Decline => DeviceDecision::Decline,
@@ -81,23 +136,25 @@ pub(crate) async fn decide(
         .into_response())
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, ToSchema)]
+#[schema(as = DeviceRequestDecision)]
 #[serde(rename_all = "snake_case")]
 enum Decision {
     Confirm,
     Decline,
 }
 
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct DeviceResponse {
+    #[schema(value_type = String)]
     user_code: Secret<String>,
     device_name: String,
     expires_at: ApiTime,
     namespaces: Vec<DeviceNamespaceResponse>,
 }
 
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct DeviceNamespaceResponse {
     id: String,
@@ -105,9 +162,10 @@ struct DeviceNamespaceResponse {
     name: String,
 }
 
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct DeviceDecisionResponse {
+    /// Always `done`.
     outcome: &'static str,
     decision: Decision,
 }

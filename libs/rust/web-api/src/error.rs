@@ -2,29 +2,17 @@ use std::error::Error as StdError;
 
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use lorebay_core::{
-    AgentFileError, CallerError as LibraryCallerError, KnowledgeError, KnowledgeInputError,
-    PageSizeError, PersonRequestError, Refusal, RefusalKind, SpaceAccessError, SpaceError,
-    SpaceInputError, TaskAccessError, TaskChangeError, TaskError, TenantError,
-};
+use lorebay_core::{CallerError as LibraryCallerError, Refusal, RefusalKind, TenantError};
 use lorebay_database::is_database_timeout;
 use lorebay_http::SERVER_TIMEOUT;
 use lorebay_problem::{ABOUT_BLANK, FieldError, ProblemDetails};
 use thiserror::Error;
-
-use super::invalid_query;
 
 /// Renders problem documents with WWW-Authenticate: Bearer on 401 and Retry-After: 1 on database-timeout 503.
 #[derive(Debug, Error)]
 pub enum WebApiError {
     #[error("Internal Server Error")]
     Internal,
-    #[error("Bad Request")]
-    InvalidBody(Vec<FieldError>),
-    #[error("Bad Request")]
-    InvalidPath(Vec<FieldError>),
-    #[error("Bad Request")]
-    InvalidQuery(Vec<FieldError>),
     #[error("{message}")]
     Library {
         status: StatusCode,
@@ -32,18 +20,10 @@ pub enum WebApiError {
         message: String,
         errors: Vec<FieldError>,
     },
-    #[error("Payload Too Large")]
-    PayloadTooLarge,
-    #[error("The person is already in the space")]
-    SpaceMemberAlreadyExists,
-    #[error("Space member not found")]
-    SpaceMemberNotFound,
     #[error("{}", SERVER_TIMEOUT.title)]
     Timeout,
     #[error("Unauthorized")]
     Unauthorized,
-    #[error("User not found")]
-    UserNotFound,
 }
 
 impl WebApiError {
@@ -69,38 +49,16 @@ impl WebApiError {
         }
     }
 
-    fn with_library_code(self, code: &'static str) -> Self {
-        let status = self.parts().0;
-        let message = self.to_string();
-        let errors = match self {
-            Self::InvalidBody(errors) | Self::InvalidQuery(errors) => errors,
-            _ => Vec::new(),
-        };
-        Self::Library {
-            status,
-            code,
-            message,
-            errors,
-        }
-    }
-
     fn parts(&self) -> (StatusCode, &'static str) {
         match self {
             Self::Internal => (StatusCode::INTERNAL_SERVER_ERROR, "server.internal"),
-            Self::InvalidBody(_) => (StatusCode::BAD_REQUEST, "request.invalid_body"),
-            Self::InvalidPath(_) => (StatusCode::BAD_REQUEST, "request.invalid_path"),
-            Self::InvalidQuery(_) => (StatusCode::BAD_REQUEST, "request.invalid_query"),
             Self::Library { status, code, .. } => (*status, code),
-            Self::SpaceMemberAlreadyExists => (StatusCode::CONFLICT, "space_member.already_exists"),
-            Self::SpaceMemberNotFound => (StatusCode::NOT_FOUND, "space_member.not_found"),
-            Self::PayloadTooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "request.body_too_large"),
             Self::Timeout => (
                 StatusCode::from_u16(SERVER_TIMEOUT.status)
                     .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
                 SERVER_TIMEOUT.code,
             ),
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, "auth.unauthorized"),
-            Self::UserNotFound => (StatusCode::NOT_FOUND, "user.not_found"),
         }
     }
 }
@@ -111,35 +69,6 @@ impl From<TenantError> for WebApiError {
             StatusCode::NOT_FOUND
         } else {
             StatusCode::INTERNAL_SERVER_ERROR
-        };
-        Self::library(status, error.code(), error)
-    }
-}
-
-impl From<SpaceAccessError> for WebApiError {
-    fn from(error: SpaceAccessError) -> Self {
-        let status = match error {
-            SpaceAccessError::Tenant(error) => return error.into(),
-            SpaceAccessError::NotFound => StatusCode::NOT_FOUND,
-            SpaceAccessError::PermissionRequired => StatusCode::FORBIDDEN,
-            _ => StatusCode::INTERNAL_SERVER_ERROR,
-        };
-        Self::library(status, error.code(), error)
-    }
-}
-
-impl From<TaskAccessError> for WebApiError {
-    fn from(error: TaskAccessError) -> Self {
-        let status = match error {
-            TaskAccessError::Held(_)
-            | TaskAccessError::HeldByAnotherParty(_)
-            | TaskAccessError::NotHolder(_)
-            | TaskAccessError::StateInvalid(_)
-            | TaskAccessError::StateOperationInvalid { .. } => StatusCode::CONFLICT,
-            TaskAccessError::NotFound => StatusCode::NOT_FOUND,
-            TaskAccessError::PermissionRequired => StatusCode::FORBIDDEN,
-            TaskAccessError::Space(error) => return error.into(),
-            _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
         Self::library(status, error.code(), error)
     }
@@ -167,156 +96,12 @@ impl From<LibraryCallerError> for WebApiError {
     }
 }
 
-impl From<AgentFileError> for WebApiError {
-    fn from(error: AgentFileError) -> Self {
-        let status = match error {
-            AgentFileError::Access(error) => return error.into(),
-            AgentFileError::Caller(error) => return error.into(),
-            AgentFileError::Tenant(error) => return error.into(),
-            AgentFileError::NotFound => StatusCode::NOT_FOUND,
-            AgentFileError::NotUploaded => StatusCode::CONFLICT,
-            _ => StatusCode::INTERNAL_SERVER_ERROR,
-        };
-        Self::library(status, error.code(), error)
-    }
-}
-
-impl From<SpaceError> for WebApiError {
-    fn from(error: SpaceError) -> Self {
-        let code = error.code();
-        let status = match error {
-            SpaceError::Tenant(error) => return error.into(),
-            SpaceError::Access(error) => return Self::from(error),
-            SpaceError::Caller(error) => return Self::from(error),
-            SpaceError::Input(error) => return Self::from(error).with_library_code(code),
-            SpaceError::InvalidCursor => return invalid_query("cursor").with_library_code(code),
-            SpaceError::InvalidPageSize(_) => {
-                return invalid_query(PageSizeError::FIELD).with_library_code(code);
-            }
-            SpaceError::SlugTaken { .. } => StatusCode::CONFLICT,
-            _ => StatusCode::INTERNAL_SERVER_ERROR,
-        };
-        Self::library(status, code, error)
-    }
-}
-
-impl From<SpaceInputError> for WebApiError {
-    fn from(error: SpaceInputError) -> Self {
-        Self::InvalidBody(vec![FieldError {
-            field: error.field().to_owned(),
-            code: error.field_code().to_owned(),
-            message: error.to_string(),
-        }])
-    }
-}
-
-impl From<KnowledgeInputError> for WebApiError {
-    fn from(error: KnowledgeInputError) -> Self {
-        Self::InvalidBody(vec![FieldError {
-            field: error.field().to_owned(),
-            code: "invalid".to_owned(),
-            message: error.to_string(),
-        }])
-    }
-}
-
-impl From<KnowledgeError> for WebApiError {
-    fn from(error: KnowledgeError) -> Self {
-        let status = match error {
-            KnowledgeError::Access(error) => return error.into(),
-            KnowledgeError::Caller(error) => return error.into(),
-            KnowledgeError::Input(error) => return error.into(),
-            KnowledgeError::InvalidCursor => return invalid_query("cursor"),
-            KnowledgeError::InvalidFilter => StatusCode::BAD_REQUEST,
-            KnowledgeError::InvalidPageSize(_) => return invalid_query("page_size"),
-            KnowledgeError::NameTaken { .. } | KnowledgeError::VersionChanged => {
-                StatusCode::CONFLICT
-            }
-            KnowledgeError::NotFound | KnowledgeError::VersionNotFound => StatusCode::NOT_FOUND,
-            _ => StatusCode::INTERNAL_SERVER_ERROR,
-        };
-        Self::library(status, error.code(), error)
-    }
-}
-
-impl From<PersonRequestError> for WebApiError {
-    fn from(error: PersonRequestError) -> Self {
-        let status = match error {
-            PersonRequestError::Access(error) => return error.into(),
-            PersonRequestError::Caller(error) => return error.into(),
-            PersonRequestError::Input(error) => return error.into(),
-            PersonRequestError::Knowledge(error) => return error.into(),
-            PersonRequestError::Task(error) => return error.into(),
-            PersonRequestError::InvalidCursor => return invalid_query("cursor"),
-            PersonRequestError::InvalidFilter => return invalid_query("keyword"),
-            PersonRequestError::InvalidPageSize(_) => return invalid_query("page_size"),
-            PersonRequestError::InvalidReason => {
-                return Self::InvalidBody(vec![FieldError {
-                    field: "reason".to_owned(),
-                    code: "invalid".to_owned(),
-                    message: error.to_string(),
-                }]);
-            }
-            PersonRequestError::Decided
-            | PersonRequestError::Outdated
-            | PersonRequestError::RevisionChanged => StatusCode::CONFLICT,
-            PersonRequestError::InvalidRevision => StatusCode::BAD_REQUEST,
-            PersonRequestError::NameTaken => StatusCode::CONFLICT,
-            PersonRequestError::NotFound => StatusCode::NOT_FOUND,
-            PersonRequestError::OwnParty => StatusCode::FORBIDDEN,
-            _ => StatusCode::INTERNAL_SERVER_ERROR,
-        };
-        Self::library(status, error.code(), error)
-    }
-}
-
-impl From<TaskChangeError> for WebApiError {
-    fn from(error: TaskChangeError) -> Self {
-        Self::InvalidBody(vec![FieldError {
-            field: TaskChangeError::FIELD.to_owned(),
-            code: TaskChangeError::FIELD_CODE.to_owned(),
-            message: error.to_string(),
-        }])
-    }
-}
-
-impl From<TaskError> for WebApiError {
-    fn from(error: TaskError) -> Self {
-        let code = error.code();
-        let status = match error {
-            TaskError::Access(error) => return error.into(),
-            TaskError::Caller(error) => return error.into(),
-            TaskError::Filter(error) => {
-                return Self::InvalidQuery(vec![FieldError {
-                    field: error.field().to_owned(),
-                    code: "invalid".to_owned(),
-                    message: error.to_string(),
-                }])
-                .with_library_code(code);
-            }
-            TaskError::InvalidCursor => return invalid_query("cursor").with_library_code(code),
-            TaskError::InvalidPageSize(_) => {
-                return invalid_query(PageSizeError::FIELD).with_library_code(code);
-            }
-            TaskError::HasWork | TaskError::ResultChanged => StatusCode::CONFLICT,
-            TaskError::InvalidReason => StatusCode::BAD_REQUEST,
-            TaskError::NoChanges(error) => return Self::from(error).with_library_code(code),
-            TaskError::NotFound | TaskError::CheckpointNotFound => StatusCode::NOT_FOUND,
-            _ => StatusCode::INTERNAL_SERVER_ERROR,
-        };
-        Self::library(status, code, error)
-    }
-}
-
 impl From<WebApiError> for ProblemDetails {
     fn from(error: WebApiError) -> Self {
         let (status, code) = error.parts();
         let title = error.to_string();
         let errors = match error {
-            WebApiError::InvalidBody(errors)
-            | WebApiError::InvalidPath(errors)
-            | WebApiError::InvalidQuery(errors)
-            | WebApiError::Library { errors, .. } => errors,
+            WebApiError::Library { errors, .. } => errors,
             _ => Vec::new(),
         };
         Self::builder()

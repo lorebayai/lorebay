@@ -67,7 +67,7 @@ pub async fn read(server: &Server, tokens: &Value, key: &str) -> Value {
     list_page(server, tokens, &format!("{}/{key}", tasks_path()), &[]).await
 }
 
-pub async fn scratchpad(server: &Server, tokens: &Value, key: &str) -> Value {
+pub async fn outline(server: &Server, tokens: &Value, key: &str) -> Value {
     list_page(
         server,
         tokens,
@@ -136,7 +136,7 @@ pub async fn assert_checkpoint_cursors(
     expected: &[Value],
 ) {
     let path = format!("{}/{}", tasks_path(), task_key(1));
-    let scratchpad = format!("{path}/outline");
+    let outline = format!("{path}/outline");
     let page = list_page(
         server,
         person,
@@ -145,7 +145,7 @@ pub async fn assert_checkpoint_cursors(
     )
     .await;
     let cursor = page["outline"]["next_cursor"].as_str().unwrap();
-    let tail = list_page(server, person, &scratchpad, &[("cursor", cursor)]).await;
+    let tail = list_page(server, person, &outline, &[("cursor", cursor)]).await;
     assert_eq!(tail["items"], json!(&expected[2..]));
     assert_problem(
         list_response(
@@ -165,13 +165,13 @@ pub async fn assert_checkpoint_cursors(
         [("cursor", "invalid")],
     ] {
         assert_problem(
-            list_response(&scratchpad, server, person, &query).await,
+            list_response(&outline, server, person, &query).await,
             StatusCode::UNPROCESSABLE_ENTITY,
             "validation.failed",
         )
         .await;
     }
-    assert_invalid_cursor_times(server, person, &scratchpad, cursor, |time| time.to_string()).await;
+    assert_invalid_cursor_times(server, person, &outline, cursor, |time| time.to_string()).await;
     let agent = authorize_for(server, person, "Paging agent").await;
     let other = create(server, &agent, SPACE, "Other task").await;
     let other_path = format!(

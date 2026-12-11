@@ -298,7 +298,7 @@ async fn recover_own_task(server: &Server, person: &Value, agent: &Value, task: 
     .await;
     assert_eq!(checkpoint["task_title"], "Own second");
     assert_eq!(
-        with_millis(tasks::scratchpad(server, person, &task_key(2)).await),
+        with_millis(tasks::outline(server, person, &task_key(2)).await),
         json!([{"time":checkpoint["time"], "agent_name":"Research agent", "content":"Recovered own task"}])
     );
 }
