@@ -42,6 +42,7 @@ export function AuditLogExport({
   return (
     <div className={styles.export}>
       <OutcomeLine
+        className={styles.exportOutcome}
         outcome={pending ? undefined : outcome}
         onRetry={() => {
           button.current?.focus();

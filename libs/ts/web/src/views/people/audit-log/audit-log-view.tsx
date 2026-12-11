@@ -128,8 +128,8 @@ function EventTarget({
 function EventsLoading() {
   return (
     <div role="status">
-      <VisuallyHidden>Loading audit events…</VisuallyHidden>
       <Delayed className={styles.events}>
+        <VisuallyHidden>Loading audit events…</VisuallyHidden>
         {[1, 2, 3, 4].map((row) => (
           <div className={styles.event} key={row}>
             <Skeleton className={styles.loadingTime} />
@@ -320,11 +320,11 @@ export function AuditLogView({
           line="Try again to see who did what."
           action={{
             label: "Try again",
-            onClick:
-              onRetry ??
-              (() => {
-                window.location.reload();
-              }),
+            onClick: () => {
+              whoChoice.current?.querySelector("button")?.focus();
+              if (onRetry) onRetry();
+              else window.location.reload();
+            },
           }}
         />
       )}

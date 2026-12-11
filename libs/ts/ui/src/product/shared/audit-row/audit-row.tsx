@@ -63,7 +63,8 @@ export function AuditActor({
         <ActorMark actor={actor} />
       </span>
       <span className={styles.actorWords}>
-        <bdi>
+        {/* The sentence is English regardless of the script its names use. */}
+        <bdi dir="ltr">
           <ActorName actor={actor} />
           {children}
         </bdi>

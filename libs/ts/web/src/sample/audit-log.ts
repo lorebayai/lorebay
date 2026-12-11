@@ -148,6 +148,7 @@ export const auditVisibleSeed = [...events, ...recentAgentEvents];
 const aleksandra = {
   id: world.worstCase.long.id,
   name: world.worstCase.long.name,
+  former: true,
 };
 export const auditLongEvents: AuditEvent[] = [
   {
@@ -159,7 +160,7 @@ export const auditLongEvents: AuditEvent[] = [
       agent: {
         ...lark,
         name: "Invoice-reconciliation-eu-west-production",
-        sponsor: { ...aleksandra, former: true },
+        sponsor: aleksandra,
       },
     },
     action: "Proposed a Knowledge change",

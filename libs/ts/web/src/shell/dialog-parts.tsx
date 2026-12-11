@@ -78,7 +78,11 @@ export function Choice<Value extends string>({
         data-phone={phone || undefined}
         data-wide={wide || undefined}
       >
-        <SelectValue>
+        <SelectValue
+          className={
+            named && search && !wide && !phone ? styles.choiceValue : undefined
+          }
+        >
           {named && selected ? `${label}: ${selected.label}` : selected?.label}
         </SelectValue>
       </SelectTrigger>
