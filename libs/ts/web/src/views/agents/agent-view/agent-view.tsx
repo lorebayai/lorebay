@@ -184,6 +184,13 @@ export function AgentView({
   const inline = request && inlineAgentRequest(request);
   const waiting = record?.waiting;
   const answer = inline && waiting?.decide && !waiting.outcome;
+  const opensRequest =
+    phone &&
+    request &&
+    !inline &&
+    waiting &&
+    !waiting.outcome &&
+    isReleased("focused_view", navigation.released);
   const promptLabel = identity
     ? `Copy a prompt for ${identity.name}`
     : "Copy a prompt";
@@ -195,7 +202,7 @@ export function AgentView({
   ) : record?.prompts?.length ? (
     <MenuButton
       prompt
-      quiet={!!answer}
+      quiet={!!(answer || opensRequest)}
       actions={record.prompts}
       label={shortLabel}
     />
