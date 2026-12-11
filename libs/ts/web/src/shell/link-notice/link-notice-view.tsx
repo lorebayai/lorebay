@@ -94,24 +94,27 @@ export function LinkNoticeView({
       {groups.map(({ id, action, commands }) => (
         <div className={styles.group} key={id}>
           <p>{action} it through your agent, or with the Lorebay CLI:</p>
-          {commands.map((command) => (
-            <div className={styles.command} key={command}>
-              <CodeBlock
-                variant="command"
-                text={command}
-                onCopyResult={(result) => {
-                  if (result === "failed") {
-                    setRefused(command);
-                  } else {
-                    setRefused((current) =>
-                      current === command ? undefined : current,
-                    );
-                  }
-                }}
-              />
-              {refused === command && <ManualCopyHint />}
-            </div>
-          ))}
+          {commands.map((command, index) => {
+            const commandId = `${id}:${String(index)}:${command}`;
+            return (
+              <div className={styles.command} key={commandId}>
+                <CodeBlock
+                  variant="command"
+                  text={command}
+                  onCopyResult={(result) => {
+                    if (result === "failed") {
+                      setRefused(commandId);
+                    } else {
+                      setRefused((current) =>
+                        current === commandId ? undefined : current,
+                      );
+                    }
+                  }}
+                />
+                {refused === commandId && <ManualCopyHint />}
+              </div>
+            );
+          })}
         </div>
       ))}
     </Container>
