@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState, type SubmitEvent } from "react";
+import { useCallback, useId, useMemo, useState, type SubmitEvent } from "react";
 import {
   holdForChallenge,
   type AuthChallenge,
@@ -64,7 +64,29 @@ export function SignUpClient({
   const { result, formAction, pending } = submission;
   const { busy, onSubmit } = usePressedAction(submission);
   const [entryEmail, setEntryEmail] = useState<string>();
-  const [challenge, setChallenge] = useState<AuthChallenge>();
+  const challengeScope = useMemo(
+    () => ({ result, entryEmail, botCheck, delivery }),
+    [result, entryEmail, botCheck, delivery],
+  );
+  const [challengeReport, setChallengeReport] = useState<{
+    scope: typeof challengeScope;
+    challenge: AuthChallenge;
+  }>();
+  const challenge =
+    challengeReport?.scope === challengeScope
+      ? challengeReport.challenge
+      : undefined;
+  const reportChallenge = useCallback(
+    (next: AuthChallenge | undefined) => {
+      setChallengeReport((previous) => {
+        if (next) return { scope: challengeScope, challenge: next };
+        // The widget stops reporting checking when it needs input, but sign-up still waits.
+        if (previous?.scope !== challengeScope) return previous;
+        return previous.challenge.state === "checking" ? previous : undefined;
+      });
+    },
+    [challengeScope],
+  );
   const [outdated, setOutdated] = useState<unknown>();
   const [changingEmail, setChangingEmail] = useState(false);
   const email = result?.draft?.email;
@@ -81,7 +103,7 @@ export function SignUpClient({
       answer={result}
       refused={refused}
       forms={[providerForm, emailForm, resendForm]}
-      onChallenge={setChallenge}
+      onChallenge={reportChallenge}
       onFail={setOutdated}
     />
   );
