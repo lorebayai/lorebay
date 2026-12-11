@@ -389,7 +389,7 @@ function emptySubscription() {
 }
 
 function matchingControls(container: HTMLElement, control: HTMLElement) {
-  // Control IDs can change when the widget moves from hydration to a portal.
+  // A portal remount can change generated control IDs.
   const label = control.getAttribute("aria-label") ?? control.textContent;
   const attributes = ["href", "name", "role", "title", "type"];
   return Array.from(container.getElementsByTagName(control.localName)).filter(
@@ -411,6 +411,7 @@ function createWidgetOutlet(waitingRef: RefObject<HTMLDivElement | null>) {
 
   const captureInlineFocus: RefCallback<HTMLDivElement> = (inline) => {
     if (!inline) return;
+    inlineFocus = null;
     return () => {
       const focused = inline.ownerDocument.activeElement;
       inlineFocus =
@@ -478,6 +479,10 @@ function createWidgetOutlet(waitingRef: RefObject<HTMLDivElement | null>) {
   };
 }
 
+type WidgetPlacement = ReturnType<typeof createWidgetOutlet> & {
+  persistent: boolean;
+};
+
 function HomeArrangement({
   phone,
   items,
@@ -486,6 +491,7 @@ function HomeArrangement({
   quiet,
   viewer,
   waitingRef,
+  widgetFailed,
 }: {
   phone: boolean;
   items: readonly LayoutItem[];
@@ -494,20 +500,34 @@ function HomeArrangement({
   quiet: boolean;
   viewer: boolean;
   waitingRef: RefObject<HTMLDivElement | null>;
+  widgetFailed: (item: LayoutItem) => boolean;
 }) {
   const waiting = items.find(({ kind }) => kind === "waiting");
-  const [outlets, setOutlets] = useState(
-    () => new Map(items.map(({ id }) => [id, createWidgetOutlet(waitingRef)])),
-  );
-  if (items.length !== outlets.size || items.some(({ id }) => !outlets.has(id)))
-    setOutlets(
-      new Map(
-        items.map(({ id }) => [
-          id,
-          outlets.get(id) ?? createWidgetOutlet(waitingRef),
-        ]),
-      ),
+  const needsOutlet = (item: LayoutItem) =>
+    item === waiting || widgetFailed(item);
+  function placements(previous?: ReadonlyMap<string, WidgetPlacement>) {
+    return new Map(
+      items.map((item) => {
+        const current = previous?.get(item.id);
+        return [
+          item.id,
+          {
+            ...(current ?? createWidgetOutlet(waitingRef)),
+            persistent: current?.persistent || needsOutlet(item),
+          },
+        ];
+      }),
     );
+  }
+  const [outlets, setOutlets] = useState(placements);
+  if (
+    items.length !== outlets.size ||
+    items.some((item) => {
+      const current = outlets.get(item.id);
+      return !current || (!current.persistent && needsOutlet(item));
+    })
+  )
+    setOutlets(placements(outlets));
   const hydrated = useSyncExternalStore(
     emptySubscription,
     () => true,
@@ -516,7 +536,9 @@ function HomeArrangement({
 
   useLayoutEffect(() => {
     if (!hydrated) return;
-    for (const outlet of outlets.values()) outlet.restoreInlineFocus();
+    for (const outlet of outlets.values()) {
+      if (outlet.persistent) outlet.restoreInlineFocus();
+    }
   }, [hydrated, outlets]);
 
   return (
@@ -525,7 +547,7 @@ function HomeArrangement({
         phone,
         items,
         (item) =>
-          hydrated ? null : (
+          hydrated && outlets.get(item.id)?.persistent ? null : (
             <div
               className={css.widgetOutlet}
               ref={outlets.get(item.id)?.captureInlineFocus}
@@ -538,16 +560,21 @@ function HomeArrangement({
         viewer,
         (item) => {
           const outlet = outlets.get(item.id);
+          if (!outlet?.persistent) return;
           return item === waiting
-            ? outlet?.attachWaitingSlot
-            : outlet?.attachSlot;
+            ? outlet.attachWaitingSlot
+            : outlet.attachSlot;
         },
       )}
       {/* Slot refs attach the outlets before Figure can restore focus. */}
       {hydrated &&
         items.map((item) => {
-          const outlet = outlets.get(item.id)?.outlet;
-          return outlet && createPortal(render(item), outlet, item.id);
+          const current = outlets.get(item.id);
+          return (
+            current?.persistent &&
+            current.outlet &&
+            createPortal(render(item), current.outlet, item.id)
+          );
         })}
     </>
   );
@@ -2476,6 +2503,12 @@ function HomePageContent({
                 quiet={!hadWaiting}
                 viewer={viewer}
                 waitingRef={receiptFocus}
+                widgetFailed={(item) =>
+                  widgetKind(item.kind) &&
+                  !spaceWidgets?.[item.kind] &&
+                  leftSpace?.itemId !== item.id &&
+                  reading(item.kind, null).state === "failed"
+                }
               />
             )}
             {phone &&
