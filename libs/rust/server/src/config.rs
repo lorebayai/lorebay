@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use axum::http::Uri;
 use lorebay_config::{SectionSources, SectionsError, comma_list, load_sections};
 use lorebay_core::{TENANT_NAME_MAX_CHARS, TENANT_SLUG_MAX_BYTES, TenantInputError, TenantSlug};
-use lorebay_database::DatabaseOptions;
-use lorebay_jobs::ProcessRole;
+use lorebay_database::{Backend, DatabaseOptions};
+use lorebay_jobs::{LeaseBackend, ProcessRole};
 use lorebay_types::{Bases, Secret};
 use serde::de::IntoDeserializer;
 use serde::{Deserialize, Deserializer};
@@ -35,6 +35,7 @@ pub struct ServerConfig {
     pub internal_listen_address: Option<SocketAddr>,
     /// Required by `run` when the work role opens the Render listener.
     pub render_listen_address: Option<SocketAddr>,
+    /// One role alone needs Postgres and the `postgres` job leases.
     #[builder(default = vec![ProcessRole::Serve, ProcessRole::Work])]
     #[serde(deserialize_with = "process_roles")]
     pub roles: Vec<ProcessRole>,
@@ -128,12 +129,13 @@ impl ServerConfig {
 
     /// Refuses invalid startup settings, naming keys without revealing their values.
     pub fn validate(&self) -> Result<(), SectionsError> {
-        self.validate_database_url()?;
+        let backend = self.validate_database_url()?;
         self.identity.validate()?;
         self.validate_org()?;
         if self.roles.is_empty() {
             return Err(invalid("roles", "must contain serve, work, or both"));
         }
+        self.validate_process_layout(backend)?;
         if self.data_directory.as_os_str().is_empty() {
             return Err(invalid("data_directory", "must not be empty"));
         }
@@ -189,7 +191,7 @@ impl ServerConfig {
         Ok(())
     }
 
-    fn validate_database_url(&self) -> Result<(), SectionsError> {
+    fn validate_database_url(&self) -> Result<Backend, SectionsError> {
         let url = self
             .database_url
             .as_ref()
@@ -215,7 +217,24 @@ impl ServerConfig {
                 "a persistent database is required; in-memory and temporary databases are unsupported",
             ));
         }
-        Ok(())
+        Ok(options.backend())
+    }
+
+    fn validate_process_layout(&self, backend: Backend) -> Result<(), SectionsError> {
+        if self.roles.contains(&ProcessRole::Serve) && self.roles.contains(&ProcessRole::Work) {
+            return Ok(());
+        }
+        match (backend, self.jobs.leases) {
+            (Backend::Sqlite, _) => Err(invalid(
+                "roles",
+                "a server on SQLite runs one process with both serve and work; splitting them needs Postgres",
+            )),
+            (Backend::Postgres, LeaseBackend::InProcess) => Err(invalid(
+                "jobs.leases",
+                "separate serve and work processes need postgres; in_process needs one process with both roles",
+            )),
+            (Backend::Postgres, LeaseBackend::Postgres) => Ok(()),
+        }
     }
 
     fn validate_org(&self) -> Result<(), SectionsError> {
