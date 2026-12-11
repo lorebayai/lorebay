@@ -83,6 +83,11 @@
   gap: var(--space-sm);
 }
 
+/* AccountForm hides the required mark, which the settings dialogs show. */
+.form[data-required-marker] {
+  --field-required-marker: initial;
+}
+
 .scan,
 .codeField {
   gap: var(--space-sm);
@@ -171,4 +176,5 @@
   justify-items: start;
   gap: var(--space-xs);
   padding-block: var(--space-xs);
+  padding-inline: var(--space-border);
 }

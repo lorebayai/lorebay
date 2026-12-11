@@ -47,8 +47,11 @@ export {
   type PasswordSavedViewProps,
 } from "./account/accounts/sign-in/new-password-view";
 export {
+  SaveBackupCodesView,
   SecondStepView,
+  SetUpAgainView,
   type SecondStepViewProps,
+  type SetUpAgainViewProps,
 } from "./account/accounts/sign-in/second-step-view";
 export {
   SignInView,

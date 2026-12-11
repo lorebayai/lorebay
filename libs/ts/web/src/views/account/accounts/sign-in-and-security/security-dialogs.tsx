@@ -11,6 +11,7 @@ import {
   DisclosurePanel,
   DisclosureTrigger,
 } from "@lorebay/ui/disclosure";
+import { Link } from "@lorebay/ui/link";
 import { Notice } from "@lorebay/ui/notice";
 import { ProviderMark } from "@lorebay/ui/provider-mark";
 import { QrCode } from "@lorebay/ui/qr-code";
@@ -18,9 +19,13 @@ import { SecretOnceField } from "@lorebay/ui/secret-once-field";
 import { useId, useRef, useState, type ReactNode } from "react";
 import { ActionDialog, EmailAddress } from "../../../../shell/dialog-parts";
 import {
+  AccountAlert,
   AccountFocused,
+  AccountForm,
   AccountPasswordField,
   AccountTextField,
+  type AccountFormControls,
+  type AccountNotice,
 } from "../sign-up/account-parts";
 import {
   securityMethodKey,
@@ -59,12 +64,14 @@ function AuthenticatorField({
   value,
   verification,
   codeRule,
+  busy,
   onEdit,
 }: {
   label: string;
   value: string;
   verification?: CodeFeedback;
   codeRule?: string;
+  busy?: boolean;
   onEdit: (next: string) => void;
 }) {
   const status = verification?.status;
@@ -82,7 +89,7 @@ function AuthenticatorField({
             : undefined
         }
         autoComplete="one-time-code"
-        readOnly={status === "verifying" || status === "locked"}
+        readOnly={busy || status === "verifying" || status === "locked"}
         onChange={onEdit}
       />
       {(status === "verifying" || status === "locked") && (
@@ -101,6 +108,11 @@ export type AuthenticatorSetupViewProps = {
   setup: AuthenticatorSetup;
   phone: boolean;
   recovery?: boolean;
+  busy?: boolean;
+  notice?: AccountNotice;
+  /** Posts the code where the page also works without script. */
+  controls?: AccountFormControls;
+  backHref?: string;
   onQrOpenChange: (open: boolean) => void;
   onClose: () => void;
   onVerify: (code: string) => void;
@@ -110,6 +122,10 @@ export function AuthenticatorSetupView({
   setup,
   phone,
   recovery,
+  busy,
+  notice,
+  controls,
+  backHref,
   onQrOpenChange,
   onClose,
   onVerify,
@@ -119,9 +135,11 @@ export function AuthenticatorSetupView({
   const [code, setCode] = useState(setup.verification?.value ?? "");
   const [showManual, setShowManual] = useState(false);
   const feedback =
-    setup.verification?.status === "wrong" && setup.verification.value !== code
+    setup.verification?.status === "wrong" &&
+    setup.verification.value?.trim() !== code.trim()
       ? undefined
       : setup.verification;
+  const keyOnly = !setup.qrPayload && !setup.authenticatorHref;
   const ready =
     code.trim().length > 0 &&
     feedback?.status !== "locked" &&
@@ -129,11 +147,11 @@ export function AuthenticatorSetupView({
   const title = recovery
     ? "Set up a new authenticator"
     : "Set up two-step sign-in";
-  const symbol = (
+  const symbol = setup.qrPayload && (
     <QrCode
       variant="authenticator"
       value={setup.qrPayload}
-      aria-label="Preview of the authenticator setup QR code"
+      aria-label="Authenticator setup QR code"
     />
   );
   const accept = (
@@ -142,102 +160,123 @@ export function AuthenticatorSetupView({
       form={form}
       size="page-action"
       variant="primary"
-      disabled={!ready}
+      loading={busy}
+      disabled={!controls && !ready}
     >
       {recovery ? "Set up authenticator" : "Turn on and view codes"}
     </Button>
   );
-  const cancel = (
-    <Button size="page-action" variant="ghost" onClick={onClose}>
+  const cancel = (backHref || !controls) && (
+    <Button
+      size="page-action"
+      variant="ghost"
+      render={backHref ? <a href={backHref} /> : undefined}
+      onClick={backHref ? undefined : onClose}
+    >
       {recovery ? "Back to sign in" : "Cancel"}
     </Button>
   );
   const body = (
-    <form
-      className={styles.form}
-      data-recovery={recovery || undefined}
+    <AccountForm
       id={form}
-      onSubmit={(event) => {
-        event.preventDefault();
+      busy={busy}
+      errors={controls && feedback?.message}
+      controls={controls}
+      onSubmit={() => {
         if (ready) onVerify(code);
       }}
     >
-      <div className={styles.setupGrid}>
-        <div className={styles.scan}>
-          {phone ? (
-            <>
-              <p>Add Lorebay to your authenticator app</p>
-              <Button
-                size="page-action"
-                render={
-                  setup.authenticatorHref ? (
-                    <a href={setup.authenticatorHref} />
-                  ) : undefined
-                }
-                onClick={
-                  setup.authenticatorHref
-                    ? undefined
-                    : () => {
-                        setShowManual(true);
-                      }
-                }
-              >
-                Open in your authenticator
-              </Button>
-              {showManual && (
-                <p className={styles.muted} role="status">
-                  Add Lorebay manually using the key below.
-                </p>
-              )}
-            </>
-          ) : (
-            <>
-              <p>Scan with your authenticator app</p>
-              {symbol}
-            </>
-          )}
-          <div className={styles.manual}>
-            <span>Or enter this key</span>
-            <div className={styles.manualRow}>
-              <code ref={key}>{setup.key.match(/.{1,4}/gu)?.join(" ")}</code>
-              <CopyButton
-                iconOnly
-                label="Copy setup key"
-                text={setup.key}
-                selectionRef={key}
-              />
+      <div
+        className={styles.form}
+        data-recovery={recovery || undefined}
+        data-required-marker={!controls || undefined}
+      >
+        <div className={styles.setupGrid}>
+          <div className={styles.scan}>
+            {phone && !keyOnly && (
+              <>
+                <p>Add Lorebay to your authenticator app</p>
+                <Button
+                  size="page-action"
+                  render={
+                    setup.authenticatorHref ? (
+                      <a href={setup.authenticatorHref} />
+                    ) : undefined
+                  }
+                  onClick={
+                    setup.authenticatorHref
+                      ? undefined
+                      : () => {
+                          setShowManual(true);
+                        }
+                  }
+                >
+                  Open in your authenticator
+                </Button>
+                {showManual && (
+                  <p className={styles.muted} role="status">
+                    Add Lorebay manually using the key below.
+                  </p>
+                )}
+              </>
+            )}
+            {!phone && symbol && (
+              <>
+                <p>Scan with your authenticator app</p>
+                {symbol}
+              </>
+            )}
+            {!phone && controls && setup.authenticatorHref && (
+              <noscript>
+                <Link href={setup.authenticatorHref}>
+                  Open in your authenticator
+                </Link>
+              </noscript>
+            )}
+            <div className={styles.manual}>
+              <span>{keyOnly ? "Enter this key" : "Or enter this key"}</span>
+              <div className={styles.manualRow}>
+                <code ref={key}>{setup.key.match(/.{1,4}/gu)?.join(" ")}</code>
+                <CopyButton
+                  iconOnly
+                  label="Copy setup key"
+                  text={setup.key}
+                  selectionRef={key}
+                />
+              </div>
             </div>
+            {phone && symbol && (
+              <Disclosure
+                open={Boolean(setup.qrOpen)}
+                onOpenChange={onQrOpenChange}
+              >
+                <DisclosureTrigger variant="inline">
+                  Show the QR code
+                </DisclosureTrigger>
+                <DisclosurePanel>
+                  <div className={styles.qrPreview}>
+                    {symbol}
+                    <p className={styles.muted}>Scan it from another device.</p>
+                  </div>
+                </DisclosurePanel>
+              </Disclosure>
+            )}
           </div>
-          {phone && (
-            <Disclosure
-              open={Boolean(setup.qrOpen)}
-              onOpenChange={onQrOpenChange}
-            >
-              <DisclosureTrigger variant="inline">
-                Show the QR code
-              </DisclosureTrigger>
-              <DisclosurePanel>
-                <div className={styles.qrPreview}>
-                  {symbol}
-                  <p className={styles.muted}>Scan it from another device.</p>
-                </div>
-              </DisclosurePanel>
-            </Disclosure>
-          )}
+          <AuthenticatorField
+            label="Code from your authenticator app"
+            codeRule={setup.codeRule}
+            value={code}
+            verification={feedback}
+            busy={busy}
+            onEdit={setCode}
+          />
         </div>
-        <AuthenticatorField
-          label="Code from your authenticator app"
-          codeRule={setup.codeRule}
-          value={code}
-          verification={feedback}
-          onEdit={setCode}
-        />
+        <p className={styles.muted}>
+          Every other browser signed in to your account is signed out.
+          {!recovery && " Next, save 10 backup codes."}
+        </p>
       </div>
-      <p className={styles.muted}>
-        Every other browser signed in to your account is signed out.
-        {!recovery && " Next, save 10 backup codes."}
-      </p>
-    </form>
+    </AccountForm>
   );
   if (recovery)
     return (
@@ -253,6 +292,7 @@ export function AuthenticatorSetupView({
           You signed in with a backup code. Set up your authenticator app again
           to continue.
         </p>
+        <AccountAlert notice={notice} />
         {body}
       </AccountFocused>
     );

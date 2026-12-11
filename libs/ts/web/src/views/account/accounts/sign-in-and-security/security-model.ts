@@ -28,7 +28,7 @@ export type CodeFeedback = {
 
 export type AuthenticatorSetup = {
   key: string;
-  qrPayload: string;
+  qrPayload?: string;
   codeRule: string;
   authenticatorHref?: string;
   qrOpen?: boolean;

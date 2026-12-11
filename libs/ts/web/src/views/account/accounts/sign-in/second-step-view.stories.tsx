@@ -3,6 +3,15 @@ import {
   SecondStepStory,
 } from "../../../../sample/account-story";
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import type { ComponentProps } from "react";
+import { action } from "storybook/actions";
+import { previewFirstCodes, setupData } from "../../../../sample/account";
+import { AuthenticatorSetupView } from "../sign-in-and-security/security-dialogs";
+import {
+  SaveBackupCodesView,
+  SecondStepView,
+  SetUpAgainView,
+} from "./second-step-view";
 
 const meta = {
   title: "Account/Accounts/Sign in/Second step",
@@ -158,3 +167,141 @@ export const WorstCasePhone: Story = {
 };
 
 export const Phone: Story = { ...story("phone", true), name: "Phone" };
+
+const phoneGlobals = { viewport: { value: "phone", isRotated: false } };
+const controls = { action: action("Submit") };
+const signIn = "#sign-in";
+
+export const EmptyCode: Story = {
+  ...story("default"),
+  name: "No code typed",
+  render: () => (
+    <SecondStepView
+      verification={{ kind: "wrong" }}
+      refusal="Enter a code."
+      codeRules={{
+        authenticator: setupData.codeRule,
+        backup: "Enter one of your saved backup codes.",
+      }}
+      methodHref="#backup"
+      controls={controls}
+      onVerify={action("Verify")}
+      onEdit={action("Edit")}
+      onRetry={action("Retry")}
+    />
+  ),
+};
+
+export const SetUpAgain: Story = {
+  ...story("default"),
+  name: "Signed in with a backup code",
+  render: () => <SetUpAgainView backHref={signIn} controls={controls} />,
+};
+export const SetUpAgainPhone: Story = {
+  ...SetUpAgain,
+  name: "Signed in with a backup code on a phone",
+  globals: phoneGlobals,
+};
+export const SetUpAgainRefused: Story = {
+  ...story("default"),
+  name: "The new setup was refused",
+  render: () => (
+    <SetUpAgainView
+      backHref={signIn}
+      controls={controls}
+      notice={{ message: "That sign-in expired. Sign in again." }}
+    />
+  ),
+};
+
+const setup = {
+  ...setupData,
+  authenticatorHref: `otpauth://totp/Lorebay:elena?secret=${setupData.key}&issuer=Lorebay`,
+};
+const keyOnly = {
+  setup: { ...setup, qrPayload: undefined, authenticatorHref: undefined },
+};
+
+function setUpStory(
+  phone: boolean,
+  props: Partial<ComponentProps<typeof AuthenticatorSetupView>> = {},
+): Story {
+  return {
+    ...story("default", phone),
+    render: () => (
+      <AuthenticatorSetupView
+        recovery
+        phone={phone}
+        setup={setup}
+        controls={controls}
+        backHref={signIn}
+        onQrOpenChange={action("Show the QR code")}
+        onClose={action("Close")}
+        onVerify={action("Verify")}
+        {...props}
+      />
+    ),
+  };
+}
+
+export const NewAuthenticator: Story = {
+  ...setUpStory(false),
+  name: "New authenticator",
+};
+export const NewAuthenticatorPhone: Story = {
+  ...setUpStory(true),
+  name: "New authenticator on a phone",
+};
+export const NewAuthenticatorQrPhone: Story = {
+  ...setUpStory(true, { setup: { ...setup, qrOpen: true } }),
+  name: "New authenticator, the QR code open on a phone",
+};
+export const NewAuthenticatorKeyOnly: Story = {
+  ...setUpStory(false, keyOnly),
+  name: "New authenticator, the key alone",
+};
+export const NewAuthenticatorKeyOnlyPhone: Story = {
+  ...setUpStory(true, keyOnly),
+  name: "New authenticator, the key alone on a phone",
+};
+export const NewAuthenticatorRefused: Story = {
+  ...setUpStory(false, {
+    notice: {
+      message: "That code didn’t work. Enter the newest code from your app.",
+    },
+  }),
+  name: "New authenticator, wrong code",
+};
+export const NewAuthenticatorEmptyPhone: Story = {
+  ...setUpStory(true, {
+    setup: {
+      ...setup,
+      verification: { status: "wrong", value: "", message: "Enter a code." },
+    },
+  }),
+  name: "New authenticator, no code typed on a phone",
+};
+
+export const SaveBackupCodes: Story = {
+  ...story("default"),
+  name: "New backup codes",
+  render: () => (
+    <SaveBackupCodesView codes={previewFirstCodes} nextHref="#home" />
+  ),
+};
+export const SaveBackupCodesPhone: Story = {
+  ...SaveBackupCodes,
+  name: "New backup codes on a phone",
+  globals: phoneGlobals,
+};
+export const SaveBackupCodesWithoutScript: Story = {
+  ...story("default"),
+  name: "New backup codes without script",
+  render: () => (
+    <SaveBackupCodesView
+      codes={previewFirstCodes}
+      copyable={false}
+      nextHref="#home"
+    />
+  ),
+};

@@ -1,21 +1,25 @@
 "use client";
 
-import { Button } from "@lorebay/ui/button";
-import { CopyButton } from "@lorebay/ui/copy-button";
-import { FocusedPageLead } from "@lorebay/ui/focused-page";
-import { QrCode } from "@lorebay/ui/qr-code";
-import { useId, useRef } from "react";
-
-import { SecondStepView } from "../../views/account/accounts/sign-in/second-step-view";
 import {
-  AccountAlert,
-  AccountFocused,
-} from "../../views/account/accounts/sign-up/account-parts";
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type SubmitEvent,
+} from "react";
+
+import { AuthenticatorSetupView } from "../../views/account/accounts/sign-in-and-security/security-dialogs";
+import {
+  SaveBackupCodesView,
+  SecondStepView,
+  SetUpAgainView,
+} from "../../views/account/accounts/sign-in/second-step-view";
 import type { SecondStepResult } from "../actions/second-step";
 import {
   DocumentContinuation,
   HiddenFields,
   refusalNotice,
+  useHydrated,
 } from "../auth/auth-forms";
 import { useAuthSubmission } from "../auth/use-auth-submission";
 
@@ -33,6 +37,16 @@ type Props = {
   codeRules: { authenticator: string; backup: string };
 };
 
+const phoneMedia = "(width <= 640px)";
+
+function subscribePhone(notify: () => void) {
+  const media = matchMedia(phoneMedia);
+  media.addEventListener("change", notify);
+  return () => {
+    media.removeEventListener("change", notify);
+  };
+}
+
 export function SecondStepClient({
   action,
   method,
@@ -44,138 +58,126 @@ export function SecondStepClient({
   codeRules,
 }: Props) {
   const { result, formAction, pending, onSubmit } = useAuthSubmission(action);
-  const formId = useId();
-  const key = useRef<HTMLElement>(null);
-  const backup = useRef<HTMLPreElement>(null);
-  const value = result?.ok ? result.value : undefined;
-  const setup = value?.kind === "set_up" ? value : result?.setup;
-  const back = backHref && (
-    <Button size="page-action" variant="ghost" render={<a href={backHref} />}>
-      Back to sign in
-    </Button>
+  const hydrated = useHydrated();
+  const phone = useSyncExternalStore(
+    subscribePhone,
+    () => matchMedia(phoneMedia).matches,
+    () => false,
   );
+  const [qrOpen, setQrOpen] = useState(false);
+  // An account store can answer `validation.failed` for a typed code too, not only for an empty one.
+  const [sent, setSent] = useState("");
+  const value = result?.ok ? result.value : undefined;
+  const codes = value?.kind === "backup_codes" ? value.codes : undefined;
+  const setup = value?.kind === "set_up" ? value : result?.setup;
+  const invalid =
+    result?.ok === false && result.code === "validation.failed"
+      ? result.detail
+      : undefined;
 
-  if (value?.kind === "backup_codes") {
-    const codes = value.codes.join("\n");
-    return (
-      <AccountFocused
-        appearance="outcome"
-        title="Save your backup codes"
-        titleSize="section"
-        description={
-          <FocusedPageLead>
-            Keep these somewhere safe. Each code works once.
-          </FocusedPageLead>
-        }
-        primaryAction={
-          <Button
-            size="page-action"
-            variant="primary"
-            render={<a href={nextHref} />}
-          >
-            Continue
-          </Button>
-        }
-      >
-        <pre ref={backup}>{codes}</pre>
-        <CopyButton
-          text={codes}
-          selectionRef={backup}
-          label="Copy backup codes"
+  const screen = codes
+    ? "codes"
+    : setup
+      ? "setup"
+      : waiting
+        ? "start"
+        : "verify";
+  const root = useRef<HTMLDivElement>(null);
+  const shown = useRef(screen);
+  // The pressed button leaves with its view, so the next view's heading takes the focus.
+  useLayoutEffect(() => {
+    if (shown.current === screen) return;
+    shown.current = screen;
+    const heading = root.current?.querySelector("h1");
+    if (!heading) return;
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
+  }, [screen]);
+
+  function controls(values: Record<string, string>) {
+    return {
+      action: formAction,
+      onSubmit: (event: SubmitEvent<HTMLFormElement>) => {
+        onSubmit(event);
+        if (event.defaultPrevented) return;
+        const code = new FormData(event.currentTarget).get("code");
+        setSent(typeof code === "string" ? code : "");
+      },
+      hidden: <HiddenFields values={values} />,
+    };
+  }
+
+  function view() {
+    if (codes)
+      return (
+        <SaveBackupCodesView
+          codes={codes}
+          copyable={hydrated}
+          nextHref={nextHref}
         />
-      </AccountFocused>
-    );
-  }
+      );
 
-  if (waiting || setup) {
-    const otp = setup && URL.parse(setup.uri);
-    const uri = otp && otp.protocol === "otpauth:" ? setup.uri : undefined;
+    if (setup) {
+      const uri =
+        URL.parse(setup.uri)?.protocol === "otpauth:" ? setup.uri : undefined;
+      return (
+        <AuthenticatorSetupView
+          recovery
+          phone={phone}
+          setup={{
+            key: setup.secret,
+            qrPayload: uri,
+            authenticatorHref: uri,
+            codeRule: codeRules.authenticator,
+            qrOpen,
+            verification:
+              invalid && !pending
+                ? { status: "wrong", value: sent, message: invalid }
+                : undefined,
+          }}
+          busy={pending}
+          notice={invalid ? undefined : refusalNotice(result)}
+          controls={controls({ intent: "finish" })}
+          backHref={backHref}
+          onQrOpenChange={setQrOpen}
+          onClose={() => {}}
+          onVerify={() => {}}
+        />
+      );
+    }
+
+    if (waiting)
+      return (
+        <SetUpAgainView
+          busy={pending}
+          notice={refusalNotice(result)}
+          controls={controls({ intent: "start" })}
+          backHref={backHref}
+        />
+      );
+
     return (
-      <AccountFocused
-        appearance="outcome"
-        title="Set up a new authenticator"
-        titleSize="section"
-        description={
-          <FocusedPageLead>
-            You signed in with a backup code. Set up your authenticator app
-            again to continue.
-          </FocusedPageLead>
-        }
-        primaryAction={
-          <Button
-            size="page-action"
-            type="submit"
-            form={formId}
-            loading={pending}
-            variant="primary"
-          >
-            Set up authenticator
-          </Button>
-        }
-        secondaryAction={back}
-      >
-        <AccountAlert notice={refusalNotice(result)} />
-        <form id={formId} action={formAction} onSubmit={onSubmit}>
-          <HiddenFields values={{ intent: setup ? "finish" : "start" }} />
-          {setup && (
-            <>
-              {uri && (
-                <>
-                  <QrCode
-                    variant="authenticator"
-                    value={uri}
-                    aria-label="Authenticator setup QR code"
-                  />
-                  <p>
-                    <a href={uri}>Open in your authenticator</a>
-                  </p>
-                </>
-              )}
-              <p>Or enter this key</p>
-              <code ref={key}>{setup.secret.match(/.{1,4}/gu)?.join(" ")}</code>
-              <CopyButton
-                text={setup.secret}
-                selectionRef={key}
-                label="Copy setup key"
-              />
-              <label>
-                <span>Code from your authenticator app</span>
-                <input name="code" autoComplete="one-time-code" required />
-              </label>
-              <p>{codeRules.authenticator}</p>
-            </>
-          )}
-        </form>
-      </AccountFocused>
-    );
-  }
-
-  const refusal = result?.ok === false ? result.detail : undefined;
-  return (
-    <>
-      <DocumentContinuation
-        href={value?.kind === "document" ? value.href : undefined}
-      />
       <SecondStepView
         key={method}
-        verification={{
-          kind: pending
-            ? "checking"
-            : result?.ok === false
-              ? "refused"
-              : method === "backup" && backupCodesLeft === 0
-                ? "lost-phone"
-                : "ready",
-        }}
-        refusal={refusal}
+        verification={
+          pending
+            ? { kind: "checking" }
+            : invalid
+              ? { kind: "wrong", value: sent }
+              : {
+                  kind:
+                    result?.ok === false
+                      ? "refused"
+                      : method === "backup" && backupCodesLeft === 0
+                        ? "lost-phone"
+                        : "ready",
+                }
+        }
+        refusal={result?.ok === false ? result.detail : undefined}
         codeRules={codeRules}
         initialMethod={method}
         lastBackupCode={backupCodesLeft === 1}
-        controls={{
-          action: formAction,
-          onSubmit,
-          hidden: <HiddenFields values={{ intent: "verify", method }} />,
-        }}
+        controls={controls({ intent: "verify", method })}
         methodHref={methodHref}
         backHref={backHref}
         onVerify={() => {}}
@@ -184,6 +186,15 @@ export function SecondStepClient({
           window.location.reload();
         }}
       />
-    </>
+    );
+  }
+
+  return (
+    <div ref={root}>
+      <DocumentContinuation
+        href={value?.kind === "document" ? value.href : undefined}
+      />
+      {view()}
+    </div>
   );
 }
