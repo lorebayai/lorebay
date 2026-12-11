@@ -198,7 +198,13 @@ export function AuditLogView({
   const visible = newestAuditEvents(events);
   const range = filters.range ?? { from: null, to: today, preset: "all-time" };
   const narrowed = Boolean(
-    filters.person || filters.kind || filters.actor || filters.range,
+    filters.person ||
+    filters.kind ||
+    filters.actor ||
+    (filters.range &&
+      (range.from !== null ||
+        range.to !== today ||
+        range.preset !== "all-time")),
   );
   const ready = availability === "ready" || availability === "stale";
   const privateCount = hidden && hidden.events > 0 && (
