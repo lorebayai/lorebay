@@ -6,7 +6,7 @@ use lorebay_core::{
     PersonDetails, TenantKind, add_person, people_in_tenant, remove_person, tenants_without_creator,
 };
 use lorebay_database::{Database, DatabaseOptions, begin_read};
-use lorebay_jobs::ProcessRole;
+use lorebay_jobs::{LeaseBackend, ProcessRole};
 use lorebay_server::Server;
 use sea_orm::prelude::DateTimeUtc;
 use sea_orm::sea_query::{Alias, Asterisk, Expr, Query};
@@ -27,6 +27,12 @@ async fn first_start_writes_server_setting_defaults() -> Result<()> {
         vec![ProcessRole::Work],
     ] {
         let mut fixture = Fixture::new().await;
+        if fixture.postgres.is_some() {
+            fixture.config.jobs.leases = LeaseBackend::Postgres;
+        } else if roles.len() == 1 {
+            fixture.close().await;
+            continue;
+        }
         fixture.config.org.bootstrap = roles.contains(&ProcessRole::Serve);
         fixture.config.roles = roles;
         let before = DateTimeUtc::from(SystemTime::now());

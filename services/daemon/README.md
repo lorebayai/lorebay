@@ -30,7 +30,7 @@ Regenerate `lorebayd_users_file_account` from disposable Postgres 18:
 docker run -d --rm --name lorebayd-pg -e POSTGRES_USER=entity_generator -e POSTGRES_PASSWORD=entity_generator -e POSTGRES_DB=entities -p 127.0.0.1::5432 postgres:18
 export DATABASE_URL="postgres://entity_generator:entity_generator@127.0.0.1:$(docker port lorebayd-pg 5432/tcp | awk -F: '{print $NF}')/entities"
 until docker exec lorebayd-pg pg_isready -q -U entity_generator -d entities; do sleep 1; done
-d=$(mktemp -d); LOREBAY__DATABASE_URL="$DATABASE_URL" LOREBAY__DATA_DIRECTORY="$d" LOREBAY__IDENTITY__HASH_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef LOREBAY__ROLES=serve LOREBAY__LISTEN_ADDRESS=127.0.0.1:0 LOREBAY__INTERNAL_LISTEN_ADDRESS=127.0.0.1:0 cargo run -p lorebay-daemon & p=$!
+d=$(mktemp -d); LOREBAY__DATABASE_URL="$DATABASE_URL" LOREBAY__DATA_DIRECTORY="$d" LOREBAY__IDENTITY__HASH_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef LOREBAY__LISTEN_ADDRESS=127.0.0.1:0 LOREBAY__INTERNAL_LISTEN_ADDRESS=127.0.0.1:0 LOREBAY__RENDER_LISTEN_ADDRESS=127.0.0.1:0 cargo run -p lorebay-daemon & p=$!
 while kill -0 "$p" 2>/dev/null && ! docker exec lorebayd-pg psql -U entity_generator -d entities -tAc "SELECT 1 FROM lorebayd_migration LIMIT 1" 2>/dev/null | grep -q 1; do sleep 1; done
 kill "$p" && wait "$p" 2>/dev/null || true; rm -rf "$d"
 sea-orm-cli generate entity --compact-format --with-prelude none --tables lorebayd_users_file_account -o services/daemon/src/entity && cargo fmt -p lorebay-daemon && docker stop lorebayd-pg
@@ -49,7 +49,7 @@ The device request lifetime and poll interval each accept 1..315360000 seconds.
 | Key | Default | Values |
 | --- | --- | --- |
 | `database_url` | Required | Secret file-backed `sqlite:` or Postgres URL (TCP host or Unix socket) |
-| `roles` | `["serve", "work"]` | Nonempty list: `serve` opens Public and Internal; `work` opens Render and Internal for health and runs jobs |
+| `roles` | `["serve", "work"]` | Nonempty list: `serve` opens Public and Internal; `work` opens Render and Internal for health and runs jobs; one role alone needs Postgres and `jobs.leases` at `postgres` ([process layouts](../../libs/rust/server/README.md#configuration)) |
 | `internal_listen_address` | None | Required Internal IP and port; 0 selects a free port |
 | `render_listen_address` | None | Required when roles include `work`; 0 selects a free port |
 | `listen_address` | `127.0.0.1:8080` | IP and port; 0 selects a free port |

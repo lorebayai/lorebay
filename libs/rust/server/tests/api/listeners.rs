@@ -11,7 +11,7 @@ use axum::http::HeaderMap;
 use axum::routing::get;
 use lorebay_config::{SectionSources, SectionsError};
 use lorebay_http::{ClientIp, ListenerKind, internal_only};
-use lorebay_jobs::{Job, ProcessRole};
+use lorebay_jobs::{Job, LeaseBackend, ProcessRole};
 use lorebay_server::{HostRoute, Listener, Server, ServerBuilder, ServerCommand, ServerConfig};
 use lorebay_types::Surface;
 use serde_json::{Value, json};
@@ -105,6 +105,10 @@ async fn empty_roles_refuse_loading_with_their_key() {
 #[tokio::test]
 async fn work_only_process_opens_render_and_internal_health() {
     let mut fixture = Fixture::new().await;
+    if fixture.postgres.is_none() {
+        fixture.close().await;
+        return;
+    }
     configure(&mut fixture.config);
     let config = work_only_config(&fixture);
     let (jobs, ran) = role_jobs();
@@ -127,6 +131,7 @@ fn work_only_config(fixture: &Fixture) -> ServerConfig {
         fixture,
         json!({
             "roles": ["serve"], "listen_address": fixture.config.listen_address,
+            "jobs": {"leases": "postgres"},
             "bases": {
                 "web": "https://web.lorebay.test/web", "api": "https://api.lorebay.test/v2",
                 "mcp": "https://mcp.lorebay.test/agents", "previews": "https://preview.lorebay.test",
@@ -178,8 +183,13 @@ fn work_only_config(fixture: &Fixture) -> ServerConfig {
 #[tokio::test]
 async fn serve_only_process_opens_no_render_listener() {
     let mut fixture = Fixture::new().await;
+    if fixture.postgres.is_none() {
+        fixture.close().await;
+        return;
+    }
     configure(&mut fixture.config);
     fixture.config.roles = serde_json::from_value(json!(["serve"])).unwrap();
+    fixture.config.jobs.leases = LeaseBackend::Postgres;
     let occupied = TcpListener::bind("127.0.0.1:0").await.unwrap();
     fixture.config.render_listen_address = Some(occupied.local_addr().unwrap());
     let config = fixture.config.clone();
@@ -247,6 +257,11 @@ async fn missing_listener_address_refuses_startup_naming_it() {
             "roles": roles, "listen_address": address,
             "internal_listen_address": address, "render_listen_address": address,
         });
+        if fixture.postgres.is_some() {
+            settings["jobs"]["leases"] = json!("postgres");
+        } else if roles.as_array().unwrap().len() == 1 {
+            continue;
+        }
         settings.as_object_mut().unwrap().remove(key);
         let config = ServerConfig::load(&configuration_sources(&fixture, settings)).unwrap();
         let error = timeout(
@@ -259,12 +274,17 @@ async fn missing_listener_address_refuses_startup_naming_it() {
         assert_eq!(error.to_string(), format!("missing {key}"));
         assert!(!data.exists(), "startup must refuse before opening stores");
     }
+    if fixture.postgres.is_none() {
+        fixture.close().await;
+        return;
+    }
     configure(&mut fixture.config);
     let config = ServerConfig::load(&configuration_sources(
         &fixture,
         json!({
             "roles": ["serve"], "listen_address": fixture.config.listen_address,
             "internal_listen_address": fixture.config.internal_listen_address,
+            "jobs": {"leases": "postgres"},
         }),
     ))
     .unwrap();

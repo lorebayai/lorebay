@@ -312,6 +312,11 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** `internal_listen_address` and `render_listen_address` have
   no default and are required when roles open their listener. The default
   roles require both; Docker and the native installer set both.
+- **Breaking:** a process with only `serve` or only `work` in `roles`
+  refuses to start on SQLite, naming `roles`, and on Postgres with
+  `in_process` job leases, naming `jobs.leases`. Run both roles in one
+  process, or use Postgres and set `jobs.leases` to `postgres` in every
+  process.
 - **Breaking:** `lorebayd` groups identity, storage, jobs, telemetry, org
   and HTTP configuration into sections. `logging.level` is replaced by
   `telemetry.log_filter`; environment variables use `LOREBAY__`.
@@ -902,6 +907,9 @@ that depends on a crate under `libs/rust/` can observe.
   result version in their records, including after approval resumes that task.
 - **Breaking:** A work-only process serves health probes alone on Internal;
   application and host routes answer `not_found.generic`.
+- **Breaking:** `ServerConfig::validate`, and with it `ServerConfig::load`,
+  `build()` and `run()`, refuses one role on SQLite, and one role on
+  Postgres unless `jobs.leases` is `LeaseBackend::Postgres`.
 - **Breaking:** Unchanged tenant, person and task reports commit no
   record. Real result versions and state transitions still record.
   File-row deletion records each file with its tenant, space and task in
