@@ -8,25 +8,23 @@ use axum::body::to_bytes;
 use axum::extract::FromRequestParts;
 use axum::http::Request;
 use axum::http::{Extensions, HeaderMap, Method, StatusCode};
-use axum::response::IntoResponse;
-use axum::response::Response;
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use axum::response::{IntoResponse, Response};
 use jsonwebtoken::jwk::JwkSet;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
 use lorebay_auth::{
-    AuthProblem, AuthState, ProfileChange, UsersFileAccounts, Verified, VerifiedCaller,
-    WEB_API_SURFACE, caller_resolver, change_profile, remove_expired_credentials, token_verifier,
+    AccountInbound, AuthProblem, AuthState, ProfileChange, SessionsEnd, UsersFileAccounts,
+    Verified, VerifiedCaller, WEB_API_SURFACE, caller_resolver, change_profile,
+    remove_expired_credentials, token_verifier,
 };
 use lorebay_core::{
     Caller, CallerError, LibraryState, NewSpace, PageOptions, Person, SpaceRole, TaskFilters,
-    TenantKind, TenantSlug, add_space_member, create_space_as_owner, create_task, list_tasks,
-    person_by_id, tenant_slug_availability, tenants_by_slug,
+    TenantKind, TenantSlug, WriteOperation, add_space_member, create_space_as_owner, create_task,
+    list_tasks, person_by_id, tenant_slug_availability, tenants_by_slug,
 };
 use lorebay_http::{ApiTime, ListenerKind, TargetNamespace};
 use lorebay_types::{Bases, Clock, Parts, sha256_hex};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
-use sea_orm::{ConnectionTrait, TransactionTrait};
+use sea_orm::{ConnectionTrait, DbBackend, TransactionTrait};
 use serde_json::{Value, json};
 use url::Url;
 use uuid::Uuid;
@@ -34,9 +32,9 @@ use uuid::Uuid;
 use super::helpers::{
     AuthHarness, InMemoryAccountMap, MAX_RESPONSE_BODY_BYTES, OAUTH_REDIRECT, PKCE_VERIFIER,
     TestDatabase, agent_sign_in, approved_device_code, auth_request, auth_request_on_listener,
-    cli_sign_in, create_browser_session, default_bases, hold_row, load_users_into, past_org_id,
-    register_and_authorize, resolve_agent, response_json, token, until, verify_token,
-    wait_for_database_lock_waiters, with_database,
+    cli_sign_in, create_browser_session, decode_claims_payload, default_bases, hold_row,
+    load_users_into, past_org_id, register_and_authorize, resolve_agent, response_json, token,
+    token_sid, token_sub, until, verify_token, wait_for_database_lock_waiters, with_database,
 };
 
 const API_BASE: &str = "http://127.0.0.1:8080/api";
@@ -267,7 +265,9 @@ async fn verify_token_fails_when_browser_session_ended() -> Result<()> {
         assert_eq!(grace["refresh_token"], t1["refresh_token"]);
         assert!(verify_token(&parts_a, browser_token).await?.is_some());
 
-        harness.clock.set(harness.clock.now() + Duration::from_secs(10));
+        harness
+            .clock
+            .set(harness.clock.now() + Duration::from_secs(10));
         let replay = refresh_web_response(&auth_a, refresh_token).await?;
         assert_eq!(replay.status(), StatusCode::UNAUTHORIZED);
         let error = verify_token(&parts_a, browser_token)
@@ -793,11 +793,6 @@ async fn read_jwks(state: &AuthState) -> Result<JwkSet> {
     )?)
 }
 
-fn decode_claims_payload(jwt: &str) -> Result<Value> {
-    let payload = jwt.split('.').nth(1).context("missing jwt payload")?;
-    Ok(serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload)?)?)
-}
-
 async fn assert_bound_org_token(state: &AuthState, jwt: &str, org_a: Uuid) -> Result<()> {
     let claims = decode_claims_payload(jwt)?;
     assert_eq!(claims["aud"], json!([API_BASE]));
@@ -1015,18 +1010,6 @@ fn aligned_now() -> Result<SystemTime> {
     Ok(UNIX_EPOCH + Duration::from_secs(secs))
 }
 
-fn token_sid(tokens: &Value) -> Result<Uuid> {
-    let claims = decode_claims_payload(token(tokens)?)?;
-    let sid = claims["sid"].as_str().context("missing sid")?;
-    Ok(Uuid::parse_str(sid)?)
-}
-
-fn token_sub(tokens: &Value) -> Result<Uuid> {
-    let claims = decode_claims_payload(token(tokens)?)?;
-    let sub = claims["sub"].as_str().context("missing sub")?;
-    Ok(Uuid::parse_str(sub)?)
-}
-
 async fn exchange_code_response(state: &AuthState, client: &str, code: &str) -> Result<Response> {
     auth_request(
         state,
@@ -1082,8 +1065,14 @@ async fn assert_oauth_invalid_grant(response: Response) -> Result<()> {
 
 async fn assert_agent_listed(state: &AuthState, bearer: &str, expected: &[&str]) -> Result<()> {
     let page = response_json(
-        auth_request(state, Method::GET, "/namespaces/org-a/agents", json!({}), Some(bearer))
-            .await?,
+        auth_request(
+            state,
+            Method::GET,
+            "/namespaces/org-a/agents",
+            json!({}),
+            Some(bearer),
+        )
+        .await?,
         StatusCode::OK,
     )
     .await?;
@@ -1097,26 +1086,31 @@ async fn assert_agent_listed(state: &AuthState, bearer: &str, expected: &[&str])
     Ok(())
 }
 
-async fn race_with_agent_lock<F1, Fut1, F2, Fut2>(
+async fn race_with_parent_lock<T1, T2, F1, Fut1, F2, Fut2>(
     db: &TestDatabase,
     auth: &AuthState,
-    sid: Uuid,
+    (table, sid): (&str, Uuid),
     first: F1,
     second: F2,
-) -> Result<(Response, Response)>
+) -> Result<(T1, T2)>
 where
+    T1: Send + 'static,
+    T2: Send + 'static,
     F1: FnOnce() -> Fut1,
-    Fut1: Future<Output = Result<Response>> + Send + 'static,
+    Fut1: Future<Output = Result<T1>> + Send + 'static,
     F2: FnOnce() -> Fut2,
-    Fut2: Future<Output = Result<Response>> + Send + 'static,
+    Fut2: Future<Output = Result<T2>> + Send + 'static,
 {
     if let Some(observer) = db.observer.as_ref() {
-        let held = hold_row(observer, "agent_sign_in", ("id", sid), LockType::Update).await?;
+        let held = hold_row(observer, table, ("id", sid), LockType::Update).await?;
         let t1 = tokio::spawn(first());
-        let condition = |waiters: &[String]| waiters[0].contains("agent_sign_in");
-        wait_for_database_lock_waiters(auth.database.connection(), 1, condition).await?;
+        wait_for_database_lock_waiters(auth.database.connection(), 1, |w| w[0].contains(table))
+            .await?;
         let t2 = tokio::spawn(second());
-        wait_for_database_lock_waiters(auth.database.connection(), 2, |_| true).await?;
+        wait_for_database_lock_waiters(auth.database.connection(), 2, |w| {
+            w.iter().all(|q| q.contains(table))
+        })
+        .await?;
         held.commit().await?;
         Ok((t1.await??, t2.await??))
     } else {
@@ -1135,16 +1129,19 @@ async fn revoke_agent_and_creating_code_replay_serialize_without_deadlock() -> R
         let cli = cli_sign_in(&auth, "alice").await?;
         let cli_token = token(&cli)?.to_owned();
         let (client, code) = register_and_authorize(&auth, &cli_token, "s6-agent").await?;
-        let agent = response_json(exchange_code_response(&auth, &client, &code).await?, StatusCode::OK)
-            .await?;
+        let agent = response_json(
+            exchange_code_response(&auth, &client, &code).await?,
+            StatusCode::OK,
+        )
+        .await?;
         let sid = token_sid(&agent)?;
 
         let (a1, b1) = (auth.clone(), cli_token.clone());
         let (a2, c2, code2) = (auth.clone(), client.clone(), code.clone());
-        let (revoke_res, replay_res) = race_with_agent_lock(
+        let (revoke_res, replay_res) = race_with_parent_lock(
             db,
             &auth,
-            sid,
+            ("agent_sign_in", sid),
             move || async move {
                 auth_request(
                     &a1,
@@ -1185,9 +1182,11 @@ async fn late_refresh_reuse_and_creating_code_replay_serialize_without_deadlock(
         let cli_token = token(&cli_sign_in(&auth, "alice").await?)?.to_owned();
         let (other_client, other_agent) = agent_sign_in(&auth, &cli_token, "s7-other").await?;
         let (client, code) = register_and_authorize(&auth, &cli_token, "s7-agent").await?;
-        let initial =
-            response_json(exchange_code_response(&auth, &client, &code).await?, StatusCode::OK)
-                .await?;
+        let initial = response_json(
+            exchange_code_response(&auth, &client, &code).await?,
+            StatusCode::OK,
+        )
+        .await?;
         let sid = token_sid(&initial)?;
         let old_refresh = initial["refresh_token"]
             .as_str()
@@ -1202,10 +1201,10 @@ async fn late_refresh_reuse_and_creating_code_replay_serialize_without_deadlock(
 
         let (a1, c1, r1) = (auth.clone(), client.clone(), old_refresh);
         let (a2, c2, code2) = (auth.clone(), client.clone(), code);
-        let (reuse_res, replay_res) = race_with_agent_lock(
+        let (reuse_res, replay_res) = race_with_parent_lock(
             db,
             &auth,
-            sid,
+            ("agent_sign_in", sid),
             move || async move { refresh_oauth_response(&a1, &c1, &r1).await },
             move || async move { exchange_code_response(&a2, &c2, &code2).await },
         )
@@ -1218,7 +1217,9 @@ async fn late_refresh_reuse_and_creating_code_replay_serialize_without_deadlock(
         let curr_rt = current["refresh_token"].as_str().context("missing curr")?;
         assert_oauth_invalid_grant(refresh_oauth_response(&auth, &client, curr_rt).await?).await?;
         assert!(resolve_agent(&parts, token(&other_agent)?).await?.is_some());
-        let other_rt = other_agent["refresh_token"].as_str().context("missing other")?;
+        let other_rt = other_agent["refresh_token"]
+            .as_str()
+            .context("missing other")?;
         response_json(
             refresh_oauth_response(&auth, &other_client, other_rt).await?,
             StatusCode::OK,
@@ -1240,8 +1241,11 @@ async fn expired_cleanup_and_creating_code_replay_serialize_without_deadlock() -
         let (auth, parts) = harness.apply_org(org, "org-a", &["alice"]).await?;
         let cli_token = token(&cli_sign_in(&auth, "alice").await?)?.to_owned();
         let (client, code) = register_and_authorize(&auth, &cli_token, "s8-agent").await?;
-        let agent = response_json(exchange_code_response(&auth, &client, &code).await?, StatusCode::OK)
-            .await?;
+        let agent = response_json(
+            exchange_code_response(&auth, &client, &code).await?,
+            StatusCode::OK,
+        )
+        .await?;
         let sid = token_sid(&agent)?;
         expire_agent_sign_in(
             &auth,
@@ -1249,41 +1253,19 @@ async fn expired_cleanup_and_creating_code_replay_serialize_without_deadlock() -
         )
         .await?;
 
-        let (cleanup_res, replay_res) = if let Some(observer) = db.observer.as_ref() {
-            let held = hold_row(observer, "agent_sign_in", ("id", sid), LockType::Update).await?;
-            let a1 = auth.clone();
-            let cleanup = tokio::spawn(async move {
-                remove_expired_credentials(
-                    &a1.database,
-                    &a1.library,
-                    a1.clock.as_ref(),
-                    Duration::from_secs(7 * 86_400),
-                )
-                .await
-            });
-            let condition = |waiters: &[String]| waiters[0].contains("agent_sign_in");
-            wait_for_database_lock_waiters(auth.database.connection(), 1, condition).await?;
-            let (a2, c2, code2) = (auth.clone(), client.clone(), code.clone());
-            let replay = tokio::spawn(async move { exchange_code_response(&a2, &c2, &code2).await });
-            wait_for_database_lock_waiters(auth.database.connection(), 2, |_| true).await?;
-            held.commit().await?;
-            (cleanup.await??, replay.await??)
-        } else {
-            let (c, r) = tokio::join!(
-                remove_expired_credentials(
-                    &auth.database,
-                    &auth.library,
-                    auth.clock.as_ref(),
-                    Duration::from_secs(7 * 86_400),
-                ),
-                exchange_code_response(&auth, &client, &code),
-            );
-            (c?, r?)
-        };
+        let a1 = auth.clone();
+        let (a2, c2, code2) = (auth.clone(), client.clone(), code.clone());
+        let (cleanup_res, replay_res) = race_with_parent_lock(
+            db,
+            &auth,
+            ("agent_sign_in", sid),
+            move || async move { run_cleanup(&a1).await },
+            move || async move { exchange_code_response(&a2, &c2, &code2).await },
+        )
+        .await?;
 
         assert!(cleanup_res.agent_sign_ins <= 1);
         assert_oauth_invalid_grant(replay_res).await?;
-        harness.clock.set(t0);
         assert_agent_listed(&auth, &cli_token, &[]).await?;
         assert!(resolve_agent(&parts, token(&agent)?).await?.is_none());
         Ok(())
@@ -1341,6 +1323,96 @@ async fn concurrent_creating_code_exchanges_revalidate_after_stale_discovery() -
 }
 
 #[tokio::test]
+async fn cleanup_and_delete_account_sessions_serialize_without_deadlock() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let t0 = aligned_now()?;
+        harness.clock.set(t0);
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
+
+        let browser = create_browser_session(&auth, "alice").await?;
+        let session_id = token_sid(&browser)?;
+        let account_id = token_sub(&browser)?;
+        let b0 = browser["refresh_token"].as_str().context("b0")?.to_owned();
+        let (b1, _) = rotate_str(&auth, None, &b0).await?;
+
+        let cli = cli_sign_in(&auth, "alice").await?;
+        let cli_id = token_sid(&cli)?;
+        let c0 = cli["refresh_token"].as_str().context("c0")?.to_owned();
+        let (c1, _) = rotate_str(&auth, Some("lorebay-cli"), &c0).await?;
+
+        harness.clock.set(t0 + Duration::from_secs(10));
+        run_cleanup_and_end_sessions(db, &auth, cli_id, session_id, account_id).await?;
+
+        assert_eq!(
+            refresh_web_response(&auth, &b0).await?.status(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            refresh_web_response(&auth, &b1).await?.status(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_oauth_invalid_grant(refresh_oauth_response(&auth, "lorebay-cli", &c0).await?)
+            .await?;
+        assert_oauth_invalid_grant(refresh_oauth_response(&auth, "lorebay-cli", &c1).await?).await
+    })
+    .await
+}
+
+async fn run_cleanup_and_end_sessions(
+    db: &TestDatabase,
+    auth: &AuthState,
+    cli_id: Uuid,
+    session_id: Uuid,
+    account_id: Uuid,
+) -> Result<()> {
+    if let Some(observer) = db.observer.as_ref()
+        && observer.get_database_backend() == DbBackend::Postgres
+    {
+        let held_cli =
+            hold_row(observer, "person_sign_in", ("id", cli_id), LockType::Update).await?;
+        let held_session =
+            hold_row(observer, "session", ("id", session_id), LockType::Update).await?;
+        let a1 = auth.clone();
+        let cleanup = tokio::spawn(async move { run_cleanup(&a1).await });
+        wait_for_database_lock_waiters(auth.database.connection(), 1, |w| {
+            w[0].contains("person_sign_in")
+        })
+        .await?;
+        let inbound = AccountInbound::new(auth.clone());
+        let end_sessions = tokio::spawn(async move {
+            inbound
+                .delete_account_sessions(account_id, None, SessionsEnd::SignedOutElsewhere)
+                .await
+        });
+        wait_for_database_lock_waiters(auth.database.connection(), 2, |w| {
+            w.iter().any(|q| q.contains("person_sign_in"))
+                && w.iter().any(|q| q.contains("session"))
+        })
+        .await?;
+        held_session.commit().await?;
+        wait_for_database_lock_waiters(auth.database.connection(), 2, |w| {
+            w.iter().all(|q| q.contains("person_sign_in"))
+        })
+        .await?;
+        held_cli.commit().await?;
+        cleanup.await??;
+        end_sessions.await??;
+    } else {
+        let inbound = AccountInbound::new(auth.clone());
+        let (cleaned, ended) = tokio::join!(
+            run_cleanup(auth),
+            inbound.delete_account_sessions(account_id, None, SessionsEnd::SignedOutElsewhere),
+        );
+        cleaned?;
+        ended?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn refresh_reuse_window_returns_successor_within_ten_seconds_and_ends_owner_at_ten_seconds()
 -> Result<()> {
     with_database(async |db| {
@@ -1352,19 +1424,21 @@ async fn refresh_reuse_window_returns_successor_within_ten_seconds_and_ends_owne
         let (auth, parts) = harness.apply_org(org, "org-a", &["alice"]).await?;
 
         let browser = create_browser_session(&auth, "alice").await?;
-        assert_family_reuse_window(
-            (&harness, &auth, &parts),
-            &browser,
-            t0,
-            None,
-        )
-        .await?;
+        assert_family_reuse_window((&harness, &auth, &parts), &browser, t0, None).await?;
+        harness.clock.set(t0);
+        let browser_10_001 = create_browser_session(&auth, "alice").await?;
+        assert_late_reuse_at_10_001_ms((&harness, &auth, &parts), &browser_10_001, t0, None)
+            .await?;
 
         harness.clock.set(t0);
         let cli = cli_sign_in(&auth, "alice").await?;
-        assert_family_reuse_window(
+        assert_family_reuse_window((&harness, &auth, &parts), &cli, t0, Some("lorebay-cli"))
+            .await?;
+        harness.clock.set(t0);
+        let cli_10_001 = cli_sign_in(&auth, "alice").await?;
+        assert_late_reuse_at_10_001_ms(
             (&harness, &auth, &parts),
-            &cli,
+            &cli_10_001,
             t0,
             Some("lorebay-cli"),
         )
@@ -1379,9 +1453,27 @@ async fn refresh_reuse_window_returns_successor_within_ten_seconds_and_ends_owne
             t0,
             Some(agent_client.as_str()),
         )
+        .await?;
+        harness.clock.set(t0);
+        let (agent_client_2, agent_10_001) =
+            agent_sign_in(&auth, token(&cli_live)?, "r1-agent-2").await?;
+        assert_late_reuse_at_10_001_ms(
+            (&harness, &auth, &parts),
+            &agent_10_001,
+            t0,
+            Some(agent_client_2.as_str()),
+        )
         .await
     })
     .await
+}
+
+fn family_err_status(client_id: Option<&str>) -> StatusCode {
+    if client_id.is_some() {
+        StatusCode::BAD_REQUEST
+    } else {
+        StatusCode::UNAUTHORIZED
+    }
 }
 
 async fn assert_family_reuse_window(
@@ -1390,17 +1482,28 @@ async fn assert_family_reuse_window(
     t0: SystemTime,
     client_id: Option<&str>,
 ) -> Result<()> {
+    let expected_err = family_err_status(client_id);
     let r0 = initial["refresh_token"]
         .as_str()
         .context("missing r0")?
         .to_owned();
     let t1 = refresh_for_family(auth, client_id, &r0, StatusCode::OK).await?;
-    let r1 = t1["refresh_token"].as_str().context("missing r1")?.to_owned();
+    let r1 = t1["refresh_token"]
+        .as_str()
+        .context("missing r1")?
+        .to_owned();
     assert_ne!(r1, r0);
+
+    // Negative clock skew (`now < rotated_at`) refuses without ending the live owner.
+    harness.clock.set(t0 - Duration::from_millis(1));
+    refresh_for_family(auth, client_id, &r0, expected_err).await?;
 
     harness.clock.set(t0 + Duration::from_secs(4));
     let t2 = refresh_for_family(auth, client_id, &r1, StatusCode::OK).await?;
-    let r2 = t2["refresh_token"].as_str().context("missing r2")?.to_owned();
+    let r2 = t2["refresh_token"]
+        .as_str()
+        .context("missing r2")?
+        .to_owned();
     assert_ne!(r2, r1);
 
     // Retry of R0 at 9.999s stays in R0's window and returns R1 (not R2) with fresh access.
@@ -1417,16 +1520,34 @@ async fn assert_family_reuse_window(
     );
     assert_access_valid(parts, token(&grace)?, client_id).await?;
 
-    // Retry did not slide R0's window: at 10.000s (and 10.001s on fresh rotation) R0 is late.
+    // Retry did not slide R0's window: at 10.000s R0 is late and ends the owner.
     harness.clock.set(t0 + Duration::from_millis(10_000));
-    let expected_err = if client_id.is_some() {
-        StatusCode::BAD_REQUEST
-    } else {
-        StatusCode::UNAUTHORIZED
-    };
     refresh_for_family(auth, client_id, &r0, expected_err).await?;
     assert_access_invalid(parts, token(&t2)?, client_id).await?;
     refresh_for_family(auth, client_id, &r2, expected_err).await?;
+    Ok(())
+}
+
+async fn assert_late_reuse_at_10_001_ms(
+    (harness, auth, parts): (&AuthHarness, &AuthState, &Parts),
+    initial: &Value,
+    t0: SystemTime,
+    client_id: Option<&str>,
+) -> Result<()> {
+    let expected_err = family_err_status(client_id);
+    let r0 = initial["refresh_token"]
+        .as_str()
+        .context("missing r0")?
+        .to_owned();
+    let t1 = refresh_for_family(auth, client_id, &r0, StatusCode::OK).await?;
+    let r1 = t1["refresh_token"]
+        .as_str()
+        .context("missing r1")?
+        .to_owned();
+    harness.clock.set(t0 + Duration::from_millis(10_001));
+    refresh_for_family(auth, client_id, &r0, expected_err).await?;
+    assert_access_invalid(parts, token(&t1)?, client_id).await?;
+    refresh_for_family(auth, client_id, &r1, expected_err).await?;
     Ok(())
 }
 
@@ -1441,39 +1562,71 @@ async fn concurrent_refresh_retries_return_same_successor_without_revoking_owner
         let (auth, parts) = harness.apply_org(org, "org-a", &["alice"]).await?;
 
         let browser = create_browser_session(&auth, "alice").await?;
-        let br0 = browser["refresh_token"].as_str().unwrap().to_owned();
-        let (b1, b2) = tokio::join!(
-            refresh_web_response(&auth, &br0),
-            refresh_web_response(&auth, &br0),
-        );
-        let b1 = response_json(b1?, StatusCode::OK).await?;
-        let b2 = response_json(b2?, StatusCode::OK).await?;
-        assert_eq!(b1["refresh_token"], b2["refresh_token"]);
-        assert_access_valid(&parts, token(&b1)?, None).await?;
+        assert_concurrent_family_retry((db, &auth, &parts), ("session", None), &browser, false)
+            .await?;
 
         let cli = cli_sign_in(&auth, "alice").await?;
-        let cr0 = cli["refresh_token"].as_str().unwrap().to_owned();
-        let (c1, c2) = tokio::join!(
-            refresh_web_response(&auth, &cr0),
-            refresh_oauth_response(&auth, "lorebay-cli", &cr0),
-        );
-        let c1 = response_json(c1?, StatusCode::OK).await?;
-        let c2 = response_json(c2?, StatusCode::OK).await?;
-        assert_eq!(c1["refresh_token"], c2["refresh_token"]);
-        assert_access_valid(&parts, token(&c1)?, Some("lorebay-cli")).await?;
+        let c_next = assert_concurrent_family_retry(
+            (db, &auth, &parts),
+            ("person_sign_in", Some("lorebay-cli")),
+            &cli,
+            true,
+        )
+        .await?;
 
-        let (agent_client, agent) = agent_sign_in(&auth, token(&c1)?, "r2-agent").await?;
-        let ar0 = agent["refresh_token"].as_str().unwrap().to_owned();
-        let (a1, a2) = tokio::join!(
-            refresh_oauth_response(&auth, &agent_client, &ar0),
-            refresh_oauth_response(&auth, &agent_client, &ar0),
-        );
-        let a1 = response_json(a1?, StatusCode::OK).await?;
-        let a2 = response_json(a2?, StatusCode::OK).await?;
-        assert_eq!(a1["refresh_token"], a2["refresh_token"]);
-        assert_access_valid(&parts, token(&a1)?, Some(agent_client.as_str())).await
+        let (agent_client, agent) = agent_sign_in(&auth, token(&c_next)?, "r2-agent").await?;
+        assert_concurrent_family_retry(
+            (db, &auth, &parts),
+            ("agent_sign_in", Some(agent_client.as_str())),
+            &agent,
+            false,
+        )
+        .await?;
+        Ok(())
     })
     .await
+}
+
+async fn assert_concurrent_family_retry(
+    (db, auth, parts): (&TestDatabase, &AuthState, &Parts),
+    (table, client_id): (&str, Option<&str>),
+    initial: &Value,
+    cross_endpoint: bool,
+) -> Result<Value> {
+    let r0 = initial["refresh_token"].as_str().context("r0")?.to_owned();
+    let (a1, a2) = (auth.clone(), auth.clone());
+    let (r1, r2) = (r0.clone(), r0);
+    let cid1 = client_id.map(str::to_owned);
+    let cid2 = client_id.map(str::to_owned);
+    let (res1, res2) = race_with_parent_lock(
+        db,
+        auth,
+        (table, token_sid(initial)?),
+        move || async move {
+            match (cross_endpoint, cid1.as_deref()) {
+                (true, _) | (false, None) => refresh_web_response(&a1, &r1).await,
+                (false, Some(client)) => refresh_oauth_response(&a1, client, &r1).await,
+            }
+        },
+        move || async move {
+            match cid2.as_deref() {
+                Some(client) => refresh_oauth_response(&a2, client, &r2).await,
+                None => refresh_web_response(&a2, &r2).await,
+            }
+        },
+    )
+    .await?;
+    let v1 = response_json(res1, StatusCode::OK).await?;
+    let v2 = response_json(res2, StatusCode::OK).await?;
+    assert_eq!(v1["refresh_token"], v2["refresh_token"]);
+    assert_access_valid(parts, token(&v1)?, client_id).await?;
+    assert_access_valid(parts, token(&v2)?, client_id).await?;
+    let next_rt = v1["refresh_token"]
+        .as_str()
+        .context("missing refresh_token")?;
+    let (_, next) = rotate_str(auth, client_id, next_rt).await?;
+    assert_access_valid(parts, token(&next)?, client_id).await?;
+    Ok(next)
 }
 
 async fn refresh_for_family(
@@ -1509,7 +1662,9 @@ async fn expire_agent_sign_in(state: &AuthState, refresh_token: &str) -> Result<
             Query::update()
                 .table(Alias::new("agent_sign_in"))
                 .value(Alias::new("refresh_expires_at"), when)
-                .and_where(Expr::col(Alias::new("refresh_token_hash")).eq(sha256_hex(refresh_token))),
+                .and_where(
+                    Expr::col(Alias::new("refresh_token_hash")).eq(sha256_hex(refresh_token)),
+                ),
         )
         .await?;
     state.database.commit_write(tx).await?;
@@ -1542,9 +1697,16 @@ async fn run_cleanup(state: &AuthState) -> Result<lorebay_auth::RemovedCredentia
     .await?)
 }
 
-async fn rotate_str(auth: &AuthState, client_id: Option<&str>, rt: &str) -> Result<(String, Value)> {
+async fn rotate_str(
+    auth: &AuthState,
+    client_id: Option<&str>,
+    rt: &str,
+) -> Result<(String, Value)> {
     let next = refresh_for_family(auth, client_id, rt, StatusCode::OK).await?;
-    let next_rt = next["refresh_token"].as_str().context("missing next")?.to_owned();
+    let next_rt = next["refresh_token"]
+        .as_str()
+        .context("missing next")?
+        .to_owned();
     Ok((next_rt, next))
 }
 
@@ -1573,50 +1735,73 @@ async fn refresh_reuse_cross_client_and_endpoint_rules_preserve_in_grace_and_rev
         let (c1, _) = rotate_str(&auth, Some("lorebay-cli"), &c0).await?;
         let a0 = agent["refresh_token"].as_str().context("a0")?.to_owned();
         let (a1, _) = rotate_str(&auth, Some(&agent_client), &a0).await?;
-        let ta0 = target_agent.1["refresh_token"].as_str().context("ta0")?.to_owned();
-        let (ta1, _) = rotate_str(&auth, Some(&target_agent.0), &ta0).await?;
+        let ta0 = target_agent.1["refresh_token"]
+            .as_str()
+            .context("ta0")?
+            .to_owned();
+        let (ta1, ta1_tok) = rotate_str(&auth, Some(&target_agent.0), &ta0).await?;
+        let wrong_resource = format!("{}/org-b", auth.bases.mcp.as_str().trim_end_matches('/'));
 
         harness.clock.set(t0 + Duration::from_secs(5));
-        assert_cross_client_and_endpoint_grace_preserves_owner(
-            (&auth, &parts),
-            (&b0, &b1, &c0, &c1),
-            (&agent_client, &other_client, &a0, &a1),
-        )
-        .await?;
+        assert_wrong_resource_preserves_agent(&auth, &target_agent.0, (&ta0, &wrong_resource))
+            .await?;
+        assert_access_valid(&parts, token(&ta1_tok)?, Some(&target_agent.0)).await?;
+        let (b2, b2_tok, c2, c2_tok, a2, a2_tok) =
+            assert_cross_client_and_endpoint_grace_preserves_owner(
+                (&auth, &parts),
+                (&b0, &b1, &c0, &c1),
+                (&agent_client, &other_client, &a0, &a1),
+            )
+            .await?;
 
         harness.clock.set(t0 + Duration::from_secs(10));
         // Wrong target_tenant preserves even on late reuse.
-        let bad_target = auth_request(
-            &auth,
-            Method::POST,
-            &format!("/oauth/token?target_tenant={org_b}"),
-            json!({
-                "grant_type": "refresh_token",
-                "client_id": target_agent.0,
-                "refresh_token": ta0,
-                "resource": "http://127.0.0.1:8080/api/namespaces/org-b/mcp",
-            }),
-            None,
-        )
-        .await?;
-        assert_eq!(bad_target.status(), StatusCode::BAD_REQUEST);
+        assert_wrong_resource_preserves_agent(&auth, &target_agent.0, (&ta0, &wrong_resource))
+            .await?;
         refresh_for_family(&auth, Some(&target_agent.0), &ta1, StatusCode::OK).await?;
 
         assert_cross_client_and_endpoint_late_revokes_owner(
             (&auth, &parts),
-            (&b0, &b1, &c0, &c1),
-            (&agent_client, &other_client, &a0, &a1),
+            (&b0, &b2, token(&b2_tok)?, &c0, &c2, token(&c2_tok)?),
+            (&agent_client, &other_client, &a0, &a2, token(&a2_tok)?),
         )
         .await
     })
     .await
 }
 
+async fn assert_wrong_resource_preserves_agent(
+    auth: &AuthState,
+    client_id: &str,
+    (refresh_token, wrong_resource): (&str, &str),
+) -> Result<()> {
+    let body = response_json(
+        auth_request(
+            auth,
+            Method::POST,
+            "/oauth/token",
+            json!({
+                "grant_type": "refresh_token",
+                "client_id": client_id,
+                "refresh_token": refresh_token,
+                "resource": wrong_resource,
+            }),
+            None,
+        )
+        .await?,
+        StatusCode::BAD_REQUEST,
+    )
+    .await?;
+    assert_eq!(body["error"], "invalid_target");
+    assert!(body.get("refresh_token").is_none());
+    Ok(())
+}
+
 async fn assert_cross_client_and_endpoint_grace_preserves_owner(
     (auth, parts): (&AuthState, &Parts),
     (b0, b1, c0, c1): (&str, &str, &str, &str),
     (agent_client, other_client, a0, a1): (&str, &str, &str, &str),
-) -> Result<()> {
+) -> Result<(String, Value, String, Value, String, Value)> {
     let ext_b = auth_request_on_listener(
         auth,
         ListenerKind::Public,
@@ -1632,31 +1817,103 @@ async fn assert_cross_client_and_endpoint_grace_preserves_owner(
 
     assert_oauth_invalid_grant(refresh_oauth_response(auth, "lorebay-cli", a0).await?).await?;
     assert_oauth_invalid_grant(refresh_oauth_response(auth, other_client, a0).await?).await?;
-    assert_eq!(refresh_web_response(auth, a0).await?.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        refresh_web_response(auth, a0).await?.status(),
+        StatusCode::UNAUTHORIZED
+    );
 
-    let (_, b_tok) = rotate_str(auth, None, b1).await?;
+    let (b2, b_tok) = rotate_str(auth, None, b1).await?;
     assert_access_valid(parts, token(&b_tok)?, None).await?;
-    let (_, c_tok) = rotate_str(auth, Some("lorebay-cli"), c1).await?;
+    let (c2, c_tok) = rotate_str(auth, Some("lorebay-cli"), c1).await?;
     assert_access_valid(parts, token(&c_tok)?, Some("lorebay-cli")).await?;
-    let (_, a_tok) = rotate_str(auth, Some(agent_client), a1).await?;
-    assert_access_valid(parts, token(&a_tok)?, Some(agent_client)).await
+    let (a2, a_tok) = rotate_str(auth, Some(agent_client), a1).await?;
+    assert_access_valid(parts, token(&a_tok)?, Some(agent_client)).await?;
+    Ok((b2, b_tok, c2, c_tok, a2, a_tok))
 }
 
 async fn assert_cross_client_and_endpoint_late_revokes_owner(
     (auth, parts): (&AuthState, &Parts),
-    (b0, b1, c0, c1): (&str, &str, &str, &str),
-    (agent_client, other_client, a0, a1): (&str, &str, &str, &str),
+    (b0, b2, b_access, c0, c2, c_access): (&str, &str, &str, &str, &str, &str),
+    (agent_client, other_client, a0, a2, a_access): (&str, &str, &str, &str, &str),
 ) -> Result<()> {
     assert_oauth_invalid_grant(refresh_oauth_response(auth, "lorebay-cli", b0).await?).await?;
-    assert_eq!(refresh_web_response(auth, b1).await?.status(), StatusCode::UNAUTHORIZED);
+    assert_access_invalid(parts, b_access, None).await?;
+    assert_eq!(
+        refresh_web_response(auth, b2).await?.status(),
+        StatusCode::UNAUTHORIZED
+    );
 
     assert_oauth_invalid_grant(refresh_oauth_response(auth, agent_client, c0).await?).await?;
-    assert_oauth_invalid_grant(refresh_oauth_response(auth, "lorebay-cli", c1).await?).await?;
+    assert_access_invalid(parts, c_access, Some("lorebay-cli")).await?;
+    assert_oauth_invalid_grant(refresh_oauth_response(auth, "lorebay-cli", c2).await?).await?;
 
     assert_oauth_invalid_grant(refresh_oauth_response(auth, other_client, a0).await?).await?;
-    assert_oauth_invalid_grant(refresh_oauth_response(auth, agent_client, a1).await?).await?;
-    let _ = parts;
-    Ok(())
+    assert_access_invalid(parts, a_access, Some(agent_client)).await?;
+    assert_oauth_invalid_grant(refresh_oauth_response(auth, agent_client, a2).await?).await
+}
+
+async fn assert_concurrent_end_and_grace_never_revives(
+    (db, auth, parts): (&TestDatabase, &AuthState, &Parts),
+    table: &str,
+    client_id: Option<&str>,
+    initial: &Value,
+    disconnect_agent: Option<(&str, &str)>,
+) -> Result<()> {
+    let r0 = initial["refresh_token"]
+        .as_str()
+        .context("missing r0")?
+        .to_owned();
+    let (r1, t1) = rotate_str(auth, client_id, &r0).await?;
+    let sid = token_sid(&t1)?;
+    let end_bearer = match disconnect_agent {
+        Some((bearer, _)) => bearer.to_owned(),
+        None => token(&t1)?.to_owned(),
+    };
+    let end_path = match disconnect_agent {
+        Some((_, name)) => format!("/namespaces/org-a/agents/{name}/disconnect"),
+        None => "/sign-in".to_owned(),
+    };
+    let end_method = if disconnect_agent.is_some() {
+        Method::POST
+    } else {
+        Method::DELETE
+    };
+    let expected_end = if disconnect_agent.is_some() {
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::OK
+    };
+    let (a1, a2) = (auth.clone(), auth.clone());
+    let cid = client_id.map(str::to_owned);
+    let r0_bg = r0.clone();
+    let (end_res, grace_res) = race_with_parent_lock(
+        db,
+        auth,
+        (table, sid),
+        move || async move {
+            auth_request(&a1, end_method, &end_path, json!({}), Some(&end_bearer)).await
+        },
+        move || async move {
+            match cid.as_deref() {
+                Some(client) => refresh_oauth_response(&a2, client, &r0_bg).await,
+                None => refresh_web_response(&a2, &r0_bg).await,
+            }
+        },
+    )
+    .await?;
+
+    assert_eq!(end_res.status(), expected_end);
+    let expected_err = family_err_status(client_id);
+    if grace_res.status() == StatusCode::OK {
+        let grace = response_json(grace_res, StatusCode::OK).await?;
+        assert_eq!(grace["refresh_token"], r1);
+        assert_access_invalid(parts, token(&grace)?, client_id).await?;
+    } else {
+        assert_eq!(grace_res.status(), expected_err);
+    }
+    refresh_for_family(auth, client_id, &r0, expected_err).await?;
+    refresh_for_family(auth, client_id, &r1, expected_err).await?;
+    assert_access_invalid(parts, token(&t1)?, client_id).await
 }
 
 #[tokio::test]
@@ -1670,41 +1927,106 @@ async fn refresh_grace_refuses_dead_or_expired_owners_and_ignores_expired_histor
         let (auth, parts) = harness.apply_org(org, "org-a", &["alice"]).await?;
 
         let browser = create_browser_session(&auth, "alice").await?;
-        let b0 = browser["refresh_token"].as_str().context("b0")?.to_owned();
-        let (b1, bt1) = rotate_str(&auth, None, &b0).await?;
-        assert_eq!(
-            auth_request(&auth, Method::DELETE, "/sign-in", json!({}), Some(token(&bt1)?))
-                .await?
-                .status(),
-            StatusCode::OK
-        );
         harness.clock.set(t0 + Duration::from_secs(2));
-        assert_eq!(refresh_web_response(&auth, &b0).await?.status(), StatusCode::UNAUTHORIZED);
-        assert_access_invalid(&parts, token(&bt1)?, None).await?;
-        assert_eq!(refresh_web_response(&auth, &b1).await?.status(), StatusCode::UNAUTHORIZED);
+        assert_concurrent_end_and_grace_never_revives(
+            (db, &auth, &parts),
+            "session",
+            None,
+            &browser,
+            None,
+        )
+        .await?;
 
         harness.clock.set(t0);
-        let cli = cli_sign_in(&auth, "alice").await?;
-        let (agent_client, agent) = agent_sign_in(&auth, token(&cli)?, "r5-agent").await?;
+        let cli_end = cli_sign_in(&auth, "alice").await?;
+        harness.clock.set(t0 + Duration::from_secs(2));
+        assert_concurrent_end_and_grace_never_revives(
+            (db, &auth, &parts),
+            "person_sign_in",
+            Some("lorebay-cli"),
+            &cli_end,
+            None,
+        )
+        .await?;
+
+        harness.clock.set(t0);
+        let cli_for_agent = cli_sign_in(&auth, "alice").await?;
+        let (end_agent_client, end_agent) =
+            agent_sign_in(&auth, token(&cli_for_agent)?, "r5-end-agent").await?;
+        harness.clock.set(t0 + Duration::from_secs(2));
+        assert_concurrent_end_and_grace_never_revives(
+            (db, &auth, &parts),
+            "agent_sign_in",
+            Some(&end_agent_client),
+            &end_agent,
+            Some((token(&cli_for_agent)?, "r5-end-agent")),
+        )
+        .await?;
+
+        harness.clock.set(t0);
+        let (agent_client, agent) =
+            agent_sign_in(&auth, token(&cli_for_agent)?, "r5-agent").await?;
         let a0 = agent["refresh_token"].as_str().context("a0")?.to_owned();
         let (a1, _) = rotate_str(&auth, Some(&agent_client), &a0).await?;
         expire_agent_sign_in(&auth, &a1).await?;
         harness.clock.set(t0 + Duration::from_secs(2));
-        assert_oauth_invalid_grant(refresh_oauth_response(&auth, &agent_client, &a0).await?).await?;
+        assert_oauth_invalid_grant(refresh_oauth_response(&auth, &agent_client, &a0).await?)
+            .await?;
 
         // Expired old history token does not end a refreshed owner whose expiry extended past it.
-        harness.clock.set(t0);
-        let cli2 = cli_sign_in(&auth, "alice").await?;
-        let r0 = cli2["refresh_token"].as_str().context("r0")?.to_owned();
-        let (r1, _) = rotate_str(&auth, Some("lorebay-cli"), &r0).await?;
-        harness.clock.set(t0 + Duration::from_secs(20 * 86_400));
-        let (r2, _) = rotate_str(&auth, Some("lorebay-cli"), &r1).await?;
-        harness.clock.set(t0 + Duration::from_secs(31 * 86_400));
-        assert_oauth_invalid_grant(refresh_oauth_response(&auth, "lorebay-cli", &r0).await?).await?;
-        rotate_str(&auth, Some("lorebay-cli"), &r2).await?;
-        Ok(())
+        assert_expired_history_keeps_refreshed_owners(&harness, &auth, token(&cli_for_agent)?, t0)
+            .await
     })
     .await
+}
+
+async fn assert_expired_history_keeps_refreshed_owners(
+    harness: &AuthHarness,
+    auth: &AuthState,
+    cli_bearer: &str,
+    t0: SystemTime,
+) -> Result<()> {
+    harness.clock.set(t0);
+    let cli2 = cli_sign_in(auth, "alice").await?;
+    let r0 = cli2["refresh_token"].as_str().context("r0")?.to_owned();
+    let (r1, _) = rotate_str(auth, Some("lorebay-cli"), &r0).await?;
+    let (agent2_client, agent2) = agent_sign_in(auth, cli_bearer, "r5-hist-agent").await?;
+    let ar0 = agent2["refresh_token"].as_str().context("ar0")?.to_owned();
+    let (ar1, _) = rotate_str(auth, Some(&agent2_client), &ar0).await?;
+    let browser2 = create_browser_session(auth, "alice").await?;
+    let br0 = browser2["refresh_token"]
+        .as_str()
+        .context("br0")?
+        .to_owned();
+    let (br1, _) = rotate_str(auth, None, &br0).await?;
+
+    harness.clock.set(t0 + Duration::from_secs(20 * 86_400));
+    let (r2, _) = rotate_str(auth, Some("lorebay-cli"), &r1).await?;
+    let (ar2, _) = rotate_str(auth, Some(&agent2_client), &ar1).await?;
+    harness.clock.set(t0 + Duration::from_secs(31 * 86_400));
+    assert_oauth_invalid_grant(refresh_oauth_response(auth, "lorebay-cli", &r0).await?).await?;
+    rotate_str(auth, Some("lorebay-cli"), &r2).await?;
+    assert_oauth_invalid_grant(refresh_oauth_response(auth, &agent2_client, &ar0).await?).await?;
+    rotate_str(auth, Some(&agent2_client), &ar2).await?;
+
+    harness.clock.set(t0 + Duration::from_secs(200 * 86_400));
+    let (br2, _) = rotate_str(auth, None, &br1).await?;
+    harness.clock.set(t0 + Duration::from_secs(401 * 86_400));
+    assert_eq!(
+        refresh_web_response(auth, &br0).await?.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    rotate_str(auth, None, &br2).await?;
+    Ok(())
+}
+
+fn delete_replaced_refresh_count(harness: &AuthHarness) -> usize {
+    harness
+        .take_records()
+        .into_iter()
+        .flatten()
+        .filter(|record| record.operation == WriteOperation::DeleteReplacedRefreshTokens)
+        .count()
 }
 
 #[tokio::test]
@@ -1729,33 +2051,122 @@ async fn cleanup_preserves_grace_successor_until_ten_seconds_and_keeps_late_reus
         let (a1, _) = rotate_str(&auth, Some(&agent_client), &a0).await?;
 
         harness.clock.set(t0 + Duration::from_millis(9_999));
+        harness.take_records();
         run_cleanup(&auth).await?;
+        assert_eq!(delete_replaced_refresh_count(&harness), 0);
         assert_eq!(rotate_str(&auth, None, &b0).await?.0, b1);
         assert_eq!(rotate_str(&auth, Some("lorebay-cli"), &c0).await?.0, c1);
         assert_eq!(rotate_str(&auth, Some(&agent_client), &a0).await?.0, a1);
 
         harness.clock.set(t0 + Duration::from_millis(10_000));
+        harness.take_records();
         run_cleanup(&auth).await?;
-        assert_eq!(refresh_web_response(&auth, &b0).await?.status(), StatusCode::UNAUTHORIZED);
-        assert_eq!(refresh_web_response(&auth, &b1).await?.status(), StatusCode::UNAUTHORIZED);
-        assert_oauth_invalid_grant(refresh_oauth_response(&auth, "lorebay-cli", &c0).await?).await?;
-        assert_oauth_invalid_grant(refresh_oauth_response(&auth, "lorebay-cli", &c1).await?).await?;
-        assert_oauth_invalid_grant(refresh_oauth_response(&auth, &agent_client, &a0).await?).await?;
-        assert_oauth_invalid_grant(refresh_oauth_response(&auth, &agent_client, &a1).await?).await?;
+        assert_eq!(delete_replaced_refresh_count(&harness), 3);
 
-        // An un-replayed rotated row has its successor nulled at 10s, then deletes past 30d.
-        harness.clock.set(t0);
-        let cli2 = cli_sign_in(&auth, "alice").await?;
-        let x0 = cli2["refresh_token"].as_str().context("x0")?.to_owned();
-        let (x1, _) = rotate_str(&auth, Some("lorebay-cli"), &x0).await?;
-        harness.clock.set(t0 + Duration::from_secs(10));
-        run_cleanup(&auth).await?;
-        harness.clock.set(t0 + Duration::from_secs(31 * 86_400));
-        let cleaned = run_cleanup(&auth).await?;
-        assert!(cleaned.refresh_token_history >= 1);
-        assert_oauth_invalid_grant(refresh_oauth_response(&auth, "lorebay-cli", &x1).await?).await
+        assert_cleared_successors_fail_500_then_end_at_ten_seconds(
+            (&harness, &auth, t0),
+            (&b0, &b1),
+            (&c0, &c1),
+            (&agent_client, &a0, &a1),
+        )
+        .await?;
+
+        // Un-replayed rotated rows clear successors at 10s, then delete past each family's original expiry.
+        assert_unreplayed_cleanup_removes_after_original_expiry(&harness, &auth, t0).await
     })
     .await
+}
+
+async fn assert_cleared_successors_fail_500_then_end_at_ten_seconds(
+    (harness, auth, t0): (&AuthHarness, &AuthState, SystemTime),
+    (b0, b1): (&str, &str),
+    (c0, c1): (&str, &str),
+    (agent_client, a0, a1): (&str, &str, &str),
+) -> Result<()> {
+    // Inside the grace window after cleanup, missing ciphertext returns 500 without ending owners.
+    harness.clock.set(t0 + Duration::from_secs(5));
+    assert_eq!(
+        refresh_web_response(auth, b0).await?.status(),
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    assert_eq!(
+        refresh_oauth_response(auth, "lorebay-cli", c0)
+            .await?
+            .status(),
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    assert_eq!(
+        refresh_oauth_response(auth, agent_client, a0)
+            .await?
+            .status(),
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    let (b2, _) = rotate_str(auth, None, b1).await?;
+    let (c2, _) = rotate_str(auth, Some("lorebay-cli"), c1).await?;
+    let (a2, _) = rotate_str(auth, Some(agent_client), a1).await?;
+
+    // Retained hashes still detect late reuse at 10s and end all three owners.
+    harness.clock.set(t0 + Duration::from_millis(10_000));
+    assert_eq!(
+        refresh_web_response(auth, b0).await?.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        refresh_web_response(auth, &b2).await?.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_oauth_invalid_grant(refresh_oauth_response(auth, "lorebay-cli", c0).await?).await?;
+    assert_oauth_invalid_grant(refresh_oauth_response(auth, "lorebay-cli", &c2).await?).await?;
+    assert_oauth_invalid_grant(refresh_oauth_response(auth, agent_client, a0).await?).await?;
+    assert_oauth_invalid_grant(refresh_oauth_response(auth, agent_client, &a2).await?).await
+}
+
+async fn assert_unreplayed_cleanup_removes_after_original_expiry(
+    harness: &AuthHarness,
+    auth: &AuthState,
+    t0: SystemTime,
+) -> Result<()> {
+    harness.clock.set(t0);
+    let browser2 = create_browser_session(auth, "alice").await?;
+    let bx0 = browser2["refresh_token"]
+        .as_str()
+        .context("bx0")?
+        .to_owned();
+    let (bx1, _) = rotate_str(auth, None, &bx0).await?;
+    let cli2 = cli_sign_in(auth, "alice").await?;
+    let cx0 = cli2["refresh_token"].as_str().context("cx0")?.to_owned();
+    let (cx1, _) = rotate_str(auth, Some("lorebay-cli"), &cx0).await?;
+    let (agent2_client, agent2) = agent_sign_in(auth, token(&cli2)?, "r6-agent-2").await?;
+    let ax0 = agent2["refresh_token"].as_str().context("ax0")?.to_owned();
+    let (ax1, _) = rotate_str(auth, Some(&agent2_client), &ax0).await?;
+
+    harness.clock.set(t0 + Duration::from_secs(10));
+    harness.take_records();
+    run_cleanup(auth).await?;
+    assert_eq!(delete_replaced_refresh_count(harness), 3);
+
+    harness.clock.set(t0 + Duration::from_secs(20 * 86_400));
+    let (cx2, _) = rotate_str(auth, Some("lorebay-cli"), &cx1).await?;
+    let (ax2, _) = rotate_str(auth, Some(&agent2_client), &ax1).await?;
+    harness.clock.set(t0 + Duration::from_secs(31 * 86_400));
+    let cleaned_31d = run_cleanup(auth).await?;
+    assert!(cleaned_31d.refresh_token_history >= 2);
+    assert_oauth_invalid_grant(refresh_oauth_response(auth, "lorebay-cli", &cx0).await?).await?;
+    rotate_str(auth, Some("lorebay-cli"), &cx2).await?;
+    assert_oauth_invalid_grant(refresh_oauth_response(auth, &agent2_client, &ax0).await?).await?;
+    rotate_str(auth, Some(&agent2_client), &ax2).await?;
+
+    harness.clock.set(t0 + Duration::from_secs(200 * 86_400));
+    let (bx2, _) = rotate_str(auth, None, &bx1).await?;
+    harness.clock.set(t0 + Duration::from_secs(401 * 86_400));
+    let cleaned_401d = run_cleanup(auth).await?;
+    assert!(cleaned_401d.refresh_token_history >= 1);
+    assert_eq!(
+        refresh_web_response(auth, &bx0).await?.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    rotate_str(auth, None, &bx2).await?;
+    Ok(())
 }
 
 #[tokio::test]
@@ -1769,21 +2180,39 @@ async fn refresh_successor_persists_across_state_restart_and_corrupt_ciphertext_
         harness.create_org(org, "org-a").await?;
         let (auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
 
+        let browser = create_browser_session(&auth, "alice").await?;
         let cli = cli_sign_in(&auth, "alice").await?;
-        let r0 = cli["refresh_token"].as_str().context("r0")?.to_owned();
-        let (r1, _) = rotate_str(&auth, Some("lorebay-cli"), &r0).await?;
+        let (agent_client, agent) = agent_sign_in(&auth, token(&cli)?, "r7-agent").await?;
 
-        let restarted =
-            AuthHarness::open_with(db, Some(harness.key_file.clone()), default_bases()?, None, None)
-                .await?;
-        restarted.clock.set(t0 + Duration::from_secs(2));
-        let (grace_rt, _) = rotate_str(&restarted.state, Some("lorebay-cli"), &r0).await?;
-        assert_eq!(grace_rt, r1);
+        let restarted = AuthHarness::open_with(
+            db,
+            Some(harness.key_file.clone()),
+            default_bases()?,
+            None,
+            None,
+        )
+        .await?;
+        for (client_id, initial) in [
+            (None, &browser),
+            (Some("lorebay-cli"), &cli),
+            (Some(agent_client.as_str()), &agent),
+        ] {
+            harness.clock.set(t0);
+            let r0 = initial["refresh_token"].as_str().context("r0")?.to_owned();
+            let (r1, _) = rotate_str(&auth, client_id, &r0).await?;
 
-        corrupt_encrypted_successor(&auth, &r0).await?;
-        let err = refresh_oauth_response(&auth, "lorebay-cli", &r0).await?;
-        assert_eq!(err.status(), StatusCode::INTERNAL_SERVER_ERROR);
-        rotate_str(&auth, Some("lorebay-cli"), &r1).await?;
+            restarted.clock.set(t0 + Duration::from_secs(2));
+            let (grace_rt, _) = rotate_str(&restarted.state, client_id, &r0).await?;
+            assert_eq!(grace_rt, r1);
+
+            corrupt_encrypted_successor(&auth, &r0).await?;
+            let err = match client_id {
+                Some(client) => refresh_oauth_response(&restarted.state, client, &r0).await?,
+                None => refresh_web_response(&restarted.state, &r0).await?,
+            };
+            assert_eq!(err.status(), StatusCode::INTERNAL_SERVER_ERROR);
+            rotate_str(&restarted.state, client_id, &r1).await?;
+        }
         Ok(())
     })
     .await

@@ -203,27 +203,21 @@ async fn lock_code(
         });
     }
     let scope = (discovered.account_id, discovered.tenant_id);
-    let mut expected_sign_in = discovered.agent_sign_in_id;
-    for _ in 0..4 {
-        if let Some(sign_in_id) = expected_sign_in {
-            let _ = AgentSignInRepository::builder()
-                .connection(transaction)
-                .build()
-                .lock_for_update(sign_in_id)
-                .await?;
-            return lock_checked_code(transaction, input, &hash, scope).await;
-        }
-        match lock_savepoint_code(transaction, input, &hash, scope).await? {
+    let expected_sign_in = match discovered.agent_sign_in_id {
+        Some(sign_in_id) => Some(sign_in_id),
+        None => match lock_savepoint_code(transaction, input, &hash, scope).await? {
             SavepointCode::Locked(code) => return Ok(*code),
-            SavepointCode::AlreadyExchanged(sign_in_id) => {
-                expected_sign_in = sign_in_id;
-                if expected_sign_in.is_none() {
-                    return lock_checked_code(transaction, input, &hash, scope).await;
-                }
-            }
-        }
+            SavepointCode::AlreadyExchanged(sign_in_id) => sign_in_id,
+        },
+    };
+    if let Some(sign_in_id) = expected_sign_in {
+        let _ = AgentSignInRepository::builder()
+            .connection(transaction)
+            .build()
+            .lock_for_update(sign_in_id)
+            .await?;
     }
-    Err(TokenError::InvalidGrant)
+    lock_checked_code(transaction, input, &hash, scope).await
 }
 
 enum SavepointCode {
@@ -261,7 +255,9 @@ async fn lock_checked_code<C: ConnectionTrait>(
     hash: &str,
     (account_id, tenant_id): (Uuid, Uuid),
 ) -> Result<Code, TokenError> {
-    let repository = OauthCodeRepository::builder().connection(connection).build();
+    let repository = OauthCodeRepository::builder()
+        .connection(connection)
+        .build();
     let now = now_millis().map_err(anyhow::Error::from)?;
     checked_code(
         connection,

@@ -1,7 +1,7 @@
 use std::fmt::Write;
 use std::net::{IpAddr, Ipv4Addr};
 
-use chrono::{DateTime, FixedOffset};
+use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 
 use aws_lc_rs::digest::{SHA256, digest};
 use base64::Engine;
@@ -309,6 +309,15 @@ impl Server {
     ) {
         self.set_timestamp((table, "id", time_column), Expr::value(id), timestamp)
             .await;
+    }
+
+    pub async fn age_rotated_at(&self, old_refresh: &str) {
+        self.set_timestamp_by_hash(
+            ("refresh_token_history", "token_hash", "rotated_at"),
+            old_refresh,
+            (Utc::now() - TimeDelta::seconds(15)).fixed_offset(),
+        )
+        .await;
     }
 
     async fn set_timestamp(

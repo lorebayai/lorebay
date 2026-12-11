@@ -8,6 +8,7 @@ use super::access::tenant_kind;
 use super::stored::{stored_id, stored_time};
 use super::write::{PreparedWrite, finish_write};
 use crate::AuthState;
+use crate::entity::session;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::device_sign_in_request::DeviceSignInRequestRepository;
 use crate::repository::oauth_code::OauthCodeRepository;
@@ -102,6 +103,16 @@ pub(super) async fn end_browser_session(
     let Some(session) = sessions.lock_for_update(session_id).await? else {
         return Ok(false);
     };
+    end_locked_browser_session(transaction, &session, now, reason).await
+}
+
+/// Clears refresh history and marks an already-locked browser session ended.
+pub(super) async fn end_locked_browser_session(
+    transaction: &DatabaseTransaction,
+    session: &session::Model,
+    now: i64,
+    reason: &str,
+) -> Result<bool, DbErr> {
     if session.ended_at.is_some() {
         return Ok(false);
     }
@@ -110,7 +121,11 @@ pub(super) async fn end_browser_session(
         .build()
         .delete_by_sessions(&[session.id])
         .await?;
-    let ended = sessions.end(session.id, stored_time(now)?, reason).await?;
+    let ended = SessionRepository::builder()
+        .connection(transaction)
+        .build()
+        .end(session.id, stored_time(now)?, reason)
+        .await?;
     Ok(ended > 0)
 }
 

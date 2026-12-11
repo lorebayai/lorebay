@@ -1,3 +1,4 @@
+use std::future::Future;
 use std::slice::from_ref;
 use std::sync::Arc;
 use std::time::Duration;
@@ -25,7 +26,6 @@ use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseExecutor, DbBackend, TransactionTrait};
 use serde_json::{Value, json};
 use tokio::spawn;
-use tokio::task::JoinHandle;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -34,7 +34,8 @@ use super::helpers::{
     approved_device_code, assert_commits, auth_request, cli_sign_in, create_browser_session,
     delete_account_record, delete_tenant_record, future_org_id, hold_row, past_org_id,
     person_id_in, probe_nowait, register_and_authorize, remove_person_record, resolve_agent,
-    response_json, token, until, verify_token, wait_for_database_lock_waiters, with_database,
+    response_json, token, token_sid, until, verify_token, wait_for_database_lock_waiters,
+    with_database,
 };
 
 const LONG_WAIT: Duration = Duration::from_secs(10);
@@ -1529,19 +1530,6 @@ async fn org_person_caller(state: &AuthState, bearer: &str, slug: &str) -> Resul
         .library_caller())
 }
 
-fn jwt_sid(tokens: &Value) -> Result<Uuid> {
-    use base64::Engine as _;
-    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-    let payload = token(tokens)?
-        .split('.')
-        .nth(1)
-        .context("missing jwt payload")?;
-    let claims: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload)?)?;
-    Ok(Uuid::parse_str(
-        claims["sid"].as_str().context("missing sid")?,
-    )?)
-}
-
 async fn expire_oauth_code(state: &AuthState, code: &str) -> Result<()> {
     let tx = state.database.begin_write().await?;
     let when: chrono::DateTime<chrono::FixedOffset> = "1970-01-01T00:00:00+00:00".parse()?;
@@ -1588,7 +1576,7 @@ async fn setup_removal_interleaving(
     let (_bob_client, bob_agent) = agent_sign_in(&state, token(&bob_cli)?, "bob-agent").await?;
     let (_, stale_code) = register_and_authorize(&state, token(&alice_cli)?, "alice-stale").await?;
     expire_oauth_code(&state, &stale_code).await?;
-    let sid = jwt_sid(&alice_agent)?;
+    let sid = token_sid(&alice_agent)?;
     Ok((
         harness,
         org_a,
@@ -1609,17 +1597,22 @@ async fn setup_removal_interleaving(
     ))
 }
 
-async fn assert_core_and_cleanup_run_while_waiting_on_auth(
+async fn assert_core_and_cleanup_run_while_waiting_on_auth<F, Fut>(
     db: &TestDatabase,
     state: &AuthState,
     bob_caller: &Caller,
     sid: Uuid,
-    removal: JoinHandle<Result<()>>,
-) -> Result<()> {
+    start_removal: F,
+) -> Result<()>
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = Result<()>> + Send + 'static,
+{
     if let Some(observer) = db.observer.as_ref()
         && observer.get_database_backend() == DbBackend::Postgres
     {
         let held = hold_row(observer, "agent_sign_in", ("id", sid), LockType::Update).await?;
+        let removal = spawn(start_removal());
         let condition = |waiters: &[String]| waiters[0].contains("agent_sign_in");
         wait_for_database_lock_waiters(state.database.connection(), 1, condition).await?;
         let added = add_space_member(
@@ -1642,7 +1635,7 @@ async fn assert_core_and_cleanup_run_while_waiting_on_auth(
         added?;
         assert_eq!(cleaned?.authorization_codes, 1);
     } else {
-        removal.await??;
+        start_removal().await?;
     }
     Ok(())
 }
@@ -1663,9 +1656,14 @@ async fn remove_member_locks_auth_credentials_before_core_removal() -> Result<()
         let (harness, org_a, state, parts, alice, bob, bob_caller, sid) =
             setup_removal_interleaving(db).await?;
         let h = harness.clone();
-        let removal = spawn(async move { h.apply_users(org_a, "org-a", &["bob"]).await });
-        assert_core_and_cleanup_run_while_waiting_on_auth(db, &state, &bob_caller, sid, removal)
-            .await?;
+        assert_core_and_cleanup_run_while_waiting_on_auth(
+            db,
+            &state,
+            &bob_caller,
+            sid,
+            move || async move { h.apply_users(org_a, "org-a", &["bob"]).await },
+        )
+        .await?;
 
         assert!(verify_token(&parts, token(&alice.cli)?).await?.is_none());
         assert!(resolve_agent(&parts, token(&alice.agent)?).await?.is_none());
@@ -1712,15 +1710,29 @@ async fn people_admin_remove_person_locks_auth_credentials_before_core_removal_a
         let state_bg = state.clone();
         let alice_bearer = token(&alice.cli)?.to_owned();
         let path = format!("/namespaces/org-a/people/{alice_person}");
-        let removal = spawn(async move {
-            let res =
-                auth_request(&state_bg, Method::DELETE, &path, json!({}), Some(&alice_bearer))
-                    .await?;
-            anyhow::ensure!(res.status() == StatusCode::OK, "unexpected status: {}", res.status());
-            Ok(())
-        });
-        assert_core_and_cleanup_run_while_waiting_on_auth(db, &state, &bob_caller, sid, removal)
-            .await?;
+        assert_core_and_cleanup_run_while_waiting_on_auth(
+            db,
+            &state,
+            &bob_caller,
+            sid,
+            move || async move {
+                let res = auth_request(
+                    &state_bg,
+                    Method::DELETE,
+                    &path,
+                    json!({}),
+                    Some(&alice_bearer),
+                )
+                .await?;
+                anyhow::ensure!(
+                    res.status() == StatusCode::OK,
+                    "unexpected status: {}",
+                    res.status()
+                );
+                Ok(())
+            },
+        )
+        .await?;
 
         assert!(verify_token(&parts, token(&alice.cli)?).await?.is_none());
         assert!(resolve_agent(&parts, token(&alice.agent)?).await?.is_none());
@@ -1751,14 +1763,24 @@ async fn account_deletion_locks_auth_credentials_before_core_removal() -> Result
         let alice_account = harness.account_id_from_records(&alice_personal.id)?;
         let bob_personal = harness.personal_tenant("bob").await?;
 
-        delete_account(&state, alice_account).await?;
-        let runner = harness.start_job(db).await?;
+        let db_bg = db.clone();
+        let harness_bg = harness.clone();
         let s2 = state.clone();
         let personal_id = alice_personal.id.clone();
-        let deletion = spawn(async move { assert_account_deletion_done(&s2, &personal_id).await });
-        assert_core_and_cleanup_run_while_waiting_on_auth(db, &state, &bob_caller, sid, deletion)
-            .await?;
-        runner.stop().await;
+        assert_core_and_cleanup_run_while_waiting_on_auth(
+            db,
+            &state,
+            &bob_caller,
+            sid,
+            move || async move {
+                delete_account(&s2, alice_account).await?;
+                let runner = harness_bg.start_job(&db_bg).await?;
+                let done = assert_account_deletion_done(&s2, &personal_id).await;
+                runner.stop().await;
+                done
+            },
+        )
+        .await?;
 
         assert!(resolve_agent(&parts, token(&alice.agent)?).await?.is_none());
         assert!(verify_token(&parts, token(&bob.cli)?).await?.is_some());

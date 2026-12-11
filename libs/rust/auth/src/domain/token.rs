@@ -1,4 +1,4 @@
-use std::mem::take;
+use std::str::from_utf8;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow, ensure};
@@ -197,7 +197,8 @@ impl LocalTokens {
         successor: &Secret<String>,
     ) -> Result<Vec<u8>> {
         let mut nonce = [0; SUCCESSOR_NONCE_LEN];
-        rand::fill(&mut nonce).map_err(|_| anyhow!("could not generate refresh successor nonce"))?;
+        rand::fill(&mut nonce)
+            .map_err(|_| anyhow!("could not generate refresh successor nonce"))?;
         let aad = successor_aad(context)?;
         let mut buffer = Zeroizing::new(Vec::with_capacity(
             successor.expose().len() + SUCCESSOR_TAG_LEN,
@@ -234,10 +235,9 @@ impl LocalTokens {
             .open_in_place(nonce, Aad::from(aad.as_slice()), &mut buffer)
             .map_err(|_| anyhow!("could not decrypt refresh successor"))?
             .len();
-        let mut plain = Zeroizing::new(Vec::with_capacity(plain_len));
-        plain.extend_from_slice(&buffer[..plain_len]);
-        let token = String::from_utf8(take(&mut *plain))
-            .context("refresh successor is not valid UTF-8")?;
+        let token = from_utf8(&buffer[..plain_len])
+            .context("refresh successor is not valid UTF-8")?
+            .to_owned();
         Ok(Secret::from(token))
     }
 }

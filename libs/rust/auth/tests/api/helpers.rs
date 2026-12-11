@@ -997,6 +997,23 @@ pub(super) fn token(tokens: &Value) -> Result<&str> {
         .context("missing access_token")
 }
 
+pub(super) fn decode_claims_payload(jwt: &str) -> Result<Value> {
+    let payload = jwt.split('.').nth(1).context("missing jwt payload")?;
+    Ok(serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload)?)?)
+}
+
+pub(super) fn token_sid(tokens: &Value) -> Result<Uuid> {
+    let claims = decode_claims_payload(token(tokens)?)?;
+    let sid = claims["sid"].as_str().context("missing sid")?;
+    Ok(Uuid::parse_str(sid)?)
+}
+
+pub(super) fn token_sub(tokens: &Value) -> Result<Uuid> {
+    let claims = decode_claims_payload(token(tokens)?)?;
+    let sub = claims["sub"].as_str().context("missing sub")?;
+    Ok(Uuid::parse_str(sub)?)
+}
+
 pub(super) async fn auth_request(
     state: &AuthState,
     method: Method,
@@ -1014,8 +1031,7 @@ pub(super) async fn auth_request_on_listener(
     body: Value,
     token: Option<&str>,
 ) -> Result<Response> {
-    let route = path.split('?').next().unwrap_or(path);
-    let (content_type, body) = if matches!(route, "/oauth/token" | "/oauth/device") {
+    let (content_type, body) = if matches!(path, "/oauth/token" | "/oauth/device") {
         let mut encoded = form_urlencoded::Serializer::new(String::new());
         for (key, value) in body.as_object().context("missing form")? {
             encoded.append_pair(key, value.as_str().context("non-string form value")?);

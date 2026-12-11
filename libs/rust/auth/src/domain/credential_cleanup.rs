@@ -20,9 +20,7 @@ use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::device_sign_in_request::DeviceSignInRequestRepository;
 use crate::repository::oauth_code::OauthCodeRepository;
 use crate::repository::person_sign_in::PersonSignInRepository;
-use crate::repository::refresh_token_history::{
-    ClearSuccessors, ClearableParent, ClearableSuccessor, RefreshTokenHistoryRepository,
-};
+use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
 use crate::repository::session::SessionRepository;
 
 const CLEANUP_BATCH_SIZE: u64 = 100;
@@ -251,7 +249,10 @@ impl AccountCleanup {
 #[derive(Clone, Copy)]
 enum ParentHistoryCleanup {
     AgentSignIns,
+    AgentSuccessors { cutoff: i64 },
     PersonSignIns { last_used_before: i64 },
+    PersonSuccessors { cutoff: i64 },
+    SessionSuccessors { cutoff: i64 },
 }
 
 impl ParentHistoryCleanup {
@@ -279,6 +280,18 @@ impl ParentHistoryCleanup {
                 repo.person_history_page(target.now, last_used_before, after, CLEANUP_BATCH_SIZE)
                     .await
             }
+            Self::AgentSuccessors { cutoff } => {
+                repo.clearable_agent_successor_page(cutoff, after, CLEANUP_BATCH_SIZE)
+                    .await
+            }
+            Self::PersonSuccessors { cutoff } => {
+                repo.clearable_person_successor_page(cutoff, after, CLEANUP_BATCH_SIZE)
+                    .await
+            }
+            Self::SessionSuccessors { cutoff } => {
+                repo.clearable_session_successor_page(cutoff, after, CLEANUP_BATCH_SIZE)
+                    .await
+            }
         }
     }
 
@@ -303,10 +316,31 @@ impl ParentHistoryCleanup {
                     .lock_expired_for_no_key_update(parent_ids, now, last_used_before)
                     .await
             }
+            Self::AgentSuccessors { .. } => {
+                AgentSignInRepository::builder()
+                    .connection(transaction)
+                    .build()
+                    .lock_for_no_key_update_in(parent_ids)
+                    .await
+            }
+            Self::PersonSuccessors { .. } => {
+                PersonSignInRepository::builder()
+                    .connection(transaction)
+                    .build()
+                    .lock_for_no_key_update_in(parent_ids)
+                    .await
+            }
+            Self::SessionSuccessors { .. } => {
+                SessionRepository::builder()
+                    .connection(transaction)
+                    .build()
+                    .lock_for_no_key_update_in(parent_ids)
+                    .await
+            }
         }
     }
 
-    async fn delete(
+    async fn apply(
         self,
         transaction: &DatabaseTransaction,
         ids: &[Uuid],
@@ -318,6 +352,15 @@ impl ParentHistoryCleanup {
         match self {
             Self::AgentSignIns => repo.delete_for_agent_sign_ins(ids, parent_ids).await,
             Self::PersonSignIns { .. } => repo.delete_for_person_sign_ins(ids, parent_ids).await,
+            Self::AgentSuccessors { cutoff } => {
+                repo.clear_agent_successors(ids, parent_ids, cutoff).await
+            }
+            Self::PersonSuccessors { cutoff } => {
+                repo.clear_person_successors(ids, parent_ids, cutoff).await
+            }
+            Self::SessionSuccessors { cutoff } => {
+                repo.clear_session_successors(ids, parent_ids, cutoff).await
+            }
         }
     }
 }
@@ -433,121 +476,18 @@ async fn remove_refresh_history(target: &CleanupTarget<'_>) -> Result<u64, Crede
     Ok(removed)
 }
 
-#[derive(Default)]
-struct SuccessorAccountBatch {
-    history_ids: Vec<Uuid>,
-    agent_ids: Vec<Uuid>,
-    person_ids: Vec<Uuid>,
-    session_ids: Vec<Uuid>,
-}
-
 async fn clear_expired_refresh_successors(
     target: &CleanupTarget<'_>,
 ) -> Result<(), CredentialCleanupError> {
     let cutoff = target.now.saturating_sub(REFRESH_REUSE_WINDOW_MILLIS);
-    loop {
-        let page = RefreshTokenHistoryRepository::builder()
-            .connection(target.database.connection())
-            .build()
-            .clearable_successor_page(cutoff, CLEANUP_BATCH_SIZE)
-            .await?;
-        if page.is_empty() {
-            break;
-        }
-        let full = is_full_page(page.len());
-        let cleared = clear_successor_account_batches(target, group_clearable_successors(page), cutoff).await?;
-        if !full || cleared == 0 {
-            break;
-        }
+    for cleanup in [
+        ParentHistoryCleanup::AgentSuccessors { cutoff },
+        ParentHistoryCleanup::PersonSuccessors { cutoff },
+        ParentHistoryCleanup::SessionSuccessors { cutoff },
+    ] {
+        remove_parent_refresh_history(target, cleanup).await?;
     }
     Ok(())
-}
-
-fn group_clearable_successors(
-    rows: Vec<ClearableSuccessor>,
-) -> BTreeMap<Uuid, SuccessorAccountBatch> {
-    let mut groups: BTreeMap<Uuid, SuccessorAccountBatch> = BTreeMap::new();
-    for row in rows {
-        let batch = groups.entry(row.account_id).or_default();
-        batch.history_ids.push(row.history_id);
-        match row.parent {
-            ClearableParent::AgentSignIn(id) => batch.agent_ids.push(id),
-            ClearableParent::PersonSignIn(id) => batch.person_ids.push(id),
-            ClearableParent::Session(id) => batch.session_ids.push(id),
-        }
-    }
-    groups
-}
-
-async fn clear_successor_account_batches(
-    target: &CleanupTarget<'_>,
-    groups: BTreeMap<Uuid, SuccessorAccountBatch>,
-    cutoff: i64,
-) -> Result<u64, CredentialCleanupError> {
-    let mut cleared = 0_u64;
-    for (account, batch) in groups {
-        let transaction = target.database.begin_write().await?;
-        match AccountRepository::builder()
-            .connection(&transaction)
-            .build()
-            .lock_key_share(account)
-            .await
-        {
-            Ok(Some(_)) => {}
-            Ok(None) => {
-                rollback_cleanup(transaction).await;
-                continue;
-            }
-            Err(error) => {
-                rollback_cleanup(transaction).await;
-                return Err(error.into());
-            }
-        }
-        match clear_batch_in_account(&transaction, &batch, cutoff).await {
-            Ok(count) => {
-                target.database.commit_write(transaction).await?;
-                cleared = cleared.saturating_add(count);
-            }
-            Err(error) => {
-                rollback_cleanup(transaction).await;
-                return Err(error.into());
-            }
-        }
-    }
-    Ok(cleared)
-}
-
-async fn clear_batch_in_account(
-    transaction: &DatabaseTransaction,
-    batch: &SuccessorAccountBatch,
-    cutoff: i64,
-) -> Result<u64, DbErr> {
-    let agent_ids = AgentSignInRepository::builder()
-        .connection(transaction)
-        .build()
-        .lock_for_no_key_update_in(&batch.agent_ids)
-        .await?;
-    let person_ids = PersonSignInRepository::builder()
-        .connection(transaction)
-        .build()
-        .lock_for_no_key_update_in(&batch.person_ids)
-        .await?;
-    let session_ids = SessionRepository::builder()
-        .connection(transaction)
-        .build()
-        .lock_for_no_key_update_in(&batch.session_ids)
-        .await?;
-    RefreshTokenHistoryRepository::builder()
-        .connection(transaction)
-        .build()
-        .clear_successors_for_parents(ClearSuccessors {
-            ids: &batch.history_ids,
-            agent_ids: &agent_ids,
-            person_ids: &person_ids,
-            session_ids: &session_ids,
-            cutoff,
-        })
-        .await
 }
 
 async fn remove_parent_refresh_history(
@@ -618,7 +558,7 @@ async fn run_parent_history_groups(
             }
         };
         let deleted = match cleanup
-            .delete(&transaction, &history_ids, &locked_parents)
+            .apply(&transaction, &history_ids, &locked_parents)
             .await
         {
             Ok(deleted) => deleted,

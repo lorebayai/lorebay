@@ -34,7 +34,9 @@ use super::session::{SESSION_IDLE_MILLIS, session_idle_cutoff};
 use super::stored::{
     DAY_MILLIS, require_stored_id, stored_id, stored_time, truncate_hour, wire_time,
 };
-use super::tenant_deletion::{end_agent_sign_ins, end_browser_session, end_person_sign_ins};
+use super::tenant_deletion::{
+    end_agent_sign_ins, end_browser_session, end_locked_browser_session, end_person_sign_ins,
+};
 use super::token::{
     Claims, LocalTokens, REFRESH_REUSE_WINDOW_MILLIS, RefreshOwnerKind, SuccessorContext,
     TokenKind, TokenSubject,
@@ -541,7 +543,8 @@ impl LockedOwner {
                 end_person_sign_ins(transaction, &[row.id]).await?;
             }
             Self::Session(row) => {
-                let _ = end_browser_session(transaction, row.id, now, REFRESH_REUSED_REASON).await?;
+                let _ = end_locked_browser_session(transaction, row, now, REFRESH_REUSED_REASON)
+                    .await?;
             }
         }
         Ok(())
@@ -619,8 +622,10 @@ pub(crate) async fn refresh_with_transport(
         database.commit_write(transaction).await?;
         return Ok(tokens);
     }
-    locked.end_on_late_reuse(&transaction, now).await?;
-    database.commit_write(transaction).await?;
+    if now >= rotated_at.saturating_add(REFRESH_REUSE_WINDOW_MILLIS) {
+        locked.end_on_late_reuse(&transaction, now).await?;
+        database.commit_write(transaction).await?;
+    }
     Err(LoginError::Unauthorized)
 }
 
@@ -647,7 +652,14 @@ async fn rotate_locked_owner(
         .identity
         .tokens
         .seal_refresh_successor(&locked.successor_context(context.hash), &refresh_token)?;
-    insert_refresh_history(context.transaction, &locked, context.hash, sealed, context.now).await?;
+    insert_refresh_history(
+        context.transaction,
+        &locked,
+        context.hash,
+        sealed,
+        context.now,
+    )
+    .await?;
     update_rotated_owner(
         context.transaction,
         locked,

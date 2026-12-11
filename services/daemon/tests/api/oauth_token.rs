@@ -1,6 +1,5 @@
 use std::time::Duration;
 
-use chrono::{TimeDelta, Utc};
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use tokio::time::sleep;
@@ -15,16 +14,6 @@ mod postgres;
 const AGENT_NAME: &str = "Build agent";
 const CLI_CLIENT: &str = "lorebay-cli";
 const RENEWAL_WAIT: Duration = Duration::from_millis(1800);
-
-async fn age_rotated_at(server: &Server, old_refresh: &str) {
-    server
-        .set_timestamp_by_hash(
-            ("refresh_token_history", "token_hash", "rotated_at"),
-            old_refresh,
-            (Utc::now() - TimeDelta::seconds(15)).fixed_offset(),
-        )
-        .await;
-}
 
 #[tokio::test]
 async fn exchange_code_returns_access_and_refresh_tokens() {
@@ -230,17 +219,24 @@ async fn refresh_token_ends_agent_sign_in_when_refresh_token_was_already_exchang
         "unknown-client",
     ] {
         let old_refresh = tokens["refresh_token"].as_str().unwrap();
-        let refreshed = assert_tokens(server.refresh_oauth(&agent.client_id, old_refresh).await).await;
+        let refreshed =
+            assert_tokens(server.refresh_oauth(&agent.client_id, old_refresh).await).await;
         if client == agent.client_id {
             let grace = assert_tokens(server.refresh_oauth(client, old_refresh).await).await;
             assert_eq!(grace["refresh_token"], refreshed["refresh_token"]);
         } else {
-            assert_oauth_error(server.refresh_oauth(client, old_refresh).await, "invalid_grant")
-                .await;
-        }
-        age_rotated_at(&server, old_refresh).await;
-        assert_oauth_error(server.refresh_oauth(client, old_refresh).await, "invalid_grant")
+            assert_oauth_error(
+                server.refresh_oauth(client, old_refresh).await,
+                "invalid_grant",
+            )
             .await;
+        }
+        server.age_rotated_at(old_refresh).await;
+        assert_oauth_error(
+            server.refresh_oauth(client, old_refresh).await,
+            "invalid_grant",
+        )
+        .await;
         assert_oauth_error(
             server
                 .refresh_oauth(
@@ -312,12 +308,18 @@ async fn refresh_token_ends_person_sign_in_when_cli_refresh_token_was_already_ex
             let grace = assert_tokens(server.refresh_oauth(client, old_refresh).await).await;
             assert_eq!(grace["refresh_token"], refreshed["refresh_token"]);
         } else {
-            assert_oauth_error(server.refresh_oauth(client, old_refresh).await, "invalid_grant")
-                .await;
-        }
-        age_rotated_at(&server, old_refresh).await;
-        assert_oauth_error(server.refresh_oauth(client, old_refresh).await, "invalid_grant")
+            assert_oauth_error(
+                server.refresh_oauth(client, old_refresh).await,
+                "invalid_grant",
+            )
             .await;
+        }
+        server.age_rotated_at(old_refresh).await;
+        assert_oauth_error(
+            server.refresh_oauth(client, old_refresh).await,
+            "invalid_grant",
+        )
+        .await;
         assert_eq!(
             server
                 .log_out(refreshed["access_token"].as_str())
@@ -350,8 +352,11 @@ async fn refresh_token_ends_person_sign_in_when_refreshes_race_across_endpoints(
     let web_tokens = web.json::<Value>().await.unwrap();
     let renewed = assert_tokens(oauth).await;
     assert_eq!(web_tokens["refresh_token"], renewed["refresh_token"]);
-    age_rotated_at(&server, refresh).await;
-    assert_eq!(server.refresh(refresh).await.status(), StatusCode::UNAUTHORIZED);
+    server.age_rotated_at(refresh).await;
+    assert_eq!(
+        server.refresh(refresh).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
     let directory = server.stop().await;
     let server = Server::restart(directory).await;
     for credentials in [&tokens, &renewed] {
@@ -796,7 +801,7 @@ async fn refresh_token_ends_agent_sign_in_when_older_replaced_refresh_token_is_p
             .await,
     )
     .await;
-    age_rotated_at(&server, old_refresh).await;
+    server.age_rotated_at(old_refresh).await;
     assert_oauth_error(
         server.refresh_oauth("unknown-client", old_refresh).await,
         "invalid_grant",
@@ -836,7 +841,7 @@ async fn refresh_token_ends_person_sign_in_when_older_replaced_cli_refresh_token
             .await,
     )
     .await;
-    age_rotated_at(&server, old_refresh).await;
+    server.age_rotated_at(old_refresh).await;
     assert_oauth_error(
         server.refresh_oauth("unknown-client", old_refresh).await,
         "invalid_grant",
@@ -863,14 +868,17 @@ async fn refresh_person_sign_in_ends_agent_sign_in_when_replaced_refresh_token_i
     let newest = refresh_twice(&server, &agent.client_id, &agent.tokens).await;
     let old_refresh = agent.tokens["refresh_token"].as_str().unwrap();
     let unknown = server.refresh("unknown-refresh-token").await;
-    assert_eq!(server.refresh(old_refresh).await.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        server.refresh(old_refresh).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
     let newest = assert_tokens(
         server
             .refresh_oauth(&agent.client_id, newest["refresh_token"].as_str().unwrap())
             .await,
     )
     .await;
-    age_rotated_at(&server, old_refresh).await;
+    server.age_rotated_at(old_refresh).await;
     let replay = server.refresh(old_refresh).await;
     assert_eq!(replay.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(

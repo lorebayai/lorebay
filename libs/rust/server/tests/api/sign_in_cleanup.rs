@@ -580,13 +580,7 @@ async fn assert_future_rows_work(auth: &AuthState, future: &FutureRows) -> Resul
     )
     .await?;
     assert_eq!(grace["refresh_token"], future.session_current);
-    set_time_by_hash(
-        auth,
-        ("refresh_token_history", "token_hash", "rotated_at"),
-        &future.session_replaced,
-        timestamp_from(auth.clock.now() - Duration::from_secs(15))?,
-    )
-    .await?;
+    age_rotated_at(auth, &future.session_replaced).await?;
     refresh_session(auth, &future.session_replaced, StatusCode::UNAUTHORIZED).await?;
     refresh_session(auth, &future.session_current, StatusCode::UNAUTHORIZED).await?;
 
@@ -860,13 +854,7 @@ async fn assert_parent_history_renewal_lock(
     )
     .await?;
     assert_eq!(grace["refresh_token"], current);
-    set_time_by_hash(
-        auth,
-        ("refresh_token_history", "token_hash", "rotated_at"),
-        &initial,
-        timestamp_from(auth.clock.now() - Duration::from_secs(15))?,
-    )
-    .await?;
+    age_rotated_at(auth, &initial).await?;
     refresh_session(auth, &initial, StatusCode::UNAUTHORIZED).await?;
     refresh_session(auth, &current, StatusCode::UNAUTHORIZED).await?;
     Ok(())
@@ -1220,6 +1208,16 @@ async fn expire_client(
 
 fn epoch_time() -> Result<DateTimeWithTimeZone> {
     Ok("1970-01-01T00:00:00+00:00".parse()?)
+}
+
+pub(super) async fn age_rotated_at(auth: &AuthState, old_refresh: &str) -> Result<()> {
+    set_time_by_hash(
+        auth,
+        ("refresh_token_history", "token_hash", "rotated_at"),
+        old_refresh,
+        timestamp_from(auth.clock.now() - Duration::from_secs(15))?,
+    )
+    .await
 }
 
 pub(super) fn timestamp_from(time: SystemTime) -> Result<DateTimeWithTimeZone> {

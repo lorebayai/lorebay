@@ -55,7 +55,7 @@ impl MigrationTrait for Migration {
             .await?;
         manager
             .create_index(index(
-                "refresh_token_history_rotated_at",
+                "refresh_token_history_rotated_at_idx",
                 RefreshTokenHistory::Table,
                 [RefreshTokenHistory::RotatedAt],
             ))

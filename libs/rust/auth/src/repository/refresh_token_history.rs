@@ -1,8 +1,5 @@
-use sea_orm::sea_query::{Expr, ExprTrait, Func, Order, Query};
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect,
-};
+use sea_orm::sea_query::{Expr, ExprTrait, Func, Iden, Order, Query, SimpleExpr};
+use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -10,28 +7,6 @@ use super::delete_matching_ids;
 use crate::domain::stored::stored_time;
 use crate::entity::refresh_token_history::{ActiveModel, Column, Entity, Model};
 use crate::entity::{agent_sign_in, person_sign_in, session};
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum ClearableParent {
-    AgentSignIn(Uuid),
-    PersonSignIn(Uuid),
-    Session(Uuid),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct ClearableSuccessor {
-    pub history_id: Uuid,
-    pub account_id: Uuid,
-    pub parent: ClearableParent,
-}
-
-pub(crate) struct ClearSuccessors<'a> {
-    pub ids: &'a [Uuid],
-    pub agent_ids: &'a [Uuid],
-    pub person_ids: &'a [Uuid],
-    pub session_ids: &'a [Uuid],
-    pub cutoff: i64,
-}
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -106,42 +81,23 @@ impl<C: ConnectionTrait> RefreshTokenHistoryRepository<'_, C> {
     ) -> Result<Vec<(Uuid, Uuid, Uuid)>, DbErr> {
         let now_time = stored_time(now)?;
         let idle_time = stored_time(last_used_before)?;
-        let mut query = Query::select()
-            .column((Entity, Column::Id))
-            .column((person_sign_in::Entity, person_sign_in::Column::AccountId))
-            .column((person_sign_in::Entity, person_sign_in::Column::Id))
-            .from(Entity)
-            .inner_join(
+        let filter = Expr::col((person_sign_in::Entity, person_sign_in::Column::ExpiresAt))
+            .lte(now_time)
+            .or(
+                Expr::col((person_sign_in::Entity, person_sign_in::Column::LastUsedAt))
+                    .lte(idle_time),
+            );
+        self.parent_history_page(
+            (
+                Column::PersonSignInId,
                 person_sign_in::Entity,
-                Expr::col((Entity, Column::PersonSignInId))
-                    .equals((person_sign_in::Entity, person_sign_in::Column::Id)),
-            )
-            .and_where(
-                Expr::col((person_sign_in::Entity, person_sign_in::Column::ExpiresAt))
-                    .lte(now_time)
-                    .or(
-                        Expr::col((person_sign_in::Entity, person_sign_in::Column::LastUsedAt))
-                            .lte(idle_time),
-                    ),
-            )
-            .order_by((Entity, Column::Id), Order::Asc)
-            .limit(limit)
-            .take();
-        if let Some(after) = after {
-            query.and_where(Expr::col((Entity, Column::Id)).gt(after));
-        }
-        self.connection
-            .query_all(&query)
-            .await?
-            .into_iter()
-            .map(|row| {
-                Ok((
-                    row.try_get_by_index(0)?,
-                    row.try_get_by_index(1)?,
-                    row.try_get_by_index(2)?,
-                ))
-            })
-            .collect()
+                person_sign_in::Column::AccountId,
+                person_sign_in::Column::Id,
+            ),
+            filter,
+            (after, limit),
+        )
+        .await
     }
 
     pub async fn agent_history_page(
@@ -150,23 +106,105 @@ impl<C: ConnectionTrait> RefreshTokenHistoryRepository<'_, C> {
         after: Option<Uuid>,
         limit: u64,
     ) -> Result<Vec<(Uuid, Uuid, Uuid)>, DbErr> {
+        let filter = Expr::col((
+            agent_sign_in::Entity,
+            agent_sign_in::Column::RefreshExpiresAt,
+        ))
+        .lte(stored_time(now)?);
+        self.parent_history_page(
+            (
+                Column::AgentSignInId,
+                agent_sign_in::Entity,
+                agent_sign_in::Column::AccountId,
+                agent_sign_in::Column::Id,
+            ),
+            filter,
+            (after, limit),
+        )
+        .await
+    }
+
+    pub async fn clearable_agent_successor_page(
+        &self,
+        cutoff: i64,
+        after: Option<Uuid>,
+        limit: u64,
+    ) -> Result<Vec<(Uuid, Uuid, Uuid)>, DbErr> {
+        self.parent_history_page(
+            (
+                Column::AgentSignInId,
+                agent_sign_in::Entity,
+                agent_sign_in::Column::AccountId,
+                agent_sign_in::Column::Id,
+            ),
+            clearable_successor_filter(cutoff)?,
+            (after, limit),
+        )
+        .await
+    }
+
+    pub async fn clearable_person_successor_page(
+        &self,
+        cutoff: i64,
+        after: Option<Uuid>,
+        limit: u64,
+    ) -> Result<Vec<(Uuid, Uuid, Uuid)>, DbErr> {
+        self.parent_history_page(
+            (
+                Column::PersonSignInId,
+                person_sign_in::Entity,
+                person_sign_in::Column::AccountId,
+                person_sign_in::Column::Id,
+            ),
+            clearable_successor_filter(cutoff)?,
+            (after, limit),
+        )
+        .await
+    }
+
+    pub async fn clearable_session_successor_page(
+        &self,
+        cutoff: i64,
+        after: Option<Uuid>,
+        limit: u64,
+    ) -> Result<Vec<(Uuid, Uuid, Uuid)>, DbErr> {
+        self.parent_history_page(
+            (
+                Column::SessionId,
+                session::Entity,
+                session::Column::AccountId,
+                session::Column::Id,
+            ),
+            clearable_successor_filter(cutoff)?,
+            (after, limit),
+        )
+        .await
+    }
+
+    async fn parent_history_page<P>(
+        &self,
+        (fk_col, parent_entity, account_col, id_col): (
+            Column,
+            P,
+            impl Iden + 'static,
+            impl Iden + Copy + 'static,
+        ),
+        filter: SimpleExpr,
+        (after, limit): (Option<Uuid>, u64),
+    ) -> Result<Vec<(Uuid, Uuid, Uuid)>, DbErr>
+    where
+        P: Iden + Copy + 'static,
+    {
         let mut query = Query::select()
             .column((Entity, Column::Id))
-            .column((agent_sign_in::Entity, agent_sign_in::Column::AccountId))
-            .column((agent_sign_in::Entity, agent_sign_in::Column::Id))
+            .column((parent_entity, account_col))
+            .column((parent_entity, id_col))
             .from(Entity)
             .inner_join(
-                agent_sign_in::Entity,
-                Expr::col((Entity, Column::AgentSignInId))
-                    .equals((agent_sign_in::Entity, agent_sign_in::Column::Id)),
+                parent_entity,
+                Expr::col((Entity, fk_col)).equals((parent_entity, id_col)),
             )
-            .and_where(
-                Expr::col((
-                    agent_sign_in::Entity,
-                    agent_sign_in::Column::RefreshExpiresAt,
-                ))
-                .lte(stored_time(now)?),
-            )
+            .and_where(filter)
             .order_by((Entity, Column::Id), Order::Asc)
             .limit(limit)
             .take();
@@ -271,118 +309,69 @@ impl<C: ConnectionTrait> RefreshTokenHistoryRepository<'_, C> {
         Ok(())
     }
 
-    pub async fn clearable_successor_page(
+    pub async fn clear_agent_successors(
         &self,
+        ids: &[Uuid],
+        parent_ids: &[Uuid],
         cutoff: i64,
-        limit: u64,
-    ) -> Result<Vec<ClearableSuccessor>, DbErr> {
-        let rows = Entity::find()
-            .select_only()
-            .column(Column::Id)
-            .column(Column::AgentSignInId)
-            .column(Column::PersonSignInId)
-            .column(Column::SessionId)
-            .column_as(agent_sign_in::Column::AccountId, "agent_account_id")
-            .column_as(person_sign_in::Column::AccountId, "person_account_id")
-            .column_as(session::Column::AccountId, "session_account_id")
-            .left_join(agent_sign_in::Entity)
-            .left_join(person_sign_in::Entity)
-            .left_join(session::Entity)
-            .filter(Column::EncryptedSuccessor.is_not_null())
-            .filter(Column::RotatedAt.lte(stored_time(cutoff)?))
-            .order_by_asc(Column::Id)
-            .limit(limit)
-            .into_tuple::<(
-                Uuid,
-                Option<Uuid>,
-                Option<Uuid>,
-                Option<Uuid>,
-                Option<Uuid>,
-                Option<Uuid>,
-                Option<Uuid>,
-            )>()
-            .all(self.connection)
-            .await?;
-        Ok(rows.into_iter().filter_map(into_clearable_successor).collect())
+    ) -> Result<Vec<Uuid>, DbErr> {
+        self.clear_successors_for_parent(Column::AgentSignInId, ids, parent_ids, cutoff)
+            .await
     }
 
-    pub async fn clear_successors_for_parents(
+    pub async fn clear_person_successors(
         &self,
-        clear: ClearSuccessors<'_>,
-    ) -> Result<u64, DbErr> {
-        if clear.ids.is_empty()
-            || (clear.agent_ids.is_empty()
-                && clear.person_ids.is_empty()
-                && clear.session_ids.is_empty())
-        {
-            return Ok(0);
+        ids: &[Uuid],
+        parent_ids: &[Uuid],
+        cutoff: i64,
+    ) -> Result<Vec<Uuid>, DbErr> {
+        self.clear_successors_for_parent(Column::PersonSignInId, ids, parent_ids, cutoff)
+            .await
+    }
+
+    pub async fn clear_session_successors(
+        &self,
+        ids: &[Uuid],
+        parent_ids: &[Uuid],
+        cutoff: i64,
+    ) -> Result<Vec<Uuid>, DbErr> {
+        self.clear_successors_for_parent(Column::SessionId, ids, parent_ids, cutoff)
+            .await
+    }
+
+    async fn clear_successors_for_parent(
+        &self,
+        fk_col: Column,
+        ids: &[Uuid],
+        parent_ids: &[Uuid],
+        cutoff: i64,
+    ) -> Result<Vec<Uuid>, DbErr> {
+        if ids.is_empty() || parent_ids.is_empty() {
+            return Ok(Vec::new());
         }
-        let mut parent_match = Condition::any();
-        if !clear.agent_ids.is_empty() {
-            parent_match = parent_match.add(Column::AgentSignInId.is_in(clear.agent_ids.iter().copied()));
-        }
-        if !clear.person_ids.is_empty() {
-            parent_match = parent_match.add(Column::PersonSignInId.is_in(clear.person_ids.iter().copied()));
-        }
-        if !clear.session_ids.is_empty() {
-            parent_match = parent_match.add(Column::SessionId.is_in(clear.session_ids.iter().copied()));
-        }
-        let cutoff = stored_time(clear.cutoff)?;
-        let mut cleared = 0_u64;
-        for chunk in clear.ids.chunks(super::session::SESSION_ID_BATCH_SIZE) {
-            let result = Entity::update_many()
-                .col_expr(Column::EncryptedSuccessor, Expr::value(Option::<Vec<u8>>::None))
+        let cutoff = stored_time(cutoff)?;
+        let mut cleared = Vec::new();
+        for chunk in ids.chunks(super::session::SESSION_ID_BATCH_SIZE) {
+            let rows = Entity::update_many()
+                .col_expr(
+                    Column::EncryptedSuccessor,
+                    Expr::value(Option::<Vec<u8>>::None),
+                )
                 .filter(Column::Id.is_in(chunk.iter().copied()))
-                .filter(parent_match.clone())
+                .filter(fk_col.is_in(parent_ids.iter().copied()))
                 .filter(Column::EncryptedSuccessor.is_not_null())
                 .filter(Column::RotatedAt.lte(cutoff))
-                .exec(self.connection)
+                .exec_with_returning(self.connection)
                 .await?;
-            cleared = cleared.saturating_add(result.rows_affected);
+            cleared.extend(rows.into_iter().map(|row| row.id));
         }
+        cleared.sort_unstable();
         Ok(cleared)
     }
 }
 
-type ClearableTuple = (
-    Uuid,
-    Option<Uuid>,
-    Option<Uuid>,
-    Option<Uuid>,
-    Option<Uuid>,
-    Option<Uuid>,
-    Option<Uuid>,
-);
-
-fn into_clearable_successor(row: ClearableTuple) -> Option<ClearableSuccessor> {
-    let (
-        history_id,
-        agent_id,
-        person_id,
-        session_id,
-        agent_account,
-        person_account,
-        session_account,
-    ) = row;
-    if let (Some(id), Some(account_id)) = (agent_id, agent_account) {
-        Some(ClearableSuccessor {
-            history_id,
-            account_id,
-            parent: ClearableParent::AgentSignIn(id),
-        })
-    } else if let (Some(id), Some(account_id)) = (person_id, person_account) {
-        Some(ClearableSuccessor {
-            history_id,
-            account_id,
-            parent: ClearableParent::PersonSignIn(id),
-        })
-    } else if let (Some(id), Some(account_id)) = (session_id, session_account) {
-        Some(ClearableSuccessor {
-            history_id,
-            account_id,
-            parent: ClearableParent::Session(id),
-        })
-    } else {
-        None
-    }
+fn clearable_successor_filter(cutoff: i64) -> Result<SimpleExpr, DbErr> {
+    Ok(Expr::col((Entity, Column::EncryptedSuccessor))
+        .is_not_null()
+        .and(Expr::col((Entity, Column::RotatedAt)).lte(stored_time(cutoff)?)))
 }
