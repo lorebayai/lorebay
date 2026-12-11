@@ -19,7 +19,7 @@ async fn call_update_task_returns_task_title_and_sets_status() {
             &server,
             &agent,
             "create_task",
-            json!({"space":SPACE, "title":version}),
+            json!({"space_id":server.space_id(), "title":version}),
             version,
         )
         .await;

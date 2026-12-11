@@ -46,7 +46,7 @@ async fn get_task_preserves_each_writer_after_takeover_and_person_cancel() {
         &server,
         &peer,
         "get_task",
-        json!({"space":SPACE,"task_id":task["task_id"],"include_outline":true}),
+        json!({"task_id":task["task_id"],"include_outline":true}),
     )
     .await;
     assert_eq!(fetched["outline"]["data"], with_millis(checkpoints.clone()));
@@ -60,7 +60,7 @@ async fn get_task_preserves_each_writer_after_takeover_and_person_cancel() {
         &server,
         &peer,
         "get_task",
-        json!({"space":SPACE,"task_id":task["task_id"]}),
+        json!({"task_id":task["task_id"]}),
     )
     .await;
     assert_eq!(fetched, with_millis(canceled.clone()));

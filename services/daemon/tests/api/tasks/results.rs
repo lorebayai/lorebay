@@ -149,7 +149,7 @@ async fn read_task_results_checks_membership_and_history_queries() {
         &viewer,
         "get_task",
         json!({
-            "space":SPACE,"task_id":task["task_id"],"include_results":true
+            "task_id":task["task_id"],"include_results":true
         }),
     )
     .await;
@@ -233,7 +233,7 @@ async fn check_pages(server: &Server, agent: &Value, history: &Value) {
         agent,
         "get_task",
         json!({
-            "space":SPACE, "task_id":task_id, "include_results":true, "page_size":2
+            "task_id":task_id, "include_results":true, "page_size":2
         }),
     )
     .await;
@@ -258,7 +258,7 @@ async fn check_pages(server: &Server, agent: &Value, history: &Value) {
         agent,
         "get_task",
         json!({
-            "space":SPACE, "task_id":task_id, "include_results":true, "page_size":2, "cursor":cursor
+            "task_id":task_id, "include_results":true, "page_size":2, "cursor":cursor
         }),
     )
     .await;
@@ -324,7 +324,6 @@ async fn check_history_queries(server: &Server, agent: &Value) {
         json!({"include_results":true,"page_size":0}),
     ] {
         let mut arguments = arguments;
-        arguments["space"] = json!(SPACE);
         arguments["task_id"] = task_id.clone();
         assert_eq!(
             call_error(server, agent, "get_task", arguments).await["code"],

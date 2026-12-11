@@ -3,8 +3,8 @@ use serde_json::{Value, json};
 
 use crate::helpers::{
     NEWEST_VERSION, assert_problem, authorize_for, call, call_error, call_version, create_space,
-    initialize, list_page, login, millis, namespace_path, request, task_key, with_message,
-    with_millis,
+    initialize, list_page, login, millis, namespace_path, namespace_space_path, request, task_key,
+    with_message, with_millis,
 };
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 
@@ -34,7 +34,7 @@ async fn call_create_task_fails_with_error_result_when_argument_is_unknown() {
         (json!({}), malformed),
     ] {
         let mut arguments = body.clone();
-        arguments["space"] = json!(SPACE);
+        arguments["space_id"] = json!(server.space_id());
         let error = call_error(&server, &agent, "create_task", arguments).await;
         assert_eq!(error["code"], "request.invalid_body");
         assert_eq!(error["message"], "Bad Request");
@@ -110,7 +110,7 @@ async fn call_create_task_returns_task_id_and_key() {
         &server,
         &agent,
         "create_task",
-        json!({"space":SPACE, "title":title}),
+        json!({"space_id":server.space_id(), "title":title}),
     )
     .await;
     assert_eq!(created["key"], task_key(1));
@@ -126,7 +126,7 @@ async fn call_create_task_returns_task_id_and_key() {
             &server,
             &agent,
             "get_task",
-            json!({"space":SPACE, "task_id":created["task_id"]})
+            json!({"task_id":created["task_id"]})
         )
         .await,
         with_millis(task)
@@ -146,7 +146,7 @@ async fn call_add_checkpoint_returns_task_title() {
             &server,
             &agent,
             "create_task",
-            json!({"space":SPACE, "title":version}),
+            json!({"space_id":server.space_id(), "title":version}),
             version,
         )
         .await;
@@ -309,7 +309,7 @@ async fn call_list_tasks_returns_tasks_with_reusable_ids() {
     for title in ["First", "Second", "Third"] {
         tasks::create(&server, &agent, SPACE, title).await;
     }
-    let mut arguments = json!({"space":SPACE, "page_size":1});
+    let mut arguments = json!({"space_id":server.space_id(), "page_size":1});
     let mut rows = Vec::new();
     loop {
         let page = call(&server, &agent, "list_tasks", arguments.clone()).await;
@@ -318,7 +318,8 @@ async fn call_list_tasks_returns_tasks_with_reusable_ids() {
         if let Some(cursor) = arguments["cursor"].as_str() {
             query.push(("cursor", cursor));
         }
-        let web = with_millis(list_page(&server, &agent, &tasks_path(), &query).await);
+        let path = format!("{}/tasks", namespace_space_path(server.space_id()));
+        let web = with_millis(list_page(&server, &agent, &path, &query).await);
         assert_eq!(
             (&page["data"], &page["meta"]["next_cursor"]),
             (&web["items"], &web["next_cursor"])
@@ -363,8 +364,7 @@ async fn call_get_task_returns_outline_page_when_requested() {
             json!({"time":millis(&added["time"]), "agent_name":"Research agent", "content":content}),
         );
     }
-    let mut arguments =
-        json!({"space":SPACE, "task_id":task["task_id"], "include_outline":true, "page_size":2});
+    let mut arguments = json!({"task_id":task["task_id"], "include_outline":true, "page_size":2});
     let mut rows = Vec::new();
     loop {
         let page = call(&server, &agent, "get_task", arguments.clone()).await;
@@ -375,7 +375,11 @@ async fn call_get_task_returns_outline_page_when_requested() {
         let web = list_page(
             &server,
             &person,
-            &format!("{}/{}", tasks_path(), task_key(1)),
+            &format!(
+                "{}/tasks/{}",
+                namespace_space_path(server.space_id()),
+                task_key(1)
+            ),
             &query,
         )
         .await;
@@ -392,7 +396,7 @@ async fn call_get_task_returns_outline_page_when_requested() {
     }
     assert_eq!(rows, expected);
     for field in ["page_size", "cursor"] {
-        let mut arguments = json!({"space":SPACE, "task_id":task["task_id"]});
+        let mut arguments = json!({"task_id":task["task_id"]});
         arguments[field] = if field == "page_size" {
             json!(1)
         } else {

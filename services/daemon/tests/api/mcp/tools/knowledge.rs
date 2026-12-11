@@ -6,7 +6,7 @@ use crate::helpers::{
     Server, TEST_PASSWORD, authorize_for, call, call_error, create_space, knowledge_key, list_page,
     login, namespace_space_path, request, request_key, with_millis,
 };
-use crate::knowledge::helpers::{self as knowledge, knowledge_path};
+use crate::knowledge::helpers as knowledge;
 use crate::person_requests::helpers as person_requests;
 use crate::tasks::helpers::{self as tasks, SPACE};
 
@@ -16,9 +16,10 @@ async fn call_list_knowledge_returns_top_level_when_prefix_is_missing() {
     let guide = knowledge::create(&server, &person, "Guide", "Overview", "Start here").await;
     knowledge::create(&server, &person, "Team/Build", "Build", "Commands").await;
     knowledge::create(&server, &person, "Team/Deploy", "Deploy", "Steps").await;
-    let mut arguments = json!({"space":SPACE, "page_size":1});
+    let path = format!("{}/knowledge", namespace_space_path(server.space_id()));
+    let mut arguments = json!({"space_id":server.space_id(), "page_size":1});
     let first = call(&server, &agent, "list_knowledge", arguments.clone()).await;
-    let web = list_page(&server, &person, &knowledge_path(), &[("limit", "1")]).await;
+    let web = list_page(&server, &person, &path, &[("limit", "1")]).await;
     assert_eq!(
         (&first["data"], &first["meta"]["next_cursor"]),
         (&web["items"], &web["next_cursor"])
@@ -34,10 +35,10 @@ async fn call_list_knowledge_returns_top_level_when_prefix_is_missing() {
         &server,
         &agent,
         "list_knowledge",
-        json!({"space":SPACE, "prefix":"Team/"}),
+        json!({"space_id":server.space_id(), "prefix":"Team/"}),
     )
     .await;
-    let web = list_page(&server, &person, &knowledge_path(), &[("prefix", "Team/")]).await;
+    let web = list_page(&server, &person, &path, &[("prefix", "Team/")]).await;
     assert_eq!(
         (&nested["data"], &nested["meta"]["next_cursor"]),
         (&web["items"], &web["next_cursor"])
@@ -49,7 +50,7 @@ async fn call_list_knowledge_returns_top_level_when_prefix_is_missing() {
         json!({"page_size":0}),
         json!({"cursor":"invalid"}),
     ] {
-        let mut arguments = json!({"space":SPACE});
+        let mut arguments = json!({"space_id":server.space_id()});
         arguments
             .as_object_mut()
             .unwrap()
@@ -71,7 +72,7 @@ async fn call_list_knowledge_searches_space_when_keyword_is_given() {
     knowledge::create(&server, &person, "Other", "Needle summary", "Body").await;
     knowledge::create(&server, &person, "Third", "Summary", "Needle body").await;
     knowledge::create(&server, &person, "Unrelated", "Summary", "Body").await;
-    let mut arguments = json!({"space":SPACE, "keyword":"NEEDLE", "page_size":1});
+    let mut arguments = json!({"space_id":server.space_id(), "keyword":"NEEDLE", "page_size":1});
     let mut names = Vec::new();
     loop {
         let page = call(&server, &agent, "list_knowledge", arguments.clone()).await;
@@ -94,7 +95,7 @@ async fn call_list_knowledge_searches_space_when_keyword_is_given() {
         json!({"keyword":""}),
         json!({"keyword":"x".repeat(201)}),
     ] {
-        let mut arguments = json!({"space":SPACE});
+        let mut arguments = json!({"space_id":server.space_id()});
         arguments
             .as_object_mut()
             .unwrap()
@@ -108,7 +109,7 @@ async fn call_list_knowledge_searches_space_when_keyword_is_given() {
 }
 
 #[tokio::test]
-async fn call_read_knowledge_returns_latest_version_by_name_or_key() {
+async fn call_read_knowledge_returns_latest_version_by_name_or_id() {
     let (server, person, agent) = tasks::setup().await;
     knowledge::create(&server, &person, "Old", "Original", "Version one").await;
     let latest = person_requests::change_entry(
@@ -119,26 +120,22 @@ async fn call_read_knowledge_returns_latest_version_by_name_or_key() {
     )
     .await;
     assert_eq!(latest["version"], 2);
-    for target in [
-        json!({"name":"team/GUIDE"}),
-        json!({"key":knowledge_key(1)}),
+    for arguments in [
+        json!({"space_id":server.space_id(), "name":"team/GUIDE"}),
+        json!({"entry_id":latest["id"]}),
     ] {
-        let mut arguments = target;
-        arguments["space"] = json!(SPACE);
         assert_eq!(
             call(&server, &agent, "read_knowledge", arguments).await,
             with_millis(latest.clone())
         );
     }
-    for target in [
-        json!({"name":"Team/Guide", "key":knowledge_key(1)}),
-        json!({}),
-        json!({"name":false}),
-        json!({"key":knowledge_key(1), "unknown":"refused"}),
-        json!({"name":"x".repeat(201)}),
+    for arguments in [
+        json!({"space_id":server.space_id(), "name":"Team/Guide", "entry_id":latest["id"]}),
+        json!({"space_id":server.space_id()}),
+        json!({"space_id":server.space_id(), "name":false}),
+        json!({"entry_id":latest["id"], "unknown":"refused"}),
+        json!({"space_id":server.space_id(), "name":"x".repeat(201)}),
     ] {
-        let mut arguments = target;
-        arguments["space"] = json!(SPACE);
         assert_eq!(
             call_error(&server, &agent, "read_knowledge", arguments).await["code"],
             "request.invalid_body"
@@ -150,18 +147,25 @@ async fn call_read_knowledge_returns_latest_version_by_name_or_key() {
 #[tokio::test]
 async fn call_read_knowledge_fails_when_entry_is_deleted() {
     let (server, person, agent) = tasks::setup().await;
-    knowledge::create(&server, &person, "Guide", "Summary", "Content").await;
+    let guide = knowledge::create(&server, &person, "Guide", "Summary", "Content").await;
     person_requests::delete_entry(&server, &person, &knowledge_key(1)).await;
-    for target in [json!({"name":"Guide"}), json!({"key":knowledge_key(1)})] {
-        let mut arguments = target;
-        arguments["space"] = json!(SPACE);
+    for arguments in [
+        json!({"space_id":server.space_id(), "name":"Guide"}),
+        json!({"entry_id":guide["id"]}),
+    ] {
         assert_eq!(
             call_error(&server, &agent, "read_knowledge", arguments).await["code"],
             "knowledge.not_found"
         );
     }
     assert_eq!(
-        call(&server, &agent, "list_knowledge", json!({"space":SPACE})).await,
+        call(
+            &server,
+            &agent,
+            "list_knowledge",
+            json!({"space_id":server.space_id()})
+        )
+        .await,
         json!({"data":[], "meta":{}})
     );
     server.stop().await;
@@ -176,7 +180,7 @@ async fn call_read_knowledge_returns_approved_content_to_another_agent() {
         &server,
         &writer,
         "create_task",
-        json!({"space":SPACE, "title":"Share team convention"}),
+        json!({"space_id":server.space_id(), "title":"Share team convention"}),
     )
     .await;
     let mut arguments = person_requests::creation("Team/Convention");
@@ -188,7 +192,7 @@ async fn call_read_knowledge_returns_approved_content_to_another_agent() {
             &server,
             &reader,
             "read_knowledge",
-            json!({"space":SPACE, "name":"Team/Convention"})
+            json!({"space_id":server.space_id(), "name":"Team/Convention"})
         )
         .await["code"],
         "knowledge.not_found"
@@ -199,7 +203,7 @@ async fn call_read_knowledge_returns_approved_content_to_another_agent() {
         &server,
         &reader,
         "read_knowledge",
-        json!({"space":SPACE, "name":"Team/Convention"}),
+        json!({"space_id":server.space_id(), "name":"Team/Convention"}),
     )
     .await;
     assert_eq!(

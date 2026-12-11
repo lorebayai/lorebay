@@ -113,7 +113,7 @@ async fn state_invalid_mcp_hints_fit_planned_done_and_final_tasks() {
         &server,
         &agent,
         "create_task",
-        json!({"space":SPACE, "title":"Planned task", "planned":true}),
+        json!({"space_id":server.space_id(), "title":"Planned task", "planned":true}),
     )
     .await;
     assert_checkpoint_hint(
