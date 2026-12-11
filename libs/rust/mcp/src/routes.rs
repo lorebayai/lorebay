@@ -1,5 +1,5 @@
 use axum::extract::{FromRef, Request, State};
-use axum::http::header::ACCEPT;
+use axum::http::header::{ACCEPT, VARY};
 use axum::http::{Method, request::Parts};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{any, get};
@@ -35,7 +35,8 @@ async fn handle(State(state): State<McpState>, request: Request) -> Response {
     if asks_for_html(&parts) {
         return match address_slug(&mut parts).await {
             Some(slug) => {
-                Redirect::to(&format!("{}agents?namespace={slug}", state.web)).into_response()
+                let page = Redirect::to(&format!("{}agents?namespace={slug}", state.web));
+                ([(VARY, "Accept")], page).into_response()
             }
             None => not_found_response(),
         };
