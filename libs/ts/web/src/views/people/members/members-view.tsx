@@ -1,6 +1,7 @@
 "use client";
 
 import { Delayed } from "@lorebay/ui/delayed";
+import { FilterBar } from "@lorebay/ui/filter-bar";
 import {
   Pagination,
   PaginationItem,
@@ -126,6 +127,13 @@ export function MembersView({
             coreRoles.find(({ id }) => id === role)?.label ?? "Current role",
         }
       : undefined;
+  const roleChoices = [
+    ...roles.map(({ id, label }) => ({
+      value: `role:${id}`,
+      label: peopleText(label),
+    })),
+    ...(currentRole ? [currentRole] : []),
+  ];
   const former = filters.former ?? false;
   const labels = paginationLabels(former ? "people" : "members");
   const hasNext =
@@ -174,7 +182,7 @@ export function MembersView({
       <section className={styles.roster} aria-label="Org members" ref={roster}>
         {membersHeader}
         {availability === "stale" && <OfflineNotice onRetry={onRetry} />}
-        <div className={styles.filters}>
+        <div className={styles.filters} data-phone={phone || undefined}>
           <SearchField
             inputRef={search}
             label="Find a member by name"
@@ -184,42 +192,71 @@ export function MembersView({
               onFiltersChange({ ...filters, q });
             }}
           />
-          <div className={styles.choice}>
-            <Choice
-              label="Filter by role"
-              value={role ? `role:${role}` : "all"}
-              choices={[
-                { value: "all", label: "All roles" },
-                ...roles.map(({ id, label }) => ({
-                  value: `role:${id}`,
-                  label: peopleText(label),
-                })),
-                ...(currentRole ? [currentRole] : []),
+          {phone ? (
+            <FilterBar
+              variant="staged"
+              fields={[
+                {
+                  id: "role",
+                  label: "Role",
+                  single: true,
+                  options: roleChoices,
+                },
+                {
+                  id: "former",
+                  label: "Show",
+                  single: true,
+                  options: [{ value: "former", label: "Former members" }],
+                },
               ]}
-              onChange={(value) => {
+              value={{
+                role: role ? [`role:${role}`] : [],
+                former: former ? ["former"] : [],
+              }}
+              onValueChange={(next) => {
                 onFiltersChange({
                   ...filters,
-                  role:
-                    value === "all" ? undefined : value.slice("role:".length),
+                  role: next.role?.[0]?.slice("role:".length),
+                  former: Boolean(next.former?.length),
                 });
               }}
-              phone={phone}
             />
-          </div>
-          <div className={styles.choice}>
-            <Choice
-              label="Membership"
-              value={former ? "former" : "current"}
-              choices={[
-                { value: "current", label: "Current members" },
-                { value: "former", label: "Current and former" },
-              ]}
-              onChange={(value) => {
-                onFiltersChange({ ...filters, former: value === "former" });
-              }}
-              phone={phone}
-            />
-          </div>
+          ) : (
+            <>
+              <div className={styles.choice}>
+                <Choice
+                  label="Filter by role"
+                  value={role ? `role:${role}` : "all"}
+                  choices={[
+                    { value: "all", label: "All roles" },
+                    ...roleChoices,
+                  ]}
+                  onChange={(value) => {
+                    onFiltersChange({
+                      ...filters,
+                      role:
+                        value === "all"
+                          ? undefined
+                          : value.slice("role:".length),
+                    });
+                  }}
+                />
+              </div>
+              <div className={styles.choice}>
+                <Choice
+                  label="Membership"
+                  value={former ? "former" : "current"}
+                  choices={[
+                    { value: "current", label: "Current members" },
+                    { value: "former", label: "Current and former" },
+                  ]}
+                  onChange={(value) => {
+                    onFiltersChange({ ...filters, former: value === "former" });
+                  }}
+                />
+              </div>
+            </>
+          )}
         </div>
         {availability === "loading" ? (
           <RosterLoading />

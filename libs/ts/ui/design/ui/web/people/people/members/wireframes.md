@@ -31,7 +31,8 @@ Stories in Storybook
 - A member with many agents on a phone
 
 "Current and former" adds former members to the list, each with when they
-left or were removed.
+left or were removed. On a phone, the role and former members sit inside
+Filters, beside the search.
 
 ## The head of Members
 
