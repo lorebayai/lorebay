@@ -1,10 +1,9 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import {
   AccountAuthPanel,
   AccountLink,
-  accountOfflineMessage,
   AccountTextField,
   challengeNotice,
   ChallengeStatus,
@@ -55,11 +54,7 @@ export function ForgotPasswordView({
       errors={error}
       controls={controls}
       challenge={challenge}
-      notice={challengeNotice(challenge, {
-        disabled: busy || offline,
-        detail: offline && accountOfflineMessage,
-        refusal: notice,
-      })}
+      notice={notice}
       offline={offline}
       busy={busy ? "submit" : undefined}
       submitLabel={onHostedStart ? "Continue" : "Send the link"}
@@ -116,12 +111,15 @@ export function RecoveryEmailSentView({
   resend,
   signInHref,
 }: RecoveryEmailSentViewProps) {
+  const resendId = useId();
+
   return (
     <EmailSentView
       title="If an account uses that address, a link is on its way."
       resend={
         resend && {
           ...resend,
+          id: resendId,
           checking: challenge?.state === "checking",
           onResend: () => {
             if (!holdForChallenge(challenge)) resend.onResend();
@@ -131,6 +129,7 @@ export function RecoveryEmailSentView({
       notice={challengeNotice(challenge, {
         disabled: resend?.status === "sending",
         refusal: resend?.failed ? { message: retryMessage } : undefined,
+        next: resendId,
       })}
       before={challenge && <ChallengeStatus challenge={challenge} />}
       after={

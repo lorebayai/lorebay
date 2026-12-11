@@ -18,6 +18,7 @@ import { retryMessage } from "./account-validation";
 import styles from "./email-link-view.module.css";
 
 export type ResendEmail = {
+  id?: string;
   status?: "sending" | "sent";
   checking?: boolean;
   onResend: () => void;
@@ -73,6 +74,7 @@ export function EmailSentView({
                 </span>
               ) : (
                 <AccountLink
+                  id={resend.id}
                   onClick={resend.onResend}
                   form={resend.form}
                   disabled={resend.status === "sending"}

@@ -13,7 +13,10 @@ import type {
   AccountNotice,
 } from "../../views/account/accounts/sign-up/account-parts";
 import type { AccountEntry } from "../../views/account/accounts/sign-up/entry-context";
-import { retryMessage } from "../../views/account/accounts/sign-up/account-validation";
+import {
+  retryMessage,
+  securityCheckMessage,
+} from "../../views/account/accounts/sign-up/account-validation";
 import type { AuthState } from "./auth-action";
 import { useStripCode } from "./use-auth-submission";
 
@@ -44,9 +47,7 @@ export function refusalNotice(
 ): AccountNotice | undefined {
   if (!result || result.ok || result.fields) return undefined;
   if (result.code === "bot_check.failed" && !result.detail)
-    return {
-      message: "We couldn’t finish the security check. Your details are kept.",
-    };
+    return { message: securityCheckMessage };
   return { message: result.detail ?? retryMessage };
 }
 

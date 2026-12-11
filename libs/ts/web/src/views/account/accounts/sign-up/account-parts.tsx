@@ -24,10 +24,12 @@ import {
   PasswordInputControl,
   PasswordInputToggle,
 } from "@lorebay/ui/password-input";
-import type { ComponentProps, SubmitEventHandler, ReactNode } from "react";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
+import type { ComponentProps, Ref, SubmitEventHandler, ReactNode } from "react";
 import { followRouteLink } from "../../../../shell/route-navigation";
-import { useId, useLayoutEffect, useRef } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import styles from "./account-parts.module.css";
+import { securityCheckMessage } from "./account-validation";
 
 export type AccountProvider = { id: string; name: string };
 export type AccountMethods = {
@@ -55,7 +57,7 @@ export type AuthChallenge = {
 };
 
 export { passwordRule } from "./account-validation";
-export const accountOfflineMessage =
+const accountOfflineMessage =
   "You’re offline, so nothing was sent. Try again when you’re back.";
 
 export type ProviderRefusal =
@@ -116,14 +118,17 @@ export function challengeNotice(
   challenge: AuthChallenge | undefined,
   {
     disabled,
-    detail,
+    offline,
     refusal,
+    next,
   }: {
     disabled?: boolean;
-    detail?: ReactNode;
+    offline?: boolean;
     /** The server's answer, shown in place of a check that can't run again. */
     refusal?: AccountNotice;
-  } = {},
+    /** The ID of the button that takes the focus from Try again when the notice goes. */
+    next: string;
+  },
 ): AccountNotice | undefined {
   if (
     !challenge ||
@@ -131,22 +136,22 @@ export function challengeNotice(
     (refusal && !challenge.onRetry)
   )
     return refusal;
+  const detail = offline
+    ? accountOfflineMessage
+    : refusal?.message !== securityCheckMessage && refusal?.message;
   return {
     message: (
       <>
-        <span>
-          We couldn’t finish the security check. Your details are kept.
-        </span>
+        <span>{securityCheckMessage}</span>
         {challenge.onRetry && (
           <>
             {" "}
-            <NoticeLink
+            <RetryLink
               onClick={challenge.onRetry}
               waiting={challenge.state === "checking"}
-              disabled={disabled}
-            >
-              Try again
-            </NoticeLink>
+              disabled={disabled || offline}
+              next={next}
+            />
           </>
         )}
         {detail && (
@@ -160,12 +165,51 @@ export function challengeNotice(
   };
 }
 
-export function ChallengeStatus({ challenge }: { challenge?: AuthChallenge }) {
-  if (!challenge) return null;
+function RetryLink({
+  next,
+  ...props
+}: Omit<ComponentProps<typeof NoticeLink>, "ref" | "children"> & {
+  next: string;
+}) {
+  const link = useRef<HTMLButtonElement>(null);
+
+  // Only a layout effect's cleanup runs while the leaving link still has the focus.
+  useLayoutEffect(() => {
+    const node = link.current;
+    return () => {
+      if (document.activeElement !== node) return;
+      // Until this commit ends, the next button can be disabled or about to leave with its page.
+      queueMicrotask(() => document.getElementById(next)?.focus());
+    };
+  }, [next]);
+
   return (
-    <p role="status" className={styles.challengeStatus}>
-      {challenge.state === "ready" &&
-        "Security check ready. Your details are kept."}
+    <NoticeLink {...props} ref={link}>
+      Try again
+    </NoticeLink>
+  );
+}
+
+export function ChallengeStatus({ challenge }: { challenge?: AuthChallenge }) {
+  const state = challenge?.state;
+  const [last, setLast] = useState({ state, retryFailed: false });
+  if (last.state !== state)
+    setLast({
+      state,
+      // The notice is an alert, so it already reads out a failure that brings it in.
+      retryFailed: last.state === "checking" && state === "failed",
+    });
+
+  if (!state) return null;
+  const unseen =
+    state === "checking"
+      ? "Checking…"
+      : last.retryFailed && securityCheckMessage;
+  return (
+    <p role="status" className={styles.challengeStatus} data-state={state}>
+      {state === "ready"
+        ? "Security check ready. Your details are kept."
+        : unseen && <VisuallyHidden>{unseen}</VisuallyHidden>}
     </p>
   );
 }
@@ -208,6 +252,8 @@ export function UsernameSuggestion({
 }
 
 export function AccountLink({
+  id,
+  ref,
   onClick,
   href,
   form,
@@ -216,6 +262,9 @@ export function AccountLink({
   waiting,
   className,
 }: {
+  id?: string;
+  /** The button, where the link has no `href`. */
+  ref?: Ref<HTMLButtonElement>;
   onClick?: () => void;
   href?: string;
   form?: string;
@@ -228,6 +277,7 @@ export function AccountLink({
   if (href && !disabled) {
     return (
       <Link
+        id={id}
         href={href}
         className={className}
         onClick={(event) => {
@@ -242,6 +292,8 @@ export function AccountLink({
     <Link
       render={
         <button
+          id={id}
+          ref={ref}
           type={form && !waiting ? "submit" : "button"}
           form={form}
           disabled={disabled}
@@ -533,12 +585,21 @@ export function AccountAuthPanel({
 }) {
   const generatedId = useId();
   const id = formId ?? generatedId;
+  const submitId = useId();
   const checking = challenge?.state === "checking" && busy === undefined;
   const needsCheck = challenge !== undefined && challenge.state !== "ready";
   const alertFirst = noticeBeforeProviders || needsCheck;
   const disabled = busy !== undefined || offline || submitDisabled;
   const alert = (
-    <AccountAlert notice={notice} offline={offline && !needsCheck} />
+    <AccountAlert
+      notice={challengeNotice(challenge, {
+        disabled: busy !== undefined,
+        offline,
+        refusal: notice,
+        next: submitId,
+      })}
+      offline={offline && !needsCheck}
+    />
   );
   return (
     <AuthPanel
@@ -566,6 +627,7 @@ export function AccountAuthPanel({
             <ChallengeStatus challenge={challenge} />
           </AccountForm>
           <Button
+            id={submitId}
             size="lg"
             variant="primary"
             type="submit"

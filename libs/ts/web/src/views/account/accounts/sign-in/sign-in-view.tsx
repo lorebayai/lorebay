@@ -6,11 +6,9 @@ import { useId, useState, type ReactNode } from "react";
 import {
   AccountAuthPanel,
   AccountLink,
-  accountOfflineMessage,
   AccountPasswordField,
   AccountProviders,
   AccountTextField,
-  challengeNotice,
   NoticeLink,
   providerRefusalNotice,
   type AccountBusy,
@@ -21,6 +19,7 @@ import {
   type AuthChallenge,
   type ProviderRefusal,
 } from "../sign-up/account-parts";
+import parts from "../sign-up/account-parts.module.css";
 import { retryMessage } from "../sign-up/account-validation";
 import type { AccountEntry } from "../sign-up/entry-context";
 
@@ -115,7 +114,7 @@ export function SignInView({
   offline,
   busy,
   challenge,
-  notice: suppliedNotice,
+  notice,
   onSubmit,
   onProvider,
   onEmailLink,
@@ -150,23 +149,10 @@ export function SignInView({
       resendFailed,
       resendForm,
     );
-  const providerRefused =
-    refusal?.kind === "allowlist" ||
-    refusal?.kind === "unfinished" ||
-    refusal?.kind === "unverified-email";
-  const providerMessage = offline
-    ? accountOfflineMessage
-    : providerRefused
-      ? refusalNotice?.message
-      : undefined;
-  const notice = challengeNotice(challenge, {
-    disabled: busy !== undefined || offline,
-    detail: providerMessage,
-    refusal: refusalNotice ?? suppliedNotice,
-  });
   const showForm = methods.password || methods.emailLink;
   const recovery = (recoveryHref || onForgotPassword) && (
     <AccountLink
+      className={parts.recovery}
       href={recoveryHref}
       onClick={
         onForgotPassword &&
@@ -200,7 +186,7 @@ export function SignInView({
       title={
         entry?.returnTo ? "Sign in to open this link" : "Sign in to Lorebay"
       }
-      notice={notice}
+      notice={refusalNotice ?? notice}
       noticeBeforeProviders={!offline && refusal?.kind === "allowlist"}
       errors={errors}
       offline={offline}

@@ -33,8 +33,12 @@
 }
 
 /* The live region must exist before its sentence does, without a gap in the form. */
-.challengeStatus:empty {
+.challengeStatus:not([data-state="ready"]) {
   position: absolute;
+}
+
+.recovery {
+  justify-self: center;
 }
 
 .suggestion {

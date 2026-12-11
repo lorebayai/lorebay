@@ -15,11 +15,9 @@ import {
   AccountAuthPanel,
   AccountForm,
   AccountLink,
-  accountOfflineMessage,
   AccountPasswordField,
   AccountProviders,
   AccountTextField,
-  challengeNotice,
   providerRefusalNotice,
   UsernameSuggestion,
   type AccountBusy,
@@ -108,7 +106,7 @@ export function SignUpView({
   offline,
   busy,
   challenge,
-  notice: suppliedNotice,
+  notice,
   signInHref,
   onSignIn,
   onSubmit,
@@ -159,14 +157,6 @@ export function SignUpView({
 
   const currentEntry = { ...entry, email };
   const refusalNotice = refusal && providerRefusalNotice(refusal);
-  const providerMessage = offline
-    ? accountOfflineMessage
-    : refusalNotice?.message;
-  const notice = challengeNotice(challenge, {
-    disabled: busy !== undefined || offline,
-    detail: providerMessage,
-    refusal: refusalNotice ?? suppliedNotice,
-  });
   const closed =
     signUp === "closed" || (signUp === "invite_only" && !setupLink);
   const cannotSubmit = offline || busy !== undefined;
@@ -192,7 +182,7 @@ export function SignUpView({
     <AccountAuthPanel
       title="Create your Lorebay account"
       description={lead}
-      notice={closed ? undefined : notice}
+      notice={closed ? undefined : (refusalNotice ?? notice)}
       before={signUpNotice}
       noticeBeforeProviders={refusal?.kind === "allowlist"}
       errors={errors}

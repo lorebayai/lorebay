@@ -34,3 +34,5 @@ export const signUpInput = z.object({
 });
 
 export const retryMessage = "Try again in a minute.";
+export const securityCheckMessage =
+  "We couldn’t finish the security check. Your details are kept.";
