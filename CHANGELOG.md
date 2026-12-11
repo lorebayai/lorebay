@@ -110,6 +110,10 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- **Breaking:** the web process serves OAuth consent at the unchanged
+  `<web base>/oauth/authorize` address. `lorebayd` proxies every page and
+  serves no page without `web_process_url`; web and API origins may differ.
+  The daemon's `embedded_pages` function and `run` page argument are removed.
 - **Breaking:** MCP answers at one address per namespace, `bases.mcp`
   followed by `/` and the namespace's slug, such as
   `https://lorebay.example.com/mcp/team`. Each address has its own protected
@@ -448,6 +452,10 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** `lorebay-auth` removes `ConsentPages`,
+  `default_consent_pages` and `AuthState.consent_pages`; OAuth routes no
+  longer serve consent HTML. `lorebay-server` removes the `consent_pages`
+  builder setter and forwards the unchanged consent path to the web process.
 - `lorebay_web_api::openapi()` and `lorebay_auth::openapi()` return the
   crates' OpenAPI documents with a bearer security scheme. Hosts can use
   `lorebay_http::set_openapi_bearer_auth` to apply the same document default.

@@ -1,11 +1,12 @@
 # lorebayd
 
-The Lorebay server serving web pages, Web API, and MCP tools; product identity
-lives here, while the embedded library owns spaces and MCP tools.
+The Lorebay server serves Web API and MCP tools and proxies all web pages
+to the web process. Product identity lives here; the library owns spaces
+and MCP tools.
 
 ## Usage
 
-Run from repo root (`libs/ts/pages:build` is required by Cargo/moon):
+Run from the repo root:
 
 ```bash
 moon run services/daemon:format services/daemon:lint services/daemon:build services/daemon:test services/daemon:integration services/daemon:integration-postgres
@@ -54,9 +55,9 @@ The device request lifetime and poll interval each accept 1..315360000 seconds.
 | `listen_address` | `127.0.0.1:8080` | IP and port; 0 selects a free port |
 | `data_directory` | `data` | Nonempty directory for signing keys and local files |
 | `users_file` | Unset | Optional nonempty YAML or JSON users file |
-| `web_process_url` | None | HTTP(S) upstream origin (default ports normalize) for streamed Public web fallback; unset forwards nothing; native consent page, health and API/MCP win; Internal/Render never forward |
+| `web_process_url` | None | HTTP(S) upstream origin (default ports normalize) for streamed Public web fallback; unset serves no page; native health and API/MCP win; Internal/Render never forward |
 | `bases.web` | `http://127.0.0.1:8080` | Public web base; omission logs one notice |
-| `bases.api` | Web origin + `/api` | Web API `/v1`, OAuth protocol and issuer base; must share the web origin while serving embedded consent pages; stock Docker/native nginx covers default bases only: custom API prefixes require updating the content upload location and the login, registration, device and verification per-caller maps in [nginx.conf.in](../../deploy/common/nginx.conf.in), then validating with `nginx -t` and reloading nginx |
+| `bases.api` | Web origin + `/api` | Web API `/v1`, OAuth protocol and issuer base; stock Docker/native nginx covers default bases only: custom API prefixes require updating the content upload location and the login, registration, device and verification per-caller maps in [nginx.conf.in](../../deploy/common/nginx.conf.in), then validating with `nginx -t` and reloading nginx |
 | `bases.mcp` | Web origin + `/mcp` | Base of each namespace's MCP address, `<base>/<namespace>`, and allowed Origin |
 | `bases.previews` | None | Optional preview base; omission serves native `/previews` beneath web |
 | `org.name` | `Team` | 1..100 characters, with at least one non-whitespace character |

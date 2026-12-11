@@ -1,9 +1,6 @@
 language: "rust"
 layer: "application"
 
-dependsOn:
-  - libs/ts/pages
-
 fileGroups:
   rust:
     - "/libs/rust/audit/src/**/*"
@@ -37,8 +34,6 @@ tasks:
       cache: false
       runInCI: false
       runFromWorkspaceRoot: true
-  release-build:
-    deps: ["libs/ts/pages:build"]
   release-setup:
     command: "python3 -B .moon/release.py setup"
     options:
@@ -58,18 +53,14 @@ tasks:
       runInCI: false
       runFromWorkspaceRoot: true
   build:
-    deps: ["libs/ts/pages:build"]
     outputs: ["/target/debug/lorebayd"]
   lint:
-    deps: ["libs/ts/pages:build"]
     inputs:
       - "/libs/rust/testkit/src/**/*"
   test:
-    deps: ["libs/ts/pages:build"]
     inputs:
       - "/libs/rust/testkit/src/**/*"
   integration:
-    deps: ["libs/ts/pages:build"]
     inputs:
       - "/libs/rust/testkit/src/**/*"
     env:
@@ -79,7 +70,6 @@ tasks:
       cache: false
   integration-postgres:
     command: "cargo test --test api --locked"
-    deps: ["libs/ts/pages:build"]
     env:
       LOREBAY_TEST_DATABASE: postgres
       RUST_TEST_THREADS: "4"

@@ -1,6 +1,6 @@
 [package]
 name = "lorebay-daemon"
-description = "The Lorebay server: the web pages, the Web API and the MCP server in one process."
+description = "The Lorebay server: Web API, MCP tools and a proxy to the web process."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,9 +14,6 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
-aws-lc-rs.workspace = true
-axum.workspace = true
-base64.workspace = true
 chrono.workspace = true
 clap.workspace = true
 futures-util.workspace = true
@@ -25,13 +22,11 @@ lorebay-config.workspace = true
 lorebay-core = { workspace = true, features = ["sqlite", "postgres"] }
 lorebay-database.workspace = true
 lorebay-http.workspace = true
-lorebay-jobs.workspace = true
 lorebay-server = { workspace = true, features = ["sqlite", "postgres"] }
 lorebay-telemetry.workspace = true
 lorebay-types.workspace = true
 sea-orm = { workspace = true, features = ["sqlx-sqlite", "sqlx-postgres", "with-chrono", "with-uuid"] }
 sea-orm-migration = { workspace = true, features = ["sqlx-sqlite", "sqlx-postgres", "with-chrono", "with-uuid"] }
-serde_json.workspace = true
 # Select the system trust store for SeaORM's SQLx TLS connections.
 sqlx = { workspace = true, features = ["tls-rustls-aws-lc-rs-native-roots"] }
 tokio = { workspace = true, features = ["fs", "io-util", "rt-multi-thread", "sync", "time"] }
@@ -42,10 +37,13 @@ uuid.workspace = true
 
 [dev-dependencies]
 argon2.workspace = true
+aws-lc-rs.workspace = true
+base64.workspace = true
 chrono.workspace = true
 lorebay-database = { workspace = true, features = ["postgres", "sqlite"] }
 lorebay-testkit.workspace = true
 reqwest.workspace = true
+serde_json.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["net", "process"] }
 uuid.workspace = true

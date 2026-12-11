@@ -4,7 +4,6 @@ pub use account_store::*;
 pub use bot_check::*;
 pub use caller_resolver::*;
 pub use config::*;
-pub use consent_pages::*;
 
 pub use domain::{
     access::{AgentCaller, PersonCaller, PersonSignIn},
@@ -41,7 +40,6 @@ mod bot_check;
 mod caller;
 mod caller_resolver;
 mod config;
-mod consent_pages;
 mod domain;
 #[expect(
     dead_code,

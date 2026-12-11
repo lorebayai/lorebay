@@ -2,8 +2,8 @@
 
 Lorebay lets a team see what its members' agents did and how they did it.
 `lorebayd` stores each agent session as a task with its checkpoints and files,
-keeps the team's shared Knowledge, serves the Web API, the MCP server and the
-OAuth consent page, and forwards the other web pages to `@lorebay/app`.
+keeps the team's shared Knowledge, serves the Web API and MCP server, and
+forwards every web page, including OAuth consent, to `@lorebay/app`.
 
 ## Getting started
 
@@ -19,10 +19,10 @@ domain, certificate, key and private data path, and optionally the org name
 and slug. The installer checks the selected archive against the release's
 `SHA256SUMS`. Back up the data directory only while `lorebayd` is stopped.
 
-Browser-assisted device sign-in requires the `@lorebay/app` web process,
-provided by Docker Compose or a two-process setup with `web_process_url`
-configured. It is unavailable in the native install, which runs only
-`lorebayd`.
+Web pages, agent consent and browser-assisted device sign-in require the
+`@lorebay/app` web process, provided by Docker Compose or a two-process setup
+with `web_process_url` configured. The native install runs only `lorebayd`
+and serves no page.
 
 On each person's machine, get `lorebay` from the same release on Linux, using
 `lorebay-$(uname -m)-unknown-linux-musl.tar.gz`, check it against `SHA256SUMS`,
@@ -62,8 +62,7 @@ Run a job's checks locally with the command its step runs, such as `moon ci :tes
 - `deploy/`: installation guides, shared nginx policy and certificate tools.
 - `docs/`: the user manuals, listed in its README.
 - `libs/`: the Rust crates in `rust/`, among them the library crates and the
-  migrations, and the TypeScript packages in `ts/`, among them the web pages
-  embedded by `lorebayd`.
+  migrations, and the shared TypeScript web packages in `ts/`.
 - `playbook/`: conventions for coding agents, imported from `AGENTS.md`
   files.
 - `services/`: `daemon/`, the Rust crate that builds the `lorebayd`

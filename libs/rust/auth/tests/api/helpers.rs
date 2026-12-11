@@ -25,9 +25,8 @@ use lorebay_auth::{
     AccountFlow, AccountStore, AccountStoreCapabilities, AuthState, Config, FlowMode, Identity,
     MCP_SURFACE, NewAccount, OrgTenant, OutsideIdentity, SecondStep, TokenVerifier,
     UsersFileAccountMap, UsersFileAccounts, Verified, caller_resolver, cli_sign_in_routes,
-    consent_routes, default_account_store, default_consent_pages, default_sign_up_policy,
-    hash_password, jobs, oauth_routes, profile_routes, routes, session_routes, state as auth_state,
-    token_verifier,
+    consent_routes, default_account_store, default_sign_up_policy, hash_password, jobs,
+    oauth_routes, profile_routes, routes, session_routes, state as auth_state, token_verifier,
 };
 use lorebay_core::{
     Caller, CallerResolver, ChangeConsumer, DatabaseTransactions, EventLog, EventWake,
@@ -462,7 +461,6 @@ impl AuthHarness {
         parts.insert(library);
         parts.insert(ErasureRegistry::new(purge_functions(), Vec::new())?);
         parts.insert(blobs.clone() as Arc<dyn BlobStore>);
-        parts.insert(default_consent_pages());
         let clock = Arc::new(SettableClock::default());
         parts.insert(clock.clone() as Arc<dyn Clock>);
         let keys: Arc<dyn KeyProvider> = Arc::new(LocalKeyFile::new(Some(key_file.clone())));
@@ -601,7 +599,6 @@ impl AuthHarness {
         parts.insert(self.state.library.clone());
         parts.insert(self.state.erasure.clone());
         parts.insert(self.state.blobs.clone());
-        parts.insert(self.state.consent_pages.clone());
         parts.insert(self.state.clock.clone());
         parts.insert(
             self.parts

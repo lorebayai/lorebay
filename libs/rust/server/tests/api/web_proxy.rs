@@ -10,12 +10,11 @@ use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::Request;
 use axum::http::header::{CONTENT_LENGTH, TRANSFER_ENCODING};
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::Response;
 use futures_util::{StreamExt, stream};
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
-use lorebay_auth::ConsentPages;
 use lorebay_config::SectionSources;
 use lorebay_http::{BODY_IDLE_LIMIT, ROUTE_TIMEOUT, serve as serve_http};
 use lorebay_server::{Server, ServerCommand, ServerConfig};
@@ -83,22 +82,23 @@ async fn web_fallback_preserves_native_routes_and_listener_isolation() {
     .await;
     let builder = Server::builder(fixture.config.clone());
     let router = builder.build().await.unwrap();
-    let missing = Request::builder().uri("/home").body(Body::empty()).unwrap();
-    let response = router.oneshot(missing).await.unwrap();
-    assert_eq!(response.status(), 404);
-    let problem: serde_json::Value =
-        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
-    assert_eq!(
-        problem,
-        json!({"type":"about:blank", "title":"Not found", "status":404, "code":"not_found.generic", "detail":"The path doesn't exist or you don't have access.", "exit_code":4})
-    );
+    for path in ["/home", "/oauth/authorize?client_id=tool&state=a%2Fb"] {
+        let missing = Request::builder().uri(path).body(Body::empty()).unwrap();
+        let response = router.clone().oneshot(missing).await.unwrap();
+        assert_eq!(response.status(), 404);
+        assert!(!response.headers().contains_key("location"));
+        let problem: serde_json::Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(
+            problem,
+            json!({"type":"about:blank", "title":"Not found", "status":404, "code":"not_found.generic", "detail":"The path doesn't exist or you don't have access.", "exit_code":4})
+        );
+    }
     assert!(calls.try_recv().is_err());
     configure(&mut fixture.config);
     fixture.config.web_process_url = Some(origin);
     let mut config = fixture.config.clone();
-    let builder = Server::builder(config.clone())
-        .command(ServerCommand::Serve)
-        .consent_pages(Arc::new(SuppliedPages));
+    let builder = Server::builder(config.clone()).command(ServerCommand::Serve);
     let (server, (public, internal, render)) = listeners::serve(builder).await;
     config.listen_address = public.unwrap();
     config.internal_listen_address = Some(internal);
@@ -116,13 +116,16 @@ async fn web_fallback_preserves_native_routes_and_listener_isolation() {
             .starts_with("HTTP/1.1 200 OK")
     );
     assert_eq!(calls.try_recv().unwrap().to_string(), "/apiary");
-    assert_forwarded_get(
-        &client,
-        config.listen_address,
+    for path in [
         "/sign-in/code?code=BCDF-GHJK",
-        &mut calls,
-    )
-    .await;
+        "/oauth/authorize?client_id=tool&redirect_uri=https%3A%2F%2Ftool.example%2Fcb&state=a%2Fb&resource=team",
+    ] {
+        assert_forwarded_get(&client, config.listen_address, path, &mut calls).await;
+    }
+    assert!(
+        calls.try_recv().is_err(),
+        "consent must reach upstream once"
+    );
     server.abort();
     let _ = server.await;
     upstream.abort();
@@ -463,6 +466,7 @@ async fn assert_forwarded_get(
         .unwrap();
     let response = bounded(client.request(outgoing)).await.unwrap();
     assert_eq!(response.status(), 200, "{path}");
+    assert!(!response.headers().contains_key("location"));
     assert_eq!(
         bounded(to_bytes(Body::new(response.into_body()), 1024))
             .await
@@ -492,30 +496,12 @@ async fn check_native(config: &ServerConfig) {
             "{path}: {response}"
         );
     }
-    let response = request(config.listen_address, "GET", "/oauth/authorize", "").await;
-    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
-    assert!(
-        response.contains("content-type: text/html; charset=utf-8"),
-        "{response}"
-    );
-    assert!(
-        response.ends_with("<p>host authorization</p>"),
-        "{response}"
-    );
     for address in [
         config.internal_listen_address.unwrap(),
         config.render_listen_address.unwrap(),
     ] {
         let response = request(address, "GET", "/home", "").await;
         assert!(response.starts_with("HTTP/1.1 404 Not Found"), "{response}");
-    }
-}
-
-struct SuppliedPages;
-
-impl ConsentPages for SuppliedPages {
-    fn authorization(&self) -> Response {
-        Html("<p>host authorization</p>").into_response()
     }
 }
 

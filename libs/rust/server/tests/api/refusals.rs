@@ -21,7 +21,6 @@ const MOUNTED_PATHS: &[&str] = &[
     "/v1/authorization-request",
     "/v1/authorization-decision",
     "/v1/sign-in",
-    "/oauth/authorize",
     "/oauth/token",
     "/oauth/device",
     "/oauth/jwks",
@@ -178,6 +177,7 @@ async fn host_route_colliding_with_an_oss_route_fails_startup_with_its_path() {
     assert_collision(&fixture, route("/v1"), Some("/v1/")).await;
     assert_collision(&fixture, route("/v1/me/device-requests"), None).await;
     assert_collision(&fixture, route("/sign-in/code"), None).await;
+    assert_collision(&fixture, route("/oauth/authorize"), None).await;
     for listener in [Listener::Public, Listener::Internal] {
         for path in ["/api", "/api/v1", "/api/v1/spaces", "/api/v1/ref"] {
             let mut host = route(path);
