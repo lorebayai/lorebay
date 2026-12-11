@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 use tokio::task::JoinSet;
 
 use crate::helpers::{
-    Server, TEST_PASSWORD, assert_problem, authorize_for, call as call_tool, create_space,
-    list_page, list_response, login, millis, namespace_space_path, request, task_key, walk,
+    Server, TEST_PASSWORD, assert_problem, authorize_for, create_space, list_page, list_response,
+    login, millis, namespace_space_path, request, task_key, walk,
 };
 
 use helpers::*;
@@ -28,6 +28,7 @@ async fn create_task_returns_task_id_and_key() {
         id.bytes()
             .all(|byte| b"0123456789abcdefghjkmnpqrstvwxyz".contains(&byte))
     );
+    assert!(created.get("id").is_none());
     assert_eq!(created["key"], task_key(1));
     let task = read(&server, &person, &task_key(1)).await;
     assert_eq!(task["title"], "Research #K-999");
@@ -43,6 +44,22 @@ async fn create_task_returns_task_id_and_key() {
     assert!(task.get("outline").is_none());
     assert_eq!(read(&server, &agent, &task_key(1)).await, task);
     assert_eq!(outline(&server, &person, &task_key(1)).await, json!([]));
+    assert_task_paths(&server, &[&person, &agent], &task).await;
+    let renamed = request(
+        &server,
+        &person,
+        Method::PATCH,
+        &namespace_space_path(SPACE),
+        json!({"slug":"research", "name":"Research space"}),
+    )
+    .await;
+    assert_eq!(renamed.status(), StatusCode::OK);
+    let renamed = renamed.json::<Value>().await.unwrap();
+    assert_eq!(renamed["id"], task["space"]["id"]);
+    let mut expected = task;
+    expected["space"] = json!({"id":renamed["id"], "slug":"research", "name":"Research space"});
+    assert_task_paths(&server, &[&person, &agent], &expected).await;
+    assert_task_schema(&server).await;
     server.stop().await;
 }
 
@@ -388,13 +405,22 @@ async fn add_checkpoint_succeeds_when_task_was_created_by_another_agent_of_same_
     let (server, person, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "Shared party").await;
     let second = authorize_for(&server, &person, "Other agent").await;
-    call_tool(
+    let claimed = request(
         &server,
         &second,
-        "claim_task",
-        json!({"task_id":task["task_id"]}),
+        Method::POST,
+        &format!(
+            "{}/{}/claim",
+            tasks_path(),
+            task["task_id"].as_str().unwrap()
+        ),
+        json!({}),
     )
     .await;
+    assert_eq!(claimed.status(), StatusCode::OK);
+    let claimed = claimed.json::<Value>().await.unwrap();
+    assert_task_space(&server, &second, &claimed).await;
+    assert_eq!(claimed["task_id"], task["task_id"]);
     let checkpoint = append(&server, &second, &task, "Continuing").await;
     assert_eq!(checkpoint["task_title"], "Shared party");
     assert_eq!(
@@ -438,6 +464,24 @@ async fn add_checkpoint_fails_when_person_was_removed_from_space() {
         .await,
         missing
     );
+    for caller in [&bob, &agent] {
+        assert_eq!(
+            assert_problem(
+                request(
+                    &server,
+                    caller,
+                    Method::GET,
+                    &format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap()),
+                    Value::Null
+                )
+                .await,
+                StatusCode::NOT_FOUND,
+                "not_found.generic"
+            )
+            .await,
+            missing
+        );
+    }
     assert_eq!(read(&server, &person, &task_key(1)).await["person"], "bob");
     assert_eq!(outline(&server, &person, &task_key(1)).await, json!([]));
     server.stop().await;
@@ -477,6 +521,7 @@ async fn list_tasks_returns_newest_activity_first() {
         .collect();
     assert_eq!(ids.len(), 5);
     for task in &expected {
+        assert!(task.get("id").is_none());
         assert_eq!(task["person"], "alice");
         assert_eq!(task["agent_name"], "Research agent");
         assert_eq!(task["state"], "working");
@@ -539,7 +584,7 @@ async fn read_task_returns_outline_page_when_requested() {
 #[tokio::test]
 async fn read_task_fails_when_task_is_in_another_space() {
     let (server, person, agent) = setup().await;
-    create(&server, &agent, SPACE, "Original").await;
+    let task = create(&server, &agent, SPACE, "Original").await;
     create_space(&server, &person, "Other", "Other work").await;
     let mut expected = None;
     for path in [
@@ -568,5 +613,10 @@ async fn read_task_fails_when_task_is_in_another_space() {
             }
         }
     }
+    assert_task_tenant_boundary(&server, &person, &task, &expected.unwrap()).await;
+    assert_eq!(
+        read(&server, &person, &task_key(1)).await["task_id"],
+        task["task_id"]
+    );
     server.stop().await;
 }

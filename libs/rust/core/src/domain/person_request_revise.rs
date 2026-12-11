@@ -12,9 +12,7 @@ use super::key::{ItemRef, KeyKind};
 use super::person_requests::{person_request_result, unknown_request};
 use super::space_access::{WRITE_ROLES, check_space};
 use super::time::now_millis;
-use super::{
-    KnowledgeChanges, PersonRequest, PersonRequestError, PersonRequestSpace, SpaceAccessError,
-};
+use super::{KnowledgeChanges, PersonRequest, PersonRequestError, SpaceAccessError, SpaceIdentity};
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -49,7 +47,7 @@ pub async fn revise_person_request_by_id(
     caller: &Caller,
     request_id: &str,
     changes: Option<KnowledgeChanges>,
-) -> Result<(RevisedPersonRequest, PersonRequestSpace), PersonRequestError> {
+) -> Result<(RevisedPersonRequest, SpaceIdentity), PersonRequestError> {
     write
         .begin_operation(
             caller,
@@ -112,7 +110,7 @@ async fn revise_in_space(
     space: &str,
     item: ItemRef<'_>,
     changes: Option<KnowledgeChanges>,
-) -> Result<(RevisedPersonRequest, PersonRequestSpace), PersonRequestError> {
+) -> Result<(RevisedPersonRequest, SpaceIdentity), PersonRequestError> {
     let operation = WriteOperation::RevisePersonRequest;
     let space = check_space(write.access(), caller, space, WRITE_ROLES).await?;
     let requests = PersonRequestRepository::builder()

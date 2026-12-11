@@ -230,7 +230,7 @@ async fn assert_readback(server: &Server, person: &Value, updated: &Value) {
     let mut expected = updated.clone();
     expected.as_object_mut().unwrap().remove("task_title");
     assert_eq!(
-        with_millis(tasks::read(server, person, updated["key"].as_str().unwrap()).await),
+        tasks::mcp_task(tasks::read(server, person, updated["key"].as_str().unwrap()).await),
         expected
     );
 }

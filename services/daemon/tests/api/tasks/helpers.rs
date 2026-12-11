@@ -1,15 +1,24 @@
+use std::collections::BTreeSet;
+
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    Server, assert_invalid_cursor_times, assert_problem, authorize_for, create_space, list_page,
-    list_response, namespace_space_path, request, task_key, two_people,
+    DEVICE_A, Server, assert_invalid_cursor_times, assert_problem, authorize_for,
+    create_password_session_ok, create_space, list_page, list_response, namespace_space_path,
+    request, task_key, two_people, with_millis,
 };
 
 pub const SPACE: &str = "team";
 
 pub fn tasks_path() -> String {
     format!("{}/tasks", namespace_space_path(SPACE))
+}
+
+pub fn mcp_task(task: Value) -> Value {
+    let mut task = with_millis(task);
+    assert!(task.as_object_mut().unwrap().remove("space").is_some());
+    task
 }
 
 pub async fn setup() -> (Server, Value, Value) {
@@ -64,7 +73,9 @@ pub async fn append(server: &Server, tokens: &Value, task: &Value, content: &str
 }
 
 pub async fn read(server: &Server, tokens: &Value, key: &str) -> Value {
-    list_page(server, tokens, &format!("{}/{key}", tasks_path()), &[]).await
+    let task = list_page(server, tokens, &format!("{}/{key}", tasks_path()), &[]).await;
+    assert_task_space(server, tokens, &task).await;
+    task
 }
 
 pub async fn outline(server: &Server, tokens: &Value, key: &str) -> Value {
@@ -112,6 +123,7 @@ pub async fn read_checkpoint_pages(server: &Server, tokens: &Value, key: &str, e
         }
         let page = list_page(server, tokens, &path, &query).await;
         assert_eq!(page["key"], key);
+        assert_task_space(server, tokens, &page).await;
         let checkpoints = &page["outline"];
         let items = checkpoints["items"].as_array().unwrap();
         assert!(items.len() <= 2);
@@ -225,4 +237,139 @@ pub async fn assert_task_cursors(server: &Server, person: &Value, bob: &Value) {
         format!("{time}:1")
     })
     .await;
+}
+
+pub async fn assert_task_space(server: &Server, tokens: &Value, task: &Value) {
+    let space = list_page(server, tokens, &namespace_space_path(SPACE), &[]).await;
+    assert_eq!(
+        task["space"],
+        json!({"id":space["id"], "slug":space["slug"], "name":space["name"]})
+    );
+    assert!(task["task_id"].is_string());
+    assert!(task.get("id").is_none());
+}
+
+pub async fn assert_task_schema(server: &Server) {
+    let response = server
+        .client
+        .get(format!(
+            "http://{}/openapi.json",
+            server.internal_listen_address
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let document = response.json::<Value>().await.unwrap();
+    let schema = &document["paths"]["/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}"]["get"]
+        ["responses"]["200"]["content"]["application/json"]["schema"];
+    let task = document
+        .pointer(schema["$ref"].as_str().unwrap().strip_prefix('#').unwrap())
+        .unwrap();
+    let parts = task["allOf"].as_array().unwrap();
+    let summary_ref = parts[0]["$ref"].as_str().unwrap();
+    let summary = document
+        .pointer(summary_ref.strip_prefix('#').unwrap())
+        .unwrap();
+    let task = &parts[1];
+    assert!(
+        task["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("space")),
+        "{task}"
+    );
+    assert!(
+        summary["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("task_id"))
+    );
+    assert_eq!(summary["properties"]["task_id"]["type"], "string");
+    for schema in [summary, task] {
+        assert!(schema["properties"].get("id").is_none());
+    }
+    let space_ref = task["properties"]["space"]["$ref"].as_str().unwrap();
+    assert_eq!(task["properties"]["space"], json!({"$ref":space_ref}));
+    let space = document
+        .pointer(space_ref.strip_prefix('#').unwrap())
+        .unwrap();
+    assert_eq!(space["properties"].as_object().unwrap().len(), 3);
+    for field in ["id", "slug", "name"] {
+        assert!(
+            space["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(field))
+        );
+        assert_eq!(space["properties"][field]["type"], "string");
+    }
+}
+
+pub async fn assert_task_paths(server: &Server, callers: &[&Value], expected: &Value) {
+    let spaces: BTreeSet<_> = [
+        SPACE,
+        expected["space"]["id"].as_str().unwrap(),
+        expected["space"]["slug"].as_str().unwrap(),
+    ]
+    .into_iter()
+    .collect();
+    for caller in callers {
+        for &space in &spaces {
+            for task in [
+                expected["key"].as_str().unwrap(),
+                expected["task_id"].as_str().unwrap(),
+            ] {
+                let path = format!("{}/tasks/{task}", namespace_space_path(space));
+                assert_eq!(&list_page(server, caller, &path, &[]).await, expected);
+            }
+        }
+    }
+}
+
+pub async fn assert_task_tenant_boundary(
+    server: &Server,
+    person: &Value,
+    task: &Value,
+    missing: &Value,
+) {
+    let space = list_page(server, person, &namespace_space_path(SPACE), &[]).await;
+    let team = list_page(server, person, "/v1/namespaces/team", &[]).await;
+    let session = create_password_session_ok(server, DEVICE_A).await;
+    let token = session["access_token"].as_str().unwrap();
+    let personal = server
+        .internal(Method::GET, "/v1/namespaces/alice", "127.0.0.1")
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(personal.status(), StatusCode::OK);
+    let personal = personal.json::<Value>().await.unwrap();
+    assert_eq!(personal["kind"], "personal");
+    assert_ne!(personal["id"], team["id"]);
+    for space in [SPACE, space["id"].as_str().unwrap()] {
+        let path = format!(
+            "/v1/namespaces/alice/spaces/{space}/tasks/{}",
+            task["task_id"].as_str().unwrap()
+        );
+        let response = server
+            .internal(Method::GET, &path, "127.0.0.1")
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            &assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await,
+            missing
+        );
+        assert_eq!(
+            &assert_problem(
+                request(server, person, Method::GET, &path, Value::Null).await,
+                StatusCode::NOT_FOUND,
+                "not_found.generic"
+            )
+            .await,
+            missing
+        );
+    }
 }

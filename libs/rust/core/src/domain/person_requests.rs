@@ -10,9 +10,7 @@ use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::{space, space_person_request as person_request};
 use crate::operation::OperationAccess;
 use crate::operation::object_refs;
-use crate::repository::{
-    KnowledgeRepository, PersonRequestRepository, SpaceRepository, SpaceSlugRepository,
-};
+use crate::repository::{KnowledgeRepository, PersonRequestRepository, SpaceRepository};
 use crate::{
     CallTarget, Caller, LibraryState, OperationHandle, Refs, TargetKind, Write, WriteOperation,
 };
@@ -20,9 +18,8 @@ use crate::{
 use super::id::{encode_task_id, primary_key};
 use super::key::{ItemRef, KeyKind, format_key};
 use super::person_request_list::{PersonRequestListItem, named_items};
-use super::space_access::{
-    AuthorizedSpace, READ_ROLES, SpaceAccessError, WRITE_ROLES, check_space,
-};
+use super::space_access::{READ_ROLES, SpaceAccessError, WRITE_ROLES, check_space};
+use super::spaces::{SpaceIdentity, space_identity};
 use super::task_access::{TaskAction, check_task};
 use super::time::now_millis;
 use super::{KnowledgeError, PersonRequestContent, PersonRequestError, PersonRequestSource};
@@ -51,24 +48,6 @@ pub struct SubmittedPersonRequest {
     pub task_title: Option<String>,
 }
 
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub struct PersonRequestSpace {
-    pub id: String,
-    pub slug: String,
-    pub name: String,
-}
-
-impl From<AuthorizedSpace> for PersonRequestSpace {
-    fn from(authorized: AuthorizedSpace) -> Self {
-        Self {
-            id: authorized.space.id.to_string(),
-            slug: authorized.slug,
-            name: authorized.space.name,
-        }
-    }
-}
-
 pub async fn submit_person_request(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -84,28 +63,10 @@ pub async fn submit_person_request_with_space(
     caller: &Caller,
     source: PersonRequestSource<'_>,
     content: PersonRequestContent,
-) -> Result<(SubmittedPersonRequest, PersonRequestSpace), PersonRequestError> {
+) -> Result<(SubmittedPersonRequest, SpaceIdentity), PersonRequestError> {
     let (request, space_id) = submit_request(write, caller, source, content).await?;
-    let space = SpaceRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .by_id(&space_id)
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("Request space is missing"))?;
-    let slug = SpaceSlugRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .current(&space_id)
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("Request space has no slug"))?;
-    Ok((
-        request,
-        PersonRequestSpace {
-            id: space.id.to_string(),
-            slug: slug.slug,
-            name: space.name,
-        },
-    ))
+    let space = space_identity(write.transaction(), &space_id).await?;
+    Ok((request, space))
 }
 
 pub async fn read_person_request(
@@ -133,7 +94,7 @@ pub async fn read_person_request_by_id(
     state: &LibraryState,
     caller: &Caller,
     request_id: &str,
-) -> Result<(PersonRequest, PersonRequestSpace), PersonRequestError> {
+) -> Result<(PersonRequest, SpaceIdentity), PersonRequestError> {
     state
         .run_read(
             caller,
@@ -401,7 +362,7 @@ async fn request_in_space(
     caller: &Caller,
     space: &str,
     item: ItemRef<'_>,
-) -> Result<(PersonRequest, PersonRequestSpace), PersonRequestError> {
+) -> Result<(PersonRequest, SpaceIdentity), PersonRequestError> {
     let access = OperationAccess::Read(handle);
     let space = check_space(access, caller, space, READ_ROLES).await?;
     let request =

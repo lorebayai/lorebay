@@ -63,7 +63,7 @@ async fn get_task_preserves_each_writer_after_takeover_and_person_cancel() {
         json!({"task_id":task["task_id"]}),
     )
     .await;
-    assert_eq!(fetched, with_millis(canceled.clone()));
+    assert_eq!(fetched, super::helpers::mcp_task(canceled.clone()));
     assert_eq!(read(&server, &person, &task_key(1)).await, canceled);
     server.stop().await;
 }
