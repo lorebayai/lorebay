@@ -284,6 +284,7 @@
   --meter-segment-divider-width: 15px;
 
   display: flex;
+  min-inline-size: 0;
   flex-wrap: wrap;
   align-items: baseline;
   margin: 0;
