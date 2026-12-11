@@ -228,10 +228,7 @@ pub(crate) enum PersonRequestCommand {
     Approve {
         #[arg(long, help = "Space containing the request")]
         space: Option<String>,
-        #[arg(
-            value_name = "PROPOSAL",
-            help = "Proposal UUID or entry K-key with one open proposal"
-        )]
+        #[arg(value_name = "PROPOSAL", help = "Proposal UUID")]
         person_request: String,
         #[arg(long, help = "Proposal revision you read")]
         revision: i64,
@@ -282,10 +279,7 @@ pub(crate) enum PersonRequestCommand {
     Reject {
         #[arg(long, help = "Space containing the request")]
         space: Option<String>,
-        #[arg(
-            value_name = "PROPOSAL",
-            help = "Proposal UUID or entry K-key with one open proposal"
-        )]
+        #[arg(value_name = "PROPOSAL", help = "Proposal UUID")]
         person_request: String,
         #[arg(
             long,

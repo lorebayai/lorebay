@@ -124,11 +124,10 @@ async fn revise_in_space(
         ItemRef::Id(&parent.id.to_string()),
     )
     .await?;
-    write.record_metadata(
+    write.record(
         WriteOperation::RevisePersonRequest,
         &caller.tenant_id,
         vec![refs],
-        [("proposal_id".to_owned(), serde_json::json!(proposal_id))].into(),
     );
     Ok((
         RevisedPersonRequest {

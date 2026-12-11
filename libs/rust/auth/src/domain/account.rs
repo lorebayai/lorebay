@@ -1,13 +1,12 @@
 use std::collections::BTreeMap;
-use std::slice::from_ref;
 
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, FixedOffset};
 use lorebay_core::{
     Caller, LibraryState, NewTenant, OperationWriteRecord, Person, PersonDetails, RecordRef, Refs,
     TenantDetails, TenantKind, TenantSlug, Write, WriteOperation, WriteScope, add_person,
-    add_person_as, create_tenant, delete_memberships_by_accounts, lock_tenant_for_person_change,
-    people_in_tenant, person_by_id, remove_person,
+    add_person_as, create_tenant, lock_tenant_for_person_change, people_in_tenant, person_by_id,
+    remove_person,
 };
 use lorebay_database::Database;
 use lorebay_types::unix_millis;
@@ -421,7 +420,7 @@ async fn remove_member(
             .run_write_in_transaction(&transaction, async |write| {
                 let person =
                     remove_person(write, org_tenant_id, &link.person_id.to_string()).await?;
-                remove_credentials(write, &person, account_id).await?;
+                remove_credentials(write.transaction(), &person, account_id).await?;
                 Ok::<_, anyhow::Error>(())
             })
             .await
@@ -437,13 +436,12 @@ async fn remove_member(
 }
 
 pub(super) async fn remove_credentials(
-    write: &mut Write<'_>,
+    transaction: &DatabaseTransaction,
     person: &Person,
     account: Uuid,
 ) -> Result<()> {
-    delete_memberships_by_accounts(write, &person.tenant_id, from_ref(&person.id)).await?;
     delete_tenant_credentials(
-        write.transaction(),
+        transaction,
         require_stored_id(&person.tenant_id)?,
         Some(account),
     )

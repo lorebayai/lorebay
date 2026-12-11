@@ -125,8 +125,6 @@ impl PersonRequestRejection {
 pub enum PersonRequestError {
     #[error(transparent)]
     Access(#[from] SpaceAccessError),
-    #[error("Multiple open proposals target this entry; pass a proposal ID.")]
-    AmbiguousProposal,
     #[error(transparent)]
     Caller(#[from] CallerError),
     #[error(transparent)]
@@ -168,7 +166,6 @@ pub enum PersonRequestError {
 impl PersonRequestError {
     pub const fn code(&self) -> &'static str {
         match self {
-            Self::AmbiguousProposal => "person_request.ambiguous_proposal",
             Self::Access(error) => error.code(),
             Self::Caller(error) => error.code(),
             Self::Database(_) | Self::Internal(_) => "server.internal",

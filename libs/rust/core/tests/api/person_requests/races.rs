@@ -108,7 +108,7 @@ async fn task_submission_rechecks_membership_and_new_parent_passes_in_role_write
                     current.details.waits_on.as_ref().unwrap().id,
                     fixture.person.person_id
                 );
-                assert_eq!(current.details.assignments.len(), 2);
+                assert_eq!(current.details.assignments.len(), 1);
                 assert_eq!(current.details.proposals.len(), 1);
             } else {
                 let listed = list_person_requests(
@@ -316,7 +316,7 @@ async fn grant_changes_and_departure_choose_successors_in_their_commit_order() {
             .await
             .unwrap();
             assert_eq!(passed.details.waits_on.as_ref().unwrap().id, bob.person_id);
-            assert_eq!(passed.details.assignments.len(), 2);
+            assert_eq!(passed.details.assignments.len(), 1);
         })
         .await;
     }
@@ -421,7 +421,7 @@ async fn assert_mutation_outcome(
         current.details.waits_on.as_ref().unwrap().id,
         fixture.person.person_id
     );
-    assert_eq!(current.details.assignments.len(), 2);
+    assert_eq!(current.details.assignments.len(), 1);
     let expected = match (role_first, mutation) {
         (false, Mutation::Approve) => PersonRequestStatus::Approved,
         (false, Mutation::Decline) => PersonRequestStatus::Rejected,

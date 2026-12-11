@@ -1,9 +1,6 @@
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::repository::{MemberRepository, PersonRepository};
-use crate::{
-    Membership, MembershipPage, OperationHandle, SpaceRole, TenantError, lock_tenant_for_write,
-};
-use sea_orm::sea_query::LockType;
+use crate::{Membership, MembershipPage, OperationHandle, SpaceRole, TenantError};
 
 pub use create_space::create_space_as_owner;
 pub use rules::{
@@ -48,32 +45,6 @@ pub async fn read_memberships(
             })
         })
         .collect()
-}
-
-/// Removes memberships inside the caller's account-removal transaction.
-pub async fn delete_memberships_by_accounts(
-    write: &mut crate::Write<'_>,
-    tenant: &str,
-    ids: &[String],
-) -> Result<(), TenantError> {
-    lock_tenant_for_write(write.transaction(), tenant).await?;
-    PersonRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .lock_people(tenant, LockType::NoKeyUpdate)
-        .await?;
-    let ids = PersonRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .by_ids(tenant, ids)
-        .await?
-        .into_iter()
-        .map(|person| person.id.to_string())
-        .collect::<Vec<_>>();
-    for id in ids {
-        depart_memberships(write, tenant, &id, "person_removed").await?;
-    }
-    Ok(())
 }
 
 mod create_space;

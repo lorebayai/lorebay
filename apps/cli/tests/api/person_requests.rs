@@ -110,7 +110,7 @@ async fn person_request_delete_submits_person_request_without_confirmation() {
         assert_eq!(person_request["proposals"][0]["action"], "delete");
         assert_eq!(
             person_request["target"],
-            json!({"kind":"entry","id":expected["id"],"key":expected["key"],"path":expected["name"],"title":expected["name"],"version":expected["version"]})
+            json!({"kind":"entry","id":expected["id"],"key":expected["key"],"title":expected["name"],"version":expected["version"]})
         );
         assert_eq!(
             &show_entry(&server, &space, expected["key"].as_str().unwrap()).await,
@@ -636,7 +636,7 @@ fn assert_proposal_snapshot(person_request: &Value, old: &Value, current: &Value
     assert_eq!(person_request["proposals"][0]["action"], "change");
     assert_eq!(
         person_request["target"],
-        json!({"kind":"entry","id":current["id"],"key":current["key"],"path":current["name"],"title":current["name"],"version":current["version"]})
+        json!({"kind":"entry","id":current["id"],"key":current["key"],"title":current["name"],"version":current["version"]})
     );
     assert_eq!(person_request["proposals"][0]["new_name"], Value::Null);
     assert_eq!(

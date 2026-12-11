@@ -198,9 +198,7 @@ impl TryFrom<KnowledgeEntry> for KnowledgeEntryResponse {
             .kind(entry.kind.map(Into::into))
             .state(match entry.state {
                 lorebay_core::KnowledgeEntryState::Proposed => "proposed",
-                lorebay_core::KnowledgeEntryState::Declined => "declined",
                 lorebay_core::KnowledgeEntryState::InForce => "in_force",
-                lorebay_core::KnowledgeEntryState::Removed => "removed",
             })
             .summary(entry.summary)
             .content(entry.content)

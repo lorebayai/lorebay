@@ -64,7 +64,7 @@ pub(crate) struct RequestPath {
     request: String,
 }
 
-/// A proposal UUID, or an entry K-key with exactly one open proposal.
+/// A proposal UUID.
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct ProposalPath {
@@ -135,7 +135,6 @@ pub(crate) struct PersonRequestEntryResponse {
     kind: String,
     id: String,
     key: String,
-    path: String,
     title: String,
     #[schema(required = true)]
     version: Option<i64>,
@@ -278,7 +277,6 @@ impl From<PersonRequestEntry> for PersonRequestEntryResponse {
             kind: entry.kind,
             id: entry.id,
             key: entry.key,
-            path: entry.path,
             title: entry.title,
             version: entry.version,
         }
@@ -646,7 +644,7 @@ pub(crate) async fn revise<S: WebApiState>(
     params(
         ("namespace" = String, Path, description = "The namespace's slug"),
         ("space" = String, Path, description = "The space's slug or ID"),
-        ("proposal" = String, Path, description = "The proposal UUID or an entry K-key with one open proposal"),
+        ("proposal" = String, Path, description = "The proposal UUID"),
     ),
     request_body = DecisionRequest,
     responses(
@@ -694,7 +692,7 @@ pub(crate) async fn approve<S: WebApiState>(
     params(
         ("namespace" = String, Path, description = "The namespace's slug"),
         ("space" = String, Path, description = "The space's slug or ID"),
-        ("proposal" = String, Path, description = "The proposal UUID or an entry K-key with one open proposal"),
+        ("proposal" = String, Path, description = "The proposal UUID"),
     ),
     request_body = RejectRequest,
     responses(

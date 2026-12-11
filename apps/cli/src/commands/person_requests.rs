@@ -212,7 +212,7 @@ fn person_request_field(request: &Value, field: &str) -> String {
         "target" => format!(
             "{} {}",
             display_value(&request["target"]["key"]),
-            display_value(&request["target"]["path"])
+            display_value(&request["target"]["title"])
         ),
         "proposals" => request["proposals"]
             .as_array()
@@ -224,7 +224,7 @@ fn person_request_field(request: &Value, field: &str) -> String {
                             "{} {} {} revision {} {} {} outdated {} {}",
                             display_value(&proposal["id"]),
                             display_value(&proposal["target"]["key"]),
-                            display_value(&proposal["target"]["path"]),
+                            display_value(&proposal["target"]["title"]),
                             display_value(&proposal["revision"]),
                             display_value(&proposal["status"]),
                             display_value(&proposal["action"]),

@@ -202,7 +202,7 @@ async fn task_batch(fixture: &Fixture, bob: &Caller) -> anyhow::Result<()> {
             .await
         })
         .await?;
-    assert_finished_batch(fixture, &task, &final_request).await;
+    assert_finished_batch(fixture, &task, &final_request).await?;
     let reopened = submit("Task three", false).await?;
     assert_ne!(
         reopened.person_request.details.id,
@@ -225,7 +225,7 @@ async fn assert_finished_batch(
     fixture: &Fixture,
     task: &CreatedTask,
     final_request: &PersonRequest,
-) {
+) -> anyhow::Result<()> {
     assert_eq!(final_request.details.status, PersonRequestStatus::Resolved);
     assert_eq!(
         final_request.details.proposals[0].status,
@@ -237,6 +237,17 @@ async fn assert_finished_batch(
     );
     assert!(final_request.details.target.is_none());
     assert_eq!(fixture.read(task).await.task.state.as_str(), "working");
+    assert_request_event_kinds(
+        fixture,
+        &final_request.details.id,
+        &[
+            "request.created",
+            "knowledge.proposed",
+            "knowledge.approved",
+            "request.resolved",
+        ],
+    )
+    .await
 }
 
 #[tokio::test]
@@ -315,12 +326,24 @@ async fn proposed_identity(fixture: &Fixture) -> anyhow::Result<()> {
         .await?;
     assert_ne!(replacement.id, entry.id);
     assert_eq!(replacement.key, "K-3");
-    let declined =
-        lorebay_core::read_knowledge_entry(&fixture.state, &fixture.person, SPACE, lookup).await?;
-    assert_eq!(declined.state, KnowledgeEntryState::Declined);
-    assert_eq!(declined.id, entry.id);
+    assert_declined_identity(fixture, &parent.person_request.details.id, entry, lookup).await?;
     retained_entry_paths(fixture, &replacement).await?;
     resolve_batch_and_check_isolation(fixture, parent).await
+}
+
+async fn assert_declined_identity(
+    fixture: &Fixture,
+    request_id: &str,
+    entry: &lorebay_core::PersonRequestEntry,
+    lookup: KnowledgeTarget,
+) -> anyhow::Result<()> {
+    let declined =
+        lorebay_core::read_knowledge_entry(&fixture.state, &fixture.person, SPACE, lookup).await;
+    assert_eq!(declined.unwrap_err().code(), "knowledge.not_found");
+    let request = read_person_request(&fixture.state, &fixture.person, SPACE, request_id).await?;
+    assert_eq!(request.details.proposals[0].target.id, entry.id);
+    assert_eq!(request.details.proposals[0].target.key, entry.key);
+    Ok(())
 }
 
 async fn resolve_batch_and_check_isolation(
@@ -328,6 +351,12 @@ async fn resolve_batch_and_check_isolation(
     parent: &SubmittedPersonRequest,
 ) -> anyhow::Result<()> {
     let approved = decide(fixture, &fixture.person, &parent.proposal_ids[1]).await?;
+    assert_request_event_kinds(
+        fixture,
+        &parent.person_request.details.id,
+        &["request.created", "knowledge.declined", "request.resolved"],
+    )
+    .await?;
     let other = &approved.details.proposals[1].target;
     assert_eq!(
         other.id,
@@ -575,12 +604,12 @@ async fn eligibility(fixture: &Fixture) -> anyhow::Result<()> {
         passed.details.waits_on.as_ref().unwrap().id,
         fixture.person.person_id
     );
-    assert_eq!(passed.details.assignments.len(), 2);
+    assert_eq!(passed.details.assignments.len(), 1);
     assert_eq!(
-        passed.details.assignments[1].from.as_ref().unwrap().id,
+        passed.details.assignments[0].from.as_ref().unwrap().id,
         bob.person_id
     );
-    assert_eq!(passed.details.assignments[1].cause, "role_changed");
+    assert_eq!(passed.details.assignments[0].cause, "role_changed");
     own_party_contributor_passes_on(fixture, &bob).await?;
     removal_passes_to_lead(fixture, &bob, &carol, key).await
 }
@@ -600,7 +629,7 @@ async fn removal_passes_to_lead(
     )
     .await?;
     let same = read_person_request(&fixture.state, carol, SPACE, request_key).await?;
-    assert_eq!(same.details.assignments.len(), 2);
+    assert_eq!(same.details.assignments.len(), 1);
     let mut next = proposal(fixture, carol, "Third").await?;
     if next.person_request.details.waits_on.as_ref().unwrap().id != bob.person_id {
         next = proposal(fixture, carol, "Fourth").await?;
@@ -836,7 +865,7 @@ async fn takers_take_over(fixture: &Fixture) -> anyhow::Result<()> {
     )
     .await?;
     assert_eq!(handed.details.waits_on.as_ref().unwrap().id, dave.person_id);
-    assert_eq!(handed.details.assignments.len(), 4);
+    assert_eq!(handed.details.assignments.len(), 3);
     let events = committed_request_events(fixture, "member.added", 3).await?;
     let added: Vec<_> = events
         .iter()
@@ -1350,6 +1379,39 @@ async fn committed_request_events(
         "the committed event prefix includes this write's complete history"
     );
     Ok(read_events(&fixture.database, Position::START, 1_000).await?)
+}
+
+async fn assert_request_event_kinds(
+    fixture: &Fixture,
+    request_id: &str,
+    expected: &[&str],
+) -> anyhow::Result<()> {
+    let matches_request =
+        |event: &Event| {
+            event.refs.record.as_ref().is_some_and(|record| {
+                record.kind == "request" && record.id.to_string() == request_id
+            })
+        };
+    assert!(
+        eventually(WAIT, async || {
+            read_events(&fixture.database, Position::START, 1_000)
+                .await
+                .is_ok_and(|events| {
+                    events.iter().filter(|event| matches_request(event)).count() == expected.len()
+                })
+        })
+        .await,
+        "the committed event prefix includes the request's complete history"
+    );
+    let events: Vec<_> = read_events(&fixture.database, Position::START, 1_000)
+        .await?
+        .into_iter()
+        .filter(matches_request)
+        .collect();
+    let kinds: Vec<_> = events.iter().map(|event| event.kind.as_str()).collect();
+    assert_eq!(kinds, expected);
+    assert!(events.iter().all(|event| event.metadata.is_empty()));
+    Ok(())
 }
 
 async fn cross_space_task_is_hidden(fixture: &Fixture, bob: &Caller) -> anyhow::Result<()> {

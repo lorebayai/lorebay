@@ -33,7 +33,7 @@ async fn proposal_batches_expose_parent_children_and_proposed_entry_identity() {
     let target = &parent["proposals"][0]["target"];
     assert_eq!(target["kind"], "entry");
     assert_eq!(target["key"], knowledge_key(1));
-    assert_eq!(target["path"], "One");
+    assert_eq!(target["title"], "One");
     assert_eq!(target["version"], Value::Null);
     let path = format!("{}/{}", knowledge_path(), target["id"].as_str().unwrap());
     assert_proposed_visibility(&server, &owner, &agent, &path).await;
@@ -66,7 +66,6 @@ async fn proposal_batches_expose_parent_children_and_proposed_entry_identity() {
     assert_eq!(effective["version"], 1);
     assert_human_batch(&server, &owner, &agent).await;
     assert_batch_selectors(&server, &owner, &agent).await;
-    assert_entry_selectors(&server, &owner, &agent).await;
     assert_request_schema(&server).await;
     assert_never_effective(&server, &owner).await;
     server.stop().await;
@@ -285,67 +284,6 @@ async fn assert_batch_selectors(server: &Server, owner: &Value, agent: &Value) {
     }
 }
 
-async fn assert_entry_selectors(server: &Server, owner: &Value, agent: &Value) {
-    for verb in ["approve", "decline"] {
-        let response = request(
-            server,
-            agent,
-            Method::POST,
-            &submit_path(),
-            json!({"proposals":[{"action":"change","target_key":"K-1","summary":"First"},
-                {"action":"change","target_key":"K-1","summary":"Second"}]}),
-        )
-        .await;
-        assert_eq!(response.status(), StatusCode::CREATED);
-        let pending = response.json::<Value>().await.unwrap();
-        assert_ambiguous_entry_selector(server, owner).await;
-        let parent = &pending["requests"][0];
-        let first = parent["proposals"][0]["id"].as_str().unwrap();
-        body(
-            request(
-                server,
-                owner,
-                Method::POST,
-                &format!("{}/proposals/{first}/decline", knowledge_path()),
-                decision_input("decline"),
-            )
-            .await,
-            StatusCode::OK,
-        )
-        .await;
-        let result = body(
-            request(
-                server,
-                owner,
-                Method::POST,
-                &format!("{}/proposals/K-1/{verb}", knowledge_path()),
-                decision_input(verb),
-            )
-            .await,
-            StatusCode::OK,
-        )
-        .await;
-        assert_eq!(result["status"], "resolved");
-        assert_eq!(result["proposals"][0]["status"], "rejected");
-        assert_eq!(
-            result["proposals"][1]["status"],
-            if verb == "approve" {
-                "approved"
-            } else {
-                "rejected"
-            }
-        );
-    }
-}
-
-fn decision_input(verb: &str) -> Value {
-    if verb == "approve" {
-        json!({"revision":1})
-    } else {
-        json!({"revision":1,"reason":"Keep the other proposal"})
-    }
-}
-
 async fn assert_request_schema(server: &Server) {
     let response = server
         .client
@@ -393,25 +331,4 @@ async fn assert_never_effective(server: &Server, owner: &Value) {
         probe["target"]["id"].as_str().unwrap()
     );
     assert_no_effective_writes(server, owner, &path, probe["key"].as_str().unwrap()).await;
-}
-
-async fn assert_ambiguous_entry_selector(server: &Server, owner: &Value) {
-    for ambiguity_verb in ["approve", "decline"] {
-        let response = request(
-            server,
-            owner,
-            Method::POST,
-            &format!("{}/proposals/K-1/{ambiguity_verb}", knowledge_path()),
-            decision_input(ambiguity_verb),
-        )
-        .await;
-        let refused = assert_problem(
-            response,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "validation.failed",
-        )
-        .await;
-        assert_eq!(refused["errors"][0]["field"], "proposal");
-        assert_eq!(refused["errors"][0]["code"], "ambiguous");
-    }
 }

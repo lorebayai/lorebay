@@ -1,5 +1,4 @@
 use lorebay_types::{decode_cursor, encode_cursor, now_millis};
-use sea_orm::sea_query::LockType;
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -224,6 +223,7 @@ pub async fn change_space_member_role(
             let target =
                 mutation_target(write.transaction(), caller, slug, username, Some(role)).await?;
             let affected_space = target.space_id;
+            let changed_person = target.account_id;
             let refs = object_refs("person", target.account_id, Some(target.space_id));
             let mut model = target.into_active_model();
             model.role = Set(role.as_str().to_owned());
@@ -237,8 +237,8 @@ pub async fn change_space_member_role(
                 write,
                 &caller.tenant_id,
                 &[affected_space],
-                "role_changed",
-                None,
+                changed_person,
+                ("role_changed", None),
             )
             .await?;
             write.record(WriteOperation::ChangeMember, &caller.tenant_id, vec![refs]);
@@ -269,6 +269,7 @@ pub async fn remove_space_member(
             caller.person()?;
             let target = mutation_target(write.transaction(), caller, slug, username, None).await?;
             let affected_space = target.space_id;
+            let changed_person = target.account_id;
             let removing_lead = (target.account_id.to_string() != caller.person_id)
                 .then(|| require_stored_id(&caller.person_id))
                 .transpose()?;
@@ -282,12 +283,15 @@ pub async fn remove_space_member(
                 write,
                 &caller.tenant_id,
                 &[affected_space],
-                if removing_lead.is_some() {
-                    "member_removed"
-                } else {
-                    "member_left"
-                },
-                removing_lead,
+                changed_person,
+                (
+                    if removing_lead.is_some() {
+                        "member_removed"
+                    } else {
+                        "member_left"
+                    },
+                    removing_lead,
+                ),
             )
             .await?;
             write.record(WriteOperation::RemoveMember, &caller.tenant_id, vec![refs]);
@@ -366,11 +370,6 @@ async fn mutation_target(
     lock_tenant_for_write(transaction, &caller.tenant_id)
         .await
         .map_err(SpaceAccessError::from)?;
-    PersonRepository::builder()
-        .connection(transaction)
-        .build()
-        .lock_people(&caller.tenant_id, LockType::Share)
-        .await?;
     let authorized = check_locked_space(transaction, caller, slug).await?;
     let account = active_person_by_username(transaction, &caller.tenant_id, username)
         .await

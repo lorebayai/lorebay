@@ -344,9 +344,6 @@ impl From<KnowledgeError> for ApiProblem {
 impl From<PersonRequestError> for ApiProblem {
     fn from(error: PersonRequestError) -> Self {
         match error {
-            PersonRequestError::AmbiguousProposal => {
-                Self::invalid("proposal", "ambiguous", error.to_string())
-            }
             PersonRequestError::Access(error) => error.into(),
             PersonRequestError::Caller(error) => error.into(),
             PersonRequestError::Decided => Self::new(REQUEST_ALREADY_DECIDED, error.to_string()),

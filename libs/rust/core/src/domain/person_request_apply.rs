@@ -5,6 +5,7 @@ use crate::entity::{
     space_knowledge as entry, space_knowledge_proposal as proposal,
     space_person_request as person_request,
 };
+use crate::events::{EventKind, KNOWLEDGE_APPROVED, KNOWLEDGE_DECLINED};
 use crate::operation::object_refs;
 use crate::repository::{
     KnowledgeProposalRepository, KnowledgeRepository, PersonRequestRepository, TaskRepository,
@@ -26,7 +27,7 @@ pub async fn approve_person_request(
     write: &mut Write<'_>,
     caller: &Caller,
     space: &str,
-    key: &str,
+    proposal_id: &str,
     revision: i64,
 ) -> Result<PersonRequest, PersonRequestError> {
     write
@@ -36,7 +37,8 @@ pub async fn approve_person_request(
             CallTarget::Space(space),
         )
         .await??;
-    let (parent, model, _, role) = decision_person_request(write, caller, space, key).await?;
+    let (parent, model, _, role) =
+        decision_person_request(write, caller, space, proposal_id).await?;
     if role == SpaceRole::Contributor && Some(model.requested_by) == stored_id(&caller.person_id) {
         return Err(PersonRequestError::OwnParty);
     }
@@ -48,38 +50,22 @@ pub async fn approve_person_request(
         knowledge_ref.version = entry.latest_version;
         refs.push(knowledge_ref);
     }
-    let proposal_id = model.id;
     save_decision(write.transaction(), caller, model, "approved", None).await?;
-    refs.extend(close_if_decided(write.transaction(), caller, parent.clone()).await?);
-    let result = person_request_result(
+    finish_decision(
+        write,
         caller,
-        write.handle(),
-        &parent.space_id.to_string(),
-        ItemRef::Id(&parent.id.to_string()),
-    )
-    .await?;
-    write.record_metadata(
-        WriteOperation::ApprovePersonRequest,
-        &caller.tenant_id,
+        parent,
         refs,
-        [
-            (
-                "request_resolved".to_owned(),
-                serde_json::json!(result.details.status == super::PersonRequestStatus::Resolved),
-            ),
-            ("proposal_id".to_owned(), serde_json::json!(proposal_id)),
-            ("decision".to_owned(), serde_json::json!("approved")),
-        ]
-        .into(),
-    );
-    Ok(result)
+        (WriteOperation::ApprovePersonRequest, KNOWLEDGE_APPROVED),
+    )
+    .await
 }
 
 pub async fn reject_person_request(
     write: &mut Write<'_>,
     caller: &Caller,
     space: &str,
-    key: &str,
+    proposal_id: &str,
     rejection: PersonRequestRejection,
 ) -> Result<PersonRequest, PersonRequestError> {
     write
@@ -89,7 +75,7 @@ pub async fn reject_person_request(
             CallTarget::Space(space),
         )
         .await??;
-    let (parent, model, _, _) = decision_person_request(write, caller, space, key).await?;
+    let (parent, model, _, _) = decision_person_request(write, caller, space, proposal_id).await?;
     check_revision(&model, rejection.revision)?;
     if model.action == "create" {
         let repository = KnowledgeRepository::builder()
@@ -107,7 +93,6 @@ pub async fn reject_person_request(
             repository.update(entry).await?;
         }
     }
-    let proposal_id = model.id;
     save_decision(
         write.transaction(),
         caller,
@@ -116,8 +101,32 @@ pub async fn reject_person_request(
         Some(rejection.reason),
     )
     .await?;
-    let mut refs = vec![object_refs("request", parent.id, Some(parent.space_id))];
-    refs.extend(close_if_decided(write.transaction(), caller, parent.clone()).await?);
+    let refs = vec![object_refs("request", parent.id, Some(parent.space_id))];
+    finish_decision(
+        write,
+        caller,
+        parent,
+        refs,
+        (WriteOperation::RejectPersonRequest, KNOWLEDGE_DECLINED),
+    )
+    .await
+}
+
+async fn finish_decision(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    parent: person_request::Model,
+    mut refs: Vec<Refs>,
+    (operation, non_final_kind): (WriteOperation, EventKind),
+) -> Result<PersonRequest, PersonRequestError> {
+    let resolved = close_if_decided(write.transaction(), caller, parent.clone()).await?;
+    let is_resolved = match resolved {
+        Some(task_ref) => {
+            refs.extend(task_ref);
+            true
+        }
+        None => false,
+    };
     let result = person_request_result(
         caller,
         write.handle(),
@@ -125,20 +134,11 @@ pub async fn reject_person_request(
         ItemRef::Id(&parent.id.to_string()),
     )
     .await?;
-    write.record_metadata(
-        WriteOperation::RejectPersonRequest,
-        &caller.tenant_id,
-        refs,
-        [
-            (
-                "request_resolved".to_owned(),
-                serde_json::json!(result.details.status == super::PersonRequestStatus::Resolved),
-            ),
-            ("proposal_id".to_owned(), serde_json::json!(proposal_id)),
-            ("decision".to_owned(), serde_json::json!("rejected")),
-        ]
-        .into(),
-    );
+    if is_resolved {
+        write.record(operation, &caller.tenant_id, refs);
+    } else {
+        write.record_kind(operation, non_final_kind, &caller.tenant_id, refs);
+    }
     Ok(result)
 }
 
@@ -146,7 +146,7 @@ async fn decision_person_request(
     write: &Write<'_>,
     caller: &Caller,
     space: &str,
-    selector: &str,
+    proposal_id: &str,
 ) -> Result<
     (
         person_request::Model,
@@ -158,15 +158,13 @@ async fn decision_person_request(
 > {
     let space = super::space_access::check_space(write.access(), caller, space, READ_ROLES).await?;
     caller.person()?;
-    let candidates = KnowledgeProposalRepository::builder()
+    let observed = KnowledgeProposalRepository::builder()
         .connection(write.transaction())
         .build()
-        .candidates(&space.space.id.to_string(), selector)
-        .await?;
-    if candidates.len() > 1 {
-        return Err(PersonRequestError::AmbiguousProposal);
-    }
-    let observed = candidates.first().ok_or(PersonRequestError::NotFound)?;
+        .by_id(proposal_id)
+        .await?
+        .filter(|proposal| proposal.space_id == space.space.id)
+        .ok_or(PersonRequestError::NotFound)?;
     lock_parent_child(
         write,
         caller,
@@ -251,7 +249,7 @@ async fn close_if_decided(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     parent: person_request::Model,
-) -> Result<Option<Refs>, PersonRequestError> {
+) -> Result<Option<Option<Refs>>, PersonRequestError> {
     let children = KnowledgeProposalRepository::builder()
         .connection(transaction)
         .build()
@@ -270,7 +268,9 @@ async fn close_if_decided(
         .build()
         .update(model)
         .await?;
-    resume_waiting_task(transaction, caller, &parent).await
+    Ok(Some(
+        resume_waiting_task(transaction, caller, &parent).await?,
+    ))
 }
 
 async fn apply_person_request(

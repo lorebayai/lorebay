@@ -153,7 +153,7 @@ pub fn assert_person_request_fields(output: &Output, request: &Value, target: &s
             format!(
                 "{} {}",
                 child["target"]["key"].as_str().unwrap(),
-                child["target"]["path"].as_str().unwrap()
+                child["target"]["title"].as_str().unwrap()
             )
             .contains(target)
         );
@@ -201,7 +201,7 @@ fn expected_field(record: &Value, field: &str) -> String {
         ("target", _) => format!(
             "{} {}",
             record["target"]["key"].as_str().unwrap(),
-            record["target"]["path"].as_str().unwrap()
+            record["target"]["title"].as_str().unwrap()
         ),
         ("waits_on", Value::Null) => "Unassigned".into(),
         ("waits_on", person) => person["name"].as_str().unwrap().to_owned(),

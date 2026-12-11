@@ -13,10 +13,10 @@ use lorebay_core::{
     SpaceRole, Tenant, TenantDetails, TenantError, TenantInputError, TenantKind, TenantSlug, Write,
     WriteOperation, WriteScope, add_person, add_space_member, change_person, change_person_as,
     change_space, change_tenant, create_space_as_owner, create_tenant, default_entitlements,
-    delete_memberships_by_accounts, delete_tenant, list_spaces, lock_tenant_for_rename,
-    people_in_tenant, person_by_id, read_namespace, read_role, read_space,
-    release_tenant_slug_reservations, remove_person, remove_person_as, resolve_space,
-    tenant_slug_availability, tenants_by_id, tenants_by_slug, tenants_without_creator,
+    delete_tenant, list_spaces, lock_tenant_for_rename, people_in_tenant, person_by_id,
+    read_namespace, read_role, read_space, release_tenant_slug_reservations, remove_person,
+    remove_person_as, resolve_space, tenant_slug_availability, tenants_by_id, tenants_by_slug,
+    tenants_without_creator,
 };
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
 use lorebay_types::RESERVED_WORDS;
@@ -1992,10 +1992,7 @@ async fn active_child_write(
 }
 
 async fn mixed_membership_removal(fixture: &Fixture, local: &str) -> anyhow::Result<()> {
-    use lorebay_core::{
-        NewSpace, SpaceRole, create_space_as_owner, delete_memberships_by_accounts, read_role,
-        resolve_space,
-    };
+    use lorebay_core::{NewSpace, SpaceRole, create_space_as_owner, read_role, resolve_space};
     create(fixture, SECOND_TENANT_ID, "Other", "other-org").await?;
     let mut foreign = fixture.person.clone();
     foreign.tenant_id = SECOND_TENANT_ID.into();
@@ -2009,12 +2006,15 @@ async fn mixed_membership_removal(fixture: &Fixture, local: &str) -> anyhow::Res
     .await?;
     let input = NewSpace::new("Other".into(), "Work".into(), None)?;
     let space = create_space_as_owner(&fixture.state, &foreign, input).await?;
-    let ids = [local.to_owned(), foreign.person_id.clone()];
+    let foreign_missing = fixture
+        .state
+        .run_write(async |write| remove_person(write, TENANT_ID, &foreign.person_id).await)
+        .await;
+    assert!(matches!(foreign_missing, Err(error) if error.code() == "person.not_found"));
     fixture
         .state
         .run_write::<_, anyhow::Error>(async |write| {
             remove_person(write, TENANT_ID, local).await?;
-            delete_memberships_by_accounts(write, TENANT_ID, &ids).await?;
             Ok(())
         })
         .await?;
@@ -2127,11 +2127,7 @@ async fn add_member_removal_race(fixture: &Fixture) -> anyhow::Result<()> {
         )
         .await?;
         let removed = state
-            .run_write(async |write| {
-                let person = remove_person(write, TENANT_ID, &bob).await?;
-                delete_memberships_by_accounts(write, TENANT_ID, from_ref(&bob)).await?;
-                Ok::<_, anyhow::Error>(person)
-            })
+            .run_write(async |write| remove_person(write, TENANT_ID, &bob).await)
             .await?;
         (addition, removed, false)
     };
@@ -2173,11 +2169,7 @@ async fn postgres_add_removal_race(
     let removing_id = bob.to_owned();
     let mut removing = tokio::spawn(async move {
         second
-            .run_write(async |write| {
-                let person = remove_person(write, TENANT_ID, &removing_id).await?;
-                delete_memberships_by_accounts(write, TENANT_ID, from_ref(&removing_id)).await?;
-                Ok::<_, anyhow::Error>(person)
-            })
+            .run_write(async |write| remove_person(write, TENANT_ID, &removing_id).await)
             .await
     });
     let pid = next_pid(&mut pid).await;

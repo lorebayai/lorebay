@@ -106,12 +106,10 @@ pub(super) enum SpaceRequestAssignment {
 
 #[derive(DeriveIden)]
 pub(super) enum SpaceRequestRotation {
-    CreatedAt,
     LastJoinedAt,
     LastPersonId,
     SpaceId,
     Table,
-    UpdatedAt,
 }
 
 #[derive(DeriveIden)]

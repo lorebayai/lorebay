@@ -1,4 +1,3 @@
-use sea_orm::sea_query::LockType;
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -9,7 +8,7 @@ use crate::entity::{
 };
 use crate::operation::object_refs;
 use crate::repository::{
-    MemberRepository, PersonRepository, PersonRequestRepository, RequestAssignmentRepository,
+    MemberRepository, PersonRequestRepository, RequestAssignmentRepository,
     RequestRotationRepository, TaskRepository,
 };
 use crate::{Caller, Write, WriteOperation};
@@ -31,11 +30,6 @@ pub(super) async fn lock_request_space(
     lock_tenant_for_write(write.transaction(), &caller.tenant_id)
         .await
         .map_err(SpaceAccessError::from)?;
-    PersonRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .lock_people(&caller.tenant_id, LockType::Share)
-        .await?;
     MemberRepository::builder()
         .connection(write.transaction())
         .build()
@@ -61,7 +55,6 @@ pub(super) async fn next_leads(
     let Some(previous) = leads.last() else {
         return Ok(vec![None; count]);
     };
-    let now = stored_time(now_millis()?)?;
     let rotation = RequestRotationRepository::builder()
         .connection(transaction)
         .build();
@@ -71,8 +64,6 @@ pub(super) async fn next_leads(
             space_id: Set(space),
             last_joined_at: Set(previous.created_at),
             last_person_id: Set(previous.account_id),
-            created_at: Set(now),
-            updated_at: Set(now),
         })
         .await?;
     let cursor = rotation
@@ -92,7 +83,6 @@ pub(super) async fn next_leads(
     let mut cursor = cursor.into_active_model();
     cursor.last_joined_at = Set(last.created_at);
     cursor.last_person_id = Set(last.account_id);
-    cursor.updated_at = Set(now);
     rotation.update(cursor).await?;
     Ok(selected
         .iter()
@@ -120,14 +110,14 @@ pub(crate) async fn pass_ineligible_requests(
     write: &mut Write<'_>,
     tenant: &str,
     spaces: &[Uuid],
-    cause: &str,
-    removing_lead: Option<Uuid>,
+    person: Uuid,
+    (cause, removing_lead): (&str, Option<Uuid>),
 ) -> anyhow::Result<()> {
     let transaction = write.transaction();
     let mut handoffs = Vec::new();
     let mut changes = Vec::new();
     let mut assignments = Vec::new();
-    let (pending, rosters) = pending_rosters(transaction, tenant, spaces).await?;
+    let (pending, rosters) = pending_rosters(transaction, tenant, spaces, person).await?;
     let requests = PersonRequestRepository::builder()
         .connection(transaction)
         .build();
@@ -135,7 +125,7 @@ pub(crate) async fn pass_ineligible_requests(
         let roster = rosters
             .get(&row.space_id)
             .ok_or_else(|| anyhow::anyhow!("Space roster is missing"))?;
-        if row.status != "pending" || eligible(&row, roster) {
+        if row.status != "pending" || row.waits_on != Some(person) || eligible(&row, roster) {
             continue;
         }
         let successor = removing_lead.or_else(|| {
@@ -185,12 +175,16 @@ async fn pending_rosters(
     transaction: &DatabaseTransaction,
     tenant: &str,
     spaces: &[Uuid],
+    person: Uuid,
 ) -> anyhow::Result<(Vec<space_person_request::Model>, SpaceRosters)> {
     let members = MemberRepository::builder().connection(transaction).build();
     let requests = PersonRequestRepository::builder()
         .connection(transaction)
         .build();
-    let pending = requests.pending_in_spaces(spaces).await?;
+    let pending = requests.pending_waiting_on(spaces, person).await?;
+    if pending.is_empty() {
+        return Ok((Vec::new(), HashMap::new()));
+    }
     let mut rosters: SpaceRosters = spaces.iter().map(|space| (*space, Vec::new())).collect();
     for member in members.active_in_spaces(tenant, spaces).await? {
         rosters.entry(member.space_id).or_default().push(member);

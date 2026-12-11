@@ -137,9 +137,9 @@ that depends on a crate under `libs/rust/` can observe.
   free their paths. Requests wait on one lead chosen in turn and pass on
   within membership and departure writes.
 - **Breaking:** request revision requires `proposal_id`; Knowledge decisions
-  take a child UUID or an entry K-key with one open proposal. CLI request
-  revision takes `--proposal-id`, and approve/reject take proposal targets.
-  Request reads and cards show their children and assignment history.
+  take a proposal UUID. CLI request revision takes `--proposal-id`, and
+  approve/reject take proposal targets. Request reads and cards show their
+  children and assignment history.
 - Last-Owner org departure promotes active Admins, otherwise active first
   takers or fallback takers, before passing waiting requests on. Multiple
   Owners can manage Owner membership while retaining an Owner.

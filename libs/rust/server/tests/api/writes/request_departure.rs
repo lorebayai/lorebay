@@ -50,9 +50,9 @@ async fn users_file_departure_promotes_admins_and_passes_requests_before_next_re
     .await;
     assert_eq!(passed["waits_on"]["name"], "bob");
     assert_eq!(passed["status"], "pending");
-    assert_eq!(passed["assignments"].as_array().unwrap().len(), 2);
-    assert_eq!(passed["assignments"][1]["from"]["name"], "alice");
-    assert_eq!(passed["assignments"][1]["cause"], "person_removed");
+    assert_eq!(passed["assignments"].as_array().unwrap().len(), 1);
+    assert_eq!(passed["assignments"][0]["from"]["name"], "alice");
+    assert_eq!(passed["assignments"][0]["cause"], "person_removed");
     assert_eq!(passed["proposals"][0]["id"], request["proposals"][0]["id"]);
     assert_request_decidable(&router, &bob, &base, &passed).await;
     fixture.close().await;

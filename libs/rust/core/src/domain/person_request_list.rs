@@ -31,7 +31,6 @@ pub struct PersonRequestEntry {
     pub kind: String,
     pub id: String,
     pub key: String,
-    pub path: String,
     pub title: String,
     pub version: Option<i64>,
 }
@@ -285,7 +284,6 @@ impl RequestProjection<'_> {
                 kind: "entry".to_owned(),
                 id: entry.id.to_string(),
                 key: format_key(KeyKind::Knowledge, entry.number),
-                path: entry.name.clone(),
                 title: entry.name.clone(),
                 version: entry.latest_version,
             },

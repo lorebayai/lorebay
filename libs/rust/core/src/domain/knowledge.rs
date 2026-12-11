@@ -46,10 +46,8 @@ pub struct KnowledgeEntry {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum KnowledgeEntryState {
-    Declined,
     InForce,
     Proposed,
-    Removed,
 }
 
 impl TryFrom<&str> for KnowledgeVersionKind {
@@ -293,11 +291,7 @@ pub(super) async fn named_entry(
         name: entry.name,
         version: Some(version.version),
         kind: Some(kind),
-        state: if entry.deleted_at.is_some() {
-            KnowledgeEntryState::Removed
-        } else {
-            KnowledgeEntryState::InForce
-        },
+        state: KnowledgeEntryState::InForce,
         summary: version.summary,
         content: version.content,
         applied_by: Some(applied_by),
@@ -528,7 +522,7 @@ async fn entry_in_space(
         return Err(KnowledgeError::NotFound);
     }
     if entry.latest_version.is_none() {
-        if caller.agent_name.is_some() {
+        if entry.deleted_at.is_some() || caller.agent_name.is_some() {
             return Err(KnowledgeError::NotFound);
         }
         return Ok(KnowledgeEntry {
@@ -537,11 +531,7 @@ async fn entry_in_space(
             name: entry.name,
             version: None,
             kind: None,
-            state: if entry.deleted_at.is_some() {
-                KnowledgeEntryState::Declined
-            } else {
-                KnowledgeEntryState::Proposed
-            },
+            state: KnowledgeEntryState::Proposed,
             summary: None,
             content: None,
             applied_by: None,

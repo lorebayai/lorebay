@@ -5,7 +5,6 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::domain::key::{ItemRef, KeyKind};
 use crate::domain::stored::stored_id;
 use crate::entity::{space_knowledge as entry, space_knowledge_proposal as proposal};
 
@@ -34,31 +33,6 @@ impl<C: ConnectionTrait> KnowledgeProposalRepository<'_, C> {
             .order_by_asc(proposal::Column::CreatedAt)
             .order_by_asc(proposal::Column::Id)
             .find_also_related(entry::Entity)
-            .all(self.connection)
-            .await
-    }
-    pub async fn candidates(
-        &self,
-        space: &str,
-        selector: &str,
-    ) -> Result<Vec<proposal::Model>, DbErr> {
-        let query = proposal::Entity::find().filter(proposal::Column::SpaceId.eq(stored_id(space)));
-        if let Some(id) = stored_id(selector) {
-            return query
-                .filter(proposal::Column::Id.eq(id))
-                .all(self.connection)
-                .await;
-        }
-        let Some(condition) = ItemRef::parse(KeyKind::Knowledge, selector)
-            .condition(entry::Column::Number, entry::Column::Id)
-        else {
-            return Ok(Vec::new());
-        };
-        query
-            .inner_join(entry::Entity)
-            .filter(condition)
-            .filter(proposal::Column::Status.eq("pending"))
-            .limit(2)
             .all(self.connection)
             .await
     }

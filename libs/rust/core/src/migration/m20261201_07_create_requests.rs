@@ -36,15 +36,6 @@ impl MigrationTrait for Migration {
                 [SpaceKnowledgeProposal::RequestId],
             ),
             index(
-                "space_knowledge_proposal_entry_status",
-                SpaceKnowledgeProposal::Table,
-                [
-                    SpaceKnowledgeProposal::SpaceId,
-                    SpaceKnowledgeProposal::KnowledgeId,
-                    SpaceKnowledgeProposal::Status,
-                ],
-            ),
-            index(
                 "space_request_assignment_request",
                 SpaceRequestAssignment::Table,
                 [SpaceRequestAssignment::RequestId],
@@ -133,7 +124,6 @@ fn assignment() -> TableCreateStatement {
         .col(text(SpaceRequestAssignment::Cause))
         .col(timestamp_with_time_zone(SpaceRequestAssignment::CreatedAt))
         .check(Expr::col(SpaceRequestAssignment::Cause).is_in([
-            "opened",
             "role_changed",
             "member_removed",
             "member_left",
@@ -157,8 +147,6 @@ fn rotation() -> TableCreateStatement {
         .col(uuid(SpaceRequestRotation::SpaceId).primary_key())
         .col(timestamp_with_time_zone(SpaceRequestRotation::LastJoinedAt))
         .col(uuid(SpaceRequestRotation::LastPersonId))
-        .col(timestamp_with_time_zone(SpaceRequestRotation::CreatedAt))
-        .col(timestamp_with_time_zone(SpaceRequestRotation::UpdatedAt))
         .foreign_key(
             ForeignKey::create()
                 .from(SpaceRequestRotation::Table, SpaceRequestRotation::SpaceId)

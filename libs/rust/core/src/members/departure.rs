@@ -1,10 +1,10 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use sea_orm::Set;
 use uuid::Uuid;
 
 use crate::domain::request_routing::pass_ineligible_requests;
-use crate::domain::stored::stored_time;
+use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::{member, space_person};
 use crate::operation::object_refs;
 use crate::repository::{MemberRepository, PersonRepository};
@@ -40,14 +40,14 @@ pub(crate) async fn depart_memberships(
             .iter()
             .filter(|member| member.space_id == departing.space_id)
             .collect();
-        let successors = successor_people(&roster, &people, departing.account_id);
-        if successors.is_none() {
+        let Some(successors) = successor_people(&roster, &people, departing.account_id) else {
             continue;
-        }
-        let successors = successors.unwrap_or_default();
-        for successor in successors {
-            promotions.push((departing.space_id, successor));
-        }
+        };
+        promotions.extend(
+            successors
+                .into_iter()
+                .map(|successor| (departing.space_id, successor)),
+        );
     }
     assign_owners(write, tenant, &promotions, &roster).await?;
     MemberRepository::builder()
@@ -55,7 +55,14 @@ pub(crate) async fn depart_memberships(
         .build()
         .delete_by_accounts(&[person.to_owned()])
         .await?;
-    pass_ineligible_requests(write, tenant, &spaces, cause, None).await
+    pass_ineligible_requests(
+        write,
+        tenant,
+        &spaces,
+        require_stored_id(person)?,
+        (cause, None),
+    )
+    .await
 }
 
 async fn assign_owners(
@@ -68,18 +75,11 @@ async fn assign_owners(
         .iter()
         .map(|member| ((member.space_id, member.account_id), member))
         .collect();
-    let mut seen = BTreeSet::new();
     let mut existing = Vec::new();
     let mut additions = Vec::new();
     let mut records = Vec::new();
     for &(space, person) in promotions {
-        if !seen.insert((space, person)) {
-            continue;
-        }
         let operation = if let Some(member) = roster.get(&(space, person)) {
-            if member.role == "owner" {
-                continue;
-            }
             existing.push(member.id);
             WriteOperation::ChangeMember
         } else {

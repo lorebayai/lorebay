@@ -52,10 +52,7 @@ pub async fn request_arrivals(
                 .for_requests(&ids)
                 .await?;
             let mut latest = HashMap::new();
-            for assignment in assignments
-                .into_iter()
-                .filter(|assignment| assignment.from_person_id.is_some())
-            {
+            for assignment in assignments {
                 latest.insert(assignment.request_id, assignment);
             }
             let names = people_names(
@@ -96,13 +93,7 @@ fn arrival(
         .map(|id| named_person(names, id))
         .transpose()?;
     let key = format_key(KeyKind::Request, request.number);
-    let words = passing_words(
-        &key,
-        from.as_ref(),
-        waits_on.as_ref(),
-        &assignment.cause,
-        &request.status,
-    );
+    let words = passing_words(&key, from.as_ref(), waits_on.as_ref(), &assignment.cause);
     Ok(RequestArrival {
         id: assignment.id.to_string(),
         kind: "handoff".to_owned(),
@@ -119,7 +110,6 @@ fn passing_words(
     from: Option<&PersonRequestPerson>,
     to: Option<&PersonRequestPerson>,
     cause: &str,
-    state: &str,
 ) -> String {
     let previous = from.map_or("the previous waiter", |person| person.name.as_str());
     let reason = match cause {
@@ -130,17 +120,14 @@ fn passing_words(
         "person_left" => "they left the org",
         _ => cause,
     };
-    let mut words = if let Some(person) = to {
-        format!("{key} passed to {} from {previous}: {reason}.", person.name)
+    if let Some(person) = to {
+        format!(
+            "{key} passed to {} from {previous}: {reason}. It now waits on {}.",
+            person.name, person.name
+        )
     } else {
-        format!("{key} is unassigned after {previous}'s departure: no Owner remains.")
-    };
-    if state == "resolved" {
-        words.push_str(" The request has since resolved.");
-    } else if let Some(person) = to {
-        words.push_str(&format!(" It now waits on {}.", person.name));
-    } else {
-        words.push_str(" Its proposals stay open.");
+        format!(
+            "{key} is unassigned after {previous}'s departure: no Owner remains. Its proposals stay open."
+        )
     }
-    words
 }

@@ -109,10 +109,18 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .one(self.connection)
             .await
     }
-    pub async fn pending_in_spaces(&self, spaces: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+    pub async fn pending_waiting_on(
+        &self,
+        spaces: &[Uuid],
+        person: Uuid,
+    ) -> Result<Vec<Model>, DbErr> {
+        if spaces.is_empty() {
+            return Ok(Vec::new());
+        }
         Entity::find()
             .filter(Column::SpaceId.is_in(spaces.iter().copied()))
             .filter(Column::Status.eq("pending"))
+            .filter(Column::WaitsOn.eq(person))
             .order_by_asc(Column::Id)
             .all(self.connection)
             .await
@@ -184,6 +192,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .filter(Column::RequestedBy.eq(stored_id(person)))
             .filter(Column::RequestedBy.in_subquery(active))
             .filter(Column::RequesterAgentName.eq(agent))
+            .filter(Column::Status.eq("pending"))
             .filter(Column::SpaceId.in_subquery(accessible))
             .all(self.connection)
             .await

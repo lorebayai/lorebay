@@ -30,9 +30,24 @@ pub const FILE_VERSION_DELETED: EventKind = EventKind {
     name: "file.version_deleted",
     version: 1,
 };
+/// `ApprovePersonRequest` while other proposals keep the parent open.
+pub const KNOWLEDGE_APPROVED: EventKind = EventKind {
+    name: "knowledge.approved",
+    version: 1,
+};
+/// `RejectPersonRequest` while other proposals keep the parent open.
+pub const KNOWLEDGE_DECLINED: EventKind = EventKind {
+    name: "knowledge.declined",
+    version: 1,
+};
 /// `ChangeKnowledgeEntry`.
 pub const KNOWLEDGE_EDITED: EventKind = EventKind {
     name: "knowledge.edited",
+    version: 1,
+};
+/// `SubmitPersonRequest`: proposals appended to an already open parent.
+pub const KNOWLEDGE_PROPOSED: EventKind = EventKind {
+    name: "knowledge.proposed",
     version: 1,
 };
 /// `DeleteKnowledgeEntry`.
@@ -88,16 +103,6 @@ pub const PERSON_GRANTS_CHANGED: EventKind = EventKind {
 /// Automatic membership or person departure passes an open request on, with its actual before and after assignees.
 pub const REQUEST_PASSED_ON: EventKind = EventKind {
     name: "request.passed_on",
-    version: 1,
-};
-/// `SubmitPersonRequest`: children appended to an already open parent.
-pub const REQUEST_PROPOSALS_ADDED: EventKind = EventKind {
-    name: "request.proposals_added",
-    version: 1,
-};
-/// A child decision while other proposals keep the parent open.
-pub const REQUEST_PROPOSAL_DECIDED: EventKind = EventKind {
-    name: "request.proposal_decided",
     version: 1,
 };
 /// `SubmitPersonRequest`.
@@ -188,7 +193,10 @@ const CORE_KINDS: &[EventKind] = &[
     FILE_STORE_ENDED,
     FILE_UPLOADED,
     FILE_VERSION_DELETED,
+    KNOWLEDGE_APPROVED,
+    KNOWLEDGE_DECLINED,
     KNOWLEDGE_EDITED,
+    KNOWLEDGE_PROPOSED,
     KNOWLEDGE_REMOVED,
     KNOWLEDGE_RESTORED,
     KNOWLEDGE_WRITTEN,
@@ -201,8 +209,6 @@ const CORE_KINDS: &[EventKind] = &[
     PERSON_REMOVED,
     REQUEST_CREATED,
     REQUEST_PASSED_ON,
-    REQUEST_PROPOSALS_ADDED,
-    REQUEST_PROPOSAL_DECIDED,
     REQUEST_RESOLVED,
     REQUEST_REVISED,
     SPACE_CHANGED,
@@ -284,20 +290,10 @@ pub(crate) async fn append_write_events(
 ) -> Result<()> {
     let mut events = Vec::with_capacity(records.len());
     for record in records {
-        let (operation, Some(kind)) = wire(record.operation) else {
+        let (operation, Some(default_kind)) = wire(record.operation) else {
             continue;
         };
-        let kind = if kind == REQUEST_CREATED
-            && record.metadata.get("request_opened") == Some(&Value::Bool(false))
-        {
-            REQUEST_PROPOSALS_ADDED
-        } else if kind == REQUEST_RESOLVED
-            && record.metadata.get("request_resolved") == Some(&Value::Bool(false))
-        {
-            REQUEST_PROPOSAL_DECIDED
-        } else {
-            kind
-        };
+        let kind = record.event_kind.unwrap_or(default_kind);
         let Some(mut event) = write_event(record, operation, kind)? else {
             continue;
         };

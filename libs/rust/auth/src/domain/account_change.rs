@@ -320,7 +320,7 @@ async fn run_tenant_write(
                 change_person(write, tenant_id, &person_id_str, details).await?;
             } else {
                 let person = remove_person(write, tenant_id, &person_id_str).await?;
-                remove_credentials(write, &person, account.id).await?;
+                remove_credentials(write.transaction(), &person, account.id).await?;
             }
             Ok::<_, anyhow::Error>(())
         })

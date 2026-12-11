@@ -1,6 +1,5 @@
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, IntoActiveModel};
 use serde::Serialize;
-use std::collections::BTreeMap;
 use std::slice::from_ref;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -12,10 +11,11 @@ use crate::entity::{
     space, space_knowledge as entry, space_knowledge_proposal as proposal,
     space_person_request as person_request, space_task,
 };
+use crate::events::KNOWLEDGE_PROPOSED;
 use crate::operation::{OperationAccess, object_refs};
 use crate::repository::{
-    KnowledgeProposalRepository, KnowledgeRepository, PersonRequestRepository,
-    RequestAssignmentRepository, SpaceRepository, TaskRepository,
+    KnowledgeProposalRepository, KnowledgeRepository, PersonRequestRepository, SpaceRepository,
+    TaskRepository,
 };
 use crate::{
     CallTarget, Caller, LibraryState, OperationHandle, Refs, TargetKind, Write, WriteOperation,
@@ -25,7 +25,7 @@ use super::id::{encode_task_id, primary_key};
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{ensure_name_available, insert_entry};
 use super::person_request_list::{PersonRequestListItem, RequestProjectionMode, project_requests};
-use super::request_routing::{assignment_model, lock_request_space, next_leads};
+use super::request_routing::{lock_request_space, next_leads};
 use super::space_access::{READ_ROLES, SpaceAccessError, WRITE_ROLES, check_space, tenant_space};
 use super::spaces::{SpaceIdentity, space_identity};
 use super::task_access::{TaskAction, check_task, resolve_task};
@@ -115,21 +115,7 @@ pub async fn read_person_request_by_id(
             caller,
             "get_request",
             CallTarget::Object(TargetKind::Request, request_id),
-            async |handle| {
-                handle
-                    .check_live_tenant(&caller.tenant_id)
-                    .await
-                    .map_err(SpaceAccessError::from)?;
-                let space = PersonRequestRepository::builder()
-                    .connection(handle.transaction())
-                    .build()
-                    .space_of(&caller.tenant_id, request_id)
-                    .await?
-                    .ok_or(PersonRequestError::NotFound)?;
-                request_in_space(handle, caller, &space.to_string(), ItemRef::Id(request_id))
-                    .await
-                    .map_err(unknown_request)
-            },
+            async |handle| read_request_in_tenant(handle, caller, request_id).await,
         )
         .await
 }
@@ -152,23 +138,30 @@ pub async fn read_person_request_by_proposal_id(
                     .by_id(proposal_id)
                     .await?
                     .ok_or(PersonRequestError::NotFound)?;
-                let space = PersonRequestRepository::builder()
-                    .connection(handle.transaction())
-                    .build()
-                    .space_of(&caller.tenant_id, &child.request_id.to_string())
-                    .await?
-                    .ok_or(PersonRequestError::NotFound)?;
-                request_in_space(
-                    handle,
-                    caller,
-                    &space.to_string(),
-                    ItemRef::Id(&child.request_id.to_string()),
-                )
-                .await
-                .map_err(unknown_request)
+                read_request_in_tenant(handle, caller, &child.request_id.to_string()).await
             },
         )
         .await
+}
+
+async fn read_request_in_tenant(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    request_id: &str,
+) -> Result<(PersonRequest, SpaceIdentity), PersonRequestError> {
+    handle
+        .check_live_tenant(&caller.tenant_id)
+        .await
+        .map_err(SpaceAccessError::from)?;
+    let space = PersonRequestRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .space_of(&caller.tenant_id, request_id)
+        .await?
+        .ok_or(PersonRequestError::NotFound)?;
+    request_in_space(handle, caller, &space.to_string(), ItemRef::Id(request_id))
+        .await
+        .map_err(unknown_request)
 }
 
 pub async fn submit_person_requests(
@@ -199,18 +192,22 @@ pub async fn submit_person_requests(
             .map(|proposal| proposal.id.to_string())
             .collect();
         let refs = submission_refs(write, caller, &parent, source).await?;
-        records.push((refs, submission_metadata(batch.opened, &ids)));
+        records.push((batch.opened, refs));
         rows.push(parent);
         selected.push(ids);
     }
     let results = project_submissions(write, caller, &rows, selected, task.as_ref()).await?;
-    for (refs, metadata) in records {
-        write.record_metadata(
-            WriteOperation::SubmitPersonRequest,
-            &caller.tenant_id,
-            refs,
-            metadata,
-        );
+    for (opened, refs) in records {
+        if opened {
+            write.record(WriteOperation::SubmitPersonRequest, &caller.tenant_id, refs);
+        } else {
+            write.record_kind(
+                WriteOperation::SubmitPersonRequest,
+                KNOWLEDGE_PROPOSED,
+                &caller.tenant_id,
+                refs,
+            );
+        }
     }
     Ok(results)
 }
@@ -247,11 +244,6 @@ async fn persist_batches(
         .filter(|batch| batch.opened)
         .map(|batch| batch.parent.clone().into_active_model())
         .collect();
-    let assignments = batches
-        .iter()
-        .filter(|batch| batch.opened)
-        .map(|batch| assignment_model(batch.parent.id, None, batch.parent.waits_on, "opened"))
-        .collect::<Result<Vec<_>, _>>()?;
     let proposals = batches
         .iter()
         .flat_map(|batch| &batch.proposals)
@@ -262,11 +254,6 @@ async fn persist_batches(
         .connection(transaction)
         .build()
         .insert_many(parents)
-        .await?;
-    RequestAssignmentRepository::builder()
-        .connection(transaction)
-        .build()
-        .insert_many(assignments)
         .await?;
     KnowledgeProposalRepository::builder()
         .connection(transaction)
@@ -654,14 +641,6 @@ struct PreparedBatch {
     parent: person_request::Model,
     proposals: Vec<proposal::Model>,
     opened: bool,
-}
-
-fn submission_metadata(opened: bool, ids: &[String]) -> BTreeMap<String, serde_json::Value> {
-    [
-        ("request_opened".to_owned(), serde_json::json!(opened)),
-        ("proposal_ids".to_owned(), serde_json::json!(ids)),
-    ]
-    .into()
 }
 
 async fn submission_refs(

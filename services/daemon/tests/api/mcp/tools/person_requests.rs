@@ -265,7 +265,7 @@ async fn call_get_person_request_returns_rejection_reason() {
     assert_eq!(pending["space"], space);
     assert_eq!(
         pending["target"],
-        json!({"kind":"entry","id":guide["id"],"key":knowledge_key(1),"path":"Guide","title":"Guide","version":guide["version"]})
+        json!({"kind":"entry","id":guide["id"],"key":knowledge_key(1),"title":"Guide","version":guide["version"]})
     );
     assert!(pending["created_at"].as_i64().unwrap() > 0);
     person_requests::change_entry(

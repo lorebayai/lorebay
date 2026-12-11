@@ -335,7 +335,7 @@ async fn list_person_requests_shows_target_and_proposed_summary() {
     let row = &page["items"][0];
     assert_eq!(
         row["target"],
-        json!({"kind":"entry","id":guide["id"],"key":knowledge_key(1),"path":"Guide","title":"Guide","version":guide["version"]})
+        json!({"kind":"entry","id":guide["id"],"key":knowledge_key(1),"title":"Guide","version":guide["version"]})
     );
     assert_eq!(row["proposals"][0]["new_name"], "Renamed");
     assert_eq!(row["proposals"][0]["new_summary"], "Proposed summary");
@@ -536,10 +536,19 @@ async fn pending_create_reserves_name_until_declined() {
     let replacement = seed(&server, &owner, "GUIDE").await;
     assert_ne!(replacement["id"], proposed["target"]["id"]);
     assert_eq!(replacement["key"], knowledge_key(2));
-    assert_eq!(
-        entry(&server, &owner, &knowledge_key(1)).await["state"],
-        "declined"
-    );
+    assert_problem(
+        request(
+            &server,
+            &owner,
+            Method::GET,
+            &format!("{}/{}", knowledge_path(), knowledge_key(1)),
+            Value::Null,
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
     server.stop().await;
 }
 
@@ -557,7 +566,7 @@ async fn approve_person_request_creates_entry_that_agents_can_read() {
     let guide = entry(&server, &owner, &knowledge_key(1)).await;
     assert_eq!(
         approved["target"],
-        json!({"kind":"entry","id":guide["id"],"key":knowledge_key(1),"path":"Guide","title":"Guide","version":guide["version"]})
+        json!({"kind":"entry","id":guide["id"],"key":knowledge_key(1),"title":"Guide","version":guide["version"]})
     );
     assert_eq!(
         entry(&server, &agent, &knowledge_key(1)).await["content"],

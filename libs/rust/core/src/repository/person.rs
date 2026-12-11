@@ -17,16 +17,6 @@ pub(crate) struct PersonRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> PersonRepository<'_, C> {
-    pub async fn lock_people(&self, tenant: &str, mode: LockType) -> Result<Vec<Model>, DbErr> {
-        let mut query = Entity::find()
-            .filter(Column::TenantId.eq(stored_id(tenant)))
-            .order_by_asc(Column::Id);
-        if self.connection.get_database_backend() == DbBackend::Postgres {
-            query = query.lock(mode);
-        }
-        query.all(self.connection).await
-    }
-
     pub async fn all(&self, tenant: &str) -> Result<Vec<Model>, DbErr> {
         Entity::find()
             .filter(Column::TenantId.eq(stored_id(tenant)))

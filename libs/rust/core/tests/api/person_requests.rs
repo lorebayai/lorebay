@@ -20,9 +20,10 @@ use super::helpers::{
 async fn approve_person_request_decides_once_when_approved_concurrently() {
     with_postgres(async |fixture| {
         fixture.space().await;
-        submit(&fixture.state, &fixture.person, "Guide")
+        let submitted = submit(&fixture.state, &fixture.person, "Guide")
             .await
             .unwrap();
+        let proposal = submitted.proposal_ids[0].clone();
         let held = Pause::default();
         let records = Records::default();
         let first = fixture.state_with(Gates {
@@ -31,7 +32,10 @@ async fn approve_person_request_decides_once_when_approved_concurrently() {
             ..Gates::default()
         });
         let person = fixture.person.clone();
-        let approval = tokio::spawn(async move { approve(&first, &person).await });
+        let approval = {
+            let proposal = proposal.clone();
+            tokio::spawn(async move { approve(&first, &person, &proposal).await })
+        };
         held.reached().await;
         let (report_pid, mut pid) = mpsc::unbounded_channel();
         let second = fixture.state_with(Gates {
@@ -39,7 +43,7 @@ async fn approve_person_request_decides_once_when_approved_concurrently() {
             ..Gates::default()
         });
         let person = fixture.person.clone();
-        let concurrent = tokio::spawn(async move { approve(&second, &person).await });
+        let concurrent = tokio::spawn(async move { approve(&second, &person, &proposal).await });
         fixture.wait_for_lock(next_pid(&mut pid).await).await;
         held.release();
         assert_eq!(
@@ -78,7 +82,7 @@ async fn approve_person_request_decides_once_when_approved_concurrently() {
 async fn approve_person_request_refuses_outdated_request_when_entry_changes_concurrently() {
     with_postgres(async |fixture| {
         fixture.space().await;
-        prepare_change(&fixture.state, &fixture.person)
+        let proposal = prepare_change(&fixture.state, &fixture.person)
             .await
             .unwrap();
         let held = Pause::default();
@@ -97,7 +101,7 @@ async fn approve_person_request_refuses_outdated_request_when_entry_changes_conc
             ..Gates::default()
         });
         let person = fixture.person.clone();
-        let approval = tokio::spawn(async move { approve(&second, &person).await });
+        let approval = tokio::spawn(async move { approve(&second, &person, &proposal).await });
         fixture.wait_for_lock(next_pid(&mut pid).await).await;
         held.release();
         assert_eq!(changing.await.unwrap().unwrap().version, Some(2));
@@ -200,15 +204,19 @@ async fn submit(
 async fn approve(
     state: &LibraryState,
     caller: &Caller,
+    proposal_id: &str,
 ) -> Result<PersonRequest, PersonRequestError> {
-    decide(state, caller, "K-1", 1).await
+    decide(state, caller, proposal_id, 1).await
 }
 
 fn target() -> Result<KnowledgeTarget, KnowledgeInputError> {
     KnowledgeTarget::new(None, Some("K-1".to_owned()))
 }
 
-async fn prepare_change(state: &LibraryState, caller: &Caller) -> Result<(), PersonRequestError> {
+async fn prepare_change(
+    state: &LibraryState,
+    caller: &Caller,
+) -> Result<String, PersonRequestError> {
     let input = NewKnowledgeEntry::new(
         "Guide".to_owned(),
         "Initial".to_owned(),
@@ -221,12 +229,12 @@ async fn prepare_change(state: &LibraryState, caller: &Caller) -> Result<(), Per
         target()?,
         KnowledgeChanges::new(None, None, Some("Proposed".to_owned()))?,
     );
-    state
+    let submitted = state
         .run_write(async |write| {
             submit_person_request(write, caller, PersonRequestSource::Space(SPACE), content).await
         })
         .await?;
-    Ok(())
+    Ok(submitted.proposal_ids[0].clone())
 }
 
 async fn change(state: &LibraryState, caller: &Caller) -> Result<KnowledgeEntry, KnowledgeError> {
@@ -298,10 +306,12 @@ async fn submit_many(
 async fn approve_person_request_keeps_real_changed_refs_for_repeated_deletion_sqlite() {
     with_sqlite(async |fixture, _| {
         fixture.space().await;
-        submit(&fixture.state, &fixture.person, "Guide")
+        let submitted = submit(&fixture.state, &fixture.person, "Guide")
             .await
             .unwrap();
-        approve(&fixture.state, &fixture.person).await.unwrap();
+        approve(&fixture.state, &fixture.person, &submitted.proposal_ids[0])
+            .await
+            .unwrap();
         repeated_deletion(fixture).await;
     })
     .await;
