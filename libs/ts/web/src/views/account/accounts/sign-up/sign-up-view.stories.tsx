@@ -340,7 +340,7 @@ export const ChallengeRecovered: Story = {
 function ResendChallengeStory({ state }: { state: AuthChallenge["state"] }) {
   return (
     <SignInConfirmationSentView
-      email="maya@example.com"
+      email={signUpChallengeDraft().email}
       challenge={{ state, onRetry: action("Retry security check") }}
       resend={{ onResend: action("Send it again") }}
     />
