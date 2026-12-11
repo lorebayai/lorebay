@@ -164,7 +164,7 @@ async fn decision_person_request(
         .candidates(&space.space.id.to_string(), selector)
         .await?;
     if candidates.len() > 1 {
-        return Err(PersonRequestError::InvalidFilter);
+        return Err(PersonRequestError::AmbiguousProposal);
     }
     let observed = candidates.first().ok_or(PersonRequestError::NotFound)?;
     lock_parent_child(

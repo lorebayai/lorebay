@@ -29,6 +29,37 @@ impl MigrationTrait for Migration {
                 ],
             ))
             .await?;
+        for definition in [
+            index(
+                "space_knowledge_proposal_request",
+                SpaceKnowledgeProposal::Table,
+                [SpaceKnowledgeProposal::RequestId],
+            ),
+            index(
+                "space_knowledge_proposal_entry_status",
+                SpaceKnowledgeProposal::Table,
+                [
+                    SpaceKnowledgeProposal::SpaceId,
+                    SpaceKnowledgeProposal::KnowledgeId,
+                    SpaceKnowledgeProposal::Status,
+                ],
+            ),
+            index(
+                "space_request_assignment_request",
+                SpaceRequestAssignment::Table,
+                [SpaceRequestAssignment::RequestId],
+            ),
+            index(
+                "space_person_request_asking_agent",
+                SpacePersonRequest::Table,
+                [
+                    SpacePersonRequest::RequestedBy,
+                    SpacePersonRequest::RequesterAgentName,
+                ],
+            ),
+        ] {
+            manager.create_index(definition).await?;
+        }
         Ok(())
     }
 }

@@ -246,6 +246,7 @@ pub async fn roll_back_knowledge_entry(
         .build()
         .target(&space_id, &target.target, true)
         .await?
+        .filter(|entry| entry.latest_version.is_some())
         .ok_or(KnowledgeError::NotFound)?;
     check_version(&entry, target.version)?;
     let source = KnowledgeVersionRepository::builder()
@@ -491,7 +492,7 @@ async fn locked_entry(
         .build()
         .target(space, target, true)
         .await?
-        .filter(|entry| entry.deleted_at.is_none())
+        .filter(|entry| entry.deleted_at.is_none() && entry.latest_version.is_some())
         .ok_or(KnowledgeError::NotFound)
 }
 

@@ -512,7 +512,8 @@ that depends on a crate under `libs/rust/` can observe.
   their IDs. `release_tenant_slug_reservations` supports Auth's completion.
 - **Breaking:** Core separates `PersonRequest` parents from
   `KnowledgeProposal` children and exposes batch submission. Revision takes
-  a parent and child; decision takes a child. Knowledge answers use optional
+  a parent and child; decision takes a child. Ambiguous entry keys are
+  rejected as proposal selectors. Knowledge answers use optional
   version, kind and application fields for proposed and declined identities.
 - **Breaking:** host-only `change_person_grants` persists `takes_ownerless`
   and records each operation's before/after grants. Person reads include

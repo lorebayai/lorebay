@@ -139,10 +139,15 @@ pub fn assert_person_request_fields(output: &Output, request: &Value, target: &s
         ("Requested by", "requested_by"),
         ("Source task", "from_task_key"),
         ("Created at", "created_at"),
+        ("Decided by", "decided_by"),
+        ("Decided at", "decided_at"),
     ]
     .into_iter()
     .map(|(label, field)| (label, field, request))
     .collect::<Vec<_>>();
+    for assignment in request["assignments"].as_array().unwrap() {
+        fields.push(("Assignment", "assignment", assignment));
+    }
     for child in request["proposals"].as_array().unwrap() {
         assert!(
             format!(
@@ -186,6 +191,13 @@ pub fn assert_person_request_fields(output: &Output, request: &Value, target: &s
 
 fn expected_field(record: &Value, field: &str) -> String {
     let value = match (field, &record[field]) {
+        ("assignment", _) => format!(
+            "{} -> {}: {} at {}",
+            record["from"]["name"].as_str().unwrap_or("Unassigned"),
+            record["to"]["name"].as_str().unwrap_or("Unassigned"),
+            record["cause"].as_str().unwrap(),
+            record["at"].as_str().unwrap()
+        ),
         ("target", _) => format!(
             "{} {}",
             record["target"]["key"].as_str().unwrap(),

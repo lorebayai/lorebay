@@ -16,6 +16,15 @@ impl<C: ConnectionTrait> RequestAssignmentRepository<'_, C> {
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.insert(self.connection).await
     }
+    pub async fn insert_many(&self, models: Vec<ActiveModel>) -> Result<(), DbErr> {
+        if models.is_empty() {
+            return Ok(());
+        }
+        Entity::insert_many(models)
+            .exec_without_returning(self.connection)
+            .await?;
+        Ok(())
+    }
     pub async fn for_requests(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         Entity::find()
             .filter(Column::RequestId.is_in(ids.iter().copied()))

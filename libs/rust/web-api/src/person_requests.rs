@@ -237,7 +237,8 @@ pub(crate) struct SubmittedResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     task_title: Option<String>,
 }
-#[derive(Clone, Debug, Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct SubmittedBatchResponse {
     requests: Vec<SubmittedResponse>,
 }
@@ -377,14 +378,14 @@ impl TryFrom<ListQuery> for PersonRequestFilters {
         let status = query
             .status
             .as_deref()
-            .map(PersonRequestStatus::try_from)
+            .map(|status| match status {
+                "pending" => Ok(PersonRequestStatus::Pending),
+                "resolved" => Ok(PersonRequestStatus::Resolved),
+                _ => Err(()),
+            })
             .transpose()
             .map_err(|_| {
-                ApiProblem::invalid(
-                    "status",
-                    "invalid",
-                    "Send `pending`, `approved` or `rejected`.",
-                )
+                ApiProblem::invalid("status", "invalid", "Send `pending` or `resolved`.")
             })?;
         Ok(Self::new(status, query.keyword)?)
     }

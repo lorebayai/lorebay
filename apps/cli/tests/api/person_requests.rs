@@ -32,12 +32,17 @@ async fn person_request_create_submits_pending_person_request() {
     for field in [
         "requester_agent_name",
         "from_task_key",
-        "base_version",
         "decided_by",
         "decided_at",
-        "reject_reason",
     ] {
-        assert_eq!(person_request[field], Value::Null, "{field}");
+        assert_eq!(person_request.get(field), Some(&Value::Null), "{field}");
+    }
+    for field in ["base_version", "reject_reason"] {
+        assert_eq!(
+            person_request["proposals"][0].get(field),
+            Some(&Value::Null),
+            "{field}"
+        );
     }
     assert!(
         person_request["created_at"]

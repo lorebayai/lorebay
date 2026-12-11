@@ -37,10 +37,16 @@ pub(crate) struct RosterAfter {
 
 impl<C: ConnectionTrait> MemberRepository<'_, C> {
     pub async fn lock_space(&self, space_id: &str) -> Result<(), DbErr> {
+        self.lock_spaces(&stored_id(space_id).into_iter().collect::<Vec<_>>())
+            .await
+    }
+
+    pub async fn lock_spaces(&self, spaces: &[Uuid]) -> Result<(), DbErr> {
         if self.connection.get_database_backend() == DbBackend::Postgres {
-            // Existing memberships serialize inserts and preserve the last Owner.
+            // Space IDs then membership IDs give all departure writers the same lock order.
             Entity::find()
-                .filter(Column::SpaceId.eq(stored_id(space_id)))
+                .filter(Column::SpaceId.is_in(spaces.iter().copied()))
+                .order_by_asc(Column::SpaceId)
                 .order_by_asc(Column::Id)
                 .lock_exclusive()
                 .all(self.connection)
@@ -62,6 +68,15 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
     }
 
     pub async fn active_in_space(&self, tenant: &str, space_id: &str) -> Result<Vec<Model>, DbErr> {
+        self.active_in_spaces(tenant, &stored_id(space_id).into_iter().collect::<Vec<_>>())
+            .await
+    }
+
+    pub async fn active_in_spaces(
+        &self,
+        tenant: &str,
+        spaces: &[Uuid],
+    ) -> Result<Vec<Model>, DbErr> {
         use crate::entity::space_person;
         let active = space_person::Entity::find()
             .select_only()
@@ -70,8 +85,9 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .filter(space_person::Column::RemovedAt.is_null())
             .into_query();
         Entity::find()
-            .filter(Column::SpaceId.eq(stored_id(space_id)))
+            .filter(Column::SpaceId.is_in(spaces.iter().copied()))
             .filter(Column::AccountId.in_subquery(active))
+            .order_by_asc(Column::SpaceId)
             .order_by_asc(Column::CreatedAt)
             .order_by_asc(Column::AccountId)
             .all(self.connection)

@@ -1,6 +1,7 @@
 use sea_orm::DbErr;
 use serde::Serialize;
 use thiserror::Error;
+use typed_builder::TypedBuilder;
 
 use super::{
     CallerError, KnowledgeChanges, KnowledgeError, KnowledgeInputError, KnowledgeTarget,
@@ -65,7 +66,8 @@ pub enum PersonRequestSource<'a> {
     WaitingTask(TaskTarget<'a>),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct PersonRequestRevision {
     pub proposal_id: String,
     pub changes: Option<KnowledgeChanges>,
@@ -123,6 +125,8 @@ impl PersonRequestRejection {
 pub enum PersonRequestError {
     #[error(transparent)]
     Access(#[from] SpaceAccessError),
+    #[error("Multiple open proposals target this entry; pass a proposal ID.")]
+    AmbiguousProposal,
     #[error(transparent)]
     Caller(#[from] CallerError),
     #[error(transparent)]
@@ -164,6 +168,7 @@ pub enum PersonRequestError {
 impl PersonRequestError {
     pub const fn code(&self) -> &'static str {
         match self {
+            Self::AmbiguousProposal => "person_request.ambiguous_proposal",
             Self::Access(error) => error.code(),
             Self::Caller(error) => error.code(),
             Self::Database(_) | Self::Internal(_) => "server.internal",

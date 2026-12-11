@@ -24,7 +24,7 @@ use crate::{
 use super::id::{encode_task_id, primary_key};
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{ensure_name_available, insert_entry};
-use super::person_request_list::{PersonRequestListItem, project_requests};
+use super::person_request_list::{PersonRequestListItem, RequestProjectionMode, project_requests};
 use super::request_routing::{lock_request_space, next_lead, record_assignment};
 use super::space_access::{READ_ROLES, SpaceAccessError, WRITE_ROLES, check_space, tenant_space};
 use super::spaces::{SpaceIdentity, space_identity};
@@ -188,7 +188,8 @@ pub async fn submit_person_requests(
     let task_id = task.as_ref().map(|task| task.id);
     let parents = submission_parents(write, caller, &space, task_id, contents.len()).await?;
     let entries = lock_targets(write.transaction(), &space, &contents).await?;
-    let mut results = Vec::new();
+    let mut rows = Vec::new();
+    let mut selected = Vec::new();
     let mut records = Vec::new();
     let mut contents = contents.into_iter();
     for parent in parents {
@@ -200,20 +201,11 @@ pub async fn submit_person_requests(
         let batch = contents.by_ref().take(count).collect();
         let (parent, ids, opened) = persist_batch(write, caller, parent, batch, &entries).await?;
         let refs = submission_refs(write, caller, &parent, source).await?;
-        let result = person_request_result(
-            caller,
-            write.handle(),
-            &space,
-            ItemRef::Id(&parent.id.to_string()),
-        )
-        .await?;
         records.push((refs, submission_metadata(opened, &ids)));
-        results.push(SubmittedPersonRequest {
-            person_request: result,
-            proposal_ids: ids,
-            task_title: task.as_ref().map(|task| task.title.clone()),
-        });
+        rows.push(parent);
+        selected.push(ids);
     }
+    let results = project_submissions(write, caller, &rows, selected, task.as_ref()).await?;
     for (refs, metadata) in records {
         write.record_metadata(
             WriteOperation::SubmitPersonRequest,
@@ -223,6 +215,34 @@ pub async fn submit_person_requests(
         );
     }
     Ok(results)
+}
+
+async fn project_submissions(
+    write: &Write<'_>,
+    caller: &Caller,
+    rows: &[person_request::Model],
+    selected: Vec<Vec<String>>,
+    task: Option<&space_task::Model>,
+) -> Result<Vec<SubmittedPersonRequest>, PersonRequestError> {
+    Ok(
+        project_requests(write.handle(), caller, rows, RequestProjectionMode::Full)
+            .await?
+            .into_iter()
+            .zip(selected)
+            .map(|(details, proposal_ids)| SubmittedPersonRequest {
+                person_request: PersonRequest {
+                    details,
+                    from_task_id: task.map(|task| encode_task_id(task.random_id).into()),
+                    from_task_key: task.map(|task| format_key(KeyKind::Task, task.number)),
+                    // Submissions only project open parents.
+                    decided_by: None,
+                    decided_at: None,
+                },
+                proposal_ids,
+                task_title: task.map(|task| task.title.clone()),
+            })
+            .collect(),
+    )
 }
 
 async fn submission_parents(
@@ -256,6 +276,7 @@ async fn submission_parents(
         } else {
             count
         };
+        // Each opening advances the durable lead cursor before the next parent chooses its lead.
         for _ in 0..count {
             let lead = next_lead(
                 write.transaction(),
@@ -277,6 +298,7 @@ async fn persist_batch(
     entries: &[entry::Model],
 ) -> Result<(person_request::Model, Vec<String>, bool), PersonRequestError> {
     let opened = parent.number == 0;
+    // The existing counter allocator reserves each parent number before its child identities.
     if opened {
         parent.number = SpaceRepository::builder()
             .connection(write.transaction())
@@ -304,12 +326,15 @@ async fn persist_batch(
         .connection(write.transaction())
         .build();
     let mut ids = Vec::new();
+    let mut models = Vec::new();
+    // Creates use insert_entry to reserve their K-key and expose each reserved path to the next item.
     for content in contents {
         let proposal =
             proposed_model(write.transaction(), caller, &parent, content, entries).await?;
         ids.push(proposal.id.to_string());
-        proposals.insert(proposal.into_active_model()).await?;
+        models.push(proposal.into_active_model());
     }
+    proposals.insert_many(models).await?;
     Ok((parent, ids, opened))
 }
 
@@ -325,7 +350,7 @@ pub(super) async fn person_request_result(
         .read(space, item)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
-    let details = project_requests(handle, caller, from_ref(&row), true)
+    let details = project_requests(handle, caller, from_ref(&row), RequestProjectionMode::Full)
         .await?
         .pop()
         .ok_or(PersonRequestError::NotFound)?;
@@ -374,6 +399,7 @@ async fn submission_space(
             };
             let observed = resolve_task(write.transaction(), caller, path.as_ref(), target.task_id)
                 .await?
+                .filter(|task| path.as_ref().is_none_or(|space| task.space_id == space.id))
                 .ok_or(super::TaskAccessError::NotFound)?;
             lock_request_space(write, caller, &observed.space_id.to_string(), WRITE_ROLES).await?;
             let task = check_task(
@@ -414,36 +440,23 @@ async fn lock_targets(
     space: &str,
     contents: &[PersonRequestContent],
 ) -> Result<Vec<entry::Model>, PersonRequestError> {
-    let repository = KnowledgeRepository::builder()
-        .connection(transaction)
-        .build();
-    let mut ids = Vec::new();
-    for content in contents {
-        let target = match content {
+    let targets: Vec<_> = contents
+        .iter()
+        .filter_map(|content| match content {
             PersonRequestContent::Change(target, _) | PersonRequestContent::Delete(target) => {
-                target
+                Some(target)
             }
-            PersonRequestContent::Create(_) => continue,
-        };
-        let entry = repository
-            .target(space, target, false)
-            .await?
-            .filter(|entry| entry.latest_version.is_some())
-            .ok_or(KnowledgeError::NotFound)?;
-        ids.push(entry.id);
+            PersonRequestContent::Create(_) => None,
+        })
+        .collect();
+    if targets.is_empty() {
+        return Ok(Vec::new());
     }
-    ids.sort();
-    ids.dedup();
-    let mut entries = Vec::new();
-    for id in ids {
-        entries.push(
-            repository
-                .lock_by_id(&id.to_string())
-                .await?
-                .ok_or(KnowledgeError::NotFound)?,
-        );
-    }
-    Ok(entries)
+    Ok(KnowledgeRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_targets(space, &targets)
+        .await?)
 }
 
 async fn proposed_model(

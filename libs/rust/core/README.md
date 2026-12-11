@@ -1,11 +1,11 @@
 # lorebay-core
 
-Core operations, authorization rules, and interfaces for tenants, their
-people, spaces and their content. With `lorebay-types`,
+Core operations for tenant people, spaces and content. With `lorebay-types`,
 `lorebay-database` and `lorebay-mcp` it forms the library: the features
 every Host shares, namely tenants, spaces, tasks, checkpoints, files,
-Knowledge, requests and the MCP tools. `lorebayd` is the first Host built on
-it, and a Host in another repository depends on the crates it needs.
+Knowledge request batches and the MCP tools. It rotates request waiters and
+passes requests on within membership and departure writes; Hosts supply
+`takes_ownerless` grants for last-Owner takeover. `lorebayd` is the first Host.
 
 ## Usage
 
@@ -16,22 +16,6 @@ it, and a Host in another repository depends on the crates it needs.
 | `lorebay-database` | Database connections and the locked migration runner | Your Host applies Core and Host migrations |
 | `lorebay-mcp` | The MCP tools and the router a Host mounts | Your Host also serves agents over MCP |
 | `lorebay-server` | The complete OSS migrator and server builder | Your Host applies the OSS set or builds on the server |
-
-Knowledge submissions store a parent request and individual proposals. Task
-agents append to their task's open request; taskless calls form their own
-batch, and each person's proposal opens a separate request. A create reserves
-its entry ID, K-key and path immediately. Only approved versions enter normal
-Knowledge lists and agent reads. Declining a never-approved create frees its
-path while preserving its identity in request history.
-
-Each opening rotates among active space Owners and Admins. Membership and
-person departure pass requests on in the same transaction. Hosts set real
-`takes_ownerless` grants with `change_person_grants`; when the last Owner
-leaves the org, Core promotes active Admins, otherwise first takers, otherwise
-fallback takers. Without an eligible successor, the space stays ownerless
-and requests stay open without an assignee; current members retain their
-existing read and
-per-proposal decision permissions.
 
 Core brings in `lorebay-types` and `lorebay-storage`. Pin every library crate
 you use to the same full commit SHA with `rev`, and enable the database feature
@@ -111,6 +95,6 @@ answers them by event ID to its recipients and audit readers. The job releases
 them once the event is gone and no audit entry holds them.
 
 Run `moon run libs/rust/core:format libs/rust/core:lint libs/rust/core:build`
-from the root; `lint` checks crate layers. Run
-`moon run libs/rust/core:integration` (Postgres needs Docker) for scenarios,
+from the root; `lint` checks crate layers. For scenarios, run
+`moon run libs/rust/core:integration` (Postgres needs Docker),
 and `moon run libs/rust/core:generate-entities` to regenerate entities.

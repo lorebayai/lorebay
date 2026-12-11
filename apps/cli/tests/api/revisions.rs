@@ -104,7 +104,7 @@ async fn request_list_shows_outdated_pending_and_empty_decided_marks() {
         )
     );
     let listed = person_request_json(&server, &["list", "--space", &space]).await;
-    assert!(listed[0].get("outdated").is_none());
+    assert!(listed[0]["proposals"][0].get("outdated").is_none());
     assert_eq!(listed[1]["proposals"][0]["outdated"], false);
     assert_eq!(listed[2]["proposals"][0]["outdated"], true);
     assert!(

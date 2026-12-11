@@ -1,4 +1,5 @@
 use lorebay_types::{decode_cursor, encode_cursor, now_millis};
+use sea_orm::sea_query::LockType;
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -365,6 +366,11 @@ async fn mutation_target(
     lock_tenant_for_write(transaction, &caller.tenant_id)
         .await
         .map_err(SpaceAccessError::from)?;
+    PersonRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_people(&caller.tenant_id, LockType::Share)
+        .await?;
     let authorized = check_locked_space(transaction, caller, slug).await?;
     let account = active_person_by_username(transaction, &caller.tenant_id, username)
         .await

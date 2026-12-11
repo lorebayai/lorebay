@@ -1,4 +1,4 @@
-use sea_orm::sea_query::{Expr, ExprTrait, JoinType, Query};
+use sea_orm::sea_query::{CaseStatement, Expr, ExprTrait, JoinType, Query};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
     QueryFilter, QueryOrder, QuerySelect, RelationTrait,
@@ -58,6 +58,35 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         }
         query.one(self.connection).await
     }
+    pub async fn locked_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        let mut query = Entity::find()
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .order_by_asc(Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock_exclusive();
+        }
+        query.all(self.connection).await
+    }
+
+    pub async fn set_waiters(&self, changes: &[(Uuid, Option<Uuid>)]) -> Result<(), DbErr> {
+        if changes.is_empty() {
+            return Ok(());
+        }
+        let mut value = CaseStatement::new();
+        for (id, waiter) in changes {
+            value = value.case(Expr::col(Column::Id).eq(*id), *waiter);
+        }
+        Entity::update_many()
+            .col_expr(
+                Column::WaitsOn,
+                value.finally(Expr::col(Column::WaitsOn)).into(),
+            )
+            .filter(Column::Id.is_in(changes.iter().map(|(id, _)| *id)))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
     pub async fn read(&self, space: &str, item: ItemRef<'_>) -> Result<Option<Model>, DbErr> {
         let Some(condition) = item.condition(Column::Number, Column::Id) else {
             return Ok(None);
@@ -74,9 +103,9 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .one(self.connection)
             .await
     }
-    pub async fn pending(&self, space: &str) -> Result<Vec<Model>, DbErr> {
+    pub async fn pending_in_spaces(&self, spaces: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         Entity::find()
-            .filter(Column::SpaceId.eq(stored_id(space)))
+            .filter(Column::SpaceId.is_in(spaces.iter().copied()))
             .filter(Column::Status.eq("pending"))
             .order_by_asc(Column::Id)
             .all(self.connection)

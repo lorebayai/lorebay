@@ -2,7 +2,6 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 use typed_builder::TypedBuilder;
-use uuid::Uuid;
 
 use crate::domain::stored::wire_time;
 use crate::entity::{space_person_request, space_request_assignment};
@@ -11,6 +10,7 @@ use crate::{CallTarget, Caller, LibraryState};
 
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
+use super::person_request_list::person as named_person;
 use super::{PersonRequestError, PersonRequestPerson};
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -42,6 +42,9 @@ pub async fn request_arrivals(
                 .build()
                 .asked_by_agent(&caller.tenant_id, &caller.person_id, agent)
                 .await?;
+            if requests.is_empty() {
+                return Ok(Vec::new());
+            }
             let ids: Vec<_> = requests.iter().map(|request| request.id).collect();
             let assignments = RequestAssignmentRepository::builder()
                 .connection(handle.transaction())
@@ -108,19 +111,6 @@ fn arrival(
         words,
         at: wire_time(assignment.created_at),
         waits_on,
-    })
-}
-
-fn named_person(
-    names: &HashMap<String, String>,
-    id: Uuid,
-) -> Result<PersonRequestPerson, PersonRequestError> {
-    Ok(PersonRequestPerson {
-        id: id.to_string(),
-        name: names
-            .get(&id.to_string())
-            .cloned()
-            .ok_or_else(|| anyhow::anyhow!("A passing-on person is missing"))?,
     })
 }
 

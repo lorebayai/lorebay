@@ -16,8 +16,11 @@ pub(crate) struct KnowledgeProposalRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> KnowledgeProposalRepository<'_, C> {
-    pub async fn insert(&self, model: proposal::ActiveModel) -> Result<proposal::Model, DbErr> {
-        model.insert(self.connection).await
+    pub async fn insert_many(&self, models: Vec<proposal::ActiveModel>) -> Result<(), DbErr> {
+        proposal::Entity::insert_many(models)
+            .exec_without_returning(self.connection)
+            .await?;
+        Ok(())
     }
     pub async fn update(&self, model: proposal::ActiveModel) -> Result<proposal::Model, DbErr> {
         model.update(self.connection).await

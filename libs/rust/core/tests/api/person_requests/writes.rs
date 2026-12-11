@@ -3,12 +3,13 @@ use lorebay_core::{
     Caller, CreatedTask, Event, KnowledgeChanges, KnowledgeEntryState, KnowledgeTarget,
     NewKnowledgeEntry, NewSpace, PersonDetails, PersonGrantChanges, PersonRequest,
     PersonRequestContent, PersonRequestError, PersonRequestRejection, PersonRequestRevision,
-    PersonRequestSource, PersonRequestStatus, Position, RevisedPersonRequest, SpaceRole,
-    SubmittedPersonRequest, TenantKind, WriteOperation, add_person, add_space_member,
-    approve_person_request, change_person_grants, change_space_member_role, create_knowledge_entry,
-    create_space_as_owner, person_by_id, read_events, read_person_request, read_role,
-    reject_person_request, remove_person, remove_space_member, revise_person_request,
-    submit_person_request, submit_person_requests,
+    PersonRequestSource, PersonRequestStatus, Position, RevisedPersonRequest, SpaceAccessError,
+    SpaceMemberError, SpaceRole, SubmittedPersonRequest, TenantKind, WriteOperation, add_person,
+    add_space_member, approve_person_request, change_person, change_person_grants,
+    change_space_member_role, create_knowledge_entry, create_space_as_owner, person_by_id,
+    read_events, read_person_request, read_role, reject_person_request, remove_person,
+    remove_person_as, remove_space_member, revise_person_request, submit_person_request,
+    submit_person_requests,
 };
 use sea_orm::TransactionTrait;
 use std::collections::BTreeSet;
@@ -43,6 +44,7 @@ async fn route_and_batch(fixture: &Fixture) -> anyhow::Result<()> {
         fixture.person.person_id
     );
     independent_spaces(fixture, &bob, &third.person_request).await?;
+    cross_space_task_is_hidden(fixture, &bob).await?;
     concurrent_openings(fixture, &bob).await?;
     task_batch(fixture, &bob).await
 }
@@ -254,10 +256,12 @@ async fn assert_proposed_visibility(
     assert!(
         proposed.version.is_none() && proposed.content.is_none() && proposed.applied_by.is_none()
     );
-    assert!(
+    assert_eq!(
         lorebay_core::read_knowledge_entry(&fixture.state, &fixture.agent, SPACE, lookup.clone())
             .await
-            .is_err()
+            .unwrap_err()
+            .code(),
+        "knowledge.not_found"
     );
     Ok(())
 }
@@ -315,6 +319,7 @@ async fn proposed_identity(fixture: &Fixture) -> anyhow::Result<()> {
         lorebay_core::read_knowledge_entry(&fixture.state, &fixture.person, SPACE, lookup).await?;
     assert_eq!(declined.state, KnowledgeEntryState::Declined);
     assert_eq!(declined.id, entry.id);
+    retained_entry_paths(fixture, &replacement).await?;
     resolve_batch_and_check_isolation(fixture, parent).await
 }
 
@@ -576,6 +581,7 @@ async fn eligibility(fixture: &Fixture) -> anyhow::Result<()> {
         bob.person_id
     );
     assert_eq!(passed.details.assignments[1].cause, "role_changed");
+    own_party_contributor_passes_on(fixture, &bob).await?;
     removal_passes_to_lead(fixture, &bob, &carol, key).await
 }
 
@@ -704,8 +710,9 @@ async fn admins_take_over(fixture: &Fixture) -> anyhow::Result<()> {
     .unwrap();
     assert!(departed.removed_at.is_some());
     assert!(departed.grants.takes_ownerless.is_none());
-    assert_takeover_events(fixture, &records, &[bob, carol]).await?;
-    assert_returned_person_has_no_grant(fixture).await
+    assert_takeover_events(fixture, &records, &[bob.clone(), carol.clone()]).await?;
+    assert_returned_person_has_no_grant(fixture).await?;
+    remaining_owner_keeps_ownership(fixture, &bob, &carol).await
 }
 
 async fn assert_returned_person_has_no_grant(fixture: &Fixture) -> anyhow::Result<()> {
@@ -811,16 +818,7 @@ async fn takers_take_over(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(role(fixture, &carol).await?, Some(SpaceRole::Owner));
     assert_eq!(role(fixture, &dave).await?, None);
     change_space_member_role(&fixture.state, &bob, SPACE, "bob", SpaceRole::Contributor).await?;
-    assert!(
-        change_space_member_role(&fixture.state, &bob, SPACE, "carol", SpaceRole::Contributor)
-            .await
-            .is_err()
-    );
-    assert!(
-        remove_space_member(&fixture.state, &carol, SPACE, "carol")
-            .await
-            .is_err()
-    );
+    assert_last_owner_cannot_leave(fixture, &bob, &carol).await;
     fixture
         .state
         .run_write(async |write| remove_person(write, &bob.tenant_id, &bob.person_id).await)
@@ -1027,6 +1025,28 @@ async fn add_granted_person(fixture: &Fixture) -> anyhow::Result<String> {
         })
         .await?;
     assert_eq!(granted.grants.takes_ownerless.as_deref(), Some("first"));
+    let changed = fixture
+        .state
+        .run_write(async |write| {
+            change_person(
+                write,
+                &fixture.person.tenant_id,
+                &id,
+                PersonDetails::new("bob".into(), "Updated Bob".into())?,
+            )
+            .await?;
+            change_person_grants(
+                write,
+                &fixture.person.tenant_id,
+                TenantKind::Org,
+                &id,
+                PersonGrantChanges::new(Some(Some("fallback".into())))?,
+            )
+            .await
+        })
+        .await?;
+    assert_eq!(changed.name, "Updated Bob");
+    assert_eq!(changed.grants.takes_ownerless.as_deref(), Some("fallback"));
     Ok(id)
 }
 
@@ -1065,7 +1085,10 @@ async fn grant_refusals(fixture: &Fixture) -> anyhow::Result<()> {
     let unchanged = person_by_id(&fixture.database, &fixture.person.tenant_id, &id)
         .await?
         .unwrap();
-    assert_eq!(unchanged.grants.takes_ownerless.as_deref(), Some("first"));
+    assert_eq!(
+        unchanged.grants.takes_ownerless.as_deref(),
+        Some("fallback")
+    );
     assert_removed_grants(fixture, &id).await
 }
 
@@ -1096,15 +1119,18 @@ async fn assert_removed_grants(fixture: &Fixture, id: &str) -> anyhow::Result<()
             .takes_ownerless
             .is_none()
     );
-    let events = committed_request_events(fixture, "person.grants_changed", 2).await?;
+    let events = committed_request_events(fixture, "person.grants_changed", 3).await?;
     let changed: Vec<_> = events
         .iter()
         .filter(|event| event.kind == "person.grants_changed")
         .collect();
-    assert_eq!(changed.len(), 2);
+    assert_eq!(changed.len(), 3);
     assert_eq!(changed[0].metadata["after"]["takes_ownerless"], "first");
+    assert_eq!(changed[1].metadata["before"]["takes_ownerless"], "first");
+    assert_eq!(changed[1].metadata["after"]["takes_ownerless"], "fallback");
+    assert_eq!(changed[2].metadata["before"]["takes_ownerless"], "fallback");
     assert_eq!(
-        changed[1].metadata["after"]["takes_ownerless"],
+        changed[2].metadata["after"]["takes_ownerless"],
         serde_json::Value::Null
     );
     Ok(())
@@ -1306,10 +1332,12 @@ async fn assert_ownerless_visibility(
     assert_eq!(current.details.proposals[0].decisions, ["decline"]);
     let visible = read_person_request(&fixture.state, viewer, SPACE, &current.details.id).await?;
     assert!(visible.details.proposals[0].decisions.is_empty());
-    assert!(
+    assert_eq!(
         read_person_request(&fixture.state, &fixture.person, SPACE, &current.details.id)
             .await
-            .is_err()
+            .unwrap_err()
+            .code(),
+        "space.not_found"
     );
     Ok(())
 }
@@ -1331,4 +1359,205 @@ async fn committed_request_events(
         "the committed event prefix includes this write's complete history"
     );
     Ok(read_events(&fixture.database, Position::START, 1_000).await?)
+}
+
+async fn cross_space_task_is_hidden(fixture: &Fixture, bob: &Caller) -> anyhow::Result<()> {
+    let task = fixture.task("Private task").await;
+    change_space_member_role(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        "bob",
+        SpaceRole::Viewer,
+    )
+    .await?;
+    let refused = fixture
+        .state
+        .run_write(async |write| {
+            submit_person_request(
+                write,
+                bob,
+                PersonRequestSource::Task(
+                    lorebay_core::TaskTarget::builder()
+                        .task_id(task.task_id.expose().as_str())
+                        .path_space(Some("other-space"))
+                        .build(),
+                ),
+                create("Wrong space")?,
+            )
+            .await
+        })
+        .await;
+    assert_eq!(refused.unwrap_err().code(), "task.not_found");
+    change_space_member_role(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        "bob",
+        SpaceRole::Admin,
+    )
+    .await?;
+    Ok(())
+}
+
+async fn retained_entry_paths(
+    fixture: &Fixture,
+    existing: &lorebay_core::KnowledgeEntry,
+) -> anyhow::Result<()> {
+    for content in [
+        PersonRequestContent::Change(
+            KnowledgeTarget::new(None, Some(existing.id.clone()))?,
+            KnowledgeChanges::new(None, Some("Suggested".into()), None)?,
+        ),
+        PersonRequestContent::Delete(KnowledgeTarget::new(None, Some(existing.key.clone()))?),
+    ] {
+        let requested = fixture
+            .state
+            .run_write(async |write| {
+                submit_person_request(
+                    write,
+                    &fixture.agent,
+                    PersonRequestSource::Space(SPACE),
+                    content,
+                )
+                .await
+            })
+            .await?;
+        fixture
+            .state
+            .run_write(async |write| {
+                reject_person_request(
+                    write,
+                    &fixture.person,
+                    SPACE,
+                    &requested.proposal_ids[0],
+                    PersonRequestRejection::new("Keep the existing entry".into(), 1)?,
+                )
+                .await
+            })
+            .await?;
+        let refused = fixture
+            .state
+            .run_write(async |write| {
+                create_knowledge_entry(write, &fixture.person, SPACE, new_entry("Guide")?).await
+            })
+            .await;
+        assert_eq!(refused.unwrap_err().code(), "knowledge.name_taken");
+        let refused = proposal(fixture, &fixture.agent, "Guide").await;
+        assert_eq!(refused.unwrap_err().code(), "knowledge.name_taken");
+    }
+    Ok(())
+}
+
+async fn own_party_contributor_passes_on(fixture: &Fixture, bob: &Caller) -> anyhow::Result<()> {
+    change_space_member_role(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        "bob",
+        SpaceRole::Admin,
+    )
+    .await?;
+    let mut own = proposal(fixture, bob, "Own first").await?;
+    if own.person_request.details.waits_on.as_ref().unwrap().id != bob.person_id {
+        own = proposal(fixture, bob, "Own second").await?;
+    }
+    assert_eq!(
+        own.person_request.details.waits_on.as_ref().unwrap().id,
+        bob.person_id
+    );
+    change_space_member_role(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        "bob",
+        SpaceRole::Contributor,
+    )
+    .await?;
+    let passed =
+        read_person_request(&fixture.state, bob, SPACE, &own.person_request.details.id).await?;
+    assert_eq!(
+        passed.details.waits_on.as_ref().unwrap().id,
+        fixture.person.person_id
+    );
+    assert_eq!(
+        passed.details.assignments.last().unwrap().cause,
+        "role_changed"
+    );
+    assert_eq!(passed.details.proposals[0].decisions, ["decline"]);
+    change_space_member_role(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        "bob",
+        SpaceRole::Viewer,
+    )
+    .await?;
+    Ok(())
+}
+
+async fn remaining_owner_keeps_ownership(
+    fixture: &Fixture,
+    bob: &Caller,
+    carol: &Caller,
+) -> anyhow::Result<()> {
+    let dave = person(fixture, "dave").await?;
+    member_as(fixture, bob, "dave", SpaceRole::Admin).await?;
+    let taker = person(fixture, "erin").await?;
+    grants(fixture, &taker, Some("first")).await?;
+    let mut pending = proposal(fixture, bob, "One Owner leaves").await?;
+    if pending.person_request.details.waits_on.as_ref().unwrap().id != carol.person_id {
+        pending = proposal(fixture, bob, "Another Owner leaves").await?;
+    }
+    assert_eq!(
+        pending.person_request.details.waits_on.as_ref().unwrap().id,
+        carol.person_id
+    );
+    let left = fixture
+        .state
+        .run_write(async |write| remove_person_as(write, carol, &carol.person_id).await)
+        .await?;
+    assert!(left.left);
+    assert_eq!(role(fixture, bob).await?, Some(SpaceRole::Owner));
+    assert_eq!(role(fixture, &dave).await?, Some(SpaceRole::Admin));
+    assert_eq!(role(fixture, &taker).await?, None);
+    let passed = read_person_request(
+        &fixture.state,
+        bob,
+        SPACE,
+        &pending.person_request.details.id,
+    )
+    .await?;
+    assert_eq!(passed.details.waits_on.as_ref().unwrap().id, bob.person_id);
+    assert_eq!(
+        passed.details.assignments.last().unwrap().cause,
+        "person_left"
+    );
+    Ok(())
+}
+
+async fn member_as(
+    fixture: &Fixture,
+    owner: &Caller,
+    name: &str,
+    role: SpaceRole,
+) -> anyhow::Result<()> {
+    add_space_member(&fixture.state, owner, SPACE, name, SpaceRole::Contributor).await?;
+    change_space_member_role(&fixture.state, owner, SPACE, name, role).await?;
+    Ok(())
+}
+
+async fn assert_last_owner_cannot_leave(fixture: &Fixture, bob: &Caller, carol: &Caller) {
+    assert!(matches!(
+        change_space_member_role(&fixture.state, bob, SPACE, "carol", SpaceRole::Contributor)
+            .await
+            .unwrap_err(),
+        SpaceMemberError::Access(SpaceAccessError::PermissionRequired)
+    ));
+    assert!(matches!(
+        remove_space_member(&fixture.state, carol, SPACE, "carol")
+            .await
+            .unwrap_err(),
+        SpaceMemberError::Access(SpaceAccessError::PermissionRequired)
+    ));
 }

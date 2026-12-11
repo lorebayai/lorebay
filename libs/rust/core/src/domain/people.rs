@@ -1,3 +1,4 @@
+use sea_orm::sea_query::LockType;
 use std::collections::HashMap;
 
 use lorebay_database::begin_read;
@@ -529,7 +530,9 @@ async fn remove_person_in_tenant(
     let repository = PersonRepository::builder()
         .connection(write.transaction())
         .build();
-    repository.lock_people(tenant, false).await?;
+    repository
+        .lock_people(tenant, LockType::NoKeyUpdate)
+        .await?;
     let person = repository
         .lock_by_id(tenant, id)
         .await?

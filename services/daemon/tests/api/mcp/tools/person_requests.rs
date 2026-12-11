@@ -288,7 +288,7 @@ async fn call_get_person_request_returns_rejection_reason() {
     assert_eq!(rejected["proposals"][0]["reject_reason"], "Superseded");
     assert_eq!(rejected["decided_by"], "alice");
     assert!(rejected["decided_at"].as_i64().unwrap() > 0);
-    assert!(rejected.get("outdated").is_none());
+    assert!(rejected["proposals"][0].get("outdated").is_none());
     assert_eq!(
         call_error(
             &server,

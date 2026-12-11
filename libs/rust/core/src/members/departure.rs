@@ -20,22 +20,24 @@ pub(crate) async fn depart_memberships(
     let mut memberships = repository.memberships(person, None, None).await?;
     memberships.sort_by_key(|member| member.space_id);
     let spaces: Vec<_> = memberships.iter().map(|member| member.space_id).collect();
-    for space in &spaces {
-        repository.lock_space(&space.to_string()).await?;
-    }
+    repository.lock_spaces(&spaces).await?;
+    // Discovery supplies lock IDs only; promotion uses the membership state after those locks.
+    memberships = repository.memberships(person, None, None).await?;
     let people = PersonRepository::builder()
         .connection(write.transaction())
         .build()
         .all(tenant)
         .await?;
+    let roster = repository.active_in_spaces(tenant, &spaces).await?;
     let mut promotions = Vec::new();
     for departing in &memberships {
         if departing.role != "owner" {
             continue;
         }
-        let roster = repository
-            .active_in_space(tenant, &departing.space_id.to_string())
-            .await?;
+        let roster: Vec<_> = roster
+            .iter()
+            .filter(|member| member.space_id == departing.space_id)
+            .collect();
         let successors = successor_people(&roster, &people, departing.account_id);
         if successors.is_none() {
             continue;
@@ -101,7 +103,7 @@ async fn assign_owner(
 }
 
 fn successor_people(
-    roster: &[member::Model],
+    roster: &[&member::Model],
     people: &[space_person::Model],
     departing: Uuid,
 ) -> Option<Vec<Uuid>> {

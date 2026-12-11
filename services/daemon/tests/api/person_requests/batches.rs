@@ -37,6 +37,7 @@ async fn proposal_batches_expose_parent_children_and_proposed_entry_identity() {
     assert_eq!(target["version"], Value::Null);
     let path = format!("{}/{}", knowledge_path(), target["id"].as_str().unwrap());
     assert_proposed_visibility(&server, &owner, &agent, &path).await;
+
     let child = parent["proposals"][0]["id"].as_str().unwrap();
     let decision = format!("{}/proposals/{child}/approve", knowledge_path());
     let partial = body(
@@ -64,6 +65,10 @@ async fn proposal_batches_expose_parent_children_and_proposed_entry_identity() {
     assert_eq!(effective["key"], target["key"]);
     assert_eq!(effective["version"], 1);
     assert_human_batch(&server, &owner, &agent).await;
+    assert_batch_selectors(&server, &owner, &agent).await;
+    assert_entry_selectors(&server, &owner, &agent).await;
+    assert_request_schema(&server).await;
+    assert_never_effective(&server, &owner).await;
     server.stop().await;
 }
 
@@ -198,4 +203,215 @@ async fn asking_agent_hears_new_waiter_in_next_unrelated_tool_response() {
     .await;
     assert!(unrelated.get("arrived").is_none());
     server.stop().await;
+}
+
+async fn assert_no_effective_writes(server: &Server, owner: &Value, path: &str, parent: &str) {
+    let mut actual = Vec::new();
+    for state in ["proposed", "declined"] {
+        if state == "declined" {
+            super::helpers::reject(server, owner, parent).await;
+        }
+        for (method, path, input) in [
+            (
+                Method::PATCH,
+                path.to_owned(),
+                json!({"version":1,"summary":"No effective entry"}),
+            ),
+            (Method::DELETE, format!("{path}?version=1"), Value::Null),
+            (
+                Method::POST,
+                format!("{path}/restore"),
+                json!({"version":1,"from":1}),
+            ),
+        ] {
+            let response = request(server, owner, method, &path, input).await;
+            let status = response.status().as_u16();
+            let body = response.json::<Value>().await.unwrap();
+            actual.push((status, body["code"].clone()));
+        }
+    }
+    assert_eq!(actual, vec![(404, json!("not_found.generic")); 6]);
+}
+
+async fn assert_batch_selectors(server: &Server, owner: &Value, agent: &Value) {
+    for status in ["approved", "rejected", "bogus"] {
+        let path = format!("{}?status={status}", super::helpers::requests_path());
+        let refused = assert_problem(
+            request(server, owner, Method::GET, &path, Value::Null).await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        assert_eq!(refused["errors"][0]["field"], "status");
+        assert!(
+            refused["errors"][0]["detail"]
+                .as_str()
+                .unwrap()
+                .contains("resolved")
+        );
+    }
+    let empty = assert_problem(
+        request(
+            server,
+            agent,
+            Method::POST,
+            &submit_path(),
+            json!({"proposals":[]}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(empty["errors"][0]["field"], "proposals");
+    for verb in ["approve", "decline"] {
+        assert_problem(
+            request(
+                server,
+                owner,
+                Method::POST,
+                &format!("{}/proposals/R-1/{verb}", knowledge_path()),
+                if verb == "approve" {
+                    json!({"revision":1})
+                } else {
+                    json!({"revision":1,"reason":"No parent decisions"})
+                },
+            )
+            .await,
+            StatusCode::NOT_FOUND,
+            "not_found.generic",
+        )
+        .await;
+    }
+}
+
+async fn assert_entry_selectors(server: &Server, owner: &Value, agent: &Value) {
+    for verb in ["approve", "decline"] {
+        let response = request(
+            server,
+            agent,
+            Method::POST,
+            &submit_path(),
+            json!({"proposals":[{"action":"change","target_key":"K-1","summary":"First"},
+                {"action":"change","target_key":"K-1","summary":"Second"}]}),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let pending = response.json::<Value>().await.unwrap();
+        assert_ambiguous_entry_selector(server, owner).await;
+        let parent = &pending["requests"][0];
+        let first = parent["proposals"][0]["id"].as_str().unwrap();
+        body(
+            request(
+                server,
+                owner,
+                Method::POST,
+                &format!("{}/proposals/{first}/decline", knowledge_path()),
+                decision_input("decline"),
+            )
+            .await,
+            StatusCode::OK,
+        )
+        .await;
+        let result = body(
+            request(
+                server,
+                owner,
+                Method::POST,
+                &format!("{}/proposals/K-1/{verb}", knowledge_path()),
+                decision_input(verb),
+            )
+            .await,
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(result["status"], "resolved");
+        assert_eq!(result["proposals"][0]["status"], "rejected");
+        assert_eq!(
+            result["proposals"][1]["status"],
+            if verb == "approve" {
+                "approved"
+            } else {
+                "rejected"
+            }
+        );
+    }
+}
+
+fn decision_input(verb: &str) -> Value {
+    if verb == "approve" {
+        json!({"revision":1})
+    } else {
+        json!({"revision":1,"reason":"Keep the other proposal"})
+    }
+}
+
+async fn assert_request_schema(server: &Server) {
+    let response = server
+        .client
+        .get(format!(
+            "http://{}/openapi.json",
+            server.internal_listen_address
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let document = response.json::<Value>().await.unwrap();
+    let schemas = &document["components"]["schemas"];
+    for (schema, fields) in [
+        ("SubmitRequest", &["proposals"][..]),
+        (
+            "PersonRequestListItemResponse",
+            &["waits_on", "proposals", "assignments"][..],
+        ),
+        (
+            "KnowledgeProposalResponse",
+            &["id", "target", "revision", "status", "decisions"][..],
+        ),
+        (
+            "RequestAssignmentResponse",
+            &["from", "to", "cause", "at"][..],
+        ),
+        ("ReviseRequest", &["proposal_id"][..]),
+        ("KnowledgeEntryResponse", &["state"][..]),
+    ] {
+        let required = schemas[schema]["required"]
+            .as_array()
+            .unwrap_or_else(|| panic!("Missing schema: {schema}"));
+        for field in fields {
+            assert!(required.contains(&json!(field)), "{schema}.{field}");
+        }
+    }
+}
+
+async fn assert_never_effective(server: &Server, owner: &Value) {
+    let probe = super::helpers::submit(server, owner, creation("Never effective")).await;
+    let path = format!(
+        "{}/{}",
+        knowledge_path(),
+        probe["target"]["id"].as_str().unwrap()
+    );
+    assert_no_effective_writes(server, owner, &path, probe["key"].as_str().unwrap()).await;
+}
+
+async fn assert_ambiguous_entry_selector(server: &Server, owner: &Value) {
+    for ambiguity_verb in ["approve", "decline"] {
+        let response = request(
+            server,
+            owner,
+            Method::POST,
+            &format!("{}/proposals/K-1/{ambiguity_verb}", knowledge_path()),
+            decision_input(ambiguity_verb),
+        )
+        .await;
+        let refused = assert_problem(
+            response,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        assert_eq!(refused["errors"][0]["field"], "proposal");
+        assert_eq!(refused["errors"][0]["code"], "ambiguous");
+    }
 }

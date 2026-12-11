@@ -144,7 +144,8 @@ pub async fn list_person_requests(
                     .map(|row| request_cursor(&version, caller, row))
                     .transpose()?;
                 Ok(Page {
-                    items: project_requests(handle, caller, &rows, false).await?,
+                    items: project_requests(handle, caller, &rows, RequestProjectionMode::Summary)
+                        .await?,
                     next_cursor,
                 })
             },
@@ -152,11 +153,17 @@ pub async fn list_person_requests(
         .await
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RequestProjectionMode {
+    Full,
+    Summary,
+}
+
 pub(super) async fn project_requests(
     handle: OperationHandle<'_>,
     caller: &Caller,
     rows: &[space_person_request::Model],
-    content: bool,
+    mode: RequestProjectionMode,
 ) -> Result<Vec<PersonRequestListItem>, PersonRequestError> {
     let Some(first) = rows.first() else {
         return Ok(Vec::new());
@@ -199,18 +206,20 @@ pub(super) async fn project_requests(
         names: &names,
         role,
         caller,
-        content,
+        mode,
     };
     rows.iter().map(|row| projection.parent(row)).collect()
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct RequestProjection<'a> {
     children: &'a [(proposal::Model, Option<entry::Model>)],
     assignments: &'a [assignment::Model],
     names: &'a HashMap<String, String>,
     role: Option<SpaceRole>,
     caller: &'a Caller,
-    content: bool,
+    mode: RequestProjectionMode,
 }
 
 impl RequestProjection<'_> {
@@ -296,7 +305,9 @@ impl RequestProjection<'_> {
             ),
             new_name: child.new_name.clone(),
             new_summary: child.new_summary.clone(),
-            new_content: self.content.then(|| child.new_content.clone()).flatten(),
+            new_content: (self.mode == RequestProjectionMode::Full)
+                .then(|| child.new_content.clone())
+                .flatten(),
             base_version: child.base_version,
             base_name: child.base_name.clone(),
             decided_by: child
@@ -336,7 +347,7 @@ fn person_name(names: &HashMap<String, String>, id: Uuid) -> Result<String, Pers
         .cloned()
         .ok_or_else(|| anyhow::anyhow!("Person name is missing").into())
 }
-fn person(
+pub(super) fn person(
     names: &HashMap<String, String>,
     id: Uuid,
 ) -> Result<PersonRequestPerson, PersonRequestError> {

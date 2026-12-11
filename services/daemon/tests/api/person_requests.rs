@@ -508,8 +508,7 @@ async fn read_person_request_marks_outdated_when_entry_has_newer_version() {
     );
     reject(&server, &owner, &request_key(1)).await;
     assert!(
-        read(&server, &owner, &request_key(1))
-            .await
+        read(&server, &owner, &request_key(1)).await["proposals"][0]
             .get("outdated")
             .is_none()
     );
@@ -541,6 +540,7 @@ async fn pending_create_reserves_name_until_declined() {
         entry(&server, &owner, &knowledge_key(1)).await["state"],
         "declined"
     );
+    server.stop().await;
 }
 
 #[tokio::test]

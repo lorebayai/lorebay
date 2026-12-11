@@ -3,8 +3,8 @@ use lorebay_core::{
     PersonRequestFilters, PersonRequestRejection, PersonRequestRevision, PersonRequestSource,
     PersonRequestStatus, SpaceRole, SubmittedPersonRequest, TaskTarget, TenantKind,
     approve_person_request, change_person_grants, change_space_member_role, list_person_requests,
-    read_person_request, reject_person_request, remove_person, revise_person_request,
-    submit_person_request,
+    read_person_request, reject_person_request, remove_person, remove_space_member,
+    revise_person_request, submit_person_request,
 };
 use tokio::task::JoinHandle;
 
@@ -268,6 +268,7 @@ async fn assert_append_outcome(
 
 #[tokio::test]
 async fn grant_changes_and_departure_choose_successors_in_their_commit_order() {
+    with_postgres(async |fixture| promotion_during_departure(fixture).await).await;
     for grant_first in [false, true] {
         with_postgres(async |fixture| {
             fixture.space().await;
@@ -513,4 +514,52 @@ fn submit_task(
             })
             .await
     })
+}
+
+async fn promotion_during_departure(fixture: &Fixture) {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await.unwrap();
+    let carol = person(fixture, "carol").await.unwrap();
+    member(fixture, "bob", SpaceRole::Admin).await.unwrap();
+    member(fixture, "carol", SpaceRole::Admin).await.unwrap();
+    let request = proposal(fixture, &carol, "Keep an Owner").await.unwrap();
+    let held = Pause::default();
+    let first = fixture.state_with(Gates {
+        before_commit: Some(held.gate()),
+        ..Gates::default()
+    });
+    let alice = fixture.person.clone();
+    let promoting = tokio::spawn(async move {
+        change_space_member_role(&first, &alice, SPACE, "bob", SpaceRole::Owner).await
+    });
+    held.reached().await;
+    let (second, mut pid) = fixture.state_reporting_pid();
+    let alice = fixture.person.clone();
+    let leaving =
+        tokio::spawn(async move { remove_space_member(&second, &alice, SPACE, "alice").await });
+    fixture.wait_for_lock(next_pid(&mut pid).await).await;
+    let (third, mut pid) = fixture.state_reporting_pid();
+    let departing = depart(third, bob);
+    fixture.wait_for_lock(next_pid(&mut pid).await).await;
+    held.release();
+    promoting.await.unwrap().unwrap();
+    leaving.await.unwrap().unwrap();
+    departing.await.unwrap().unwrap();
+    assert_eq!(role(fixture, &carol).await.unwrap(), Some(SpaceRole::Owner));
+    let passed = read_person_request(
+        &fixture.state,
+        &carol,
+        SPACE,
+        &request.person_request.details.id,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        passed.details.waits_on.as_ref().unwrap().id,
+        carol.person_id
+    );
+    assert_eq!(
+        passed.details.assignments.last().unwrap().cause,
+        "person_removed"
+    );
 }

@@ -1,3 +1,4 @@
+use sea_orm::sea_query::LockType;
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -33,7 +34,7 @@ pub(super) async fn lock_request_space(
     PersonRepository::builder()
         .connection(write.transaction())
         .build()
-        .lock_people(&caller.tenant_id, true)
+        .lock_people(&caller.tenant_id, LockType::Share)
         .await?;
     MemberRepository::builder()
         .connection(write.transaction())
@@ -106,16 +107,25 @@ pub(super) async fn record_assignment(
     RequestAssignmentRepository::builder()
         .connection(transaction)
         .build()
-        .insert(space_request_assignment::ActiveModel {
-            id: Set(primary_key()),
-            request_id: Set(request),
-            from_person_id: Set(from),
-            to_person_id: Set(to),
-            cause: Set(cause.to_owned()),
-            created_at: Set(stored_time(now_millis()?)?),
-        })
+        .insert(assignment_model(request, from, to, cause)?)
         .await?;
     Ok(())
+}
+
+fn assignment_model(
+    request: Uuid,
+    from: Option<Uuid>,
+    to: Option<Uuid>,
+    cause: &str,
+) -> Result<space_request_assignment::ActiveModel, PersonRequestError> {
+    Ok(space_request_assignment::ActiveModel {
+        id: Set(primary_key()),
+        request_id: Set(request),
+        from_person_id: Set(from),
+        to_person_id: Set(to),
+        cause: Set(cause.to_owned()),
+        created_at: Set(stored_time(now_millis()?)?),
+    })
 }
 
 pub(crate) async fn pass_ineligible_requests(
@@ -127,20 +137,13 @@ pub(crate) async fn pass_ineligible_requests(
 ) -> anyhow::Result<()> {
     let transaction = write.transaction();
     let mut handoffs = Vec::new();
+    let mut changes = Vec::new();
+    let mut assignments = Vec::new();
     let (pending, rosters) = pending_rosters(transaction, tenant, spaces).await?;
     let requests = PersonRequestRepository::builder()
         .connection(transaction)
         .build();
-    for observed in pending {
-        let Some(row) = requests
-            .locked(
-                &observed.space_id.to_string(),
-                super::key::ItemRef::Id(&observed.id.to_string()),
-            )
-            .await?
-        else {
-            continue;
-        };
+    for row in pending {
         let roster = rosters
             .get(&row.space_id)
             .ok_or_else(|| anyhow::anyhow!("Space roster is missing"))?;
@@ -153,7 +156,8 @@ pub(crate) async fn pass_ineligible_requests(
                 .find(|member| member.role == "owner")
                 .map(|member| member.account_id)
         });
-        record_assignment(transaction, row.id, row.waits_on, successor, cause).await?;
+        assignments.push(assignment_model(row.id, row.waits_on, successor, cause)?);
+        changes.push((row.id, successor));
         handoffs.push((
             object_refs("request", row.id, Some(row.space_id)),
             [
@@ -169,10 +173,13 @@ pub(crate) async fn pass_ineligible_requests(
             ]
             .into(),
         ));
-        let mut row = row.into_active_model();
-        row.waits_on = Set(successor);
-        requests.update(row).await?;
     }
+    requests.set_waiters(&changes).await?;
+    RequestAssignmentRepository::builder()
+        .connection(transaction)
+        .build()
+        .insert_many(assignments)
+        .await?;
     for (refs, metadata) in handoffs {
         write.record_metadata(
             WriteOperation::PassPersonRequest,
@@ -195,25 +202,22 @@ async fn pending_rosters(
     let requests = PersonRequestRepository::builder()
         .connection(transaction)
         .build();
-    let mut pending = Vec::new();
-    let mut rosters = HashMap::new();
-    for space in spaces {
-        let roster = members.active_in_space(tenant, &space.to_string()).await?;
-        let rows = requests.pending(&space.to_string()).await?;
-        pending.extend(rows);
-        rosters.insert(*space, roster);
+    let pending = requests.pending_in_spaces(spaces).await?;
+    let mut rosters: SpaceRosters = spaces.iter().map(|space| (*space, Vec::new())).collect();
+    for member in members.active_in_spaces(tenant, spaces).await? {
+        rosters.entry(member.space_id).or_default().push(member);
     }
     let mut tasks: Vec<_> = pending.iter().filter_map(|row| row.from_task_id).collect();
     tasks.sort();
     tasks.dedup();
-    for task in tasks {
-        TaskRepository::builder()
-            .connection(transaction)
-            .build()
-            .lock_by_id(&task.to_string())
-            .await?;
-    }
-    pending.sort_by_key(|row| row.id);
+    TaskRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_ids(&tasks)
+        .await?;
+    let pending = requests
+        .locked_ids(&pending.iter().map(|row| row.id).collect::<Vec<_>>())
+        .await?;
     Ok((pending, rosters))
 }
 

@@ -263,17 +263,16 @@ async fn request(
         ("Requested by", "requested_by"),
         ("Source task", "from_task_key"),
         ("Created at", "created_at"),
+        ("Decided by", "decided_by"),
+        ("Decided at", "decided_at"),
     ]
     .into_iter()
     .map(|(label, field)| {
         let value = person_request_field(request, field);
-        if field == "proposals" {
-            Field::Multiline(label, value)
-        } else {
-            Field::SingleLine(label, value)
-        }
+        Field::SingleLine(label, value)
     })
     .collect::<Vec<_>>();
+    values.extend(assignment_fields(request));
     for proposal in body["proposals"].as_array().into_iter().flatten() {
         values.extend(proposal_fields(proposal));
     }
@@ -284,6 +283,26 @@ async fn request(
         ));
     }
     Ok(Outcome::new(body, Fields::builder().values(values).build()))
+}
+
+fn assignment_fields(request: &Value) -> Vec<Field> {
+    request["assignments"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|assignment| {
+            let from = assignment["from"]["name"].as_str().unwrap_or("Unassigned");
+            let to = assignment["to"]["name"].as_str().unwrap_or("Unassigned");
+            Field::SingleLine(
+                "Assignment",
+                format!(
+                    "{from} -> {to}: {} at {}",
+                    display_value(&assignment["cause"]),
+                    display_value(&assignment["at"])
+                ),
+            )
+        })
+        .collect()
 }
 
 async fn show(space: &Space, person_request: &str) -> Result<Outcome> {

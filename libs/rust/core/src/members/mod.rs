@@ -3,6 +3,7 @@ use crate::repository::{MemberRepository, PersonRepository};
 use crate::{
     Membership, MembershipPage, OperationHandle, SpaceRole, TenantError, lock_tenant_for_write,
 };
+use sea_orm::sea_query::LockType;
 
 pub use create_space::create_space_as_owner;
 pub use rules::{
@@ -59,7 +60,7 @@ pub async fn delete_memberships_by_accounts(
     PersonRepository::builder()
         .connection(write.transaction())
         .build()
-        .lock_people(tenant, false)
+        .lock_people(tenant, LockType::NoKeyUpdate)
         .await?;
     let ids = PersonRepository::builder()
         .connection(write.transaction())
