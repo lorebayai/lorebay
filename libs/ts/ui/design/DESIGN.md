@@ -2121,6 +2121,12 @@ here.
   scrolls: each tab keeps a 44px target and its whole label on one line, and
   the current tab and one focused from the keyboard sit clear of the fade.
   Only a label wider than the row's usable width ends in an ellipsis.
+- **Link notice.** An address this server's web doesn't show keeps the
+  record header: key, title, then the kind's icon and one phrase for the kind
+  and its space. A CapabilityLine says the page isn't shown. One sentence over
+  each group of commands names what they do and that an agent can do it too.
+  Commands break after a slash and never inside a flag. When the clipboard
+  refuses one, select it and show the copy keys under it until it's copied.
 
 ```yaml
 components:
