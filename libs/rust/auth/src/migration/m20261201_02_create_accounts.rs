@@ -26,6 +26,13 @@ impl MigrationTrait for Migration {
                 [PersonSignIn::LastUsedAt],
             ))
             .await?;
+        manager
+            .create_index(index(
+                "person_sign_in_ended_at_idx",
+                PersonSignIn::Table,
+                [PersonSignIn::EndedAt],
+            ))
+            .await?;
         manager.create_table(device_sign_in_request()).await?;
         manager.create_table(session()).await?;
         manager
@@ -77,6 +84,28 @@ fn person_sign_in() -> TableCreateStatement {
         .col(timestamp_with_time_zone(PersonSignIn::CreatedAt))
         .col(timestamp_with_time_zone(PersonSignIn::LastUsedAt))
         .col(timestamp_with_time_zone(PersonSignIn::ExpiresAt))
+        .col(timestamp_with_time_zone_null(PersonSignIn::EndedAt))
+        .col(text_null(PersonSignIn::EndReason))
+        .check((
+            "person_sign_in_ended_at_end_reason_check",
+            Expr::col(PersonSignIn::EndedAt)
+                .is_null()
+                .eq(Expr::col(PersonSignIn::EndReason).is_null()),
+        ))
+        .check((
+            "person_sign_in_end_reason_check",
+            Expr::col(PersonSignIn::EndReason)
+                .is_null()
+                .or(Expr::col(PersonSignIn::EndReason).is_in([
+                    "signed_out",
+                    "signed_out_elsewhere",
+                    "recovered",
+                    "refresh_reused",
+                    "unused",
+                    "removed",
+                    "expired",
+                ])),
+        ))
         .foreign_key(
             ForeignKey::create()
                 .name("person_sign_in_account_id_fkey")

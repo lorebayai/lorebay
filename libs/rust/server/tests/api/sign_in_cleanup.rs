@@ -14,7 +14,8 @@ use lorebay_types::{sha256_hex, unix_millis};
 use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
 use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, LockBehavior, LockType, Query};
 use sea_orm::{
-    AccessMode, ConnectionTrait, DbBackend, IsolationLevel, TransactionOptions, TransactionTrait,
+    AccessMode, ConnectionTrait, DatabaseConnection, DbBackend, IsolationLevel, TransactionOptions,
+    TransactionTrait,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -47,6 +48,9 @@ const UNUSED_CLIENT_LIFETIME: Duration = Duration::from_secs(7 * 86_400);
 #[builder(field_defaults(setter(into)))]
 struct FutureRows {
     code: String,
+    cli_expired: String,
+    cli_idle_access: String,
+    cli_idle: String,
     cli_refresh: String,
     agent_client: String,
     code_client: String,
@@ -86,6 +90,13 @@ async fn sign_in_cleanup_records_each_removal() {
 
         let org = auth.org_tenant.get().context("missing org")?.to_owned();
         assert_cleanup_records(&records, &org, &account);
+        assert_cli_tombstones(
+            &auth,
+            &future.cli_idle_access,
+            &future.cli_idle,
+            &future.cli_expired,
+        )
+        .await?;
 
         records.lock().unwrap().clear();
         let second = run_cleanup(&auth).await?;
@@ -101,6 +112,13 @@ async fn sign_in_cleanup_records_each_removal() {
             [0; 6]
         );
         assert!(records.lock().unwrap().is_empty());
+        assert_cli_tombstones(
+            &auth,
+            &future.cli_idle_access,
+            &future.cli_idle,
+            &future.cli_expired,
+        )
+        .await?;
 
         assert_future_rows_work(&auth, &future).await?;
         assert_cleanup_locks(&fixture, &auth, &records).await
@@ -249,7 +267,7 @@ async fn seed_cleanup_rows(auth: &AuthState) -> Result<FutureRows> {
 
     let (code_client, code_future, replay_client, exchanged_code, exchanged_agent_access) =
         seed_code_rows(auth, &agent_client, &bearer).await?;
-    let cli_refresh = seed_cli_rows(auth).await?;
+    let (cli_expired, cli_idle_access, cli_idle, cli_refresh) = seed_cli_rows(auth).await?;
     let agent_refresh = seed_agent_rows(auth, &agent_client, &bearer).await?;
     let (device_code, device_user_code) = seed_device_rows(auth, &bearer).await?;
     let future_session = sign_in_session(auth).await?;
@@ -262,6 +280,9 @@ async fn seed_cleanup_rows(auth: &AuthState) -> Result<FutureRows> {
 
     Ok(FutureRows {
         code: code_future,
+        cli_expired,
+        cli_idle_access,
+        cli_idle,
         cli_refresh,
         agent_client,
         code_client,
@@ -309,30 +330,79 @@ async fn seed_code_rows(
     ))
 }
 
-async fn seed_cli_rows(auth: &AuthState) -> Result<String> {
+async fn seed_cli_rows(auth: &AuthState) -> Result<(String, String, String, String)> {
     let (cli_expired, cli_idle_initial, cli_future) = (
         cli_login(auth).await?,
         cli_login(auth).await?,
         cli_login(auth).await?,
     );
     let cli_idle = refresh_cli(auth, cli_idle_initial["refresh_token"].as_str().unwrap()).await?;
+    let cli_expired_refresh = cli_expired["refresh_token"].as_str().unwrap().to_owned();
     set_time_by_hash(
         auth,
         ("person_sign_in", "refresh_token_hash", "expires_at"),
-        cli_expired["refresh_token"].as_str().unwrap(),
+        &cli_expired_refresh,
         epoch_time()?,
     )
     .await?;
+    let pre_expired = refresh_session(auth, &cli_expired_refresh, StatusCode::UNAUTHORIZED).await?;
+    assert_eq!(pre_expired["code"], "auth.unauthorized");
+    assert_eq!(pre_expired["exit_code"], 3);
+    assert_eq!(pre_expired["detail"], "Sign in to continue.");
     let idle_at = timestamp_from(auth.clock.now() - 90 * DAY)?;
+    let cli_idle_access = cli_idle["access_token"].as_str().unwrap().to_owned();
+    let cli_idle_refresh = cli_idle["refresh_token"].as_str().unwrap().to_owned();
     set_time_by_hash(
         auth,
         ("person_sign_in", "refresh_token_hash", "last_used_at"),
-        cli_idle["refresh_token"].as_str().unwrap(),
+        &cli_idle_refresh,
         idle_at,
     )
     .await?;
     seed_batched_cli_history(auth).await?;
-    Ok(cli_future["refresh_token"].as_str().unwrap().to_owned())
+    Ok((
+        cli_expired_refresh,
+        cli_idle_access,
+        cli_idle_refresh,
+        cli_future["refresh_token"].as_str().unwrap().to_owned(),
+    ))
+}
+
+async fn assert_cli_tombstones(
+    auth: &AuthState,
+    cli_idle_access: &str,
+    cli_idle: &str,
+    cli_expired: &str,
+) -> Result<()> {
+    let idle_access_resp = credential_request(
+        auth,
+        (Method::GET, PEOPLE, Value::Null, Some(cli_idle_access)),
+    )
+    .await?;
+    assert_eq!(idle_access_resp.headers()["www-authenticate"], "Bearer");
+    let idle_access_body = credential_body(idle_access_resp, StatusCode::UNAUTHORIZED).await?;
+    assert_eq!(idle_access_body["code"], "cli_sign_in.ended");
+    assert_eq!(idle_access_body["exit_code"], 3);
+    assert!(
+        idle_access_body["detail"]
+            .as_str()
+            .unwrap()
+            .contains("ended after 90 days unused")
+    );
+    let unused = refresh_session(auth, cli_idle, StatusCode::UNAUTHORIZED).await?;
+    assert_eq!(unused["code"], "cli_sign_in.ended");
+    assert_eq!(unused["exit_code"], 3);
+    assert!(
+        unused["detail"]
+            .as_str()
+            .unwrap()
+            .contains("ended after 90 days unused")
+    );
+    let expired = refresh_session(auth, cli_expired, StatusCode::UNAUTHORIZED).await?;
+    assert_eq!(expired["code"], "auth.unauthorized");
+    assert_eq!(expired["exit_code"], 3);
+    assert_eq!(expired["detail"], "Sign in to continue.");
+    Ok(())
 }
 
 async fn seed_batched_cli_history(auth: &AuthState) -> Result<()> {
@@ -647,6 +717,7 @@ async fn assert_cleanup_locks(
     assert_account_cleanup_lock(auth, &observer, records, &bearer).await?;
     assert_pending_cleanup_lock(auth, &observer, records).await?;
     assert_parent_history_renewal_lock(auth, &observer, records).await?;
+    assert_idle_cli_end_no_key_lock(auth, &observer).await?;
     observer.close().await?;
     Ok(())
 }
@@ -857,6 +928,65 @@ async fn assert_parent_history_renewal_lock(
     age_rotated_at(auth, &initial).await?;
     refresh_session(auth, &initial, StatusCode::UNAUTHORIZED).await?;
     refresh_session(auth, &current, StatusCode::UNAUTHORIZED).await?;
+    Ok(())
+}
+
+async fn assert_idle_cli_end_no_key_lock(
+    auth: &AuthState,
+    observer: &DatabaseConnection,
+) -> Result<()> {
+    if observer.get_database_backend() != DbBackend::Postgres {
+        return Ok(());
+    }
+    let login = cli_login(auth).await?;
+    let access = login["access_token"].as_str().unwrap().to_owned();
+    let refresh = login["refresh_token"].as_str().unwrap().to_owned();
+    let idle_at = timestamp_from(auth.clock.now() - 90 * DAY)?;
+    set_time_by_hash(
+        auth,
+        ("person_sign_in", "refresh_token_hash", "last_used_at"),
+        &refresh,
+        idle_at,
+    )
+    .await?;
+    let holder = observer
+        .begin_with_options(TransactionOptions {
+            isolation_level: Some(IsolationLevel::ReadCommitted),
+            access_mode: Some(AccessMode::ReadWrite),
+            sqlite_transaction_mode: None,
+        })
+        .await?;
+    holder
+        .query_all(
+            Query::select()
+                .column(Asterisk)
+                .from(Alias::new("person_sign_in"))
+                .and_where(Expr::col(Alias::new("refresh_token_hash")).eq(sha256_hex(&refresh)))
+                .lock_with_behavior(LockType::Update, LockBehavior::Nowait),
+        )
+        .await?;
+    let actor = auth.clone();
+    let request_task = tokio::spawn(async move {
+        let response = credential_request(
+            &actor,
+            (
+                Method::GET,
+                super::auth_boundary::PEOPLE,
+                json!({}),
+                Some(&access),
+            ),
+        )
+        .await?;
+        let body = credential_body(response, StatusCode::UNAUTHORIZED).await?;
+        assert_eq!(body["code"], "cli_sign_in.ended");
+        Ok::<(), anyhow::Error>(())
+    });
+    wait_for_database_lock_waiters(auth.database.connection(), 1, |waiting| {
+        waiting[0].contains("person_sign_in") && waiting[0].contains("FOR NO KEY UPDATE")
+    })
+    .await?;
+    holder.rollback().await?;
+    request_task.await??;
     Ok(())
 }
 

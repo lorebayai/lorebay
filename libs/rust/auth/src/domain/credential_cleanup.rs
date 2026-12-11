@@ -2,7 +2,10 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
 
-use lorebay_core::{LibraryState, TenantError, WriteOperation, WriteScope, lock_tenant_for_write};
+use lorebay_core::{
+    CliSignInEndReason, LibraryState, TenantError, WriteOperation, WriteScope,
+    lock_tenant_for_write,
+};
 use lorebay_database::Database;
 use lorebay_types::{Clock, unix_millis};
 use sea_orm::{DatabaseTransaction, DbErr};
@@ -12,6 +15,7 @@ use uuid::Uuid;
 
 use super::account::scoped_record;
 use super::person_sign_in::CLI_INACTIVITY_MILLIS;
+use super::stored::wire_time;
 use super::tenant_deletion::{end_agent_sign_ins, end_person_sign_ins};
 use super::token::REFRESH_REUSE_WINDOW_MILLIS;
 use crate::repository::OAuthClientRepository;
@@ -191,10 +195,26 @@ impl TenantCleanup {
                 let locked = PersonSignInRepository::builder()
                     .connection(transaction)
                     .build()
-                    .lock_expired_for_update(tenant, ids, now, last_used_before)
+                    .lock_expired_in_tenant_for_no_key_update(tenant, ids, now, last_used_before)
                     .await?;
-                end_person_sign_ins(transaction, &locked).await?;
-                Ok(locked)
+                let mut unused = Vec::new();
+                let mut expired = Vec::new();
+                for row in locked {
+                    if wire_time(row.last_used_at) <= last_used_before {
+                        unused.push(row.id);
+                    } else if wire_time(row.expires_at) <= now {
+                        expired.push(row.id);
+                    }
+                }
+                let mut ended =
+                    end_person_sign_ins(transaction, &unused, now, CliSignInEndReason::Unused)
+                        .await?;
+                ended.extend(
+                    end_person_sign_ins(transaction, &expired, now, CliSignInEndReason::Expired)
+                        .await?,
+                );
+                ended.sort_unstable();
+                Ok(ended)
             }
         }
     }

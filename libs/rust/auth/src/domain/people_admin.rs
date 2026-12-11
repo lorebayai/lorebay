@@ -2,15 +2,16 @@ use std::slice::from_ref;
 
 use axum::http::{Method, StatusCode};
 use lorebay_core::{
-    Caller, CallerError, Namespace, OrgRole, Person, PersonChange, PersonDetails, PersonError,
-    RoleChange, TenantError, TenantKind, Write, WriteOperation, change_person_as,
-    lock_tenant_for_person_change, person_by_id, remove_person_as,
+    Caller, CallerError, CliSignInEndReason, Namespace, OrgRole, Person, PersonChange,
+    PersonDetails, PersonError, RoleChange, TenantError, TenantKind, Write, WriteOperation,
+    change_person_as, lock_tenant_for_person_change, person_by_id, remove_person_as,
 };
 use lorebay_database::begin_read;
 use lorebay_http::{
     Claim, FreshRun, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
     RecordedOutcome, RequestDigest, RouteCall, claim_write,
 };
+use lorebay_types::unix_millis;
 use sea_orm::{DatabaseTransaction, DbErr};
 use serde::Serialize;
 use thiserror::Error;
@@ -19,7 +20,7 @@ use uuid::Uuid;
 
 use super::access::{PersonCaller, active_linked_person};
 use super::stored::require_stored_id;
-use super::tenant_deletion::end_tenant_credentials;
+use super::tenant_deletion::{CliTenantEnding, end_tenant_credentials};
 use crate::entity::account_person;
 use crate::repository::account::AccountRepository;
 use crate::repository::account_person::AccountPersonRepository;
@@ -140,8 +141,9 @@ pub(crate) async fn remove_person(
             return status_from_u16(outcome.status);
         }
     };
+    let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     run_fresh_write(state, tx, fresh, context.target_id, async |write| {
-        run_person_removal(write, state.people_source, &context).await
+        run_person_removal(write, state.people_source, &context, now).await
     })
     .await?;
     Ok(StatusCode::OK)
@@ -369,6 +371,7 @@ async fn run_person_removal(
     write: &mut Write<'_>,
     people_source: PeopleSource,
     context: &WriteContext,
+    now: i64,
 ) -> Result<(), PeopleError> {
     let (target_link, target_person) =
         lock_and_authorize(write, context, WriteMode::Remove).await?;
@@ -388,6 +391,10 @@ async fn run_person_removal(
             write.transaction(),
             target_link.tenant_id,
             Some(target_link.account_id),
+            CliTenantEnding::Retain {
+                now,
+                reason: CliSignInEndReason::Removed,
+            },
         )
         .await?;
     }

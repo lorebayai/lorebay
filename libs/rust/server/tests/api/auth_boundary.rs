@@ -1412,7 +1412,7 @@ async fn sync_people_removes_by_link_and_restores_the_linked_person_among_userna
         assert_sync_keeps_person(&auth, &original).await?;
         assert_sync_history(&auth, &unlinked, &unlinked).await?;
         assert_sync_access(&auth, &caller, &space.slug, &token, None).await?;
-        assert_credentials(&auth, &[]).await?;
+        assert_cli_removed_problem(&auth, &token).await?;
         let person = Uuid::parse_str(&original.id)?;
         assert_eq!(assert_account_rows(&auth, "alice").await?[3], person);
         Ok(())
@@ -1435,7 +1435,7 @@ async fn assert_alice_removed(
     auth.library = recording_library(fixture, &auth.database, records.clone()).await?;
     apply_users(auth, fixture, WITHOUT_ALICE, tenant).await?;
     assert_sync_access(auth, caller, space, token, None).await?;
-    assert_credentials(auth, &[]).await?;
+    assert_cli_removed_problem(auth, token).await?;
     let removed = lorebay_core::person_by_id(auth.database.connection(), tenant, &caller.person_id)
         .await?
         .unwrap();
@@ -1550,6 +1550,22 @@ async fn sign_in_rows(auth: &AuthState) -> Result<Vec<Value>> {
             }))
         })
         .collect()
+}
+
+async fn assert_cli_removed_problem(auth: &AuthState, token: &str) -> Result<()> {
+    let response = request(auth, Method::GET, PEOPLE, Some(token)).await?;
+    assert_eq!(response.headers()["www-authenticate"], "Bearer");
+    let body = credential_body(response, StatusCode::UNAUTHORIZED).await?;
+    assert_eq!(body["code"], "cli_sign_in.ended");
+    assert_eq!(body["exit_code"], 3);
+    assert!(
+        body["detail"]
+            .as_str()
+            .unwrap()
+            .contains("ended because you were removed from this org"),
+        "{body}"
+    );
+    Ok(())
 }
 
 async fn assert_credentials(auth: &AuthState, retained: &[Value]) -> Result<()> {
@@ -2287,7 +2303,44 @@ async fn credentials_keep_oauth_code_rotation_replay_and_revoke_under_tenant_loc
         age_rotated_at(&auth, cli_refresh["refresh_token"].as_str().unwrap()).await?;
         let cli_replay = credential_step(&auth, &observer, (Method::POST, "/oauth/token", cli_refresh, None), StatusCode::BAD_REQUEST).await?;
         assert_eq!(cli_replay["error"], "invalid_grant");
-        credential_body(credential_request(&auth, (Method::GET, PEOPLE, json!({}), Some(credential_bearer(&cli_rotated)))).await?, StatusCode::UNAUTHORIZED).await?;
+        let ended_resp = credential_request(&auth, (Method::GET, PEOPLE, json!({}), Some(credential_bearer(&cli_rotated)))).await?;
+        assert_eq!(ended_resp.headers()["www-authenticate"], "Bearer");
+        let ended_cli = credential_body(ended_resp, StatusCode::UNAUTHORIZED).await?;
+        assert_eq!(ended_cli["code"], "cli_sign_in.ended");
+        assert_eq!(ended_cli["exit_code"], 3);
+        assert!(ended_cli["detail"].as_str().unwrap().contains("ended because its refresh token was reused"));
+        set_tenant_deleted(&observer, &org, deleted_at).await?;
+        let ended_on_missing = credential_body(credential_request(&cli_missing, (Method::GET, PEOPLE, json!({}), Some(credential_bearer(&cli_rotated)))).await?, StatusCode::UNAUTHORIZED).await?;
+        assert_eq!(ended_on_missing["code"], "cli_sign_in.ended");
+        let rotated_refresh = json!({"grant_type":"refresh_token", "client_id":"lorebay-cli", "refresh_token":cli_rotated["refresh_token"]});
+        credential_grant_refusal(&cli_missing, rotated_refresh, StatusCode::BAD_REQUEST, "invalid_grant").await?;
+        let direct_refresh_resp = credential_request(&cli_missing, (Method::POST, "/sign-in/refresh", json!({"refresh_token":cli_rotated["refresh_token"]}), None)).await?;
+        assert_eq!(direct_refresh_resp.headers()["www-authenticate"], "Bearer");
+        let direct_refresh = credential_body(direct_refresh_resp, StatusCode::UNAUTHORIZED).await?;
+        assert_eq!(direct_refresh["code"], "auth.unauthorized");
+        assert_eq!(direct_refresh["exit_code"], 3);
+        set_tenant_deleted(&observer, &org, None).await?;
+
+        use crate::sign_in_cleanup::timestamp_from;
+        let idle_cli = cli_credentials(&auth, "alice").await?;
+        let idle_hash = lorebay_types::sha256_hex(idle_cli["refresh_token"].as_str().unwrap());
+        let idle_at = timestamp_from(auth.clock.now() - Duration::from_secs(90 * 86_400))?;
+        observer.execute(Query::update().table(Alias::new("person_sign_in")).value(Alias::new("last_used_at"), idle_at).and_where(Expr::col(Alias::new("refresh_token_hash")).eq(idle_hash.clone()))).await?;
+        auth.library.run_write(async |write| lorebay_core::remove_person(write, &person.tenant_id, &person.id).await).await?;
+        set_tenant_deleted(&observer, &org, deleted_at).await?;
+        let idle_removed = credential_request(&auth, (Method::GET, PEOPLE, json!({}), Some(credential_bearer(&idle_cli)))).await?;
+        assert_eq!(idle_removed.headers()["www-authenticate"], "Bearer");
+        let idle_removed_body = credential_body(idle_removed, StatusCode::UNAUTHORIZED).await?;
+        assert_eq!(idle_removed_body["code"], "auth.unauthorized");
+        assert_eq!(idle_removed_body["exit_code"], 3);
+        observer.execute(Query::delete().from_table(Alias::new("person_sign_in")).and_where(Expr::col(Alias::new("refresh_token_hash")).eq(idle_hash))).await?;
+        let idle_erased = credential_request(&auth, (Method::GET, PEOPLE, json!({}), Some(credential_bearer(&idle_cli)))).await?;
+        assert_eq!(idle_erased.headers()["www-authenticate"], "Bearer");
+        let idle_erased_body = credential_body(idle_erased, StatusCode::UNAUTHORIZED).await?;
+        assert_eq!(idle_erased_body["code"], "auth.unauthorized");
+        assert_eq!(idle_erased_body["exit_code"], 3);
+        set_tenant_deleted(&observer, &org, None).await?;
+        auth.library.run_write(async |write| add_person(write, &person.tenant_id, TenantKind::Org, &person.id, PersonDetails::new(person.username.clone(), person.name.clone())?).await).await?;
 
         let code = credential_code(&auth, &observer, client, &bearer).await?;
         credential_step(&auth, &observer, (Method::POST, "/oauth/token", code, None), StatusCode::OK).await?;
@@ -2806,6 +2859,33 @@ async fn mounted_upload(
 }
 
 fn assert_mounted_tenant_refusal(response: &str) {
+    assert_mounted_problem(
+        response,
+        json!({
+            "type": "about:blank",
+            "title": "Not found",
+            "status": 404,
+            "code": "not_found.generic",
+            "detail": "It doesn't exist or you don't have access.",
+            "exit_code": 4
+        }),
+    );
+}
+
+fn assert_mounted_mcp_tenant_refusal(response: &str) {
+    assert_mounted_problem(
+        response,
+        json!({
+            "type": "about:blank",
+            "title": "Not found",
+            "status": 404,
+            "code": "not_found.generic",
+            "errors": []
+        }),
+    );
+}
+
+fn assert_mounted_problem(response: &str, expected: Value) {
     let problem = mounted_body(response, 404);
     let headers = response.split_once("\r\n\r\n").unwrap().0;
     let content_type = headers
@@ -2814,10 +2894,7 @@ fn assert_mounted_tenant_refusal(response: &str) {
         .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
         .map(|(_, value)| value.trim());
     assert_eq!(content_type, Some("application/problem+json"));
-    assert_eq!(
-        problem,
-        json!({"type":"about:blank","title":"Not found","status":404,"code":"not_found.generic","errors":[]})
-    );
+    assert_eq!(problem, expected);
 }
 
 async fn mark_tenant_deleted(auth: &AuthState) -> Result<()> {
@@ -2899,7 +2976,7 @@ async fn mounted_callers_refuse_deleted_tenant(mounted: &Mounted, person: &str, 
         ("POST", "/mcp/team", Some(agent), MCP_HEADERS, MCP_TOOLS),
     )
     .await;
-    assert_mounted_tenant_refusal(&response);
+    assert_mounted_mcp_tenant_refusal(&response);
 }
 
 #[tokio::test]

@@ -1033,18 +1033,18 @@ async fn refresh_twice(server: &Server, client: &str, original: &Value) -> Value
 }
 
 async fn assert_ended(server: &Server, client: &str, tokens: &Value) {
-    assert_eq!(
-        server
-            .json(
-                Method::GET,
-                &agents_path(),
-                Value::Null,
-                tokens["access_token"].as_str()
-            )
-            .await
-            .status(),
-        StatusCode::UNAUTHORIZED
-    );
+    let response = server
+        .json(
+            Method::GET,
+            &agents_path(),
+            Value::Null,
+            tokens["access_token"].as_str(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    if client == CLI_CLIENT {
+        assert_cli_refresh_reused(response).await;
+    }
     assert_oauth_error(
         server
             .refresh_oauth(client, tokens["refresh_token"].as_str().unwrap())
@@ -1053,14 +1053,27 @@ async fn assert_ended(server: &Server, client: &str, tokens: &Value) {
     )
     .await;
     if client == CLI_CLIENT {
-        assert_eq!(
+        assert_cli_refresh_reused(
             server
                 .refresh(tokens["refresh_token"].as_str().unwrap())
-                .await
-                .status(),
-            StatusCode::UNAUTHORIZED
-        );
+                .await,
+        )
+        .await;
     }
+}
+
+async fn assert_cli_refresh_reused(response: Response) {
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(response.headers()["www-authenticate"], "Bearer");
+    let body = response.json::<Value>().await.unwrap();
+    assert_eq!(body["code"], "cli_sign_in.ended");
+    assert_eq!(body["exit_code"], 3);
+    assert!(
+        body["detail"]
+            .as_str()
+            .unwrap()
+            .contains("ended because its refresh token was reused")
+    );
 }
 
 async fn assert_live(server: &Server, client: &str, tokens: &Value) {

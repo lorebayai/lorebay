@@ -683,16 +683,35 @@ async fn callback_signature_is_checked_before_the_release_gate() {
 async fn unreleased_surface_verifies_a_sent_credential_first() {
     let mut fixture = Fixture::new().await;
     let token = sign_in(&mut fixture).await;
+    let ended_token = sign_in(&mut fixture).await;
+    let open = Server::builder(fixture.config.clone())
+        .build()
+        .await
+        .unwrap();
+    let logout = call(&open, "DELETE", "/api/v1/sign-in", Some(&ended_token)).await;
+    assert_eq!(logout.status(), StatusCode::OK);
+    drop(open);
     fixture.config.release.insert("web_api".into(), false);
     fixture.config.release.insert("mcp".into(), false);
     let builder = Server::builder(fixture.config.clone());
     let router = builder.build().await.unwrap();
     for path in ["/api/v1/namespaces/team/spaces", "/api/v1/sign-in"] {
         assert_unsupported(call(&router, "POST", path, None).await, "web_api").await;
-        let response = call(&router, "POST", path, Some("bad")).await;
-        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-        assert_eq!(response.headers()["www-authenticate"], "Bearer");
-        assert_eq!(response_json(response).await["code"], "auth.unauthorized");
+        for (cred, expected_code, expected_detail) in [
+            ("bad", "auth.unauthorized", "Sign in to continue."),
+            (ended_token.as_str(), "cli_sign_in.ended", "was signed out"),
+        ] {
+            let response = call(&router, "POST", path, Some(cred)).await;
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+            assert_eq!(response.headers()["www-authenticate"], "Bearer");
+            let body = response_json(response).await;
+            assert_eq!(body["code"], expected_code);
+            assert!(
+                body["detail"].as_str().unwrap().contains(expected_detail),
+                "{body}"
+            );
+            assert_eq!(body["exit_code"], 3);
+        }
         assert_unsupported(call(&router, "POST", path, Some(&token)).await, "web_api").await;
     }
     assert_unsupported(call(&router, "POST", "/mcp/team", None).await, "mcp").await;

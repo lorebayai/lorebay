@@ -10,7 +10,7 @@ use typed_builder::TypedBuilder;
 
 #[derive(Clone, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(super) struct CapturingKeys {
+pub(crate) struct CapturingKeys {
     inner: Arc<dyn KeyProvider>,
     #[builder(default = Arc::default())]
     pub material: Arc<Mutex<Option<KeyMaterial>>>,

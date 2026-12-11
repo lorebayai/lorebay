@@ -69,17 +69,16 @@ Browser session creation takes `FOR NO KEY UPDATE` on the account and writes
 the session and device as account-scoped `CreateSession`,
 keeping existing sessions live. Password sign-in resets the source address
 rate limit on commit. Browser, CLI and agent tokens rotate on refresh: a 10 s
-retry across refresh endpoints returns the successor and a fresh access token;
-later reuse ends the sign-in (400 d browser, 90 d CLI unused). CLI sign-ins
-advance `last_used_at` hourly; device decisions write via `CreateCliSignIn`.
+retry across refresh endpoints returns the successor; later reuse ends the
+sign-in (400 d browser, 90 d CLI unused). CLI sign-ins record `last_used_at`
+hourly and retain `ended_at` and `end_reason` (erasures delete them).
 
 `retention_rules` deletes sessions unused for 430 days or ended for 30 days
-(with refresh history), devices unused for 400 days and setup links 30 days
-after expiry. Replaced codes answer `setup_link.ended` while their rows remain.
-`remove_expired_credentials` and `SignInCleanupJob` batch-delete expired codes,
-CLI and agent sign-ins, device requests, replaced refresh history and unused
-OAuth clients via Core's `finish_write` using host `Clock` and `LibraryState`.
-Cleanup locks live tenants or owning accounts first and skips deleted tenants.
+with history, devices unused for 400 days and setup links 30 days past expiry.
+Replaced codes answer `setup_link.ended`. `remove_expired_credentials` and
+`SignInCleanupJob` end idle/expired CLI sign-ins (retaining rows) and delete
+expired codes, agents, device requests, history and unused clients via
+`finish_write` using host `Clock` and `LibraryState`, skipping deleted tenants.
 
 `change_profile` records a name and personal username change in one bounded
 write. Leased `account_changes` applies it to active people, one write per

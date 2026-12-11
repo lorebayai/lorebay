@@ -435,7 +435,9 @@ macro_rules! __account_hosted_scenarios {
                 let (kind, metadata, ends_cli) = session_end_event(&SessionsEnd::PasswordRecovered);
                 assert_eq!(ended.cli_sign_ins, u64::from(ends_cli));
                 driver.assert_ended(&sessions.browser.bearer).await?;
-                driver.assert_cli_unauthorized(&sessions.cli).await?;
+                driver
+                    .assert_cli_ended(&sessions.cli, ::lorebay_core::CliSignInEndReason::Recovered)
+                    .await?;
                 assert!(driver.verify(&sessions.agent).await?.is_some());
                 assert!(driver.verify(&sessions.other.bearer).await?.is_some());
                 driver.assert_account_event(
@@ -545,8 +547,21 @@ macro_rules! __account_hosted_scenarios {
             actual.sort();
             assert_eq!(actual, expected);
             assert_eq!(ended.cli_sign_ins, u64::from(ends_cli));
-            if ends_cli {
-                driver.assert_cli_unauthorized(&sessions.cli).await?;
+            let cli_reason = match &reason {
+                SessionsEnd::PasswordRecovered => {
+                    Some(::lorebay_core::CliSignInEndReason::Recovered)
+                }
+                SessionsEnd::SignedOutElsewhere => {
+                    Some(::lorebay_core::CliSignInEndReason::SignedOutElsewhere)
+                }
+                SessionsEnd::IdentityUnlinked { .. }
+                | SessionsEnd::PasskeyRemoved
+                | SessionsEnd::PasswordChanged => None,
+            };
+            if let Some(expected_reason) = cli_reason {
+                driver
+                    .assert_cli_ended(&sessions.cli, expected_reason)
+                    .await?;
             } else {
                 assert!(driver.verify(&sessions.cli).await?.is_some());
             }
@@ -1203,7 +1218,8 @@ macro_rules! __identity_account_support {
             SignUpMode, create_setup_link, default_sign_up_policy,
         };
         use ::lorebay_core::{
-            CallerError, Position, RecordRef, Refs, Tenant, WriteOperation, WriteScope,
+            CallerError, CliSignInEndReason, Position, RecordRef, Refs, Tenant, WriteOperation,
+            WriteScope,
         };
     };
     (types) => {
@@ -1477,13 +1493,35 @@ macro_rules! __identity_account_support {
                 Ok(())
             }
 
-            pub async fn assert_cli_unauthorized(&self, bearer: &Secret<String>) -> Result<()> {
-                assert!(self.verify(bearer).await?.is_none());
+            pub async fn assert_cli_ended(
+                &self,
+                bearer: &Secret<String>,
+                expected_reason: CliSignInEndReason,
+            ) -> Result<()> {
+                let error = self
+                    .verify(bearer)
+                    .await
+                    .err()
+                    .context("ended CLI sign-in must be a typed refusal")?;
+                assert!(
+                    matches!(
+                        error.downcast_ref::<CallerError>(),
+                        Some(CallerError::CliSignInEnded { reason, .. }) if *reason == expected_reason
+                    ),
+                    "{error}"
+                );
                 let response = self
                     .request(Method::GET, "/me/profile", Value::Null, Some(bearer))
                     .await?;
-                self.assert_problem(response, StatusCode::UNAUTHORIZED, "auth.unauthorized")
+                let body = self
+                    .assert_problem(response, StatusCode::UNAUTHORIZED, "cli_sign_in.ended")
                     .await?;
+                assert!(
+                    body["detail"]
+                        .as_str()
+                        .is_some_and(|detail| detail.contains(expected_reason.clause())),
+                    "{body}"
+                );
                 Ok(())
             }
 

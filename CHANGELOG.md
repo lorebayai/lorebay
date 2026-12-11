@@ -129,6 +129,36 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- **Breaking:** `lorebay login` now takes the server host or address via
+  `--server <host>` rather than a positional argument (with no positional
+  alias), and `cli_sign_in.ended` directs callers to
+  `Run lorebay login --server <host>.`.
+- **Breaking:** Ended CLI sign-in rows (`person_sign_in`) are retained with
+  `ended_at` and `end_reason` across sign-out (`signed_out`), 90-day inactivity
+  (`unused`), late refresh reuse (`refresh_reused`), org removal (`removed`),
+  account recovery (`recovered`), sign-out elsewhere (`signed_out_elsewhere`),
+  and refresh expiry (`expired`), while account and org deletion still erase
+  them. API calls and `/v1/sign-in/refresh` on retained ended CLI sign-ins
+  (`signed_out`, `unused`, `refresh_reused`, `removed`, `recovered`,
+  `signed_out_elsewhere`) answer 401 `cli_sign_in.ended` with `exit_code: 3`
+  and `WWW-Authenticate: Bearer` (OAuth `/oauth/token` answers `400
+  invalid_grant`); a recently used CLI sign-in whose refresh token expired
+  keeps generic 401 `auth.unauthorized` with `exit_code: 3` (`Sign in to
+  continue.`), and `SignInCleanupJob` marks idle and expired CLI rows ended
+  with their distinct `end_reason` rather than deleting them. Existing databases
+  must be recreated for the updated unfrozen `person_sign_in` table.
+- **Breaking:** Web API caller/handler refusals and server fallback, readiness,
+  and internal errors return contract `application/problem+json`
+  `ProblemDocument` bodies (`type`, `title`, `status`, `code`, `detail`,
+  `exit_code`, plus `errors` on field validation failures) instead of the legacy
+  `ProblemDetails` wrapper with `errors: []`. `401` Web API responses include
+  `WWW-Authenticate: Bearer`; malformed fallback requests answer `400`
+  `validation.malformed`, oversized fallback bodies (> 2 MiB) answer `413`
+  `validation.payload_too_large`, unhandled server errors answer `500`
+  `server.internal`, and unready shutdown probes answer `503`
+  `server.not_ready` with `Retry-After: 1` and `exit_code: 8`. Web API OpenAPI
+  error responses reference `ProblemDocument` and document `WWW-Authenticate`
+  headers.
 - **Breaking:** CLI sign-in uses approved device authorization. Password
   `POST /v1/sign-in` and the old authorization request/decision routes are
   removed. Renamed org slugs stop resolving and are immediately available;
@@ -519,6 +549,21 @@ that depends on a crate under `libs/rust/` can observe.
   `path` and `name` separately. Core adds namespace waiting lists, aggregate
   counts, request identity reads and file metadata reads; `WebApiState` requires
   `caller_time_zone`.
+- **Breaking:** `lorebay-core` adds `CliSignInEndReason` and
+  `format_cli_sign_in_ended`, and updates `CallerError::CliSignInEnded` to
+  carry `{ device, reason, host }`. `lorebay-http` exports `AUTH_UNAUTHORIZED`.
+- **Breaking:** `lorebay_web_api::WebApiError` removes `ProblemDetails`,
+  `FieldError`, and per-field construction in favor of `ProblemResponse`, and
+  `lorebay-server` fallback and readiness handlers emit `ProblemDocument`
+  (`Retry-After: 1` on `503 server.not_ready`).
+  `lorebay_web_api::openapi()` error responses reference `ProblemDocument`.
+- **Breaking:** `lorebay-auth`'s unfrozen `m20261201_02_create_accounts`
+  migration adds `ended_at`, `end_reason`, their constraints, and an index to
+  `person_sign_in` (recreate existing databases).
+  `AccountInbound::delete_account_sessions` retains ended CLI sign-ins with
+  `CliSignInEndReason` while clearing refresh history, `delete_account` and
+  `delete_org_tenant` physically erase CLI sign-in rows, and
+  `remove_expired_credentials` marks expired and 90-day-unused CLI rows ended.
 - **Breaking:** Auth adds `rotated_at` and `encrypted_successor` to
   `refresh_token_history` in the unfrozen Auth create schema (recreate
   existing databases), derives a refresh-successor encryption key from the

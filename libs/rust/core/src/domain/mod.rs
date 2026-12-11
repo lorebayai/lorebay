@@ -39,6 +39,18 @@ use thiserror::Error;
 
 use crate::Refusal;
 
+/// Stored cause explaining why a CLI sign-in ended.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CliSignInEndReason {
+    Expired,
+    Recovered,
+    RefreshReused,
+    Removed,
+    SignedOut,
+    SignedOutElsewhere,
+    Unused,
+}
+
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum CallerError {
@@ -46,10 +58,12 @@ pub enum CallerError {
     AccountDeleted,
     #[error("An agent is required")]
     AgentRequired,
-    #[error(
-        "This CLI's sign-in ended: {device} ended after 90 days unused. Run lorebay login {host} (add --device for a device code)."
-    )]
-    CliSignInEnded { device: String, host: String },
+    #[error("{}", format_cli_sign_in_ended(device, *reason, host))]
+    CliSignInEnded {
+        device: String,
+        reason: CliSignInEndReason,
+        host: String,
+    },
     #[error("A person is required")]
     PersonRequired,
     /// The caller policy's or Entitlements' refusal.
@@ -57,6 +71,20 @@ pub enum CallerError {
     Refused(Refusal),
     #[error("This browser's sign-in ended. Sign in again.")]
     SessionEnded,
+}
+
+impl CliSignInEndReason {
+    pub const fn clause(self) -> &'static str {
+        match self {
+            Self::Expired => "ended because its refresh token expired",
+            Self::Recovered => "ended because your password was reset from a recovery link",
+            Self::RefreshReused => "ended because its refresh token was reused",
+            Self::Removed => "ended because you were removed from this org",
+            Self::SignedOut => "was signed out",
+            Self::SignedOutElsewhere => "was signed out everywhere else",
+            Self::Unused => "ended after 90 days unused",
+        }
+    }
 }
 
 impl CallerError {
@@ -70,6 +98,14 @@ impl CallerError {
             Self::SessionEnded => SESSION_ENDED_CODE,
         }
     }
+}
+
+/// Formats the user-facing `cli_sign_in.ended` detail sentence.
+pub fn format_cli_sign_in_ended(device: &str, reason: CliSignInEndReason, host: &str) -> String {
+    format!(
+        "This CLI's sign-in ended: {device} {}. Run lorebay login --server {host}.",
+        reason.clause()
+    )
 }
 
 mod agent_file_input;

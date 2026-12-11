@@ -1,4 +1,4 @@
-use lorebay_core::{Caller, TenantError, TenantKind, delete_tenant};
+use lorebay_core::{Caller, CliSignInEndReason, TenantError, TenantKind, delete_tenant};
 use lorebay_storage::{ErasureRecord, journal_entry};
 use sea_orm::{DatabaseTransaction, DbErr};
 use thiserror::Error;
@@ -23,6 +23,15 @@ pub enum TenantDeletionError {
     Tenant(#[from] TenantError),
     #[error(transparent)]
     Unavailable(#[from] anyhow::Error),
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum CliTenantEnding {
+    Erase,
+    Retain {
+        now: i64,
+        reason: CliSignInEndReason,
+    },
 }
 
 impl From<DbErr> for TenantDeletionError {
@@ -72,8 +81,30 @@ pub(super) async fn end_agent_sign_ins(
         .await
 }
 
-/// Deletes refresh history for already-locked person sign-in parents, then the parents.
+/// Clears refresh history for already-locked person sign-in parents, then marks live ones ended.
 pub(crate) async fn end_person_sign_ins(
+    transaction: &DatabaseTransaction,
+    sign_in_ids: &[Uuid],
+    now: i64,
+    reason: CliSignInEndReason,
+) -> Result<Vec<Uuid>, DbErr> {
+    if sign_in_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    RefreshTokenHistoryRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_by_person_sign_ins(sign_in_ids)
+        .await?;
+    PersonSignInRepository::builder()
+        .connection(transaction)
+        .build()
+        .end_by_ids(sign_in_ids, stored_time(now)?, reason)
+        .await
+}
+
+/// Deletes refresh history for already-locked person sign-in parents, then physically deletes them.
+pub(crate) async fn erase_person_sign_ins(
     transaction: &DatabaseTransaction,
     sign_in_ids: &[Uuid],
 ) -> Result<u64, DbErr> {
@@ -133,6 +164,7 @@ pub(super) async fn end_tenant_credentials(
     transaction: &DatabaseTransaction,
     tenant_id: Uuid,
     account_id: Option<Uuid>,
+    cli_ending: CliTenantEnding,
 ) -> Result<(), DbErr> {
     let agent_ids = AgentSignInRepository::builder()
         .connection(transaction)
@@ -142,11 +174,22 @@ pub(super) async fn end_tenant_credentials(
         .into_iter()
         .map(|row| row.id)
         .collect::<Vec<_>>();
-    let person_ids = PersonSignInRepository::builder()
+    let person_repo = PersonSignInRepository::builder()
         .connection(transaction)
-        .build()
-        .lock_in_tenant_for_update(tenant_id, account_id)
-        .await?
+        .build();
+    let person_rows = match cli_ending {
+        CliTenantEnding::Erase => {
+            person_repo
+                .lock_in_tenant_for_update(tenant_id, account_id)
+                .await?
+        }
+        CliTenantEnding::Retain { .. } => {
+            person_repo
+                .lock_in_tenant_for_no_key_update(tenant_id, account_id)
+                .await?
+        }
+    };
+    let person_ids = person_rows
         .into_iter()
         .map(|row| row.id)
         .collect::<Vec<_>>();
@@ -156,7 +199,14 @@ pub(super) async fn end_tenant_credentials(
         .build()
         .delete_in_tenant(tenant_id, account_id)
         .await?;
-    end_person_sign_ins(transaction, &person_ids).await?;
+    match cli_ending {
+        CliTenantEnding::Erase => {
+            erase_person_sign_ins(transaction, &person_ids).await?;
+        }
+        CliTenantEnding::Retain { now, reason } => {
+            end_person_sign_ins(transaction, &person_ids, now, reason).await?;
+        }
+    }
     DeviceSignInRequestRepository::builder()
         .connection(transaction)
         .build()
@@ -191,7 +241,7 @@ async fn prepare_org_deletion(
         })
         .await?;
     if let Some(stored) = stored_id(tenant_id) {
-        end_tenant_credentials(transaction, stored, None).await?;
+        end_tenant_credentials(transaction, stored, None, CliTenantEnding::Erase).await?;
     }
     Ok(PreparedWrite::from(outcome))
 }

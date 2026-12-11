@@ -11,6 +11,13 @@ use lorebay_problem::{ErrorCode, ExitCodes, InvalidField, PROBLEM_JSON, Problem}
 use lorebay_types::{CALLER_ACCOUNT_DELETED_CODE, CLI_SIGN_IN_ENDED_CODE, SESSION_ENDED_CODE};
 use typed_builder::TypedBuilder;
 
+/// The caller did not present a valid credential.
+pub const AUTH_UNAUTHORIZED: ErrorCode = ErrorCode {
+    code: "auth.unauthorized",
+    status: 401,
+    title: "Unauthorized",
+    exit_code: 3,
+};
 /// The caller's account was deleted.
 pub const CALLER_ACCOUNT_DELETED: ErrorCode = ErrorCode {
     code: CALLER_ACCOUNT_DELETED_CODE,
@@ -18,7 +25,7 @@ pub const CALLER_ACCOUNT_DELETED: ErrorCode = ErrorCode {
     title: "Account deleted",
     exit_code: 3,
 };
-/// The CLI sign-in ended from inactivity.
+/// The CLI sign-in ended.
 pub const CLI_SIGN_IN_ENDED: ErrorCode = ErrorCode {
     code: CLI_SIGN_IN_ENDED_CODE,
     status: 401,

@@ -108,11 +108,15 @@ export async function logIn(
   server: string,
   confirm: (code: string) => Promise<void>,
 ): Promise<void> {
-  const child = spawn(setup.executable, ["login", server, "--no-browser"], {
-    env: environment(setup),
-    stdio: ["ignore", "pipe", "pipe"],
-    timeout: 120_000,
-  });
+  const child = spawn(
+    setup.executable,
+    ["login", "--server", server, "--no-browser"],
+    {
+      env: environment(setup),
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 120_000,
+    },
+  );
   const errorLines: string[] = [];
   const closed = new Promise<{ ok: boolean; how: string }>(
     (resolve, reject) => {

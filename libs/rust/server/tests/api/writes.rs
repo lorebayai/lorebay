@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
 use std::convert::Infallible;
+use std::fmt;
+use std::io;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
@@ -8,15 +10,21 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::{Body, Bytes, to_bytes};
-use axum::http::{Method, Request, StatusCode};
+use axum::http::{Extensions, HeaderMap, Method, Request, StatusCode};
 use futures_util::future::{BoxFuture, ready};
 use futures_util::{FutureExt, StreamExt, stream};
 use lorebay_core::{
-    Allowance, CallContext, CallOperation, CallerPolicy, Refusal, RefusalKind, WriteOperation,
+    Allowance, CallContext, CallOperation, Caller, CallerPolicy, CallerResolver, FileStreams,
+    LibraryState, OrgRole, Refusal, RefusalKind, TenantKind, WriteOperation,
     tenants_without_creator,
 };
-use lorebay_database::DatabaseOptions;
+use lorebay_database::{Database, DatabaseOptions};
+use lorebay_http::{ProblemSettings, apply_problems};
+use lorebay_problem::ExitCodes;
 use lorebay_server::Server;
+use lorebay_storage::{LocalKeyFile, Root, ScopeKeys, default_blob_store};
+use lorebay_types::SystemClock;
+use lorebay_web_api::{UploadSlots, WebApiState, routes as web_api_routes};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
 use sea_orm::{
     ConnectionTrait, DbBackend, SqliteTransactionMode, TransactionOptions, TransactionTrait,
@@ -26,9 +34,13 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, timeout};
 use tower::ServiceExt;
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::helpers::{Fixture, sign_in_config, users_file_builder, write_users_file};
+use crate::helpers::{
+    Commit, Fixture, Records, observed_library, rollback_library, sign_in_config,
+    users_file_builder, write_users_file,
+};
 
 mod request_departure;
 
@@ -353,8 +365,68 @@ async fn assert_validation_and_not_found(
         .await;
         assert_eq!(status, expected.0, "{body}");
         assert_eq!(body["code"], expected.1);
+        assert_eq!(body["exit_code"], 2);
+        assert!(body["detail"].as_str().is_some_and(|text| !text.is_empty()));
     }
+    assert_fallback_and_extractors(router, callers.alice).await;
     assert_not_found_and_non_admin_patch(router, fixture, callers, ids).await;
+}
+
+async fn assert_fallback_and_extractors(router: &Router, alice: &str) {
+    let (status, body) = send_json(
+        router,
+        Method::GET,
+        "/api/v1/namespaces/team/spaces",
+        None,
+        (Some("forged"), None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body["code"], "auth.unauthorized");
+    assert_eq!(body["detail"], "Sign in to continue.");
+    assert_eq!(body["exit_code"], 3);
+    for (method, path, expected) in [
+        (
+            Method::GET,
+            "/api/v1/namespaces/unknown/spaces",
+            (StatusCode::NOT_FOUND, "not_found.generic"),
+        ),
+        (
+            Method::GET,
+            "/api/v1/namespaces/team/spaces/bounded-team/files/F-1/content?unknown=1",
+            (StatusCode::BAD_REQUEST, "validation.malformed"),
+        ),
+        (
+            Method::PUT,
+            "/api/v1/namespaces/team/spaces",
+            (
+                StatusCode::METHOD_NOT_ALLOWED,
+                "validation.method_not_allowed",
+            ),
+        ),
+    ] {
+        expect_problem(router, (method, path), None, (Some(alice), None), expected).await;
+    }
+    let failing_stream = stream::once(async { Err::<Bytes, _>(io::Error::other("broken body")) });
+    let broken_response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/unknown")
+                .extension(SocketAddr::from(([127, 0, 0, 1], 12345)))
+                .body(Body::from_stream(failing_stream))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(broken_response.status(), StatusCode::BAD_REQUEST);
+    let broken_body: Value =
+        serde_json::from_slice(&to_bytes(broken_response.into_body(), 65536).await.unwrap())
+            .unwrap();
+    assert_eq!(broken_body["code"], "validation.malformed");
+    assert_eq!(broken_body["exit_code"], 2);
+    assert_eq!(broken_body["detail"], "Lorebay couldn't read this call.");
 }
 
 async fn assert_not_found_and_non_admin_patch(
@@ -1002,8 +1074,243 @@ async fn expect_problem(
     expected: (StatusCode, &str),
 ) -> Value {
     let response = expect_json(router, target, body, auth, expected.0).await;
+    assert_eq!(response["type"], "about:blank", "{response}");
+    assert_eq!(response["status"], expected.0.as_u16(), "{response}");
     assert_eq!(response["code"], expected.1, "{response}");
+    assert!(
+        response["title"]
+            .as_str()
+            .is_some_and(|text| !text.is_empty()),
+        "{response}"
+    );
+    assert!(
+        response["detail"]
+            .as_str()
+            .is_some_and(|text| !text.is_empty()),
+        "{response}"
+    );
+    assert!(response["exit_code"].is_u64(), "{response}");
     response
+}
+
+#[derive(Clone, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct TestWebApiState {
+    library: LibraryState,
+    caller_resolver: Arc<dyn CallerResolver>,
+    file_streams: FileStreams,
+    #[builder(default = Arc::new(UploadSlots::default()))]
+    upload_slots: Arc<UploadSlots>,
+}
+
+impl fmt::Debug for TestWebApiState {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("TestWebApiState")
+            .field("library", &self.library)
+            .field("file_streams", &self.file_streams)
+            .field("upload_slots", &self.upload_slots)
+            .finish_non_exhaustive()
+    }
+}
+
+impl WebApiState for TestWebApiState {
+    fn library(&self) -> &LibraryState {
+        &self.library
+    }
+
+    fn caller_time_zone(&self, _person_id: &str) -> BoxFuture<'_, anyhow::Result<Option<String>>> {
+        Box::pin(ready(Ok(None)))
+    }
+
+    fn caller_resolver(&self) -> &dyn CallerResolver {
+        self.caller_resolver.as_ref()
+    }
+
+    fn file_streams(&self) -> &FileStreams {
+        &self.file_streams
+    }
+
+    fn upload_slots(&self) -> &UploadSlots {
+        &self.upload_slots
+    }
+}
+
+struct FailingCallerResolver;
+
+impl CallerResolver for FailingCallerResolver {
+    fn resolve<'a>(
+        &'a self,
+        _headers: &'a HeaderMap,
+        _extensions: &'a Extensions,
+    ) -> BoxFuture<'a, anyhow::Result<Option<Caller>>> {
+        Box::pin(async { Err(anyhow::anyhow!("database unavailable")) })
+    }
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct StaticCaller {
+    caller: Caller,
+}
+
+impl CallerResolver for StaticCaller {
+    fn resolve<'a>(
+        &'a self,
+        _headers: &'a HeaderMap,
+        _extensions: &'a Extensions,
+    ) -> BoxFuture<'a, anyhow::Result<Option<Caller>>> {
+        let caller = self.caller.clone();
+        Box::pin(async move { Ok(Some(caller)) })
+    }
+}
+
+fn test_web_api_router(
+    library: LibraryState,
+    caller_resolver: Arc<dyn CallerResolver>,
+    file_streams: FileStreams,
+) -> Router {
+    let state = TestWebApiState::builder()
+        .library(library)
+        .caller_resolver(caller_resolver)
+        .file_streams(file_streams)
+        .build();
+    apply_problems(
+        web_api_routes().with_state(state),
+        ProblemSettings::builder()
+            .exit_codes(ExitCodes::Include)
+            .host("test")
+            .build(),
+    )
+}
+
+#[tokio::test]
+async fn web_api_internal_failures_return_sanitized_problems_without_committing() {
+    let mut fixture = Fixture::new().await;
+    let router = signed_in_server(&mut fixture).await;
+    let alice = sign_in_config(fixture.config.clone(), "alice")
+        .await
+        .unwrap();
+    let ids = list_people_ids(&router, &alice).await;
+    promote_admin(&fixture, &ids["alice"]).await;
+    let tenant = expect_json(
+        &router,
+        (Method::GET, "/api/v1/namespaces/team"),
+        None,
+        (Some(&alice), None),
+        StatusCode::OK,
+    )
+    .await;
+    drop(router);
+
+    let options = DatabaseOptions::from_url(fixture.config.database_url.clone().unwrap()).unwrap();
+    let database = Database::connect(&options).await.unwrap();
+    let mut storage = fixture.config.storage.clone();
+    storage.path = Some(fixture.config.data_directory.join("blobs"));
+    let blobs = default_blob_store(&storage).await.unwrap();
+    let keys = Arc::new(LocalKeyFile::new(Some(
+        fixture.config.data_directory.join("master.key"),
+    )));
+    let file_streams = FileStreams::new(
+        blobs,
+        ScopeKeys::new(database.clone(), keys, Arc::new(SystemClock)),
+        Root::new(&fixture.config.storage.root).unwrap(),
+    );
+    let caller = Caller {
+        tenant_kind: TenantKind::Org,
+        person_id: ids["alice"].clone(),
+        agent_name: None,
+        org_role: Some(OrgRole::Admin),
+        tenant_id: tenant["id"].as_str().unwrap().to_owned(),
+    };
+    assert_failing_caller_resolver(&fixture, &database, &file_streams).await;
+    assert_rollback_leaves_no_space(&fixture, &database, &file_streams, &caller).await;
+    database.connection().clone().close().await.unwrap();
+    fixture.close().await;
+}
+
+async fn assert_failing_caller_resolver(
+    fixture: &Fixture,
+    database: &Database,
+    file_streams: &FileStreams,
+) {
+    let caller_router = test_web_api_router(
+        observed_library(
+            fixture,
+            database,
+            Records::default(),
+            Commit::Save,
+            Arc::new(FailingCallerResolver),
+        )
+        .await
+        .unwrap(),
+        Arc::new(FailingCallerResolver),
+        file_streams.clone(),
+    );
+    let caller_err = expect_problem(
+        &caller_router,
+        (Method::GET, "/namespaces/team/spaces"),
+        None,
+        (None, None),
+        (StatusCode::INTERNAL_SERVER_ERROR, "server.internal"),
+    )
+    .await;
+    assert_eq!(caller_err["exit_code"], 8);
+    assert_eq!(
+        caller_err["detail"],
+        "Something went wrong on test. Try again."
+    );
+}
+
+async fn assert_rollback_leaves_no_space(
+    fixture: &Fixture,
+    database: &Database,
+    file_streams: &FileStreams,
+    caller: &Caller,
+) {
+    let rollback_router = test_web_api_router(
+        rollback_library(fixture, database, Records::default())
+            .await
+            .unwrap(),
+        Arc::new(StaticCaller::builder().caller(caller.clone()).build()),
+        file_streams.clone(),
+    );
+    let write_err = expect_problem(
+        &rollback_router,
+        (Method::POST, "/namespaces/team/spaces"),
+        Some(json!({"name": "Rolled back", "summary": "Should not commit"})),
+        (None, None),
+        (StatusCode::INTERNAL_SERVER_ERROR, "server.internal"),
+    )
+    .await;
+    assert_eq!(write_err["exit_code"], 8);
+    assert_eq!(
+        write_err["detail"],
+        "Something went wrong on test. Try again."
+    );
+
+    let read_router = test_web_api_router(
+        observed_library(
+            fixture,
+            database,
+            Records::default(),
+            Commit::Save,
+            Arc::new(StaticCaller::builder().caller(caller.clone()).build()),
+        )
+        .await
+        .unwrap(),
+        Arc::new(StaticCaller::builder().caller(caller.clone()).build()),
+        file_streams.clone(),
+    );
+    let spaces = expect_json(
+        &read_router,
+        (Method::GET, "/namespaces/team/spaces"),
+        None,
+        (None, None),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(spaces["items"], json!([]));
 }
 
 fn spawn_paused_patch(

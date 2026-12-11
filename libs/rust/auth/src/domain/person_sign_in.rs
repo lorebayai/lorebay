@@ -8,7 +8,9 @@ use uuid::Uuid;
 
 use anyhow::{Context, anyhow};
 use lorebay_config::SectionsError;
-use lorebay_core::{Person, TenantError};
+use lorebay_core::{
+    CliSignInEndReason, OrgRole, Person, TenantError, TenantKind, format_cli_sign_in_ended,
+};
 use lorebay_database::Database;
 use lorebay_http::{RateLimitStore, address_key};
 use lorebay_storage::KeyProvider;
@@ -51,7 +53,7 @@ use crate::rate_limit::{
 use crate::repository::OAuthClientRepository;
 use crate::repository::account::AccountRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
-use crate::repository::person_sign_in::PersonSignInRepository;
+use crate::repository::person_sign_in::{PersonSignInRepository, decode_end_reason};
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
 use crate::repository::session::SessionRepository;
 use crate::state::rate_window;
@@ -67,10 +69,12 @@ pub(crate) enum LoginError {
     AccountDeleted,
     #[error(transparent)]
     Caller(#[from] PersonCallerError),
-    #[error(
-        "This CLI's sign-in ended: {device} ended after 90 days unused. Run lorebay login {host} (add --device for a device code)."
-    )]
-    CliSignInEnded { device: String, host: String },
+    #[error("{}", format_cli_sign_in_ended(device, *reason, host))]
+    CliSignInEnded {
+        device: String,
+        reason: CliSignInEndReason,
+        host: String,
+    },
     #[error(transparent)]
     Database(#[from] sea_orm::DbErr),
     #[error(transparent)]
@@ -499,14 +503,15 @@ impl LockedOwner {
         state: &AuthState,
         transaction: &DatabaseTransaction,
         now: i64,
-    ) -> Result<(), LoginError> {
+    ) -> Result<(), LiveCheckError> {
         match self {
             Self::AgentSignIn(row) => {
                 if wire_time(row.refresh_expires_at) <= now {
-                    return Err(LoginError::Unauthorized);
+                    return Err(LoginError::Unauthorized.into());
                 }
                 linked_person(transaction, row.account_id, &row.tenant_id.to_string())
-                    .await?
+                    .await
+                    .map_err(LoginError::from)?
                     .ok_or(LoginError::Unauthorized)?;
                 Ok(())
             }
@@ -521,9 +526,9 @@ impl LockedOwner {
                 .await
             }
             Self::Session(row) => {
-                let cutoff = session_idle_cutoff(now)?;
+                let cutoff = session_idle_cutoff(now).map_err(LoginError::from)?;
                 if row.ended_at.is_some() || row.last_used_at <= cutoff {
-                    return Err(LoginError::SessionEnded);
+                    return Err(LoginError::SessionEnded.into());
                 }
                 Ok(())
             }
@@ -540,7 +545,13 @@ impl LockedOwner {
                 end_agent_sign_ins(transaction, &[row.id]).await?;
             }
             Self::PersonSignIn(row) => {
-                end_person_sign_ins(transaction, &[row.id]).await?;
+                let _ = end_person_sign_ins(
+                    transaction,
+                    &[row.id],
+                    now,
+                    CliSignInEndReason::RefreshReused,
+                )
+                .await?;
             }
             Self::Session(row) => {
                 let _ = end_locked_browser_session(transaction, row, now, REFRESH_REUSED_REASON)
@@ -574,6 +585,56 @@ struct RefreshContext<'a> {
     now: i64,
 }
 
+#[derive(Debug, Error)]
+enum LiveCheckError {
+    #[error(transparent)]
+    CommitAndReturn(LoginError),
+    #[error(transparent)]
+    Login(#[from] LoginError),
+}
+
+impl From<DbErr> for LiveCheckError {
+    fn from(error: DbErr) -> Self {
+        Self::Login(LoginError::Database(error))
+    }
+}
+
+fn stored_end_reason(row: &Model) -> Result<CliSignInEndReason, LoginError> {
+    row.end_reason
+        .as_deref()
+        .and_then(decode_end_reason)
+        .ok_or_else(|| anyhow!("missing or invalid person_sign_in end_reason").into())
+}
+
+fn ended_cli_login_error(device: &str, reason: CliSignInEndReason, issuer: &str) -> LoginError {
+    match reason {
+        CliSignInEndReason::Expired => LoginError::Unauthorized,
+        reason => LoginError::CliSignInEnded {
+            device: device.to_owned(),
+            reason,
+            host: cli_host(issuer),
+        },
+    }
+}
+
+async fn finish_live_refresh(
+    database: &Database,
+    transaction: DatabaseTransaction,
+    result: Result<Tokens, LiveCheckError>,
+) -> Result<Tokens, LoginError> {
+    match result {
+        Ok(tokens) => {
+            database.commit_write(transaction).await?;
+            Ok(tokens)
+        }
+        Err(LiveCheckError::CommitAndReturn(error)) => {
+            database.commit_write(transaction).await?;
+            Err(error)
+        }
+        Err(LiveCheckError::Login(error)) => Err(error),
+    }
+}
+
 pub(crate) async fn refresh_with_transport(
     state: &AuthState,
     database: &Database,
@@ -586,27 +647,23 @@ pub(crate) async fn refresh_with_transport(
     let discovered = discover_refresh_owner(&transaction, &hash, discovery_now)
         .await?
         .ok_or(LoginError::Unauthorized)?;
-    let locked = lock_discovered_owner(
-        &transaction,
-        discovered,
-        transport.client_id(),
-        &hash,
-        discovery_now,
-    )
-    .await?;
-    // Read `now` after acquiring the parent lock so concurrent rotations do not predate us.
-    let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
-    let context = RefreshContext::builder()
+    let discovery_context = RefreshContext::builder()
         .state(state)
         .transaction(&transaction)
         .transport(transport)
         .hash(&hash)
-        .now(now)
+        .now(discovery_now)
         .build();
+    let locked = lock_discovered_owner(&discovery_context, discovered).await?;
+    // Read `now` after acquiring the parent lock so concurrent rotations do not predate us.
+    let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
+    let context = RefreshContext {
+        now,
+        ..discovery_context
+    };
     if locked.matches_current_hash(hash.expose()) {
-        let tokens = rotate_locked_owner(&context, locked).await?;
-        database.commit_write(transaction).await?;
-        return Ok(tokens);
+        let result = rotate_locked_owner(&context, locked).await;
+        return finish_live_refresh(database, transaction, result).await;
     }
     let Some(history) = RefreshTokenHistoryRepository::builder()
         .connection(&transaction)
@@ -620,9 +677,8 @@ pub(crate) async fn refresh_with_transport(
     locked.check_target_tenant(transport.target_tenant())?;
     let rotated_at = wire_time(history.rotated_at);
     if rotated_at <= now && now < rotated_at.saturating_add(REFRESH_REUSE_WINDOW_MILLIS) {
-        let tokens = replay_within_grace(&context, &locked, &history).await?;
-        database.commit_write(transaction).await?;
-        return Ok(tokens);
+        let result = replay_within_grace(&context, &locked, &history).await;
+        return finish_live_refresh(database, transaction, result).await;
     }
     if now >= rotated_at.saturating_add(REFRESH_REUSE_WINDOW_MILLIS) {
         locked.end_on_late_reuse(&transaction, now).await?;
@@ -634,7 +690,7 @@ pub(crate) async fn refresh_with_transport(
 async fn rotate_locked_owner(
     context: &RefreshContext<'_>,
     locked: LockedOwner,
-) -> Result<Tokens, LoginError> {
+) -> Result<Tokens, LiveCheckError> {
     locked
         .check_transport(context.transaction, context.transport)
         .await?;
@@ -642,7 +698,7 @@ async fn rotate_locked_owner(
     locked
         .require_live(context.state, context.transaction, context.now)
         .await?;
-    let refresh_token = new_refresh_token()?;
+    let refresh_token = new_refresh_token().map_err(LoginError::from)?;
     let tokens = issue_tokens(
         context.state,
         locked.token_subject(context.state),
@@ -653,7 +709,8 @@ async fn rotate_locked_owner(
         .state
         .identity
         .tokens
-        .seal_refresh_successor(&locked.successor_context(context.hash), &refresh_token)?;
+        .seal_refresh_successor(&locked.successor_context(context.hash), &refresh_token)
+        .map_err(LoginError::from)?;
     insert_refresh_history(
         context.transaction,
         &locked,
@@ -677,7 +734,7 @@ async fn replay_within_grace(
     context: &RefreshContext<'_>,
     locked: &LockedOwner,
     history: &refresh_token_history::Model,
-) -> Result<Tokens, LoginError> {
+) -> Result<Tokens, LiveCheckError> {
     locked
         .check_transport(context.transaction, context.transport)
         .await?;
@@ -687,18 +744,20 @@ async fn replay_within_grace(
     let sealed = history
         .encrypted_successor
         .as_deref()
-        .ok_or_else(|| anyhow!("missing encrypted refresh successor"))?;
+        .ok_or_else(|| LoginError::from(anyhow!("missing encrypted refresh successor")))?;
     let successor = context
         .state
         .identity
         .tokens
-        .open_refresh_successor(&locked.successor_context(context.hash), sealed)?;
+        .open_refresh_successor(&locked.successor_context(context.hash), sealed)
+        .map_err(LoginError::from)?;
     issue_tokens(
         context.state,
         locked.token_subject(context.state),
         successor,
         context.now,
     )
+    .map_err(Into::into)
 }
 
 async fn insert_refresh_history(
@@ -784,7 +843,7 @@ pub(crate) async fn log_out(
 ) -> Result<(), LoginError> {
     let caller = caller.person()?;
     match &caller.sign_in {
-        PersonSignIn::Cli(sign_in_id) => log_out_cli(database, caller, sign_in_id).await,
+        PersonSignIn::Cli(sign_in_id) => log_out_cli(state, database, caller, sign_in_id).await,
         PersonSignIn::Session(session_id) => {
             log_out_session(state, database, &caller.account_id, session_id).await
         }
@@ -792,6 +851,7 @@ pub(crate) async fn log_out(
 }
 
 async fn log_out_cli(
+    state: &AuthState,
     database: &Database,
     caller: &PersonCaller,
     sign_in_id: &str,
@@ -803,11 +863,26 @@ async fn log_out_cli(
     let sign_in = PersonSignInRepository::builder()
         .connection(&transaction)
         .build()
-        .lock_for_update(sign_in_id)
+        .lock_for_no_key_update(sign_in_id)
         .await?
         .filter(|row| row.account_id == account_id)
         .ok_or(LoginError::Unauthorized)?;
-    end_person_sign_ins(&transaction, &[sign_in.id]).await?;
+    if sign_in.ended_at.is_some() {
+        let reason = stored_end_reason(&sign_in)?;
+        return Err(ended_cli_login_error(
+            &sign_in.device_name,
+            reason,
+            state.identity.tokens.issuer(),
+        ));
+    }
+    let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
+    end_person_sign_ins(
+        &transaction,
+        &[sign_in.id],
+        now,
+        CliSignInEndReason::SignedOut,
+    )
+    .await?;
     database.commit_write(transaction).await?;
     Ok(())
 }
@@ -849,35 +924,20 @@ pub(crate) async fn verify(
     }
     let account_id = stored_id(&claims.sub).ok_or(LoginError::Unauthorized)?;
     let sign_in_id = stored_id(&claims.sid).ok_or(LoginError::Unauthorized)?;
-    let now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
-    let transaction = database.connection().begin().await?;
-    let sign_in = PersonSignInRepository::builder()
-        .connection(&transaction)
-        .build()
-        .read_by_id(sign_in_id)
-        .await?
-        .filter(|row| row.account_id == account_id)
+    let tenant_id = claims
+        .tenant_id
+        .as_deref()
+        .and_then(stored_id)
         .ok_or(LoginError::Unauthorized)?;
-    if wire_time(sign_in.expires_at) <= now {
-        return Err(LoginError::Unauthorized);
-    }
-    let tenant_id = sign_in.tenant_id.to_string();
-    refuse_deleted_account(&transaction, sign_in.account_id).await?;
-    if wire_time(sign_in.last_used_at) <= now - CLI_INACTIVITY_MILLIS {
-        return Err(LoginError::CliSignInEnded {
-            device: sign_in.device_name,
-            host: cli_host(&claims.iss),
-        });
-    }
-    if !account_has_active_person(&transaction, sign_in.account_id, sign_in.tenant_id).await? {
-        return Err(LoginError::Unauthorized);
-    }
-    let kind = tenant_kind(&transaction, &tenant_id).await?;
-    let (person, org_role) =
-        linked_caller_person(&transaction, sign_in.account_id, &tenant_id, kind)
-            .await?
-            .ok_or(LoginError::Unauthorized)?;
-    transaction.commit().await?;
+    let now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
+    let (sign_in, now, person, kind, org_role) = verify_live_cli_sign_in(
+        database,
+        (account_id, sign_in_id, tenant_id),
+        &claims.iss,
+        now,
+        clock,
+    )
+    .await?;
     let current_hour = truncate_hour(now);
     if truncate_hour(wire_time(sign_in.last_used_at)) != current_hour {
         let write = database.begin_write().await?;
@@ -889,13 +949,134 @@ pub(crate) async fn verify(
         database.commit_write(write).await?;
     }
     Ok(PersonCaller::builder()
-        .tenant_id(tenant_id)
+        .tenant_id(sign_in.tenant_id.to_string())
         .account_id(sign_in.account_id.to_string())
         .person_id(person.id)
         .tenant_kind(kind)
         .org_role(org_role)
         .sign_in(PersonSignIn::Cli(sign_in.id.to_string()))
         .build())
+}
+
+async fn verify_live_cli_sign_in(
+    database: &Database,
+    (account_id, sign_in_id, tenant_id): (Uuid, Uuid, Uuid),
+    issuer: &str,
+    now: i64,
+    clock: &dyn Clock,
+) -> Result<(Model, i64, Person, TenantKind, Option<OrgRole>), LoginError> {
+    let transaction = database.connection().begin().await?;
+    let sign_in = PersonSignInRepository::builder()
+        .connection(&transaction)
+        .build()
+        .read_by_id(sign_in_id)
+        .await?
+        .filter(|row| row.account_id == account_id && row.tenant_id == tenant_id)
+        .ok_or(LoginError::Unauthorized)?;
+    refuse_deleted_account(&transaction, sign_in.account_id).await?;
+    if sign_in.ended_at.is_some() {
+        let reason = stored_end_reason(&sign_in)?;
+        return Err(ended_cli_login_error(&sign_in.device_name, reason, issuer));
+    }
+    if wire_time(sign_in.last_used_at) <= now - CLI_INACTIVITY_MILLIS {
+        transaction.commit().await?;
+        let renewed = end_idle_cli_sign_in(database, &sign_in, issuer, clock).await?;
+        let renewed_now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
+        if wire_time(renewed.expires_at) <= renewed_now {
+            return Err(ended_cli_login_error(
+                &renewed.device_name,
+                CliSignInEndReason::Expired,
+                issuer,
+            ));
+        }
+        let reopened = database.connection().begin().await?;
+        refuse_deleted_account(&reopened, renewed.account_id).await?;
+        let (person, kind, org_role) = finish_verified_caller(&reopened, &renewed).await?;
+        reopened.commit().await?;
+        return Ok((renewed, renewed_now, person, kind, org_role));
+    }
+    if wire_time(sign_in.expires_at) <= now {
+        return Err(ended_cli_login_error(
+            &sign_in.device_name,
+            CliSignInEndReason::Expired,
+            issuer,
+        ));
+    }
+    let (person, kind, org_role) = finish_verified_caller(&transaction, &sign_in).await?;
+    transaction.commit().await?;
+    Ok((sign_in, now, person, kind, org_role))
+}
+
+async fn finish_verified_caller(
+    transaction: &DatabaseTransaction,
+    sign_in: &Model,
+) -> Result<(Person, TenantKind, Option<OrgRole>), LoginError> {
+    let tenant_id = sign_in.tenant_id.to_string();
+    if !account_has_active_person(transaction, sign_in.account_id, sign_in.tenant_id).await? {
+        return Err(LoginError::Unauthorized);
+    }
+    let kind = tenant_kind(transaction, &tenant_id).await?;
+    let (person, org_role) =
+        linked_caller_person(transaction, sign_in.account_id, &tenant_id, kind)
+            .await?
+            .ok_or(LoginError::Unauthorized)?;
+    Ok((person, kind, org_role))
+}
+
+async fn end_idle_cli_sign_in(
+    database: &Database,
+    sign_in: &Model,
+    issuer: &str,
+    clock: &dyn Clock,
+) -> Result<Model, LoginError> {
+    let write = database.begin_write().await?;
+    if let Err(error) =
+        lock_account_link(&write, sign_in.account_id, &sign_in.tenant_id.to_string()).await
+    {
+        if !matches!(error, AccessError::Tenant(TenantError::NotFound)) {
+            return Err(error.into());
+        }
+        let current = PersonSignInRepository::builder()
+            .connection(&write)
+            .build()
+            .read_by_id(sign_in.id)
+            .await?
+            .filter(|row| {
+                row.account_id == sign_in.account_id && row.tenant_id == sign_in.tenant_id
+            })
+            .ok_or(LoginError::Unauthorized)?;
+        if current.ended_at.is_some() {
+            let reason = stored_end_reason(&current)?;
+            return Err(ended_cli_login_error(&current.device_name, reason, issuer));
+        }
+        if !account_has_active_person(&write, current.account_id, current.tenant_id).await? {
+            return Err(LoginError::Unauthorized);
+        }
+        return Err(TenantError::NotFound.into());
+    }
+    let locked = PersonSignInRepository::builder()
+        .connection(&write)
+        .build()
+        .lock_for_no_key_update(sign_in.id)
+        .await?
+        .filter(|row| row.account_id == sign_in.account_id && row.tenant_id == sign_in.tenant_id)
+        .ok_or(LoginError::Unauthorized)?;
+    if locked.ended_at.is_some() {
+        let reason = stored_end_reason(&locked)?;
+        return Err(ended_cli_login_error(&locked.device_name, reason, issuer));
+    }
+    let now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
+    if wire_time(locked.last_used_at) <= now - CLI_INACTIVITY_MILLIS {
+        end_person_sign_ins(&write, &[locked.id], now, CliSignInEndReason::Unused).await?;
+        database.commit_write(write).await?;
+        return Err(LoginError::CliSignInEnded {
+            device: locked.device_name,
+            reason: CliSignInEndReason::Unused,
+            host: cli_host(issuer),
+        });
+    }
+    write.rollback().await?;
+    Ok(locked)
 }
 
 pub(crate) const CLI_DEVICE_NAME: &str = "Lorebay CLI";
@@ -933,6 +1114,8 @@ pub(crate) async fn create_sign_in(
         created_at: Set(created_at),
         last_used_at: Set(created_at),
         expires_at: Set(stored_time(sign_in_expiry(state, now))?),
+        ended_at: Set(None),
+        end_reason: Set(None),
     };
     PersonSignInRepository::builder()
         .connection(transaction)
@@ -979,18 +1162,36 @@ async fn require_active_sign_in(
     issuer: &str,
     sign_in: &Model,
     now: i64,
-) -> Result<(), LoginError> {
-    if wire_time(sign_in.expires_at) <= now {
-        return Err(LoginError::Unauthorized);
+) -> Result<(), LiveCheckError> {
+    if sign_in.ended_at.is_some() {
+        let reason = stored_end_reason(sign_in)?;
+        return Err(LiveCheckError::Login(ended_cli_login_error(
+            &sign_in.device_name,
+            reason,
+            issuer,
+        )));
     }
     if wire_time(sign_in.last_used_at) <= now - CLI_INACTIVITY_MILLIS {
-        return Err(LoginError::CliSignInEnded {
-            device: sign_in.device_name.clone(),
-            host: cli_host(issuer),
-        });
+        let _ =
+            end_person_sign_ins(connection, &[sign_in.id], now, CliSignInEndReason::Unused).await?;
+        return Err(LiveCheckError::CommitAndReturn(
+            LoginError::CliSignInEnded {
+                device: sign_in.device_name.clone(),
+                reason: CliSignInEndReason::Unused,
+                host: cli_host(issuer),
+            },
+        ));
+    }
+    if wire_time(sign_in.expires_at) <= now {
+        return Err(LiveCheckError::Login(ended_cli_login_error(
+            &sign_in.device_name,
+            CliSignInEndReason::Expired,
+            issuer,
+        )));
     }
     linked_person(connection, sign_in.account_id, tenant_id)
-        .await?
+        .await
+        .map_err(LoginError::from)?
         .ok_or(LoginError::Unauthorized)?;
     Ok(())
 }
@@ -1012,16 +1213,14 @@ pub(crate) fn cli_host(issuer: &str) -> String {
 }
 
 async fn lock_discovered_owner(
-    transaction: &DatabaseTransaction,
+    context: &RefreshContext<'_>,
     discovered: DiscoveredOwner,
-    client_id: &str,
-    hash: &Secret<String>,
-    now: i64,
 ) -> Result<LockedOwner, LoginError> {
+    let tx = context.transaction;
     match discovered {
         DiscoveredOwner::Session { id, account_id } => {
             if AccountRepository::builder()
-                .connection(transaction)
+                .connection(tx)
                 .build()
                 .lock_key_share(account_id)
                 .await?
@@ -1029,9 +1228,9 @@ async fn lock_discovered_owner(
             {
                 return Err(LoginError::Unauthorized);
             }
-            refuse_deleted_account(transaction, account_id).await?;
+            refuse_deleted_account(tx, account_id).await?;
             SessionRepository::builder()
-                .connection(transaction)
+                .connection(tx)
                 .build()
                 .lock_for_update(id)
                 .await?
@@ -1043,12 +1242,11 @@ async fn lock_discovered_owner(
             account_id,
             tenant_id,
         } => {
-            lock_tenant_member_link(transaction, (account_id, tenant_id), client_id, hash, now)
-                .await?;
+            lock_tenant_member_link(context, (account_id, tenant_id)).await?;
             PersonSignInRepository::builder()
-                .connection(transaction)
+                .connection(tx)
                 .build()
-                .lock_for_update(id)
+                .lock_for_no_key_update(id)
                 .await?
                 .map(LockedOwner::PersonSignIn)
                 .ok_or(LoginError::Unauthorized)
@@ -1058,10 +1256,9 @@ async fn lock_discovered_owner(
             account_id,
             tenant_id,
         } => {
-            lock_tenant_member_link(transaction, (account_id, tenant_id), client_id, hash, now)
-                .await?;
+            lock_tenant_member_link(context, (account_id, tenant_id)).await?;
             AgentSignInRepository::builder()
-                .connection(transaction)
+                .connection(tx)
                 .build()
                 .lock_for_update(id)
                 .await?
@@ -1072,18 +1269,14 @@ async fn lock_discovered_owner(
 }
 
 async fn lock_tenant_member_link(
-    transaction: &DatabaseTransaction,
+    context: &RefreshContext<'_>,
     (account_id, tenant_id): (Uuid, Uuid),
-    client_id: &str,
-    hash: &Secret<String>,
-    now: i64,
 ) -> Result<(), LoginError> {
-    match lock_account_link(transaction, account_id, &tenant_id.to_string()).await {
+    match lock_account_link(context.transaction, account_id, &tenant_id.to_string()).await {
         Ok(_) => Ok(()),
         Err(AccessError::Tenant(TenantError::NotFound)) => {
-            let (found_account, found_tenant) =
-                missing_tenant_sign_in_account(transaction, hash, client_id, now).await?;
-            if !account_has_active_person(transaction, found_account, found_tenant).await? {
+            let (found_account, found_tenant) = missing_tenant_sign_in_account(context).await?;
+            if !account_has_active_person(context.transaction, found_account, found_tenant).await? {
                 return Err(LoginError::Unauthorized);
             }
             Err(TenantError::NotFound.into())
@@ -1141,38 +1334,38 @@ async fn discover_session_owner_by_refresh_hash(
 }
 
 async fn missing_tenant_sign_in_account(
-    transaction: &DatabaseTransaction,
-    hash: &Secret<String>,
-    client_id: &str,
-    now: i64,
+    context: &RefreshContext<'_>,
 ) -> Result<(Uuid, Uuid), LoginError> {
-    if client_id == CLI_CLIENT_ID {
-        PersonSignInRepository::builder()
+    let transaction = context.transaction;
+    let hash = context.hash.expose();
+    if context.transport.client_id() == CLI_CLIENT_ID {
+        return PersonSignInRepository::builder()
             .connection(transaction)
             .build()
-            .read_by_refresh_hash(hash.expose())
+            .read_by_refresh_hash(hash)
             .await?
             .filter(|row| {
-                wire_time(row.expires_at) > now
-                    && wire_time(row.last_used_at) > now - CLI_INACTIVITY_MILLIS
+                row.ended_at.is_none()
+                    && wire_time(row.expires_at) > context.now
+                    && wire_time(row.last_used_at) > context.now - CLI_INACTIVITY_MILLIS
             })
             .map(|row| (row.account_id, row.tenant_id))
-    } else {
-        let client = OAuthClientRepository::new(transaction)
-            .by_client_id(client_id)
-            .await?
-            .ok_or(LoginError::Unauthorized)?;
-        AgentSignInRepository::builder()
-            .connection(transaction)
-            .build()
-            .read_by_refresh_hash(hash.expose())
-            .await?
-            .filter(|row| {
-                row.oauth_client_id == client.id && wire_time(row.refresh_expires_at) > now
-            })
-            .map(|row| (row.account_id, row.tenant_id))
+            .ok_or(LoginError::Unauthorized);
     }
-    .ok_or(LoginError::Unauthorized)
+    let client = OAuthClientRepository::new(transaction)
+        .by_client_id(context.transport.client_id())
+        .await?
+        .ok_or(LoginError::Unauthorized)?;
+    AgentSignInRepository::builder()
+        .connection(transaction)
+        .build()
+        .read_by_refresh_hash(hash)
+        .await?
+        .filter(|row| {
+            row.oauth_client_id == client.id && wire_time(row.refresh_expires_at) > context.now
+        })
+        .map(|row| (row.account_id, row.tenant_id))
+        .ok_or(LoginError::Unauthorized)
 }
 
 async fn discover_refresh_owner(

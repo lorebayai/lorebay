@@ -11,9 +11,9 @@ use chrono::SecondsFormat;
 use lorebay_core::{CallerError, PersonError, Refusal, RefusalKind, TenantError};
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
-    ApiTime, CALLER_ACCOUNT_DELETED, CLI_SIGN_IN_ENDED, DEFAULT_BODY_LIMIT, NOT_FOUND_GENERIC,
-    ProblemResponse, SESSION_ENDED, invalid_cursor, invalid_limit, malformed, payload_too_large,
-    server_internal, server_timeout, unsupported_media_type, validation_failed,
+    AUTH_UNAUTHORIZED, ApiTime, CALLER_ACCOUNT_DELETED, CLI_SIGN_IN_ENDED, DEFAULT_BODY_LIMIT,
+    NOT_FOUND_GENERIC, ProblemResponse, SESSION_ENDED, invalid_cursor, invalid_limit, malformed,
+    payload_too_large, server_internal, server_timeout, unsupported_media_type, validation_failed,
 };
 use lorebay_problem::{ErrorCode, ExitCodes, InvalidField, PROBLEM_JSON, Problem, ProblemDocument};
 use serde::Serialize;
@@ -457,12 +457,6 @@ pub(crate) fn sign_up_provider_email_unverified() -> Problem {
         .build()
 }
 
-const AUTH_UNAUTHORIZED: ErrorCode = ErrorCode {
-    code: "auth.unauthorized",
-    status: 401,
-    title: "Unauthorized",
-    exit_code: 3,
-};
 const CALLER_BROWSER_ONLY: ErrorCode = ErrorCode {
     code: "caller.browser_only",
     status: 403,
