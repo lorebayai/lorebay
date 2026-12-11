@@ -19,8 +19,13 @@ import { Icon } from "@lorebay/ui/icon";
 import { Link } from "@lorebay/ui/link";
 import { Logo } from "@lorebay/ui/logo";
 import { Notice } from "@lorebay/ui/notice";
-import { RadioGroup, RadioOption } from "@lorebay/ui/radio-group";
+import {
+  NativeRadioGroup,
+  RadioGroup,
+  RadioOption,
+} from "@lorebay/ui/radio-group";
 import { Seal } from "@lorebay/ui/seal";
+import { NativeSelect } from "@lorebay/ui/select";
 import { Tile, type TileProps } from "@lorebay/ui/tile";
 import { BookOpen, Layers, Plug, ShieldCheck } from "lucide-react";
 import { useId, type SubmitEventHandler, type ReactNode } from "react";
@@ -79,6 +84,8 @@ type ConsentPrompt = {
     options: readonly OrgOption[];
     value: string;
     onChange: (id: string) => void;
+    /** Posts the choice for its permissions, where the page can't show them itself. */
+    review?: boolean;
   };
   request: ConsentRequest;
   readOnly?: boolean;
@@ -94,7 +101,7 @@ type ConsentPrompt = {
     action: (formData: FormData) => void;
     onSubmit: SubmitEventHandler<HTMLFormElement>;
     fields: ReactNode;
-    nativePick?: ReactNode;
+    /** Offers the choices as form controls until the page's script runs. */
     native?: boolean;
   };
 };
@@ -211,34 +218,90 @@ const destinations = [
 function PostingOptions({
   posting,
   busy,
+  nativeForm,
 }: {
   posting: PostChoice;
   busy?: boolean;
+  nativeForm?: string;
 }) {
   const label = useId();
+  function pick(value: string | null) {
+    if (
+      posting.kind === "choose" &&
+      (value === "private" || value === "shared")
+    )
+      posting.onChange(value);
+  }
   return (
     <section aria-labelledby={label}>
       <FocusedPageLead variant="aside">
         <span id={label}>{words.wherePosts}</span>
       </FocusedPageLead>
-      <RadioGroup
-        aria-labelledby={label}
-        value={posting.value}
-        required={posting.kind === "choose"}
-        readOnly={busy || posting.kind === "declared"}
-        onValueChange={(value) => {
-          if (
-            posting.kind === "choose" &&
-            (value === "private" || value === "shared")
-          )
-            posting.onChange(value);
-        }}
-      >
-        {destinations.map(({ value, label: text }) => (
-          <RadioOption key={value} value={value} label={text} />
-        ))}
-      </RadioGroup>
+      {nativeForm && posting.kind === "choose" ? (
+        <NativeRadioGroup
+          aria-labelledby={label}
+          name="posting"
+          form={nativeForm}
+          options={destinations}
+          defaultValue={posting.value ?? undefined}
+          disabled={busy}
+          onPicked={pick}
+        />
+      ) : (
+        <RadioGroup
+          aria-labelledby={label}
+          value={posting.value}
+          required={posting.kind === "choose"}
+          readOnly={busy || posting.kind === "declared"}
+          onValueChange={pick}
+        >
+          {destinations.map(({ value, label: text }) => (
+            <RadioOption key={value} value={value} label={text} />
+          ))}
+        </RadioGroup>
+      )}
     </section>
+  );
+}
+
+function NamespaceReview({
+  pick,
+  form,
+  disabled,
+}: {
+  pick: NonNullable<ConsentPrompt["namespacePick"]>;
+  form: NonNullable<ConsentPrompt["form"]>;
+  disabled?: boolean;
+}) {
+  const id = useId();
+  return (
+    <form
+      action={form.action}
+      onSubmit={form.onSubmit}
+      className={styles.review}
+    >
+      <input type="hidden" name="intent" value="review_namespace" />
+      <label htmlFor={id}>{words.namespace}</label>
+      <NativeSelect
+        id={id}
+        name="namespace"
+        defaultValue={pick.value}
+        // After hydration, a new choice counts only once its permissions are reviewed.
+        onPicked={form.native ? pick.onChange : undefined}
+        disabled={disabled}
+        required
+      >
+        <option value="">{words.chooseNamespace}</option>
+        {pick.options.map((option) => (
+          <option key={option.id} value={option.id}>
+            {option.name}
+          </option>
+        ))}
+      </NativeSelect>
+      <Button type="submit" size="page-action" disabled={disabled}>
+        {words.review}
+      </Button>
+    </form>
   );
 }
 
@@ -413,19 +476,32 @@ function Prompt({
         </Button>
       }
     >
-      {form?.nativePick}
       {form && (
-        <form id={form.id} action={form.action} onSubmit={form.onSubmit}>
+        <form
+          id={form.id}
+          action={form.action}
+          onSubmit={form.onSubmit}
+          className={styles.fields}
+        >
           {form.fields}
         </form>
       )}
-      {namespacePick && (
-        <OrgPick
-          {...namespacePick}
-          label={words.namespace}
-          disabled={busy || offline}
-        />
-      )}
+      {namespacePick &&
+        (namespacePick.review && form ? (
+          <NamespaceReview
+            pick={namespacePick}
+            form={form}
+            disabled={busy || offline}
+          />
+        ) : (
+          <OrgPick
+            options={namespacePick.options}
+            value={namespacePick.value}
+            onChange={namespacePick.onChange}
+            label={words.namespace}
+            disabled={busy || offline}
+          />
+        ))}
       <ToolWarning tool={tool} />
       {offline && (
         <Notice variant="tinted" tone="warning" role="alert">
@@ -455,8 +531,12 @@ function Prompt({
           defaultDetailsOpen={defaultDetailsOpen}
         />
       )}
-      {posting && !form?.native && (
-        <PostingOptions posting={posting} busy={busy} />
+      {posting && (org || !form?.native) && (
+        <PostingOptions
+          posting={posting}
+          busy={busy}
+          nativeForm={form?.native ? form.id : undefined}
+        />
       )}
       <FocusedPageLead variant="aside">{words.disconnect}</FocusedPageLead>
     </FocusedPage>
