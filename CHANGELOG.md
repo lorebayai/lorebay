@@ -129,6 +129,16 @@ that depends on a crate under `libs/rust/` can observe.
   `<web base>/oauth/authorize` address. `lorebayd` proxies every page and
   serves no page without `web_process_url`; web and API origins may differ.
   The daemon's `embedded_pages` function and `run` page argument are removed.
+- **Breaking:** Knowledge and request commands take record-first targets and
+  command-scoped `--space`, use namespace routes and print bare records or
+  JSONL lists. Existing Knowledge entries use keys, IDs or text references;
+  proposals retain target-name input. File-content writes retain an input
+  digest with their retry key.
+- **Breaking:** `file download` replaces `file url` with authenticated content
+  download into an existing directory, defaulting to the current directory;
+  only `--replace` permits overwriting. Remove unsupported `file delete` and
+  `knowledge deleted`, and obsolete task/checkpoint deletion instructions
+  from the shipped skill and installation guide.
 - **Breaking:** MCP answers at one address per namespace, `bases.mcp`
   followed by `/` and the namespace's slug, such as
   `https://lorebay.example.com/mcp/team`. Each address has its own protected

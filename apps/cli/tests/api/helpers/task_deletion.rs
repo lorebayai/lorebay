@@ -1,13 +1,13 @@
 use std::process::{Output, Stdio};
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::io::AsyncWriteExt;
 use tokio::time::timeout;
 
-use super::{Server, WAIT, assert_success, body};
+use super::{Server, WAIT};
 
 pub fn assert_cancelled(output: &Output, mode: &str, target: &str) {
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
     let stderr = String::from_utf8(output.stderr.clone()).unwrap();
     assert!(stderr.starts_with("Delete "));
@@ -19,16 +19,6 @@ pub fn assert_cancelled(output: &Output, mode: &str, target: &str) {
         assert_eq!(error["code"], "cli.cancelled");
     } else {
         assert!(stderr.ends_with("Operation cancelled.\n"));
-    }
-}
-
-pub fn assert_deletion(output: &Output, mode: &str, message: &str) {
-    assert_success(output);
-    assert!(output.stderr.is_empty());
-    if mode == "json" {
-        assert_eq!(body(output), json!({"data": null, "meta": {}}));
-    } else {
-        assert_eq!(output.stdout, format!("{message}\n").as_bytes());
     }
 }
 

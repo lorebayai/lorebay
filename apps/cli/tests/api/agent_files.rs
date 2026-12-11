@@ -1,81 +1,318 @@
+use std::fs;
+use std::os::unix::fs::symlink;
+use std::path::Path;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
 use reqwest::StatusCode;
-use serde_json::{Value, json};
+use serde_json::Value;
+use tokio::net::TcpListener;
+use tokio::time::timeout;
 
 use crate::helpers::{
-    AGENT_FILE_BYTES, assert_agent_file_delete_refusals, assert_deletion, assert_success,
-    assert_task_error, body, download_url, fetch_agent_file, file_key, printed_agent_file_url,
-    task_context, task_with_agent_files,
+    AGENT_FILE_BYTES, SECOND_USERNAME, Server, assert_success, assert_usage, body, create,
+    file_key, output_args, space_path, task_with_agent_files,
 };
+use crate::network::Proxy;
 
 #[tokio::test]
-async fn agent_file_url_prints_url_that_serves_uploaded_bytes() {
-    let (server, space, agent) = task_context().await;
-    let task =
-        task_with_agent_files(&server, &space, &agent, "Download file", "Report ready").await;
-    let key = task["files"][0]["key"].as_str().unwrap();
-    for mode in ["human", "json"] {
+async fn agent_file_download_saves_authenticated_uploaded_bytes() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let server = &proxy.server;
+    let space = create(server, "Team", "Files").await;
+    let agent = server.agent("File agent").await;
+    let task = task_with_agent_files(server, &space, &agent, "Download file", "Report ready").await;
+    let file = &task["files"][0];
+    let key = file["key"].as_str().unwrap();
+    let anonymous = server
+        .client
+        .get(format!(
+            "{}/api{}/files/{key}/content",
+            server.url,
+            space_path(&space)
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+    let directory = server.directory.path().join("downloads");
+    fs::create_dir(&directory).unwrap();
+    assert_download_targets(server, &space, file, &directory).await;
+    assert_download_destinations(&proxy, &space, file, &directory).await;
+    assert_download_names(&proxy, &space, file, &directory).await;
+    assert_download_failures(&proxy, &space, key, &directory).await;
+    assert_download_redirect(&proxy, &space, key, &directory).await;
+    assert_download_refusals(server, &space, key, &directory).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario validates download refusals from the daemon."
+)]
+async fn assert_download_refusals(server: &Server, space: &str, key: &str, directory: &Path) {
+    server.login_as(SECOND_USERNAME).await;
+    let denied = server
+        .run_as(
+            SECOND_USERNAME,
+            &[
+                "file",
+                "download",
+                key,
+                "--space",
+                space,
+                "--to",
+                directory.to_str().unwrap(),
+                "--json",
+            ],
+        )
+        .await;
+    assert_eq!(denied.status.code(), Some(4));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&denied.stderr).unwrap()["status"],
+        404
+    );
+    let other = create(server, "Other space", "No file").await;
+    for (space, target) in [
+        (space, file_key(3)),
+        (space, file_key(999)),
+        (&other, key.to_owned()),
+    ] {
         let output = server
-            .run(&["file", "url", &space, key, "--output", mode])
+            .run(&[
+                "file",
+                "download",
+                &target,
+                "--space",
+                space,
+                "--to",
+                directory.to_str().unwrap(),
+                "--json",
+            ])
             .await;
-        assert_success(&output);
-        assert!(output.stderr.is_empty());
-        let url = printed_agent_file_url(&output, mode);
-        assert_eq!(url.origin().ascii_serialization(), server.url);
-        let response = server
-            .client
-            .get(url)
-            .send()
-            .await
-            .map_err(|_| "file download failed")
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(response.bytes().await.unwrap(), AGENT_FILE_BYTES.as_bytes());
-        for invalid in [&*file_key(3), &*file_key(999), "F-1/../F-1?query#fragment%"] {
-            let refused = server
-                .run(&["file", "url", &space, invalid, "--output", mode])
-                .await;
-            assert_task_error(&refused, mode, "agent_file.not_found");
-        }
+        assert_eq!(output.status.code(), Some(4));
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], "not_found.generic");
     }
 }
 
-#[tokio::test]
-async fn agent_file_delete_removes_agent_file_from_task() {
-    let (server, space, agent) = task_context().await;
-    for mode in ["human", "json"] {
-        let task =
-            task_with_agent_files(&server, &space, &agent, "Delete file", "Keep result").await;
-        let id = task["task_id"].as_str().unwrap();
-        let key = task["files"][0]["key"].as_str().unwrap();
-        let url = download_url(&server, &space, key, mode).await;
-        let before = fetch_agent_file(&server, &url).await;
-        assert_eq!(before.status(), StatusCode::OK);
-        assert_eq!(before.bytes().await.unwrap(), AGENT_FILE_BYTES.as_bytes());
-        assert_agent_file_delete_refusals(&server, &space, &task, mode).await;
-        let deleted = server
-            .run(&["file", "delete", &space, id, key, "--yes", "--output", mode])
-            .await;
-        assert_deletion(&deleted, mode, "File deleted.");
-        let task_key = task["key"].as_str().unwrap();
-        let shown = server
-            .run(&["task", "show", &space, task_key, "--output", "json"])
-            .await;
-        assert_success(&shown);
-        let mut expected = task.clone();
-        expected["files"] = json!(&task["files"].as_array().unwrap()[1..]);
-        assert_eq!(body(&shown), json!({"data": expected, "meta": {}}));
-        let after = fetch_agent_file(&server, &url).await;
-        assert_eq!(after.status(), StatusCode::NOT_FOUND);
-        let problem: Value = after.json().await.unwrap();
-        assert_eq!(problem["code"], "file.not_found");
-        let missing = server
-            .run(&["file", "url", &space, key, "--output", mode])
-            .await;
-        assert_task_error(&missing, mode, "agent_file.not_found");
-        let kept_key = task["files"][1]["key"].as_str().unwrap();
-        let kept_url = download_url(&server, &space, kept_key, mode).await;
-        let kept = fetch_agent_file(&server, &kept_url).await;
-        assert_eq!(kept.status(), StatusCode::OK);
-        assert_eq!(kept.bytes().await.unwrap(), AGENT_FILE_BYTES.as_bytes());
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario validates complete downloaded bytes and file safety."
+)]
+async fn assert_download_targets(server: &Server, space: &str, file: &Value, directory: &Path) {
+    let key = file["key"].as_str().unwrap();
+    let name = file["file_name"].as_str().unwrap();
+    for (index, target) in [
+        key,
+        file["id"].as_str().unwrap(),
+        &format!("team/{space}#{key}"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let destination = directory.join(index.to_string());
+        fs::create_dir(&destination).unwrap();
+        let mut arguments = vec![
+            "file",
+            "download",
+            target,
+            "--to",
+            destination.to_str().unwrap(),
+            "--json",
+        ];
+        if index != 2 {
+            arguments.extend(["--space", space]);
+        }
+        let output = server.run(&arguments).await;
+        assert_success(&output);
+        assert_eq!(body(&output)["detail"], "File downloaded.");
+        assert_eq!(
+            fs::read(destination.join(name)).unwrap(),
+            AGENT_FILE_BYTES.as_bytes()
+        );
+        assert_eq!(fs::read_dir(&destination).unwrap().count(), 1);
     }
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario validates complete downloaded bytes and file safety."
+)]
+async fn assert_download_destinations(proxy: &Proxy, space: &str, file: &Value, directory: &Path) {
+    let server = &proxy.server;
+    let regular = directory.join("regular-file");
+    fs::write(&regular, b"keep bytes").unwrap();
+    for invalid in [directory.join("missing"), regular] {
+        let before = proxy.calls.load(Ordering::SeqCst);
+        assert_usage(
+            &server
+                .run(&[
+                    "file",
+                    "download",
+                    file["key"].as_str().unwrap(),
+                    "--space",
+                    space,
+                    "--to",
+                    invalid.to_str().unwrap(),
+                    "--json",
+                ])
+                .await,
+        );
+        assert_eq!(proxy.calls.load(Ordering::SeqCst), before);
+    }
+    let key = file["key"].as_str().unwrap();
+    let name = file["file_name"].as_str().unwrap();
+    for mode in ["human", "json"] {
+        let arguments = output_args(mode, &["file", "download", key, "--space", space]);
+        let output = server
+            .cli(&arguments)
+            .current_dir(directory)
+            .output()
+            .await
+            .unwrap();
+        assert_success(&output);
+        let target = directory.join(name);
+        assert_eq!(fs::read(&target).unwrap(), AGENT_FILE_BYTES.as_bytes());
+        fs::write(&target, b"keep old bytes").unwrap();
+        let refused = server
+            .cli(&arguments)
+            .current_dir(directory)
+            .output()
+            .await
+            .unwrap();
+        assert_eq!(refused.status.code(), Some(2));
+        assert_eq!(fs::read(&target).unwrap(), b"keep old bytes");
+        let mut replace = arguments.clone();
+        replace.push("--replace");
+        assert_success(
+            &server
+                .cli(&replace)
+                .current_dir(directory)
+                .output()
+                .await
+                .unwrap(),
+        );
+        assert_eq!(fs::read(&target).unwrap(), AGENT_FILE_BYTES.as_bytes());
+        fs::remove_file(&target).unwrap();
+    }
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario validates complete downloaded bytes and file safety."
+)]
+async fn assert_download_names(proxy: &Proxy, space: &str, file: &Value, directory: &Path) {
+    let server = &proxy.server;
+    let key = file["key"].as_str().unwrap();
+    let name = file["file_name"].as_str().unwrap();
+    for (fault, name) in [
+        (20, "é report.txt"),
+        (21, "quoted\";report.txt"),
+        (22, "safe.txt"),
+        (26, "fallback.txt"),
+    ] {
+        proxy.fault.store(fault, Ordering::SeqCst);
+        let output = server
+            .run(&[
+                "file",
+                "download",
+                key,
+                "--space",
+                space,
+                "--to",
+                directory.to_str().unwrap(),
+                "--json",
+            ])
+            .await;
+        assert_success(&output);
+        assert_eq!(
+            fs::read(directory.join(name)).unwrap(),
+            AGENT_FILE_BYTES.as_bytes()
+        );
+    }
+    let outside = server.directory.path().join("outside.txt");
+    fs::write(&outside, b"do not follow link").unwrap();
+    let link = directory.join(name);
+    symlink(&outside, &link).unwrap();
+    let refused = server
+        .run(&[
+            "file",
+            "download",
+            key,
+            "--space",
+            space,
+            "--to",
+            directory.to_str().unwrap(),
+            "--replace",
+            "--json",
+        ])
+        .await;
+    assert_eq!(refused.status.code(), Some(2));
+    assert_eq!(fs::read(&outside).unwrap(), b"do not follow link");
+    fs::remove_file(link).unwrap();
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario validates complete downloaded bytes and file safety."
+)]
+async fn assert_download_failures(proxy: &Proxy, space: &str, key: &str, directory: &Path) {
+    let server = &proxy.server;
+    for fault in [23, 24, 25, 27, 28, 29, 30] {
+        let temporary = tempfile::tempdir_in(directory).unwrap();
+        let previous = temporary.path().join("truncated.txt");
+        fs::write(&previous, b"old complete bytes").unwrap();
+        proxy.fault.store(fault, Ordering::SeqCst);
+        let output = server
+            .run(&[
+                "file",
+                "download",
+                key,
+                "--space",
+                space,
+                "--to",
+                temporary.path().to_str().unwrap(),
+                "--replace",
+                "--json",
+            ])
+            .await;
+        assert_eq!(output.status.code(), Some(8));
+        assert_eq!(fs::read(previous).unwrap(), b"old complete bytes");
+        assert_eq!(fs::read_dir(temporary.path()).unwrap().count(), 1);
+    }
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario observes an untouched redirect destination."
+)]
+async fn assert_download_redirect(proxy: &Proxy, space: &str, key: &str, directory: &Path) {
+    let trap = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = trap.local_addr().unwrap();
+    fs::write(
+        proxy.server.directory.path().join("redirect"),
+        format!("http://{address}/trap"),
+    )
+    .unwrap();
+    proxy.fault.store(31, Ordering::SeqCst);
+    let output = proxy
+        .server
+        .run(&[
+            "file",
+            "download",
+            key,
+            "--space",
+            space,
+            "--to",
+            directory.to_str().unwrap(),
+            "--json",
+        ])
+        .await;
+    assert_eq!(output.status.code(), Some(8));
+    assert!(
+        timeout(Duration::from_millis(100), trap.accept())
+            .await
+            .is_err()
+    );
 }

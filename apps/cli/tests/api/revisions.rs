@@ -1,10 +1,10 @@
 use serde_json::{Value, from_slice};
 
 use crate::helpers::{
-    SECOND_USERNAME, Server, assert_outdated_approval, assert_success, body, contributor,
-    create_entry, create_person_request, knowledge_context, knowledge_json, knowledge_key,
-    person_request_json, refuse_stale_knowledge, request_key, require_seen_versions, show_entry,
-    show_person_request,
+    SECOND_USERNAME, Server, assert_outdated_approval, assert_revised_approval, assert_success,
+    body, contributor, create_entry, create_person_request, knowledge_context, knowledge_json,
+    knowledge_key, person_request_json, prepare_outdated_proposal, request_key,
+    require_seen_versions, show_entry, show_person_request,
 };
 
 #[tokio::test]
@@ -17,19 +17,21 @@ async fn request_revise_keeps_key_and_cli_requires_seen_revision_and_version() {
         .run(&[
             "request",
             "revise",
+            first["id"].as_str().unwrap(),
+            "--space",
             &space,
-            &key,
             "--content",
             "Reconciled",
-            "--output",
-            "json",
+            "--json",
         ])
         .await;
     assert_success(&output);
-    assert_eq!(body(&output)["data"]["revision"], 2);
-    assert_eq!(body(&output)["data"]["key"], first["key"]);
-    assert_eq!(body(&output)["data"]["was_outdated"], false);
-    let shown = server.run(&["request", "show", &space, &key]).await;
+    assert_eq!(body(&output)["revision"], 2);
+    assert_eq!(body(&output)["key"], first["key"]);
+    assert_eq!(body(&output)["was_outdated"], false);
+    let shown = server
+        .run(&["request", "show", &key, "--space", &space])
+        .await;
     assert_success(&shown);
     let text = String::from_utf8(shown.stdout).unwrap();
     assert!(text.contains("Revision: 2\n"));
@@ -40,63 +42,41 @@ async fn request_revise_keeps_key_and_cli_requires_seen_revision_and_version() {
         .run(&[
             "request",
             "approve",
-            &space,
             &key,
+            "--space",
+            &space,
             "--revision",
             "1",
-            "--output",
-            "json",
+            "--json",
         ])
         .await;
     assert_eq!(stale.status.code(), Some(1));
     assert_eq!(
         from_slice::<Value>(&stale.stderr).unwrap()["code"],
-        "person_request.revision_changed"
+        "knowledge.proposal_changed"
     );
-    let approved = server
-        .run(&["request", "approve", &space, &key, "--revision", "2"])
-        .await;
-    assert_success(&approved);
-    let shown = server
-        .run(&["knowledge", "show", &space, &knowledge_key(1)])
-        .await;
-    assert_success(&shown);
-    assert!(
-        String::from_utf8(shown.stdout)
-            .unwrap()
-            .contains("Version: 1\n")
-    );
-    refuse_stale_knowledge(&server, &space).await;
+    assert_revised_approval(&server, &space, &key).await;
 }
 
 #[tokio::test]
 async fn request_list_shows_outdated_pending_and_empty_decided_marks() {
     let (server, space) = knowledge_context().await;
-    create_entry(&server, &space, "Guide", "Original", "Old").await;
-    person_request_json(
-        &server,
-        &["change", &space, &knowledge_key(1), "--content", "Proposal"],
-    )
-    .await;
-    knowledge_json(
-        &server,
-        &[
-            "change",
-            &space,
-            &knowledge_key(1),
-            "--content",
-            "Person's edit",
-        ],
-    )
-    .await;
+    prepare_outdated_proposal(&server, &space).await;
     create_person_request(&server, &space, "Available", "Current", "Content").await;
     create_person_request(&server, &space, "Decided", "Withdrawn", "Content").await;
     person_request_json(
         &server,
-        &["reject", &space, &request_key(3), "--reason", "Withdrawn"],
+        &[
+            "reject",
+            &request_key(3),
+            "--space",
+            &space,
+            "--reason",
+            "Withdrawn",
+        ],
     )
     .await;
-    let output = server.run(&["request", "list", &space]).await;
+    let output = server.run(&["request", "list", "--space", &space]).await;
     assert_success(&output);
     assert!(output.stderr.is_empty());
     let text = String::from_utf8(output.stdout).unwrap();
@@ -109,7 +89,7 @@ async fn request_list_shows_outdated_pending_and_empty_decided_marks() {
             "R-1\tchange\tpending\ttrue\tK-1 Guide\t\n",
         )
     );
-    let listed = person_request_json(&server, &["list", &space]).await;
+    let listed = person_request_json(&server, &["list", "--space", &space]).await;
     assert!(listed[0].get("outdated").is_none());
     assert_eq!(listed[1]["outdated"], false);
     assert_eq!(listed[2]["outdated"], true);
@@ -128,39 +108,55 @@ async fn request_approve_guides_reconciliation_and_revise_reports_prior_state() 
     create_entry(&server, &space, "Guide", "Original", "Old").await;
     person_request_json(
         &server,
-        &["change", &space, &knowledge_key(1), "--content", "Proposal"],
+        &[
+            "change",
+            &knowledge_key(1),
+            "--space",
+            &space,
+            "--content",
+            "Proposal",
+        ],
     )
     .await;
     knowledge_json(
         &server,
         &[
             "change",
-            &space,
             &knowledge_key(1),
+            "--space",
+            &space,
             "--content",
             "Person's edit",
         ],
     )
     .await;
     let own_guidance = format!(
-        "Read the current entry, reconcile your proposal, then run `lorebay request revise '{space}' 'R-1'` with the reconciled changes. Then run `lorebay request show '{space}' 'R-1'` and approve the revision it returns."
+        "Read the current entry, reconcile your proposal, then run `lorebay request revise 'R-1' --space 'team/{space}'` with the reconciled changes. Then run `lorebay request show 'R-1' --space 'team/{space}'` and approve the revision it returns."
     );
     assert_outdated_approval(&server, &space, None, &own_guidance).await;
     contributor(&server, &space).await;
     let other_guidance = format!(
-        "Ask the requester or their agent to revise the request against the current entry. Then run `lorebay request show '{space}' 'R-1'` and approve the revision it returns."
+        "Ask the requester or their agent to revise the request against the current entry. Then run `lorebay request show 'R-1' --space 'team/{space}'` and approve the revision it returns."
     );
     assert_outdated_approval(&server, &space, Some(SECOND_USERNAME), &other_guidance).await;
     assert_revision_output(&server, &space, "true").await;
     assert_revision_output(&server, &space, "false").await;
-    let revised = person_request_json(&server, &["revise", &space, &request_key(1)]).await;
+    let revised =
+        person_request_json(&server, &["revise", &request_key(1), "--space", &space]).await;
     assert_eq!(revised["was_outdated"], false);
     let shown = show_person_request(&server, &space, &request_key(1)).await;
     assert!(shown.get("was_outdated").is_none());
     assert_eq!(shown["outdated"], false);
     person_request_json(
         &server,
-        &["approve", &space, &request_key(1), "--revision", "4"],
+        &[
+            "approve",
+            &request_key(1),
+            "--space",
+            &space,
+            "--revision",
+            "4",
+        ],
     )
     .await;
     assert_eq!(
@@ -174,8 +170,9 @@ async fn assert_revision_output(server: &Server, space: &str, expected: &str) {
         .run(&[
             "request",
             "revise",
-            space,
             &request_key(1),
+            "--space",
+            space,
             "--content",
             "Person's edit with proposal",
         ])

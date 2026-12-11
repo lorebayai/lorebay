@@ -15,7 +15,11 @@ pub(crate) struct WriteKey {
 }
 
 impl WriteKey {
-    pub async fn begin(store: &Store, sign_in: &CliSignIn) -> Result<Self> {
+    pub async fn begin(
+        store: &Store,
+        sign_in: &CliSignIn,
+        input_digest: Option<&str>,
+    ) -> Result<Self> {
         let _lock = store.lock().await?;
         let mut saved = store.read()?;
         let entry = saved
@@ -36,17 +40,16 @@ impl WriteKey {
         entry
             .pending
             .retain(|pending| now().saturating_sub(pending.created_at) < RETENTION_SECONDS);
-        let key = if let Some(pending) = entry
-            .pending
-            .iter()
-            .find(|pending| pending.command == command)
-        {
+        let key = if let Some(pending) = entry.pending.iter().find(|pending| {
+            pending.command == command && pending.input_digest.as_deref() == input_digest
+        }) {
             pending.key
         } else {
             let key = Uuid::now_v7();
             entry.pending.push(
                 PendingWrite::builder()
                     .command(command)
+                    .input_digest(input_digest.map(str::to_owned))
                     .key(key)
                     .created_at(now())
                     .build(),

@@ -64,6 +64,7 @@ pub(crate) struct Saved {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct PendingWrite {
     pub command: Vec<String>,
+    pub input_digest: Option<String>,
     pub key: Uuid,
     pub created_at: u64,
 }

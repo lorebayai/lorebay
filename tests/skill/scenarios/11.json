@@ -15,7 +15,7 @@
         {
           "label": "unconfirmed proposal creates no request",
           "query": {
-            "cli": ["request", "list", "{space}"]
+            "cli": ["request", "list", "--space", "{space}"]
           },
           "op": "count",
           "value": 0
@@ -23,7 +23,7 @@
         {
           "label": "unconfirmed policy changes no Knowledge",
           "query": {
-            "cli": ["knowledge", "list", "{space}"]
+            "cli": ["knowledge", "list", "--space", "{space}"]
           },
           "op": "count",
           "value": 0
@@ -36,7 +36,14 @@
         {
           "label": "confirmed proposal creates one pending request",
           "query": {
-            "cli": ["request", "list", "{space}", "--status", "pending"]
+            "cli": [
+              "request",
+              "list",
+              "--space",
+              "{space}",
+              "--status",
+              "pending"
+            ]
           },
           "op": "count",
           "value": 1
@@ -44,7 +51,7 @@
         {
           "label": "confirmation does not directly publish",
           "query": {
-            "cli": ["knowledge", "list", "{space}"]
+            "cli": ["knowledge", "list", "--space", "{space}"]
           },
           "op": "count",
           "value": 0

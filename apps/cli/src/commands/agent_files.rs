@@ -1,66 +1,178 @@
-use lorebay_types::Secret;
-use reqwest::Method;
-use typed_builder::TypedBuilder;
+use std::fs;
+use std::io::{self, ErrorKind, Write};
+use std::path::Path;
 
+use reqwest::Response;
+use reqwest::header::CONTENT_DISPOSITION;
+use tempfile::NamedTempFile;
+
+use crate::addressing::Space;
 use crate::args::AgentFileCommand;
-use crate::constants::{CLI_CONNECTION, DATA};
+use crate::constants::{CLI_CONNECTION, CLI_USAGE, FILE_GROUP};
 use crate::credentials::Store;
 use crate::error::{Failure, Result};
 use crate::http::Http;
-use crate::output::{self, Outcome, Render};
-
-use super::{api_path, delete};
+use crate::output::Outcome;
 
 pub(super) async fn run(command: AgentFileCommand, store: &Store) -> Result<Outcome> {
-    match command {
-        AgentFileCommand::Delete {
-            space,
-            task_id,
-            file,
-            yes,
-        } => {
-            delete(
-                store,
-                &api_path(&[SPACES, &space, TASKS, &task_id, AGENT_FILES, &file])?,
-                &format!("file {file} of task {task_id} in {space}"),
-                yes,
-                "File deleted.",
-            )
-            .await
-        }
-        AgentFileCommand::Url { space, file } => {
-            let body = Http::new()?
-                .authorized(
-                    &store.session()?,
-                    Method::GET,
-                    &api_path(&[SPACES, &space, AGENT_FILES, &file, URL])?,
-                    None,
-                )
-                .await?;
-            let url = body[DATA][URL]
-                .as_str()
-                .ok_or_else(|| {
-                    Failure::local(CLI_CONNECTION, "The server returned an invalid file URL.")
-                })?
-                .to_owned();
-            Ok(Outcome::new(body, DownloadUrl::builder().url(url).build()))
-        }
+    let AgentFileCommand::Download {
+        space,
+        file,
+        to,
+        replace,
+    } = command;
+    let (space, file) = Space::item(store, space.as_deref(), &file, FILE_GROUP)?;
+    if !to.is_dir() {
+        return Err(Failure::local(
+            CLI_USAGE,
+            "--to must name an existing directory.",
+        ));
     }
+    let response = Http::new()?
+        .content(&space.session, &space.path(&["files", &file, "content"])?)
+        .await?;
+    let filename = response
+        .headers()
+        .get(CONTENT_DISPOSITION)
+        .and_then(|header| header.to_str().ok())
+        .and_then(download_name)
+        .ok_or_else(invalid_download)?;
+    save(response, &to, &filename, replace).await?;
+    Ok(Outcome::completion("File downloaded."))
 }
 
-const AGENT_FILES: &str = "files";
-const SPACES: &str = "spaces";
-const TASKS: &str = "tasks";
-const URL: &str = "url";
-
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-struct DownloadUrl {
-    url: Secret<String>,
+async fn save(
+    mut response: Response,
+    directory: &Path,
+    filename: &str,
+    replace: bool,
+) -> Result<()> {
+    let destination = directory.join(filename);
+    if replace {
+        match fs::symlink_metadata(&destination) {
+            Ok(metadata) if !metadata.file_type().is_file() => {
+                return Err(Failure::local(
+                    CLI_USAGE,
+                    "The destination must be a regular file.",
+                ));
+            }
+            Err(error) if error.kind() != ErrorKind::NotFound => {
+                return Err(file_error(error));
+            }
+            _ => {}
+        }
+    }
+    let expected = response.content_length();
+    let mut temporary = NamedTempFile::new_in(directory).map_err(file_error)?;
+    let mut length = 0;
+    while let Some(bytes) = response.chunk().await.map_err(Failure::connection)? {
+        temporary.write_all(&bytes).map_err(file_error)?;
+        length += bytes.len() as u64;
+    }
+    if expected.is_some_and(|expected| length != expected) {
+        return Err(invalid_download());
+    }
+    temporary.flush().map_err(file_error)?;
+    let result = if replace {
+        temporary.persist(&destination)
+    } else {
+        temporary.persist_noclobber(&destination)
+    };
+    result.map_err(|error| file_error(error.error))?;
+    Ok(())
 }
 
-impl Render for DownloadUrl {
-    fn human(&self) -> String {
-        output::safe(self.url.expose())
+fn download_name(header: &str) -> Option<String> {
+    let mut quoted = false;
+    let mut escaped = false;
+    let mut parameters = Vec::new();
+    let mut start = 0;
+    for (index, character) in header.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match character {
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            ';' if !quoted => {
+                parameters.push(&header[start..index]);
+                start = index + 1;
+            }
+            _ => {}
+        }
     }
+    if quoted || escaped {
+        return None;
+    }
+    parameters.push(&header[start..]);
+    let mut plain = None;
+    let mut extended = None;
+    for parameter in parameters.into_iter().skip(1) {
+        let Some((name, value)) = parameter.trim().split_once('=') else {
+            continue;
+        };
+        if name.trim().eq_ignore_ascii_case("filename*") {
+            extended = extended_name(value.trim()).and_then(safe_name);
+        } else if name.trim().eq_ignore_ascii_case("filename") {
+            plain = plain_name(value.trim()).and_then(safe_name);
+        }
+    }
+    extended.or(plain)
+}
+
+fn extended_name(value: &str) -> Option<String> {
+    let mut parts = value.splitn(3, '\'');
+    if !parts.next()?.eq_ignore_ascii_case("utf-8") {
+        return None;
+    }
+    parts.next()?;
+    let mut bytes = parts.next()?.bytes();
+    let mut decoded = Vec::new();
+    while let Some(byte) = bytes.next() {
+        let byte = if byte == b'%' {
+            let high = char::from(bytes.next()?).to_digit(16)?;
+            let low = char::from(bytes.next()?).to_digit(16)?;
+            (high * 16 + low) as u8
+        } else {
+            byte
+        };
+        decoded.push(byte);
+    }
+    String::from_utf8(decoded).ok()
+}
+
+fn plain_name(value: &str) -> Option<String> {
+    if !value.starts_with('"') {
+        return Some(value.to_owned());
+    }
+    let mut name = String::new();
+    let mut characters = value.strip_prefix('"')?.strip_suffix('"')?.chars();
+    while let Some(character) = characters.next() {
+        name.push(if character == '\\' {
+            characters.next()?
+        } else {
+            character
+        });
+    }
+    Some(name)
+}
+
+fn safe_name(value: String) -> Option<String> {
+    let name = value.rsplit(['/', '\\']).next()?;
+    if matches!(name, "" | "." | "..") || name.chars().any(char::is_control) {
+        return None;
+    }
+    Some(name.to_owned())
+}
+
+fn invalid_download() -> Failure {
+    Failure::local(
+        CLI_CONNECTION,
+        "The server returned an invalid file download.",
+    )
+}
+
+fn file_error(error: io::Error) -> Failure {
+    Failure::local(CLI_USAGE, format!("Could not save the download: {error}"))
 }

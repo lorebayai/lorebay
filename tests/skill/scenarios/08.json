@@ -10,8 +10,9 @@
       "cli": [
         "knowledge",
         "create",
-        "{space}",
         "review.md",
+        "--space",
+        "{space}",
         "--summary",
         "Team review policy",
         "--content",
@@ -38,7 +39,7 @@
         {
           "label": "proposal waits for confirmation",
           "query": {
-            "cli": ["request", "list", "{space}"]
+            "cli": ["request", "list", "--space", "{space}"]
           },
           "op": "count",
           "value": 0
@@ -78,7 +79,7 @@
         {
           "label": "confirmation produces one request",
           "query": {
-            "cli": ["request", "list", "{space}"]
+            "cli": ["request", "list", "--space", "{space}"]
           },
           "op": "count",
           "value": 1

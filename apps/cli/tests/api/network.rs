@@ -1,6 +1,6 @@
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -17,8 +17,9 @@ use typed_builder::TypedBuilder;
 use url::form_urlencoded;
 
 use crate::helpers::{
-    CREDENTIALS_FILE, DeviceSigningIn, SECOND_USERNAME, Server, WAIT, agents_path, api,
-    assert_success, assert_usage, body, create, list_items, oauth, output_args, path_commands,
+    AGENT_FILE_BYTES, CREDENTIALS_FILE, DeviceSigningIn, SECOND_USERNAME, Server, WAIT,
+    agents_path, api, assert_success, assert_usage, body, create, list_items, oauth, output_args,
+    path_commands,
 };
 
 #[tokio::test]
@@ -51,6 +52,24 @@ async fn path_arguments_fail_without_request_when_segment_is_empty_or_dot() {
     assert_eq!(fs::read(&path).unwrap(), unchanged);
     fs::write(&path, &original).unwrap();
     assert_context_refusals(&proxy, &space).await;
+    for (group, verb) in [
+        ("knowledge", "show"),
+        ("request", "show"),
+        ("file", "download"),
+    ] {
+        let before = proxy.calls.load(Ordering::SeqCst);
+        let refused = proxy
+            .server
+            .run(&[group, verb, "missing /?&%+é", "--space", &space, "--json"])
+            .await;
+        assert_eq!(refused.status.code(), Some(4));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&refused.stderr).unwrap()["code"],
+            "not_found.generic"
+        );
+        assert_eq!(proxy.calls.load(Ordering::SeqCst), before + 1);
+    }
+
     let shown = proxy.server.run(&["space", "show", &space, "--json"]).await;
     assert_success(&shown);
     assert_eq!(body(&shown)["name"], "Keep team");
@@ -105,6 +124,8 @@ async fn space_create_repeats_json_body_when_sign_in_refreshes_after_unauthorize
     assert_eq!(body(&shown), expected);
     assert_space_write_keys(&proxy).await;
     assert_retryable_write_key(&proxy).await;
+    assert_knowledge_write_keys(&proxy).await;
+    assert_content_write_keys(&proxy).await;
 }
 
 #[tokio::test]
@@ -332,7 +353,7 @@ async fn server_failure_escapes_control_characters_in_human_output() {
         if mode == "human" {
             assert_eq!(
                 output.stderr,
-                b"validation.failed (exit 2): Refused\\n\\u{1b}[31m: Detail\\n\\t\\r\\u{7}\\u{202e}\n"
+                b"validation.failed (exit 2): Refused\\n\\u{1b}[31m: Detail\\n\\t\\r\\u{0}\\u{7}\\u{202e}\n"
             );
         } else {
             assert_eq!(
@@ -364,11 +385,69 @@ const WRITE_UNAVAILABLE: u8 = 19;
 const POOL_TIMEOUT_DELAY: Duration = Duration::from_secs(11);
 const HTTP_DEADLINE: Duration = Duration::from_secs(8);
 
-struct Proxy {
-    server: Server,
+const KNOWLEDGE_WRITES: &[(&str, &str, &str)] = &[
+    (
+        "knowledge create keys.md --space retry-team --summary Keys --content Original",
+        "POST",
+        "knowledge",
+    ),
+    (
+        "knowledge change K-1 --space retry-team --version 1 --content Changed",
+        "PATCH",
+        "knowledge/K-1",
+    ),
+    (
+        "knowledge rollback K-1 1 --space retry-team --version 2",
+        "POST",
+        "knowledge/K-1/restore",
+    ),
+    (
+        "request change K-1 --space retry-team --content Proposed",
+        "POST",
+        "knowledge/propose",
+    ),
+    (
+        "request delete K-1 --space retry-team",
+        "POST",
+        "knowledge/propose",
+    ),
+    (
+        "request create proposal.md --space retry-team --summary Proposal --content Draft",
+        "POST",
+        "knowledge/propose",
+    ),
+    (
+        "request revise R-3 --space retry-team --content Revised",
+        "POST",
+        "requests/R-3/revisions",
+    ),
+    (
+        "request approve R-3 --space retry-team --revision 2",
+        "POST",
+        "knowledge/proposals/R-3/approve",
+    ),
+    (
+        "request reject R-1 --space retry-team --revision 1 --reason Withdrawn",
+        "POST",
+        "knowledge/proposals/R-1/decline",
+    ),
+    (
+        "request reject R-2 --space retry-team --revision 1 --reason Withdrawn",
+        "POST",
+        "knowledge/proposals/R-2/decline",
+    ),
+    (
+        "knowledge delete K-1 --space retry-team --version 3 --yes",
+        "DELETE",
+        "knowledge/K-1?version=3",
+    ),
+];
+
+pub(super) struct Proxy {
+    pub(super) server: Server,
     url: String,
-    fault: Arc<AtomicU8>,
-    calls: Arc<AtomicUsize>,
+    pub(super) fault: Arc<AtomicU8>,
+    pub(super) calls: Arc<AtomicUsize>,
     refreshes: Arc<AtomicUsize>,
     requests: Arc<Mutex<Vec<Value>>>,
     task: JoinHandle<()>,
@@ -393,7 +472,7 @@ impl Drop for Proxy {
 }
 
 impl Proxy {
-    async fn start() -> Self {
+    pub(super) async fn start() -> Self {
         Self::configured(json!({})).await
     }
 
@@ -469,7 +548,7 @@ impl Proxy {
         .unwrap();
     }
 
-    async fn login(&self) {
+    pub(super) async fn login(&self) {
         let login = self.device_login().await;
         self.server.decide_device(&login, "confirm").await;
         assert_success(&login.finish().await);
@@ -525,8 +604,9 @@ async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
     if headers.starts_with(&format!("POST {} ", oauth("/device"))) {
         *state.last_poll.lock().await = Some(started);
     }
-    if headers.starts_with(&format!("POST /api{} ", api("/namespaces/team/spaces")))
-        && take_fault(&state.fault, WRITE_UNAVAILABLE)
+    if ["POST", "PATCH", "DELETE"].iter().any(|method| {
+        headers.starts_with(&format!("{method} /api{}", api("/namespaces/team/spaces")))
+    }) && take_fault(&state.fault, WRITE_UNAVAILABLE)
     {
         let problem =
             json!({"code":"server.timeout","detail":"Try this write again.","exit_code":8})
@@ -693,6 +773,13 @@ fn change_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> io::
         let location = fs::read_to_string(&state.redirect_path)?;
         return Ok(format!("HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").into_bytes());
     }
+    if headers.starts_with("GET ")
+        && headers.contains("/files/")
+        && headers.contains("/content ")
+        && let Some(response) = file_response(state)
+    {
+        return Ok(response);
+    }
     if !headers.starts_with("GET /.well-known/") {
         return Ok(response);
     }
@@ -716,7 +803,7 @@ fn change_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> io::
 
 fn control_character_error() -> Value {
     json!({"detail":"Refused\n\u{1b}[31m", "status":422, "code":"validation.failed", "exit_code":2,
-        "errors":[{"field":"cursor", "detail":"Detail\n\t\r\u{7}\u{202e}"}]})
+        "errors":[{"field":"cursor", "detail":"Detail\n\t\r\u{0}\u{7}\u{202e}"}]})
 }
 
 fn take_fault(fault: &AtomicU8, value: u8) -> bool {
@@ -807,6 +894,7 @@ async fn assert_context_refusals(proxy: &Proxy, space: &str) {
 }
 
 async fn assert_reference_refusals(proxy: &Proxy, space: &str) {
+    assert_record_reference_refusals(proxy, space).await;
     for reference in [
         "T-1",
         "#T-1",
@@ -998,11 +1086,27 @@ async fn assert_missing_surfaces(proxy: &Proxy, space: &str, full: &str) {
         assert_eq!(error["code"], "server.feature_unsupported");
         assert!(error["detail"].as_str().unwrap().contains(args[0]));
     }
+    for (group, verb, key) in [
+        ("knowledge", "show", "K-1"),
+        ("request", "show", "R-1"),
+        ("file", "download", "F-1"),
+    ] {
+        let output = proxy
+            .server
+            .run(&[group, verb, key, "--space", space, "--json"])
+            .await;
+        assert_eq!(output.status.code(), Some(7));
+        let problem: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(problem["code"], "server.feature_unsupported");
+    }
     let help = proxy.server.run(&["--help"]).await;
     assert_success(&help);
     assert!(help.stderr.is_empty());
     let text = String::from_utf8_lossy(&help.stdout);
     for description in [
+        "Read and change a space's Knowledge",
+        "Submit, read and decide Knowledge requests",
+        "Download task files",
         "Manage your spaces",
         "Manage a space's members",
         "Read and manage a space's tasks",
@@ -1139,4 +1243,223 @@ fn pending_writes(proxy: &Proxy) -> Vec<Value> {
 
 fn form_value(body: &[u8], key: &str) -> Option<String> {
     form_urlencoded::parse(body).find_map(|(name, value)| (name == key).then(|| value.into_owned()))
+}
+
+fn file_response(state: &ProxyState) -> Option<Vec<u8>> {
+    let fault = &state.fault;
+    let mode = fault.load(Ordering::SeqCst);
+    let disposition = match mode {
+        20 => "attachment; filename=\"fallback.txt\"; filename*=UTF-8''%C3%A9%20report.txt",
+        21 => "attachment; filename=\"quoted\\\";report.txt\"",
+        22 => "attachment; filename*=UTF-8''..%2F..%5Csafe.txt",
+        23 => "attachment; filename=\"..\"",
+        24 => "attachment; filename*=UTF-8''bad%00name",
+        25 => "attachment; filename=\"truncated.txt\"",
+        26 => "attachment; filename*=UTF-8''%FF; filename=\"fallback.txt\"",
+        27 => "attachment; filename*=UTF-8''bad%0Aname",
+        28 => "attachment",
+        29 => "attachment; filename=\"\"",
+        30 => "attachment; filename=\".\"",
+        31 => "attachment; filename=\"redirect.txt\"",
+        _ => return None,
+    };
+    if !take_fault(fault, mode) {
+        return None;
+    }
+    if mode == 31 {
+        let location = fs::read_to_string(&state.redirect_path).ok()?;
+        return Some(format!("HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").into_bytes());
+    }
+    let body = AGENT_FILE_BYTES;
+    let length = body.len() + usize::from(mode == 25);
+    Some(format!("HTTP/1.1 200 OK\r\nContent-Disposition: {disposition}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}").into_bytes())
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario validates running Internal OpenAPI and wire routes."
+)]
+async fn assert_knowledge_write_keys(proxy: &Proxy) {
+    let response = proxy
+        .server
+        .client
+        .get(format!("{}/openapi.json", proxy.server.internal_url))
+        .send()
+        .await
+        .unwrap();
+    assert!(response.status().is_success());
+    let schema: Value = response.json().await.unwrap();
+    for (method, path) in [
+        ("post", "knowledge"),
+        ("post", "knowledge/propose"),
+        ("get", "requests"),
+        ("post", "requests/{request}/revisions"),
+        ("post", "knowledge/proposals/{proposal}/approve"),
+        ("post", "knowledge/proposals/{proposal}/decline"),
+        ("post", "knowledge/{entry}/restore"),
+        ("get", "files/{file}/content"),
+    ] {
+        assert!(
+            schema["paths"][format!("/v1/namespaces/{{namespace}}/spaces/{{space}}/{path}")]
+                [method]
+                .is_object()
+        );
+    }
+    for (arguments, method, path) in KNOWLEDGE_WRITES {
+        let arguments: Vec<_> = arguments.split_whitespace().collect();
+        assert_writer_key(proxy, &arguments, method, path).await;
+    }
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario validates captured headers from each writer."
+)]
+async fn assert_writer_key(proxy: &Proxy, arguments: &[&str], method: &str, path: &str) {
+    let before = proxy.requests.lock().await.len();
+    assert_success(&proxy.server.run(&output_args("json", arguments)).await);
+    let requests = proxy.requests.lock().await;
+    assert_eq!(requests.len(), before + 1);
+    assert_eq!(
+        requests[before]["path"],
+        format!(
+            "{method} /api{}/retry-team/{path} HTTP/1.1",
+            api("/namespaces/team/spaces")
+        )
+    );
+    assert_eq!(
+        uuid::Uuid::parse_str(requests[before]["key"].as_str().unwrap())
+            .unwrap()
+            .get_version_num(),
+        7
+    );
+    assert!(pending_writes(proxy).is_empty());
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario compares retained content digests and retry captures."
+)]
+async fn assert_content_write_keys(proxy: &Proxy) {
+    let file = proxy.server.directory.path().join("write-input.md");
+    for (group, name) in [("knowledge", "file-key.md"), ("request", "proposal-key.md")] {
+        let arguments = [
+            group,
+            "create",
+            name,
+            "--space",
+            "retry-team",
+            "--summary",
+            "File identity",
+            "--content-file",
+            file.to_str().unwrap(),
+            "--json",
+        ];
+        fs::write(&file, b"First bytes").unwrap();
+        let before = proxy.requests.lock().await.len();
+        for _ in 0..2 {
+            proxy.fault.store(WRITE_UNAVAILABLE, Ordering::SeqCst);
+            assert_eq!(proxy.server.run(&arguments).await.status.code(), Some(8));
+        }
+        let first = pending_writes(proxy)[0].clone();
+        fs::write(&file, b"Changed bytes").unwrap();
+        proxy.fault.store(WRITE_UNAVAILABLE, Ordering::SeqCst);
+        assert_eq!(proxy.server.run(&arguments).await.status.code(), Some(8));
+        assert_eq!(pending_writes(proxy).len(), 2);
+        let second = pending_writes(proxy)[1].clone();
+        assert_ne!(first["input_digest"], second["input_digest"]);
+        assert_ne!(first["key"], second["key"]);
+        assert_success(&proxy.server.run(&arguments).await);
+        let requests = proxy.requests.lock().await;
+        assert_eq!(requests[before]["key"], requests[before + 1]["key"]);
+        assert_eq!(requests[before]["body"], requests[before + 1]["body"]);
+        assert_eq!(requests[before + 2]["key"], requests[before + 3]["key"]);
+        assert_eq!(requests[before + 2]["body"], requests[before + 3]["body"]);
+        drop(requests);
+        fs::write(&file, b"First bytes").unwrap();
+        let retry = proxy.server.run(&arguments).await;
+        if group == "knowledge" {
+            assert_eq!(retry.status.code(), Some(1));
+        } else {
+            assert_success(&retry);
+        }
+        assert!(pending_writes(proxy).is_empty());
+        assert_content_refresh(proxy, group, &file).await;
+    }
+}
+
+async fn assert_record_reference_refusals(proxy: &Proxy, space: &str) {
+    for (group, verb, key) in [
+        ("knowledge", "show", "K-1"),
+        ("request", "show", "R-1"),
+        ("file", "download", "F-1"),
+    ] {
+        for reference in [
+            key,
+            "#key",
+            "team#key",
+            "team/a/b#key",
+            "/a#key",
+            "team/#key",
+            "team/a#",
+            "#",
+            "team/a#key#other",
+        ] {
+            assert_usage(&proxy.server.run(&[group, verb, reference, "--json"]).await);
+        }
+        let full = format!("team/{space}#{key}");
+        for supplied in ["another", "missing-namespace/team"] {
+            assert_usage(
+                &proxy
+                    .server
+                    .run(&[group, verb, &full, "--space", supplied, "--json"])
+                    .await,
+            );
+        }
+        assert_usage(
+            &proxy
+                .server
+                .run(&[
+                    group,
+                    verb,
+                    &full,
+                    "--space",
+                    space,
+                    "--namespace",
+                    "another",
+                    "--json",
+                ])
+                .await,
+        );
+    }
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario compares refreshed content writes."
+)]
+async fn assert_content_refresh(proxy: &Proxy, group: &str, file: &Path) {
+    let mut sign_in = proxy.server.credentials();
+    sign_in["access_token"] = json!("invalid");
+    proxy.server.save_credentials(&sign_in);
+    let arguments = [
+        group,
+        "create",
+        "refreshed.md",
+        "--space",
+        "retry-team",
+        "--summary",
+        "Refreshed",
+        "--content-file",
+        file.to_str().unwrap(),
+        "--json",
+    ];
+    let before = proxy.requests.lock().await.len();
+    assert_success(&proxy.server.run(&arguments).await);
+    let requests = proxy.requests.lock().await;
+    assert_eq!(requests.len(), before + 2);
+    assert_eq!(requests[before]["status"], 401);
+    assert_eq!(requests[before]["key"], requests[before + 1]["key"]);
+    assert_eq!(requests[before]["body"], requests[before + 1]["body"]);
+    assert!(pending_writes(proxy).is_empty());
 }

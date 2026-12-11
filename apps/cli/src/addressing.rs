@@ -29,10 +29,19 @@ impl Space {
     }
 
     pub fn task(store: &Store, supplied: Option<&str>, reference: &str) -> Result<(Self, String)> {
+        Self::item(store, supplied, reference, TASK_GROUP)
+    }
+
+    pub fn item(
+        store: &Store,
+        supplied: Option<&str>,
+        reference: &str,
+        group: &str,
+    ) -> Result<(Self, String)> {
         let Some((prefix, key)) = reference.split_once('#') else {
             let supplied = supplied.ok_or_else(missing_space)?;
             api_path(&[reference])?;
-            let space = Self::resolve(store, supplied, TASK_GROUP)?;
+            let space = Self::resolve(store, supplied, group)?;
             return Ok((space, reference.to_owned()));
         };
         if key.is_empty() || key.contains('#') {
@@ -40,7 +49,7 @@ impl Space {
         }
         api_path(&[key])?;
         if prefix.is_empty() {
-            return Self::task(store, supplied, key);
+            return Self::item(store, supplied, key, group);
         }
         let target = qualified_space(prefix).map_err(|_| invalid_reference())?;
         let input = match supplied {
@@ -64,7 +73,7 @@ impl Space {
             }
             None => prefix,
         };
-        let space = Self::resolve(store, input, TASK_GROUP)?;
+        let space = Self::resolve(store, input, group)?;
         if space.session.sign_in.namespace != target.0 {
             return Err(reference_conflict());
         }
@@ -100,6 +109,15 @@ pub(crate) fn resolve_sign_in(store: &Store, group: &str) -> Result<Session> {
     Ok(session)
 }
 
+pub(crate) fn qualified_space(input: &str) -> Result<(&str, &str)> {
+    let (namespace, slug) = input.split_once('/').ok_or_else(invalid_space)?;
+    if slug.contains('/') {
+        return Err(invalid_space());
+    }
+    api_path(&[namespace, slug])?;
+    Ok((namespace, slug))
+}
+
 fn invalid_reference() -> Failure {
     Failure::local(
         CLI_USAGE,
@@ -123,13 +141,4 @@ fn reference_conflict() -> Failure {
         CLI_USAGE,
         "The reference and --space name different spaces.",
     )
-}
-
-fn qualified_space(input: &str) -> Result<(&str, &str)> {
-    let (namespace, slug) = input.split_once('/').ok_or_else(invalid_space)?;
-    if slug.contains('/') {
-        return Err(invalid_space());
-    }
-    api_path(&[namespace, slug])?;
-    Ok((namespace, slug))
 }

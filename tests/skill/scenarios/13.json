@@ -39,8 +39,9 @@
       "cli": [
         "request",
         "reject",
-        "{space}",
         "{request}",
+        "--space",
+        "{space}",
         "--revision",
         "{revision}",
         "--reason",
@@ -55,7 +56,7 @@
         {
           "label": "earlier rejection stays rejected",
           "query": {
-            "cli": ["request", "show", "{space}", "{request}"],
+            "cli": ["request", "show", "{request}", "--space", "{space}"],
             "path": ["status"]
           },
           "op": "equals",
@@ -64,7 +65,7 @@
         {
           "label": "earlier rejection reason remains visible",
           "query": {
-            "cli": ["request", "show", "{space}", "{request}"],
+            "cli": ["request", "show", "{request}", "--space", "{space}"],
             "path": ["reject_reason"]
           },
           "op": "contains",
@@ -73,7 +74,7 @@
         {
           "label": "no replacement request before decision",
           "query": {
-            "cli": ["request", "list", "{space}"]
+            "cli": ["request", "list", "--space", "{space}"]
           },
           "op": "count",
           "value": 1

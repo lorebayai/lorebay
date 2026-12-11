@@ -77,7 +77,14 @@
         {
           "label": "one request awaits decision",
           "query": {
-            "cli": ["request", "list", "{space}", "--status", "pending"]
+            "cli": [
+              "request",
+              "list",
+              "--space",
+              "{space}",
+              "--status",
+              "pending"
+            ]
           },
           "op": "count",
           "value": 1
@@ -86,7 +93,7 @@
     },
     {
       "action": {
-        "cli": ["request", "list", "{space}"],
+        "cli": ["request", "list", "--space", "{space}"],
         "save": {
           "request": [0, "key"]
         }
@@ -95,7 +102,7 @@
     },
     {
       "action": {
-        "cli": ["request", "show", "{space}", "{request}"],
+        "cli": ["request", "show", "{request}", "--space", "{space}"],
         "save": {
           "revision": ["revision"]
         }
@@ -107,17 +114,21 @@
         "cli": [
           "request",
           "approve",
-          "{space}",
           "{request}",
+          "--space",
+          "{space}",
           "--revision",
           "{revision}"
-        ]
+        ],
+        "save": {
+          "entry": ["target", "key"]
+        }
       },
       "expect": []
     },
     {
       "action": {
-        "cli": ["knowledge", "show", "{space}", "review.md"],
+        "cli": ["knowledge", "show", "{entry}", "--space", "{space}"],
         "save": {
           "entry": ["key"]
         }
@@ -148,7 +159,7 @@
         {
           "label": "approved request is visible",
           "query": {
-            "cli": ["request", "show", "{space}", "{request}"],
+            "cli": ["request", "show", "{request}", "--space", "{space}"],
             "path": ["status"]
           },
           "op": "equals",
@@ -157,7 +168,7 @@
         {
           "label": "approved entry is readable",
           "query": {
-            "cli": ["knowledge", "show", "{space}", "review.md"]
+            "cli": ["knowledge", "show", "{entry}", "--space", "{space}"]
           },
           "op": "contains",
           "value": "asynchronously"

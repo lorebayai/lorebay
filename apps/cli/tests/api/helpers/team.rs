@@ -145,11 +145,12 @@ pub fn assert_removal(removed: &Output, mode: &str) {
 pub fn path_commands(segment: &str) -> Vec<Vec<&str>> {
     vec![
         vec!["space", "show", segment],
-        vec!["file", "url", segment, "F-1"],
-        vec!["file", "url", "team", segment],
-        vec!["file", "delete", segment, "task-id", "F-1", "--yes"],
-        vec!["file", "delete", "team", segment, "F-1", "--yes"],
-        vec!["file", "delete", "team", "task-id", segment, "--yes"],
+        vec!["file", "download", "F-1", "--space", segment],
+        vec!["file", "download", segment, "--space", "team"],
+        vec!["knowledge", "show", segment, "--space", "team"],
+        vec!["knowledge", "list", "--space", segment],
+        vec!["request", "show", segment, "--space", "team"],
+        vec!["request", "list", "--space", segment],
         vec!["task", "list", "--space", segment],
         vec!["task", "show", "T-1", "--space", segment],
         vec!["task", "show", segment, "--space", "team"],

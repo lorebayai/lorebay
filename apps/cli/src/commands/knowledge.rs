@@ -1,15 +1,15 @@
 use reqwest::Method;
 use serde_json::{Value, json};
-use url::form_urlencoded;
 
+use crate::addressing::Space;
 use crate::args::{ContentOptions, KnowledgeChanges, KnowledgeCommand, Page};
-use crate::constants::DATA;
+use crate::constants::KNOWLEDGE_GROUP;
 use crate::credentials::Store;
 use crate::error::Result;
 use crate::http::Http;
 use crate::output::{self, Field, Fields, Outcome};
 
-use super::{Listing, api_path, content, delete, display_field, list_page};
+use super::{Listing, content, display_field, list_page};
 
 pub(super) async fn run(command: KnowledgeCommand, store: &Store) -> Result<Outcome> {
     match command {
@@ -18,7 +18,7 @@ pub(super) async fn run(command: KnowledgeCommand, store: &Store) -> Result<Outc
             entry,
             changes,
             version,
-        } => change(store, &space, &entry, changes, version).await,
+        } => change(store, space.as_deref(), &entry, changes, version).await,
         KnowledgeCommand::Create {
             space,
             name,
@@ -30,10 +30,10 @@ pub(super) async fn run(command: KnowledgeCommand, store: &Store) -> Result<Outc
             entry,
             yes,
             version,
-        } => delete_entry(store, &space, &entry, version, yes).await,
-        KnowledgeCommand::Deleted { space, page } => deleted(store, &space, page).await,
+        } => delete_entry(store, space.as_deref(), &entry, version, yes).await,
         KnowledgeCommand::History { space, entry, page } => {
-            history(store, &space, &entry, page).await
+            let (space, entry) = Space::item(store, space.as_deref(), &entry, KNOWLEDGE_GROUP)?;
+            history(&space, &entry, page).await
         }
         KnowledgeCommand::List {
             space,
@@ -41,105 +41,142 @@ pub(super) async fn run(command: KnowledgeCommand, store: &Store) -> Result<Outc
             keyword,
             page,
         } => {
-            list(
-                store,
-                &space,
-                page,
-                [("prefix", prefix), ("keyword", keyword)],
-            )
-            .await
+            let space = Space::resolve(store, &space, KNOWLEDGE_GROUP)?;
+            list(&space, page, [("prefix", prefix), ("keyword", keyword)]).await
         }
         KnowledgeCommand::Rollback {
             space,
             entry,
             version,
             source_version,
-        } => rollback(store, &space, &entry, source_version, version).await,
+        } => rollback(store, space.as_deref(), &entry, source_version, version).await,
         KnowledgeCommand::Show {
             space,
             entry,
             version,
-        } => show(store, &space, &entry, version).await,
+        } => show(store, space.as_deref(), &entry, version).await,
     }
 }
 
-pub(super) fn is_entry_key(entry: &str) -> bool {
-    entry
-        .strip_prefix("K-")
-        .and_then(|number| number.parse::<i64>().ok())
-        .is_some_and(|number| number > 0 && entry == format!("K-{number}"))
-}
-
-const KNOWLEDGE: &str = "knowledge";
-const SPACES: &str = "spaces";
-
 async fn change(
     store: &Store,
-    space: &str,
+    supplied: Option<&str>,
     entry: &str,
     changes: KnowledgeChanges,
     version: i64,
 ) -> Result<Outcome> {
-    let fields = [
+    let (space, entry) = Space::item(store, supplied, entry, KNOWLEDGE_GROUP)?;
+    let (text, digest) = content::read(changes.content)?;
+    let mut body = json!({"version":version});
+    for (name, value) in [
         ("name", changes.name),
         ("summary", changes.summary),
-        ("content", content::read(changes.content)?),
-    ];
-    let mut body: serde_json::Map<String, Value> = fields
-        .into_iter()
-        .filter_map(|(field, value)| value.map(|value| (field.to_owned(), json!(value))))
-        .collect();
-    body.insert("version".to_owned(), json!(version));
+        ("content", text),
+    ] {
+        if let Some(value) = value {
+            body[name] = json!(value);
+        }
+    }
     request(
-        store,
-        Method::PATCH,
-        &entry_path(space, entry, &[])?,
-        Some(&Value::Object(body)),
+        &space,
+        (Method::PATCH, space.path(&[KNOWLEDGE_GROUP, &entry])?),
+        Some(&body),
+        digest.as_deref(),
     )
     .await
 }
 
 async fn create(
     store: &Store,
-    space: &str,
+    supplied: &str,
     name: String,
     summary: String,
     source: ContentOptions,
 ) -> Result<Outcome> {
-    let body = json!({"name": name, "summary": summary, "content": content::read(source)?});
+    let space = Space::resolve(store, supplied, KNOWLEDGE_GROUP)?;
+    let (text, digest) = content::read(source)?;
     request(
-        store,
-        Method::POST,
-        &api_path(&[SPACES, space, KNOWLEDGE])?,
-        Some(&body),
+        &space,
+        (Method::POST, space.path(&[KNOWLEDGE_GROUP])?),
+        Some(&json!({"name":name,"summary":summary,"content":text})),
+        digest.as_deref(),
     )
     .await
 }
 
-async fn deleted(store: &Store, space: &str, page: Page) -> Result<Outcome> {
-    list_page(
-        &store.session()?,
-        page,
-        Listing::builder()
-            .path(api_path(&[SPACES, space, KNOWLEDGE, "deleted"])?)
-            .command(format!("knowledge deleted {}", output::shell_word(space)))
-            .columns(vec!["Name", "Key", "Deleted by", "Deleted at"])
-            .fields(vec!["name", "key", "deleted_by", "deleted_at"])
-            .build(),
+async fn delete_entry(
+    store: &Store,
+    supplied: Option<&str>,
+    entry: &str,
+    version: i64,
+    yes: bool,
+) -> Result<Outcome> {
+    let (space, entry) = Space::item(store, supplied, entry, KNOWLEDGE_GROUP)?;
+    if !yes {
+        output::confirm(
+            "Delete",
+            &format!("knowledge entry {entry} in {}", space.slug),
+        )?;
+    }
+    request(
+        &space,
+        (
+            Method::DELETE,
+            format!(
+                "{}?version={version}",
+                space.path(&[KNOWLEDGE_GROUP, &entry])?
+            ),
+        ),
+        None,
+        None,
     )
     .await
 }
 
-async fn history(store: &Store, space: &str, entry: &str, page: Page) -> Result<Outcome> {
+async fn rollback(
+    store: &Store,
+    supplied: Option<&str>,
+    entry: &str,
+    from: i64,
+    version: i64,
+) -> Result<Outcome> {
+    let (space, entry) = Space::item(store, supplied, entry, KNOWLEDGE_GROUP)?;
+    request(
+        &space,
+        (
+            Method::POST,
+            space.path(&[KNOWLEDGE_GROUP, &entry, "restore"])?,
+        ),
+        Some(&json!({"from":from,"version":version})),
+        None,
+    )
+    .await
+}
+
+async fn show(
+    store: &Store,
+    supplied: Option<&str>,
+    entry: &str,
+    version: Option<i64>,
+) -> Result<Outcome> {
+    let (space, entry) = Space::item(store, supplied, entry, KNOWLEDGE_GROUP)?;
+    let mut path = space.path(&[KNOWLEDGE_GROUP, &entry])?;
+    if let Some(version) = version {
+        path.push_str(&format!("?r={version}"));
+    }
+    request(&space, (Method::GET, path), None, None).await
+}
+
+async fn history(space: &Space, entry: &str, page: Page) -> Result<Outcome> {
     list_page(
-        &store.session()?,
+        &space.session,
         page,
         Listing::builder()
-            .path(entry_path(space, entry, &["versions"])?)
+            .path(space.path(&[KNOWLEDGE_GROUP, entry, "history"])?)
             .command(format!(
-                "knowledge history {} {}",
-                output::shell_word(space),
-                output::shell_word(entry)
+                "knowledge history {} --space {}",
+                output::shell_word(entry),
+                space.argument()
             ))
             .columns(vec![
                 "Version",
@@ -161,24 +198,23 @@ async fn history(store: &Store, space: &str, entry: &str, page: Page) -> Result<
 }
 
 async fn list(
-    store: &Store,
-    space: &str,
+    space: &Space,
     page: Page,
     filters: [(&'static str, Option<String>); 2],
 ) -> Result<Outcome> {
     let query: Vec<_> = filters
         .into_iter()
-        .filter_map(|(field, value)| value.map(|value| (field, value)))
+        .filter_map(|(name, value)| value.map(|value| (name, value)))
         .collect();
-    let mut command = format!("knowledge list {}", output::shell_word(space));
+    let mut command = format!("knowledge list --space {}", space.argument());
     for (name, value) in &query {
         command.push_str(&format!(" --{name} {}", output::shell_word(value)));
     }
     list_page(
-        &store.session()?,
+        &space.session,
         page,
         Listing::builder()
-            .path(api_path(&[SPACES, space, KNOWLEDGE])?)
+            .path(space.path(&[KNOWLEDGE_GROUP])?)
             .command(command)
             .query(query)
             .columns(vec!["Name", "Key", "Summary"])
@@ -188,65 +224,16 @@ async fn list(
     .await
 }
 
-fn entry_path(space: &str, entry: &str, suffix: &[&str]) -> Result<String> {
-    let key = is_entry_key(entry);
-    let mut segments = vec![SPACES, space, KNOWLEDGE];
-    if key {
-        segments.extend(["by-key", entry]);
-    } else {
-        segments.push("entry");
-    }
-    segments.extend_from_slice(suffix);
-    let path = api_path(&segments)?;
-    if key {
-        return Ok(path);
-    }
-    let query = form_urlencoded::Serializer::new(String::new())
-        .append_pair("name", entry)
-        .finish();
-    Ok(format!("{path}?{query}"))
-}
-
-fn versioned_path(space: &str, entry: &str, version: i64) -> Result<String> {
-    let path = entry_path(space, entry, &[])?;
-    let separator = if path.contains('?') { '&' } else { '?' };
-    Ok(format!("{path}{separator}version={version}"))
-}
-
-async fn rollback(
-    store: &Store,
-    space: &str,
-    entry: &str,
-    source_version: i64,
-    version: i64,
-) -> Result<Outcome> {
-    request(
-        store,
-        Method::POST,
-        &entry_path(space, entry, &["rollback"])?,
-        Some(&json!({"version": source_version, "replaced_version": version})),
-    )
-    .await
-}
-
-async fn show(store: &Store, space: &str, entry: &str, version: Option<i64>) -> Result<Outcome> {
-    let path = match version {
-        Some(version) => entry_path(space, entry, &["versions", &version.to_string()])?,
-        None => entry_path(space, entry, &[])?,
-    };
-    request(store, Method::GET, &path, None).await
-}
-
 async fn request(
-    store: &Store,
-    method: Method,
-    path: &str,
+    space: &Space,
+    (method, path): (Method, String),
     body: Option<&Value>,
+    digest: Option<&str>,
 ) -> Result<Outcome> {
     let body = Http::new()?
-        .authorized(&store.session()?, method, path, body)
+        .authorized_input(&space.session, (method, &path), body, digest)
         .await?;
-    let values = [
+    let values: Vec<_> = [
         ("Name", "name"),
         ("Key", "key"),
         ("Version", "version"),
@@ -258,30 +245,13 @@ async fn request(
     ]
     .into_iter()
     .map(|(label, field)| {
-        let value = display_field(&body[DATA], field);
+        let value = display_field(&body, field);
         if field == "content" {
             Field::Multiline(label, value)
         } else {
             Field::SingleLine(label, value)
         }
     })
-    .collect::<Vec<_>>();
+    .collect();
     Ok(Outcome::new(body, Fields::builder().values(values).build()))
-}
-
-async fn delete_entry(
-    store: &Store,
-    space: &str,
-    entry: &str,
-    version: i64,
-    yes: bool,
-) -> Result<Outcome> {
-    delete(
-        store,
-        &versioned_path(space, entry, version)?,
-        &format!("knowledge entry {entry} in {space}"),
-        yes,
-        "Knowledge entry deleted.",
-    )
-    .await
 }

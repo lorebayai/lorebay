@@ -448,7 +448,6 @@ async fn assert_removed_task_names(server: &Server, space: &str, id: &str) {
     for args in [
         vec!["task", "delete", id, "--space", space, "--yes", "--json"],
         vec!["task", "results", id, "--space", space, "--json"],
-        vec!["task", "scratchpad", id, "--space", space, "--json"],
         vec!["checkpoint", "delete", space, id, "0", "--yes", "--json"],
         vec!["task", "close", id, "--space", space, "--json"],
         vec![

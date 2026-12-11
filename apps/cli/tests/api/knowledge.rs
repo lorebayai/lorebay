@@ -1,15 +1,17 @@
 use std::fs;
 
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::helpers::{
-    SECOND_USERNAME, assert_cancelled, assert_content_file_limits, assert_empty_knowledge_search,
-    assert_history_errors, assert_history_pages, assert_key_history, assert_knowledge_error,
-    assert_knowledge_prefix_pages, assert_other_content_sources, assert_rollback_content,
-    assert_rollback_refusals, assert_success, assert_usage, assert_version_usage,
-    assert_viewer_reads_history, assert_viewer_reads_knowledge, body, confirm_deletion,
-    content_input, create_entry, human_time, knowledge_context, knowledge_json, knowledge_key,
-    pages, piped_yes, read_entry_version, rollback_second_version, show_entry,
+    SECOND_USERNAME, assert_cancelled, assert_changed_history, assert_content_file_limits,
+    assert_empty_knowledge_search, assert_history_pages, assert_key_deletion, assert_key_history,
+    assert_keyword_conflict, assert_knowledge_error, assert_knowledge_prefix_pages,
+    assert_old_knowledge_version, assert_other_content_sources, assert_rollback_content,
+    assert_rollback_refusals, assert_single_knowledge_entry, assert_success, assert_usage,
+    assert_version_usage, assert_viewer_reads_history, assert_viewer_reads_knowledge, body,
+    confirm_deletion, content_input, create_entry, knowledge_context, knowledge_json,
+    knowledge_key, output_args, pages, piped_yes, read_entry_version, rollback_second_version,
+    show_entry,
 };
 
 #[tokio::test]
@@ -24,10 +26,13 @@ async fn knowledge_create_then_show_prints_content() {
     assert_eq!(entry["summary"], summary);
     assert_eq!(entry["content"], content);
     assert_eq!(entry["applied_by"], server.username);
-    assert!(entry["applied_at"].is_i64());
-    assert_eq!(show_entry(&server, &space, "GUIDE.MD").await, entry);
+    assert!(entry["applied_at"].as_str().unwrap().ends_with('Z'));
+    assert_eq!(
+        show_entry(&server, &space, entry["id"].as_str().unwrap()).await,
+        entry
+    );
     let shown = server
-        .run(&["knowledge", "show", &space, &knowledge_key(1)])
+        .run(&["knowledge", "show", &knowledge_key(1), "--space", &space])
         .await;
     assert_success(&shown);
     assert!(shown.stderr.is_empty());
@@ -39,8 +44,9 @@ async fn knowledge_create_then_show_prints_content() {
         .run(&[
             "knowledge",
             "create",
-            &space,
             "second.md",
+            "--space",
+            &space,
             "--summary",
             "Second",
             "--content",
@@ -76,7 +82,18 @@ async fn knowledge_change_adds_version_shown_in_history() {
             "# New\n\tcontent",
         ),
     ] {
-        let changed = knowledge_json(&server, &["change", &space, "guide.md", option, value]).await;
+        let changed = knowledge_json(
+            &server,
+            &[
+                "change",
+                &knowledge_key(1),
+                "--space",
+                &space,
+                option,
+                value,
+            ],
+        )
+        .await;
         let latest = show_entry(&server, &space, &knowledge_key(1)).await;
         assert_eq!(changed, latest);
         assert_eq!(latest["version"], version);
@@ -84,32 +101,7 @@ async fn knowledge_change_adds_version_shown_in_history() {
         assert_eq!(latest["content"], content);
         versions.push(latest);
     }
-    let changed = server
-        .run(&[
-            "knowledge",
-            "change",
-            &space,
-            &knowledge_key(1),
-            "--summary",
-            "Human",
-            "--content",
-            "# Human\n\tcontent",
-            "--version",
-            "3",
-        ])
-        .await;
-    assert_success(&changed);
-    assert!(
-        String::from_utf8(changed.stdout)
-            .unwrap()
-            .contains("Content: # Human\n\tcontent\n")
-    );
-    let latest = show_entry(&server, &space, &knowledge_key(1)).await;
-    assert_eq!(latest["version"], 4);
-    versions.push(latest);
-    for entry in ["guide.md", &knowledge_key(1)] {
-        assert_history_pages(&server, &space, entry, &versions).await;
-    }
+    assert_changed_history(&server, &space, versions).await;
 }
 
 #[tokio::test]
@@ -128,12 +120,12 @@ async fn knowledge_change_renames_entry() {
         .run(&[
             "knowledge",
             "change",
+            &knowledge_key(1),
+            "--space",
             &space,
-            "guides/OLD ?#&%+name.md",
             "--name",
             name,
-            "--output",
-            "json",
+            "--json",
             "--version",
             "1",
         ])
@@ -141,23 +133,11 @@ async fn knowledge_change_renames_entry() {
     assert_success(&renamed);
     let mut expected = entry;
     expected["name"] = json!(name);
-    assert_eq!(body(&renamed), json!({"data": expected, "meta": {}}));
-    assert_eq!(show_entry(&server, &space, name).await, expected);
+    assert_eq!(body(&renamed), expected);
     assert_eq!(
         show_entry(&server, &space, &knowledge_key(1)).await,
         expected
     );
-    let old = server
-        .run(&[
-            "knowledge",
-            "show",
-            &space,
-            "guides/old ?#&%+name.md",
-            "--output",
-            "json",
-        ])
-        .await;
-    assert_knowledge_error(&old, "json", "knowledge.not_found");
 }
 
 #[tokio::test]
@@ -166,24 +146,31 @@ async fn knowledge_list_prints_entries_and_prefixes() {
     for name in ["a.md", "Deploy/a.md", "deploy/nested/b.md", "z.md"] {
         create_entry(&server, &space, name, "Summary\n\t\u{1b}[31m", "Content").await;
     }
+    for number in 0..24 {
+        for name in [
+            format!("b{number:02}.md"),
+            format!("Deploy/b{number:02}.md"),
+        ] {
+            create_entry(&server, &space, &name, "Summary\n\t\u{1b}[31m", "Content").await;
+        }
+    }
+    let mut names = vec!["a.md".to_owned()];
+    names.extend((0..24).map(|number| format!("b{number:02}.md")));
+    names.extend(["Deploy/".to_owned(), "z.md".to_owned()]);
+    let names: Vec<_> = names.iter().map(String::as_str).collect();
     let items = pages(
         &server,
-        &["knowledge", "list", &space],
+        &["knowledge", "list", "--space", &space],
         "name",
-        &["a.md", "Deploy/", "z.md"],
+        &names,
     )
     .await;
-    assert_eq!(
-        items,
-        json!([
-            {"name": "a.md", "key": knowledge_key(1), "summary": "Summary\n\t\u{1b}[31m"},
-            {"name": "Deploy/"},
-            {"name": "z.md", "key": knowledge_key(4), "summary": "Summary\n\t\u{1b}[31m"}
-        ])
-        .as_array()
-        .unwrap()
-        .clone()
-    );
+    assert_eq!(items.len(), 27);
+    let prefix = items.iter().find(|item| item["name"] == "Deploy/").unwrap();
+    assert_eq!(*prefix, json!({"name":"Deploy/"}));
+    let entry = items.iter().find(|item| item["name"] == "a.md").unwrap();
+    assert_eq!(entry["key"], knowledge_key(1));
+    assert_eq!(entry["summary"], "Summary\n\t\u{1b}[31m");
     assert_knowledge_prefix_pages(&server, &space).await;
 }
 
@@ -198,48 +185,29 @@ async fn knowledge_list_searches_by_keyword() {
     ] {
         create_entry(&server, &space, name, summary, content).await;
     }
+    for number in 0..24 {
+        create_entry(
+            &server,
+            &space,
+            &format!("b{number:02}.md"),
+            keyword,
+            "Text",
+        )
+        .await;
+    }
+    let mut names = vec!["a.md".to_owned()];
+    names.extend((0..24).map(|number| format!("b{number:02}.md")));
+    names.push("nested/b.md".to_owned());
+    let names: Vec<_> = names.iter().map(String::as_str).collect();
     let items = pages(
         &server,
-        &["knowledge", "list", &space, "--keyword", keyword],
+        &["knowledge", "list", "--space", &space, "--keyword", keyword],
         "name",
-        &["a.md", "nested/b.md"],
+        &names,
     )
     .await;
-    assert_eq!(items.len(), 2);
-    for mode in ["human", "json"] {
-        let first = server
-            .run(&[
-                "knowledge",
-                "list",
-                &space,
-                "--keyword",
-                keyword,
-                "--page-size",
-                "1",
-                "--output",
-                mode,
-            ])
-            .await;
-        assert_success(&first);
-        let hint = String::from_utf8(first.stderr).unwrap();
-        assert!(
-            hint.contains(" --keyword 'needle '\\''quoted'\\'' %_\\ &?' --page-size 1 --cursor '")
-        );
-        let refused = server
-            .run(&[
-                "knowledge",
-                "list",
-                &space,
-                "--prefix",
-                "nested/",
-                "--keyword",
-                keyword,
-                "--output",
-                mode,
-            ])
-            .await;
-        assert_knowledge_error(&refused, mode, "request.invalid_query");
-    }
+    assert_eq!(items.len(), 26);
+    assert_keyword_conflict(&server, &space, keyword).await;
     assert_empty_knowledge_search(&server, &space).await;
 }
 
@@ -250,34 +218,48 @@ async fn knowledge_delete_cancels_without_yes() {
         let entry = create_entry(&server, &space, mode, "Keep until confirmed", "Content").await;
         for output in [
             server
-                .run(&[
-                    "knowledge",
-                    "delete",
-                    &space,
+                .run(&output_args(
                     mode,
-                    "--output",
-                    mode,
-                    "--version",
-                    "1",
-                ])
+                    &[
+                        "knowledge",
+                        "delete",
+                        entry["key"].as_str().unwrap(),
+                        "--space",
+                        &space,
+                        "--version",
+                        "1",
+                    ],
+                ))
                 .await,
             piped_yes(
                 &server,
-                &[
-                    "knowledge",
-                    "delete",
-                    &space,
+                &output_args(
                     mode,
-                    "--output",
-                    mode,
-                    "--version",
-                    "1",
-                ],
+                    &[
+                        "knowledge",
+                        "delete",
+                        entry["key"].as_str().unwrap(),
+                        "--space",
+                        &space,
+                        "--version",
+                        "1",
+                    ],
+                ),
             )
             .await,
         ] {
-            assert_cancelled(&output, mode, &format!("knowledge entry {mode} in {space}"));
-            assert_eq!(show_entry(&server, &space, mode).await, entry);
+            assert_cancelled(
+                &output,
+                mode,
+                &format!(
+                    "knowledge entry {} in {space}",
+                    entry["key"].as_str().unwrap()
+                ),
+            );
+            assert_eq!(
+                show_entry(&server, &space, entry["key"].as_str().unwrap()).await,
+                entry
+            );
         }
         confirm_deletion(&server, &space, mode, &entry).await;
     }
@@ -293,8 +275,9 @@ async fn knowledge_create_fails_with_server_error_when_caller_is_contributor() {
             .run(&[
                 "member",
                 "add",
-                &space,
                 SECOND_USERNAME,
+                "--space",
+                &space,
                 "--role",
                 "contributor",
             ])
@@ -305,8 +288,9 @@ async fn knowledge_create_fails_with_server_error_when_caller_is_contributor() {
             vec![
                 "knowledge",
                 "create",
-                &space,
                 "new.md",
+                "--space",
+                &space,
                 "--summary",
                 "New",
                 "--content",
@@ -315,8 +299,9 @@ async fn knowledge_create_fails_with_server_error_when_caller_is_contributor() {
             vec![
                 "knowledge",
                 "change",
-                &space,
                 &knowledge_key(1),
+                "--space",
+                &space,
                 "--content",
                 "Forbidden",
                 "--version",
@@ -325,24 +310,21 @@ async fn knowledge_create_fails_with_server_error_when_caller_is_contributor() {
             vec![
                 "knowledge",
                 "delete",
+                &knowledge_key(1),
+                "--space",
                 &space,
-                "guide.md",
                 "--yes",
                 "--version",
                 "1",
             ],
         ] {
-            args.extend(["--output", mode]);
+            args.extend(output_args(mode, &[]));
             let output = server.run_as(SECOND_USERNAME, &args).await;
-            assert_knowledge_error(&output, mode, "space.permission_required");
+            assert_knowledge_error(&output, mode, "access.role_not_allowed");
         }
     }
     assert_eq!(show_entry(&server, &space, &knowledge_key(1)).await, entry);
-    let list = server
-        .run(&["knowledge", "list", &space, "--output", "json"])
-        .await;
-    assert_success(&list);
-    assert_eq!(body(&list)["data"].as_array().unwrap().len(), 1);
+    assert_single_knowledge_entry(&server, &space).await;
     assert_viewer_reads_knowledge(&server, &space, &entry).await;
 }
 
@@ -357,18 +339,18 @@ async fn knowledge_create_reads_content_from_file() {
         .run(&[
             "knowledge",
             "create",
-            &space,
             "guide.md",
+            "--space",
+            &space,
             "--summary",
             "From file",
             "--content-file",
             path.to_str().unwrap(),
-            "--output",
-            "json",
+            "--json",
         ])
         .await;
     assert_success(&output);
-    assert_eq!(body(&output)["data"]["content"], content);
+    assert_eq!(body(&output)["content"], content);
     assert_eq!(
         show_entry(&server, &space, &knowledge_key(1)).await["content"],
         content
@@ -384,14 +366,14 @@ async fn knowledge_create_reads_content_from_file() {
             .run(&[
                 "knowledge",
                 "create",
-                &space,
                 "invalid.md",
+                "--space",
+                &space,
                 "--summary",
                 "Invalid",
                 "--content-file",
                 path.to_str().unwrap(),
-                "--output",
-                "json",
+                "--json",
             ])
             .await;
         assert_usage(&output);
@@ -408,12 +390,12 @@ async fn knowledge_change_reads_content_from_standard_input() {
         &[
             "knowledge",
             "change",
-            &space,
             &knowledge_key(1),
+            "--space",
+            &space,
             "--content-file",
             "-",
-            "--output",
-            "json",
+            "--json",
             "--version",
             "1",
         ],
@@ -421,8 +403,8 @@ async fn knowledge_change_reads_content_from_standard_input() {
     )
     .await;
     assert_success(&output);
-    let latest = show_entry(&server, &space, "guide.md").await;
-    assert_eq!(body(&output)["data"], latest);
+    let latest = show_entry(&server, &space, &knowledge_key(1)).await;
+    assert_eq!(body(&output), latest);
     assert_eq!(latest["content"], content);
     assert_eq!(latest["summary"], "Keep summary");
     assert_eq!(latest["version"], 2);
@@ -431,12 +413,12 @@ async fn knowledge_change_reads_content_from_standard_input() {
         &[
             "knowledge",
             "change",
-            &space,
             &knowledge_key(1),
+            "--space",
+            &space,
             "--content-file",
             "-",
-            "--output",
-            "json",
+            "--json",
             "--version",
             "1",
         ],
@@ -456,8 +438,9 @@ async fn knowledge_create_fails_with_usage_error_when_content_and_file_are_both_
         vec![
             "knowledge",
             "create",
-            &space,
             "guide.md",
+            "--space",
+            &space,
             "--summary",
             "Guide",
             "--content",
@@ -468,8 +451,9 @@ async fn knowledge_create_fails_with_usage_error_when_content_and_file_are_both_
         vec![
             "knowledge",
             "change",
-            &space,
             &knowledge_key(1),
+            "--space",
+            &space,
             "--content",
             "Text",
             "--content-file",
@@ -480,21 +464,23 @@ async fn knowledge_create_fails_with_usage_error_when_content_and_file_are_both_
         vec![
             "knowledge",
             "create",
-            &space,
             "guide.md",
+            "--space",
+            &space,
             "--summary",
             "Guide",
         ],
         vec![
             "knowledge",
             "change",
-            &space,
             &knowledge_key(1),
+            "--space",
+            &space,
             "--version",
             "1",
         ],
     ] {
-        arguments.extend(["--output", "json"]);
+        arguments.extend(["--json"]);
         assert_usage(&server.run(&arguments).await);
     }
 }
@@ -508,7 +494,10 @@ async fn knowledge_show_reads_key_form_as_key() {
     let second = create_entry(&server, &space, "K-1_", "Key-shaped name", "Second content").await;
     assert_eq!(show_entry(&server, &space, &key_1).await, first);
     assert_eq!(show_entry(&server, &space, &key_2).await, second);
-    assert_eq!(show_entry(&server, &space, "k-1_").await, second);
+    assert_eq!(
+        show_entry(&server, &space, second["id"].as_str().unwrap()).await,
+        second
+    );
     for name in [
         "K-01",
         "K-0",
@@ -518,19 +507,22 @@ async fn knowledge_show_reads_key_form_as_key() {
         "K-9223372036854775808",
     ] {
         let entry = create_entry(&server, &space, name, "Name", "Named content").await;
-        assert_eq!(show_entry(&server, &space, name).await, entry);
+        assert_eq!(
+            show_entry(&server, &space, entry["key"].as_str().unwrap()).await,
+            entry
+        );
     }
     assert_key_history(&server, &space).await;
     let changed = server
         .run(&[
             "knowledge",
             "change",
-            &space,
             &key_2,
+            "--space",
+            &space,
             "--summary",
             "Updated",
-            "--output",
-            "json",
+            "--json",
             "--version",
             "1",
         ])
@@ -541,23 +533,7 @@ async fn knowledge_show_reads_key_form_as_key() {
         show_entry(&server, &space, &key_2).await["summary"],
         "Updated"
     );
-    assert_success(
-        &server
-            .run(&[
-                "knowledge",
-                "delete",
-                &space,
-                "K-01",
-                "--yes",
-                "--version",
-                "2",
-            ])
-            .await,
-    );
-    assert_eq!(
-        show_entry(&server, &space, "K-01").await["kind"],
-        "deletion"
-    );
+    assert_key_deletion(&server, &space).await;
 }
 
 #[tokio::test]
@@ -577,8 +553,9 @@ async fn knowledge_show_prints_old_version() {
         &server,
         &[
             "change",
+            &key,
+            "--space",
             &space,
-            name,
             "--summary",
             "New",
             "--content",
@@ -586,94 +563,25 @@ async fn knowledge_show_prints_old_version() {
         ],
     )
     .await;
-    for entry in [name, &key] {
-        assert_eq!(
-            read_entry_version(&server, &space, entry, 1).await,
-            original
-        );
-        assert_eq!(show_entry(&server, &space, entry).await, changed);
-    }
-    let old = server
-        .run(&["knowledge", "show", &space, name, "--version", "1"])
-        .await;
-    assert_success(&old);
-    assert!(old.stderr.is_empty());
-    let text = String::from_utf8(old.stdout).unwrap();
-    assert!(text.contains("Summary: Old\\n\\t\\u{1b}[31m\n"));
-    assert!(text.contains("Content: # Old\n\t**raw**\\r\\u{1b}[31m\n"));
-    assert!(!text.contains('\u{1b}'));
-    let deleted = knowledge_json(&server, &["delete", &space, name, "--yes"]).await;
-    assert_eq!(deleted["version"], 3);
-    for entry in [name, &key] {
-        assert_eq!(read_entry_version(&server, &space, entry, 3).await, deleted);
-        assert_eq!(
-            read_entry_version(&server, &space, entry, 1).await,
-            original
-        );
-    }
-    let deletion = server
-        .run(&["knowledge", "show", &space, &key, "--version", "3"])
-        .await;
-    assert_success(&deletion);
-    let text = String::from_utf8(deletion.stdout).unwrap();
-    assert!(text.contains("Kind: deletion\nSummary: \nContent: \n"));
-    assert_deletion_author(&text, &server.username, &deleted);
-    assert_history_pages(&server, &space, name, &[original, changed, deleted]).await;
-    assert_history_errors(&server, &space).await;
-}
+    assert_eq!(read_entry_version(&server, &space, &key, 1).await, original);
+    assert_eq!(show_entry(&server, &space, &key).await, changed);
 
-#[tokio::test]
-async fn knowledge_deleted_lists_deleted_entry() {
-    let (server, space) = knowledge_context().await;
-    let names = ["first.md", "K-99.txt", "last.md"];
-    let mut expected = Vec::new();
-    for name in names {
-        let entry = create_entry(&server, &space, name, "Delete", "Old content").await;
-        let key = entry["key"].as_str().unwrap();
-        let deleted = knowledge_json(&server, &["delete", &space, key, "--yes"]).await;
-        expected.push(json!({"name": name, "key": key, "deleted_by": deleted["applied_by"], "deleted_at": deleted["applied_at"]}));
-    }
-    let live = create_entry(&server, &space, "live.md", "Keep", "Live content").await;
-    let items = pages(&server, &["knowledge", "deleted", &space], "name", &names).await;
-    assert_eq!(items, expected);
-    let human = server.run(&["knowledge", "deleted", &space]).await;
-    assert_success(&human);
-    assert!(human.stderr.is_empty());
-    let text = String::from_utf8(human.stdout).unwrap();
-    assert!(text.starts_with("Name\tKey\tDeleted by\tDeleted at\n"));
-    for item in &expected {
-        assert!(text.contains(&format!(
-            "{}\t{}\t{}\t{}\n",
-            item["name"].as_str().unwrap(),
-            item["key"].as_str().unwrap(),
-            server.username,
-            human_time(&item["deleted_at"])
-        )));
-        let entry = read_entry_version(&server, &space, item["key"].as_str().unwrap(), 1).await;
-        assert_eq!(entry["content"], "Old content");
-    }
-    assert!(!text.contains("live.md"));
-    assert_eq!(show_entry(&server, &space, "live.md").await, live);
+    assert_old_knowledge_version(&server, &space, original, changed).await;
 }
 
 #[tokio::test]
 async fn knowledge_rollback_restores_old_content() {
     let (server, space) = knowledge_context().await;
-    let original = create_entry(
-        &server,
-        &space,
-        "guide.md",
-        "First summary",
-        "# First\n\ttext",
-    )
-    .await;
+    let content = "# First\n\ttext";
+    let original = create_entry(&server, &space, "guide.md", "First summary", content).await;
     let name = "guides/renamed ?#&%+\u{00e9}.md";
     let changed = knowledge_json(
         &server,
         &[
             "change",
-            &space,
             &knowledge_key(1),
+            "--space",
+            &space,
             "--name",
             name,
             "--summary",
@@ -683,25 +591,33 @@ async fn knowledge_rollback_restores_old_content() {
         ],
     )
     .await;
-    let deleted = knowledge_json(&server, &["delete", &space, &knowledge_key(1), "--yes"]).await;
+    let deleted = knowledge_json(
+        &server,
+        &["delete", &knowledge_key(1), "--space", &space, "--yes"],
+    )
+    .await;
     assert_rollback_refusals(&server, &space, &deleted).await;
-    let restored = knowledge_json(&server, &["rollback", &space, name, "1"]).await;
+    let restored = knowledge_json(
+        &server,
+        &["rollback", &knowledge_key(1), "--space", &space, "1"],
+    )
+    .await;
     assert_rollback_content(&restored, &original, name, 4);
     assert_eq!(
         show_entry(&server, &space, &knowledge_key(1)).await,
         restored
     );
-    assert_eq!(
-        knowledge_json(&server, &["deleted", &space]).await,
-        json!([])
-    );
     rollback_second_version(&server, &space).await;
     let latest = show_entry(&server, &space, &knowledge_key(1)).await;
     assert_rollback_content(&latest, &changed, name, 5);
-    let found = knowledge_json(&server, &["list", &space, "--keyword", "Second summary"]).await;
+    let found = knowledge_json(
+        &server,
+        &["list", "--space", &space, "--keyword", "Second summary"],
+    )
+    .await;
     assert_eq!(
         found,
-        json!([{"name": name, "key": knowledge_key(1), "summary": "Second summary"}])
+        json!([{"id":original["id"],"name": name, "key": knowledge_key(1), "summary": "Second summary"}])
     );
     assert_history_pages(
         &server,
@@ -722,39 +638,40 @@ async fn knowledge_rollback_fails_with_server_error_when_caller_is_contributor()
             .run(&[
                 "member",
                 "add",
-                &space,
                 SECOND_USERNAME,
+                "--space",
+                &space,
                 "--role",
                 "contributor",
             ])
             .await,
     );
     for mode in ["human", "json"] {
-        for entry in ["guide.md", &knowledge_key(1)] {
-            let output = server
-                .run_as(
-                    SECOND_USERNAME,
+        let output = server
+            .run_as(
+                SECOND_USERNAME,
+                &output_args(
+                    mode,
                     &[
                         "knowledge",
                         "rollback",
+                        &knowledge_key(1),
+                        "--space",
                         &space,
-                        entry,
                         "1",
-                        "--output",
-                        mode,
                         "--version",
                         "1",
                     ],
-                )
-                .await;
-            assert_knowledge_error(&output, mode, "space.permission_required");
-        }
+                ),
+            )
+            .await;
+        assert_knowledge_error(&output, mode, "access.role_not_allowed");
     }
     assert_eq!(
         show_entry(&server, &space, &knowledge_key(1)).await,
         original
     );
-    let history = knowledge_json(&server, &["history", &space, &knowledge_key(1)]).await;
+    let history = knowledge_json(&server, &["history", &knowledge_key(1), "--space", &space]).await;
     assert_eq!(history.as_array().unwrap().len(), 1);
     assert_eq!(history[0]["version"], 1);
     assert_viewer_reads_history(&server, &space, &original).await;
@@ -768,45 +685,43 @@ async fn knowledge_reads_preserve_server_errors() {
     for mode in ["human", "json"] {
         for (mut arguments, code) in [
             (
-                vec!["knowledge", "show", &space, &knowledge_key(99)],
-                "knowledge.not_found",
+                vec!["knowledge", "show", &knowledge_key(99), "--space", &space],
+                "not_found.generic",
             ),
             (
-                vec!["knowledge", "show", &space, "missing ?#&%+.md"],
-                "knowledge.not_found",
+                vec!["knowledge", "show", "missing ?&%+.md", "--space", &space],
+                "not_found.generic",
             ),
             (
                 vec![
                     "knowledge",
                     "show",
-                    "team/../team?query#fragment%",
                     &knowledge_key(1),
+                    "--space",
+                    "team/missing ?&%+",
                 ],
-                "space.not_found",
+                "not_found.generic",
             ),
             (
-                vec!["knowledge", "list", &space, "--page-size", "0"],
-                "request.invalid_query",
-            ),
-            (
-                vec!["knowledge", "list", &space, "--cursor", "invalid"],
-                "request.invalid_query",
+                vec!["knowledge", "list", "--space", &space, "--after", "invalid"],
+                "validation.failed",
             ),
             (
                 vec![
                     "knowledge",
                     "create",
-                    &space,
                     "guide.md",
+                    "--space",
+                    &space,
                     "--summary",
                     "Duplicate",
                     "--content",
                     "Duplicate",
                 ],
-                "knowledge.name_taken",
+                "knowledge.path_taken",
             ),
         ] {
-            arguments.extend(["--output", mode]);
+            arguments.extend(output_args(mode, &[]));
             assert_knowledge_error(&server.run(&arguments).await, mode, code);
         }
     }
@@ -814,9 +729,4 @@ async fn knowledge_reads_preserve_server_errors() {
         show_entry(&server, &space, &knowledge_key(1)).await["content"],
         "Keep content"
     );
-}
-
-fn assert_deletion_author(text: &str, username: &str, deleted: &Value) {
-    let time = human_time(&deleted["applied_at"]);
-    assert!(text.contains(&format!("Applied by: {username}\nApplied at: {time}\n")));
 }

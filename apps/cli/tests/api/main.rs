@@ -3,12 +3,6 @@
     clippy::panic,
     reason = "Scenario helpers fail fast; this module is compiled only into the integration test binary."
 )]
-// TODO(#352): the parked scenario modules use these helpers again once the CLI addresses namespaces.
-#[expect(
-    dead_code,
-    unused_imports,
-    reason = "Parked scenario modules are the only callers of some helpers."
-)]
 mod helpers;
 
 mod agents;
@@ -19,3 +13,8 @@ mod network;
 mod spaces;
 mod task_filters;
 mod tasks;
+
+mod agent_files;
+mod knowledge;
+mod person_requests;
+mod revisions;
