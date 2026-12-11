@@ -379,9 +379,9 @@ export const sampleAgent: AgentRecord = {
 };
 
 const lastRead: Record<string, string> = {
-  crew: "Crew launch notes · 1 h ago",
-  research: "Customer interview notes · 2 h ago",
-  ops: "Supplier receipt guide · yesterday",
+  crew: "Crew launch notes\u00a0· 1\u00a0h\u00a0ago",
+  research: "Customer interview notes\u00a0· 2\u00a0h\u00a0ago",
+  ops: "Supplier receipt guide\u00a0· yesterday",
 };
 const names = [
   "Alexandria-Cassandra Montemayor-Worthington",
