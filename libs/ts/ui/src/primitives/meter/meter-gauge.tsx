@@ -79,7 +79,8 @@ export function MeterGauge({
   const bounded = Math.min(Math.max(reading, min), max);
   const used = bounded - min;
   const over = reading > max;
-  const scale = Math.max(reading, max) - min;
+  // At least 4% of the track, so a small excess still shows past the end mark.
+  const scale = over ? Math.max(reading - min, (max - min) * 1.04) : max - min;
   const position = (amount: number) =>
     scale > 0 ? (Math.max(0, Math.min(amount, scale)) / scale) * 100 : 0;
   const trackEnd = position(max - min);
@@ -259,9 +260,12 @@ export function MeterGauge({
           {tickLabels && descriptions.length > 0 && (
             <MeterTickLabels labels={labels.filter((tick) => tick.label)} />
           )}
-          {split.length > 0 && segmentLabels ? (
-            <p className={styles.segmentLabels} aria-hidden="true">
-              {split.map((segment) => (
+          {!draft && segments?.length && segmentLabels ? (
+            <p
+              className={styles.segmentLabels}
+              aria-hidden={split.length > 0 || undefined}
+            >
+              {segments.map((segment) => (
                 <span
                   key={segment.label}
                   data-zero={!segment.value || undefined}

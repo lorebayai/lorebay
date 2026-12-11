@@ -1,7 +1,8 @@
 export {
   StorageBar,
+  isNearStorageLimit,
   storageLimitConsequence,
   type StorageBarProps,
   type StoragePart,
-  type StoragePartId,
 } from "./storage-bar";
+export { formatStorage, storageShare } from "./storage-amount";

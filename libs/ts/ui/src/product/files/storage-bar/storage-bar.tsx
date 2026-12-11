@@ -1,11 +1,11 @@
 import { MeterGauge, type MeterSegment } from "../../../primitives/meter";
 import { cx } from "../../../styles/cx";
+import { formatStorage, storageShare } from "./storage-amount";
 import styles from "./storage-bar.module.css";
 
-export type StoragePartId = "current" | "versions" | "evidence" | "other";
-
 export interface StoragePart {
-  id: StoragePartId;
+  /** "current", "versions", "evidence" or "other", or a goal's ID where a split by goal is shown. */
+  id: string;
   label: string;
   gb: number;
 }
@@ -15,6 +15,8 @@ export interface StorageBarProps {
   /** The server's limit where it shows limits; undefined marks nothing. */
   limitGb?: number;
   parts?: readonly StoragePart[];
+  /** Set false where the caller names each part and its amount below. */
+  partNames?: boolean;
   /** A formatted age such as "2 min". */
   updated?: string;
   stale?: boolean;
@@ -26,100 +28,81 @@ export interface StorageBarProps {
 export const storageLimitConsequence =
   "At the limit, agents can't store new files. Links still work, and everything stays viewable.";
 
-const gigabytes = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
-const partOrder: readonly StoragePartId[] = [
-  "current",
-  "versions",
-  "evidence",
-  "other",
-];
+const partOrder = ["current", "versions", "evidence", "other"];
 
-function formatGb(value: number) {
-  return `${gigabytes.format(value)} GB`;
+export function isNearStorageLimit(usedGb: number, limitGb?: number) {
+  // Decimal amounts can round an exact 80% slightly below 0.8.
+  return limitGb !== undefined && usedGb >= limitGb * (0.8 - Number.EPSILON);
 }
 
 export function StorageBar({
   usedGb,
   limitGb,
   parts,
+  partNames = true,
   updated,
   stale = false,
   consequence = true,
   name = "Storage",
   className,
 }: StorageBarProps) {
-  const usage = formatGb(usedGb);
-  const empty = usedGb === 0;
+  const format = (gb: number) => formatStorage(gb, limitGb);
+  const usage = format(usedGb);
+  const empty = usedGb <= 0;
   const end =
-    limitGb === undefined ? null : `New files stop at ${formatGb(limitGb)}`;
-  const pastLimit = limitGb !== undefined && usedGb > limitGb;
-  const context = pastLimit
-    ? `${formatGb(usedGb - limitGb)} past the limit`
-    : undefined;
-  const emptyLabel = empty && limitGb !== undefined;
-  const valueText = [
-    emptyLabel ? "Nothing stored yet" : `${usage} stored`,
-    context,
-    end,
-  ]
-    .filter(Boolean)
-    .join(", ");
-
-  const sortedParts = parts?.toSorted(
-    (a, b) => partOrder.indexOf(a.id) - partOrder.indexOf(b.id),
+    limitGb === undefined
+      ? undefined
+      : `New files stop at ${formatStorage(limitGb)}`;
+  const context =
+    limitGb !== undefined && usedGb > limitGb
+      ? `${format(usedGb - limitGb)} past the limit`
+      : undefined;
+  const reading = empty ? "Nothing stored yet" : `${usage} stored`;
+  const segments: MeterSegment[] | undefined = parts
+    ?.toSorted((a, b) => partOrder.indexOf(a.id) - partOrder.indexOf(b.id))
+    .map(({ gb, label }) => ({
+      value: gb,
+      label,
+      detail: `${format(gb)} · ${storageShare(gb, usedGb)}`,
+    }));
+  const label = (
+    <span className={styles.reading} data-empty={empty || undefined}>
+      {empty ? (
+        reading
+      ) : (
+        <>
+          <strong>{usage}</strong> stored
+        </>
+      )}
+    </span>
   );
-  const segments: MeterSegment[] | undefined = sortedParts?.map(
-    ({ gb, label }) => ({ value: gb, label }),
-  );
+  // With no limit and no parts, a bar has nothing to measure and would read as full.
+  const measured = limitGb !== undefined || empty || !!segments?.length;
 
   return (
     <div className={cx(styles.root, className)}>
-      <MeterGauge
-        name={name}
-        value={usedGb}
-        max={limitGb ?? (empty ? 1 : usedGb)}
-        formatValue={formatGb}
-        label={
-          <span className={styles.reading} data-empty={empty || undefined}>
-            {emptyLabel ? (
-              "Nothing stored yet"
-            ) : (
-              <>
-                <strong>{usage}</strong> {"stored"}
-                {context && (
-                  <>
-                    {" · "}
-                    <span className={styles.context}>{context}</span>
-                  </>
-                )}
-              </>
-            )}
-          </span>
-        }
-        valueText={valueText}
-        end={end}
-        segments={segments}
-        segmentLabels={Boolean(parts)}
-        usedLabel="Stored"
-        restLabel="Room before new files stop"
-        overLabel="Held past the limit"
-        draft={empty}
-        stale={stale}
-      />
-      {pastLimit && !!sortedParts?.length && (
-        <ul
-          className={styles.breakdown}
-          aria-label="Storage breakdown"
-          role="list"
-        >
-          {sortedParts.map(({ id, label, gb }) => (
-            <li key={id}>
-              {label}: <strong>{formatGb(gb)}</strong>
-            </li>
-          ))}
-        </ul>
+      {measured ? (
+        <MeterGauge
+          name={name}
+          value={usedGb}
+          max={limitGb ?? (empty ? 1 : usedGb)}
+          formatValue={format}
+          label={label}
+          context={context}
+          valueText={[reading, context, end].filter(Boolean).join(", ")}
+          end={end}
+          segments={segments}
+          segmentLabels={partNames}
+          usedLabel="Stored"
+          restLabel="Room before new files stop"
+          overLabel="Held past the limit"
+          draft={empty}
+          stale={stale}
+        />
+      ) : (
+        <p className={styles.amount}>{label}</p>
       )}
-      {consequence && limitGb !== undefined && usedGb >= 0.8 * limitGb && (
+      {consequence && isNearStorageLimit(usedGb, limitGb) && (
         <p className={styles.consequence}>{storageLimitConsequence}</p>
       )}
       {updated && <p className={styles.age}>Figures updated {updated} ago</p>}
