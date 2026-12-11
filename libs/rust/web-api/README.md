@@ -19,8 +19,7 @@ its proposals. A single child supplies the top-level target; a batch has a
 null target and retains every child's target and outcome. Revision bodies
 require `proposal_id`. Knowledge proposal decision paths take proposal UUIDs.
 Proposed entries have identity and state but no effective version or applied
-content. `state` describes the entry's current lifecycle even when a historical
-version is read; the requested version retains its own kind and content.
+content; a historical version retains its own kind and content.
 
 ## Usage
 

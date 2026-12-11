@@ -125,6 +125,7 @@ async fn history_entry(
         .build()
         .target(&space, target, false)
         .await?
+        .filter(|entry| entry.latest_version.is_some() || entry.deleted_at.is_none())
         .ok_or(KnowledgeError::NotFound)
 }
 

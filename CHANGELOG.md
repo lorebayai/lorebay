@@ -512,17 +512,19 @@ that depends on a crate under `libs/rust/` can observe.
   their IDs. `release_tenant_slug_reservations` supports Auth's completion.
 - **Breaking:** Core separates `PersonRequest` parents from
   `KnowledgeProposal` children and exposes batch submission. Revision takes
-  a parent and child; decision takes a child. Ambiguous entry keys are
-  rejected as proposal selectors. Knowledge answers use optional
-  version, kind and application fields for proposed and declined identities.
+  a parent and child; decision takes a proposal ID. Knowledge answers use
+  optional version, kind and application fields for proposed identities,
+  while declined creates answer `NotFound`.
 - **Breaking:** host-only `change_person_grants` persists `takes_ownerless`
   and records each operation's before/after grants. Person reads include
   grants, and departure/return clears them. Without an eligible successor,
   the space stays ownerless and requests
   remain open without an assignee.
-- **Breaking:** membership cleanup takes the active `Write` so takeover,
-  removal and request passing on share its transaction. Write records retain
-  operation metadata for events and database adapters.
+- **Breaking:** `remove_person` and `remove_person_as` handle membership
+  departure inside their `Write` and `delete_memberships_by_accounts` is
+  removed. `OperationWriteRecord` and `WriteRecord` add `event_kind` and
+  `metadata` for events and database adapters, and Core emits
+  `knowledge.proposed`, `knowledge.approved` and `knowledge.declined`.
 - **Breaking:** `lorebay-auth` removes `ConsentPages`,
   `default_consent_pages` and `AuthState.consent_pages`; OAuth routes no
   longer serve consent HTML. `lorebay-server` removes the `consent_pages`

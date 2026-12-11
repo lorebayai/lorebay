@@ -90,7 +90,7 @@ pub(super) async fn next_leads(
         .collect())
 }
 
-pub(super) fn assignment_model(
+fn assignment_model(
     request: Uuid,
     from: Option<Uuid>,
     to: Option<Uuid>,

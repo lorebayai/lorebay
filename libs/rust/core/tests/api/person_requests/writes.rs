@@ -338,8 +338,18 @@ async fn assert_declined_identity(
     lookup: KnowledgeTarget,
 ) -> anyhow::Result<()> {
     let declined =
-        lorebay_core::read_knowledge_entry(&fixture.state, &fixture.person, SPACE, lookup).await;
+        lorebay_core::read_knowledge_entry(&fixture.state, &fixture.person, SPACE, lookup.clone())
+            .await;
     assert_eq!(declined.unwrap_err().code(), "knowledge.not_found");
+    let history = lorebay_core::list_knowledge_versions(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        lookup,
+        super::super::helpers::page(),
+    )
+    .await;
+    assert_eq!(history.unwrap_err().code(), "knowledge.not_found");
     let request = read_person_request(&fixture.state, &fixture.person, SPACE, request_id).await?;
     assert_eq!(request.details.proposals[0].target.id, entry.id);
     assert_eq!(request.details.proposals[0].target.key, entry.key);
@@ -1323,6 +1333,11 @@ async fn unassigned_requests(fixture: &Fixture) -> anyhow::Result<()> {
     let approved = decide(fixture, &decider, &request.proposal_ids[0]).await?;
     assert_eq!(approved.details.status, PersonRequestStatus::Resolved);
     assert!(approved.details.waits_on.is_none());
+    assert!(
+        lorebay_core::request_arrivals(&fixture.state, &agent)
+            .await?
+            .is_empty()
+    );
     assert_agent_task_state(fixture, &agent, &task, "working").await?;
     let next = proposal(fixture, &agent, "Next ownerless proposal").await?;
     assert!(next.person_request.details.waits_on.is_none());
