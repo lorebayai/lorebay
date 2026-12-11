@@ -17,7 +17,7 @@ import {
   type SessionCookies,
 } from "./session-cookie";
 
-/** Starts password, email link, or OIDC sign-in with a return path. */
+/** Starts password, email link, or OIDC sign-in with a return path. Verify `botCheck`, where present, before anything else. */
 export type SignInForm =
   | {
       method: "password";
@@ -26,8 +26,8 @@ export type SignInForm =
       next: string;
       botCheck?: string;
     }
-  | { method: "email_link"; email: string; next: string }
-  | { method: "oidc"; provider: string; next: string };
+  | { method: "email_link"; email: string; next: string; botCheck?: string }
+  | { method: "oidc"; provider: string; next: string; botCheck?: string };
 
 /** Carries the provider's callback and the cookies from the browser that started sign-in. */
 export interface OidcCallback {

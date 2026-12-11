@@ -46,8 +46,13 @@ asks for it only when the server refuses that one.
 Where the server runs a bot check on sign-up and it fails, Sign up shows
 “We couldn’t finish the security check. Your details are kept.” with Try
 again below the lead. Try again repeats the check and keeps the typed
-values. The submit action reads “Checking…” during the retry. After it
-passes, the status reads “Security check ready. Your details are kept.”
+values. The submit action reads “Checking…” while the retry runs by
+itself. If the check asks for input, the page returns to its opening look
+with the check in place. After a successful retry, the status reads
+“Security check ready. Your details are kept.”
+
+The check guards every way to sign up: Create account, the email link and
+each provider button. These actions wait while the retry runs by itself.
 
 - Security check failed
 - Checking
@@ -58,11 +63,16 @@ passes, the status reads “Security check ready. Your details are kept.”
 After an email sign-up, the page names the submitted address, such as
 `elena@rowanfield.example`, and reads the same for every address. Change
 it opens Sign up with the name and address filled in and stops the link.
+After an email link, Send it again runs the security check first. A failed
+check shows the same notice. Send it again reads “Checking…” while the
+retry runs by itself.
 
 Stories in Storybook
 
 - Check your email
 - Check your email on a phone
+- Security check failed before sending again
+- Checking before sending again
 
 ## Confirm an email link
 

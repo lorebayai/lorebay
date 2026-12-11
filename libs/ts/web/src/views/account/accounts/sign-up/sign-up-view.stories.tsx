@@ -18,7 +18,10 @@ import { renderWaysInHandoff } from "../../../../sample/ways-in-handoff";
 import { WaysInStory } from "../../../../sample/ways-in-story";
 import type { AuthChallenge } from "./account-parts";
 import { SignUpView, type SignUpViewProps } from "./sign-up-view";
-import { EmailChangeConfirmedView } from "./email-link-view";
+import {
+  EmailChangeConfirmedView,
+  SignInConfirmationSentView,
+} from "./email-link-view";
 
 const meta = {
   title: "Account/Accounts/Sign up/Sign up",
@@ -305,7 +308,7 @@ function SignUpChallengeStory({ state }: { state: AuthChallenge["state"] }) {
       passwordRule={passwordRule}
       providers={Object.values(accountProviders)}
       providerLogos={accountProviderLogos}
-      methods={{ password: true, emailLink: false, passkey: false }}
+      methods={{ password: true, emailLink: true, passkey: false }}
       initialDraft={signUpChallengeDraft()}
       challenge={{
         state,
@@ -314,6 +317,7 @@ function SignUpChallengeStory({ state }: { state: AuthChallenge["state"] }) {
       onSignIn={() => {}}
       onSubmit={() => {}}
       onProvider={() => {}}
+      onEmailLink={() => {}}
     />
   );
 }
@@ -331,6 +335,26 @@ export const ChallengeChecking: Story = {
 export const ChallengeRecovered: Story = {
   name: "Security check ready",
   render: () => <SignUpChallengeStory state="ready" />,
+};
+
+function ResendChallengeStory({ state }: { state: AuthChallenge["state"] }) {
+  return (
+    <SignInConfirmationSentView
+      email={signUpChallengeDraft().email}
+      challenge={{ state, onRetry: action("Retry security check") }}
+      resend={{ onResend: action("Send it again") }}
+    />
+  );
+}
+
+export const ResendChallengeFailed: Story = {
+  name: "Security check failed before sending again",
+  render: () => <ResendChallengeStory state="failed" />,
+};
+
+export const ResendChallengeChecking: Story = {
+  name: "Checking before sending again",
+  render: () => <ResendChallengeStory state="checking" />,
 };
 
 export const BothAddressesConfirmed: Story = {

@@ -1,7 +1,10 @@
 "use client";
 
-import { useId, useState } from "react";
-import type { AuthChallenge } from "../../views/account/accounts/sign-up/account-parts";
+import { useId, useState, type SubmitEvent } from "react";
+import {
+  holdForChallenge,
+  type AuthChallenge,
+} from "../../views/account/accounts/sign-up/account-parts";
 import { passwordRule } from "../../views/account/accounts/sign-up/account-validation";
 import {
   SignInConfirmationSentView,
@@ -17,6 +20,7 @@ import {
   HiddenFields,
   openAuthEntry,
   refusalNotice,
+  refusalOutdated,
   useEntryDraft,
   usePressedAction,
 } from "../auth/auth-forms";
@@ -51,6 +55,7 @@ export function SignUpClient({
   ...props
 }: Props) {
   const providerForm = useId();
+  const emailForm = useId();
   const resendForm = useId();
   const changeEmailForm = useId();
   const submission = useAuthSubmission(action, {
@@ -68,6 +73,22 @@ export function SignUpClient({
   const { signInHref } = props;
   const suggestion = result?.ok === false ? result.suggestion : undefined;
   const controls = { action: formAction, onSubmit };
+  const refused = result?.ok === false && result.code === "bot_check.failed";
+  const challengeField = botCheck && (
+    <BotCheck
+      config={botCheck}
+      delivery={delivery}
+      answer={result}
+      refused={refused}
+      forms={[providerForm, emailForm, resendForm]}
+      onChallenge={setChallenge}
+      onFail={setOutdated}
+    />
+  );
+  function onCheckedSubmit(event: SubmitEvent<HTMLFormElement>) {
+    if (holdForChallenge(challenge)) event.preventDefault();
+    else onSubmit(event);
+  }
   const resend = {
     onResend: () => {},
     form: resendForm,
@@ -78,7 +99,7 @@ export function SignUpClient({
           ? ("sent" as const)
           : undefined,
     failed:
-      result?.resend === "failed" ||
+      (result?.resend === "failed" && !refusalOutdated(result, outdated)) ||
       (result?.ok === false && result.code === "unavailable"),
   };
 
@@ -93,7 +114,8 @@ export function SignUpClient({
             id={resendForm}
             action={formAction}
             onSubmit={(event) => {
-              onSubmit(event);
+              if (result.emailLink) onCheckedSubmit(event);
+              else onSubmit(event);
               if (!event.defaultPrevented) setChangingEmail(false);
             }}
             hidden
@@ -119,7 +141,13 @@ export function SignUpClient({
             </form>
           )}
           {result.emailLink ? (
-            <SignInConfirmationSentView email={email} resend={resend} />
+            <SignInConfirmationSentView
+              email={email}
+              resend={resend}
+              challenge={challenge}
+              challengeField={result.resend !== "sent" && challengeField}
+              notice={refused ? refusalNotice(result, outdated) : undefined}
+            />
           ) : (
             <SignUpEmailSentView
               email={email}
@@ -133,7 +161,7 @@ export function SignUpClient({
           <form
             id={providerForm}
             action={formAction}
-            onSubmit={onSubmit}
+            onSubmit={onCheckedSubmit}
             hidden
           >
             <HiddenFields values={{ intent: "oidc" }} />
@@ -167,17 +195,8 @@ export function SignUpClient({
               hidden: <HiddenFields values={{ intent: "email_link" }} />,
             }}
             providerForm={providerForm}
-            challengeField={
-              botCheck && (
-                <BotCheck
-                  config={botCheck}
-                  delivery={delivery}
-                  answer={result}
-                  onChallenge={setChallenge}
-                  onFail={setOutdated}
-                />
-              )
-            }
+            emailForm={emailForm}
+            challengeField={challengeField}
           />
         </>
       )}
