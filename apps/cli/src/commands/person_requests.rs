@@ -1,7 +1,7 @@
 use reqwest::Method;
 use serde_json::{Value, json};
 
-use crate::args::{ContentOptions, KnowledgeChanges, OutputMode, Page, PersonRequestCommand};
+use crate::args::{ContentOptions, KnowledgeChanges, Page, PersonRequestCommand};
 use crate::constants::{CODE, DATA};
 use crate::credentials::Store;
 use crate::error::Result;
@@ -11,11 +11,7 @@ use crate::output::{self, Field, Fields, Outcome};
 use super::knowledge::is_entry_key;
 use super::{Listing, api_path, content, display_field, display_value, list_page};
 
-pub(super) async fn run(
-    command: PersonRequestCommand,
-    store: &Store,
-    mode: OutputMode,
-) -> Result<Outcome> {
+pub(super) async fn run(command: PersonRequestCommand, store: &Store) -> Result<Outcome> {
     match command {
         PersonRequestCommand::Approve {
             space,
@@ -50,7 +46,6 @@ pub(super) async fn run(
                     ("status", status.map(|status| status.as_str().to_owned())),
                     ("keyword", keyword),
                 ],
-                mode,
             )
             .await
         }
@@ -154,7 +149,6 @@ async fn list(
     space: &str,
     page: Page,
     filters: [(&'static str, Option<String>); 2],
-    mode: OutputMode,
 ) -> Result<Outcome> {
     let query: Vec<_> = filters
         .into_iter()
@@ -167,7 +161,6 @@ async fn list(
     list_page(
         store,
         page,
-        mode,
         Listing::builder()
             .path(api_path(&[SPACES, space, PERSON_REQUESTS])?)
             .command(command)

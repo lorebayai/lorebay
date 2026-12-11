@@ -11,7 +11,8 @@ use tokio::time::{Instant, sleep, timeout_at};
 use typed_builder::TypedBuilder;
 
 use crate::constants::{
-    CLI_CANCELLED, CLI_CONNECTION, CLIENT_ID_FIELD, CODE, DEVICE_CODE, GRANT_TYPE, MESSAGE,
+    CLI_CANCELLED, CLI_CONNECTION, CLIENT_ID_FIELD, CODE, DETAIL, DEVICE_CODE, EXIT_CODE,
+    FAILURE_EXIT, GRANT_TYPE, RESOURCE,
 };
 use crate::credentials::Store;
 use crate::error::{Failure, Result};
@@ -19,11 +20,12 @@ use crate::http::{
     CLIENT_ID, Http, Metadata, Tokens, decode, decode_body, on_bases, sign_in_from_tokens,
     tokens_from_value,
 };
+use crate::login::open_browser;
 use crate::output;
 
-pub(crate) async fn login(store: &Store, address: &str) -> Result<()> {
+pub(crate) async fn login(store: &Store, address: &str, no_browser: bool) -> Result<()> {
     let http = Http::new()?;
-    let bases = http.discover(address).await?;
+    let (bases, surfaces) = http.discover(address).await?;
     let metadata = http.metadata(&bases).await?;
     let started = Instant::now();
     let request = start(&http, &metadata).await?;
@@ -41,15 +43,21 @@ pub(crate) async fn login(store: &Store, address: &str) -> Result<()> {
         "Or open this link: {}",
         request.verification_uri_complete.expose()
     ))?;
-    output::hint("Check that the code in the browser matches this code before approving.")?;
+    output::hint(&format!(
+        "Code {}. Confirm in your browser only if it shows this code.",
+        request.user_code.expose()
+    ))?;
+    if !no_browser {
+        open_browser(request.verification_uri_complete.expose().clone());
+    }
     let tokens = tokio::select! {
-        result = timeout_at(deadline, poll(&http, &metadata, &request)) =>
+        result = timeout_at(deadline, poll(&http, &metadata, &request, &bases.api)) =>
             result.map_err(|_| expired())??,
         _ = ctrl_c() => return Err(Failure::local(CLI_CANCELLED, "Sign-in cancelled.")),
     };
-    let sign_in = sign_in_from_tokens(bases, metadata.token_endpoint, tokens);
+    let sign_in = sign_in_from_tokens(bases, surfaces, metadata.token_endpoint, tokens)?;
     let _lock = store.lock().await?;
-    store.save(&sign_in)
+    store.save(sign_in)
 }
 
 const ACCESS_DENIED: &str = "access_denied";
@@ -98,7 +106,12 @@ async fn start(http: &Http, metadata: &Metadata) -> Result<DeviceRequest> {
     Ok(request)
 }
 
-async fn poll(http: &Http, metadata: &Metadata, request: &DeviceRequest) -> Result<Tokens> {
+async fn poll(
+    http: &Http,
+    metadata: &Metadata,
+    request: &DeviceRequest,
+    resource: &str,
+) -> Result<Tokens> {
     let mut interval = Duration::from_secs(request.interval);
     let mut delay = interval;
     loop {
@@ -107,6 +120,7 @@ async fn poll(http: &Http, metadata: &Metadata, request: &DeviceRequest) -> Resu
             .client
             .post(&metadata.token_endpoint)
             .form(&[
+                (RESOURCE, resource),
                 (GRANT_TYPE, DEVICE_GRANT),
                 (CLIENT_ID_FIELD, CLIENT_ID),
                 (DEVICE_CODE, request.device_code.expose().as_str()),
@@ -146,7 +160,7 @@ async fn poll(http: &Http, metadata: &Metadata, request: &DeviceRequest) -> Resu
                 Some(SLOW_DOWN) => interval = interval.saturating_add(SLOW_DOWN_INCREMENT),
                 Some(ACCESS_DENIED) => {
                     return Err(Failure::server(json!({
-                        (CODE): ACCESS_DENIED, (MESSAGE): "Sign-in was declined."
+                        (CODE): ACCESS_DENIED, (EXIT_CODE): FAILURE_EXIT, (DETAIL): "Sign-in was declined."
                     })));
                 }
                 Some(EXPIRED_TOKEN) => return Err(expired()),
@@ -183,7 +197,7 @@ fn default_interval() -> u64 {
 
 fn expired() -> Failure {
     Failure::server(
-        json!({(CODE): EXPIRED_TOKEN, (MESSAGE): "Device sign-in expired; run `lorebay login --device` again."}),
+        json!({(CODE): EXPIRED_TOKEN, (EXIT_CODE): FAILURE_EXIT, (DETAIL): "Device sign-in expired; run `lorebay login` again."}),
     )
 }
 

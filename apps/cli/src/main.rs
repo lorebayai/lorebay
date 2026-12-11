@@ -2,11 +2,10 @@ use std::env;
 use std::process::ExitCode;
 
 use clap::error::ErrorKind;
-use clap::{CommandFactory, Parser};
-
-use crate::constants::JSON_OUTPUT;
+use clap::{CommandFactory, FromArgMatches};
 
 use crate::args::{Cli, Command, OutputMode};
+use crate::constants::WEB_API_SURFACE;
 use crate::error::{Failure, Result};
 
 mod args;
@@ -19,20 +18,20 @@ mod http;
 mod login;
 mod output;
 mod time;
+mod writes;
 
 #[tokio::main]
 async fn main() -> ExitCode {
     let arguments: Vec<_> = env::args_os().collect();
-    let fallback = arguments
-        .windows(2)
-        .any(|pair| pair[0] == "--output" && pair[1] == JSON_OUTPUT)
-        || arguments.iter().any(|arg| arg == "--output=json");
-    let fallback = if fallback {
+    let fallback = if arguments.iter().any(|arg| arg == "--json") {
         OutputMode::Json
     } else {
         OutputMode::Human
     };
-    let cli = match Cli::try_parse_from(arguments) {
+    let cli = match help_command()
+        .try_get_matches_from(arguments)
+        .and_then(|matches| Cli::from_arg_matches(&matches))
+    {
         Ok(cli) => cli,
         Err(error)
             if matches!(
@@ -46,17 +45,45 @@ async fn main() -> ExitCode {
             return finish(fallback, Err(Failure::Usage(error.to_string())));
         }
     };
+    let mode = if cli.json {
+        OutputMode::Json
+    } else {
+        OutputMode::Human
+    };
     let result = match cli.command {
         Some(Command::Unsupported(arguments)) => {
-            // Flags after an unknown group, `--output` among them, reach it unparsed.
             return finish(fallback, Err(commands::unsupported(&arguments)));
         }
-        Some(command) => commands::run(command, cli.output)
+        Some(command) => commands::run(command, cli.namespace)
             .await
-            .and_then(|outcome| output::success(cli.output, outcome)),
-        None => output::help(&Cli::command().render_help().to_string()),
+            .and_then(|outcome| output::success(mode, outcome)),
+        None => output::help(&help_command().render_help().to_string()),
     };
-    finish(cli.output, result)
+    finish(mode, result)
+}
+
+fn help_command() -> clap::Command {
+    let command = Cli::command();
+    let saved = credentials::Store::from_environment()
+        .and_then(|store| store.read())
+        .ok();
+    let sign_in = saved.and_then(|saved| {
+        saved
+            .sign_ins
+            .into_iter()
+            .rev()
+            .find(|entry| Some(&entry.bases.api) == saved.current_server.as_ref())
+    });
+    if sign_in.is_some_and(|entry| {
+        !entry
+            .surfaces
+            .iter()
+            .any(|surface| surface == WEB_API_SURFACE)
+    }) {
+        command.mut_subcommand("agent", |command| command.hide(true))
+    } else {
+        command
+    }
 }
 
 fn finish(mode: OutputMode, result: Result<()>) -> ExitCode {

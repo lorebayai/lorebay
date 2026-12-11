@@ -3,8 +3,6 @@ use std::path::PathBuf;
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use typed_builder::TypedBuilder;
 
-use crate::constants::HUMAN_OUTPUT;
-
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum AgentCommand {
     /// List one page of your agents.
@@ -71,8 +69,7 @@ pub(crate) enum Command {
         no_browser: bool,
         #[arg(
             long,
-            conflicts_with = "no_browser",
-            help = "Sign in with a short code on another computer"
+            help = "Accepted with no effect; sign-in always uses a device code"
         )]
         device: bool,
     },
@@ -214,9 +211,8 @@ pub(crate) enum CheckpointCommand {
     },
 }
 
-#[derive(Clone, Copy, Debug, Default, ValueEnum)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum OutputMode {
-    #[default]
     Human,
     Json,
 }
@@ -472,14 +468,10 @@ pub(crate) enum TaskState {
 #[builder(field_defaults(setter(into)))]
 #[command(name = "lorebay", version, about = "The Lorebay command-line client")]
 pub(crate) struct Cli {
-    #[arg(
-        long,
-        global = true,
-        value_enum,
-        default_value = HUMAN_OUTPUT,
-        help = "Output format"
-    )]
-    pub output: OutputMode,
+    #[arg(long, global = true, help = "Print JSON records and list items")]
+    pub json: bool,
+    #[arg(long, global = true, help = "Namespace of the saved sign-in")]
+    pub namespace: Option<String>,
     #[command(subcommand)]
     pub command: Option<Command>,
 }
@@ -512,10 +504,8 @@ pub(crate) struct KnowledgeChanges {
 #[derive(Args, Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct Page {
-    #[arg(long, help = "Maximum items per page")]
-    pub page_size: Option<u32>,
-    #[arg(long, help = "Pagination cursor from a previous page")]
-    pub cursor: Option<String>,
+    #[arg(long, help = "Continue after the cursor from a previous part")]
+    pub after: Option<String>,
 }
 
 #[derive(Args, Clone, Debug, TypedBuilder)]

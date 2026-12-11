@@ -1183,6 +1183,7 @@ pub(super) async fn agent_sign_in(
         StatusCode::OK,
     )
     .await?;
+    assert!(tokens.get("namespace").is_none());
     Ok((client_id, tokens))
 }
 

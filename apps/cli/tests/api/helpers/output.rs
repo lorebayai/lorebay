@@ -1,29 +1,13 @@
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::process::Output;
-use std::time::{Duration, UNIX_EPOCH};
 
-use httpdate::fmt_http_date;
 use serde_json::Value;
 
-use super::{Server, assert_success, task_key};
+use super::{CREDENTIALS_FILE, Server, assert_success, task_key};
 
 pub fn human_time(value: &Value) -> String {
-    let milliseconds = value.as_u64().unwrap();
-    let date = fmt_http_date(UNIX_EPOCH + Duration::from_millis(milliseconds));
-    let parts: Vec<_> = date.split_ascii_whitespace().collect();
-    let month = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ]
-    .iter()
-    .position(|month| *month == parts[2])
-    .unwrap()
-        + 1;
-    format!(
-        "{}-{month:02}-{}T{}.{:03}Z",
-        parts[3],
-        parts[1],
-        parts[4],
-        milliseconds % 1000
-    )
+    value.as_str().unwrap().to_owned()
 }
 
 pub fn human_files(files: &Value) -> String {
@@ -57,21 +41,24 @@ pub async fn assert_usage_lines(server: &Server, arguments: &[&str], output: &Ou
     assert!(text.contains("\n\nUsage:"), "{text}");
     assert!(!text.contains("\\n"), "{text}");
     let mut json_args = arguments.to_vec();
-    json_args.push("--output=json");
+    json_args.push("--json");
     let json_output = server.run(&json_args).await;
     assert_eq!(json_output.status.code(), Some(2));
     assert!(json_output.stdout.is_empty());
     let error: Value = serde_json::from_slice(&json_output.stderr).unwrap();
     assert_eq!(error["code"], "cli.usage");
-    let mut human_args = arguments.to_vec();
-    human_args.push("--output=human");
-    let human_output = server.run(&human_args).await;
-    assert_eq!(human_output.status.code(), Some(2));
-    assert!(human_output.stdout.is_empty());
-    assert_eq!(
-        error["message"].as_str().unwrap().trim_end(),
-        String::from_utf8_lossy(&human_output.stderr).trim_end()
-    );
+    assert_eq!(error["exit_code"], 2);
+    let detail = error["detail"].as_str().unwrap();
+    let json_usage = detail
+        .lines()
+        .find(|line| line.starts_with("Usage:"))
+        .unwrap()
+        .replace(" --json", "");
+    let human_usage = text
+        .lines()
+        .find(|line| line.starts_with("Usage:"))
+        .unwrap();
+    assert_eq!(json_usage, human_usage);
 }
 
 pub async fn assert_planned_task_output(server: &Server, space: &str, planned: &Value) {
@@ -85,4 +72,34 @@ pub async fn assert_planned_task_output(server: &Server, space: &str, planned: &
     )));
     assert!(text.contains("Started at: \nEnded at: \n"));
     assert!(text.ends_with("Files: \n"));
+}
+
+pub fn list_items(output: &Output) -> Vec<Value> {
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|item| item.get("next").is_none())
+        .collect()
+}
+
+pub fn next_command(output: &Output) -> Option<String> {
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find_map(|value| value["next"].as_str().map(str::to_owned))
+}
+
+pub fn assert_private_credentials(server: &Server) {
+    assert_eq!(
+        fs::metadata(server.home()).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    assert_eq!(
+        fs::metadata(server.home().join(CREDENTIALS_FILE))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
 }

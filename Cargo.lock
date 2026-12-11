@@ -2953,11 +2953,9 @@ dependencies = [
 name = "lorebay-cli"
 version = "0.1.4"
 dependencies = [
- "aws-lc-rs",
- "base64 0.23.1",
  "clap",
- "getrandom 0.4.3",
  "httpdate",
+ "lorebay-testkit",
  "lorebay-types",
  "reqwest",
  "serde",
@@ -2967,6 +2965,7 @@ dependencies = [
  "tokio",
  "typed-builder",
  "url",
+ "uuid",
  "webbrowser",
 ]
 

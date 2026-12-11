@@ -4,6 +4,10 @@ pub fn api(path: &str) -> String {
     format!("/v1{path}")
 }
 
+pub fn agents_path(namespace: &str) -> String {
+    api(&format!("/namespaces/{namespace}/agents"))
+}
+
 pub fn space_path(space: impl Display) -> String {
     api(&format!("/spaces/{space}"))
 }

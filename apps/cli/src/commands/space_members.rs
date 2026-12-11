@@ -1,7 +1,7 @@
 use reqwest::Method;
 use serde_json::{Value, json};
 
-use crate::args::{MemberCommand, OutputMode};
+use crate::args::MemberCommand;
 use crate::constants::DATA;
 use crate::credentials::Store;
 use crate::error::Result;
@@ -10,11 +10,7 @@ use crate::output::{self, Outcome, Table};
 
 use super::{Listing, api_path, list_page};
 
-pub(super) async fn run(
-    command: MemberCommand,
-    store: &Store,
-    mode: OutputMode,
-) -> Result<Outcome> {
+pub(super) async fn run(command: MemberCommand, store: &Store) -> Result<Outcome> {
     match command {
         MemberCommand::Add {
             space,
@@ -25,7 +21,6 @@ pub(super) async fn run(
             list_page(
                 store,
                 page,
-                mode,
                 Listing::builder()
                     .path(api_path(&[SPACES, &space, SPACE_MEMBERS])?)
                     .command(format!("member list {}", output::shell_word(&space)))

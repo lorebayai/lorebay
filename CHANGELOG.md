@@ -442,6 +442,8 @@ that depends on a crate under `libs/rust/` can observe.
   `KnowledgeError`, `KnowledgeInputError`, `PersonRequestError`,
   `SpaceAccessError`, `SpaceError`, `SpaceInputError`, `TaskAccessError`,
   `TaskChangeError` and `TaskError`.
+- `lorebay-auth` device-code OAuth token answers include the bound
+  namespace slug; refresh and authorization-code answers omit it.
 - **Breaking:** `lorebay-server` defaults the Core surfaces
   `sign_in_security`, `account_deletion`, `appearance`,
   `single_key_shortcuts`, `notifications`, `unsubscribe`, `inbox`, `live`
