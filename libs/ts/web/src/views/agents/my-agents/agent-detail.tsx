@@ -315,6 +315,7 @@ function AgentRecordCards({
                 <AgentFocusedRequest
                   request={request}
                   navigation={navigation}
+                  phone={phone}
                 />
               ))}
           </Card>

@@ -379,9 +379,9 @@ export const sampleAgent: AgentRecord = {
 };
 
 const lastRead: Record<string, string> = {
-  crew: "Crew launch notes · 1 h ago",
-  research: "Customer interview notes · 2 h ago",
-  ops: "Supplier receipt guide · yesterday",
+  crew: "Crew launch notes\u00a0· 1\u00a0h\u00a0ago",
+  research: "Customer interview notes\u00a0· 2\u00a0h\u00a0ago",
+  ops: "Supplier receipt guide\u00a0· yesterday",
 };
 const names = [
   "Alexandria-Cassandra Montemayor-Worthington",
@@ -442,6 +442,21 @@ export function rosterSample(mode: string): AgentRecord[] {
       },
       ...records.filter(({ id }) => id !== tern.id),
     ];
+  if (mode === "own-page")
+    return records.map((item) =>
+      item.id === larkRecord.id
+        ? {
+            ...item,
+            line: "Can the launch note go to every customer?",
+            request: {
+              ...larkRecord.request,
+              kind: "Approval",
+              question: "Can the launch note go to every customer?",
+              options: undefined,
+            },
+          }
+        : item,
+    );
   if (mode === "closing")
     return records.map((item) =>
       item.id === moss.id

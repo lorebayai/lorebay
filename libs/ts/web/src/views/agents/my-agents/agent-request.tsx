@@ -1,7 +1,8 @@
 "use client";
 
+import { Button } from "@lorebay/ui/button";
 import { Link } from "@lorebay/ui/link";
-import { useContext } from "react";
+import { useContext, type MouseEvent } from "react";
 import { isReleased } from "../../../capabilities";
 import { FrameWebBase } from "../../../shell/app-frame";
 import {
@@ -24,9 +25,11 @@ export function inlineAgentRequest(request: Request) {
 export function AgentFocusedRequest({
   request,
   navigation,
+  phone,
 }: {
   request: Request;
   navigation: RouteNavigation;
+  phone: boolean;
 }) {
   const base = useContext(FrameWebBase);
   const { target } = request;
@@ -47,14 +50,22 @@ export function AgentFocusedRequest({
     });
   const focus =
     href && requestHref({ ...request, target: { ...target, href } });
-  return focus ? (
-    <Link
-      href={focus}
-      onClick={(event) => {
-        followRouteLink(event, focus, navigation.onNavigate);
-      }}
+  if (!focus) return null;
+  const follow = (event: MouseEvent) => {
+    followRouteLink(event, focus, navigation.onNavigate);
+  };
+  return phone ? (
+    <Button
+      size="touch"
+      variant="primary"
+      render={<a href={focus} />}
+      onClick={follow}
     >
       Open request
+    </Button>
+  ) : (
+    <Link href={focus} onClick={follow}>
+      Open request
     </Link>
-  ) : null;
+  );
 }

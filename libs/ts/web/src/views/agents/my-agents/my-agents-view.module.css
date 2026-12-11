@@ -42,7 +42,14 @@
   gap: var(--space-2xs);
 }
 
-.controls,
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  align-items: start;
+  min-inline-size: 0;
+}
+
 .counts,
 .setupActions {
   display: flex;
@@ -65,48 +72,13 @@
   display: none;
 }
 
-.filters {
-  display: grid;
-  align-content: start;
-  gap: var(--space-md);
-  min-inline-size: 0;
-  gap: var(--space-sm);
-}
-
-.filterGroup {
-  min-inline-size: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.filterGroup legend {
-  font: var(--type-label-md);
-}
-
-.filterOption {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--space-xs);
-  min-block-size: var(--space-target-touch);
-  overflow-wrap: anywhere;
-}
-
-.request {
-  display: grid;
-  align-content: start;
-  gap: var(--space-md);
-  min-inline-size: 0;
-  gap: var(--space-sm);
-}
-
+.filters,
+.request,
 .decision {
   display: grid;
   align-content: start;
-  gap: var(--space-md);
-  min-inline-size: 0;
   gap: var(--space-sm);
+  min-inline-size: 0;
 }
 
 .main,
@@ -114,6 +86,28 @@
 .setup,
 .more {
   min-inline-size: 0;
+}
+
+.main,
+.setup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--space-md);
+}
+
+.setup:has(> .setupCardEnd) {
+  /* SetupCard keeps its own margin below, and a grid gap would add to it. */
+  gap: 0;
+}
+
+.rosterNote {
+  padding: var(--space-xs) var(--space-sm);
+}
+
+.rosterNote > p {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
 }
 
 .search {
@@ -137,15 +131,22 @@
   content: "";
 }
 
-.countChip[data-mark="Waiting on you"]::before {
+.countChip:is(
+    [data-mark="Waiting on you"],
+    [data-mark="waiting_on_you"]
+  )::before {
   background: var(--color-accent);
 }
 
-.countChip[data-mark="Failed or quiet"]::before {
+.countChip:is(
+    [data-mark="Failed or quiet"],
+    [data-mark="failed"],
+    [data-mark="quiet"]
+  )::before {
   background: var(--color-dot-warning);
 }
 
-.countChip[data-mark="Working"]::before {
+.countChip:is([data-mark="Working"], [data-mark="working"])::before {
   background: var(--color-primary);
 }
 
@@ -170,6 +171,10 @@
   font: var(--type-body-sm);
 }
 
+.groupHeading:first-child {
+  padding-block-start: var(--space-xs);
+}
+
 .groupHeading ~ .groupHeading {
   margin-block-start: calc(
     var(--space-xs) + var(--space-sm) + var(--space-3xs)
@@ -186,21 +191,42 @@
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 
+.answers,
+.failedRecovery {
+  /* Matches where a name starts in agent-row.module.css: padding, tile and gap. */
+  --row-text-inset: 64px;
+}
+
+@container (width <= 26rem) {
+  .answers,
+  .failedRecovery {
+    --row-text-inset: 60px;
+  }
+}
+
+.workspace[data-phone] :is(.answers, .failedRecovery) {
+  --row-text-inset: 58px;
+}
+
 .answers {
   display: grid;
   gap: var(--space-xs);
-  padding: var(--space-sm);
   max-inline-size: 32rem;
-  padding: var(--space-sm) var(--space-sm) var(--space-md) 58px;
+  padding-block: var(--space-sm) var(--space-md);
+  padding-inline: var(--row-text-inset) var(--space-sm);
 }
 
 .failedRecovery {
   display: grid;
-  gap: var(--space-xs);
-  padding: var(--space-sm);
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  padding-inline-start: 64px;
+  gap: var(--space-xs);
+  padding: var(--space-sm);
+  padding-inline-start: var(--row-text-inset);
+}
+
+.failedRecovery > :nth-child(n + 3) {
+  grid-column: 1 / -1;
 }
 
 .inlineQuestion {
@@ -254,13 +280,9 @@
   min-block-size: 68px;
 }
 
-.loadingTile {
-  inline-size: var(--space-control-lg);
+.loadingTile.loadingTile {
   block-size: var(--space-control-lg);
-}
-
-.loadingLine {
-  inline-size: min(100%, 22rem);
+  border-radius: var(--radius-md);
 }
 
 .workspace[data-phone] {
@@ -281,7 +303,6 @@
 }
 
 .workspace[data-phone] .main {
-  flex: 1;
   gap: var(--space-sm);
 }
 
@@ -308,23 +329,21 @@
   flex-wrap: nowrap;
 }
 
-.headerActions .phoneFilters {
-  --button-content-padding: 0;
+.menus {
+  flex: 1 1 20rem;
+  min-block-size: var(--space-control-md);
+}
 
-  min-inline-size: 0;
+.workspace[data-phone] .controls {
+  align-items: center;
+}
+
+.controls .phoneFilters {
   min-block-size: var(--space-target-touch);
-  inline-size: var(--space-target-touch);
-  padding-inline: 0;
-  font-size: 0;
 }
 
 .workspace[data-phone] .search {
   inline-size: 100%;
-}
-
-.dock {
-  --button-touch-height: var(--space-target-touch);
-  --dock-inline-spacing: var(--space-md);
 }
 
 @media (width <= 1024px) {
@@ -336,6 +355,19 @@
     grid-template-columns: minmax(0, 1fr);
     justify-items: start;
   }
+
+  .failedRecovery > [data-variant="ghost"] {
+    margin-inline-start: calc(
+      -1 * (var(--button-lg-padding) + var(--space-border))
+    );
+  }
+}
+
+.loading.loading {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: start;
 }
 
 .loadingRows.loadingRows {
@@ -368,7 +400,14 @@
 }
 
 .workspace[data-phone] .counts {
-  --counts-edge: var(--shell-inset-right);
+  --counts-edge: calc(
+    (
+        var(--shell-inset-left) + var(--shell-inset-right) +
+          var(--inline-direction-sign) *
+          (var(--shell-inset-right) - var(--shell-inset-left))
+      ) /
+      2
+  );
 
   flex-wrap: nowrap;
   overflow-x: auto;
@@ -376,10 +415,6 @@
   margin-inline-end: calc(-1 * var(--counts-edge));
   padding-block: var(--space-3xs);
   padding-inline: var(--space-3xs) var(--counts-edge);
-}
-
-.workspace[data-phone] .counts:dir(rtl) {
-  --counts-edge: var(--shell-inset-left);
 }
 
 .workspace[data-phone] .countButton {
@@ -416,9 +451,24 @@
 }
 
 .widgetBand {
-  display: grid;
+  display: flex;
   grid-column: 1 / -1;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  flex-wrap: wrap;
+  align-items: start;
   gap: var(--space-md);
   min-inline-size: 0;
+}
+
+.widgetBand > * {
+  /* Shares of 60% and 30% lay the band out in thirds: a medium and a small fill a row, and nothing fits beside them. */
+  flex: 1 1 max(16rem, 30%);
+  min-inline-size: min(100%, 16rem);
+}
+
+.widgetBand > [data-size="M"] {
+  flex: 2 1 max(26rem, 60%);
+}
+
+.workspace[data-phone] .widgetBand > * {
+  flex-basis: 100%;
 }

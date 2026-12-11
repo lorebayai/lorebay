@@ -15,8 +15,13 @@ import { Button } from "@lorebay/ui/button";
 import { Card } from "@lorebay/ui/card";
 import { AgentPromptCopy } from "../join-prompt/join-view";
 import { DialogTitle } from "@lorebay/ui/dialog";
+import { Delayed } from "@lorebay/ui/delayed";
 import { Dock } from "@lorebay/ui/dock";
-import { FilterBar, type FilterSelections } from "@lorebay/ui/filter-bar";
+import {
+  FilterBar,
+  type FilterField,
+  type FilterSelections,
+} from "@lorebay/ui/filter-bar";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { IconButton } from "@lorebay/ui/icon-button";
 import {
@@ -92,7 +97,6 @@ import {
   uniqueAgentRows,
   type AgentRosterPage,
 } from "../roster-page";
-import { RosterFilters, type AgentRosterFilter } from "./roster-filters";
 import styles from "./my-agents-view.module.css";
 import { AgentFocusedRequest, inlineAgentRequest } from "./agent-request";
 
@@ -116,7 +120,7 @@ export interface MyAgentsViewProps {
   records: readonly AgentRecord[];
   page?: AgentRosterPage & {
     /** Authorized choices and known counts across the roster, independent of the loaded rows. */
-    filters: readonly AgentRosterFilter[];
+    filters: readonly FilterField[];
   };
   sponsoredCount: number;
   personalAgents: number;
@@ -191,7 +195,7 @@ function RosterRow({
   const readOnly = record.connection === "read-only";
   const line = readOnly
     ? record.line
-      ? `Last read · ${record.line}`
+      ? `Last read\u00a0· ${record.line}`
       : "Nothing read yet"
     : expandedRequest
       ? (record.task?.title ?? record.line)
@@ -255,20 +259,22 @@ function AgentSetup({
         empty?.connectHref &&
         empty.goalHref &&
         !offline ? (
-        <SetupCard
-          step={join.connected ? "join" : "connect"}
-          data={{
-            tool: "your tool",
-            space: join.target.name,
-            agent: "Your agent",
-          }}
-          joinPrompt={join.target.prompt}
-          connectHref={empty.connectHref}
-          goalHref={empty.goalHref}
-          focusAfterExit={sampleHeading}
-          onConnect={join.onConnect}
-          setupCardLine={setupCardLine}
-        />
+        <div className={styles.setupCardEnd}>
+          <SetupCard
+            step={join.connected ? "join" : "connect"}
+            data={{
+              tool: "your tool",
+              space: join.target.name,
+              agent: "Your agent",
+            }}
+            joinPrompt={join.target.prompt}
+            connectHref={empty.connectHref}
+            goalHref={empty.goalHref}
+            focusAfterExit={sampleHeading}
+            onConnect={join.onConnect}
+            setupCardLine={setupCardLine}
+          />
+        </div>
       ) : join && hasSpaces ? (
         <JoinCard
           {...join}
@@ -282,7 +288,7 @@ function AgentSetup({
           <h2>
             {join || empty?.createSpaceHref
               ? "Create your first space"
-              : "You don’t have any agents yet"}
+              : "No agents yet"}
           </h2>
           <p>Your agent can join once you have a space.</p>
           <div className={styles.setupActions}>
@@ -342,6 +348,7 @@ function AgentRequest({
 }) {
   if (!phone)
     return <p className={styles.inlineQuestion}>{request.question}</p>;
+  const space = record.spaces.find(({ id }) => id === request.target.spaceId);
   return (
     <div className={styles.request}>
       <p className={styles.requestByline}>
@@ -349,10 +356,10 @@ function AgentRequest({
         {record.harness && (
           <HarnessLogo harness={record.harness} presentation="nested" />
         )}{" "}
-        asks · {request.age}
+        asks{"\u00a0"}· {request.age}
       </p>
       <p className={styles.requestTarget}>
-        {record.spaces.find(({ id }) => id === request.target.spaceId)?.name} ·{" "}
+        {space && `${space.name}\u00a0· `}
         <RequestTarget
           target={request.target}
           navigation={
@@ -366,7 +373,9 @@ function AgentRequest({
         “{request.question}”
       </DialogTitle>
       {request.meanwhile && (
-        <p className={styles.meanwhile}>Meanwhile · “{request.meanwhile}”</p>
+        <p className={styles.meanwhile}>
+          Meanwhile{"\u00a0"}· “{request.meanwhile}”
+        </p>
       )}
     </div>
   );
@@ -419,7 +428,9 @@ function RosterDecision({
           <Check size={18} aria-hidden="true" />
           <OutcomeLine
             className={styles.outcomeLine}
-            words={outcome.message ?? `${outcome.verb} · ${outcome.answer}`}
+            words={
+              outcome.message ?? `${outcome.verb}\u00a0· ${outcome.answer}`
+            }
             action={onUndo && { label: "Undo", run: onUndo }}
           />
         </div>
@@ -446,7 +457,11 @@ function RosterDecision({
           }
         />
       ) : (
-        <AgentFocusedRequest request={request} navigation={navigation} />
+        <AgentFocusedRequest
+          request={request}
+          navigation={navigation}
+          phone={phone}
+        />
       )}
     </div>
   );
@@ -507,9 +522,10 @@ export function MyAgentsView({
   } = useNamedOrderMotion(order);
   const [searchOpen, setSearchOpen] = useState(false);
   const [more, setMore] = useState(false);
+  const [controlsShown, setControlsShown] = useState(false);
   const [detailFocus, setDetailFocus] = useState<AgentPaneFocusReturn>();
   const searchInput = useRef<HTMLInputElement>(null);
-  const headerActions = useRef<HTMLDivElement>(null);
+  const controls = useRef<HTMLDivElement>(null);
   const connectTrigger = useRef<HTMLButtonElement>(null);
   const joinDock = useRef<HTMLDivElement>(null);
   const restoreJoinFocus = useRef<
@@ -570,26 +586,28 @@ export function MyAgentsView({
         <header className={styles.header}>
           <h1>My agents</h1>
         </header>
-        <Card className={styles.loadingRows}>
-          {[54, 72, 61, 46, 67].map((width) => (
-            <div className={styles.loadingRow} key={width}>
-              <Skeleton shape="block" className={styles.loadingTile} />
-              <div className={styles.loadingWords}>
-                <Skeleton style={{ inlineSize: `${String(width)}%` }} />
+        <Delayed className={styles.loading}>
+          <Card className={styles.loadingRows}>
+            {[54, 72, 61, 46, 67].map((width) => (
+              <div className={styles.loadingRow} key={width}>
+                <Skeleton className={styles.loadingTile} />
+                <div className={styles.loadingWords}>
+                  <Skeleton style={{ inlineSize: `${String(width)}%` }} />
+                  <Skeleton />
+                </div>
                 <Skeleton />
               </div>
-              <Skeleton className={styles.loadingLine} />
-            </div>
-          ))}
-        </Card>
-        {!phone && (
-          <Card className={styles.loadingAside}>
-            <Skeleton />
-            <Skeleton />
-            <Skeleton shape="block" className={styles.loadingPrompt} />
-            <Skeleton shape="block" className={styles.loadingButton} />
+            ))}
           </Card>
-        )}
+          {!phone && (
+            <Card className={styles.loadingAside}>
+              <Skeleton />
+              <Skeleton />
+              <Skeleton shape="block" className={styles.loadingPrompt} />
+              <Skeleton shape="block" className={styles.loadingButton} />
+            </Card>
+          )}
+        </Delayed>
       </section>,
     );
 
@@ -633,8 +651,12 @@ export function MyAgentsView({
   const narrowed =
     search.trim() !== "" ||
     Object.values(filters).some((values) => values.length);
-  const showRosterControls = showGroups || Boolean(page && narrowed);
+  // The controls stay once shown, so clearing the last filter keeps its focus.
+  if (page && narrowed && !controlsShown) setControlsShown(true);
+  const showRosterControls =
+    showGroups || Boolean(page && (narrowed || controlsShown));
   const rosterOrder = showRosterControls ? order : "name";
+  const showSearch = searchOpen || search.trim() !== "";
   const visible = page
     ? records
     : sortAgents(
@@ -657,7 +679,6 @@ export function MyAgentsView({
   const noAgents =
     total === 0 &&
     (!page || (recent.length === 0 && page.continuation.kind === "end"));
-  const historyOnlyPage = Boolean(page && recent.length);
   const size = phone ? "touch" : "lg";
   const grouped = showGroups && rosterOrder === "attention";
   const canJoinFromMore = Boolean(phone && waiting && join);
@@ -864,9 +885,7 @@ export function MyAgentsView({
   function focusControls() {
     (
       searchInput.current ??
-      headerActions.current?.querySelector<HTMLElement>(
-        "button:not([data-section-search])",
-      )
+      controls.current?.querySelector<HTMLElement>("button")
     )?.focus();
   }
 
@@ -877,28 +896,11 @@ export function MyAgentsView({
       value={search}
       inputRef={searchInput}
       onValueChange={onSearch}
-      className={styles.search}
-    />
-  );
-  const filterControl = page ? (
-    <RosterFilters
-      fields={page.filters}
-      value={filters}
-      onChange={onFilters}
-      phone={phone}
-    />
-  ) : (
-    <FilterBar
-      variant="staged"
-      className={phone ? styles.phoneFilters : undefined}
-      fields={blocks}
-      value={filters}
-      onValueChange={onFilters}
-      getResultCount={(draft) => matchingAgents(records, draft, search).length}
-      labels={{
-        results: (count) =>
-          `${String(count)} ${count === 1 ? "agent" : "agents"}`,
+      onFocus={({ target }) => {
+        // Clearing the text must not take the focused field away.
+        if (phone && target === searchInput.current) setSearchOpen(true);
       }}
+      className={styles.search}
     />
   );
   const sortControl = (
@@ -918,6 +920,20 @@ export function MyAgentsView({
       presentation={phone ? "sheet" : "popover"}
     />
   );
+
+  const filterProps = {
+    fields: page?.filters ?? blocks,
+    value: filters,
+    onValueChange: onFilters,
+    getResultCount: page
+      ? undefined
+      : (draft: FilterSelections) =>
+          matchingAgents(records, draft, search).length,
+    labels: {
+      results: (count: number) =>
+        `${String(count)} ${count === 1 ? "agent" : "agents"}`,
+    },
+  };
 
   const joinFlowProps =
     selection?.kind === "join" && joinCard && joinFlow
@@ -958,7 +974,8 @@ export function MyAgentsView({
       actions={decisionFor(answer)}
     >
       <p className={styles.requestTarget}>
-        {answer.name} asks · {answer.request.age} ·{" "}
+        {answer.name} asks{"\u00a0"}· {answer.request.age}
+        {"\u00a0· "}
         <RequestTarget
           target={answer.request.target}
           navigation={
@@ -970,7 +987,7 @@ export function MyAgentsView({
       </p>
       {answer.request.meanwhile && (
         <p className={styles.meanwhile}>
-          Meanwhile · “{answer.request.meanwhile}”
+          Meanwhile{"\u00a0"}· “{answer.request.meanwhile}”
         </p>
       )}
     </AgentPane>
@@ -1028,20 +1045,18 @@ export function MyAgentsView({
             </span>
           )}
         </div>
-        <div ref={headerActions} className={styles.headerActions}>
+        <div className={styles.headerActions}>
           {showRosterControls && phone && (
-            <>
-              <IconButton
-                data-section-search=""
-                label="Search agents"
-                icon={Search}
-                aria-expanded={searchOpen}
-                onClick={() => {
-                  setSearchOpen(!searchOpen);
-                }}
-              />
-              {filterControl}
-            </>
+            <IconButton
+              data-section-search=""
+              label="Search agents"
+              icon={Search}
+              aria-expanded={showSearch}
+              onClick={() => {
+                if (showSearch) onSearch("");
+                setSearchOpen(!showSearch);
+              }}
+            />
           )}
           {hasMore && (
             <IconButton
@@ -1055,26 +1070,6 @@ export function MyAgentsView({
           )}
         </div>
       </header>
-      {(filled(myAgentsBand) ||
-        agentSpend ||
-        connectedTools ||
-        returnedWidget) && (
-        <div className={styles.widgetBand}>
-          {myAgentsBand}
-          {agentSpend && (
-            <AgentSpend {...agentSpend} size={phone ? "phone" : "M"} />
-          )}
-          {connectedTools && (
-            <ConnectedTools {...connectedTools} size={phone ? "phone" : "S"} />
-          )}
-          {returnedWidget && (
-            <ReturnedAndFailed
-              {...returnedWidget}
-              size={phone ? "phone" : "M"}
-            />
-          )}
-        </div>
-      )}
       {offline && (
         <div className={styles.notice}>
           <OfflineNotice onRetry={onRefresh} />
@@ -1130,7 +1125,7 @@ export function MyAgentsView({
         })}
         {noAgents && frame.counts.waiting > 0 && inboxHref && (
           <p>
-            {frame.counts.waiting} waiting on you ·{" "}
+            {frame.counts.waiting} waiting on you{"\u00a0· "}
             <Link
               href={inboxHref}
               onClick={(event) => {
@@ -1180,22 +1175,32 @@ export function MyAgentsView({
           <>
             {showRosterControls && (
               <div className={styles.filters}>
-                {phone && searchOpen && searchControl}
-                <div className={styles.controls}>
-                  {!phone && (
+                {phone && showSearch && searchControl}
+                <div ref={controls} className={styles.controls}>
+                  {phone ? (
+                    <>
+                      <FilterBar
+                        {...filterProps}
+                        variant="staged"
+                        className={styles.phoneFilters}
+                      />
+                      {sortControl}
+                    </>
+                  ) : (
                     <>
                       {searchControl}
-                      {filterControl}
+                      <FilterBar {...filterProps} className={styles.menus}>
+                        {sortControl}
+                      </FilterBar>
                     </>
                   )}
-                  {sortControl}
                 </div>
                 {!!statusOptions?.length && (
                   <div
                     className={styles.counts}
                     aria-label="Agent counts by status"
                   >
-                    {statusOptions.map(({ value, label, count }) => {
+                    {statusOptions.map(({ value, label = value, count }) => {
                       const selected = filters.status?.includes(value) ?? false;
                       return (
                         <Button
@@ -1240,27 +1245,23 @@ export function MyAgentsView({
                 rowSelector="[data-roster-row]"
               >
                 <Card ref={orderList} className={styles.rosterSheet}>
-                  {!visible.length &&
-                  page &&
-                  page.continuation.kind !== "end" ? (
-                    <p role="status">
-                      {historyOnlyPage
-                        ? "No current agents on this page."
-                        : "No agents on this page."}
-                    </p>
-                  ) : !visible.length ? (
-                    <NoListMatches
-                      message={
-                        historyOnlyPage
-                          ? "No current agents match"
-                          : "No agents match"
-                      }
-                      onClear={() => {
-                        focusControls();
-                        onSearch("");
-                        onFilters({});
-                      }}
-                    />
+                  {!visible.length ? (
+                    <div className={styles.rosterNote}>
+                      {page && page.continuation.kind !== "end" ? (
+                        <p role="status">None so far.</p>
+                      ) : narrowed ? (
+                        <NoListMatches
+                          message="No match"
+                          onClear={() => {
+                            focusControls();
+                            onSearch("");
+                            onFilters({});
+                          }}
+                        />
+                      ) : (
+                        <p role="status">No current agents</p>
+                      )}
+                    </div>
                   ) : (
                     <ul className={styles.list} role="list">
                       {rosterRows}
@@ -1275,7 +1276,7 @@ export function MyAgentsView({
           <details className={styles.history} open={historyOpen || undefined}>
             <summary>
               Disconnected in the last 30 days
-              {!page && ` · ${String(recent.length)}`}
+              {!page && `\u00a0· ${String(recent.length)}`}
             </summary>
             <Card className={styles.rosterSheet}>
               <ul className={styles.list}>
@@ -1329,6 +1330,26 @@ export function MyAgentsView({
         >
           {pane ?? (joinCard && <JoinCard {...joinCard} primary={!waiting} />)}
         </aside>
+      )}
+      {(filled(myAgentsBand) ||
+        agentSpend ||
+        connectedTools ||
+        returnedWidget) && (
+        <div className={styles.widgetBand}>
+          {myAgentsBand}
+          {agentSpend && (
+            <AgentSpend {...agentSpend} size={phone ? "phone" : "M"} />
+          )}
+          {connectedTools && (
+            <ConnectedTools {...connectedTools} size={phone ? "phone" : "S"} />
+          )}
+          {returnedWidget && (
+            <ReturnedAndFailed
+              {...returnedWidget}
+              size={phone ? "phone" : "M"}
+            />
+          )}
+        </div>
       )}
       {phone && answer?.request && (
         <AgentPane
