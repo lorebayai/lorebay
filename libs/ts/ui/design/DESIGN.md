@@ -2123,8 +2123,9 @@ here.
   Only a label wider than the row's usable width ends in an ellipsis.
 - **Link notice.** An address this server's web doesn't show keeps the
   record header: key, title, then the kind's icon and one phrase for the kind
-  and its space. A CapabilityLine says the page isn't shown. One sentence over
-  each group of commands names what they do and that an agent can do it too.
+  and its space. A CapabilityLine says the page isn't shown. The read sentence
+  names access through an agent or the Lorebay CLI. The decision sentence uses
+  the request kind's verb and directs the reader to the Lorebay CLI.
   Commands break after a slash and never inside a flag. When the clipboard
   refuses one, select it and show the copy keys under it until it's copied.
 

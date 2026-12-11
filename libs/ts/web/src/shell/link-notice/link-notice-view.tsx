@@ -83,23 +83,23 @@ export function LinkNoticeView({
   const Container = frame === "standalone" ? "main" : "section";
   const kind = object && kinds[object.kind];
   const keyed = object?.title !== undefined && object.kind !== "space";
-  const verb = decide?.verb?.trim() ? decide.verb : "decide";
+  const verb = decide?.verb?.trim() || "decide";
   const groups: {
     id: "read" | "decide";
-    action: string;
+    sentence: string;
     commands: readonly string[];
   }[] = [];
   if (object) {
     groups.push({
       id: "read",
-      action: "Read",
+      sentence: "Read it through your agent, or with the Lorebay CLI:",
       commands: [`lorebay open ${quoteCliArgument(address)}`],
     });
   }
   if (object?.kind === "request" && decide && decide.commands.length > 0) {
     groups.push({
       id: "decide",
-      action: verb.charAt(0).toUpperCase() + verb.slice(1),
+      sentence: `${verb.charAt(0).toUpperCase()}${verb.slice(1)} it with the Lorebay CLI:`,
       commands: decide.commands,
     });
   }
@@ -123,9 +123,9 @@ export function LinkNoticeView({
       <CapabilityLine cause="unsupported">
         This server's web doesn't show this page.
       </CapabilityLine>
-      {groups.map(({ id, action, commands }) => (
+      {groups.map(({ id, sentence, commands }) => (
         <div className={styles.group} key={id}>
-          <p>{action} it through your agent, or with the Lorebay CLI:</p>
+          <p>{sentence}</p>
           {commands.map((command, index) => (
             <NoticeCommand
               key={`${id}:${String(index)}:${command}`}

@@ -48,7 +48,7 @@ export function SettingsHandoff({
               className={styles.handoffButton}
               variant={action ? "secondary" : "primary"}
               render={backHref ? <a href={backHref} /> : undefined}
-              onClick={(event) => onBack?.(event)}
+              onClick={onBack}
             >
               <span className={styles.handoffLabel}>{backLabel}</span>
             </Button>

@@ -3,6 +3,7 @@
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: var(--space-lg);
+  inline-size: 100%;
   max-inline-size: var(--space-dialog-max);
   min-inline-size: 0;
   margin-inline: auto;
@@ -24,6 +25,7 @@
 
 .group p {
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .kindIcon {
