@@ -502,7 +502,6 @@ function RegistryScope({
   );
   const trigger = useRef<HTMLButtonElement>(null);
   const search = useRef<HTMLInputElement>(null);
-  const returnTo = useRef<string>(undefined);
   const { page } = result;
   const query = suppliedQuery ?? defaultQuery;
   const withReceipt = (agent: RegistryAgentRecord) => {
@@ -603,7 +602,6 @@ function RegistryScope({
     const settle = (next: DisconnectReview) => {
       setReview((current) => (current === pending ? next : current));
     };
-    returnTo.current = undefined;
     setReview(pending);
     try {
       const effects = await disconnect.preview(targets(selected));
@@ -637,9 +635,8 @@ function RegistryScope({
     const left = ready.agents.filter(({ id }) => !gone.has(id));
     setLocal((previous) => new Map([...previous, ...gone]));
     setPicked((current) => current.filter(({ id }) => !gone.has(id)));
+    setDisconnected(gone.size);
     if (!left.length) {
-      setDisconnected(gone.size);
-      returnTo.current = ready.agents.at(-1)?.id;
       setReview(undefined);
       return true;
     }
@@ -894,9 +891,13 @@ function RegistryScope({
           }}
           outcome={currentReview.outcome}
           disabled={stale}
-          finalFocus={() =>
-            returnTo.current ? listTarget(returnTo.current) : trigger.current
-          }
+          finalFocus={() => {
+            const button = trigger.current;
+            // The bar takes no focus once its last pick is gone.
+            return button && !button.closest("[inert]")
+              ? button
+              : listTarget(currentReview.agents.at(-1)?.id);
+          }}
           onClose={() => {
             setReview(undefined);
           }}
