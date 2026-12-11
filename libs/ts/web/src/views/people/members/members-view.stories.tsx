@@ -171,10 +171,29 @@ export const OfflineOnAPhone: Story = {
   globals: phone,
 };
 
-export const Loading: Story = { args: { state: "loading" } };
+export const Loading: Story = { args: { state: "list-loading" } };
 export const LoadingOnAPhone: Story = {
   name: "Loading on a phone",
-  args: { state: "loading", phone: true },
+  args: { ...Loading.args, phone: true },
+  globals: phone,
+};
+
+export const LoadFailed: Story = {
+  name: "Members can’t load",
+  args: { state: "list-failed" },
+};
+export const LoadFailedOnAPhone: Story = {
+  name: "Members can’t load on a phone",
+  args: { ...LoadFailed.args, phone: true },
+  globals: phone,
+};
+export const FormerAmongMembers: Story = {
+  name: "Former members shown",
+  args: { state: "former" },
+};
+export const FormerAmongMembersOnAPhone: Story = {
+  name: "Former members shown on a phone",
+  args: { ...FormerAmongMembers.args, phone: true },
   globals: phone,
 };
 export const NotFound: Story = {

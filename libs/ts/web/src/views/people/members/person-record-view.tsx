@@ -661,6 +661,7 @@ function Record({
             id={titleId}
             ref={title}
             tabIndex={-1}
+            data-pane-heading
           >
             <PersonFace name={member.name} photo={member.photo} />
             <span>

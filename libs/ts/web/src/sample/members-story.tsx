@@ -1781,6 +1781,14 @@ export function OrgMembersStory({
   const [demoState, setDemoState] = useState(state);
   const stale = demoState === "offline-cached";
   const offline = demoState === "offline";
+  const listAvailability =
+    demoState === "list-loading"
+      ? "loading"
+      : demoState === "list-failed"
+        ? "failed"
+        : stale
+          ? "stale"
+          : "ready";
   const recordAvailability =
     demoState === "record-loading"
       ? "loading"
@@ -1971,7 +1979,7 @@ export function OrgMembersStory({
   const current = records.find(({ username }) => username === selected);
   const visible = records.filter(
     (row) =>
-      Boolean(row.removed_at) === Boolean(filters.former) &&
+      (!row.removed_at || filters.former) &&
       (!filters.role || row.role === filters.role) &&
       row.name.toLowerCase().includes((filters.q ?? "").trim().toLowerCase()),
   );
@@ -2059,7 +2067,7 @@ export function OrgMembersStory({
           onPageChange={setPage}
           selectedUsername={selected}
           onNavigate={mountedFrame.onNavigate}
-          offline={stale}
+          availability={listAvailability}
           onRetry={retry}
           membersHeader={membersHeader}
           memberRowEnd={memberRowEnd}

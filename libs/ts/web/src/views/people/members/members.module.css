@@ -39,15 +39,18 @@
   min-inline-size: 0;
 }
 
-.row {
+:is(.row, .loadingRow) {
   display: grid;
-  grid-template-columns:
-    var(--space-control-lg) minmax(0, 1fr) minmax(0, 6.75rem)
-    minmax(0, 108px) var(--space-icon-md);
   align-items: center;
   gap: var(--space-xs) var(--space-sm);
   min-block-size: 68px;
   padding: var(--space-sm);
+}
+
+.row {
+  grid-template-columns:
+    var(--space-control-lg) minmax(0, 1fr) minmax(0, 6.75rem)
+    minmax(0, 108px) var(--space-icon-md);
   color: inherit;
   text-decoration: none;
 }
@@ -139,6 +142,10 @@ a.row:active:not([aria-current]) {
 .recordLoading {
   display: grid;
   gap: var(--space-md);
+}
+
+.loadingRow {
+  grid-template-columns: var(--space-control-lg) minmax(0, 1fr) min(32%, 6rem);
 }
 
 .loadingFace {

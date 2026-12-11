@@ -1,5 +1,6 @@
 "use client";
 
+import { Delayed } from "@lorebay/ui/delayed";
 import {
   Pagination,
   PaginationItem,
@@ -9,16 +10,23 @@ import {
   type PaginationLabels,
 } from "@lorebay/ui/pagination";
 import { SearchField } from "@lorebay/ui/search-field";
-import { useContext, type ReactNode } from "react";
+import { Skeleton } from "@lorebay/ui/skeleton";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
+import { useContext, useEffect, useRef, type ReactNode } from "react";
 import { coreRoles, type HostRole } from "../../../host";
 import { FrameWebBase } from "../../../shell/app-frame";
 import { Choice } from "../../../shell/dialog-parts";
-import { NoListMatches, OfflineNotice } from "../../../shell/state-view";
+import {
+  NoListMatches,
+  OfflineNotice,
+  PageListState,
+} from "../../../shell/state-view";
 import { MemberRoster } from "./member-roster";
 import {
   formatCount,
   peopleText,
   type MemberRecord,
+  type MembersAvailability,
   type MembersFilters,
   type PeopleNamespace,
   type PeopleNavigation,
@@ -43,14 +51,14 @@ export interface MembersViewProps extends PeopleNavigation {
   selectedUsername?: string;
   /** The selected record, when this list and the record share a layout. */
   children?: ReactNode;
-  offline?: boolean;
+  availability?: MembersAvailability;
   onRetry?: () => void;
   membersHeader?: ReactNode;
   memberRowEnd?: Readonly<Record<string, ReactNode>>;
   membersFooter?: ReactNode;
 }
 
-const paginationLabels: PaginationLabels = {
+const paginationLabels = (noun: "members" | "people"): PaginationLabels => ({
   previous: "Previous",
   previousPage: "Previous page of members",
   next: "Next",
@@ -58,10 +66,29 @@ const paginationLabels: PaginationLabels = {
   page: (page) => `Members page ${page}`,
   range: (range, total) => (
     <>
-      {range} of {total} members
+      {range} of {total} {noun}
     </>
   ),
-};
+});
+
+function RosterLoading() {
+  return (
+    <div role="status">
+      <Delayed>
+        <VisuallyHidden>Loading members…</VisuallyHidden>
+        <div aria-busy="true">
+          {[1, 2, 3].map((row) => (
+            <div className={styles.loadingRow} key={row}>
+              <Skeleton shape="circle" className={styles.loadingFace} />
+              <Skeleton className={styles.loadingName} />
+              <Skeleton />
+            </div>
+          ))}
+        </div>
+      </Delayed>
+    </div>
+  );
+}
 
 export function MembersView({
   namespace,
@@ -75,7 +102,7 @@ export function MembersView({
   onPageChange,
   selectedUsername,
   children,
-  offline,
+  availability = "ready",
   onRetry,
   membersHeader,
   memberRowEnd,
@@ -84,6 +111,11 @@ export function MembersView({
   ...navigation
 }: MembersViewProps) {
   const frameBase = useContext(FrameWebBase);
+  const content = useRef<HTMLDivElement>(null);
+  const roster = useRef<HTMLElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const previousSelection = useRef(selectedUsername);
+  const focusRecord = useRef(false);
   const query = filters.q ?? "";
   const role = filters.role;
   const currentRole =
@@ -95,19 +127,56 @@ export function MembersView({
         }
       : undefined;
   const former = filters.former ?? false;
+  const labels = paginationLabels(former ? "people" : "members");
   const hasNext =
     "hasNext" in page ? page.hasNext : page.number * page.size < page.total;
-  const sliceEmpty =
-    page.number > 1 || ("hasNext" in page ? hasNext : page.total > 0);
 
-  if (phone && children) return children;
+  useEffect(() => {
+    const previous = previousSelection.current;
+    if (previous !== selectedUsername) {
+      previousSelection.current = selectedUsername;
+      focusRecord.current = !previous && Boolean(selectedUsername);
+      if (previous && !selectedUsername) {
+        const row = roster.current?.querySelector<HTMLAnchorElement>(
+          `[data-member="${CSS.escape(previous)}"]`,
+        );
+        (row ?? search.current)?.focus();
+      }
+    }
+
+    if (!focusRecord.current || !children) return;
+    if (roster.current?.checkVisibility()) {
+      focusRecord.current = false;
+      return;
+    }
+    // A replacement record may be loading and have no name yet.
+    const heading = content.current?.querySelector<HTMLElement>(
+      "[data-pane-heading]",
+    );
+    if (heading) {
+      focusRecord.current = false;
+      heading.focus();
+    }
+  });
+
+  if (phone && children)
+    return (
+      <div className={styles.content} ref={content}>
+        {children}
+      </div>
+    );
   return (
-    <div className={styles.content} data-pane={children ? true : undefined}>
-      <section className={styles.roster} aria-label="Org members">
+    <div
+      className={styles.content}
+      data-pane={children ? true : undefined}
+      ref={content}
+    >
+      <section className={styles.roster} aria-label="Org members" ref={roster}>
         {membersHeader}
-        {offline && <OfflineNotice onRetry={onRetry} />}
+        {availability === "stale" && <OfflineNotice onRetry={onRetry} />}
         <div className={styles.filters}>
           <SearchField
+            inputRef={search}
             label="Find a member by name"
             placeholder="Find by name"
             value={query}
@@ -143,7 +212,7 @@ export function MembersView({
               value={former ? "former" : "current"}
               choices={[
                 { value: "current", label: "Current members" },
-                { value: "former", label: "Former members" },
+                { value: "former", label: "Current and former" },
               ]}
               onChange={(value) => {
                 onFiltersChange({ ...filters, former: value === "former" });
@@ -152,73 +221,92 @@ export function MembersView({
             />
           </div>
         </div>
-        {members.length ? (
-          <MemberRoster
-            members={members}
-            namespace={namespace.slug}
-            viewerId={viewerId}
-            roles={roles}
-            selectedUsername={selectedUsername}
-            phone={phone}
-            navigation={{ ...navigation, webBase: webBase ?? frameBase }}
-            memberRowEnd={memberRowEnd}
-          />
-        ) : sliceEmpty ? (
-          <p className={styles.muted} role="status">
-            No members on this page
-          </p>
-        ) : query || role ? (
-          <NoListMatches
-            onClear={() => {
-              onFiltersChange({ former });
+        {availability === "loading" ? (
+          <RosterLoading />
+        ) : availability === "failed" ? (
+          <PageListState
+            pose="error"
+            title="Members couldn’t load"
+            line="Try again to see the org’s people."
+            action={{
+              label: "Try again",
+              onClick:
+                onRetry ??
+                (() => {
+                  window.location.reload();
+                }),
             }}
           />
         ) : (
-          <p className={styles.muted} role="status">
-            {former ? "No former members" : "No members"}
-          </p>
-        )}
-        {"total" in page && members.length ? (
-          <Pagination
-            className={styles.pagination}
-            aria-label="Members pages"
-            page={page.number}
-            total={page.total}
-            pageSize={page.size}
-            labels={paginationLabels}
-            onPageChange={onPageChange}
-          />
-        ) : (
-          (page.number > 1 || hasNext) && (
-            <Pagination
-              className={styles.pagination}
-              aria-label="Members pages"
-              page={page.number}
-              pageCount={page.number + Number(hasNext)}
-              labels={paginationLabels}
-              onPageChange={onPageChange}
-            >
-              {({ page }) => (
-                <PaginationList className={styles.pageSteps}>
-                  <PaginationItem>
-                    <PaginationPrevious
-                      label={paginationLabels.previous}
-                      aria-label={paginationLabels.previousPage}
-                    />
-                  </PaginationItem>
-                  <li className={styles.pageCount} aria-live="polite">
-                    Page {formatCount.format(page)}
-                  </li>
-                  <PaginationItem>
-                    <PaginationNext
-                      label={paginationLabels.next}
-                      aria-label={paginationLabels.nextPage}
-                    />
-                  </PaginationItem>
-                </PaginationList>
-              )}
-            </Pagination>
-          )
+          <>
+            {members.length ? (
+              <MemberRoster
+                members={members}
+                namespace={namespace.slug}
+                viewerId={viewerId}
+                roles={roles}
+                selectedUsername={selectedUsername}
+                phone={phone}
+                navigation={{ ...navigation, webBase: webBase ?? frameBase }}
+                memberRowEnd={memberRowEnd}
+              />
+            ) : page.number > 1 ? (
+              <p className={styles.muted} role="status">
+                No members on this page
+              </p>
+            ) : (
+              <NoListMatches
+                message="No match"
+                onClear={() => {
+                  search.current?.focus();
+                  onFiltersChange({ former });
+                }}
+              />
+            )}
+            {"total" in page && members.length ? (
+              <Pagination
+                className={styles.pagination}
+                aria-label="Members pages"
+                page={page.number}
+                total={page.total}
+                pageSize={page.size}
+                rangeTypography="body"
+                labels={labels}
+                onPageChange={onPageChange}
+              />
+            ) : (
+              (page.number > 1 || hasNext) && (
+                <Pagination
+                  className={styles.pagination}
+                  aria-label="Members pages"
+                  page={page.number}
+                  pageCount={page.number + Number(hasNext)}
+                  labels={labels}
+                  onPageChange={onPageChange}
+                >
+                  {({ page }) => (
+                    <PaginationList className={styles.pageSteps}>
+                      <PaginationItem>
+                        <PaginationPrevious
+                          label={labels.previous}
+                          aria-label={labels.previousPage}
+                        />
+                      </PaginationItem>
+                      <li className={styles.pageCount} aria-live="polite">
+                        Page {formatCount.format(page)}
+                      </li>
+                      <PaginationItem>
+                        <PaginationNext
+                          label={labels.next}
+                          aria-label={labels.nextPage}
+                        />
+                      </PaginationItem>
+                    </PaginationList>
+                  )}
+                </Pagination>
+              )
+            )}
+          </>
         )}
         {membersFooter}
       </section>

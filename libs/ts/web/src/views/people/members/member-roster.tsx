@@ -135,6 +135,7 @@ export function MemberRoster({
                 <a
                   className={styles.row}
                   href={href}
+                  data-member={member.username}
                   aria-current={selected ? "page" : undefined}
                   onClick={(event) => {
                     followPeopleLink(event, href, navigation.onNavigate);
