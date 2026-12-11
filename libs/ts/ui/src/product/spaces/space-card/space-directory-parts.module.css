@@ -60,10 +60,7 @@
   inline-size: 14px;
   block-size: var(--space-ledger-goal-bar-height);
   color: var(--color-on-surface-muted);
-}
-
-.chevron:dir(rtl) {
-  transform: scaleX(-1);
+  transform: scaleX(var(--inline-direction-sign));
 }
 
 .visibility,
@@ -306,8 +303,8 @@
     min-block-size: var(--space-2xl);
   }
 
-  .name {
-    min-block-size: var(--space-target-touch);
+  .identity :is(h2, h3) {
+    padding-block-start: calc((var(--space-control-md) - 1lh) / 2);
   }
 }
 

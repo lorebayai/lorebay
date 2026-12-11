@@ -230,10 +230,7 @@
   inline-size: var(--space-icon-sm);
   block-size: var(--space-icon-sm);
   color: var(--color-on-surface-muted);
-}
-
-.chevron:dir(rtl) {
-  transform: scaleX(-1);
+  transform: scaleX(var(--inline-direction-sign));
 }
 
 .visibility {
@@ -260,7 +257,18 @@
     min-block-size: var(--space-target-touch);
   }
 
+  .identityText h3 {
+    padding-block-start: calc((var(--space-control-md) - 1lh) / 2);
+  }
+
   .name {
-    min-block-size: var(--space-target-touch);
+    position: relative;
+  }
+
+  .name::before {
+    position: absolute;
+    inset-block: min(0px, calc((100% - var(--space-target-touch)) / 2));
+    inset-inline: 0;
+    content: "";
   }
 }

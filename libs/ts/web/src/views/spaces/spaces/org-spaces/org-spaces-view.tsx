@@ -85,7 +85,10 @@ export interface OrgSpacesViewProps {
   /** `page` and `morePage` count from 0. */
   page: number;
   morePage: number;
-  /** Each space's latest Join, by space ID: `pending` from the press, then its refusal, or no entry once it succeeds, in the same update as `receipt`. */
+  /**
+   * Each space's latest Join, by space ID: `pending` from the press, then a refusal if there is one.
+   * Keep `pending` until `spaces` and the frame's links show the space as joined, then remove the entry and set `receipt` in that same update.
+   */
   joins?: Readonly<Partial<Record<string, WriteOutcome>>>;
   dialog?: DirectoryDialogState;
   canJoin: boolean;
@@ -103,7 +106,7 @@ export interface OrgSpacesViewProps {
     | "onCreate"
     | "lifecycle"
   >;
-  /** Says what a write did. A Join's line takes focus once its space reads joined. */
+  /** Says what a write did. A Join sets it in the same update that removes its `joins` entry. */
   receipt?: string;
   onQuery: (value: string) => void;
   onFilter: (value: SpaceFilter) => void;
@@ -267,20 +270,6 @@ export function OrgSpacesView({
   const rows = yourPages.rows;
   const selectedId = dialog && "id" in dialog ? dialog.id : undefined;
   const selected = spaces.find(({ id }) => id === selectedId);
-  // Each opened dialog gets a number, so an answer to its Join ends with it.
-  const dialogKey = selectedId && dialog && `${dialog.kind}:${selectedId}`;
-  const [opening, setOpening] = useState({ dialogKey, number: 1 });
-  if (opening.dialogKey !== dialogKey)
-    setOpening({
-      dialogKey,
-      number: dialogKey ? opening.number + 1 : opening.number,
-    });
-  const [pressedIn, setPressedIn] = useState<
-    Readonly<Partial<Record<string, number>>>
-  >(selectedId ? { [selectedId]: 1 } : {});
-  const joinPending = ({ id }: DirectorySpace) => joins[id]?.kind === "pending";
-  const dialogOutcome = ({ id }: DirectorySpace) =>
-    pressedIn[id] === opening.number ? joins[id] : undefined;
   const size = phone ? "touch" : "lg";
   const moreTitle = `More in ${organization}`;
   const empty = !loading && state !== "error" && spaces.length === 0;
@@ -288,7 +277,7 @@ export function OrgSpacesView({
     create &&
     (!create.personal || isReleased("personal_spaces", navigation.released)),
   );
-  const showCreate = mayCreate && !dialog && (state === "ready" || offline);
+  const showCreate = mayCreate && (state === "ready" || offline);
   const canChangeMembership =
     canJoin && state === "ready" && routeIsVisible(navigation, "space");
   const mayJoin = (space: DirectorySpace) =>
@@ -311,6 +300,32 @@ export function OrgSpacesView({
                 mayJoin(selected)))
           ? { kind: dialog.kind, space: selected }
           : undefined;
+  // Each opened dialog gets a number, so an answer shown in it ends with it.
+  const openId =
+    selection && "space" in selection ? selection.space.id : undefined;
+  const dialogKey =
+    selection && `${namespace}:${selection.kind}:${openId ?? ""}`;
+  const [opening, setOpening] = useState({ dialogKey, number: 1 });
+  const [answeredIn, setAnsweredIn] = useState<
+    Readonly<Partial<Record<string, number>>>
+  >(openId ? { [openId]: 1 } : {});
+  if (opening.dialogKey !== dialogKey) {
+    const number = dialogKey ? opening.number + 1 : opening.number;
+    setOpening({ dialogKey, number });
+    // A waiting Join is answered in its space's open dialog, or else in its row.
+    const waiting = Object.keys(joins).filter(
+      (id) => joins[id]?.kind === "pending",
+    );
+    setAnsweredIn((places) => ({
+      ...places,
+      ...Object.fromEntries(
+        waiting.map((id) => [id, id === openId ? number : undefined]),
+      ),
+    }));
+  }
+  const joinPending = ({ id }: DirectorySpace) => joins[id]?.kind === "pending";
+  const dialogOutcome = ({ id }: DirectorySpace) =>
+    answeredIn[id] === opening.number ? joins[id] : undefined;
   const close = () => {
     onDialog();
   };
@@ -318,12 +333,9 @@ export function OrgSpacesView({
     const dialogClosed = dialogShown.current && !dialog;
     const dialogOpened = Boolean(dialog) && !dialogShown.current;
     dialogShown.current = Boolean(dialog);
-    if (dialogOpened) {
-      scrollToReceipt.current = false;
-      // A dialog the frame opened has no recorded opener; null makes it return to its real one.
-      if (!openedHere.current) origin.current = null;
-      openedHere.current = false;
-    } else if (dialog) openedHere.current = false;
+    // A dialog the frame opened has no recorded opener; null makes it return to its real one.
+    if (dialogOpened && !openedHere.current) origin.current = null;
+    if (dialog) openedHere.current = false;
     for (const id of joining.current) {
       const joined = spaces.some((space) => space.id === id && space.joined);
       const outcome = joins[id];
@@ -331,24 +343,22 @@ export function OrgSpacesView({
       joining.current.delete(id);
       // An outcome means this Join gave no new line.
       if (!joined || outcome || !receiptLine.current) continue;
-      // A dialog open meanwhile keeps its own focus return.
-      if (origin.current ? !origin.current.isConnected : !dialog) {
-        origin.current = receiptLine.current;
-        scrollToReceipt.current = true;
-      }
       // Focus elsewhere means the reader moved on, unless a closing dialog put it there.
-      if (dialogClosed || document.activeElement === document.body) {
-        scrollToReceipt.current = true;
-        receiptLine.current.focus({ preventScroll: true });
-      }
+      const focusNow = dialogClosed || document.activeElement === document.body;
+      // An open dialog whose opener has left returns focus to the line.
+      const focusLater = dialog && origin.current?.isConnected === false;
+      if (!focusNow && !focusLater) continue;
+      origin.current = receiptLine.current;
+      scrollToReceipt.current = true;
+      if (focusNow) receiptLine.current.focus({ preventScroll: true });
     }
   });
-  function join(space: DirectorySpace, from: "row" | "dialog") {
+  function join(space: DirectorySpace) {
     if (joinPending(space)) return;
     if (space.visibility === "Open") joining.current.add(space.id);
-    setPressedIn((places) => ({
+    setAnsweredIn((places) => ({
       ...places,
-      [space.id]: from === "dialog" ? opening.number : undefined,
+      [space.id]: space.id === openId ? opening.number : undefined,
     }));
     onJoin(space);
   }
@@ -361,12 +371,7 @@ export function OrgSpacesView({
     <OverlayPresence
       key={namespace}
       selection={selection}
-      selectionKey={
-        selection &&
-        ("space" in selection
-          ? `${namespace}:${selection.kind}:${selection.space.id}`
-          : `${namespace}:create`)
-      }
+      selectionKey={dialogKey}
     >
       {(shown, lifecycle) => {
         if (shown.kind === "create")
@@ -399,7 +404,7 @@ export function OrgSpacesView({
               outcome={dialogOutcome(shown.space)}
               onJoin={(space) => {
                 if (lifecycle.open && canChangeMembership && mayJoin(space))
-                  join(space, "dialog");
+                  join(space);
               }}
             />
           );
@@ -425,7 +430,7 @@ export function OrgSpacesView({
             outcome={dialogOutcome(shown.space)}
             onJoin={(space) => {
               if (lifecycle.open && canChangeMembership && mayJoin(space))
-                join(space, "dialog");
+                join(space);
             }}
             onRestore={(space) => {
               if (lifecycle.open && state === "ready") onRestore(space);
@@ -493,7 +498,7 @@ export function OrgSpacesView({
       if (canJoinAsOwner) open({ kind: "owner", id: space.id });
       return;
     }
-    join(space, "row");
+    join(space);
   }
 
   function clear() {
@@ -556,7 +561,7 @@ export function OrgSpacesView({
         {!privateSpace && <PeopleFacts space={space} />}
         <OutcomeLine
           className={css.outcome}
-          outcome={pressedIn[space.id] ? undefined : joins[space.id]}
+          outcome={answeredIn[space.id] ? undefined : joins[space.id]}
         />
         {mayJoin(space) && (
           <Button

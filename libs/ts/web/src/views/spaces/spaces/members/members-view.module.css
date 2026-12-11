@@ -55,6 +55,7 @@
 }
 .agentSeparator {
   display: none;
+  margin-inline: var(--space-2xs);
 }
 .roleDetail {
   color: var(--color-on-surface-muted);
