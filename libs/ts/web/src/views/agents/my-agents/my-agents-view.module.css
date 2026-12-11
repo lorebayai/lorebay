@@ -88,17 +88,17 @@
   min-inline-size: 0;
 }
 
-.setupCardEnd {
-  /* SetupCard keeps its own margin below, and the grid gap would double it. */
-  margin-block-end: calc(-1 * var(--space-md));
-}
-
 .main,
 .setup {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: var(--space-md);
+}
+
+.setup:has(> .setupCardEnd) {
+  /* SetupCard keeps its own margin below, and a grid gap would add to it. */
+  gap: 0;
 }
 
 .rosterNote {

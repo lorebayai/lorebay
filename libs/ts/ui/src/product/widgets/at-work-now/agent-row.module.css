@@ -292,15 +292,18 @@ button.agentRow {
 @container (width <= 26rem) {
   .agentRow:not([data-plain], [data-history], [data-split]) {
     grid-template-columns:
-      var(--space-control-lg) minmax(min-content, 1fr) auto
-      var(--agent-row-figure, 0px) var(--space-icon-sm);
+      var(--space-control-lg) minmax(min-content, 1fr)
+      minmax(min-content, auto) var(--agent-row-figure, 0px) var(
+        --space-icon-sm
+      );
     column-gap: var(--space-xs);
   }
 
-  .agentRow[data-split] {
+  .agentRow[data-split],
+  .agentRow[data-split][data-phone] {
     grid-template-columns:
       var(--space-control-lg) minmax(min-content, 1fr)
-      auto var(--agent-row-figure, 0px);
+      minmax(min-content, auto) var(--agent-row-figure, 0px);
     column-gap: var(--space-xs);
   }
 
