@@ -1476,6 +1476,7 @@ fn build_library_state_with_consumers(
 ) -> Result<LibraryState> {
     Ok(LibraryState::new(
         LibrarySettings::builder()
+            .web_base("http://localhost")
             .public_url("http://127.0.0.1:8080")
             .mcp_path("/mcp")
             .server_name("test")

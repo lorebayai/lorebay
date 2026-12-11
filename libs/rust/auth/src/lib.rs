@@ -12,7 +12,6 @@ pub use domain::{
     caller::{BrowserCallerError, PersonCallerError, VerifiedCaller},
     credential_cleanup::{CredentialCleanupError, RemovedCredentials, remove_expired_credentials},
     password::hash_password,
-    people_admin::OrgRole,
     person_sign_in::Identity,
     profile::{ProfileChange, ProfileError, change_profile},
     tenant_deletion::{TenantDeletionError, delete_org_tenant},
@@ -22,6 +21,7 @@ pub use domain::{
 pub use hosted::{CreateOrgError, CreatedOrg, NewOrg, create_org};
 pub use inbound::*;
 pub use jobs::*;
+pub use lorebay_core::OrgRole;
 pub use me::profile_routes;
 pub use migration::*;
 pub use oauth::{no_store_headers, oauth_routes};

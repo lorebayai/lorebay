@@ -792,6 +792,7 @@ async fn fixture(database: DatabaseConnection, url: &str) -> Fixture {
         agent_name: None,
         tenant_id: TENANT_ID.to_owned(),
         tenant_kind: TenantKind::Org,
+        org_role: Some(lorebay_core::OrgRole::Member),
     };
     let agent = Caller {
         agent_name: Some("research".to_owned()),
@@ -830,6 +831,7 @@ fn state(database: DatabaseConnection, mut gates: Gates) -> LibraryState {
         .build();
     LibraryState::new(
         LibrarySettings::builder()
+            .web_base("http://localhost")
             .public_url("http://localhost".to_owned())
             .mcp_path("/mcp".to_owned())
             .server_name("test".to_owned())

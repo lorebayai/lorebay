@@ -39,6 +39,14 @@ struct TestCallerPolicy {
 }
 
 impl CallerPolicy for TestCallerPolicy {
+    fn permissions<'a>(
+        &'a self,
+        transaction: &'a sea_orm::DatabaseTransaction,
+        caller: &'a lorebay_core::Caller,
+    ) -> BoxFuture<'a, anyhow::Result<Vec<String>>> {
+        lorebay_core::AllowAll.permissions(transaction, caller)
+    }
+
     fn allow<'a>(
         &'a self,
         _transaction: &'a sea_orm::DatabaseTransaction,
@@ -757,7 +765,7 @@ async fn list_people_ids(router: &Router, token: &str) -> BTreeMap<String, Strin
         .collect()
 }
 
-async fn promote_admin(fixture: &Fixture, person_id: &str) {
+pub(super) async fn promote_admin(fixture: &Fixture, person_id: &str) {
     let options = DatabaseOptions::from_url(fixture.config.database_url.clone().unwrap()).unwrap();
     let database = options.connect_for_migrations().await.unwrap();
     database

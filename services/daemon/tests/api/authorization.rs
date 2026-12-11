@@ -851,10 +851,11 @@ async fn successful_tokens(response: Response) -> Value {
 async fn agent_token_binds_resource_tenant() {
     let server = two_people().await;
     let alice = server.tokens().await;
-    let org_id = read_namespace(&server, &alice, "team").await["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let org = read_namespace(&server, &alice, "team").await;
+    let org_id = org["id"].as_str().unwrap().to_owned();
+    assert_eq!(org["address"], format!("{}/team", server.public_url));
+    assert_eq!(org["role"], "member");
+    assert_permission_set(&org, &["read_tenant", "read_content", "write_content"]);
     let session = create_password_session_ok(&server, DEVICE_A).await;
     let alice_token = session["access_token"].as_str().unwrap();
     let (client_a, mut a) = authorize_bound_agent(
@@ -1039,6 +1040,14 @@ async fn assert_bound_org(server: &Server, tokens: &Value, slug: &str, expected_
     let org = read_namespace(server, tokens, slug).await;
     assert_eq!(org["kind"], "org");
     assert_eq!(org["id"], expected_id);
+    assert_eq!(org["slug"], slug);
+    assert_eq!(org["name"], "Team");
+    assert_eq!(
+        org["address"],
+        format!("{}/{slug}", server.public_url.trim_end_matches('/'))
+    );
+    assert_eq!(org["role"], "member");
+    assert_permission_set(&org, &["read_tenant", "read_content", "write_content"]);
     assert_problem(
         request(
             server,
@@ -1086,6 +1095,25 @@ async fn assert_personal_only(server: &Server, tokens: &Value, expected_id: &str
     let personal = read_namespace(server, tokens, TEST_USERNAME).await;
     assert_eq!(personal["kind"], "personal");
     assert_eq!(personal["id"], expected_id);
+    assert_eq!(personal["slug"], TEST_USERNAME);
+    assert!(personal["name"].is_string());
+    assert_eq!(
+        personal["address"],
+        format!(
+            "{}/{TEST_USERNAME}",
+            server.public_url.trim_end_matches('/')
+        )
+    );
+    assert_eq!(personal.get("role"), Some(&Value::Null));
+    assert_permission_set(
+        &personal,
+        &[
+            "read_tenant",
+            "manage_agents",
+            "read_content",
+            "write_content",
+        ],
+    );
     assert_problem(
         request(
             server,
@@ -1171,4 +1199,17 @@ async fn assert_consent_unreleased(server: Server, input: Value, session: Value)
         }
     }
     server.stop().await;
+}
+
+pub(super) fn assert_permission_set(namespace: &Value, expected: &[&str]) {
+    let mut actual: Vec<_> = namespace["permissions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.as_str().unwrap())
+        .collect();
+    let mut expected = expected.to_vec();
+    actual.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(actual, expected);
 }

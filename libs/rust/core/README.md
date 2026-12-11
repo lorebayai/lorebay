@@ -48,7 +48,6 @@ from `lorebay-server` and register their own migrator through
 `HostMigrations::of::<M>()` on `ServerBuilder::migrations`. A Host assembling
 its own server calls `lorebay_database::migrate` with that OSS migrator and its
 host descriptor before operations. The runner owns locking, commit and rollback.
-The root [CHANGELOG.md](../../../CHANGELOG.md) lists what changed.
 
 `run_write` runs one operation and forwards its complete ordered records. For a
 handed transaction, retain the outcome and call `finish_write` with its records;
@@ -63,7 +62,10 @@ and name preserves that history, takes the username the Host passes and
 clears `left`; administrative removal sets it false. Username filters
 prefer an active person, otherwise a sole historical identity. Several
 historical matches give no single-person match.
-Hosts supply `Caller.tenant_kind` and the target kind to `add_person`.
+Hosts supply `Caller.tenant_kind`, its `org_role` (None for Personal), and
+`LibrarySettings.web_base`. `read_namespace` returns identity, canonical web
+address, org role and `CallerPolicy::permissions` in its read transaction.
+Hosts supply the target kind to `add_person`.
 A personal namespace keeps one person ID, even after removal. Hosts take
 `lock_tenant_for_person_change` before selecting restoration candidates;
 person writers hold that same lock through commit. Tenant-scoped access requires
@@ -93,6 +95,6 @@ answers them by event ID to its recipients and audit readers. The job releases
 them once the event is gone and no audit entry holds them.
 
 Run `moon run libs/rust/core:format libs/rust/core:lint libs/rust/core:build`
-from the workspace root; `lint` also runs the crate layer check. Run
+from the root; `lint` checks crate layers. Run
 `moon run libs/rust/core:integration` (Postgres needs Docker) for scenarios,
 and `moon run libs/rust/core:generate-entities` to regenerate entities.

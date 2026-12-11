@@ -7,7 +7,8 @@ use url::Url;
 use uuid::Uuid;
 
 use super::access::{
-    AccessError, AgentCaller, PersonCaller, PersonSignIn, linked_person, tenant_kind,
+    AccessError, AgentCaller, PersonCaller, PersonSignIn, linked_caller_person, linked_person,
+    tenant_kind,
 };
 use super::person_sign_in::cli_host;
 use super::stored::stored_id;
@@ -50,6 +51,10 @@ impl VerifiedCaller {
                 Self::Person(caller) => caller.person_id.clone(),
             },
             agent_name,
+            org_role: match self {
+                Self::Agent(caller) => caller.org_role,
+                Self::Person(caller) => caller.org_role,
+            },
             tenant_id: match self {
                 Self::Agent(caller) => caller.tenant_id.clone(),
                 Self::Person(caller) => caller.tenant_id.clone(),
@@ -110,10 +115,10 @@ pub(crate) async fn load_verified_caller(
     } else {
         None
     };
-    let person = linked_person(&transaction, account_id, &tenant_id)
+    let kind = tenant_kind(&transaction, &tenant_id).await?;
+    let (person, org_role) = linked_caller_person(&transaction, account_id, &tenant_id, kind)
         .await?
         .ok_or(AccessError::Unauthorized)?;
-    let kind = tenant_kind(&transaction, &tenant_id).await?;
     transaction.commit().await?;
     if let Some(name) = name {
         return Ok(VerifiedCaller::Agent(
@@ -122,6 +127,7 @@ pub(crate) async fn load_verified_caller(
                 .account_id(account_id.to_string())
                 .person_id(person.id)
                 .tenant_kind(kind)
+                .org_role(org_role)
                 .agent_sign_in_id(session_id.to_string())
                 .name(name)
                 .build(),
@@ -138,6 +144,7 @@ pub(crate) async fn load_verified_caller(
             .account_id(account_id.to_string())
             .person_id(person.id)
             .tenant_kind(kind)
+            .org_role(org_role)
             .sign_in(sign_in)
             .build(),
     ))

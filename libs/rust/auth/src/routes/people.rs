@@ -13,13 +13,13 @@ use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 
-use crate::AuthState;
 use crate::domain::caller::VerifiedCaller;
-use crate::domain::people_admin::{self, ChangePersonBody, OrgRole, PeopleError, PeopleTarget};
+use crate::domain::people_admin::{self, ChangePersonBody, PeopleError, PeopleTarget};
 use crate::domain::stored::stored_id;
 use crate::problem::{
     internal, not_found, person_only, person_problem, read_json, refused, tenant_problem,
 };
+use crate::{AuthState, OrgRole};
 
 pub(crate) const TENANT_PERSONAL_NAMESPACE: ErrorCode = ErrorCode {
     code: "tenant.personal_namespace",

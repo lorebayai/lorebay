@@ -1,0 +1,238 @@
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use futures_util::FutureExt;
+use futures_util::future::{BoxFuture, ready};
+use lorebay_core::{
+    AllowAll, Allowance, CallContext, CallOperation, Caller, CallerPolicy, Refusal, RefusalKind,
+};
+use sea_orm::DatabaseTransaction;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::helpers::{Fixture, users_file_builder, write_users_file};
+use crate::listeners::{configure, request, request_headers, serve};
+use crate::writes::promote_admin;
+
+const WEB_BASE: &str = "https://lorebay.test:8443/web";
+const ADMIN: &[&str] = &[
+    "read_tenant",
+    "manage_tenant",
+    "manage_members",
+    "manage_agents",
+    "read_audit_log",
+    "export_org",
+    "read_content",
+    "write_content",
+];
+const NARROWED: &[&str] = &["read_tenant", "read_content", "test.review"];
+
+#[derive(Default)]
+struct NamespacePolicy {
+    narrowed: AtomicBool,
+    refused: AtomicBool,
+}
+
+impl CallerPolicy for NamespacePolicy {
+    fn permissions<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, anyhow::Result<Vec<String>>> {
+        if self.narrowed.load(Ordering::SeqCst) {
+            return ready(Ok(NARROWED.iter().map(|name| (*name).to_owned()).collect())).boxed();
+        }
+        AllowAll.permissions(transaction, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
+        let answer = if self.refused.load(Ordering::SeqCst)
+            && call.operation == CallOperation::Read("get_namespace")
+        {
+            Allowance::Refused(
+                Refusal::builder()
+                    .kind(RefusalKind::Rule)
+                    .code("test.namespace_refused")
+                    .sentence("This namespace read is refused.")
+                    .build(),
+            )
+        } else {
+            Allowance::Allowed
+        };
+        ready(Ok(answer)).boxed()
+    }
+}
+
+#[tokio::test]
+async fn namespace_read_returns_host_permissions_and_canonical_address() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    fixture.config.users_file = Some(write_users_file(
+        fixture.directory.path(),
+        "users.json",
+        &["alice", "bob"],
+    ));
+    fixture.config.bases.web = Some(WEB_BASE.into());
+    fixture.config.bases.api = Some("https://lorebay.test:8444/api".into());
+    fixture.config.bases.mcp = Some("https://lorebay.test:8445/mcp".into());
+    let policy = Arc::new(NamespacePolicy::default());
+    let (serving, (_, internal, _)) =
+        serve(users_file_builder(fixture.config.clone()).caller_policy(policy.clone())).await;
+    let token = sign_in(internal).await;
+    let people = get(internal, "/v1/namespaces/team/people", &token).await;
+    let alice = people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["username"] == "alice")
+        .unwrap();
+    promote_admin(&fixture, alice["id"].as_str().unwrap()).await;
+    let answer = get(internal, "/v1/namespaces/team", &token).await;
+    assert_namespace(&answer, "team", ADMIN);
+    assert_openapi(internal).await;
+    policy.narrowed.store(true, Ordering::SeqCst);
+    let narrowed = get(internal, "/v1/namespaces/team", &token).await;
+    assert_namespace(&narrowed, "team", NARROWED);
+    for key in ["id", "slug", "name", "kind", "address", "role"] {
+        assert_eq!(answer[key], narrowed[key]);
+    }
+    for slug in ["unknown", "bob"] {
+        let response = request_headers(
+            internal,
+            "GET",
+            &format!("/v1/namespaces/{slug}"),
+            "",
+            &format!("Authorization: Bearer {token}\r\n"),
+        )
+        .await;
+        assert!(response.starts_with("HTTP/1.1 404"), "{response}");
+        assert_eq!(body(&response)["code"], "not_found.generic");
+    }
+    policy.refused.store(true, Ordering::SeqCst);
+    let refusal = request_headers(
+        internal,
+        "GET",
+        "/v1/namespaces/team",
+        "",
+        &format!("Authorization: Bearer {token}\r\n"),
+    )
+    .await;
+    assert!(refusal.starts_with("HTTP/1.1 403"), "{refusal}");
+    assert_eq!(body(&refusal)["code"], "test.namespace_refused");
+    assert_eq!(body(&refusal)["detail"], "This namespace read is refused.");
+    serving.abort();
+    let _ = serving.await;
+    assert_retained_slug(&fixture, policy, &token, &answer).await;
+    fixture.close().await;
+}
+
+async fn sign_in(address: SocketAddr) -> String {
+    let response = request(
+        address,
+        "POST",
+        "/v1/sign-in",
+        &json!({"username":"alice","password":"test-password"}).to_string(),
+    )
+    .await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    body(&response)["access_token"].as_str().unwrap().to_owned()
+}
+
+async fn get(address: SocketAddr, path: &str, token: &str) -> Value {
+    let response = request_headers(
+        address,
+        "GET",
+        path,
+        "",
+        &format!("Authorization: Bearer {token}\r\n"),
+    )
+    .await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    body(&response)
+}
+
+fn body(response: &str) -> Value {
+    serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap()
+}
+
+fn assert_namespace(answer: &Value, slug: &str, expected: &[&str]) {
+    assert!(Uuid::parse_str(answer["id"].as_str().unwrap()).is_ok());
+    assert_eq!(answer["slug"], slug);
+    assert_eq!(answer["name"], "Team");
+    assert_eq!(answer["kind"], "org");
+    assert_eq!(answer["address"], format!("{WEB_BASE}/{slug}"));
+    assert_eq!(answer["role"], "admin");
+    let mut actual: Vec<_> = answer["permissions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.as_str().unwrap())
+        .collect();
+    let mut expected = expected.to_vec();
+    actual.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(actual, expected);
+}
+
+async fn assert_retained_slug(
+    fixture: &Fixture,
+    policy: Arc<NamespacePolicy>,
+    token: &str,
+    original: &Value,
+) {
+    let mut config = fixture.config.clone();
+    config.org.slug = Some("acme".into());
+    policy.refused.store(false, Ordering::SeqCst);
+    let (serving, (_, internal, _)) = serve(users_file_builder(config).caller_policy(policy)).await;
+    let retained = get(internal, "/v1/namespaces/team", token).await;
+    let current = get(internal, "/v1/namespaces/acme", token).await;
+    assert_namespace(&retained, "acme", NARROWED);
+    assert_eq!(retained, current);
+    assert_eq!(retained["id"], original["id"]);
+    serving.abort();
+    let _ = serving.await;
+}
+
+async fn assert_openapi(address: SocketAddr) {
+    let response = request(address, "GET", "/openapi.json", "").await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    let document = body(&response);
+    let reference = document["paths"]["/v1/namespaces/{namespace}"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]["$ref"].as_str().unwrap();
+    let schema = document
+        .pointer(reference.strip_prefix('#').unwrap())
+        .unwrap();
+    let required = schema["required"].as_array().unwrap();
+    for field in [
+        "id",
+        "slug",
+        "name",
+        "kind",
+        "address",
+        "role",
+        "permissions",
+    ] {
+        assert!(required.contains(&json!(field)), "{field}: {schema}");
+    }
+    assert_eq!(schema["properties"]["address"]["type"], "string");
+    assert_eq!(schema["properties"]["permissions"]["type"], "array");
+    assert_eq!(
+        schema["properties"]["permissions"]["items"]["type"],
+        "string"
+    );
+    let role = &schema["properties"]["role"];
+    assert!(role.to_string().contains("null"), "{role}");
+    assert!(
+        role.to_string()
+            .contains("#/components/schemas/NamespaceRole"),
+        "{role}"
+    );
+    assert_eq!(
+        document["components"]["schemas"]["NamespaceRole"]["enum"],
+        json!(["admin", "member"])
+    );
+}

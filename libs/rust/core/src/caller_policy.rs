@@ -14,13 +14,20 @@ use crate::repository::{
     SpaceRepository, TaskRepository, TenantRepository,
 };
 use crate::{
-    Allowance, Caller, Entitlements, EntitlementsCapabilities, FreedBytes, SpaceAccessError,
-    StoreAsk, WriteAsk, WriteOperation,
+    Allowance, Caller, Entitlements, EntitlementsCapabilities, FreedBytes, OrgRole,
+    SpaceAccessError, StoreAsk, TenantKind, WriteAsk, WriteOperation,
 };
 
 /// Allows or refuses each call before Core locks a row.
 /// It answers from rows only: it locks and writes nothing and makes no outside call.
 pub trait CallerPolicy: Send + Sync {
+    /// Answers the namespace permissions in the read transaction, including any Host permissions.
+    fn permissions<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<Vec<String>>>;
+
     fn allow<'a>(
         &'a self,
         transaction: &'a DatabaseTransaction,
@@ -28,7 +35,7 @@ pub trait CallerPolicy: Send + Sync {
     ) -> BoxFuture<'a, Result<Allowance>>;
 }
 
-/// Allows every call; as Entitlements it rules on no operation and allows every store.
+/// Allows every call and returns OSS role permissions; as Entitlements it allows every store.
 pub struct AllowAll;
 
 /// A call as its caller makes it, before Core reads anything of it. The caller's tenant is the call's tenant.
@@ -77,6 +84,42 @@ pub struct TargetSpace {
 }
 
 impl CallerPolicy for AllowAll {
+    fn permissions<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<Vec<String>>> {
+        let permissions: &[&str] = match (caller.tenant_kind, caller.org_role) {
+            (TenantKind::Org, Some(OrgRole::Admin)) => &[
+                "read_tenant",
+                "manage_tenant",
+                "manage_members",
+                "manage_agents",
+                "read_audit_log",
+                "export_org",
+                "read_content",
+                "write_content",
+            ],
+            (TenantKind::Org, Some(OrgRole::Member)) => {
+                &["read_tenant", "read_content", "write_content"]
+            }
+            (TenantKind::Personal, _) => &[
+                "read_tenant",
+                "manage_agents",
+                "read_content",
+                "write_content",
+            ],
+            (TenantKind::Org, None) => {
+                return ready(Err(anyhow::anyhow!("missing org role"))).boxed();
+            }
+        };
+        ready(Ok(permissions
+            .iter()
+            .map(|value| (*value).to_owned())
+            .collect()))
+        .boxed()
+    }
+
     fn allow<'a>(
         &'a self,
         _transaction: &'a DatabaseTransaction,

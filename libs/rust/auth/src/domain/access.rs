@@ -1,6 +1,6 @@
 use lorebay_core::{
-    Person, TenantError, TenantKind, lock_tenant_for_write, person_by_id, person_matches_identity,
-    require_live_tenant,
+    OrgRole, Person, TenantError, TenantKind, lock_tenant_for_write, person_by_id,
+    person_matches_identity, require_live_tenant,
 };
 use lorebay_types::{Clock, unix_millis};
 use sea_orm::{DatabaseConnection, DatabaseTransaction, DbErr, TransactionTrait};
@@ -38,6 +38,7 @@ pub struct AgentCaller {
     pub person_id: String,
     /// Personal for the account-owned namespace, Org otherwise.
     pub tenant_kind: TenantKind,
+    pub org_role: Option<OrgRole>,
     pub agent_sign_in_id: String,
     pub name: String,
 }
@@ -58,6 +59,7 @@ pub struct PersonCaller {
     pub person_id: String,
     /// Personal for the account-owned namespace, Org otherwise.
     pub tenant_kind: TenantKind,
+    pub org_role: Option<OrgRole>,
     pub sign_in: PersonSignIn,
 }
 
@@ -87,16 +89,18 @@ pub(crate) async fn verify_agent(
     if !account_has_active_person(&transaction, sign_in.account_id, sign_in.tenant_id).await? {
         return Err(AccessError::Unauthorized);
     }
-    let person = linked_person(&transaction, sign_in.account_id, &tenant_id)
-        .await?
-        .ok_or(AccessError::Unauthorized)?;
     let kind = tenant_kind(&transaction, &tenant_id).await?;
+    let (person, org_role) =
+        linked_caller_person(&transaction, sign_in.account_id, &tenant_id, kind)
+            .await?
+            .ok_or(AccessError::Unauthorized)?;
     transaction.commit().await?;
     Ok(AgentCaller::builder()
         .tenant_id(tenant_id)
         .account_id(sign_in.account_id.to_string())
         .person_id(person.id)
         .tenant_kind(kind)
+        .org_role(org_role)
         .agent_sign_in_id(sign_in.id.to_string())
         .name(sign_in.name)
         .build())
@@ -143,13 +147,45 @@ pub(super) async fn linked_person(
     account: Uuid,
     tenant: &str,
 ) -> Result<Option<Person>, TenantError> {
+    let link = person_link(connection, account, tenant).await?;
+    active_linked_person(connection, tenant, link).await
+}
+
+pub(super) async fn linked_caller_person(
+    connection: &DatabaseTransaction,
+    account: Uuid,
+    tenant: &str,
+    kind: TenantKind,
+) -> Result<Option<(Person, Option<OrgRole>)>, AccessError> {
+    let Some(link) = person_link(connection, account, tenant).await? else {
+        return Ok(None);
+    };
+    let role = if kind == TenantKind::Org {
+        Some(
+            link.role
+                .as_deref()
+                .and_then(OrgRole::parse)
+                .ok_or_else(|| anyhow::anyhow!("missing or invalid org role"))?,
+        )
+    } else {
+        None
+    };
+    Ok(active_linked_person(connection, tenant, Some(link))
+        .await?
+        .map(|person| (person, role)))
+}
+
+async fn person_link(
+    connection: &DatabaseTransaction,
+    account: Uuid,
+    tenant: &str,
+) -> Result<Option<account_person::Model>, TenantError> {
     require_live_tenant(connection, tenant).await?;
-    let link = AccountPersonRepository::builder()
+    Ok(AccountPersonRepository::builder()
         .connection(connection)
         .build()
         .by_account_and_tenant(account, require_stored_id(tenant)?)
-        .await?;
-    active_linked_person(connection, tenant, link).await
+        .await?)
 }
 
 pub(crate) async fn tenant_kind(

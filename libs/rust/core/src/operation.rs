@@ -12,9 +12,9 @@ use uuid::Uuid;
 
 use crate::{
     AllowAll, Allowance, CallContext, CallOperation, CallTarget, CallerError, CallerPolicy,
-    Entitlements, EventLog, EventWake, OperationWriteRecord, RecordRef, Refs, SpaceRole, StoreAsk,
-    TenantError, TenantKind, WriteAsk, WriteOutcome, append_write_events, lock_tenant_for_write,
-    require_live_tenant, space_of_target,
+    Entitlements, EventLog, EventWake, OperationWriteRecord, OrgRole, RecordRef, Refs, SpaceRole,
+    StoreAsk, TenantError, TenantKind, WriteAsk, WriteOutcome, append_write_events,
+    lock_tenant_for_write, require_live_tenant, space_of_target,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
@@ -24,6 +24,7 @@ pub struct Caller {
     pub agent_name: Option<String>,
     pub tenant_id: String,
     pub tenant_kind: TenantKind,
+    pub org_role: Option<OrgRole>,
 }
 
 impl Caller {
@@ -74,6 +75,7 @@ pub trait DatabaseTransactions: Send + Sync {
 #[non_exhaustive]
 pub struct LibrarySettings {
     pub public_url: String,
+    pub web_base: String,
     pub mcp_path: String,
     pub server_name: String,
     pub server_version: String,
@@ -104,6 +106,14 @@ impl LibraryState {
 
     pub fn settings(&self) -> &LibrarySettings {
         &self.settings
+    }
+
+    pub(crate) async fn permissions(
+        &self,
+        transaction: &DatabaseTransaction,
+        caller: &Caller,
+    ) -> InterfaceResult<Vec<String>> {
+        self.caller_policy.permissions(transaction, caller).await
     }
 
     pub async fn resolve_caller(
