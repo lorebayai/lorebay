@@ -6,10 +6,12 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_core::read_namespace;
+use lorebay_problem::ProblemDocument;
 use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use url::Url;
+use utoipa::{IntoParams, ToSchema};
 
 use crate::AuthState;
 use crate::domain::authorization::{
@@ -20,15 +22,29 @@ use crate::domain::caller::VerifiedCaller;
 use crate::oauth::no_store_headers;
 use crate::problem::{AuthProblem, field_problem, not_found_problem, read_json};
 
-#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, IntoParams, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[into_params(parameter_in = Query)]
 pub(crate) struct AuthorizationRequest {
+    /// The registered client ID.
     client_id: String,
+    /// A redirect URI registered for the client.
     redirect_uri: String,
+    /// The response type, `code`.
     response_type: String,
+    /// The unpadded base64url-encoded SHA-256 proof key challenge.
+    #[param(required = true)]
+    #[schema(required = true, nullable = false)]
     code_challenge: Option<String>,
+    /// The proof key challenge method, `S256`.
+    #[param(required = true)]
+    #[schema(required = true, nullable = false)]
     code_challenge_method: Option<String>,
+    /// The client value to send back in the redirect.
     state: Option<String>,
+    /// The namespace's MCP address or the server's bare MCP address, which resolves to the live bootstrap org.
+    #[param(required = true)]
+    #[schema(required = true, nullable = false)]
     resource: Option<String>,
 }
 
@@ -131,6 +147,22 @@ pub(crate) async fn decide(
         .into_response())
 }
 
+#[utoipa::path(
+    get,
+    path = "/v1/me/sign-in-requests/authorize",
+    operation_id = "get_sign_in_request",
+    params(AuthorizationRequest),
+    responses(
+        (status = 200, body = SignInRequestResponse),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic, including malformed or unresolvable authorization parameters", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+    ),
+    extensions(("x-internal" = json!(true))),
+)]
 pub(crate) async fn get_sign_in_request(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
@@ -154,6 +186,30 @@ pub(crate) async fn get_sign_in_request(
         .into_response())
 }
 
+#[utoipa::path(
+    post,
+    path = "/v1/namespaces/{namespace}/sign-ins",
+    operation_id = "create_sign_in",
+    description = "The resource must resolve to the namespace in the path.",
+    params(("namespace" = String, Path, description = "The namespace's slug")),
+    request_body = SignInDecisionRequest,
+    responses(
+        (status = 200, description = "Sign-in canceled", body = SignInDecisionResponse),
+        (status = 201, description = "Sign-in authorized", body = SignInDecisionResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+    ),
+    extensions(("x-internal" = json!(true))),
+)]
 pub(crate) async fn create_sign_in(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
@@ -230,29 +286,31 @@ fn invalid_parameter(field: &str) -> AuthProblem {
     field_problem(field, "invalid", "Invalid authorization parameter.").into()
 }
 
-#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct SignInDecisionRequest {
     request: AuthorizationRequest,
     decision: SignInDecision,
+    /// Whether the agent posts. A boolean is required for `connect`.
     posts: Option<bool>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 enum SignInDecision {
     Cancel,
     Connect,
 }
 
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct SignInDecisionResponse {
     outcome: &'static str,
+    #[schema(value_type = String)]
     redirect: Secret<String>,
 }
 
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct SignInRequestResponse {
     kind: &'static str,
@@ -261,31 +319,33 @@ struct SignInRequestResponse {
     tenant: TenantResponse,
     read_only: bool,
     posts: bool,
+    #[schema(required = true)]
     posts_set_by: Option<&'static str>,
 }
 
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct ToolResponse {
     name: String,
     vendor: VendorResponse,
 }
 
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct VendorResponse {
     name: String,
     strength: &'static str,
 }
 
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[schema(as = SignInPersonResponse)]
 struct PersonResponse {
     id: String,
     name: String,
 }
 
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct TenantResponse {
     id: String,

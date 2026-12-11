@@ -8,6 +8,14 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- With the `serve` role, `GET /openapi.json` on Internal serves the full
+  OpenAPI document merged from the Web API and auth documents. While
+  `api_reference` is released, `GET <api base>/v1/openapi.json` on Public
+  and `GET /v1/openapi.json` on Internal serve the public document, which
+  omits Internal-only operations and unused schemas. These routes need no
+  credentials. Each operation lists its problem codes. Operations with catalog
+  entries use their catalog names as `operationId`, with a step suffix for
+  subsequent routes such as `upload_file_content` and `create_cli_sign_in_decide`.
 - `GET /v1/namespaces/<namespace>/inbox/counts` reads unread counts for
   browser sessions on Internal, behind `web_api` and `inbox`, including
   account updates and space removals while excluding inaccessible spaces.
@@ -126,6 +134,9 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** File content uses authenticated namespace upload and content
   routes under the API base; `/files/{location}` and the server's signed URL
   lifetime, upload size, concurrency and idle-timeout settings are removed.
+- **Breaking:** `DELETE /v1/spaces/<space>/tasks/<task>/files/<key>` is
+  removed. The server no longer reserves `/v1/spaces` or serves any built-in
+  route under it.
 - **Breaking:** the device authorization answer names
   `<web base>/sign-in/code` and `…?code=<user code>`, the app's code page;
   `lorebayd` serves no device verification page.
@@ -421,6 +432,16 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- `lorebay_web_api::openapi()` and `lorebay_auth::openapi()` return the
+  crates' OpenAPI documents with a bearer security scheme. Hosts can use
+  `lorebay_http::set_openapi_bearer_auth` to apply the same document default.
+- **Breaking:** `lorebay_web_api::WebApiError` removes the variants
+  `InvalidBody`, `InvalidPath`, `InvalidQuery`, `PayloadTooLarge`,
+  `SpaceMemberAlreadyExists`, `SpaceMemberNotFound` and `UserNotFound`.
+  It also removes `From` implementations for Core's `AgentFileError`,
+  `KnowledgeError`, `KnowledgeInputError`, `PersonRequestError`,
+  `SpaceAccessError`, `SpaceError`, `SpaceInputError`, `TaskAccessError`,
+  `TaskChangeError` and `TaskError`.
 - **Breaking:** `lorebay-server` defaults the Core surfaces
   `sign_in_security`, `account_deletion`, `appearance`,
   `single_key_shortcuts`, `notifications`, `unsubscribe`, `inbox`, `live`
@@ -1294,7 +1315,7 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** `lorebay-http`: the Web API contract layer: `Page`, `PageQuery`,
   `ApiTime`, `ProblemResponse` with the router's codes and `apply_problems`,
   `apply_limits` with `RouteLimits`, `apply_listener` with `ClientIp`, and
-  `public_openapi`/`openapi_route`. Nothing mounts them yet. `Config` gains
+  `public_openapi` and `openapi_route`. `Config` gains
   `trusted_proxies` (`http.trusted_proxies`); build it with `Config::builder()`
   or `Default`.
 - `lorebay-http`: idempotency records (`idempotency_layer`, `IdempotencyKey`,

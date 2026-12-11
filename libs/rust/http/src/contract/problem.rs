@@ -221,7 +221,7 @@ pub fn server_timeout() -> Problem {
     Problem::builder().code(SERVER_TIMEOUT).detail("").build()
 }
 
-// TODO(#349): every router renders its problems here, and the old problem bodies go.
+// TODO(#359): every router renders its problems here, and the old problem bodies go.
 /// Renders every `ProblemResponse` a route of `router` answers as a problem document.
 pub fn apply_problems<S: Clone + Send + Sync + 'static>(
     router: Router<S>,

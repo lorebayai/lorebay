@@ -61,7 +61,7 @@ pub enum CursorError {
     OtherBinding,
 }
 
-// TODO(#349): list routes adopt this codec, and `encode_cursor`/`decode_cursor` go.
+// TODO(#359): one cursor codec stays; delete the other.
 /// Encodes a keyset position for the given list, caller, and version.
 pub fn encode_keyset_cursor(binding: &CursorBinding, position: &KeysetPosition) -> String {
     let version = binding.version;

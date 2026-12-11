@@ -5,6 +5,8 @@ use lorebay_http::idempotency_layer;
 
 use crate::AuthState;
 
+pub use openapi::openapi;
+
 pub fn routes<S>() -> Router<S>
 where
     AuthState: FromRef<S>,
@@ -83,6 +85,7 @@ where
 mod agents;
 mod authorization;
 mod device_sign_in;
+mod openapi;
 mod people;
 mod person_sign_in;
 mod sessions;

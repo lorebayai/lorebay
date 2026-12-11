@@ -21,7 +21,7 @@ mod read;
 
 pub(crate) use accept::{Acceptance, Joined, accept_setup_link};
 pub use issue::{create_setup_link, setup_link_address};
-pub(crate) use read::read_by_code;
+pub(crate) use read::{SetupLinkView, read_by_code};
 
 pub const SETUP_LINK_LIFETIME: Duration = Duration::from_secs(72 * 3600);
 

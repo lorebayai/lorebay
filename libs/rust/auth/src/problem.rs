@@ -20,6 +20,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use typed_builder::TypedBuilder;
 use url::Position;
+use utoipa::ToSchema;
 
 use crate::domain::access::AccessError;
 use crate::domain::authorization::AuthorizationError;
@@ -549,14 +550,16 @@ struct AuthProblemInner {
     suggestion: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-struct AuthProblemBody {
+pub(crate) struct AuthProblemBody {
     #[serde(flatten)]
     document: ProblemDocument,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
     retry_at: Option<ApiTime>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
     suggestion: Option<String>,
 }
 

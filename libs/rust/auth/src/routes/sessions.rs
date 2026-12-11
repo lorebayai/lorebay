@@ -7,10 +7,12 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use lorebay_core::CallerError;
 use lorebay_http::{ApiTime, ClientIp, malformed};
+use lorebay_problem::ProblemDocument;
 use lorebay_types::Secret;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
 
 use crate::AuthState;
 use crate::caller::bearer;
@@ -19,41 +21,51 @@ use crate::domain::session::{
 };
 use crate::hosted::{DeviceHeaders, HostedSessionError, start_hosted_session};
 use crate::oauth::no_store_headers;
-use crate::problem::{AuthProblem, field_problem, internal_problem, read_json, require_non_empty};
+use crate::problem::{
+    AuthProblem, AuthProblemBody, field_problem, internal_problem, read_json, require_non_empty,
+};
 
 const CLIENT_AGENT_HEADER: &str = "Lorebay-Client-Agent";
 const DEVICE_HEADER: &str = "Lorebay-Device";
 const HOSTED_METHOD: &str = "hosted";
 const PASSWORD_METHOD: &str = "password";
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, ToSchema)]
 pub(crate) struct CreateSessionRequest {
     #[serde(flatten)]
     extra: BTreeMap<String, Value>,
+    /// Nonempty username required for password sign-in.
     #[serde(default, deserialize_with = "present_field")]
+    #[schema(value_type = Option<String>, nullable = false, min_length = 1)]
     login: Option<Value>,
+    /// The sign-in method, either `password` or `hosted`.
     method: String,
+    /// Nonempty password required for password sign-in.
     #[serde(default, deserialize_with = "present_field")]
+    #[schema(value_type = Option<String>, nullable = false, min_length = 1)]
     password: Option<Secret<Value>>,
 }
 
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct CreateSessionResponse {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, nullable = false)]
     access_token: Option<Secret<String>>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
     expires_at: Option<ApiTime>,
     outcome: &'static str,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, nullable = false)]
     refresh_token: Option<Secret<String>>,
     session: SessionSummary,
 }
 
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct SessionSummary {
     id: String,
@@ -94,6 +106,37 @@ impl From<HostedSessionError> for AuthProblem {
     }
 }
 
+#[utoipa::path(
+    post,
+    path = "/v1/me/sessions",
+    operation_id = "create_session",
+    security((), ("bearer" = [])),
+    params(
+        ("Lorebay-Device" = String, Header, description = "One 256-bit device identifier encoded as unpadded base64url"),
+        ("Lorebay-Client-Agent" = Option<String>, Header, nullable = false, description = "Client user-agent information"),
+    ),
+    request_body(
+        content = CreateSessionRequest,
+        description = "For method password, use anonymous authentication and supply login and password. For method hosted, supply the bearer token from the outside identity provider in Authorization and omit login and password. Send only the fields for the selected method.",
+    ),
+    responses(
+        (status = 200, description = "Existing hosted session. The response omits access_token, refresh_token, and expires_at.", body = CreateSessionResponse),
+        (status = 201, description = "New session. Password sign-in includes access_token, refresh_token, and expires_at. Hosted sign-in omits them.", body = CreateSessionResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; session.ended; sign_in.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "sign_up.not_allowed; sign_up.provider_email_unverified", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 429, description = "sign_in.locked. retry_at gives the time password sign-in can be retried.", body = AuthProblemBody, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds before retrying"))
+        ),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json"),
+    ),
+    extensions(("x-internal" = json!(true))),
+)]
 pub(crate) async fn create(
     State(state): State<AuthState>,
     Extension(ClientIp(address)): Extension<ClientIp>,

@@ -241,7 +241,7 @@ async fn assert_checkpoint_hint(
     assert_eq!(error["code"], "task.state_invalid");
     assert_eq!(error["message"], expected_message);
     assert_eq!(
-        tasks::scratchpad(server, person, task["key"].as_str().unwrap()).await,
+        tasks::outline(server, person, task["key"].as_str().unwrap()).await,
         json!([])
     );
 }
