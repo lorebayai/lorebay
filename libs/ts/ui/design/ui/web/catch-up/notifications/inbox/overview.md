@@ -6,6 +6,10 @@ Its states, in [the wireframes](wireframes.md):
 
 - [Inbox, the All tab](wireframes.md#inbox-the-all-tab)
 - [Phone, the Inbox's All tab](wireframes.md#phone-the-inboxs-all-tab)
+- [Filters with long names and many values](wireframes.md#filters-with-long-names-and-many-values)
+- [More of a list](wireframes.md#more-of-a-list)
+- [Changes without an answer](wireframes.md#changes-without-an-answer)
+- [Taking a decision back](wireframes.md#taking-a-decision-back)
 - [Your agent's product request](wireframes.md#your-agents-product-request)
 - [Your agent's product request that makes something](wireframes.md#your-agents-product-request-that-makes-something)
 - [Your agent's product request on hold](wireframes.md#your-agents-product-request-on-hold)

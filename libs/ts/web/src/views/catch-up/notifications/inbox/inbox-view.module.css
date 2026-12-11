@@ -55,6 +55,10 @@
   white-space: nowrap;
 }
 
+.effects {
+  --consequence-list-count-columns: minmax(0, 1fr);
+}
+
 .failedWrites > div {
   flex: 1;
 }

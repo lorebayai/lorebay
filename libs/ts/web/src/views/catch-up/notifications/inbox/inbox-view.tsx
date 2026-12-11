@@ -1,6 +1,5 @@
 "use client";
 
-import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
 import { Button } from "@lorebay/ui/button";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { EmptyState } from "@lorebay/ui/empty-state";
@@ -69,6 +68,7 @@ import {
 import { InboxPane } from "./inbox-pane";
 import { InboxRecord, receiptOf } from "./inbox-record";
 import { LoadingActivity, LoadingPane, LoadingRows } from "./state-view";
+import { TakeBackDialog } from "./take-back-dialog";
 import { WaitingList } from "./waiting-list";
 import css from "./inbox-view.module.css";
 
@@ -1477,22 +1477,16 @@ function InboxContent(projection: InboxViewProps) {
         selection={showEffects ? effects : undefined}
       >
         {(source, presence) => (
-          <ConfirmDialog
+          <TakeBackDialog
             {...presence}
-            presentation={effectsPresentation}
-            title="Take back your decision?"
-            description={source.receipt?.effect}
-            confirmLabel="Take it back"
-            cancelLabel="Cancel"
+            phone={phone}
+            effects={source.receipt?.effect ? [source.receipt.effect] : []}
             onConfirm={() => {
-              if (!presence.open) return;
               if (effectsTarget?.activity === source) effectsTarget.confirm();
               else takeBack(source)?.();
               closeEffects();
             }}
-            onOpenChange={(open) => {
-              if (!open) closeEffects();
-            }}
+            onClose={closeEffects}
             onOpenChangeComplete={(open) => {
               presence.onOpenChangeComplete(open);
               if (!open) setClosingEffects(false);

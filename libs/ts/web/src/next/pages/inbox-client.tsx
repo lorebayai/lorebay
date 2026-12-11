@@ -1,8 +1,7 @@
 "use client";
 
-import { Button } from "@lorebay/ui/button";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
-import { Notice } from "@lorebay/ui/notice";
+import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { useRouter } from "next/navigation";
 import {
   useEffect,
@@ -28,7 +27,6 @@ import {
   newIdempotencyKey,
   type ActionResult,
 } from "../../shell/action-result";
-import { ActionDialog } from "../../shell/dialog-parts";
 import type { NotificationGroup } from "../../slots";
 import { useAppNavigate } from "../../shell/navigation";
 import { routeIsVisible } from "../../shell/route-navigation";
@@ -39,6 +37,7 @@ import type {
   InboxSubject,
 } from "../../views/catch-up/notifications/inbox/inbox-model";
 import { InboxView } from "../../views/catch-up/notifications/inbox/inbox-view";
+import { TakeBackDialog } from "../../views/catch-up/notifications/inbox/take-back-dialog";
 import {
   ageText,
   type DecisionDetails,
@@ -305,6 +304,7 @@ type Preview = {
   space: Extract<InboxIntent, { kind: "not-me" }>["space"];
   row: string;
   items: unknown[];
+  changed?: boolean;
 };
 
 export function InboxClient({
@@ -1120,7 +1120,7 @@ export function InboxClient({
   }
 
   function reverse(
-    next: Omit<Preview, "items">,
+    next: Omit<Preview, "items" | "changed">,
     phase: "preview" | "confirm" | "hold" | "undo",
     items?: unknown[],
   ) {
@@ -1130,7 +1130,12 @@ export function InboxClient({
       row,
       (result) => {
         if (result.kind === "preview" || result.kind === "preview-changed") {
-          if (result.items) setPreview({ ...next, items: result.items });
+          if (result.items)
+            setPreview({
+              ...next,
+              items: result.items,
+              changed: result.kind === "preview-changed",
+            });
           else {
             setPreview(undefined);
             void reverse(next, "preview");
@@ -1553,6 +1558,18 @@ export function InboxClient({
           samePayload(intent.preview, preview.items),
       )
     : undefined;
+  let reversalOutcome: WriteOutcome | undefined;
+  if (preview && !sendingPreview) {
+    const refusal = errorRows[preview.row];
+    if (failedReversal)
+      reversalOutcome = { kind: "failed", message: failedReversal.detail };
+    else if (refusal) reversalOutcome = { kind: "refused", message: refusal };
+    else if (preview.changed)
+      reversalOutcome = {
+        kind: "refused",
+        message: "What this undoes changed. Review it and take it back again.",
+      };
+  }
   const restart = () => {
     void refresh(query, !windowState.matches);
   };
@@ -1613,66 +1630,26 @@ export function InboxClient({
       ? {
           id: preview.row,
           content: (
-            <ActionDialog
-              title="What taking it back changes"
-              backLabel="Back to Inbox"
+            <TakeBackDialog
+              effects={preview.items.filter((item) => typeof item === "string")}
               phone={phone}
+              pending={sendingPreview}
+              outcome={reversalOutcome}
+              onConfirm={() => {
+                if (failedReversal) {
+                  retryWrite(failedReversal.accepted);
+                  return;
+                }
+                setSendingPreview(true);
+                void reverse(preview, "confirm", preview.items).finally(() => {
+                  setSendingPreview(false);
+                });
+              }}
               onClose={() => {
                 setPreview(undefined);
                 clearRefusal(preview.row);
               }}
-              actions={
-                <>
-                  <Button
-                    onClick={() => {
-                      setPreview(undefined);
-                      clearRefusal(preview.row);
-                    }}
-                  >
-                    Cancel
-                  </Button>
-                  {failedReversal ? (
-                    <Button
-                      variant="primary"
-                      loading={sendingPreview}
-                      onClick={() => {
-                        retryWrite(failedReversal.accepted);
-                      }}
-                    >
-                      Try again
-                    </Button>
-                  ) : (
-                    <Button
-                      variant="primary"
-                      loading={sendingPreview}
-                      loadingLabel="Taking it back…"
-                      onClick={() => {
-                        if (sendingPreview) return;
-                        setSendingPreview(true);
-                        void reverse(preview, "confirm", preview.items).finally(
-                          () => {
-                            setSendingPreview(false);
-                          },
-                        );
-                      }}
-                    >
-                      Take it back
-                    </Button>
-                  )}
-                </>
-              }
-            >
-              {(failedReversal?.detail ?? errorRows[preview.row]) && (
-                <Notice tone="danger" role="alert">
-                  {failedReversal?.detail ?? errorRows[preview.row]}
-                </Notice>
-              )}
-              <ul>
-                {preview.items.flatMap((item, index) =>
-                  typeof item === "string" ? [<li key={index}>{item}</li>] : [],
-                )}
-              </ul>
-            </ActionDialog>
+            />
           ),
         }
       : undefined;
