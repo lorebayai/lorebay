@@ -15,11 +15,16 @@ import {
   MyAgentsView,
   type MyAgentsViewProps,
 } from "../views/agents/my-agents/my-agents-view";
-import type {
-  AgentActions,
-  AgentDecision,
-  AgentOrder,
-  AgentRecord,
+import {
+  agentToolFilterValue,
+  groupFor,
+  groups,
+  matchingAgents,
+  sortAgents,
+  type AgentActions,
+  type AgentDecision,
+  type AgentOrder,
+  type AgentRecord,
 } from "../views/agents/my-agents/model";
 import type { DisconnectSubject } from "../views/agents/disconnect/disconnect-dialog";
 import type { ToolConnection } from "../views/agents/join-prompt/join-view";
@@ -104,6 +109,16 @@ type StoryProps = {
   myAgentsBand?: ReactNode;
   myAgentsSetupLine?: ReactNode;
   agentRefusalEnd?: Readonly<Record<string, ReactNode>>;
+  widgets?: Pick<
+    MyAgentsViewProps,
+    "agentSpend" | "connectedTools" | "returnedAndFailed"
+  >;
+  /** Serves the roster in pages: the rows loaded so far, and what comes next. */
+  paged?: {
+    loaded: number;
+    next: "more" | "failed" | "end";
+    filters?: MyAgentsViewProps["filters"];
+  };
 };
 type Selection = MyAgentsViewProps["selection"];
 type History = NonNullable<MyAgentsViewProps["history"]>[number];
@@ -140,7 +155,7 @@ function startingSelection(
     ].includes(mode)
   )
     return { kind: "join" };
-  if (["default", "waiting", "answer-held"].includes(mode))
+  if (["default", "waiting", "own-page", "answer-held"].includes(mode))
     return { kind: "request", id: launchRequestId };
   return null;
 }
@@ -268,6 +283,54 @@ function disconnectSubject(
   };
 }
 
+function tally(values: readonly string[], value: string) {
+  return values.filter((item) => item === value).length;
+}
+
+/** Counts only status and tool, as the server does. */
+function pagedFilters(
+  records: readonly AgentRecord[],
+): NonNullable<MyAgentsViewProps["page"]>["filters"] {
+  const statuses = records.map(({ status }) => groupFor(status)?.key ?? "");
+  const tools = records.map(agentToolFilterValue);
+  return [
+    {
+      id: "status",
+      label: "Status",
+      options: groups.map(({ key }) => ({
+        value: key,
+        label: key,
+        count: tally(statuses, key),
+      })),
+    },
+    {
+      id: "space",
+      label: "Space",
+      options: agentSpaces.map(({ id, name }) => ({ value: id, label: name })),
+    },
+    {
+      id: "tool",
+      label: "Tool",
+      options: [
+        ...new Map(
+          records.map((record) => [
+            agentToolFilterValue(record),
+            record.vendor,
+          ]),
+        ),
+      ].map(([value, label]) => ({ value, label, count: tally(tools, value) })),
+    },
+    {
+      id: "connection",
+      label: "Connection",
+      options: [
+        { value: "live", label: "Connected" },
+        { value: "expired", label: "Needs sign-in" },
+      ],
+    },
+  ];
+}
+
 const phoneLayout = "(width <= 640px)";
 
 function subscribePhone(onChange: () => void) {
@@ -324,6 +387,8 @@ export function PeopleAgentsStory({
   myAgentsBand,
   myAgentsSetupLine,
   agentRefusalEnd,
+  widgets,
+  paged,
 }: StoryProps) {
   const webBase = useContext(FrameWebBase);
   const routedFrame = useRoutedSpaceFrame();
@@ -372,8 +437,14 @@ export function PeopleAgentsStory({
   const [search, setSearch] = useState(
     mode === "no-match" ? "Unlisted agent" : "",
   );
-  const [filters, setFilters] = useState<FilterSelections>({});
+  const [filters, setFilters] = useState<FilterSelections>(
+    paged?.filters ?? {},
+  );
   const [order, setOrder] = useState<AgentOrder>("attention");
+  const [loaded, setLoaded] = useState(paged?.loaded ?? 0);
+  const [next, setNext] = useState<"more" | "loading" | "failed" | "end">(
+    paged?.next ?? "end",
+  );
   const [state, setState] = useState<MyAgentsViewProps["state"]>(
     mode === "offline" ||
       mode === "offline-cached" ||
@@ -451,6 +522,12 @@ export function PeopleAgentsStory({
       ? personalAgentRoster(personalScope)
       : [];
   const activeRecords = ownsOrganization ? records : personalRecords;
+  const pagedRecords =
+    paged &&
+    sortAgents(matchingAgents(activeRecords, filters, search), order).slice(
+      0,
+      loaded,
+    );
   const inPersonalSample =
     !ownsOrganization && (personalOnly || personalRecords.length > 0);
   const personalSpaces = personalScope.listed
@@ -888,7 +965,27 @@ export function PeopleAgentsStory({
       }
 
       phone={phone}
-      records={activeRecords}
+      records={pagedRecords ?? activeRecords}
+      page={
+        pagedRecords && {
+          total: activeRecords.length,
+          filters: pagedFilters(activeRecords),
+          continuation:
+            next === "end"
+              ? { kind: "end" }
+              : {
+                  kind: next,
+                  onLoadMore: () => {
+                    setNext("loading");
+                    setTimeout(() => {
+                      setLoaded(activeRecords.length);
+                      setNext("end");
+                    }, 800);
+                  },
+                },
+        }
+      }
+      {...widgets}
       sponsoredCount={activeRecords.length}
       navigation={sampleNavigation(me.frame, mountedFrame.onNavigate, canWrite)}
       namespaceKind={ownsOrganization ? "org" : "personal"}

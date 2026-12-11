@@ -442,6 +442,21 @@ export function rosterSample(mode: string): AgentRecord[] {
       },
       ...records.filter(({ id }) => id !== tern.id),
     ];
+  if (mode === "own-page")
+    return records.map((item) =>
+      item.id === larkRecord.id
+        ? {
+            ...item,
+            line: "Can the launch note go to every customer?",
+            request: {
+              ...larkRecord.request,
+              kind: "Approval",
+              question: "Can the launch note go to every customer?",
+              options: undefined,
+            },
+          }
+        : item,
+    );
   if (mode === "closing")
     return records.map((item) =>
       item.id === moss.id

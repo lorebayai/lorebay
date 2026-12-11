@@ -9,6 +9,10 @@ import {
   useStandaloneAgentAnswerWorld,
   type AgentAnswerSubject,
 } from "../../../sample/story-session";
+import {
+  emptyMyAgentsWidgets,
+  myAgentsWidgets,
+} from "../../../sample/my-agents-band";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, waitFor, within } from "storybook/test";
 import { PeopleAgentsStory } from "../../../sample/people-agents-story";
@@ -128,6 +132,14 @@ export const WaitingOnYouPhone: Story = {
   ...story("waiting", true),
   name: "Waiting on you on a phone",
 };
+export const RequestOnItsOwnPage: Story = {
+  ...story("own-page"),
+  name: "Request on its own page",
+};
+export const RequestOnItsOwnPagePhone: Story = {
+  ...story("own-page", true),
+  name: "Request on its own page on a phone",
+};
 export const FailedAgent: Story = { ...story("failed"), name: "Failed agent" };
 export const FailedAgentPhone: Story = {
   ...story("failed", true),
@@ -214,6 +226,66 @@ export const WorstCasePhone: Story = {
   ...story("worst-case", true),
   name: "Worst case on a phone",
 };
+function pagedStory(
+  paged: NonNullable<Story["args"]>["paged"],
+  phone = false,
+): Story {
+  const base = story("worst-case", phone);
+  return { ...base, args: { mode: "worst-case", phone, paged } };
+}
+
+const endOfMatches = {
+  loaded: 40,
+  next: "end",
+  filters: { status: ["Working"] },
+} as const;
+
+export const MoreAgents: Story = {
+  ...pagedStory({ loaded: 8, next: "more" }),
+  name: "More agents to load",
+};
+export const MoreAgentsPhone: Story = {
+  ...pagedStory({ loaded: 8, next: "more" }, true),
+  name: "More agents to load on a phone",
+};
+export const MoreAgentsFailed: Story = {
+  ...pagedStory({ loaded: 8, next: "failed" }),
+  name: "More agents couldn’t load",
+};
+export const MoreAgentsFailedPhone: Story = {
+  ...pagedStory({ loaded: 8, next: "failed" }, true),
+  name: "More agents couldn’t load on a phone",
+};
+export const EndOfMatches: Story = {
+  ...pagedStory(endOfMatches),
+  name: "End of the matching agents",
+};
+export const EndOfMatchesPhone: Story = {
+  ...pagedStory(endOfMatches, true),
+  name: "End of the matching agents on a phone",
+};
+
+export const WidgetBand: Story = {
+  ...story("list"),
+  name: "Widget band",
+  args: { mode: "list", widgets: myAgentsWidgets },
+};
+export const WidgetBandPhone: Story = {
+  ...story("list", true),
+  name: "Widget band on a phone",
+  args: { mode: "list", phone: true, widgets: myAgentsWidgets },
+};
+export const WidgetBandEmpty: Story = {
+  ...story("no-agents"),
+  name: "Widget band with nothing reported",
+  args: { mode: "no-agents", widgets: emptyMyAgentsWidgets },
+};
+export const WidgetBandEmptyPhone: Story = {
+  ...story("no-agents", true),
+  name: "Widget band with nothing reported on a phone",
+  args: { mode: "no-agents", phone: true, widgets: emptyMyAgentsWidgets },
+};
+
 export const Loading: Story = { ...story("loading"), name: "Loading" };
 export const LoadingPhone: Story = {
   ...story("loading", true),
