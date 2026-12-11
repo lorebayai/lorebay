@@ -21,6 +21,10 @@
   gap: var(--space-xs);
 }
 
+.question > figure {
+  margin-block-start: var(--space-xs);
+}
+
 .spread {
   display: flex;
   align-items: center;
@@ -45,39 +49,6 @@
   list-style: none;
   margin: 0;
   padding: 0;
-}
-
-.goalHealth {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-sm);
-}
-
-.goalHealth p {
-  margin: 0;
-  font: var(--type-body-sm);
-}
-
-.goalRing {
-  display: grid;
-  place-items: center;
-  flex: none;
-  inline-size: 64px;
-  block-size: 64px;
-  border-radius: var(--radius-full);
-  background: conic-gradient(
-    var(--color-success) var(--overview-goals-on),
-    var(--color-surface-tray) var(--overview-goals-on)
-  );
-}
-
-.goalRing::after {
-  inline-size: calc(100% - var(--space-sm));
-  block-size: calc(100% - var(--space-sm));
-  border-radius: var(--radius-full);
-  background: var(--color-surface-raised);
-  content: "";
 }
 
 .layoutActions {

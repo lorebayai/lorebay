@@ -1227,9 +1227,10 @@ here.
   options to group by goal or show the nearest deadline first. Empty sheets
   show three draft check marks and the applicable message, “No checks yet”
   or “Every check has evidence.”
-- **My goals and Goals.** S and phone lead with health counts. M and L
-  lead with a 64px proportion ring and its summary in words, then add
-  the agent or owner and any request waiting on the viewer. Order goals
+- **My goals and Goals.** My goals leads with health counts at S and on
+  phones, and with a 64px proportion ring and its summary in words at M
+  and L. Goals leads with the marked count strip at every size. M and L
+  add the agent or owner and any request waiting on the viewer. Order goals
   by worst health first, with an option to order by nearest deadline.
   Show up to three goals at S, five at M, and eight at L. On phones, show
   three in My goals and one in Goals. L adds eight weeks of health,
@@ -1335,9 +1336,11 @@ here.
 - **Waiting on people.** In a Space Overview, count every open request
   by verb. Keep the blocking count and the oldest wait below the split.
   M adds up to five recipients with their counts and five request rows.
-  L shows up to eight rows and the last 14 days of open requests by
-  age, with a table by day. Phone shows the total, blocking count and
-  oldest wait in words. Keep the reader first in both row orders.
+  L shows up to eight rows and open requests by age, with one bar per
+  day for the 14 days up to 13 days old, one bar, “14 days or more”, at
+  the old end, and a table of the same bars. Phone shows the total,
+  blocking count and oldest wait in words. Keep the reader first in both
+  row orders.
   Yours first orders the remaining requests by age. By person groups
   them alphabetically and orders requests within each group by age.
   Show Answer or Open only on the reader’s editable requests. Empty, it

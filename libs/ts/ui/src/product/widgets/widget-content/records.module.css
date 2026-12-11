@@ -1,3 +1,9 @@
+.goalsByHealth {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
 .goalList {
   display: grid;
   min-inline-size: 0;

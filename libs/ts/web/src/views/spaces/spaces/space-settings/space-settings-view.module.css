@@ -5,6 +5,12 @@
   max-inline-size: 75rem;
 }
 
+.advanced {
+  display: grid;
+  gap: var(--space-md);
+  min-inline-size: 0;
+}
+
 .editor {
   display: grid;
   gap: var(--space-md);

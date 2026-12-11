@@ -1,4 +1,5 @@
 export {
+  RequestAges,
   WaitingOnPeople,
   type WaitingOnPeopleOrder,
   type WaitingOnPeopleProps,

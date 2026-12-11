@@ -106,23 +106,17 @@
   min-inline-size: 0;
 }
 
-.loadingGrid {
-  display: grid;
-  gap: var(--space-md);
-  min-inline-size: 0;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: start;
+.loading[data-phone] {
+  gap: var(--space-sm);
 }
 
-.loadingColumn {
-  display: grid;
-  gap: var(--space-md);
-  min-inline-size: 0;
-  align-content: start;
+/* Room for the headline and, on a phone, for the counts above it. */
+.loading .intro {
+  padding-block-end: calc(1lh + var(--space-xs));
 }
 
-.loadingSummary {
-  inline-size: min(19rem, 85%);
+.loading[data-phone] .intro {
+  padding-block-end: calc(1lh + var(--space-lg) + 2 * var(--space-xs));
 }
 
 .loadingTrayTitle {
@@ -131,43 +125,13 @@
 }
 
 .loadingSheet {
-  --skeleton-block-height: var(--overview-loading-height, 168px);
+  --skeleton-block-height: 260px;
 }
 
-.loadingTray[data-section="goals"] {
-  --overview-loading-height: 178px;
+[data-section="waiting"] > .loadingSheet {
+  --skeleton-block-height: 345px;
 }
 
-.loadingTray[data-section="waiting"] {
-  --overview-loading-height: 266px;
-}
-
-.loadingTray:is([data-section="agents"], [data-section="knowledge"]) {
-  --overview-loading-height: 130px;
-}
-
-.loadingTray[data-section="results"] {
-  --overview-loading-height: 246px;
-}
-
-.loadingTray[data-section="feed"] {
-  --overview-loading-height: 182px;
-}
-
-.loadingGrid[data-phone] {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.loadingGrid[data-phone]
-  .loadingTray:is([data-section="goals"], [data-section="knowledge"]) {
-  --overview-loading-height: 190px;
-}
-
-.loadingGrid[data-phone]
-  .loadingTray:is([data-section="waiting"], [data-section="feed"]) {
-  --overview-loading-height: 214px;
-}
-
-.loadingGrid[data-phone] .loadingTray[data-section="agents"] {
-  --overview-loading-height: 140px;
+[data-section="agents"] > .loadingSheet {
+  --skeleton-block-height: 530px;
 }

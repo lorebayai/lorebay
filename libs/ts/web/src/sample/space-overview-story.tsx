@@ -764,6 +764,7 @@ function OverviewStory({
       q: record.question,
       who: authority.assigned,
       age: record.age,
+      minutes: record.minutes,
     }));
   const waitCount = pending.length;
   const verbCounts = countPeopleRequestVerbs(
@@ -1202,19 +1203,21 @@ function OverviewStory({
       type: "goals",
       day: overviewDay,
       spaces: [{ id: spaceId, name: title, href }],
-      goals: goalSet.map((goal) => ({
-        key: goal.key,
-        name: goal.title,
-        space: spaceId,
-        state: overviewGoalState(goal.status),
-        owner: goal.owner,
-        passed: goal.pips.filter((pip) => pip === "passed").length,
-        total: goal.pips.length,
-        checks: goal.pips.map((state) => ({
-          state: state === "claimed" ? "says" : state,
+      goals: goalSet
+        .filter(({ status }) => status !== "Achieved" && status !== "Dropped")
+        .map((goal) => ({
+          key: goal.key,
+          name: goal.title,
+          space: spaceId,
+          state: overviewGoalState(goal.status),
+          owner: goal.owner,
+          passed: goal.pips.filter((pip) => pip === "passed").length,
+          total: goal.pips.length,
+          checks: goal.pips.map((state) => ({
+            state: state === "claimed" ? "says" : state,
+          })),
+          reason: goal.detail.replace(/\b(Nov|Dec) (?=\d)/gu, "$1\u00a0"),
         })),
-        reason: goal.detail.replace(/\b(Nov|Dec) (?=\d)/gu, "$1\u00a0"),
-      })),
       create: mayAct
         ? routePath("goals", {
             namespace: world.org.slug,

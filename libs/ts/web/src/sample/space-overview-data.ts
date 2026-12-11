@@ -506,13 +506,17 @@ export function overviewOutcomes(
   });
 }
 
-export function overviewGoalState(status?: string) {
-  if (status === "Off track") return "off";
-  if (status === "At risk") return "risk";
-  if (status === "Achieved") return "achieved";
-  if (status === "Update missing") return "missing";
-  if (status === "Blocked goal") return "blocked";
-  return "on";
+const goalStates: Readonly<Partial<Record<string, string>>> = {
+  "Off track": "off",
+  "Blocked goal": "blocked",
+  "At risk": "risk",
+  "Update missing": "missing",
+  "On track": "on",
+  Proposed: "proposed",
+};
+
+export function overviewGoalState(health?: string) {
+  return (health && goalStates[health]) || "noagent";
 }
 
 export function overviewDeadlines(
