@@ -1,6 +1,6 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    blob, boolean, boolean_null, text, text_null, text_uniq, timestamp_with_time_zone,
+    blob, blob_null, boolean, boolean_null, text, text_null, text_uniq, timestamp_with_time_zone,
     timestamp_with_time_zone_null, uuid, uuid_null, uuid_uniq,
 };
 
@@ -51,6 +51,13 @@ impl MigrationTrait for Migration {
                 "refresh_token_history_expiry",
                 RefreshTokenHistory::Table,
                 [RefreshTokenHistory::ExpiresAt],
+            ))
+            .await?;
+        manager
+            .create_index(index(
+                "refresh_token_history_rotated_at",
+                RefreshTokenHistory::Table,
+                [RefreshTokenHistory::RotatedAt],
             ))
             .await?;
         Ok(())
@@ -167,6 +174,8 @@ fn refresh_token_history() -> TableCreateStatement {
         .col(uuid_null(RefreshTokenHistory::PersonSignInId))
         .col(uuid_null(RefreshTokenHistory::SessionId))
         .col(timestamp_with_time_zone(RefreshTokenHistory::ExpiresAt))
+        .col(timestamp_with_time_zone(RefreshTokenHistory::RotatedAt))
+        .col(blob_null(RefreshTokenHistory::EncryptedSuccessor))
         .check((
             "refresh_token_history_owner_check",
             only_one_owner(

@@ -5,13 +5,15 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use super::access::tenant_kind;
-use super::stored::stored_id;
+use super::stored::{stored_id, stored_time};
 use super::write::{PreparedWrite, finish_write};
 use crate::AuthState;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::device_sign_in_request::DeviceSignInRequestRepository;
 use crate::repository::oauth_code::OauthCodeRepository;
 use crate::repository::person_sign_in::PersonSignInRepository;
+use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
+use crate::repository::session::SessionRepository;
 use crate::repository::setup_link::SetupLinkRepository;
 
 #[derive(Debug, Error)]
@@ -44,27 +46,103 @@ pub async fn delete_org_tenant(
     Ok(())
 }
 
-pub(super) async fn delete_tenant_credentials(
+/// Deletes codes and refresh history for already-locked agent sign-in parents, then the parents.
+pub(super) async fn end_agent_sign_ins(
+    transaction: &DatabaseTransaction,
+    sign_in_ids: &[Uuid],
+) -> Result<u64, DbErr> {
+    if sign_in_ids.is_empty() {
+        return Ok(0);
+    }
+    OauthCodeRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_by_agent_sign_ins(sign_in_ids)
+        .await?;
+    RefreshTokenHistoryRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_by_agent_sign_ins(sign_in_ids)
+        .await?;
+    AgentSignInRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_by_ids(sign_in_ids)
+        .await
+}
+
+/// Deletes refresh history for already-locked person sign-in parents, then the parents.
+pub(super) async fn end_person_sign_ins(
+    transaction: &DatabaseTransaction,
+    sign_in_ids: &[Uuid],
+) -> Result<u64, DbErr> {
+    if sign_in_ids.is_empty() {
+        return Ok(0);
+    }
+    RefreshTokenHistoryRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_by_person_sign_ins(sign_in_ids)
+        .await?;
+    PersonSignInRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_by_ids(sign_in_ids)
+        .await
+}
+
+/// Locks a browser session FOR UPDATE, clears its refresh history, and marks it ended.
+pub(super) async fn end_browser_session(
+    transaction: &DatabaseTransaction,
+    session_id: Uuid,
+    now: i64,
+    reason: &str,
+) -> Result<bool, DbErr> {
+    let sessions = SessionRepository::builder().connection(transaction).build();
+    let Some(session) = sessions.lock_for_update(session_id).await? else {
+        return Ok(false);
+    };
+    if session.ended_at.is_some() {
+        return Ok(false);
+    }
+    RefreshTokenHistoryRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_by_sessions(&[session.id])
+        .await?;
+    let ended = sessions.end(session.id, stored_time(now)?, reason).await?;
+    Ok(ended > 0)
+}
+
+pub(super) async fn end_tenant_credentials(
     transaction: &DatabaseTransaction,
     tenant_id: Uuid,
     account_id: Option<Uuid>,
 ) -> Result<(), DbErr> {
-    DeviceSignInRequestRepository::builder()
+    let agent_ids = AgentSignInRepository::builder()
         .connection(transaction)
         .build()
-        .delete_in_tenant(tenant_id, account_id)
-        .await?;
+        .lock_in_tenant_for_update(tenant_id, account_id)
+        .await?
+        .into_iter()
+        .map(|row| row.id)
+        .collect::<Vec<_>>();
+    let person_ids = PersonSignInRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_in_tenant_for_update(tenant_id, account_id)
+        .await?
+        .into_iter()
+        .map(|row| row.id)
+        .collect::<Vec<_>>();
+    end_agent_sign_ins(transaction, &agent_ids).await?;
     OauthCodeRepository::builder()
         .connection(transaction)
         .build()
         .delete_in_tenant(tenant_id, account_id)
         .await?;
-    AgentSignInRepository::builder()
-        .connection(transaction)
-        .build()
-        .delete_in_tenant(tenant_id, account_id)
-        .await?;
-    PersonSignInRepository::builder()
+    end_person_sign_ins(transaction, &person_ids).await?;
+    DeviceSignInRequestRepository::builder()
         .connection(transaction)
         .build()
         .delete_in_tenant(tenant_id, account_id)
@@ -98,7 +176,7 @@ async fn prepare_org_deletion(
         })
         .await?;
     if let Some(stored) = stored_id(tenant_id) {
-        delete_tenant_credentials(transaction, stored, None).await?;
+        end_tenant_credentials(transaction, stored, None).await?;
     }
     Ok(PreparedWrite::from(outcome))
 }

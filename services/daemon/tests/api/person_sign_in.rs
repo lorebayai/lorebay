@@ -181,10 +181,11 @@ async fn refresh_person_sign_in_ends_person_sign_in_when_refresh_token_was_alrea
         .await;
     assert_eq!(response.status(), StatusCode::OK);
     let refreshed = response.json::<Value>().await.unwrap();
+    let old_refresh = tokens["refresh_token"].as_str().unwrap();
     let unknown = server.refresh("unknown-refresh-token").await;
-    let replay = server
-        .refresh(tokens["refresh_token"].as_str().unwrap())
-        .await;
+    assert_grace_refresh(&server, old_refresh, refreshed["refresh_token"].as_str().unwrap()).await;
+    age_rotated_at(&server, old_refresh).await;
+    let replay = server.refresh(old_refresh).await;
     assert_eq!(replay.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(replay.status(), unknown.status());
     assert_eq!(
@@ -676,16 +677,21 @@ async fn refresh_person_sign_in_ends_person_sign_in_when_older_replaced_refresh_
     let original = server.tokens().await;
     let independent = server.tokens().await;
     let mut tokens = original.clone();
-    for _ in 0..2 {
+    let mut first_successor = String::new();
+    for step in 0..2 {
         let response = server
             .refresh(tokens["refresh_token"].as_str().unwrap())
             .await;
         assert_eq!(response.status(), StatusCode::OK);
         tokens = response.json::<Value>().await.unwrap();
+        if step == 0 {
+            first_successor = tokens["refresh_token"].as_str().unwrap().to_owned();
+        }
     }
-    let replay = server
-        .refresh(original["refresh_token"].as_str().unwrap())
-        .await;
+    let old_refresh = original["refresh_token"].as_str().unwrap();
+    assert_grace_refresh(&server, old_refresh, &first_successor).await;
+    age_rotated_at(&server, old_refresh).await;
+    let replay = server.refresh(old_refresh).await;
     let unknown = server.refresh("unknown-token").await;
     assert_eq!(replay.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(
@@ -967,7 +973,62 @@ async fn refresh_session_ok(server: &Server, refresh_token: &str, session_id: &s
     data
 }
 
+async fn age_rotated_at(server: &Server, old_refresh: &str) {
+    server
+        .set_timestamp_by_hash(
+            ("refresh_token_history", "token_hash", "rotated_at"),
+            old_refresh,
+            (Utc::now() - TimeDelta::seconds(15)).fixed_offset(),
+        )
+        .await;
+}
+
+async fn assert_grace_refresh(server: &Server, old_refresh: &str, expected_successor: &str) {
+    let grace = server.refresh(old_refresh).await;
+    assert_eq!(grace.status(), StatusCode::OK);
+    assert_eq!(
+        grace.json::<Value>().await.unwrap()["refresh_token"],
+        expected_successor
+    );
+}
+
 async fn assert_browser_refresh_s2(server: &Server, first: &Value) -> Value {
+    assert_browser_refresh_grace_and_late(server, first).await;
+
+    let second = create_password_session_ok(server, DEVICE_A).await;
+    let second_id = second["session"]["id"].as_str().unwrap();
+    let s2_r1 = second["refresh_token"].as_str().unwrap();
+    let s2_t1 = refresh_session_ok(server, s2_r1, second_id).await;
+    let s2_t2 = assert_namespaced_browser_replay_preserves_session(
+        server,
+        s2_r1,
+        s2_t1["refresh_token"].as_str().unwrap(),
+        second_id,
+    )
+    .await;
+    let s2_r3 = s2_t2["refresh_token"].as_str().unwrap();
+    assert_eq!(
+        server.refresh_oauth("lorebay-cli", s2_r1).await.status(),
+        StatusCode::BAD_REQUEST
+    );
+    let s2_t3 = refresh_session_ok(server, s2_r3, second_id).await;
+    age_rotated_at(server, s2_r1).await;
+    assert_oauth_replay_ends_session(server, s2_r1, s2_t3["refresh_token"].as_str().unwrap())
+        .await;
+
+    let third = create_password_session_ok(server, DEVICE_A).await;
+    let third_id = third["session"]["id"].as_str().unwrap();
+    let s3_r1 = third["refresh_token"].as_str().unwrap();
+    let oauth_current = server.refresh_oauth("lorebay-cli", s3_r1).await;
+    assert_eq!(oauth_current.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        oauth_current.json::<Value>().await.unwrap()["error"],
+        "invalid_grant"
+    );
+    refresh_session_ok(server, s3_r1, third_id).await
+}
+
+async fn assert_browser_refresh_grace_and_late(server: &Server, first: &Value) {
     let first_id = first["session"]["id"].as_str().unwrap();
     let r1 = first["refresh_token"].as_str().unwrap();
     assert_problem(
@@ -987,6 +1048,10 @@ async fn assert_browser_refresh_s2(server: &Server, first: &Value) -> Value {
     let r2 = t1["refresh_token"].as_str().unwrap();
     let t2 = refresh_session_ok(server, r2, first_id).await;
     let r3 = t2["refresh_token"].as_str().unwrap();
+    let grace = internal_refresh(server, r1).await;
+    assert_eq!(grace.status(), StatusCode::OK);
+    assert_eq!(grace.json::<Value>().await.unwrap()["refresh_token"], r2);
+    age_rotated_at(server, r1).await;
     assert_problem(
         internal_refresh(server, r1).await,
         StatusCode::UNAUTHORIZED,
@@ -999,30 +1064,6 @@ async fn assert_browser_refresh_s2(server: &Server, first: &Value) -> Value {
         "auth.unauthorized",
     )
     .await;
-
-    let second = create_password_session_ok(server, DEVICE_A).await;
-    let second_id = second["session"]["id"].as_str().unwrap();
-    let s2_r1 = second["refresh_token"].as_str().unwrap();
-    let s2_t1 = refresh_session_ok(server, s2_r1, second_id).await;
-    let s2_t2 = assert_namespaced_browser_replay_preserves_session(
-        server,
-        s2_r1,
-        s2_t1["refresh_token"].as_str().unwrap(),
-        second_id,
-    )
-    .await;
-    assert_oauth_replay_ends_session(server, s2_r1, s2_t2["refresh_token"].as_str().unwrap()).await;
-
-    let third = create_password_session_ok(server, DEVICE_A).await;
-    let third_id = third["session"]["id"].as_str().unwrap();
-    let s3_r1 = third["refresh_token"].as_str().unwrap();
-    let oauth_current = server.refresh_oauth("lorebay-cli", s3_r1).await;
-    assert_eq!(oauth_current.status(), StatusCode::BAD_REQUEST);
-    assert_eq!(
-        oauth_current.json::<Value>().await.unwrap()["error"],
-        "invalid_grant"
-    );
-    refresh_session_ok(server, s3_r1, third_id).await
 }
 
 async fn assert_oauth_replay_ends_session(

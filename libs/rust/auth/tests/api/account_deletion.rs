@@ -3,22 +3,29 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use axum::http::{Method, StatusCode};
+use axum::extract::FromRequestParts;
+use axum::http::{Extensions, Method, Request, StatusCode};
 use chrono::{TimeDelta, Utc};
+use futures_util::future::BoxFuture;
 use lorebay_auth::{
     AccountDeletionError, AuthState, OutsideIdentity, ProfileChange, ProfileError,
-    TenantDeletionError, change_profile, delete_account, delete_org_tenant,
+    TenantDeletionError, VerifiedCaller, change_profile, delete_account, delete_org_tenant,
+    remove_expired_credentials,
 };
 use lorebay_core::{
-    CallerError, OperationWriteRecord, RecordRef, Refs, TenantError, TenantSlug, WriteOperation,
-    WriteScope, person_by_id, resolve_tenant_slug, tenants_by_id,
+    Allowance, Caller, CallerError, Entitlements, EntitlementsCapabilities, FreedBytes, NewSpace,
+    OperationWriteRecord, PageOptions, RecordRef, Refs, Refusal, RefusalKind, SpaceRole, StoreAsk,
+    TenantError, TenantSlug, WriteAsk, WriteOperation, WriteScope, add_space_member,
+    create_space_as_owner, list_space_members, person_by_id, resolve_tenant_slug, tenants_by_id,
 };
+use lorebay_http::{ListenerKind, TargetNamespace};
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
 use lorebay_types::{Parts, sha256_hex};
-use sea_orm::sea_query::{Alias, Expr, LockType, Query};
-use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseExecutor, DbBackend, TransactionTrait};
 use serde_json::{Value, json};
 use tokio::spawn;
+use tokio::task::JoinHandle;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -1438,4 +1445,335 @@ fn refresh(tokens: &Value) -> Result<&str> {
     tokens["refresh_token"]
         .as_str()
         .context("missing refresh_token")
+}
+
+#[derive(Debug)]
+struct RefuseRemovePerson;
+
+impl Entitlements for RefuseRemovePerson {
+    fn allow<'a>(
+        &'a self,
+        _transaction: &'a sea_orm::DatabaseTransaction,
+        ask: &'a WriteAsk<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        let refused = ask.operation == WriteOperation::RemovePerson;
+        Box::pin(async move {
+            if refused {
+                Ok(Allowance::Refused(
+                    Refusal::builder()
+                        .kind(RefusalKind::Rule)
+                        .code("test.remove_refused")
+                        .sentence("Removal refused by entitlements.")
+                        .build(),
+                ))
+            } else {
+                Ok(Allowance::Allowed)
+            }
+        })
+    }
+
+    fn audit_enabled<'a>(
+        &'a self,
+        _connection: &'a DatabaseExecutor<'a>,
+        _tenant_id: Uuid,
+        _at: chrono::DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+
+    fn capabilities(&self) -> EntitlementsCapabilities {
+        EntitlementsCapabilities::builder()
+            .limits_shown(false)
+            .operations(&[WriteOperation::RemovePerson][..])
+            .build()
+    }
+
+    fn check_store<'a>(
+        &'a self,
+        _transaction: &'a sea_orm::DatabaseTransaction,
+        _store: &'a StoreAsk<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        Box::pin(async { Ok(Allowance::Allowed) })
+    }
+
+    fn settle_store<'a>(
+        &'a self,
+        _transaction: &'a sea_orm::DatabaseTransaction,
+        _store_id: Uuid,
+        _size: Option<u64>,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn free_bytes<'a>(
+        &'a self,
+        _transaction: &'a sea_orm::DatabaseTransaction,
+        _freed: &'a [FreedBytes],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+async fn org_person_caller(state: &AuthState, bearer: &str, slug: &str) -> Result<Caller> {
+    let (mut parts, ()) = Request::builder()
+        .uri(format!("/namespaces/{slug}/people"))
+        .extension(ListenerKind::Internal)
+        .extension(TargetNamespace(slug.to_owned()))
+        .extension(Extensions::default())
+        .header("authorization", format!("Bearer {bearer}"))
+        .body(())?
+        .into_parts();
+    Ok(VerifiedCaller::from_request_parts(&mut parts, state)
+        .await
+        .map_err(|error| anyhow::anyhow!("caller rejected: {error:?}"))?
+        .library_caller())
+}
+
+fn jwt_sid(tokens: &Value) -> Result<Uuid> {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let payload = token(tokens)?
+        .split('.')
+        .nth(1)
+        .context("missing jwt payload")?;
+    let claims: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload)?)?;
+    Ok(Uuid::parse_str(
+        claims["sid"].as_str().context("missing sid")?,
+    )?)
+}
+
+async fn expire_oauth_code(state: &AuthState, code: &str) -> Result<()> {
+    let tx = state.database.begin_write().await?;
+    let when: chrono::DateTime<chrono::FixedOffset> = "1970-01-01T00:00:00+00:00".parse()?;
+    let res = tx
+        .execute(
+            Query::update()
+                .table(Alias::new("oauth_code"))
+                .value(Alias::new("expires_at"), when)
+                .and_where(Expr::col(Alias::new("code_hash")).eq(sha256_hex(code))),
+        )
+        .await?;
+    state.database.commit_write(tx).await?;
+    assert_eq!(res.rows_affected(), 1);
+    Ok(())
+}
+
+async fn setup_removal_interleaving(
+    db: &TestDatabase,
+) -> Result<(
+    AuthHarness,
+    Uuid,
+    AuthState,
+    Arc<Parts>,
+    UserCreds,
+    UserCreds,
+    Caller,
+    Uuid,
+)> {
+    let harness = AuthHarness::new(db).await?;
+    let org_a = past_org_id(1);
+    harness.create_org(org_a, "org-a").await?;
+    let (state, parts) = harness.apply_org(org_a, "org-a", &["alice", "bob"]).await?;
+    let alice_cli = cli_sign_in(&state, "alice").await?;
+    let bob_cli = cli_sign_in(&state, "bob").await?;
+    let bob_caller = org_person_caller(&state, token(&bob_cli)?, "org-a").await?;
+    create_space_as_owner(
+        &state.library,
+        &bob_caller,
+        NewSpace::new("Shared".into(), "Space".into(), None)?,
+    )
+    .await?;
+    let (alice_client, alice_agent) =
+        agent_sign_in(&state, token(&alice_cli)?, "alice-agent").await?;
+    let (_bob_client, bob_agent) = agent_sign_in(&state, token(&bob_cli)?, "bob-agent").await?;
+    let (_, stale_code) = register_and_authorize(&state, token(&alice_cli)?, "alice-stale").await?;
+    expire_oauth_code(&state, &stale_code).await?;
+    let sid = jwt_sid(&alice_agent)?;
+    Ok((
+        harness,
+        org_a,
+        state,
+        Arc::new(parts),
+        UserCreds::builder()
+            .cli(alice_cli)
+            .agent_client(alice_client)
+            .agent(alice_agent)
+            .build(),
+        UserCreds::builder()
+            .cli(bob_cli)
+            .agent_client(String::new())
+            .agent(bob_agent)
+            .build(),
+        bob_caller,
+        sid,
+    ))
+}
+
+async fn assert_core_and_cleanup_run_while_waiting_on_auth(
+    db: &TestDatabase,
+    state: &AuthState,
+    bob_caller: &Caller,
+    sid: Uuid,
+    removal: JoinHandle<Result<()>>,
+) -> Result<()> {
+    if let Some(observer) = db.observer.as_ref()
+        && observer.get_database_backend() == DbBackend::Postgres
+    {
+        let held = hold_row(observer, "agent_sign_in", ("id", sid), LockType::Update).await?;
+        let condition = |waiters: &[String]| waiters[0].contains("agent_sign_in");
+        wait_for_database_lock_waiters(state.database.connection(), 1, condition).await?;
+        let added = add_space_member(
+            &state.library,
+            bob_caller,
+            "shared",
+            "alice",
+            SpaceRole::Contributor,
+        )
+        .await;
+        let cleaned = remove_expired_credentials(
+            &state.database,
+            &state.library,
+            state.clock.as_ref(),
+            Duration::from_secs(7 * 86_400),
+        )
+        .await;
+        held.commit().await?;
+        removal.await??;
+        added?;
+        assert_eq!(cleaned?.authorization_codes, 1);
+    } else {
+        removal.await??;
+    }
+    Ok(())
+}
+
+async fn assert_account_deletion_done(state: &AuthState, personal_id: &String) -> Result<()> {
+    until(LONG_WAIT, || async {
+        let tx = state.database.connection().begin().await?;
+        let gone = tenants_by_id(&tx, from_ref(personal_id)).await?.is_empty();
+        tx.commit().await?;
+        Ok(gone.then_some(()))
+    })
+    .await
+}
+
+#[tokio::test]
+async fn remove_member_locks_auth_credentials_before_core_removal() -> Result<()> {
+    with_database(async |db| {
+        let (harness, org_a, state, parts, alice, bob, bob_caller, sid) =
+            setup_removal_interleaving(db).await?;
+        let h = harness.clone();
+        let removal = spawn(async move { h.apply_users(org_a, "org-a", &["bob"]).await });
+        assert_core_and_cleanup_run_while_waiting_on_auth(db, &state, &bob_caller, sid, removal)
+            .await?;
+
+        assert!(verify_token(&parts, token(&alice.cli)?).await?.is_none());
+        assert!(resolve_agent(&parts, token(&alice.agent)?).await?.is_none());
+        assert!(verify_token(&parts, token(&bob.cli)?).await?.is_some());
+        assert!(resolve_agent(&parts, token(&bob.agent)?).await?.is_some());
+        let members = list_space_members(
+            &state.library,
+            &bob_caller,
+            "shared",
+            PageOptions::new(None, None)?,
+        )
+        .await?;
+        assert!(
+            !members.items.iter().any(|m| m.username == "alice")
+                && members.items.iter().any(|m| m.username == "bob")
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn people_admin_remove_person_locks_auth_credentials_before_core_removal_and_rolls_back_on_refusal()
+-> Result<()> {
+    with_database(async |db| {
+        let (harness, org_a, state, parts, alice, bob, bob_caller, sid) =
+            setup_removal_interleaving(db).await?;
+        let alice_person = person_id_in(&harness, org_a, "alice").await?;
+
+        // Entitlements refusal in Core rolls back Auth credential ending.
+        let refused_state = harness.with_entitlements(&state, Arc::new(RefuseRemovePerson))?;
+        let refused = auth_request(
+            &refused_state,
+            Method::DELETE,
+            &format!("/namespaces/org-a/people/{alice_person}"),
+            json!({}),
+            Some(token(&alice.cli)?),
+        )
+        .await?;
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+        assert!(verify_token(&parts, token(&alice.cli)?).await?.is_some());
+        assert!(resolve_agent(&parts, token(&alice.agent)?).await?.is_some());
+
+        let state_bg = state.clone();
+        let alice_bearer = token(&alice.cli)?.to_owned();
+        let path = format!("/namespaces/org-a/people/{alice_person}");
+        let removal = spawn(async move {
+            let res =
+                auth_request(&state_bg, Method::DELETE, &path, json!({}), Some(&alice_bearer))
+                    .await?;
+            anyhow::ensure!(res.status() == StatusCode::OK, "unexpected status: {}", res.status());
+            Ok(())
+        });
+        assert_core_and_cleanup_run_while_waiting_on_auth(db, &state, &bob_caller, sid, removal)
+            .await?;
+
+        assert!(verify_token(&parts, token(&alice.cli)?).await?.is_none());
+        assert!(resolve_agent(&parts, token(&alice.agent)?).await?.is_none());
+        assert!(verify_token(&parts, token(&bob.cli)?).await?.is_some());
+        assert!(resolve_agent(&parts, token(&bob.agent)?).await?.is_some());
+        let members = list_space_members(
+            &state.library,
+            &bob_caller,
+            "shared",
+            PageOptions::new(None, None)?,
+        )
+        .await?;
+        assert!(
+            !members.items.iter().any(|m| m.username == "alice")
+                && members.items.iter().any(|m| m.username == "bob")
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn account_deletion_locks_auth_credentials_before_core_removal() -> Result<()> {
+    with_database(async |db| {
+        let (harness, org_a, state, parts, alice, bob, bob_caller, sid) =
+            setup_removal_interleaving(db).await?;
+        let alice_personal = harness.personal_tenant("alice").await?;
+        let alice_account = harness.account_id_from_records(&alice_personal.id)?;
+        let bob_personal = harness.personal_tenant("bob").await?;
+
+        delete_account(&state, alice_account).await?;
+        let runner = harness.start_job(db).await?;
+        let s2 = state.clone();
+        let personal_id = alice_personal.id.clone();
+        let deletion = spawn(async move { assert_account_deletion_done(&s2, &personal_id).await });
+        assert_core_and_cleanup_run_while_waiting_on_auth(db, &state, &bob_caller, sid, deletion)
+            .await?;
+        runner.stop().await;
+
+        assert!(resolve_agent(&parts, token(&alice.agent)?).await?.is_none());
+        assert!(verify_token(&parts, token(&bob.cli)?).await?.is_some());
+        assert!(resolve_agent(&parts, token(&bob.agent)?).await?.is_some());
+        let alice_person = person_id_in(&harness, org_a, "alice").await?.to_string();
+        let tx = state.database.connection().begin().await?;
+        let bob_present = tenants_by_id(&tx, from_ref(&bob_personal.id))
+            .await?
+            .contains_key(&bob_personal.id);
+        let alice_removed = person_by_id(&tx, &org_a.to_string(), &alice_person)
+            .await?
+            .is_some_and(|person| person.removed_at.is_some());
+        tx.commit().await?;
+        assert!(bob_present && alice_removed);
+        Ok(())
+    })
+    .await
 }

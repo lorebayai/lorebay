@@ -1,19 +1,19 @@
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::net::IpAddr;
 use std::num::{NonZeroU32, NonZeroUsize};
-use std::slice::from_ref;
 use std::sync::Arc;
 use std::thread::available_parallelism;
 use std::time::Duration;
 use uuid::Uuid;
 
-use anyhow::Context;
+use anyhow::{Context, anyhow};
 use lorebay_config::SectionsError;
 use lorebay_core::{Person, TenantError};
 use lorebay_database::Database;
 use lorebay_http::{RateLimitStore, address_key};
 use lorebay_storage::KeyProvider;
 use lorebay_types::{Clock, Parts, Secret, sha256_hex, unix_millis};
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Expr, Query, UnionType};
 use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, Set, TransactionTrait};
 use thiserror::Error;
@@ -30,14 +30,18 @@ use super::account_deletion::refuse_deleted_account;
 use super::authorization::CLI_CLIENT_ID;
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::mcp_resource;
-use super::session;
+use super::session::{SESSION_IDLE_MILLIS, session_idle_cutoff};
 use super::stored::{
     DAY_MILLIS, require_stored_id, stored_id, stored_time, truncate_hour, wire_time,
 };
-use super::token::{Claims, LocalTokens, TokenKind, TokenSubject};
+use super::tenant_deletion::{end_agent_sign_ins, end_browser_session, end_person_sign_ins};
+use super::token::{
+    Claims, LocalTokens, REFRESH_REUSE_WINDOW_MILLIS, RefreshOwnerKind, SuccessorContext,
+    TokenKind, TokenSubject,
+};
 use super::{primary_key, random_id};
 use crate::entity::person_sign_in::{ActiveModel, Model};
-use crate::entity::{refresh_token_history, session as session_entity};
+use crate::entity::{agent_sign_in, refresh_token_history, session as session_entity};
 use crate::rate_limit::{
     FixedRateLimit, HashKey, LimiterKey, RateLimitError, SIGN_IN_PREFIX, SIGN_IN_USERNAME_PREFIX,
     check_two_rate_limits, hit_two_rate_limits,
@@ -311,9 +315,237 @@ pub(crate) enum RefreshListener {
     Internal,
 }
 
-pub(crate) enum RefreshTarget {
-    Session(Uuid),
-    SignIn(Uuid),
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum RefreshTransport<'a> {
+    BrowserInternal,
+    External,
+    OAuthToken {
+        client_id: &'a str,
+        target_tenant: Option<&'a str>,
+    },
+}
+
+impl<'a> RefreshTransport<'a> {
+    fn client_id(self) -> &'a str {
+        match self {
+            Self::BrowserInternal | Self::External => CLI_CLIENT_ID,
+            Self::OAuthToken { client_id, .. } => client_id,
+        }
+    }
+
+    fn target_tenant(self) -> Option<&'a str> {
+        match self {
+            Self::BrowserInternal | Self::External => None,
+            Self::OAuthToken { target_tenant, .. } => target_tenant,
+        }
+    }
+}
+
+enum DiscoveredOwner {
+    AgentSignIn {
+        id: Uuid,
+        account_id: Uuid,
+        tenant_id: Uuid,
+    },
+    PersonSignIn {
+        id: Uuid,
+        account_id: Uuid,
+        tenant_id: Uuid,
+    },
+    Session {
+        id: Uuid,
+        account_id: Uuid,
+    },
+}
+
+enum LockedOwner {
+    AgentSignIn(agent_sign_in::Model),
+    PersonSignIn(Model),
+    Session(session_entity::Model),
+}
+
+impl LockedOwner {
+    fn kind(&self) -> RefreshOwnerKind {
+        match self {
+            Self::AgentSignIn(_) => RefreshOwnerKind::AgentSignIn,
+            Self::PersonSignIn(_) => RefreshOwnerKind::PersonSignIn,
+            Self::Session(_) => RefreshOwnerKind::Session,
+        }
+    }
+
+    fn id(&self) -> Uuid {
+        match self {
+            Self::AgentSignIn(row) => row.id,
+            Self::PersonSignIn(row) => row.id,
+            Self::Session(row) => row.id,
+        }
+    }
+
+    fn account_id(&self) -> Uuid {
+        match self {
+            Self::AgentSignIn(row) => row.account_id,
+            Self::PersonSignIn(row) => row.account_id,
+            Self::Session(row) => row.account_id,
+        }
+    }
+
+    fn tenant_id(&self) -> Option<Uuid> {
+        match self {
+            Self::AgentSignIn(row) => Some(row.tenant_id),
+            Self::PersonSignIn(row) => Some(row.tenant_id),
+            Self::Session(_) => None,
+        }
+    }
+
+    fn matches_current_hash(&self, hash: &str) -> bool {
+        match self {
+            Self::AgentSignIn(row) => row.refresh_token_hash == hash,
+            Self::PersonSignIn(row) => row.refresh_token_hash == hash,
+            Self::Session(row) => row.refresh_token_hash.as_deref() == Some(hash),
+        }
+    }
+
+    fn matches_history(&self, history: &refresh_token_history::Model) -> bool {
+        match self {
+            Self::AgentSignIn(row) => history.agent_sign_in_id == Some(row.id),
+            Self::PersonSignIn(row) => history.person_sign_in_id == Some(row.id),
+            Self::Session(row) => history.session_id == Some(row.id),
+        }
+    }
+
+    fn successor_context(&self, old_hash: &Secret<String>) -> SuccessorContext {
+        SuccessorContext::builder()
+            .owner_kind(self.kind())
+            .owner_id(self.id())
+            .account_id(self.account_id())
+            .tenant_id(self.tenant_id())
+            .old_token_hash(old_hash.expose().clone())
+            .build()
+    }
+
+    fn token_subject(&self, state: &AuthState) -> TokenSubject {
+        let token_kind = match self {
+            Self::AgentSignIn(_) => TokenKind::AgentSignIn,
+            Self::PersonSignIn(_) => TokenKind::PersonSignIn,
+            Self::Session(_) => TokenKind::BrowserSession,
+        };
+        TokenSubject::builder()
+            .account(self.account_id())
+            .sign_in(self.id())
+            .kind(token_kind.clone())
+            .tenant(self.tenant_id())
+            .audiences(token_audiences(state, token_kind))
+            .build()
+    }
+
+    fn history_expiry(&self) -> Result<DateTimeWithTimeZone, DbErr> {
+        match self {
+            Self::AgentSignIn(row) => Ok(row.refresh_expires_at),
+            Self::PersonSignIn(row) => Ok(row.expires_at),
+            Self::Session(row) => stored_time(wire_time(row.last_used_at) + SESSION_IDLE_MILLIS),
+        }
+    }
+
+    fn check_target_tenant(&self, target: Option<&str>) -> Result<(), LoginError> {
+        let Some(target) = target else {
+            return Ok(());
+        };
+        match self.tenant_id() {
+            Some(bound) if bound.to_string() == target => Ok(()),
+            _ => Err(LoginError::InvalidTarget),
+        }
+    }
+
+    async fn check_transport(
+        &self,
+        transaction: &DatabaseTransaction,
+        transport: RefreshTransport<'_>,
+    ) -> Result<(), LoginError> {
+        match self {
+            Self::Session(_) => match transport {
+                RefreshTransport::BrowserInternal => Ok(()),
+                RefreshTransport::External | RefreshTransport::OAuthToken { .. } => {
+                    Err(LoginError::Unauthorized)
+                }
+            },
+            Self::PersonSignIn(_) => {
+                if transport.client_id() == CLI_CLIENT_ID {
+                    Ok(())
+                } else {
+                    Err(LoginError::Unauthorized)
+                }
+            }
+            Self::AgentSignIn(row) => {
+                let RefreshTransport::OAuthToken { client_id, .. } = transport else {
+                    return Err(LoginError::Unauthorized);
+                };
+                let client = OAuthClientRepository::new(transaction)
+                    .by_client_id(client_id)
+                    .await?
+                    .ok_or(LoginError::Unauthorized)?;
+                if client.id == row.oauth_client_id {
+                    Ok(())
+                } else {
+                    Err(LoginError::Unauthorized)
+                }
+            }
+        }
+    }
+
+    async fn require_live(
+        &self,
+        state: &AuthState,
+        transaction: &DatabaseTransaction,
+        now: i64,
+    ) -> Result<(), LoginError> {
+        match self {
+            Self::AgentSignIn(row) => {
+                if wire_time(row.refresh_expires_at) <= now {
+                    return Err(LoginError::Unauthorized);
+                }
+                linked_person(transaction, row.account_id, &row.tenant_id.to_string())
+                    .await?
+                    .ok_or(LoginError::Unauthorized)?;
+                Ok(())
+            }
+            Self::PersonSignIn(row) => {
+                require_active_sign_in(
+                    transaction,
+                    &row.tenant_id.to_string(),
+                    state.identity.tokens.issuer(),
+                    row,
+                    now,
+                )
+                .await
+            }
+            Self::Session(row) => {
+                let cutoff = session_idle_cutoff(now)?;
+                if row.ended_at.is_some() || row.last_used_at <= cutoff {
+                    return Err(LoginError::SessionEnded);
+                }
+                Ok(())
+            }
+        }
+    }
+
+    async fn end_on_late_reuse(
+        &self,
+        transaction: &DatabaseTransaction,
+        now: i64,
+    ) -> Result<(), LoginError> {
+        match self {
+            Self::AgentSignIn(row) => {
+                end_agent_sign_ins(transaction, &[row.id]).await?;
+            }
+            Self::PersonSignIn(row) => {
+                end_person_sign_ins(transaction, &[row.id]).await?;
+            }
+            Self::Session(row) => {
+                let _ = end_browser_session(transaction, row.id, now, REFRESH_REUSED_REASON).await?;
+            }
+        }
+        Ok(())
+    }
 }
 
 pub(crate) async fn refresh(
@@ -322,169 +554,213 @@ pub(crate) async fn refresh(
     token: &str,
     listener: RefreshListener,
 ) -> Result<Tokens, LoginError> {
+    let transport = match listener {
+        RefreshListener::External => RefreshTransport::External,
+        RefreshListener::Internal => RefreshTransport::BrowserInternal,
+    };
+    refresh_with_transport(state, database, token, transport).await
+}
+
+struct RefreshContext<'a> {
+    state: &'a AuthState,
+    transaction: &'a DatabaseTransaction,
+    transport: RefreshTransport<'a>,
+    hash: &'a Secret<String>,
+    now: i64,
+}
+
+pub(crate) async fn refresh_with_transport(
+    state: &AuthState,
+    database: &Database,
+    token: &str,
+    transport: RefreshTransport<'_>,
+) -> Result<Tokens, LoginError> {
     let transaction = database.begin_write().await?;
     let hash = Secret::from(sha256_hex(token));
-    let target = prepare_refresh(state, &transaction, &hash, CLI_CLIENT_ID)
+    let discovery_now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
+    let discovered = discover_refresh_owner(&transaction, &hash, discovery_now)
         .await?
         .ok_or(LoginError::Unauthorized)?;
-    if matches!(target, RefreshTarget::Session(_)) && listener != RefreshListener::Internal {
-        return Err(LoginError::Unauthorized);
-    }
-    lock_discovered_refresh(&transaction, &hash, &target).await?;
+    let locked = lock_discovered_owner(
+        &transaction,
+        discovered,
+        transport.client_id(),
+        &hash,
+        discovery_now,
+    )
+    .await?;
+    // Read `now` after acquiring the parent lock so concurrent rotations do not predate us.
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
-    if revoke_replayed_refresh(&transaction, &hash, now).await? {
-        database.commit_write(transaction).await?;
-        return Err(LoginError::Unauthorized);
-    }
-    let tokens = match target {
-        RefreshTarget::Session(account_id) => {
-            session::rotate_refresh(state, &transaction, &hash, account_id, now).await?
-        }
-        RefreshTarget::SignIn(account) => {
-            rotate_refresh(state, &transaction, &hash, account, None).await?
-        }
+    let context = RefreshContext {
+        state,
+        transaction: &transaction,
+        transport,
+        hash: &hash,
+        now,
     };
+    if locked.matches_current_hash(hash.expose()) {
+        let tokens = rotate_locked_owner(&context, locked).await?;
+        database.commit_write(transaction).await?;
+        return Ok(tokens);
+    }
+    let Some(history) = RefreshTokenHistoryRepository::builder()
+        .connection(&transaction)
+        .build()
+        .by_hash(hash.expose(), now)
+        .await?
+        .filter(|row| locked.matches_history(row))
+    else {
+        return Err(LoginError::Unauthorized);
+    };
+    locked.check_target_tenant(transport.target_tenant())?;
+    let rotated_at = wire_time(history.rotated_at);
+    if rotated_at <= now && now < rotated_at.saturating_add(REFRESH_REUSE_WINDOW_MILLIS) {
+        let tokens = replay_within_grace(&context, &locked, &history).await?;
+        database.commit_write(transaction).await?;
+        return Ok(tokens);
+    }
+    locked.end_on_late_reuse(&transaction, now).await?;
     database.commit_write(transaction).await?;
+    Err(LoginError::Unauthorized)
+}
+
+async fn rotate_locked_owner(
+    context: &RefreshContext<'_>,
+    locked: LockedOwner,
+) -> Result<Tokens, LoginError> {
+    locked
+        .check_transport(context.transaction, context.transport)
+        .await?;
+    locked.check_target_tenant(context.transport.target_tenant())?;
+    locked
+        .require_live(context.state, context.transaction, context.now)
+        .await?;
+    let refresh_token = new_refresh_token()?;
+    let tokens = issue_tokens(
+        context.state,
+        locked.token_subject(context.state),
+        refresh_token.clone(),
+        context.now,
+    )?;
+    let sealed = context
+        .state
+        .identity
+        .tokens
+        .seal_refresh_successor(&locked.successor_context(context.hash), &refresh_token)?;
+    insert_refresh_history(context.transaction, &locked, context.hash, sealed, context.now).await?;
+    update_rotated_owner(
+        context.transaction,
+        locked,
+        &refresh_token,
+        context.state,
+        context.now,
+    )
+    .await?;
     Ok(tokens)
 }
 
-pub(crate) async fn lock_discovered_refresh(
-    transaction: &DatabaseTransaction,
-    hash: &Secret<String>,
-    target: &RefreshTarget,
-) -> Result<(), DbErr> {
-    match target {
-        RefreshTarget::Session(_) => {
-            SessionRepository::builder()
-                .connection(transaction)
-                .build()
-                .by_refresh_hash(hash.expose())
-                .await?;
-        }
-        RefreshTarget::SignIn(_) => lock_refresh(transaction, hash).await?,
-    }
-    Ok(())
-}
-
-pub(crate) async fn revoke_replayed_refresh(
-    transaction: &DatabaseTransaction,
-    hash: &Secret<String>,
-    now: i64,
-) -> Result<bool, LoginError> {
-    let history_repo = RefreshTokenHistoryRepository::builder()
-        .connection(transaction)
-        .build();
-    let Some(history) = history_repo.by_hash(hash.expose(), now).await? else {
-        return Ok(false);
-    };
-    if let Some(id) = history.agent_sign_in_id {
-        AgentSignInRepository::builder()
-            .connection(transaction)
-            .build()
-            .delete_by_id(id)
-            .await?;
-    }
-    if let Some(id) = history.person_sign_in_id {
-        PersonSignInRepository::builder()
-            .connection(transaction)
-            .build()
-            .delete_by_id(id)
-            .await?;
-    }
-    if let Some(id) = history.session_id {
-        SessionRepository::builder()
-            .connection(transaction)
-            .build()
-            .end(id, stored_time(now)?, REFRESH_REUSED_REASON)
-            .await?;
-        history_repo.delete_by_sessions(from_ref(&id)).await?;
-    }
-    Ok(true)
-}
-
-pub(crate) async fn lock_refresh(
-    transaction: &DatabaseTransaction,
-    hash: &Secret<String>,
-) -> Result<(), DbErr> {
-    // Concurrent rotations must finish before their replay history is read.
-    PersonSignInRepository::builder()
-        .connection(transaction)
-        .build()
-        .by_refresh_hash(hash.expose())
-        .await?;
-    AgentSignInRepository::builder()
-        .connection(transaction)
-        .build()
-        .by_refresh_hash(hash.expose())
-        .await?;
-    Ok(())
-}
-
-pub(crate) async fn rotate_refresh(
-    state: &AuthState,
-    transaction: &DatabaseTransaction,
-    hash: &Secret<String>,
-    account: Uuid,
-    target_tenant: Option<&str>,
+async fn replay_within_grace(
+    context: &RefreshContext<'_>,
+    locked: &LockedOwner,
+    history: &refresh_token_history::Model,
 ) -> Result<Tokens, LoginError> {
-    let repository = PersonSignInRepository::builder()
-        .connection(transaction)
-        .build();
-    let sign_in = repository
-        .by_refresh_hash(hash.expose())
-        .await?
-        .filter(|row| row.account_id == account)
-        .ok_or(LoginError::Unauthorized)?;
-    let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
-    let tenant_id = sign_in.tenant_id.to_string();
-    if let Some(target) = target_tenant
-        && tenant_id != target
-    {
-        return Err(LoginError::InvalidTarget);
-    }
-    require_active_sign_in(
-        transaction,
-        &tenant_id,
-        state.identity.tokens.issuer(),
-        &sign_in,
-        now,
+    locked
+        .check_transport(context.transaction, context.transport)
+        .await?;
+    locked
+        .require_live(context.state, context.transaction, context.now)
+        .await?;
+    let sealed = history
+        .encrypted_successor
+        .as_deref()
+        .ok_or_else(|| anyhow!("missing encrypted refresh successor"))?;
+    let successor = context
+        .state
+        .identity
+        .tokens
+        .open_refresh_successor(&locked.successor_context(context.hash), sealed)?;
+    issue_tokens(
+        context.state,
+        locked.token_subject(context.state),
+        successor,
+        context.now,
     )
-    .await?;
-    let refresh_token = new_refresh_token()?;
-    let tokens = issue_tokens(
-        state,
-        TokenSubject::builder()
-            .account(sign_in.account_id)
-            .sign_in(sign_in.id)
-            .kind(TokenKind::PersonSignIn)
-            .tenant(Some(sign_in.tenant_id))
-            .audiences(token_audiences(state, TokenKind::PersonSignIn))
-            .build(),
-        refresh_token.clone(),
-        now,
-    )?;
+}
+
+async fn insert_refresh_history(
+    transaction: &DatabaseTransaction,
+    locked: &LockedOwner,
+    old_hash: &Secret<String>,
+    sealed_successor: Vec<u8>,
+    now: i64,
+) -> Result<(), DbErr> {
+    let (agent_sign_in_id, person_sign_in_id, session_id) = match locked {
+        LockedOwner::AgentSignIn(row) => (Some(row.id), None, None),
+        LockedOwner::PersonSignIn(row) => (None, Some(row.id), None),
+        LockedOwner::Session(row) => (None, None, Some(row.id)),
+    };
     RefreshTokenHistoryRepository::builder()
         .connection(transaction)
         .build()
         .insert(refresh_token_history::ActiveModel {
             id: Set(primary_key()),
-            token_hash: Set(hash.expose().clone()),
-            agent_sign_in_id: Set(None),
-            person_sign_in_id: Set(Some(sign_in.id)),
-            session_id: Set(None),
-            expires_at: Set(sign_in.expires_at),
+            token_hash: Set(old_hash.expose().clone()),
+            agent_sign_in_id: Set(agent_sign_in_id),
+            person_sign_in_id: Set(person_sign_in_id),
+            session_id: Set(session_id),
+            expires_at: Set(locked.history_expiry()?),
+            rotated_at: Set(stored_time(now)?),
+            encrypted_successor: Set(Some(sealed_successor)),
         })
-        .await?;
-    let current_hour = truncate_hour(now);
-    let stored_hour = truncate_hour(wire_time(sign_in.last_used_at));
-    let mut model: ActiveModel = sign_in.into();
-    model.refresh_token_hash = Set(sha256_hex(refresh_token.expose()));
-    if current_hour > stored_hour {
-        model.last_used_at = Set(stored_time(current_hour)?);
+        .await
+}
+
+async fn update_rotated_owner(
+    transaction: &DatabaseTransaction,
+    locked: LockedOwner,
+    refresh_token: &Secret<String>,
+    state: &AuthState,
+    now: i64,
+) -> Result<(), DbErr> {
+    let next_hash = sha256_hex(refresh_token.expose());
+    match locked {
+        LockedOwner::AgentSignIn(row) => {
+            let mut model: agent_sign_in::ActiveModel = row.into();
+            model.refresh_token_hash = Set(next_hash);
+            model.refresh_expires_at = Set(stored_time(sign_in_expiry(state, now))?);
+            AgentSignInRepository::builder()
+                .connection(transaction)
+                .build()
+                .update(model)
+                .await?;
+        }
+        LockedOwner::PersonSignIn(row) => {
+            let current_hour = truncate_hour(now);
+            let stored_hour = truncate_hour(wire_time(row.last_used_at));
+            let mut model: ActiveModel = row.into();
+            model.refresh_token_hash = Set(next_hash);
+            if current_hour > stored_hour {
+                model.last_used_at = Set(stored_time(current_hour)?);
+            }
+            model.expires_at = Set(stored_time(sign_in_expiry(state, now))?);
+            PersonSignInRepository::builder()
+                .connection(transaction)
+                .build()
+                .update(model)
+                .await?;
+        }
+        LockedOwner::Session(row) => {
+            let mut model: session_entity::ActiveModel = row.into();
+            model.refresh_token_hash = Set(Some(next_hash));
+            model.last_used_at = Set(stored_time(truncate_hour(now))?);
+            SessionRepository::builder()
+                .connection(transaction)
+                .build()
+                .update(model)
+                .await?;
+        }
     }
-    model.expires_at = Set(stored_time(sign_in_expiry(state, now))?);
-    repository.update(model).await?;
-    Ok(tokens)
+    Ok(())
 }
 
 pub(crate) async fn log_out(
@@ -510,12 +786,14 @@ async fn log_out_cli(
     let sign_in_id = require_stored_id(sign_in_id)?;
     let transaction = database.begin_write().await?;
     lock_account_link(&transaction, account_id, &caller.tenant_id).await?;
-    let repository = PersonSignInRepository::builder()
+    let sign_in = PersonSignInRepository::builder()
         .connection(&transaction)
-        .build();
-    if repository.delete(sign_in_id, account_id).await? == 0 {
-        return Err(LoginError::Unauthorized);
-    }
+        .build()
+        .lock_for_update(sign_in_id)
+        .await?
+        .filter(|row| row.account_id == account_id)
+        .ok_or(LoginError::Unauthorized)?;
+    end_person_sign_ins(&transaction, &[sign_in.id]).await?;
     database.commit_write(transaction).await?;
     Ok(())
 }
@@ -533,27 +811,16 @@ async fn log_out_session(
     if AccountRepository::builder()
         .connection(&transaction)
         .build()
-        .lock_for_no_key_update(account_id)
+        .lock_key_share(account_id)
         .await?
         .is_none()
     {
         return Err(LoginError::Unauthorized);
     }
     refuse_deleted_account(&transaction, account_id).await?;
-    if SessionRepository::builder()
-        .connection(&transaction)
-        .build()
-        .end(session_id, stored_time(now)?, SIGNED_OUT_REASON)
-        .await?
-        == 0
-    {
+    if !end_browser_session(&transaction, session_id, now, SIGNED_OUT_REASON).await? {
         return Err(LoginError::Unauthorized);
     }
-    RefreshTokenHistoryRepository::builder()
-        .connection(&transaction)
-        .build()
-        .delete_by_sessions(from_ref(&session_id))
-        .await?;
     database.commit_write(transaction).await?;
     Ok(())
 }
@@ -730,21 +997,75 @@ pub(crate) fn cli_host(issuer: &str) -> String {
     }
 }
 
-pub(crate) async fn prepare_refresh(
-    state: &AuthState,
+async fn lock_discovered_owner(
     transaction: &DatabaseTransaction,
-    hash: &Secret<String>,
+    discovered: DiscoveredOwner,
     client_id: &str,
-) -> Result<Option<RefreshTarget>, LoginError> {
-    let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
-    if let Some(session_target) = prepare_session_refresh(transaction, hash, now).await? {
-        return Ok(Some(session_target));
+    hash: &Secret<String>,
+    now: i64,
+) -> Result<LockedOwner, LoginError> {
+    match discovered {
+        DiscoveredOwner::Session { id, account_id } => {
+            if AccountRepository::builder()
+                .connection(transaction)
+                .build()
+                .lock_key_share(account_id)
+                .await?
+                .is_none()
+            {
+                return Err(LoginError::Unauthorized);
+            }
+            refuse_deleted_account(transaction, account_id).await?;
+            SessionRepository::builder()
+                .connection(transaction)
+                .build()
+                .lock_for_update(id)
+                .await?
+                .map(LockedOwner::Session)
+                .ok_or(LoginError::Unauthorized)
+        }
+        DiscoveredOwner::PersonSignIn {
+            id,
+            account_id,
+            tenant_id,
+        } => {
+            lock_tenant_member_link(transaction, (account_id, tenant_id), client_id, hash, now)
+                .await?;
+            PersonSignInRepository::builder()
+                .connection(transaction)
+                .build()
+                .lock_for_update(id)
+                .await?
+                .map(LockedOwner::PersonSignIn)
+                .ok_or(LoginError::Unauthorized)
+        }
+        DiscoveredOwner::AgentSignIn {
+            id,
+            account_id,
+            tenant_id,
+        } => {
+            lock_tenant_member_link(transaction, (account_id, tenant_id), client_id, hash, now)
+                .await?;
+            AgentSignInRepository::builder()
+                .connection(transaction)
+                .build()
+                .lock_for_update(id)
+                .await?
+                .map(LockedOwner::AgentSignIn)
+                .ok_or(LoginError::Unauthorized)
+        }
     }
-    let Some((account, tenant)) = discover_refresh_account(transaction, hash, now).await? else {
-        return Ok(None);
-    };
-    match lock_account_link(transaction, account, &tenant.to_string()).await {
-        Ok(_) => Ok(Some(RefreshTarget::SignIn(account))),
+}
+
+async fn lock_tenant_member_link(
+    transaction: &DatabaseTransaction,
+    (account_id, tenant_id): (Uuid, Uuid),
+    client_id: &str,
+    hash: &Secret<String>,
+    now: i64,
+) -> Result<(), LoginError> {
+    match lock_account_link(transaction, account_id, &tenant_id.to_string()).await {
+        Ok(_) => Ok(()),
         Err(AccessError::Tenant(TenantError::NotFound)) => {
             let (found_account, found_tenant) =
                 missing_tenant_sign_in_account(transaction, hash, client_id, now).await?;
@@ -757,39 +1078,21 @@ pub(crate) async fn prepare_refresh(
     }
 }
 
-async fn prepare_session_refresh(
-    transaction: &DatabaseTransaction,
-    hash: &Secret<String>,
-    now: i64,
-) -> Result<Option<RefreshTarget>, LoginError> {
-    let Some(account_id) =
-        discover_session_account_by_refresh_hash(transaction, hash.expose(), now).await?
-    else {
-        return Ok(None);
-    };
-    let account = AccountRepository::builder()
-        .connection(transaction)
-        .build()
-        .lock_for_no_key_update(account_id)
-        .await?
-        .ok_or(LoginError::Unauthorized)?;
-    refuse_deleted_account(transaction, account.id).await?;
-    Ok(Some(RefreshTarget::Session(account.id)))
-}
-
-/// Reads the owning account across live hashes and unexpired history in one snapshot.
-async fn discover_session_account_by_refresh_hash(
+/// Reads the owning session and account across live hashes and unexpired history in one snapshot.
+async fn discover_session_owner_by_refresh_hash(
     transaction: &DatabaseTransaction,
     hash: &str,
     now: i64,
-) -> Result<Option<Uuid>, DbErr> {
+) -> Result<Option<(Uuid, Uuid)>, DbErr> {
     use sea_orm::sea_query::ExprTrait as _;
     let mut current = Query::select()
+        .column(session_entity::Column::Id)
         .column(session_entity::Column::AccountId)
         .from(session_entity::Entity)
         .and_where(session_entity::Column::RefreshTokenHash.eq(hash))
         .take();
     let replaced = Query::select()
+        .column((session_entity::Entity, session_entity::Column::Id))
         .column((session_entity::Entity, session_entity::Column::AccountId))
         .from(refresh_token_history::Entity)
         .inner_join(
@@ -819,7 +1122,7 @@ async fn discover_session_account_by_refresh_hash(
     transaction
         .query_one(&query)
         .await?
-        .map(|row| row.try_get_by_index(0))
+        .map(|row| Ok::<_, DbErr>((row.try_get_by_index(0)?, row.try_get_by_index(1)?)))
         .transpose()
 }
 
@@ -858,23 +1161,36 @@ async fn missing_tenant_sign_in_account(
     .ok_or(LoginError::Unauthorized)
 }
 
-async fn discover_refresh_account(
+async fn discover_refresh_owner(
     transaction: &DatabaseTransaction,
     hash: &Secret<String>,
     now: i64,
-) -> Result<Option<(Uuid, Uuid)>, LoginError> {
+) -> Result<Option<DiscoveredOwner>, LoginError> {
+    if let Some((id, account_id)) =
+        discover_session_owner_by_refresh_hash(transaction, hash.expose(), now).await?
+    {
+        return Ok(Some(DiscoveredOwner::Session { id, account_id }));
+    }
     let people = PersonSignInRepository::builder()
         .connection(transaction)
         .build();
     let agents = AgentSignInRepository::builder()
         .connection(transaction)
         .build();
-    // Current rows precede history so a concurrent rotation cannot hide its account.
+    // Current rows precede history so a concurrent rotation cannot hide its owner.
     if let Some(row) = people.read_by_refresh_hash(hash.expose()).await? {
-        return Ok(Some((row.account_id, row.tenant_id)));
+        return Ok(Some(DiscoveredOwner::PersonSignIn {
+            id: row.id,
+            account_id: row.account_id,
+            tenant_id: row.tenant_id,
+        }));
     }
     if let Some(row) = agents.read_by_refresh_hash(hash.expose()).await? {
-        return Ok(Some((row.account_id, row.tenant_id)));
+        return Ok(Some(DiscoveredOwner::AgentSignIn {
+            id: row.id,
+            account_id: row.account_id,
+            tenant_id: row.tenant_id,
+        }));
     }
     let history = RefreshTokenHistoryRepository::builder()
         .connection(transaction)
@@ -886,13 +1202,21 @@ async fn discover_refresh_account(
             return Ok(people
                 .read_by_id(id)
                 .await?
-                .map(|row| (row.account_id, row.tenant_id)));
+                .map(|row| DiscoveredOwner::PersonSignIn {
+                    id: row.id,
+                    account_id: row.account_id,
+                    tenant_id: row.tenant_id,
+                }));
         }
         if let Some(id) = history.agent_sign_in_id {
             return Ok(agents
                 .read_by_id(id)
                 .await?
-                .map(|row| (row.account_id, row.tenant_id)));
+                .map(|row| DiscoveredOwner::AgentSignIn {
+                    id: row.id,
+                    account_id: row.account_id,
+                    tenant_id: row.tenant_id,
+                }));
         }
     }
     Ok(None)

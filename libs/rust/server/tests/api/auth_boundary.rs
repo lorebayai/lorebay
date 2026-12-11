@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
 use axum::Router;
@@ -30,8 +30,8 @@ use lorebay_jobs::{LeaseBackend, ProcessRole};
 use lorebay_problem::ExitCodes;
 use lorebay_server::{HostRoute, Listener, ServerCommand};
 use lorebay_storage::{ErasureRegistry, KeyProvider, purge_functions};
-use lorebay_types::{Parts, Surface};
-use sea_orm::prelude::DateTimeWithTimeZone;
+use lorebay_types::{Parts, Surface, sha256_hex};
+use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
 use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, Func, LockBehavior, LockType, Query};
 use sea_orm::{
     AccessMode, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, DbErr,
@@ -2014,6 +2014,60 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for RefreshPause {
     }
 }
 
+async fn race_paused_refresh_with_rotation(
+    auth: &AuthState,
+    refresh: &Value,
+    age_rotated: bool,
+) -> Result<(Response, Value)> {
+    let (entered, observed) = oneshot::channel();
+    let (release, resume) = mpsc::channel();
+    let _untraced = Dispatch::new(NoSubscriber::default());
+    let dispatch = Dispatch::new(tracing_subscriber::registry().with(RefreshPause {
+        entered: Mutex::new(Some(entered)),
+        resume: Mutex::new(resume),
+    }));
+    let actor = auth.clone();
+    let input = json!({ "refresh_token": refresh });
+    let losing = thread::spawn(move || {
+        Builder::new_current_thread().enable_all().build()?.block_on(
+            credential_request(&actor, (Method::POST, "/sign-in/refresh", input, None))
+                .with_subscriber(dispatch),
+        )
+    });
+    let winner = credential_body(
+        async {
+            timeout(Duration::from_secs(5), observed).await??;
+            credential_request(
+                auth,
+                (
+                    Method::POST,
+                    "/oauth/token",
+                    json!({"grant_type": "refresh_token", "client_id": "lorebay-cli", "refresh_token": refresh}),
+                    None,
+                ),
+            )
+            .await
+        }
+        .await?,
+        StatusCode::OK,
+    )
+    .await;
+    if age_rotated && winner.is_ok() {
+        let old = refresh.as_str().context("missing refresh str")?;
+        let tx = auth.database.begin_write().await?;
+        age_rotated_at(&tx, old).await?;
+        auth.database.commit_write(tx).await?;
+    }
+    let _ = release.send(());
+    let resumed = spawn_blocking(move || {
+        losing
+            .join()
+            .map_err(|_| anyhow::anyhow!("refresh thread panicked"))?
+    })
+    .await??;
+    Ok((resumed, winner?))
+}
+
 #[tokio::test]
 async fn credentials_replay_revokes_rotation_committed_between_discovery_reads() {
     let fixture = Fixture::new().await;
@@ -2024,29 +2078,43 @@ async fn credentials_replay_revokes_rotation_committed_between_discovery_reads()
     with_auth(&fixture, async |auth, _| {
         let tokens = cli_credentials(&auth, "alice").await?;
         let refresh = tokens["refresh_token"].clone();
-        let (entered, observed) = oneshot::channel();
-        let (release, resume) = mpsc::channel();
-        let _untraced = Dispatch::new(NoSubscriber::default());
-        let dispatch = Dispatch::new(tracing_subscriber::registry().with(RefreshPause { entered: Mutex::new(Some(entered)), resume: Mutex::new(resume) }));
-        let actor = auth.clone();
-        let input = json!({"refresh_token":refresh});
-        let losing = thread::spawn(move || {
-            Builder::new_current_thread().enable_all().build()?.block_on(
-                credential_request(&actor, (Method::POST, "/sign-in/refresh", input, None)).with_subscriber(dispatch),
-            )
-        });
-        let winner = async {
-            timeout(Duration::from_secs(5), observed).await??;
-            credential_body(credential_request(&auth, (Method::POST, "/oauth/token", json!({"grant_type":"refresh_token","client_id":"lorebay-cli","refresh_token":refresh}), None)).await?, StatusCode::OK).await
-        }.await;
-        let _ = release.send(());
-        let refused = spawn_blocking(move || losing.join().map_err(|_| anyhow::anyhow!("refresh thread panicked"))?).await??;
-        let renewed = winner?;
+        let (grace_res, renewed) = race_paused_refresh_with_rotation(&auth, &refresh, false).await?;
+        let grace = credential_body(grace_res, StatusCode::OK).await?;
+        assert_eq!(grace["refresh_token"], renewed["refresh_token"]);
+        credential_body(
+            request(&auth, Method::GET, PEOPLE, Some(credential_bearer(&renewed))).await?,
+            StatusCode::OK,
+        )
+        .await?;
+
+        let tokens_late = cli_credentials(&auth, "alice").await?;
+        let refresh_late = tokens_late["refresh_token"].clone();
+        let (refused, renewed_late) =
+            race_paused_refresh_with_rotation(&auth, &refresh_late, true).await?;
         credential_body(refused, StatusCode::UNAUTHORIZED).await?;
-        credential_body(request(&auth, Method::GET, PEOPLE, Some(credential_bearer(&renewed))).await?, StatusCode::UNAUTHORIZED).await?;
-        credential_body(credential_request(&auth, (Method::POST, "/sign-in/refresh", json!({"refresh_token":renewed["refresh_token"]}), None)).await?, StatusCode::UNAUTHORIZED).await?;
+        credential_body(
+            request(&auth, Method::GET, PEOPLE, Some(credential_bearer(&renewed_late))).await?,
+            StatusCode::UNAUTHORIZED,
+        )
+        .await?;
+        credential_body(
+            credential_request(
+                &auth,
+                (
+                    Method::POST,
+                    "/sign-in/refresh",
+                    json!({ "refresh_token": renewed_late["refresh_token"] }),
+                    None,
+                ),
+            )
+            .await?,
+            StatusCode::UNAUTHORIZED,
+        )
+        .await?;
         Ok(())
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
     fixture.close().await;
 }
 
@@ -2160,6 +2228,9 @@ async fn credentials_keep_oauth_code_rotation_replay_and_revoke_under_tenant_loc
         set_tenant_deleted(&observer, &org, deleted_at).await?;
         credential_grant_refusal(&missing, refresh.clone(), StatusCode::BAD_REQUEST, "invalid_grant").await?;
         set_tenant_deleted(&observer, &org, None).await?;
+        let grace = credential_step(&auth, &observer, (Method::POST, "/oauth/token", refresh.clone(), None), StatusCode::OK).await?;
+        assert_eq!(grace["refresh_token"], rotated["refresh_token"]);
+        age_rotated_at(&observer, refresh["refresh_token"].as_str().unwrap()).await?;
         let replay = credential_step(&auth, &observer, (Method::POST, "/oauth/token", refresh, None), StatusCode::BAD_REQUEST).await?;
         assert_eq!(replay["error"], "invalid_grant");
         credential_body(credential_request(&auth, (Method::GET, PEOPLE, json!({}), Some(credential_bearer(&rotated)))).await?, StatusCode::UNAUTHORIZED).await?;
@@ -2189,6 +2260,9 @@ async fn credentials_keep_oauth_code_rotation_replay_and_revoke_under_tenant_loc
         set_tenant_deleted(&observer, &org, deleted_at).await?;
         credential_grant_refusal(&cli_missing, cli_refresh.clone(), StatusCode::BAD_REQUEST, "invalid_grant").await?;
         set_tenant_deleted(&observer, &org, None).await?;
+        let cli_grace = credential_step(&auth, &observer, (Method::POST, "/oauth/token", cli_refresh.clone(), None), StatusCode::OK).await?;
+        assert_eq!(cli_grace["refresh_token"], cli_rotated["refresh_token"]);
+        age_rotated_at(&observer, cli_refresh["refresh_token"].as_str().unwrap()).await?;
         let cli_replay = credential_step(&auth, &observer, (Method::POST, "/oauth/token", cli_refresh, None), StatusCode::BAD_REQUEST).await?;
         assert_eq!(cli_replay["error"], "invalid_grant");
         credential_body(credential_request(&auth, (Method::GET, PEOPLE, json!({}), Some(credential_bearer(&cli_rotated)))).await?, StatusCode::UNAUTHORIZED).await?;
@@ -2202,6 +2276,19 @@ async fn credentials_keep_oauth_code_rotation_replay_and_revoke_under_tenant_loc
         Ok(())
     }).await.unwrap();
     fixture.close().await;
+}
+
+async fn age_rotated_at<C: ConnectionTrait>(connection: &C, old_refresh: &str) -> Result<()> {
+    let aged = DateTimeWithTimeZone::from(DateTimeUtc::from(
+        SystemTime::now() - Duration::from_secs(15),
+    ));
+    let query = Query::update()
+        .table(Alias::new("refresh_token_history"))
+        .value(Alias::new("rotated_at"), aged)
+        .and_where(Expr::col(Alias::new("token_hash")).eq(sha256_hex(old_refresh)))
+        .to_owned();
+    connection.execute(&query).await?;
+    Ok(())
 }
 
 async fn credential_grant_refusal(

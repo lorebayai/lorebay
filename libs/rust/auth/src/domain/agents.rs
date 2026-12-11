@@ -8,6 +8,7 @@ use typed_builder::TypedBuilder;
 use super::access::{AccessError, lock_account_link};
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::encode_random_id;
+use super::tenant_deletion::end_agent_sign_ins;
 use crate::domain::stored::{require_stored_id, wire_time};
 use crate::entity::agent_sign_in::Model;
 use crate::entity::oauth_client;
@@ -118,14 +119,13 @@ pub(crate) async fn revoke(
         &person.tenant_id,
     )
     .await?;
-    let deleted = AgentSignInRepository::builder()
+    let sign_in = AgentSignInRepository::builder()
         .connection(&transaction)
         .build()
-        .delete_by_name(caller.account_id(), &person.tenant_id, name)
-        .await?;
-    if deleted == 0 {
-        return Err(AgentError::NotFound(name.to_owned()));
-    }
+        .lock_by_name_for_update(caller.account_id(), &person.tenant_id, name)
+        .await?
+        .ok_or_else(|| AgentError::NotFound(name.to_owned()))?;
+    end_agent_sign_ins(&transaction, &[sign_in.id]).await?;
     database.commit_write(transaction).await?;
     Ok(())
 }

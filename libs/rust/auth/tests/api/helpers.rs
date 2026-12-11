@@ -29,10 +29,11 @@ use lorebay_auth::{
     oauth_routes, profile_routes, routes, session_routes, state as auth_state, token_verifier,
 };
 use lorebay_core::{
-    Caller, CallerResolver, ChangeConsumer, DatabaseTransactions, EventLog, EventWake,
-    LibraryInterfaces, LibrarySettings, LibraryState, NewTenant, OperationWriteRecord, Person,
-    RecordRef, Refs, Tenant, TenantDetails, TenantKind, TenantSlug, WriteOperation, WriteRecord,
-    WriteScope, create_tenant, delete_tenant, people_in_tenant, resolve_tenant_slug, tenants_by_id,
+    Caller, CallerResolver, ChangeConsumer, DatabaseTransactions, Entitlements, EventLog,
+    EventWake, LibraryInterfaces, LibrarySettings, LibraryState, NewTenant, OperationWriteRecord,
+    Person, RecordRef, Refs, Tenant, TenantDetails, TenantKind, TenantSlug, WriteOperation,
+    WriteRecord, WriteScope, create_tenant, delete_tenant, people_in_tenant, resolve_tenant_slug,
+    tenants_by_id,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read, migrate};
 use lorebay_http::{
@@ -486,6 +487,22 @@ impl AuthHarness {
             .map(map)
             .files_written(Arc::new(AtomicUsize::new(0)))
             .build())
+    }
+
+    pub fn with_entitlements(
+        &self,
+        state: &AuthState,
+        entitlements: Arc<dyn Entitlements>,
+    ) -> Result<AuthState> {
+        let mut updated = state.clone();
+        updated.library = build_library_state_with(
+            state.database.clone(),
+            self.records.clone(),
+            self.hold.clone(),
+            Vec::new(),
+            Some(entitlements),
+        )?;
+        Ok(updated)
     }
 
     pub async fn configure(
@@ -987,7 +1004,18 @@ pub(super) async fn auth_request(
     body: Value,
     token: Option<&str>,
 ) -> Result<Response> {
-    let (content_type, body) = if matches!(path, "/oauth/token" | "/oauth/device") {
+    auth_request_on_listener(state, ListenerKind::Internal, (method, path), body, token).await
+}
+
+pub(super) async fn auth_request_on_listener(
+    state: &AuthState,
+    listener: ListenerKind,
+    (method, path): (Method, &str),
+    body: Value,
+    token: Option<&str>,
+) -> Result<Response> {
+    let route = path.split('?').next().unwrap_or(path);
+    let (content_type, body) = if matches!(route, "/oauth/token" | "/oauth/device") {
         let mut encoded = form_urlencoded::Serializer::new(String::new());
         for (key, value) in body.as_object().context("missing form")? {
             encoded.append_pair(key, value.as_str().context("non-string form value")?);
@@ -999,7 +1027,7 @@ pub(super) async fn auth_request(
     let mut request = Request::builder()
         .method(method)
         .uri(path)
-        .extension(ListenerKind::Internal)
+        .extension(listener)
         .extension(SocketAddr::from(([127, 0, 0, 1], 12345)))
         .extension(ClientIp([127, 0, 0, 1].into()))
         .header("content-type", content_type);
@@ -1492,6 +1520,30 @@ fn build_library_state_with_consumers(
     hold: Arc<CommitHold>,
     consumers: Vec<Arc<dyn ChangeConsumer>>,
 ) -> Result<LibraryState> {
+    build_library_state_with(database, records, hold, consumers, None)
+}
+
+fn build_library_state_with(
+    database: Database,
+    records: Records,
+    hold: Arc<CommitHold>,
+    consumers: Vec<Arc<dyn ChangeConsumer>>,
+    entitlements: Option<Arc<dyn Entitlements>>,
+) -> Result<LibraryState> {
+    let mut interfaces = LibraryInterfaces::builder()
+        .events(EventLog::new(consumers, EventWake::default()))
+        .caller(Arc::new(NoIdentity))
+        .database(Arc::new(
+            RecordingTransactions::builder()
+                .database(database)
+                .records(records)
+                .hold(hold)
+                .build(),
+        ))
+        .build();
+    if let Some(entitlements) = entitlements {
+        interfaces.entitlements = entitlements;
+    }
     Ok(LibraryState::new(
         LibrarySettings::builder()
             .web_base("http://localhost")
@@ -1501,17 +1553,7 @@ fn build_library_state_with_consumers(
             .server_version("0")
             .authorization_server("http://127.0.0.1:8080/api")
             .build(),
-        LibraryInterfaces::builder()
-            .events(EventLog::new(consumers, EventWake::default()))
-            .caller(Arc::new(NoIdentity))
-            .database(Arc::new(
-                RecordingTransactions::builder()
-                    .database(database)
-                    .records(records)
-                    .hold(hold)
-                    .build(),
-            ))
-            .build(),
+        interfaces,
     ))
 }
 

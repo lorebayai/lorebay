@@ -565,6 +565,28 @@ async fn assert_future_rows_work(auth: &AuthState, future: &FutureRows) -> Resul
     )
     .await?;
 
+    let grace = credential_body(
+        credential_request(
+            auth,
+            (
+                Method::POST,
+                "/sign-in/refresh",
+                json!({ "refresh_token": future.session_replaced }),
+                None,
+            ),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(grace["refresh_token"], future.session_current);
+    set_time_by_hash(
+        auth,
+        ("refresh_token_history", "token_hash", "rotated_at"),
+        &future.session_replaced,
+        timestamp_from(auth.clock.now() - Duration::from_secs(15))?,
+    )
+    .await?;
     refresh_session(auth, &future.session_replaced, StatusCode::UNAUTHORIZED).await?;
     refresh_session(auth, &future.session_current, StatusCode::UNAUTHORIZED).await?;
 
@@ -823,6 +845,28 @@ async fn assert_parent_history_renewal_lock(
         operation_count(records, WriteOperation::DeleteReplacedRefreshTokens),
         0
     );
+    let grace = credential_body(
+        credential_request(
+            auth,
+            (
+                Method::POST,
+                "/sign-in/refresh",
+                json!({ "refresh_token": &initial }),
+                None,
+            ),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(grace["refresh_token"], current);
+    set_time_by_hash(
+        auth,
+        ("refresh_token_history", "token_hash", "rotated_at"),
+        &initial,
+        timestamp_from(auth.clock.now() - Duration::from_secs(15))?,
+    )
+    .await?;
     refresh_session(auth, &initial, StatusCode::UNAUTHORIZED).await?;
     refresh_session(auth, &current, StatusCode::UNAUTHORIZED).await?;
     Ok(())

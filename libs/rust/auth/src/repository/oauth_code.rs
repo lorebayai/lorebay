@@ -84,4 +84,19 @@ impl<C: ConnectionTrait> OauthCodeRepository<'_, C> {
         )
         .await
     }
+
+    pub async fn delete_by_agent_sign_ins(&self, sign_in_ids: &[Uuid]) -> Result<u64, DbErr> {
+        if sign_in_ids.is_empty() {
+            return Ok(0);
+        }
+        let mut deleted = 0_u64;
+        for chunk in sign_in_ids.chunks(super::session::SESSION_ID_BATCH_SIZE) {
+            let result = Entity::delete_many()
+                .filter(Column::AgentSignInId.is_in(chunk.iter().copied()))
+                .exec(self.connection)
+                .await?;
+            deleted = deleted.saturating_add(result.rows_affected);
+        }
+        Ok(deleted)
+    }
 }

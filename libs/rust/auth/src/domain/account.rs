@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use super::account_change::read_personal_slug;
 use super::stored::stored_time;
-use super::tenant_deletion::delete_tenant_credentials;
+use super::tenant_deletion::end_tenant_credentials;
 use super::users::{UsersFileAccountMap, UsersFileAccounts};
 use super::write::{PreparedWrite, finish_write};
 use super::{primary_key, stored::require_stored_id};
@@ -416,11 +416,11 @@ async fn remove_member(
             .lock_for_removal(account_id, require_stored_id(org_tenant_id)?)
             .await?
             .context("missing org account link")?;
+        let tenant_uuid = require_stored_id(org_tenant_id)?;
         state
             .run_write_in_transaction(&transaction, async |write| {
-                let person =
-                    remove_person(write, org_tenant_id, &link.person_id.to_string()).await?;
-                remove_credentials(write.transaction(), &person, account_id).await?;
+                end_tenant_credentials(write.transaction(), tenant_uuid, Some(account_id)).await?;
+                remove_person(write, org_tenant_id, &link.person_id.to_string()).await?;
                 Ok::<_, anyhow::Error>(())
             })
             .await
@@ -433,18 +433,4 @@ async fn remove_member(
         "org member removal",
     )
     .await
-}
-
-pub(super) async fn remove_credentials(
-    transaction: &DatabaseTransaction,
-    person: &Person,
-    account: Uuid,
-) -> Result<()> {
-    delete_tenant_credentials(
-        transaction,
-        require_stored_id(&person.tenant_id)?,
-        Some(account),
-    )
-    .await?;
-    Ok(())
 }

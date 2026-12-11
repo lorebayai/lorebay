@@ -6,7 +6,7 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::{delete_in_tenant, delete_matching_ids, expired_owner_page, no_refresh_history};
+use super::{expired_owner_page, no_refresh_history};
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::agent_sign_in::{ActiveModel, Column, Entity, Model};
 use crate::entity::{oauth_client, refresh_token_history};
@@ -46,21 +46,6 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
             .await
     }
 
-    pub async fn delete_by_name(
-        &self,
-        account_id: &str,
-        tenant_id: &str,
-        name: &str,
-    ) -> Result<u64, DbErr> {
-        Ok(Entity::delete_many()
-            .filter(Column::AccountId.eq(stored_id(account_id)))
-            .filter(Column::TenantId.eq(stored_id(tenant_id)))
-            .filter(Column::Name.eq(name))
-            .exec(self.connection)
-            .await?
-            .rows_affected)
-    }
-
     pub async fn read_by_id(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
         Entity::find_by_id(id).one(self.connection).await
     }
@@ -75,21 +60,6 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
             .filter(Column::Name.eq(name))
             .one(self.connection)
             .await
-    }
-
-    pub async fn delete_by_id(&self, id: Uuid) -> Result<(), DbErr> {
-        Entity::delete_by_id(id).exec(self.connection).await?;
-        Ok(())
-    }
-
-    pub async fn by_refresh_hash(&self, hash: &str) -> Result<Option<Model>, DbErr> {
-        let query = Entity::find().filter(Column::RefreshTokenHash.eq(hash));
-        let query = if self.connection.get_database_backend() == DbBackend::Postgres {
-            query.lock_exclusive()
-        } else {
-            query
-        };
-        query.one(self.connection).await
     }
 
     pub async fn read_by_refresh_hash(&self, hash: &str) -> Result<Option<Model>, DbErr> {
@@ -107,14 +77,6 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
         model.update(self.connection).await
     }
 
-    pub async fn delete(&self, id: Uuid, account_id: Uuid) -> Result<u64, DbErr> {
-        Ok(Entity::delete_by_id(id)
-            .filter(Column::AccountId.eq(account_id))
-            .exec(self.connection)
-            .await?
-            .rows_affected)
-    }
-
     pub async fn expired_page(
         &self,
         now: i64,
@@ -129,18 +91,6 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
             limit,
         )
         .await
-    }
-
-    pub async fn delete_expired_in_tenant(
-        &self,
-        tenant_id: Uuid,
-        ids: &[Uuid],
-        now: i64,
-    ) -> Result<Vec<Uuid>, DbErr> {
-        let filter = Condition::all()
-            .add(Column::TenantId.eq(tenant_id))
-            .add(expired_condition(now)?);
-        delete_matching_ids::<Entity>(self.connection, Column::Id, ids, filter, |row| row.id).await
     }
 
     pub async fn lock_expired_for_no_key_update(
@@ -168,19 +118,123 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
         query.into_tuple::<Uuid>().all(self.connection).await
     }
 
-    pub async fn delete_in_tenant(
+    pub async fn lock_for_update(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
+        let query = Entity::find().filter(Column::Id.eq(id));
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query.lock_exclusive()
+        } else {
+            query
+        }
+        .one(self.connection)
+        .await
+    }
+
+    pub async fn lock_by_name_for_update(
+        &self,
+        account_id: &str,
+        tenant_id: &str,
+        name: &str,
+    ) -> Result<Option<Model>, DbErr> {
+        let query = Entity::find()
+            .filter(Column::AccountId.eq(stored_id(account_id)))
+            .filter(Column::TenantId.eq(stored_id(tenant_id)))
+            .filter(Column::Name.eq(name));
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query.lock_exclusive()
+        } else {
+            query
+        }
+        .one(self.connection)
+        .await
+    }
+
+    pub async fn lock_in_tenant_for_update(
         &self,
         tenant_id: Uuid,
         account_id: Option<Uuid>,
-    ) -> Result<(), DbErr> {
-        delete_in_tenant::<Entity>(
-            self.connection,
-            Column::TenantId,
-            Column::AccountId,
-            tenant_id,
-            account_id,
-        )
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut query = Entity::find()
+            .filter(Column::TenantId.eq(tenant_id))
+            .order_by_asc(Column::Id);
+        if let Some(account_id) = account_id {
+            query = query.filter(Column::AccountId.eq(account_id));
+        }
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query.lock_exclusive()
+        } else {
+            query
+        }
+        .all(self.connection)
         .await
+    }
+
+    pub async fn lock_expired_for_update(
+        &self,
+        tenant_id: Uuid,
+        ids: &[Uuid],
+        now: i64,
+    ) -> Result<Vec<Uuid>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut sorted = ids.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        let query = Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::Id.is_in(sorted))
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(expired_condition(now)?)
+            .order_by_asc(Column::Id);
+        let query = if self.connection.get_database_backend() == DbBackend::Postgres {
+            query.lock_exclusive()
+        } else {
+            query
+        };
+        query.into_tuple::<Uuid>().all(self.connection).await
+    }
+
+    pub async fn lock_for_no_key_update_in(&self, ids: &[Uuid]) -> Result<Vec<Uuid>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut sorted = ids.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        let mut locked = Vec::new();
+        for chunk in sorted.chunks(super::session::SESSION_ID_BATCH_SIZE) {
+            let query = Entity::find()
+                .select_only()
+                .column(Column::Id)
+                .filter(Column::Id.is_in(chunk.iter().copied()))
+                .order_by_asc(Column::Id);
+            let mut batch = if self.connection.get_database_backend() == DbBackend::Postgres {
+                query.lock(LockType::NoKeyUpdate)
+            } else {
+                query
+            }
+            .into_tuple::<Uuid>()
+            .all(self.connection)
+            .await?;
+            locked.append(&mut batch);
+        }
+        Ok(locked)
+    }
+
+    pub async fn delete_by_ids(&self, ids: &[Uuid]) -> Result<u64, DbErr> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let mut deleted = 0_u64;
+        for chunk in ids.chunks(super::session::SESSION_ID_BATCH_SIZE) {
+            let result = Entity::delete_many()
+                .filter(Column::Id.is_in(chunk.iter().copied()))
+                .exec(self.connection)
+                .await?;
+            deleted = deleted.saturating_add(result.rows_affected);
+        }
+        Ok(deleted)
     }
 }
 

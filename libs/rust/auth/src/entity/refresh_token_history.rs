@@ -13,6 +13,9 @@ pub struct Model {
     pub person_sign_in_id: Option<Uuid>,
     pub session_id: Option<Uuid>,
     pub expires_at: DateTimeWithTimeZone,
+    pub rotated_at: DateTimeWithTimeZone,
+    #[sea_orm(column_type = "VarBinary(StringLen::None)", nullable)]
+    pub encrypted_successor: Option<Vec<u8>>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
