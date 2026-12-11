@@ -635,7 +635,7 @@ function RegistryScope({
     const left = ready.agents.filter(({ id }) => !gone.has(id));
     setLocal((previous) => new Map([...previous, ...gone]));
     setPicked((current) => current.filter(({ id }) => !gone.has(id)));
-    setDisconnected(gone.size);
+    setDisconnected((count) => count + gone.size);
     if (!left.length) {
       setReview(undefined);
       return true;
@@ -900,6 +900,7 @@ function RegistryScope({
           }}
           onClose={() => {
             setReview(undefined);
+            setDisconnected(0);
           }}
           onConfirm={() => confirm(currentReview)}
         />
