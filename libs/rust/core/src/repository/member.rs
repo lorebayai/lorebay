@@ -141,6 +141,33 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         model.update(self.connection).await
     }
 
+    pub async fn promote_owners(
+        &self,
+        ids: &[Uuid],
+        now: DateTimeWithTimeZone,
+    ) -> Result<(), DbErr> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        Entity::update_many()
+            .col_expr(Column::Role, Expr::value("owner"))
+            .col_expr(Column::UpdatedAt, Expr::value(now))
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn insert_many(&self, models: Vec<ActiveModel>) -> Result<(), DbErr> {
+        if models.is_empty() {
+            return Ok(());
+        }
+        Entity::insert_many(models)
+            .exec_without_returning(self.connection)
+            .await?;
+        Ok(())
+    }
+
     pub async fn delete(&self, id: Uuid) -> Result<(), DbErr> {
         Entity::delete_by_id(id).exec(self.connection).await?;
         Ok(())
