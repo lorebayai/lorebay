@@ -1,11 +1,14 @@
 use futures_util::{StreamExt, stream};
 use lorebay_core::{
-    Caller, FileAt, FileStreams, LibraryState, StorePart, StoreReport, put_agent_file_part,
-    report_agent_file, start_agent_file_store,
+    AgentFileCompleted, CallTarget, Caller, FileAt, FileStreams, LibraryState, StartedAgentFile,
+    StorePart, StoreReport, TargetKind, WriteOperation, complete_agent_file,
+    prepare_agent_file_report, put_agent_file_part, read_started_agent_file, report_agent_file,
+    start_agent_file_store,
 };
 use serde_json::Value;
 
 use super::{Arguments, ToolError, target, value};
+use crate::idempotency::{Written, find_repeat, record_id, write_once};
 
 pub(super) async fn upload(
     state: &LibraryState,
@@ -19,16 +22,28 @@ pub(super) async fn upload(
             store: &store,
             sent,
         };
-        return value(report_agent_file(state, streams, caller, report).await?);
+        return value(complete(state, streams, caller, arguments, report).await?);
     }
     let input = arguments.new_file()?;
     let content = arguments.inline_content(input.size)?;
     let task_id = arguments.string("task_id")?;
-    let store = state
-        .run_write(async |write| {
-            start_agent_file_store(write, streams, caller, target(&task_id), input).await
-        })
-        .await?;
+    let call = arguments.write_call(caller, WriteOperation::RegisterAgentFile, target(&task_id));
+    let written = write_once(state, call, async |write| {
+        let store = start_agent_file_store(write, streams, caller, target(&task_id), input).await?;
+        let id = record_id(&store.id)?;
+        Ok((store, id))
+    })
+    .await?;
+    // The key holds the start alone, so a repeat that finds the store open takes the steps after it again.
+    let store = match written {
+        Written::First(store) => store,
+        Written::Repeated(id) => {
+            match read_started_agent_file(state, caller, &id.to_string()).await? {
+                StartedAgentFile::Completed(file) => return value(file),
+                StartedAgentFile::Open(store) => store,
+            }
+        }
+    };
     let Some(content) = content else {
         return value(store);
     };
@@ -49,4 +64,40 @@ pub(super) async fn upload(
         sent: store.declared_size,
     };
     value(report_agent_file(state, streams, caller, report).await?)
+}
+
+async fn complete(
+    state: &LibraryState,
+    streams: &FileStreams,
+    caller: &Caller,
+    arguments: &Arguments,
+    report: StoreReport<'_>,
+) -> Result<AgentFileCompleted, ToolError> {
+    let call = arguments.write_call(
+        caller,
+        WriteOperation::CompleteAgentFile,
+        CallTarget::Object(TargetKind::File, report.store),
+    );
+    // Preparing finishes the object outside any transaction, so a key that can't write is refused before it.
+    let written = match find_repeat(state, &call).await? {
+        Some(id) => Written::Repeated(id),
+        None => {
+            let prepared = prepare_agent_file_report(state, streams, caller, report).await?;
+            write_once(state, call, async |write| {
+                let file = complete_agent_file(write, caller, prepared).await?;
+                let id = record_id(&file.agent_file.id)?;
+                Ok((file, id))
+            })
+            .await?
+        }
+    };
+    match written {
+        Written::First(file) => Ok(file),
+        Written::Repeated(id) => {
+            match read_started_agent_file(state, caller, &id.to_string()).await? {
+                StartedAgentFile::Completed(file) => Ok(file),
+                StartedAgentFile::Open(_) => Err(ToolError::internal()),
+            }
+        }
+    }
 }
