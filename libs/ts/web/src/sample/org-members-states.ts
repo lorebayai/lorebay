@@ -92,7 +92,7 @@ export function sampleOperation(
         kind: "removal",
         intent: removal,
         impact,
-        confirm: () => Promise.resolve({}),
+        confirm,
       };
     case "removal-refused":
       return {
