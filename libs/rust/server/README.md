@@ -64,13 +64,17 @@ moon run libs/rust/server:entities-check
 | `org.name`, `org.slug` | `Team`, `team` | Name and slug of the bootstrap org |
 | `org.bootstrap` | `true` | Creates or renames the org at start; off refuses a users file |
 | `identity` | 900s access tokens, 2592000s refresh tokens | Required `hash_key` (64 lowercase hex characters, shared across processes); token lifetimes, sign-in and registration limits |
-| `release.<surface>` | On, except `personal_spaces` | Overrides for Core and host surfaces; unknown names are ignored and logged |
+| `release.<surface>` | On, except the surfaces listed below | Overrides for Core and host surfaces; unknown names are ignored and logged |
 | `audit` | `false` | On keeps an audit log for every org; a Personal namespace keeps none |
 | `storage` | Local key file under the data directory | Key file, object root and S3 settings |
 | `http`, `jobs`, `telemetry` | Each crate's defaults | HTTP proxies, leases and telemetry |
 | `notifier`, `notifications`, `previews`, `live` | Empty | Owning crate's configuration |
 | `credential_cleanup_interval_seconds` | `300` | Credential cleanup job interval in seconds |
 | `timers.<name>` | `claim_lease=30m`, `quiet=4h`, `quiet_early=30m`, `request_reminder=4h`, `lapse=24h`, `digest=24h`, `sign_in_unused=45d`, `sign_in_disconnect=90d`, `oauth_client_unused=7d` | Whole durations with `s`, `m`, `h` or `d`; 1 second to 3650 days |
+
+Default-off surfaces: `sign_in_security`, `account_deletion`, `appearance`,
+`single_key_shortcuts`, `notifications`, `unsubscribe`, `inbox`, `live`,
+`presence` and `personal_spaces`.
 
 `LOREBAY__ROLES=serve,work` sets roles in dotenv or the environment.
 `ServerConfig::load(&SectionSources)` loads and validates the sectioned config.

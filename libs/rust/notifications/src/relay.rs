@@ -29,7 +29,7 @@ pub const RELAY_COPY_EVERY: Duration = Duration::from_secs(15);
 pub const RELAY_COPY_LEASE: LeaseKey = LeaseKey::new(6);
 
 /// Schedules the outstanding decisions in each recipient's namespace as one copy.
-// TODO(#355): register with the server's jobs.
+// TODO(#597): register with the server's jobs.
 #[derive(Clone)]
 pub struct RelayCopyJob {
     directory: Arc<dyn RecipientDirectory>,

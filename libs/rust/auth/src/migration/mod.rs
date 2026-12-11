@@ -4,14 +4,12 @@ mod identifiers;
 mod m20261201_02_create_accounts;
 mod m20261201_03_create_agents;
 mod m20261201_16_create_sign_up;
-mod m20261201_17_create_profile;
 
 pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
     vec![
         Box::new(m20261201_02_create_accounts::Migration),
         Box::new(m20261201_03_create_agents::Migration),
         Box::new(m20261201_16_create_sign_up::Migration),
-        Box::new(m20261201_17_create_profile::Migration),
     ]
 }
 

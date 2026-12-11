@@ -34,7 +34,7 @@ pub const DIGEST_LEASE: LeaseKey = LeaseKey::new(7);
 pub const DIGEST_PAGE: u64 = 500;
 
 /// Schedules one durable digest intent per account, tenant and period.
-// TODO(#355): register with the server's jobs.
+// TODO(#597): register with the server's jobs.
 #[derive(Clone)]
 pub struct DigestJob {
     directory: Arc<dyn RecipientDirectory>,
