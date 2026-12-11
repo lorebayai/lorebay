@@ -14,7 +14,7 @@ import {
   Sparkles,
   Target,
 } from "lucide-react";
-import { useState } from "react";
+import { useState, type Dispatch, type SetStateAction } from "react";
 import { quoteCliArgument } from "../../tables/request-commands";
 import styles from "./link-notice-view.module.css";
 
@@ -40,6 +40,38 @@ export type LinkNoticeViewProps = {
   frame: "shell" | "standalone";
 };
 
+function NoticeCommand({
+  command,
+  refused,
+  setRefused,
+}: {
+  command: string;
+  refused: symbol | undefined;
+  setRefused: Dispatch<SetStateAction<symbol | undefined>>;
+}) {
+  // A restored command mounts with an idle button and needs its own hint identity.
+  const [occurrence] = useState(() => Symbol());
+
+  return (
+    <div className={styles.command}>
+      <CodeBlock
+        variant="command"
+        text={command}
+        onCopyResult={(result) => {
+          if (result === "failed") {
+            setRefused(occurrence);
+          } else {
+            setRefused((current) =>
+              current === occurrence ? undefined : current,
+            );
+          }
+        }}
+      />
+      {refused === occurrence && <ManualCopyHint />}
+    </div>
+  );
+}
+
 /** Shows the readable identity and CLI access for a page whose surface is off. */
 export function LinkNoticeView({
   object,
@@ -47,11 +79,11 @@ export function LinkNoticeView({
   decide,
   frame,
 }: LinkNoticeViewProps) {
-  const [refused, setRefused] = useState<string>();
+  const [refused, setRefused] = useState<symbol>();
   const Container = frame === "standalone" ? "main" : "section";
   const kind = object && kinds[object.kind];
   const keyed = object?.title !== undefined && object.kind !== "space";
-  const verb = decide?.verb ?? "decide";
+  const verb = decide?.verb?.trim() ? decide.verb : "decide";
   const groups: {
     id: "read" | "decide";
     action: string;
@@ -94,27 +126,14 @@ export function LinkNoticeView({
       {groups.map(({ id, action, commands }) => (
         <div className={styles.group} key={id}>
           <p>{action} it through your agent, or with the Lorebay CLI:</p>
-          {commands.map((command, index) => {
-            const commandId = `${id}:${String(index)}:${command}`;
-            return (
-              <div className={styles.command} key={commandId}>
-                <CodeBlock
-                  variant="command"
-                  text={command}
-                  onCopyResult={(result) => {
-                    if (result === "failed") {
-                      setRefused(commandId);
-                    } else {
-                      setRefused((current) =>
-                        current === commandId ? undefined : current,
-                      );
-                    }
-                  }}
-                />
-                {refused === commandId && <ManualCopyHint />}
-              </div>
-            );
-          })}
+          {commands.map((command, index) => (
+            <NoticeCommand
+              key={`${id}:${String(index)}:${command}`}
+              command={command}
+              refused={refused}
+              setRefused={setRefused}
+            />
+          ))}
         </div>
       ))}
     </Container>
