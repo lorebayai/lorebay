@@ -154,21 +154,21 @@ const littleStated: Review<"result"> = {
 
 const planDifference = `## What Crew includes
 
-Crew includes [-10-] {+25+} users and [-50-] {+100+} GB of files. Refunds take [-14-] {+7+} days.
+Crew includes [-10-]{+25+} users and [-50-]{+100+} GB of files. Refunds take [-14-]{+7+} days.
 
 ## Who can change a plan
 
 - A space lead changes the plan.
-- Support asks before it changes a customer’s plan.
-{+- An agent never changes a plan. It files a request.+}
+- Support asks before it changes a customer’s plan.{+
+- An agent never changes a plan. It files a request.+}
 
 ## When a customer asks for more
 
-Offer Fleet when a team needs more than [-10-] {+25+} users. Say what Fleet adds in one sentence, then link the plan sheet. [-Never quote a limit from memory.-]
+Offer Fleet when a team needs more than [-10-]{+25+} users. Say what Fleet adds in one sentence, then link the plan sheet.[- Never quote a limit from memory.-]
 
 ## When a customer leaves
 
-Export their files first. Keep the export for [-30-] {+90+} days. {+Tell the customer the date it ends.+}`;
+Export their files first. Keep the export for [-30-]{+90+} days.{+ Tell the customer the date it ends.+}`;
 const plan = markedRevision(planDifference);
 
 const planEntry = {
@@ -247,7 +247,7 @@ const severalChanges: Review<"knowledge"> = {
       },
       {
         difference: [
-          "(120 words unchanged)\n\nRefunds start [-when finance approves them-] {+on the day the customer cancels+}. (46 words unchanged)",
+          "(120 words unchanged)\n\nRefunds start [-when finance approves them-]{+on the day the customer cancels+}. (46 words unchanged)",
         ],
         entry: {
           path: "pricing/refunds",
