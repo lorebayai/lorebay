@@ -66,9 +66,7 @@ export const myAgentsWidgets = {
           agent: { id, name, harness: vendor, tone, sponsorLabel: "you" },
           spaceIds: spaces.map((space) => space.id),
           name: tool,
-          status: used.startsWith("Nov")
-            ? { state: "unused" as const, label: `Unused since ${used}` }
-            : { state: "live" as const },
+          status: { state: "live" as const },
           lastUsed: used,
         })),
     ),
