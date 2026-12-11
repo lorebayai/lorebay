@@ -341,11 +341,19 @@ button.agentRow {
 }
 
 @container (width < 16rem) {
-  .agentRow:not([data-plain]),
-  .agentRow[data-phone][data-split]:not([data-plain]) {
+  .agentRow:not([data-plain], [data-split]) {
     grid-template-columns: var(--space-control-lg) minmax(0, 1fr) var(
         --space-icon-sm
       );
+  }
+
+  .agentRow[data-split]:not([data-plain]) {
+    grid-template-columns: var(--space-control-lg) minmax(0, 1fr);
+  }
+
+  .details.details {
+    align-self: start;
+    margin-block-start: var(--space-sm);
   }
 
   .agentRow .agentTitle {

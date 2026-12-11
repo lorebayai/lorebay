@@ -191,12 +191,29 @@
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 
+.answers,
+.failedRecovery {
+  /* Matches where a name starts in agent-row.module.css: padding, tile and gap. */
+  --row-text-inset: 64px;
+}
+
+@container (width <= 26rem) {
+  .answers,
+  .failedRecovery {
+    --row-text-inset: 60px;
+  }
+}
+
+.workspace[data-phone] :is(.answers, .failedRecovery) {
+  --row-text-inset: 58px;
+}
+
 .answers {
   display: grid;
   gap: var(--space-xs);
   max-inline-size: 32rem;
   padding-block: var(--space-sm) var(--space-md);
-  padding-inline: 58px var(--space-sm);
+  padding-inline: var(--row-text-inset) var(--space-sm);
 }
 
 .failedRecovery {
@@ -205,7 +222,7 @@
   align-items: center;
   gap: var(--space-xs);
   padding: var(--space-sm);
-  padding-inline-start: 64px;
+  padding-inline-start: var(--row-text-inset);
 }
 
 .failedRecovery > :nth-child(n + 3) {
@@ -263,7 +280,7 @@
   min-block-size: 68px;
 }
 
-.loadingTile {
+.loadingTile.loadingTile {
   block-size: var(--space-control-lg);
   border-radius: var(--radius-md);
 }
@@ -449,4 +466,8 @@
 
 .widgetBand > [data-size="M"] {
   flex: 2 1 26rem;
+}
+
+.workspace[data-phone] .widgetBand > * {
+  flex-basis: 100%;
 }

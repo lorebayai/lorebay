@@ -1,7 +1,7 @@
 import { storyAgentSpendInput } from "@lorebay/ui/story-data";
 import type { MyAgentsViewProps } from "../views/agents/my-agents/my-agents-view";
 import type { AgentRecord } from "../views/agents/my-agents/model";
-import { cedar, larkRecord, moss, sampleRoster, tern } from "./people";
+import { briar, cedar, larkRecord, moss, sampleRoster, tern } from "./people";
 
 type Widgets = Pick<
   MyAgentsViewProps,
@@ -55,6 +55,7 @@ export const myAgentsWidgets = {
         dailyAmounts: dailyAmounts({ 17: 2.5, 18: 4.2, 19: 3.1, 20: 5.3 }),
       },
       { ...spendSubject(tern), report: { kind: "subscription" } },
+      { ...spendSubject(briar), report: { kind: "subscription" } },
     ],
   },
   connectedTools: {
