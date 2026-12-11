@@ -4,3 +4,5 @@ export type {
   SlugFieldProps,
   SlugSaveResult,
 } from "./slug-field";
+export { SlugInput } from "./slug-input";
+export type { SlugInputProps } from "./slug-input";

@@ -13,7 +13,7 @@ const meta = {
     webBase: sampleBases.web,
     busy: false,
     offline: false,
-    onSubmit: action("Continue with username"),
+    onSubmit: action("Confirm username"),
   },
 } satisfies Meta<typeof UsernameView>;
 
@@ -31,8 +31,31 @@ export const UsernameTaken: Story = {
   name: "Username taken",
   args: {
     refusal: {
-      sentence: "This username is taken.",
+      sentence: `lorebay.example.com/${world.me.personal}-ortiz is taken. Try lorebay.example.com/${world.me.personal}-ortiz-2.`,
       suggestion: `${world.me.personal}-ortiz-2`,
     },
   },
+};
+export const UsernameTakenPhone: Story = {
+  ...UsernameTaken,
+  name: "Username taken on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const UsernameEmpty: Story = {
+  name: "No username to suggest",
+  args: { suggestion: "" },
+};
+
+export const UsernameBusy: Story = {
+  name: "Saving the username",
+  args: { busy: true },
+};
+export const UsernameLong: Story = {
+  name: "Long server address on a phone",
+  args: {
+    suggestion: "maximiliana-featherstonehaugh-cholmondeley-of-rowanfield-2",
+    webBase: "https://lorebay.regional-research.rowanfield.example.com",
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
 };
