@@ -701,7 +701,8 @@ function FilesPage(
               details.cancel();
               return;
             }
-            setTrimTried(false);
+            // Nobody has read the answer to a trim that still runs.
+            setTrimTried(trimAction.pending);
             trim.onOpenChange?.(open, details);
           }}
           onConfirm={() => {
