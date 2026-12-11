@@ -16,6 +16,8 @@ import { IconButton } from "@lorebay/ui/icon-button";
 import {
   Select,
   SelectContent,
+  SelectEmpty,
+  SelectInput,
   SelectItem,
   SelectList,
   SelectTrigger,
@@ -45,6 +47,8 @@ export function Choice<Value extends string>({
   onChange,
   wide,
   phone,
+  search,
+  named,
 }: {
   label: string;
   value: Value;
@@ -52,6 +56,10 @@ export function Choice<Value extends string>({
   onChange: (value: Value) => void;
   wide?: boolean;
   phone?: boolean;
+  /** Names a search field above the choices, for a long list. */
+  search?: string;
+  /** Shows the label before the chosen value. */
+  named?: boolean;
 }) {
   const selected = choices.find((choice) => choice.value === value);
   return (
@@ -70,16 +78,28 @@ export function Choice<Value extends string>({
         data-phone={phone || undefined}
         data-wide={wide || undefined}
       >
-        <SelectValue>{selected?.label}</SelectValue>
+        <SelectValue>
+          {named && selected ? `${label}: ${selected.label}` : selected?.label}
+        </SelectValue>
       </SelectTrigger>
-      <SelectContent sheetTitle={phone ? label : undefined}>
-        <SelectList>
+      <SelectContent
+        sheetTitle={phone ? label : undefined}
+        variant={search ? "search" : undefined}
+        wrap={Boolean(search)}
+      >
+        {search && <SelectInput aria-label={search} placeholder={search} />}
+        <SelectList aria-label={search ? label : undefined}>
           {choices.map((choice) => (
-            <SelectItem key={choice.value} value={choice.value}>
+            <SelectItem
+              key={choice.value}
+              value={choice.value}
+              label={search ? choice.label : undefined}
+            >
               {choice.label}
             </SelectItem>
           ))}
         </SelectList>
+        {search && <SelectEmpty>No matches</SelectEmpty>}
       </SelectContent>
     </Select>
   );

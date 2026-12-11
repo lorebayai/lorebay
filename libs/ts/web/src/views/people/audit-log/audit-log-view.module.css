@@ -47,6 +47,27 @@
   padding-block: calc((var(--avatar-size) - 1lh) / 2);
 }
 
+.loadingActor {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.loadingMark {
+  flex: none;
+  inline-size: var(--avatar-size);
+  block-size: var(--avatar-size);
+}
+
+.loadingTime {
+  align-self: center;
+  inline-size: 10ch;
+}
+
+.loadingWords {
+  inline-size: min(100%, 24rem);
+}
+
 .hiddenEvents {
   margin: 0;
   color: var(--color-on-surface-muted);

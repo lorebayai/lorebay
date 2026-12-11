@@ -1,6 +1,7 @@
 import {
   auditExportEvent,
   auditLastThirtyDays as lastThirtyDays,
+  auditLongEvents as longEvents,
   auditNamespace as namespace,
   auditPrivateEvents as privateEvents,
   auditViewer as jordan,
@@ -14,7 +15,7 @@ import { settingsStoryFrame } from "../../../sample/settings";
 import { storyFrameNamespaceSettings } from "../../../sample/story-frame";
 import { useSpaceStorySession } from "../../../sample/story-session";
 import { SettingsFrame } from "../../../shell/settings-frame";
-import { AuditLogView } from "./audit-log-view";
+import { AuditLogView, type AuditLogViewProps } from "./audit-log-view";
 import {
   auditActor,
   auditTarget,
@@ -83,26 +84,35 @@ function matches(
 function AuditStory({
   phone = false,
   initial = "all",
+  records: seed = visibleSeed,
+  initialFilters,
+  withPrivate = true,
+  availability,
 }: {
   phone?: boolean;
   initial?: "all" | "agents" | "export";
+  records?: readonly AuditEvent[];
+  initialFilters?: AuditFilters;
+  withPrivate?: boolean;
+  availability?: AuditLogViewProps["availability"];
 }) {
   const session = useSpaceStorySession();
   const [filters, setFilters] = useState<AuditFilters>(
-    initial === "agents"
-      ? { actor: "agents", range: lastThirtyDays }
-      : initial === "export"
-        ? { range: lastThirtyDays }
-        : {},
+    initialFilters ??
+      (initial === "agents"
+        ? { actor: "agents", range: lastThirtyDays }
+        : initial === "export"
+          ? { range: lastThirtyDays }
+          : {}),
   );
   const [page, setPage] = useState(1);
   const [settings, showSettings] = useState(false);
   const [shortcuts, setShortcuts] = useState(false);
-  const [records, setRecords] = useState(visibleSeed);
+  const [records, setRecords] = useState(seed);
   const choices = auditChoices(records);
-  const hidden = privateEvents.filter((event) =>
-    matches(event, filters),
-  ).length;
+  const hidden = withPrivate
+    ? privateEvents.filter((event) => matches(event, filters)).length
+    : 0;
   const visible = newestAuditEvents(
     records.filter((event) => matches(event, filters)),
   );
@@ -150,6 +160,7 @@ function AuditStory({
             count: Math.max(1, Math.ceil(visible.length / size)),
           }}
           onPageChange={setPage}
+          availability={availability}
           onExport={(selected) => {
             const csvRecords = newestAuditEvents(
               records.filter((event) => matches(event, selected)),
@@ -233,6 +244,44 @@ export const ExportCsv: Story = {
     );
     await expect(list.firstElementChild).toHaveTextContent("Jordan Ellis");
   },
+};
+
+export const LongNames: Story = {
+  name: "Long names and targets",
+  args: { records: longEvents, withPrivate: false },
+};
+
+export const Loading: Story = {
+  name: "The audit log loading",
+  args: { availability: "loading" },
+};
+
+export const LoadFailed: Story = {
+  name: "The audit log can’t load",
+  args: { availability: "failed" },
+};
+
+export const Offline: Story = {
+  name: "The audit log offline",
+  args: { availability: "stale" },
+};
+
+export const Empty: Story = {
+  name: "No events yet",
+  args: { records: [], withPrivate: false },
+};
+
+export const NoMatch: Story = {
+  name: "No events for these filters",
+  args: {
+    initialFilters: { person: "dana", actor: "agents" },
+    withPrivate: false,
+  },
+};
+
+export const PrivateOnly: Story = {
+  name: "Only private events for these filters",
+  args: { initialFilters: { person: "dana", kind: "space" } },
 };
 
 export const AuditLogPhone: Story = {
