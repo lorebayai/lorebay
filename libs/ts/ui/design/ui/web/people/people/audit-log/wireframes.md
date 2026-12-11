@@ -67,3 +67,20 @@ same way, and the export shows as its own event at the top of the log.
 │ 4 events in 1 private space                                                                      │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
+
+## A log with nothing to show
+
+A log with no events says so. Filters that match nothing say "No match",
+with Clear. When only a private space's events match, the count stands
+alone. The title and the filters stay while the log loads or fails.
+
+Storybook: No events yet · No events for these filters · Only private
+events for these filters · The audit log loading · The audit log can't load
+· The audit log offline · Long names and targets.
+
+## An export and its answer
+
+Export CSV shows that it's working, and can't start twice. A failure says
+so beside it and offers Try again; a refusal gives the server's words.
+
+Storybook: An export on its way · An export that failed · An export refused.

@@ -1,7 +1,6 @@
 "use client";
 
 import { AuditActor } from "@lorebay/ui/audit-row";
-import { Button } from "@lorebay/ui/button";
 import { DateRangePicker, type DateRangeValue } from "@lorebay/ui/date-picker";
 import { Delayed } from "@lorebay/ui/delayed";
 import { Link } from "@lorebay/ui/link";
@@ -69,7 +68,6 @@ export interface AuditLogViewProps
   today: DateRangeValue["to"];
   page: { number: number } & ({ count: number } | { hasNext: boolean });
   onPageChange: (page: number) => void;
-  onExport: (filters: AuditFilters) => void;
   /** Loading and failed replace the events, so pass them only while none are at hand. */
   availability?: MembersAvailability;
   onRetry?: () => void;
@@ -157,7 +155,6 @@ export function AuditLogView({
   today,
   page,
   onPageChange,
-  onExport,
   availability = "ready",
   onRetry,
   canReadSettings,
@@ -166,7 +163,6 @@ export function AuditLogView({
   ...navigation
 }: AuditLogViewProps) {
   const frameBase = useContext(FrameWebBase);
-  const heading = useId();
   const dateLabel = useId();
   const whoChoice = useRef<HTMLDivElement>(null);
   if (phone) {
@@ -238,19 +234,7 @@ export function AuditLogView({
       </div>
     );
   return (
-    <section className={styles.log} aria-labelledby={heading}>
-      <header className={styles.header}>
-        <h2 id={heading}>Audit log</h2>
-        <Button
-          type="button"
-          variant="secondary"
-          onClick={() => {
-            onExport(filters);
-          }}
-        >
-          Export CSV
-        </Button>
-      </header>
+    <section className={styles.log} aria-label="Audit log">
       {availability === "stale" && <OfflineNotice onRetry={onRetry} />}
       <div
         className={styles.filters}
@@ -380,7 +364,7 @@ export function AuditLogView({
                 />
               </PaginationItem>
               <li className={styles.pageCount} aria-live="polite">
-                {count === undefined
+                {count === undefined || count < page
                   ? `Page ${formatCount.format(page)}`
                   : `${formatCount.format(page)} of ${formatCount.format(count)}`}
               </li>

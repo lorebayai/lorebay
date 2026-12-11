@@ -172,6 +172,10 @@ export type {
   SponsoredAgent,
 } from "./people/members/model";
 export {
+  AuditLogExport,
+  type AuditLogExportProps,
+} from "./people/audit-log/audit-log-export";
+export {
   AuditLogView,
   type AuditLogViewProps,
 } from "./people/audit-log/audit-log-view";

@@ -1,3 +1,4 @@
+import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import {
   auditExportEvent,
   auditLastThirtyDays as lastThirtyDays,
@@ -15,6 +16,7 @@ import { settingsStoryFrame } from "../../../sample/settings";
 import { storyFrameNamespaceSettings } from "../../../sample/story-frame";
 import { useSpaceStorySession } from "../../../sample/story-session";
 import { SettingsFrame } from "../../../shell/settings-frame";
+import { AuditLogExport } from "./audit-log-export";
 import { AuditLogView, type AuditLogViewProps } from "./audit-log-view";
 import {
   auditActor,
@@ -88,6 +90,7 @@ function AuditStory({
   initialFilters,
   withPrivate = true,
   availability,
+  exportOutcome,
 }: {
   phone?: boolean;
   initial?: "all" | "agents" | "export";
@@ -95,6 +98,7 @@ function AuditStory({
   initialFilters?: AuditFilters;
   withPrivate?: boolean;
   availability?: AuditLogViewProps["availability"];
+  exportOutcome?: WriteOutcome;
 }) {
   const session = useSpaceStorySession();
   const [filters, setFilters] = useState<AuditFilters>(
@@ -135,6 +139,24 @@ function AuditStory({
       viewer={jordan}
       screen="audit-log"
       title={settings ? "Rowanfield settings" : "Audit log"}
+      headerAction={({ compact }) =>
+        !compact &&
+        !settings && (
+          <AuditLogExport
+            filters={filters}
+            initialOutcome={exportOutcome}
+            onExport={(selected) => {
+              const csvRecords = newestAuditEvents(
+                records.filter((event) => matches(event, selected)),
+              );
+              downloadAuditCsv(csvRecords);
+              setRecords((prior) => [auditExportEvent(prior.length), ...prior]);
+              setPage(1);
+              return Promise.resolve(undefined);
+            }}
+          />
+        )
+      }
       initialIndex={settings ? "namespace" : undefined}
       key={String(settings)}
     >
@@ -161,14 +183,6 @@ function AuditStory({
           }}
           onPageChange={setPage}
           availability={availability}
-          onExport={(selected) => {
-            const csvRecords = newestAuditEvents(
-              records.filter((event) => matches(event, selected)),
-            );
-            downloadAuditCsv(csvRecords);
-            setRecords((prior) => [auditExportEvent(prior.length), ...prior]);
-            setPage(1);
-          }}
           canReadSettings
           onBack={() => {
             showSettings(true);
@@ -282,6 +296,31 @@ export const NoMatch: Story = {
 export const PrivateOnly: Story = {
   name: "Only private events for these filters",
   args: { initialFilters: { person: "dana", kind: "space" } },
+};
+
+export const ExportPending: Story = {
+  name: "An export on its way",
+  args: { exportOutcome: { kind: "pending" } },
+};
+
+export const ExportFailed: Story = {
+  name: "An export that failed",
+  args: {
+    exportOutcome: {
+      kind: "failed",
+      message: "Couldn’t export the audit log.",
+    },
+  },
+};
+
+export const ExportRefused: Story = {
+  name: "An export refused",
+  args: {
+    exportOutcome: {
+      kind: "refused",
+      message: "Only Admins of Rowanfield export its audit log.",
+    },
+  },
 };
 
 export const AuditLogPhone: Story = {
