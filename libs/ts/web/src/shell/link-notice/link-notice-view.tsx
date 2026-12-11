@@ -1,6 +1,9 @@
+"use client";
+
+import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { CodeBlock } from "@lorebay/ui/code-block";
 import { Icon } from "@lorebay/ui/icon";
-import { ObjectRefHeader } from "@lorebay/ui/object-ref";
+import { ManualCopyHint } from "@lorebay/ui/manual-copy";
 import { PageHeader } from "@lorebay/ui/page-header";
 import {
   BookOpen,
@@ -11,17 +14,18 @@ import {
   Sparkles,
   Target,
 } from "lucide-react";
+import { useState } from "react";
 import { quoteCliArgument } from "../../tables/request-commands";
 import styles from "./link-notice-view.module.css";
 
 const kinds = {
-  space: { label: "Space", icon: Layers },
-  goal: { label: "Goal", icon: Target },
-  task: { label: "Task", icon: ListChecks },
-  request: { label: "Request", icon: MessageSquare },
-  knowledge: { label: "Knowledge", icon: BookOpen },
-  file: { label: "File", icon: File },
-  suggestion: { label: "Suggestion", icon: Sparkles },
+  space: { label: "A space", icon: Layers },
+  goal: { label: "A goal", icon: Target },
+  task: { label: "A task", icon: ListChecks },
+  request: { label: "A request", icon: MessageSquare },
+  knowledge: { label: "A Knowledge entry", icon: BookOpen },
+  file: { label: "A file", icon: File },
+  suggestion: { label: "A suggestion", icon: Sparkles },
 };
 
 type NoticeObject = { key: string; space?: string } & (
@@ -36,8 +40,6 @@ export type LinkNoticeViewProps = {
   frame: "shell" | "standalone";
 };
 
-const notice = "This server's web doesn't show this page.";
-
 /** Shows the readable identity and CLI access for a page whose surface is off. */
 export function LinkNoticeView({
   object,
@@ -45,59 +47,73 @@ export function LinkNoticeView({
   decide,
   frame,
 }: LinkNoticeViewProps) {
+  const [refused, setRefused] = useState<string>();
   const Container = frame === "standalone" ? "main" : "section";
   const kind = object && kinds[object.kind];
-  const title = object?.title;
-  const readName = object?.kind === "space" ? object.title : object?.key;
+  const keyed = object?.title !== undefined && object.kind !== "space";
+  const verb = decide?.verb ?? "decide";
+  const groups: {
+    id: "read" | "decide";
+    action: string;
+    commands: readonly string[];
+  }[] = [];
+  if (object) {
+    groups.push({
+      id: "read",
+      action: "Read",
+      commands: [`lorebay open ${quoteCliArgument(address)}`],
+    });
+  }
+  if (object?.kind === "request" && decide && decide.commands.length > 0) {
+    groups.push({
+      id: "decide",
+      action: verb.charAt(0).toUpperCase() + verb.slice(1),
+      commands: decide.commands,
+    });
+  }
 
   return (
     <Container className={styles.notice} data-frame={frame}>
       <PageHeader
-        variant={object ? "list" : undefined}
-        title={
-          object ? (
-            <ObjectRefHeader
-              className={styles.object}
-              render={<span />}
-              objectKey={title === undefined ? undefined : object.key}
-              title={title === undefined ? object.key : ` · ${title}`}
-            />
-          ) : (
-            "This address"
+        variant="record"
+        recordKey={keyed ? object.key : undefined}
+        title={object ? (object.title ?? object.key) : "This address"}
+        metadataLeading={
+          kind && (
+            <Icon icon={kind.icon} size="sm" className={styles.kindIcon} />
           )
         }
         metadata={
-          object &&
-          kind && (
-            <span className={styles.context}>
-              <Icon icon={kind.icon} size="sm" />
-              {kind.label}
-              {object.space && ` · ${object.space}`}
-            </span>
-          )
+          kind &&
+          (object.space ? `${kind.label} in ${object.space}` : kind.label)
         }
       />
-      <div className={styles.actions}>
-        <p>
-          {notice}
-          {readName !== undefined &&
-            ` Ask your agent to read ${readName}, or run:`}
-        </p>
-        {object && (
-          <CodeBlock
-            variant="command"
-            text={`lorebay open ${quoteCliArgument(address)}`}
-          />
-        )}
-        {object?.kind === "request" && decide && decide.commands.length > 0 && (
-          <div className={styles.decisions}>
-            {decide.verb && <p>To {decide.verb} it, run:</p>}
-            {decide.commands.map((command, index) => (
-              <CodeBlock variant="command" text={command} key={index} />
-            ))}
-          </div>
-        )}
-      </div>
+      <CapabilityLine cause="unsupported">
+        This server's web doesn't show this page.
+      </CapabilityLine>
+      {groups.map(({ id, action, commands }) => (
+        <div className={styles.group} key={id}>
+          <p>{action} it through your agent, or with the Lorebay CLI:</p>
+          {commands.map((command) => (
+            <div className={styles.command} key={command}>
+              <CodeBlock
+                variant="command"
+                text={command}
+                onCopyResult={(result) => {
+                  if (result === "failed") {
+                    setRefused(command);
+                  } else {
+                    setRefused((current) =>
+                      current === command ? undefined : current,
+                    );
+                  }
+                }}
+              />
+              {refused === command && <ManualCopyHint />}
+            </div>
+          ))}
+        </div>
+      ))}
     </Container>
   );
 }

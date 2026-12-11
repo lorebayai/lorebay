@@ -27,12 +27,30 @@ const commandByOperation: ReadonlyMap<
 ]);
 
 const coreVerbs: ReadonlyMap<string, string> = new Map([
-  ["question", "answer"],
-  ["approval", "approve"],
   ["result", "review"],
   ["achievement", "decide"],
   ["ownership", "decide"],
-  ["blocked_goal", "answer"],
+]);
+
+const namedDecisions: ReadonlyMap<
+  string,
+  readonly (readonly [decision: string, verb: string])[]
+> = new Map([
+  ["question", [["answer", "answer"]]],
+  [
+    "approval",
+    [
+      ["approve", "approve"],
+      ["decline", "decline"],
+    ],
+  ],
+  [
+    "blocked_goal",
+    [
+      ["answer", "answer"],
+      ["ack", "acknowledge"],
+    ],
+  ],
 ]);
 
 type DecisionNotice = { verb?: string; commands: readonly string[] };
@@ -56,6 +74,7 @@ export function requestCommands(
   space?: string,
 ): DecisionNotice | undefined {
   const commands: string[] = [];
+  const offered = new Set<string>();
   for (const { operation } of request.decisions) {
     if (typeof operation !== "string") continue;
     const command = commandByOperation.get(operation);
@@ -65,15 +84,22 @@ export function requestCommands(
     if (parts) call.push(parts);
     if (space) call.push("--space", quoteCliArgument(space));
     commands.push(call.join(" "));
+    offered.add(decision);
   }
   if (!commands.length) return undefined;
 
+  const named = namedDecisions
+    .get(request.kind)
+    ?.filter(([decision]) => offered.has(decision))
+    .map(([, verb]) => verb)
+    .join(" or ");
   const verb =
-    request.kind === "proposal"
+    named ||
+    (request.kind === "proposal"
       ? request.target.kind === "goal"
         ? "decide"
         : "review"
       : (coreVerbs.get(request.kind) ??
-        (/^[^.]+\..+$/u.test(request.kind) ? request.verb : undefined));
+        (/^[^.]+\..+$/u.test(request.kind) ? request.verb : undefined)));
   return { verb, commands };
 }
