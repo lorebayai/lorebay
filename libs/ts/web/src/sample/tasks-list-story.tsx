@@ -63,8 +63,8 @@ import { ResultVerdictActions } from "../views/spaces/requests/waiting-on-you/re
 import { Modal } from "@lorebay/ui/space-list";
 import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
 import { ConfirmDialogPresence } from "../shell/confirm-dialog-presence";
-import { CopyButton } from "@lorebay/ui/copy-button";
-import { ManualCopy } from "@lorebay/ui/manual-copy";
+import { viewStateKey } from "../shell/route-navigation";
+import { PromptCopyAction } from "../views/spaces/prompt-copy-action";
 import { Field, FieldLabel } from "@lorebay/ui/field";
 import type { ReviewMove } from "@lorebay/ui/review-drag";
 import { Textarea } from "@lorebay/ui/textarea";
@@ -399,10 +399,6 @@ function TasksListScenario({
     state === "changes" || state === "result-fold",
   );
   const [receipt, setReceipt] = useState<string>();
-  const [manualPrompt, setManualPrompt] = useState<{
-    task: string;
-    value: string;
-  }>();
   const [retryQuestion, setRetryQuestion] = useState<Task>();
   const [settled, setSettled] = useState(
     state === "accept" ? "T-19" : undefined,
@@ -1203,48 +1199,37 @@ function TasksListScenario({
                 canAct &&
                 task.status === "quiet" &&
                 (reader === task.sponsor || spaceLead(access));
-              return (
-                (copy || canCancel) && (
-                  <>
-                    {copy && (
-                      <>
-                        <CopyButton
-                          {...copy}
-                          disabled={!canAct}
-                          variant="primary"
-                          size={phone ? "touch" : "lg"}
-                          onResult={(result) => {
-                            setManualPrompt(
-                              result === "failed"
-                                ? { task: task.key, value: copy.text }
-                                : undefined,
-                            );
-                          }}
-                        />
-                        {canAct &&
-                          manualPrompt?.task === task.key &&
-                          manualPrompt.value === copy.text && (
-                            <ManualCopy
-                              label="Selected task prompt to copy by hand"
-                              value={manualPrompt.value}
-                            />
-                          )}
-                      </>
-                    )}
-                    {canCancel && (
-                      <Button
-                        data-cancel-task=""
-                        size={phone ? "touch" : "lg"}
-                        variant="ghost"
-                        onClick={() => {
-                          setCancelTask(task.key);
-                        }}
-                      >
-                        Cancel task…
-                      </Button>
-                    )}
-                  </>
-                )
+              const cancel = canCancel && (
+                <Button
+                  data-cancel-task=""
+                  size={phone ? "touch" : "lg"}
+                  variant="ghost"
+                  onClick={() => {
+                    setCancelTask(task.key);
+                  }}
+                >
+                  Cancel task…
+                </Button>
+              );
+              return copy ? (
+                <PromptCopyAction
+                  key={viewStateKey(task.key, copy.text)}
+                  {...copy}
+                  disabled={!canAct}
+                  variant="primary"
+                  size={phone ? "touch" : "lg"}
+                  fallbackLabel="Selected task prompt to copy by hand"
+                  render={(action, fallback) => (
+                    <>
+                      {action}
+                      {phone && fallback}
+                      {cancel}
+                      {!phone && fallback}
+                    </>
+                  )}
+                />
+              ) : (
+                cancel
               );
             }}
             renderRecord={(task, close) => {

@@ -2,6 +2,18 @@
   min-inline-size: 0;
 }
 
+.standaloneHeader:has(+ .copyFallback) {
+  margin-block-end: var(--space-xs);
+}
+
+.copyFallback {
+  margin-block-end: var(--space-md);
+}
+
+.copyFallback[data-linked] {
+  padding-inline: var(--space-lg);
+}
+
 .workArea {
   position: relative;
   display: grid;
@@ -58,6 +70,7 @@
   margin: var(--space-xs) var(--space-xs) 0;
 }
 @media (max-width: 640px) {
+  .copyFallback[data-linked],
   .gridArea {
     padding-inline: var(--space-xs);
   }
@@ -130,6 +143,11 @@
 .confirmationBody {
   min-inline-size: 0;
   text-align: start;
+}
+
+.confirmationEffects,
+.confirmationRestriction {
+  margin-block-start: var(--space-md);
 }
 
 .confirmationActions {

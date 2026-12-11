@@ -17,8 +17,8 @@ import { isReleased } from "../../../../capabilities";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { OverlayPresence } from "../../../../shell/overlay-presence";
 import { Button } from "@lorebay/ui/button";
-import { CopyButton } from "@lorebay/ui/copy-button";
-import { ManualCopy } from "@lorebay/ui/manual-copy";
+import { CapabilityLine } from "@lorebay/ui/capability-line";
+import { PromptCopyAction } from "../../prompt-copy-action";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import { Notice } from "@lorebay/ui/notice";
 import { ReasonField } from "@lorebay/ui/reason-field";
@@ -413,10 +413,6 @@ function ScopedGoalsList({
   onBack,
 }: GoalsListViewProps) {
   const [localFolded, setFoldedOpen] = useState(false);
-  const [manualPrompt, setManualPrompt] = useState<{
-    goal: string;
-    value: string;
-  }>();
   const foldedOpen = finishedOpen ?? localFolded;
   const [openedCheck, setOpenedCheck] = useState<{
     goal: string;
@@ -455,11 +451,11 @@ function ScopedGoalsList({
   }
 
   const offline = state === "offline";
-  const write =
-    navigation.permissions?.has("write_content") && state === "ready";
-  const unavailable = offline
+  const mayWrite = navigation.permissions?.has("write_content");
+  const restriction = offline
     ? "You’re offline."
-    : (blockedReason ?? (!write ? "Read only." : undefined));
+    : (blockedReason ?? (!mayWrite ? "This request is read-only." : undefined));
+  const unavailable = state !== "ready" || restriction !== undefined;
   const scope = { namespace, spaceId, spaceSlug, navigation };
   const allowedGoal = ({ key }: GoalListGoal) =>
     sceneRouteHref(webBase, scope, "goal", key);
@@ -715,7 +711,7 @@ function ScopedGoalsList({
             >
               Previous
             </Button>
-            <span>
+            <span role="status">
               {start + 1}–{Math.min(start + pageSize, items.length)} of{" "}
               {items.length}
             </span>
@@ -738,7 +734,7 @@ function ScopedGoalsList({
       size={size}
       leadingIcon={Plus}
       variant={selected ? "secondary" : "primary"}
-      disabled={!!unavailable}
+      disabled={unavailable}
       onClick={() => {
         onDialog({ kind: "create" });
       }}
@@ -760,7 +756,7 @@ function ScopedGoalsList({
           title="No goals yet"
           line="Goals that space members set will appear here."
           action={
-            showCreate && !unavailable
+            showCreate
               ? {
                   label: "New goal",
                   onClick: () => {
@@ -904,32 +900,15 @@ function ScopedGoalsList({
     </Button>
   );
   const copyPrompt = selected?.prompt && (
-    <>
-      <CopyButton
-        size={size}
-        variant="primary"
-        label={selected.prompt.label}
-        text={selected.prompt.text}
-        hideIcon
-        disabled={!!unavailable}
-        onResult={(result) => {
-          const value = selected.prompt?.text;
-          setManualPrompt(
-            result === "failed" && value
-              ? { goal: selected.id, value }
-              : undefined,
-          );
-        }}
-      />
-      {!unavailable &&
-        manualPrompt?.goal === selected.id &&
-        manualPrompt.value === selected.prompt.text && (
-          <ManualCopy
-            label="Goal prompt to copy by hand"
-            value={manualPrompt.value}
-          />
-        )}
-    </>
+    <PromptCopyAction
+      key={viewStateKey(selected.id, selected.prompt.text)}
+      {...selected.prompt}
+      size={size}
+      variant="primary"
+      hideIcon
+      disabled={unavailable}
+      fallbackLabel="Goal prompt to copy by hand"
+    />
   );
   const footer = phone ? (
     <div className={css.panelDock}>
@@ -974,15 +953,9 @@ function ScopedGoalsList({
       className={css.page}
       data-space-phone={phone || undefined}
     >
-      {blockedReason &&
-        !offline &&
-        (readOnlyNotice ? (
-          <div className={css.readOnlyBanner}>{readOnlyNotice}</div>
-        ) : (
-          <p className={css.readOnlyLine} role="status">
-            {blockedReason}
-          </p>
-        ))}
+      {blockedReason && !offline && readOnlyNotice && (
+        <div className={css.readOnlyBanner}>{readOnlyNotice}</div>
+      )}
       <Header
         title="Goals"
         reflowTitle
@@ -1015,6 +988,11 @@ function ScopedGoalsList({
       />
       {state !== "error" && spaceBanner}
       {offline && <OfflineNotice onRetry={onRetry} />}
+      {blockedReason && !offline && !readOnlyNotice && (
+        <CapabilityLine cause="read-only" className={css.readOnlyLine}>
+          {blockedReason}
+        </CapabilityLine>
+      )}
       {notice && (
         <Notice tone="success" role="status">
           {notice}
@@ -1050,7 +1028,8 @@ function ScopedGoalsList({
                   phone={phone}
                   reader={reader}
                   waiting={waiting}
-                  unavailable={unavailable}
+                  unavailable={restriction}
+                  offline={offline}
                   requester={byline}
                   openCheck={checkId}
                   openUpdates={openUpdates}

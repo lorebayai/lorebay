@@ -1,10 +1,12 @@
 "use client";
 
 import { Button } from "@lorebay/ui/button";
+import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { FocusedPage } from "@lorebay/ui/focused-page";
 import { Icon } from "@lorebay/ui/icon";
 import { Link } from "@lorebay/ui/link";
 import { Logo } from "@lorebay/ui/logo";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import type { RoadActor } from "@lorebay/ui/goal-live-road";
 import { ArrowLeft } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
@@ -13,10 +15,7 @@ import {
   viewStateKey,
   followRouteLink,
 } from "../../../../shell/route-navigation";
-import {
-  GoalDecisionNotice,
-  type useGoalDecisionSubmission,
-} from "../../goals/confirm-achieved/confirm-achieved-view";
+import type { useGoalDecisionSubmission } from "../../goals/confirm-achieved/confirm-achieved-view";
 import { ProofCheck } from "../../requests/step-up/evidence";
 import { ReasonForm } from "../../requests/waiting-on-you/decision-reason";
 import {
@@ -104,6 +103,7 @@ function ScopedConfirmation({
     initialForm ? { focusOnOpen: false } : undefined,
   );
   const [passes, setPasses] = useState<ReadonlySet<string>>(() => new Set());
+  const [submissionAttempt, setSubmissionAttempt] = useState(0);
   const heading = useRef<HTMLHeadingElement>(null);
   const decline = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
@@ -129,6 +129,7 @@ function ScopedConfirmation({
   function submit(action: "confirm" | "declined", words?: string) {
     if (!canDecide || disabled || (action === "confirm" && left > 0)) return;
     submission.submit(() => {
+      setSubmissionAttempt((attempt) => attempt + 1);
       const intent = {
         requestId: request.id,
         action,
@@ -240,7 +241,7 @@ function ScopedConfirmation({
       }
     >
       <div className={styles.confirmationBody}>
-        <GoalDecisionNotice outcome={submission.outcome} />
+        <OutcomeLine key={submissionAttempt} outcome={submission.outcome} />
         {!online && canDecide && (
           <OfflineNotice onRetry={onRecovery}>
             Reconnect to decide on this request.
@@ -274,18 +275,29 @@ function ScopedConfirmation({
               />
             ))}
           </ul>
-          {preview.effects.map((effect, index) => (
-            <p key={index}>{effect}</p>
-          ))}
-          {!!preview.spend.length && (
-            <section aria-label="Reported spend">
-              {preview.spend.map((line, index) => (
-                <p key={index}>{line}</p>
+          {(preview.effects.length > 0 || preview.spend.length > 0) && (
+            <div className={styles.confirmationEffects}>
+              {preview.effects.map((effect, index) => (
+                <p key={index}>{effect}</p>
               ))}
-            </section>
+              {!!preview.spend.length && (
+                <section aria-label="Reported spend">
+                  {preview.spend.map((line, index) => (
+                    <p key={index}>{line}</p>
+                  ))}
+                </section>
+              )}
+            </div>
           )}
         </section>
-        {!canDecide && <p>This request is read-only.</p>}
+        {!canDecide && (
+          <CapabilityLine
+            cause="read-only"
+            className={styles.confirmationRestriction}
+          >
+            This request is read-only.
+          </CapabilityLine>
+        )}
       </div>
     </FocusedPage>
   );

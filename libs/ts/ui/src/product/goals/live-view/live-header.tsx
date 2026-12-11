@@ -5,6 +5,7 @@ import { Button } from "../../../primitives/button";
 import { Icon } from "../../../icon";
 import { IconButton } from "../../../primitives/icon-button";
 import { Link } from "../../../primitives/link";
+import { CapabilityLine } from "../../../patterns/capability-line";
 import { PhoneSheetAction } from "../../../patterns/phone-sheet";
 import {
   Menu,
@@ -721,7 +722,11 @@ function LiveViewNotice({
       data-live-notice=""
       data-phone={phone || undefined}
     >
-      <Notice role="status">{words}</Notice>
+      {!paused && scene.surface === "read-only" ? (
+        <CapabilityLine cause="read-only">{words}</CapabilityLine>
+      ) : (
+        <Notice role="status">{words}</Notice>
+      )}
       {action &&
         (phone ? (
           <Link

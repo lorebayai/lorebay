@@ -18,9 +18,8 @@ import { isReleased } from "../../../../capabilities";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { Link } from "@lorebay/ui/link";
 import { Button } from "@lorebay/ui/button";
+import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { CheckPipsTrack, type CheckPipState } from "@lorebay/ui/check-pips";
-import { CopyButton } from "@lorebay/ui/copy-button";
-import { ManualCopy } from "@lorebay/ui/manual-copy";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import { Notice } from "@lorebay/ui/notice";
 import type { DragPreview, ReviewMove } from "@lorebay/ui/review-drag";
@@ -54,6 +53,7 @@ import {
   type ReactNode,
 } from "react";
 import { keepTogether } from "../../space-words";
+import { PromptCopyAction } from "../../prompt-copy-action";
 import { BoardSort } from "../tasks-board/board-sort";
 import { GoalMapView, type GoalMap } from "../tasks-board/goal-map-view";
 import type { FoldPreference, GroupBy } from "../tasks-board/kanban-board";
@@ -218,34 +218,37 @@ function TaskPromptAction({
   prompt,
   phone,
   primary,
+  hidden,
   size = phone ? "page-action" : "lg",
+  render,
 }: {
-  prompt: NonNullable<TasksListViewProps["prompt"]>;
+  prompt: TasksListViewProps["prompt"];
   phone: boolean;
   primary: boolean;
+  hidden?: boolean;
   size?: "page-action" | "touch" | "lg";
+  render?: (action: ReactNode, fallback: ReactNode) => ReactNode;
 }) {
-  const [manual, setManual] = useState<string>();
   const variant = primary ? "primary" : "secondary";
-  return prompt.kind === "copy" ? (
-    <>
-      <CopyButton
-        size={size}
-        text={prompt.text}
-        label={prompt.label}
-        variant={variant}
-        onResult={(result) => {
-          setManual(result === "failed" ? prompt.text : undefined);
-        }}
-      />
-      {manual === prompt.text && (
-        <ManualCopy label="Task prompt to copy by hand" value={manual} />
-      )}
-    </>
-  ) : (
-    <Button size={size} variant={variant} onClick={prompt.onOpen}>
-      Connect your tool
-    </Button>
+  const copy = prompt?.kind === "copy" ? prompt : undefined;
+  return (
+    <PromptCopyAction
+      size={size}
+      text={copy?.text}
+      label={copy?.label}
+      variant={variant}
+      hidden={hidden}
+      otherAction={
+        prompt?.kind === "connect" && (
+          <Button size={size} variant={variant} onClick={prompt.onOpen}>
+            Connect your tool
+          </Button>
+        )
+      }
+      fallbackLabel="Task prompt to copy by hand"
+      fallbackClassName={render ? css.headerFallback : css.promptFallback}
+      render={render}
+    />
   );
 }
 
@@ -431,7 +434,7 @@ function PagedRows({
           >
             Previous
           </Button>
-          <span>
+          <span role="status">
             {start + 1}–{Math.min(start + 20, tail.length)} of {tail.length}
           </span>
           <Button
@@ -660,13 +663,7 @@ function ScopedTasksList(props: TasksListViewProps) {
       />
     );
   }
-  const promptAction = !mapped && !unavailable && prompt && (
-    <TaskPromptAction
-      prompt={prompt}
-      phone={phone}
-      primary={phone && !selected}
-    />
-  );
+  const availablePrompt = !mapped && !unavailable ? prompt : undefined;
   const filterFields = filterKeys
     .filter((key) => key !== "goal" || !goal)
     .map((id) => ({
@@ -1024,8 +1021,7 @@ function ScopedTasksList(props: TasksListViewProps) {
   const clearRecord = () => {
     onAddress({ ...address, record: undefined });
   };
-  const recordFooter =
-    !unavailable && selected && renderRecordFooter?.(selected);
+  const recordFooter = selected && renderRecordFooter?.(selected);
   const record = selected && renderRecord && (
     <RecordPane
       phone={phone}
@@ -1129,40 +1125,54 @@ function ScopedTasksList(props: TasksListViewProps) {
         <div className={css.readOnlyBanner}>{readOnlyNotice}</div>
       )}
       {!sidePanel && (
-        <Header
-          title={title}
-          detail={phone && changesAction}
-          reflowTitle
-          actions={
+        <TaskPromptAction
+          prompt={!phone && tasks.length && !mapped ? prompt : undefined}
+          phone={phone}
+          primary={false}
+          hidden={unavailable}
+          render={(action, fallback) => (
             <>
-              {state !== "error" &&
-                (tasks.length > 0 || mapAvailable) &&
-                (boardReleased || mapAvailable) && (
-                  <TasksViewSwitch
-                    phone={phone}
-                    mode={viewMode}
-                    board={boardReleased}
-                    map={mapAvailable}
-                    onMode={(mode) => {
-                      const scroller =
-                        page.current && scrollContainer(page.current);
-                      positions.current.set(viewMode, scroller?.scrollTop ?? 0);
-                      restore.current = { from: viewMode, to: mode };
-                      onAddress({ ...address, mode });
-                    }}
-                  />
-                )}
-              {!phone && !!tasks.length && promptAction}
+              <Header
+                title={title}
+                detail={phone && changesAction}
+                reflowTitle
+                actions={
+                  <>
+                    {state !== "error" &&
+                      (tasks.length > 0 || mapAvailable) &&
+                      (boardReleased || mapAvailable) && (
+                        <TasksViewSwitch
+                          phone={phone}
+                          mode={viewMode}
+                          board={boardReleased}
+                          map={mapAvailable}
+                          onMode={(mode) => {
+                            const scroller =
+                              page.current && scrollContainer(page.current);
+                            positions.current.set(
+                              viewMode,
+                              scroller?.scrollTop ?? 0,
+                            );
+                            restore.current = { from: viewMode, to: mode };
+                            onAddress({ ...address, mode });
+                          }}
+                        />
+                      )}
+                    {action}
+                  </>
+                }
+              />
+              {fallback}
             </>
-          }
+          )}
         />
       )}
       {!sidePanel && state !== "error" && spaceBanner}
       {state === "offline" && <OfflineNotice onRetry={onRetry} />}
       {blockedReason && state !== "offline" && !readOnlyNotice && (
-        <p className={css.readOnlyLine} role="status">
+        <CapabilityLine cause="read-only" className={css.readOnlyLine}>
           {blockedReason}
-        </p>
+        </CapabilityLine>
       )}
       {receipt && (
         <Notice role="status" tone="success">
@@ -1176,7 +1186,11 @@ function ScopedTasksList(props: TasksListViewProps) {
         !!tasks.length &&
         !selected &&
         !workspaceDock &&
-        promptAction && <Dock>{promptAction}</Dock>}
+        availablePrompt && (
+          <Dock>
+            <TaskPromptAction prompt={availablePrompt} phone primary />
+          </Dock>
+        )}
       {!sidePanel && connect}
     </section>
   );

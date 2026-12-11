@@ -38,6 +38,7 @@ import { PageHeader } from "@lorebay/ui/page-header";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Link } from "@lorebay/ui/link";
 import { Notice } from "@lorebay/ui/notice";
+import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { Tile } from "@lorebay/ui/tile";
 import type { WaitingAction } from "@lorebay/ui/waiting-card";
 import { agent, world } from "@lorebay/ui/story-data";
@@ -1713,9 +1714,9 @@ function GoalRecordStory({
                   You’re offline. This is the last saved copy.
                 </OfflineNotice>
               ) : state === "read-only" ? (
-                <Notice tone="warning">
+                <CapabilityLine cause="read-only">
                   This space is read-only. Its goal is still available.
-                </Notice>
+                </CapabilityLine>
               ) : undefined
             }
             tab={tab}

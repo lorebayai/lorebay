@@ -7,7 +7,7 @@ import { CopyButton } from "@lorebay/ui/copy-button";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { Icon } from "@lorebay/ui/icon";
 import { TaskLink as Link } from "./frame";
-import { Notice } from "@lorebay/ui/notice";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { Check } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -83,11 +83,13 @@ export function Verdict({
             data-phone={view.phone || undefined}
             data-request-phone-pane={mode && view.phone ? true : undefined}
           >
-            {view.decisionError && (
-              <Notice tone="danger" role="alert">
-                {view.decisionError}
-              </Notice>
-            )}
+            <OutcomeLine
+              outcome={
+                view.decisionError
+                  ? { kind: "refused", message: view.decisionError }
+                  : undefined
+              }
+            />
             {view.canDecideResult && (
               <TaskReviewActions
                 key={view.resultEditorKey}

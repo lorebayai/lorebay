@@ -11,6 +11,7 @@ import { ActorMark } from "@lorebay/ui/actor-mark";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { Button } from "@lorebay/ui/button";
+import { CapabilityLine } from "@lorebay/ui/capability-line";
 import {
   Dialog,
   DialogBackdrop,
@@ -874,7 +875,9 @@ export function FocusedReview({
     />
   );
   const viewerFoot = (
-    <p className={css.outcome}>Viewers can read this proposal.</p>
+    <CapabilityLine cause="read-only" className={css.outcome}>
+      Viewers can read this proposal.
+    </CapabilityLine>
   );
   function changeFoot(change: Change) {
     return viewer && !decisions[change.id] && !change.stale ? (

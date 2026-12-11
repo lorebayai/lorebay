@@ -35,6 +35,10 @@
   user-select: all;
 }
 
+.manualCopy > .value {
+  background-color: var(--manual-copy-fill, var(--color-surface-sunken));
+}
+
 .value:focus-visible {
   outline: var(--space-focus-ring) solid var(--color-primary);
   outline-offset: calc(-1 * var(--space-focus-ring));

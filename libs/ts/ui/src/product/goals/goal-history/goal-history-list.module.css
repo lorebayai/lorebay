@@ -159,7 +159,9 @@
 }
 
 .copyFallback {
-  margin-block-start: var(--space-sm);
+  --manual-copy-fill: var(--manual-copy-sunken-background-color);
+
+  margin-block-start: var(--space-xs);
 }
 
 .events ul {
