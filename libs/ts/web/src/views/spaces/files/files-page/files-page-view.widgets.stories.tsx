@@ -6,7 +6,7 @@ import { routePath } from "../../../../routes";
 import { sampleRouteAddress } from "../../../../sample/sample-destination";
 import { requiredFixture } from "../../../../sample/required-fixture";
 import { fileOrderingResults as fullResults } from "../../../../sample/space-file-results";
-import { LatestFileResults } from "./files-widgets";
+import { LatestResults } from "@lorebay/ui/latest-results";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { PinnedSpaceFilesStory } from "../../../../sample/space-files-story";
 const meta = {
@@ -48,6 +48,30 @@ export const StorageStop: Story = {
 export const StorageStopPhone: Story = {
   ...story("storage-stop", true),
   name: "Storage limit on a phone",
+};
+export const StoragePast: Story = {
+  ...story("storage-past"),
+  name: "Storage past the limit",
+};
+export const StoragePastPhone: Story = {
+  ...story("storage-past", true),
+  name: "Storage past the limit on a phone",
+};
+export const StorageNoLimit: Story = {
+  ...story("storage-no-limit"),
+  name: "Storage with no limit",
+};
+export const StorageNoLimitPhone: Story = {
+  ...story("storage-no-limit", true),
+  name: "Storage with no limit on a phone",
+};
+export const ResultsFailed: Story = {
+  ...story("results-failed"),
+  name: "Latest results didn't load",
+};
+export const ResultsFailedPhone: Story = {
+  ...story("results-failed", true),
+  name: "Latest results didn't load on a phone",
 };
 export const StorageTrend: Story = {
   ...story("storage-trend"),
@@ -134,14 +158,14 @@ function OrderedResults({ base }: { base: string }) {
   }));
   return (
     <>
-      <LatestFileResults
+      <LatestResults
+        variant="cover-shelf"
+        headingLevel={2}
         results={results}
-        spaceResults={results}
         spaceId="crew"
         limit={widgetLimit}
         today="2026-11-25"
         readerId={world.me.personal}
-        figures
         size="L"
         onOpenResult={(result) => {
           const route = sampleRouteAddress(base, result.href, {
