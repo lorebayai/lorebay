@@ -1811,7 +1811,8 @@ here.
   side until the available width would split a label, then stack them.
   Enable I saved them after either action succeeds. The authenticator setup
   receipt names the second step in the account form and shows two columns of
-  five 14px regular-weight codes. Stack Copy and Download at full width and
+  five 14px regular-weight codes. Give Copy and Download equal widths, one
+  under each column. Stack Copy and Download at full width and
   48px on the phone sheet. I saved them is available as soon as the codes
   appear, so the person can acknowledge a manual save. The settings row
   marks the new codes after acknowledgement.
