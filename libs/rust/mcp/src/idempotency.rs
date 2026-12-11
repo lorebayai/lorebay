@@ -122,10 +122,6 @@ pub(crate) async fn write_once<T>(
     }
 }
 
-const CALL_METHOD: &str = "tools/call";
-// A tool's answer has no HTTP status, and the record needs a successful one.
-const DONE: u16 = 200;
-
 pub(crate) fn take_key(
     tool: &Tool,
     values: &mut JsonObject,
@@ -147,6 +143,10 @@ pub(crate) fn take_key(
 pub(crate) fn record_id(id: &str) -> Result<Uuid, ToolError> {
     Uuid::parse_str(id).map_err(|_| ToolError::internal())
 }
+
+const CALL_METHOD: &str = "tools/call";
+// A tool's answer has no HTTP status, and the record needs a successful one.
+const DONE: u16 = 200;
 
 async fn repeated(
     state: &LibraryState,

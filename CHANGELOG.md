@@ -107,16 +107,17 @@ that depends on a crate under `libs/rust/` can observe.
   requires a four-digit UTC year and a time within the past 24 hours or up to
   60 seconds ahead. A live recorded session keeps its original sign-in and
   new-device values. Ended and idle-expired sessions return `session.ended`.
-
 - MCP tools that write (`add_checkpoint`, `claim_task`, `create_request`,
   `create_task`, `release_task`, `revise_request`, `update_task` and
   `upload_file`) take an optional `idempotency_key`, any UUID. The same call
   with the same key writes once for 30 days and answers the first write's
   records as they stand, if the agent may still write there. A key belongs to
   the agent, whichever sign-in it uses. Another tool or other arguments answer
-  `idempotency.key_reused`, an older key `idempotency.key_expired`, and a value
-  that isn't a UUID `validation.failed`. A call that overlaps the first waits
-  briefly for its answer, then answers `idempotency.in_progress`.
+  `idempotency.key_reused`, and a value that isn't a UUID answers
+  `validation.failed`. A key older than 30 days answers `idempotency.key_expired`
+  while the server still holds it. Once the server removes the key, the same
+  call writes again. A call that overlaps the first can return the saved answer,
+  `idempotency.in_progress` or, on SQLite, `server.timeout`.
 
 ### Changed
 
@@ -1943,7 +1944,6 @@ Version 0.1.0, the first version, not yet tagged.
   change. Practice 1 passes the space's ID to the tools. Practice 5 no longer
   lists upload and download addresses as secrets, since they carry no
   credential. Practice 6 uploads with `upload_file`.
-
 - `lorebay-core` adds `authorize_repeat`, `read_checkpoint`,
   `read_started_agent_file` with `StartedAgentFile`, `decode_task_id` and
   `encode_task_id`, makes `LibraryState::run_server_read` public, and splits

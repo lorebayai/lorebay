@@ -581,6 +581,7 @@ pub async fn read_task_by_id(
         .await
 }
 
+/// Returns the checkpoint as a repeat of `add_checkpoint` would.
 pub async fn read_checkpoint(
     state: &LibraryState,
     caller: &Caller,
