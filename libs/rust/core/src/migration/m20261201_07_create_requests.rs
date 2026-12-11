@@ -147,6 +147,8 @@ fn rotation() -> TableCreateStatement {
         .col(uuid(SpaceRequestRotation::SpaceId).primary_key())
         .col(timestamp_with_time_zone(SpaceRequestRotation::LastJoinedAt))
         .col(uuid(SpaceRequestRotation::LastPersonId))
+        .col(timestamp_with_time_zone(SpaceRequestRotation::CreatedAt))
+        .col(timestamp_with_time_zone(SpaceRequestRotation::UpdatedAt))
         .foreign_key(
             ForeignKey::create()
                 .from(SpaceRequestRotation::Table, SpaceRequestRotation::SpaceId)

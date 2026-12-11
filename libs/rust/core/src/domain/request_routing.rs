@@ -55,6 +55,7 @@ pub(super) async fn next_leads(
     let Some(previous) = leads.last() else {
         return Ok(vec![None; count]);
     };
+    let now = stored_time(now_millis()?)?;
     let rotation = RequestRotationRepository::builder()
         .connection(transaction)
         .build();
@@ -64,6 +65,8 @@ pub(super) async fn next_leads(
             space_id: Set(space),
             last_joined_at: Set(previous.created_at),
             last_person_id: Set(previous.account_id),
+            created_at: Set(now),
+            updated_at: Set(now),
         })
         .await?;
     let cursor = rotation
@@ -83,6 +86,7 @@ pub(super) async fn next_leads(
     let mut cursor = cursor.into_active_model();
     cursor.last_joined_at = Set(last.created_at);
     cursor.last_person_id = Set(last.account_id);
+    cursor.updated_at = Set(now);
     rotation.update(cursor).await?;
     Ok(selected
         .iter()

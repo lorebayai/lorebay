@@ -9,6 +9,8 @@ pub struct Model {
     pub space_id: Uuid,
     pub last_joined_at: DateTimeWithTimeZone,
     pub last_person_id: Uuid,
+    pub created_at: DateTimeWithTimeZone,
+    pub updated_at: DateTimeWithTimeZone,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
