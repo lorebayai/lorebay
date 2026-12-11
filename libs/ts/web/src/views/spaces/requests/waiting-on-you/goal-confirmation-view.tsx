@@ -1,18 +1,18 @@
 "use client";
 
 import { Button } from "@lorebay/ui/button";
-import { Link } from "@lorebay/ui/link";
-import { Notice } from "@lorebay/ui/notice";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { useEffect, useRef } from "react";
 
 import type { GoalConfirmation } from "../../../../api/goal-confirmation";
-import { ActionDialog } from "../../../../shell/dialog-parts";
+import { ActionDialog, DialogCancel } from "../../../../shell/dialog-parts";
 import {
-  allowedRouteHref,
   followRouteLink,
   type RouteNavigation,
 } from "../../../../shell/route-navigation";
 
-import css from "./decision-view.module.css";
+import { ProofCheck } from "../step-up/evidence";
+import css from "./goal-confirmation-view.module.css";
 
 export function GoalConfirmationView({
   preview,
@@ -31,7 +31,7 @@ export function GoalConfirmationView({
   phone: boolean;
   base: string;
   navigation: RouteNavigation;
-  spaceId?: string;
+  spaceId: string;
   pending: boolean;
   error?: string;
   retry?: () => void;
@@ -42,6 +42,11 @@ export function GoalConfirmationView({
   const left = preview.checks.filter(
     ({ state }) => state === "claimed_pass",
   ).length;
+  const size = phone ? "touch" : "lg";
+  const outcome = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (error) outcome.current?.scrollIntoView({ block: "nearest" });
+  }, [error]);
   return (
     <ActionDialog
       title="Confirm achieved"
@@ -50,19 +55,19 @@ export function GoalConfirmationView({
       onClose={onClose}
       actions={
         <>
-          <Button
-            size={phone ? "touch" : "lg"}
-            variant="ghost"
-            onClick={onClose}
-          >
-            Cancel
-          </Button>
+          <DialogCancel phone={phone} onClick={onClose} />
           {retry ? (
-            <Button variant="primary" onClick={retry} disabled={pending}>
+            <Button
+              size={size}
+              variant="primary"
+              onClick={retry}
+              loading={pending}
+            >
               Try again
             </Button>
           ) : left && handoff ? (
             <Button
+              size={size}
               variant="primary"
               render={<a href={handoff} />}
               onClick={(event) => {
@@ -73,8 +78,10 @@ export function GoalConfirmationView({
             </Button>
           ) : (
             <Button
+              size={size}
               variant="primary"
-              disabled={left > 0 || pending}
+              disabled={left > 0}
+              loading={pending}
               onClick={onConfirm}
             >
               Confirm achieved
@@ -83,74 +90,38 @@ export function GoalConfirmationView({
         </>
       }
     >
-      {error && (
-        <Notice tone="danger" role="alert">
-          {error}
-        </Notice>
-      )}
       {left > 0 && <p role="status">{left} to check</p>}
-      <ol aria-label="Checks" className={css.goalChecks}>
+      <ol aria-label="Checks" className={css.checks} role="list">
         {preview.checks.map((check) => (
-          <li key={check.key}>
-            <strong>
-              {check.key} · {check.wording}
-            </strong>
-            <div className={css.goalFinding}>
-              {check.state_line} · {check.source}
-            </div>
-            {"corroboration" in check && check.corroboration && (
-              <p>{check.corroboration}</p>
-            )}
-            {check.evidence.length ? (
-              <ul>
-                {check.evidence.map(
-                  ({ label, href: address, attached }, index) => {
-                    const href = allowedRouteHref(
-                      base,
-                      navigation,
-                      address ?? undefined,
-                      undefined,
-                      { spaceId },
-                    );
-                    return (
-                      <li key={index}>
-                        {href ? (
-                          <Link
-                            href={href}
-                            onClick={(event) => {
-                              followRouteLink(
-                                event,
-                                href,
-                                navigation.onNavigate,
-                              );
-                            }}
-                          >
-                            {label}
-                          </Link>
-                        ) : (
-                          label
-                        )}
-                        {attached && <> · {attached}</>}
-                      </li>
-                    );
-                  },
-                )}
-              </ul>
-            ) : (
-              <p>No evidence linked</p>
-            )}
-          </li>
+          <ProofCheck
+            key={check.key}
+            check={check}
+            base={base}
+            navigation={navigation}
+            spaceId={spaceId}
+            checked={false}
+            mayCheck={false}
+            disabled
+            onCheck={() => undefined}
+          />
         ))}
       </ol>
       {preview.effects.map((effect, index) => (
         <p key={index}>{effect}</p>
       ))}
       {!!preview.spend.length && (
-        <section aria-label="Reported spend">
+        <section aria-label="Reported spend" className={css.spend}>
           {preview.spend.map((line, index) => (
             <p key={index}>{line}</p>
           ))}
         </section>
+      )}
+      {error && (
+        <OutcomeLine
+          ref={outcome}
+          className={css.outcome}
+          outcome={{ kind: retry ? "failed" : "refused", message: error }}
+        />
       )}
     </ActionDialog>
   );

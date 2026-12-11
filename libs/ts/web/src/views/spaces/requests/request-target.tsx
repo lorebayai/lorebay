@@ -1,6 +1,6 @@
 "use client";
 
-import { Link } from "@lorebay/ui/link";
+import { ObjectRef } from "@lorebay/ui/object-ref";
 import { useContext } from "react";
 import { FrameWebBase } from "../../../shell/app-frame";
 import {
@@ -37,19 +37,17 @@ export function RequestTarget({
 }) {
   const base = useContext(FrameWebBase);
   const href = requestTargetHref(base, navigation, target);
-  const words = target.objectKey
-    ? `${target.title} · ${target.objectKey}`
-    : target.title;
   return href ? (
-    <Link
+    <ObjectRef
+      variant="key"
+      objectKey={target.objectKey}
+      title={target.title}
       href={href}
       onClick={(event) => {
         followRouteLink(event, href, navigation.onNavigate);
       }}
-    >
-      {words}
-    </Link>
+    />
   ) : (
-    words
+    [target.objectKey, target.title].filter(Boolean).join(" ")
   );
 }

@@ -1,0 +1,226 @@
+.review,
+.proposal {
+  container: review / inline-size;
+  min-inline-size: 0;
+  font: var(--type-body-md);
+  overflow-wrap: anywhere;
+}
+
+.review {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+:is(.review, .proposal) :is(h2, h3, h4, p, ul, ol, dl) {
+  margin: 0;
+}
+
+.title {
+  font: var(--type-headline-sm);
+}
+
+.title > .trigger[data-variant="line"] {
+  font: var(--type-headline-sm);
+}
+
+.muted,
+.lines {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.facts {
+  --description-list-width: 7.5rem;
+}
+
+.section > :is(h3, h4) {
+  font: var(--type-label-button);
+}
+
+.trigger {
+  gap: var(--space-xs);
+  padding-block: var(--space-2xs);
+}
+
+.sections > .facts {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.sectionHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3xs) var(--space-sm);
+  line-height: 1.4;
+}
+
+.sectionMeta {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.empty {
+  display: flex;
+  align-items: center;
+  min-block-size: var(--disclosure-height);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  color: var(--color-on-surface-muted);
+}
+
+.empty > .sectionHead {
+  flex: 1;
+  font: var(--type-label-button);
+}
+
+.proposal:first-child > .title > .trigger {
+  border-block-start: 0;
+}
+
+.panel {
+  margin-inline: calc(-1 * var(--space-2xs));
+}
+
+.body {
+  display: grid;
+  gap: var(--space-sm);
+  padding: var(--space-2xs) var(--space-2xs) var(--space-md);
+}
+
+.items {
+  display: grid;
+  gap: var(--space-sm);
+  padding: 0;
+  list-style: none;
+}
+
+.lines {
+  display: grid;
+  gap: var(--space-2xs);
+  padding: 0;
+  list-style: none;
+}
+
+.lines > li {
+  white-space: pre-wrap;
+}
+
+.item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3xs) var(--space-sm);
+  align-items: baseline;
+  min-inline-size: 0;
+}
+
+.item > :not(.itemState, .itemName) {
+  grid-column: 1 / -1;
+}
+
+.itemName {
+  min-inline-size: 0;
+}
+
+.itemState {
+  justify-self: start;
+}
+
+.check {
+  display: grid;
+  grid-template-columns: minmax(2.25rem, max-content) minmax(0, 1fr);
+  gap: var(--space-3xs) var(--space-xs);
+}
+
+.check > .muted {
+  grid-column: 2;
+}
+
+.key {
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-md);
+  line-height: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.aside {
+  display: inline-block;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.inferred {
+  text-decoration: underline dotted;
+  text-decoration-color: var(--color-outline-strong);
+  text-underline-offset: 0.18em;
+}
+
+.outcomes {
+  display: grid;
+  gap: var(--space-xs);
+  padding: var(--space-2xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  list-style: none;
+}
+
+.changes {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.changes > div {
+  display: grid;
+  gap: var(--space-2xs);
+  padding-block-start: var(--space-sm);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.changes dt {
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-md);
+}
+
+.changes dd {
+  margin: 0;
+}
+
+.after {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs) var(--space-xs);
+}
+
+.pips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2xs) var(--space-md);
+  padding: 0;
+  list-style: none;
+}
+
+.preview {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+/* stylelint-disable-next-line media-feature-name-value-allowed-list -- These rows switch where CheckRow does, at the approved 520px viewport breakpoint. */
+@media (width > 520px) {
+  @container review (width > 420px) {
+    .item {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .itemState {
+      justify-self: end;
+    }
+  }
+}
+
+@container review (width <= 420px) {
+  .facts > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-xs);
+  }
+}

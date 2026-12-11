@@ -40,6 +40,7 @@ import type {
   Request,
   Settled,
 } from "../views/spaces/requests/request";
+import { GoalConfirmationView } from "../views/spaces/requests/waiting-on-you/goal-confirmation-view";
 import {
   PeoplePanel,
   type PeopleMode,
@@ -131,6 +132,13 @@ export type Scenario = {
   state: InboxStoryState;
 
   phone?: boolean;
+  /** Replaces parts of the state's own request, such as the review it carries. */
+  request?: Partial<Request>;
+  /** Opens the goal confirmation over the state's own request. */
+  confirmation?: Pick<
+    ComponentProps<typeof GoalConfirmationView>,
+    "preview" | "error" | "handoff"
+  >;
   allTab?: InboxViewProps["allTab"];
   startOffline?: boolean;
   refuseFirstApproval?: boolean;
@@ -337,6 +345,8 @@ export function InboxStory({
   state,
 
   phone: phoneStory,
+  request: replacement,
+  confirmation,
   allTab,
   startOffline,
   refuseFirstApproval,
@@ -392,8 +402,11 @@ export function InboxStory({
   const [filters, setFilters] = useState(() => filtersFor(state));
   const [order, setOrder] = useState<InboxOrder>("default");
   const [storySource, setSource] = useState<readonly InboxSampleRequest[]>(() =>
-    stateRequests(baseState, state === "worst-case", true),
+    stateRequests(baseState, state === "worst-case", true).map((request) =>
+      request.id === preset.target ? { ...request, ...replacement } : request,
+    ),
   );
+  const [confirming, setConfirming] = useState(!!confirmation);
   const source =
     linkedQueue?.requests ??
     storySource.flatMap((request) => readerQueue(request, reader));
@@ -1140,6 +1153,33 @@ export function InboxStory({
         answerDays={answerDays}
         initiallyOpen={
           Boolean(initialRequest) || preset.hasPane || Boolean(demo)
+        }
+        recordDialog={
+          confirmation && confirming
+            ? {
+                id: preset.target,
+                content: (
+                  <GoalConfirmationView
+                    {...confirmation}
+                    phone={phone}
+                    base={webBase}
+                    navigation={sampleNavigation(
+                      me.frame,
+                      navigateMounted,
+                      !offline,
+                    )}
+                    spaceId="research"
+                    pending={false}
+                    onConfirm={() => {
+                      setConfirming(false);
+                    }}
+                    onClose={() => {
+                      setConfirming(false);
+                    }}
+                  />
+                ),
+              }
+            : undefined
         }
         initialDecisionForm={demo?.reason}
         initialKnowledgeDecline={demo?.knowledgeDecline}

@@ -1,0 +1,33 @@
+.outcome {
+  margin-block-start: var(--space-sm);
+  scroll-margin-block-end: var(--space-lg);
+}
+
+.checks {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.checks > li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+  padding-block: var(--space-sm);
+}
+
+.checks > li + li {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.spend {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.spend p {
+  margin: 0;
+}

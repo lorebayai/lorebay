@@ -44,7 +44,7 @@ const verifiedStates = {
   Extract<StatusLabelValue, { object: "verified" }>["state"]
 >;
 
-export function verifiedStamp(state: CheckState | CoreVerifiedState) {
+function verifiedStamp(state: CheckState | CoreVerifiedState) {
   return <StatusLabel object="verified" state={verifiedStates[state]} />;
 }
 
@@ -194,9 +194,9 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
           {full && (
             <ResultReview
               review={full}
+              phone={view.phone}
               navigation={view.navigation}
               spaceId={view.spaceId}
-              verifiedStamp={verifiedStamp}
               renderCheckpoint={(id) =>
                 scene.chapters.some((chapter) => chapter.id === id) ? (
                   <Button
