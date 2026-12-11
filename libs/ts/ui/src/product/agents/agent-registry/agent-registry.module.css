@@ -242,6 +242,7 @@
   align-items: baseline;
   gap: var(--space-2xs);
   min-inline-size: 0;
+  color: var(--status-label-word-text-color);
   font: var(--type-body-sm);
 }
 
@@ -361,7 +362,6 @@
 }
 
 .primary strong,
-.status,
 .historyName,
 .historyStatus {
   color: var(--color-on-surface);
