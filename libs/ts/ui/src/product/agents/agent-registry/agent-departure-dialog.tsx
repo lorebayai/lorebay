@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { DialogDescription } from "@ui-sdk/react/dialog";
+import { useEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "../../../patterns/confirm-dialog";
 import { OutcomeLine, type WriteOutcome } from "../../../patterns/outcome-line";
 import { CopyButton } from "../../../primitives/copy-button";
@@ -71,8 +72,9 @@ export function AgentDepartureDialog({
   departure: AgentDeparture;
   outcome?: WriteOutcome;
   disabled?: boolean;
+  /** Runs when the person keeps the agents or presses Escape, never after a confirmed disconnect. */
   onClose: () => void;
-  /** Resolves with whether every agent was disconnected; the dialog stays open until then. */
+  /** Resolves with whether every agent was disconnected; the dialog stays open until then, and the caller closes it on `true`. */
   onConfirm: () => Promise<boolean>;
   finalFocus: () => HTMLElement | null;
 }) {
@@ -97,7 +99,7 @@ export function AgentDepartureDialog({
   const names = few
     ? agentNames.format(agents.map(({ called }) => called))
     : total;
-  const leaves: ReactNode =
+  const leaves =
     count === 1
       ? `${names} leaves every space in ${organization}. Each sign-in that carries no other agent ends.`
       : `${few ? names : "They"} leave every space in ${organization}. Each of their sign-ins that carries no other agent ends.`;
@@ -130,9 +132,12 @@ export function AgentDepartureDialog({
         {
           heading: "Access",
           contentStyle: "plain",
-          content: [leaves, ...access].map((line, index) => (
-            <p key={index}>{line}</p>
-          )),
+          content: [
+            <DialogDescription key="leaves" render={<p />}>
+              {leaves}
+            </DialogDescription>,
+            ...access.map((text, index) => <p key={index}>{text}</p>),
+          ],
         },
         {
           heading: "What stops",
@@ -172,7 +177,7 @@ export function AgentDepartureDialog({
         {
           heading: "What stays",
           contentStyle: "plain",
-          content: stays.map((line, index) => <p key={index}>{line}</p>),
+          content: stays.map((text, index) => <p key={index}>{text}</p>),
         },
       ]}
     >

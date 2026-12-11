@@ -40,9 +40,6 @@ const phone = { viewport: { value: "phone", isRotated: false } };
 const { rows, departure } = registryScenario;
 const selectedIds = departure.agents.map(({ id }) => id);
 const settingsTitle = `${world.org.name} settings`;
-const departureNames = new Intl.ListFormat("en").format(
-  departure.agents.map(({ name }) => name),
-);
 
 const manyAgents = {
   ...departure,
@@ -233,7 +230,6 @@ function RegistryExample({ state }: { state?: "selected" | "disconnected" }) {
             <BulkAction
               ref={trigger}
               disabled={!canConfirm}
-              aria-label={`Disconnect ${departureNames}`}
               onClick={() => {
                 setConfirming(true);
               }}
@@ -322,6 +318,10 @@ export const StopPromptCopyFailed: Story = {
   },
   play: async ({ canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
+    const [disconnect] = await page.findAllByRole("button", {
+      name: /^Disconnect/u,
+    });
+    if (disconnect) await userEvent.click(disconnect);
     await userEvent.click(
       await page.findByRole("button", { name: /Copy a stop prompt/u }),
     );
