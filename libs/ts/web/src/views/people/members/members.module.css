@@ -64,18 +64,25 @@
 }
 
 .row[aria-current] {
+  --avatar-background-color: var(--color-surface-raised);
+  --color-agent-tint-1: var(--color-surface-raised);
+
   background: var(--color-primary-subtle);
 }
 
 .row:focus-visible {
-  outline: var(--space-border) solid var(--color-primary);
-  outline-offset: calc(-1 * var(--space-border));
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: calc(-1 * var(--space-focus-ring));
 }
 
 @media (hover: hover) {
-  a.row:hover {
+  a.row:hover:not([aria-current]) {
     background: var(--color-surface-sunken);
   }
+}
+
+a.row:active:not([aria-current]) {
+  background: var(--color-surface-hover);
 }
 
 .rowFace {
@@ -104,6 +111,10 @@
   color: var(--color-on-surface-muted);
 }
 
+:is(.rowChevron, .back svg) {
+  scale: var(--inline-direction-sign) 1;
+}
+
 .agentTiles {
   display: inline-flex;
   flex-wrap: wrap;
@@ -125,6 +136,25 @@
   font-variant-numeric: tabular-nums;
 }
 
+.recordLoading {
+  display: grid;
+  gap: var(--space-md);
+}
+
+.loadingFace {
+  --skeleton-circle-size: var(--avatar-size);
+}
+
+.loadingName {
+  inline-size: min(100%, 12rem);
+}
+
+.loadingFact {
+  display: grid;
+  gap: var(--space-2xs);
+  inline-size: 6rem;
+}
+
 .pane {
   display: grid;
   align-content: start;
@@ -140,7 +170,7 @@
   padding: var(--space-md);
 }
 
-.paneTitle h2 {
+.paneTitle :is(h1, h2) {
   min-inline-size: 0;
   justify-self: start;
   margin: 0;
@@ -212,7 +242,7 @@
   gap: var(--space-sm);
 }
 
-.memberAgents h3 {
+.memberAgents :is(h2, h3) {
   margin-block: 0 var(--space-sm);
   font: var(--type-label-md);
 }
@@ -222,8 +252,25 @@
   gap: var(--space-sm);
 }
 
+.allAgents,
+.unlisted {
+  margin-block: var(--space-xs) 0;
+}
+
+.allAgents {
+  margin-inline-start: calc(
+    -1 * (var(--button-sm-padding) + var(--space-border))
+  );
+}
+
+.unlisted {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
 .registryLink {
-  display: inline-block;
+  display: block;
+  inline-size: fit-content;
   margin-block-start: var(--space-sm);
 }
 
@@ -253,7 +300,7 @@
 
 .rows[data-phone] .row {
   grid-template-columns:
-    var(--space-control-md) minmax(0, 1fr) minmax(0, 32%)
+    var(--space-control-md) minmax(0, 1fr) fit-content(32%)
     var(--space-icon-md);
   column-gap: var(--space-2xs);
 }
@@ -263,16 +310,26 @@
 }
 
 .pane[data-phone] {
-  min-block-size: 100dvh;
   border: 0;
   border-radius: 0;
-  padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
-  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+  background: none;
+}
+
+.pane[data-phone] :is(.paneTitle, .paneBody) {
+  padding-inline: 0;
+}
+
+.pane[data-phone] .paneTitle {
+  padding-block-start: 0;
 }
 
 @container settings-page (width < 44rem) {
   .content[data-pane] {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .content[data-pane] > .roster {
+    display: none;
   }
 }
 

@@ -43,6 +43,7 @@ import { AddressStateView } from "../shell/not-found/address-state-view";
 import { SettingsFrame } from "../shell/settings-frame";
 import { MembersView as OrgRosterView } from "../views/people/members/members-view";
 import { PersonRecordView } from "../views/people/members/person-record-view";
+import { manyAgents, manyEffects, sampleOperation } from "./org-members-states";
 import type {
   MemberRecord,
   RemovalImpact,
@@ -1777,11 +1778,19 @@ export function OrgMembersStory({
     name: world.org.name,
   };
   const pageSize = state.startsWith("page-") ? 2 : 12;
-  const [availability, setAvailability] = useState(state);
-  const stale = availability === "offline-cached";
-  const offline = availability === "offline";
+  const [demoState, setDemoState] = useState(state);
+  const stale = demoState === "offline-cached";
+  const offline = demoState === "offline";
+  const recordAvailability =
+    demoState === "record-loading"
+      ? "loading"
+      : demoState === "record-failed"
+        ? "failed"
+        : stale
+          ? "stale"
+          : "ready";
   const retry = () => {
-    setAvailability("default");
+    setDemoState("default");
   };
   const [shortcuts, setShortcuts] = useState(true);
   const [filters, setFilters] = useState<MembersFilters>({
@@ -1809,31 +1818,38 @@ export function OrgMembersStory({
       const override = session.account.roles[`${namespace.id}:${id}`];
       const removed =
         override === null || (state === "former" && id === "priya");
+      const longAgentList =
+        id === "miles" && (state === "many-agents" || state === "many-effects");
       const sponsoredAgents = removed
         ? []
-        : world.agents
-            .filter(({ sponsor }) => sponsor === who.name)
-            .map(
-              ({
-                id: agentId,
-                name,
-                harness,
-                vendor,
-                tint,
-              }): MemberRecord["sponsoredAgents"][number] => ({
-                id: agentId,
-                name,
-                harness,
-                vendor,
-                tone: tint === 1 ? "tint-1" : tint === 2 ? "tint-2" : "tint-3",
-              }),
-            );
+        : longAgentList
+          ? manyAgents
+          : world.agents
+              .filter(({ sponsor }) => sponsor === who.name)
+              .map(
+                ({
+                  id: agentId,
+                  name,
+                  harness,
+                  vendor,
+                  tint,
+                }): MemberRecord["sponsoredAgents"][number] => ({
+                  id: agentId,
+                  name,
+                  harness,
+                  vendor,
+                  tone:
+                    tint === 1 ? "tint-1" : tint === 2 ? "tint-2" : "tint-3",
+                }),
+              );
+      const sampleRole =
+        state === "role-saved" && id === "priya" ? "Admin" : role;
       return [
         {
           id,
           username: id,
           name: who.name,
-          role: (override ?? role) === "Admin" ? "admin" : "member",
+          role: (override ?? sampleRole) === "Admin" ? "admin" : "member",
           added_at: `${joined}, 2026`,
           removed_at: removed ? "2026-11-25" : null,
           left: removed ? false : null,
@@ -1913,6 +1929,7 @@ export function OrgMembersStory({
   const admin = viewer?.role === "admin" && viewer.removed_at === null;
   const canManage = admin && !offline && !stale && state !== "read-only";
   function removalImpact(row: MemberRecord): RemovalImpact {
+    if (row.sponsoredAgents === manyAgents) return manyEffects;
     const successor = stepUpRecords.removal.subject.successor;
     const recipient = records.find(
       ({ id, name, removed_at }) =>
@@ -2006,6 +2023,7 @@ export function OrgMembersStory({
       }
       initialIndex={state === "settings-index" ? "namespace" : undefined}
       title="Members"
+      hideHeading={phone && Boolean(current)}
       screen="members"
       composition="organization"
     >
@@ -2014,11 +2032,11 @@ export function OrgMembersStory({
           {receipt}
         </Notice>
       )}
-      {availability === "loading" ? (
+      {demoState === "loading" ? (
         <AddressStateView state="loading" />
-      ) : availability === "not-found" || availability === "no-access" ? (
+      ) : demoState === "not-found" || demoState === "no-access" ? (
         <AddressStateView
-          state={availability === "not-found" ? "unknown" : "no-access"}
+          state={demoState === "not-found" ? "unknown" : "no-access"}
           phone={phone}
           onBack={retry}
         />
@@ -2055,7 +2073,12 @@ export function OrgMembersStory({
               roles={coreRoles}
               member={current}
               phone={phone}
-              availability={stale ? "stale" : "ready"}
+              availability={recordAvailability}
+              initialOperation={sampleOperation(
+                state,
+                current,
+                removalImpact(current),
+              )}
               onRetry={retry}
               canManage={canManage}
               canReadRegistry={admin}

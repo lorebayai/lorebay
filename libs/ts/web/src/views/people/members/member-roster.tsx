@@ -100,7 +100,7 @@ export function MemberRoster({
                 <strong>
                   <bdi>{peopleText(member.name)}</bdi>
                   {member.id === viewerId && (
-                    <small className={styles.you}> · You</small>
+                    <small className={styles.you}>{"\u00a0·\u00a0You"}</small>
                   )}
                 </strong>
                 {member.removed_at && (

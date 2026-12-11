@@ -2,6 +2,7 @@
 
 import { AgentFace } from "@lorebay/ui/at-work-now";
 import { Button } from "@lorebay/ui/button";
+import { Delayed } from "@lorebay/ui/delayed";
 import { FactList } from "@lorebay/ui/fact-list";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Icon } from "@lorebay/ui/icon";
@@ -15,18 +16,27 @@ import {
   type MemberRoleOption,
   type RoleChangeImpact,
 } from "@lorebay/ui/role-picker";
+import { Skeleton } from "@lorebay/ui/skeleton";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { ArrowLeft, Check } from "lucide-react";
-import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  useContext,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import type { HostRole, HostRoleAdapter, RoleChange } from "../../../host";
 import { isReleased } from "../../../capabilities";
 import { FrameWebBase } from "../../../shell/app-frame";
-import { AddressStateView } from "../../../shell/not-found/address-state-view";
 import { OfflineNotice } from "../../../shell/state-view";
 import { MemberEffects } from "./member-effects";
 import { PersonFace } from "./member-roster";
 import {
   counted,
   followPeopleLink,
+  formatCount,
   memberDate,
   memberRole,
   peopleHref,
@@ -53,6 +63,7 @@ export interface PersonRecordViewProps extends PeopleNavigation {
   roles: readonly HostRole[];
   member: MemberRecord;
   phone?: boolean;
+  /** Loading and failed hide the record; use them until the first read succeeds. */
   availability?: MembersAvailability;
   canManage?: boolean;
   canReadRegistry?: boolean;
@@ -113,6 +124,7 @@ type RoleReceipt = {
 type ClosingReview =
   (RoleReview & { option: MemberRoleOption }) | RemovalReview;
 
+const agentsShown = 3;
 const noAnswer = "No answer came back. Reload to see if it saved.";
 
 async function answer(run: () => Promise<WriteResult>) {
@@ -143,6 +155,95 @@ export function PersonRecordView(props: PersonRecordViewProps) {
     .map((part) => `${String(part.length)}:${part}`)
     .join("");
   return <Record key={identity} {...props} />;
+}
+
+function RecordLoading() {
+  return (
+    <div role="status">
+      <Delayed>
+        <VisuallyHidden>Loading the person’s record…</VisuallyHidden>
+        <div className={styles.recordLoading} aria-busy="true">
+          <div className={styles.identity}>
+            <Skeleton shape="circle" className={styles.loadingFace} />
+            <div className={styles.loadingName}>
+              <Skeleton />
+            </div>
+          </div>
+          {["role", "joined"].map((fact) => (
+            <div className={styles.loadingFact} key={fact}>
+              <Skeleton />
+              <Skeleton />
+            </div>
+          ))}
+        </div>
+      </Delayed>
+    </div>
+  );
+}
+
+function SponsoredAgents({
+  member,
+  phone,
+  children,
+}: {
+  member: MemberRecord;
+  phone: boolean;
+  children?: ReactNode;
+}) {
+  const [all, setAll] = useState(false);
+  const agents = member.sponsoredAgents;
+  const shown = all ? agents : agents.slice(0, agentsShown);
+  const unlisted = member.agents - agents.length;
+  const Count = phone ? "h2" : "h3";
+  return (
+    <section className={styles.memberAgents} aria-label="Sponsored agents">
+      <Count>{counted(member.agents, "agent")}</Count>
+      {shown.length > 0 && (
+        <ul>
+          {shown.map((agent) => (
+            <li className={styles.identity} key={agent.id}>
+              <AgentFace agent={agent} size="compact" />
+              <span>
+                <bdi>{peopleText(agent.name)}</bdi>
+                {agent.harness && (
+                  <>
+                    {" "}
+                    <HarnessLogo
+                      harness={agent.harness}
+                      presentation="nested"
+                    />
+                  </>
+                )}
+                {agent.vendor && ` ${peopleText(agent.vendor)}`}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {unlisted > 0 && shown.length > 0 && shown.length === agents.length && (
+        <p className={styles.unlisted}>
+          and {formatCount.format(unlisted)} more
+        </p>
+      )}
+      {agents.length > agentsShown && (
+        <Button
+          className={styles.allAgents}
+          variant="ghost"
+          size="sm"
+          type="button"
+          aria-expanded={all}
+          onClick={() => {
+            setAll(!all);
+          }}
+        >
+          {all
+            ? "Show less"
+            : `Show ${formatCount.format(agents.length - agentsShown)} more`}
+        </Button>
+      )}
+      {children}
+    </section>
+  );
 }
 
 function Record({
@@ -244,9 +345,10 @@ function Record({
   const roleRunning = roleChecking || active?.kind === "saving";
   const removalChecking =
     active?.kind === "loading" && active.intent.kind === "removal";
-  const canPick =
-    canStart &&
-    (roleOptions.some(({ id }) => id !== currentRole) || locked || roleRunning);
+  const hasOtherRole = roleOptions.some(({ id }) => id !== currentRole);
+  const canPick = canStart && (hasOtherRole || locked || roleRunning);
+  const phoneRoleNote =
+    phone && canEdit && hasOtherRole && availability === "ready" && !locked;
   if (!canPick && pickerOpen) setPickerOpen(false);
   const back = peopleHref("members", { namespace: namespace.slug }, navigation);
   const registry =
@@ -436,21 +538,6 @@ function Record({
     return !outcome;
   }
 
-  if (availability === "loading") return <AddressStateView state="loading" />;
-  if (availability === "failed")
-    return (
-      <AddressStateView
-        state="error"
-        phone={phone}
-        onRetry={
-          onRetry ??
-          (() => {
-            window.location.reload();
-          })
-        }
-      />
-    );
-
   const openRoleReview =
     active?.kind === "role" && (active.sent || (canStart && roleChange?.host))
       ? active
@@ -488,7 +575,7 @@ function Record({
     {
       label: "Role",
       value:
-        canPick || roleOutcome || done === "role" ? (
+        canPick || roleOutcome || done === "role" || phoneRoleNote ? (
           <span className={styles.roleFact}>
             <span className={styles.roleChoice}>
               {canPick ? (
@@ -507,6 +594,9 @@ function Record({
                 />
               ) : (
                 roleValue
+              )}
+              {phoneRoleNote && (
+                <span className={styles.muted}>Change on a computer</span>
               )}
               <span role="status">
                 {done === "role" && (
@@ -543,11 +633,15 @@ function Record({
       : []),
   ];
 
+  const showRecord = availability === "ready" || availability === "stale";
+  const Title = phone ? "h1" : "h2";
+
   return (
     <section
       className={styles.pane}
       data-phone={phone || undefined}
-      aria-labelledby={titleId}
+      aria-labelledby={showRecord ? titleId : undefined}
+      aria-label={showRecord ? undefined : "Member"}
     >
       <header className={styles.paneTitle}>
         {back && (
@@ -561,95 +655,96 @@ function Record({
             <Icon icon={ArrowLeft} /> Back to Members
           </Link>
         )}
-        <h2 className={styles.identity} id={titleId} ref={title} tabIndex={-1}>
-          <PersonFace name={member.name} photo={member.photo} />
-          <span>
-            <bdi>{person.name}</bdi>
-            {self && <small> · You</small>}
-          </span>
-        </h2>
+        {showRecord && (
+          <Title
+            className={styles.identity}
+            id={titleId}
+            ref={title}
+            tabIndex={-1}
+          >
+            <PersonFace name={member.name} photo={member.photo} />
+            <span>
+              <bdi>{person.name}</bdi>
+              {self && <small>{"\u00a0·\u00a0You"}</small>}
+            </span>
+          </Title>
+        )}
       </header>
       <div className={styles.paneBody}>
-        {availability === "stale" && <OfflineNotice onRetry={onRetry} />}
-        <div role="status">
-          {done === "removal" && (
-            <Notice tone="success">{person.name} was removed.</Notice>
-          )}
-        </div>
-        <FactList
-          facts={facts}
-          variant="detail"
-          valueStyle="plain"
-          phone={phone}
-          className={styles.facts}
-        />
-        <section className={styles.memberAgents} aria-label="Sponsored agents">
-          <h3>{counted(member.agents, "agent")}</h3>
-          {member.sponsoredAgents.length > 0 && (
-            <ul>
-              {member.sponsoredAgents.map((agent) => (
-                <li className={styles.identity} key={agent.id}>
-                  <AgentFace agent={agent} size="compact" />
-                  <span>
-                    <bdi>{peopleText(agent.name)}</bdi>
-                    {agent.harness && (
-                      <HarnessLogo
-                        harness={agent.harness}
-                        presentation="nested"
-                      />
-                    )}
-                    {agent.vendor && ` · ${peopleText(agent.vendor)}`}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-          {registry && member.agents > 0 && (
-            <Link
-              className={styles.registryLink}
-              href={registry}
-              onClick={(event) => {
-                followPeopleLink(event, registry, navigation.onNavigate);
-              }}
-            >
-              See agents in the registry
-            </Link>
-          )}
-        </section>
-        {phone && canEdit && (roleChange || removal) && (
-          <p className={styles.muted}>
-            Change roles and remove members on a computer.
-          </p>
-        )}
-        {((canStart && removal) || removalOutcome) && (
-          <div className={styles.remove}>
-            <OutcomeLine
-              outcome={removalOutcome}
-              onRetry={
-                canStart && removal
-                  ? () => {
-                      remove.current?.focus();
-                      void previewRemoval();
-                    }
-                  : undefined
-              }
+        {availability === "loading" ? (
+          <RecordLoading />
+        ) : availability === "failed" ? (
+          <OutcomeLine
+            outcome={{
+              kind: "failed",
+              message: "Couldn’t load this person’s record.",
+            }}
+            onRetry={
+              onRetry ??
+              (() => {
+                window.location.reload();
+              })
+            }
+          />
+        ) : (
+          <>
+            {availability === "stale" && <OfflineNotice onRetry={onRetry} />}
+            <div role="status">
+              {done === "removal" && (
+                <Notice tone="success">{person.name} was removed.</Notice>
+              )}
+            </div>
+            <FactList
+              facts={facts}
+              variant="detail"
+              valueStyle="plain"
+              phone={phone}
+              className={styles.facts}
             />
-            {canStart && removal && (
-              <Button
-                ref={remove}
-                type="button"
-                disabled={locked || roleRunning}
-                focusableWhenDisabled
-                loading={removalChecking}
-                onClick={() => void previewRemoval()}
-              >
-                Remove
-              </Button>
+            <SponsoredAgents member={member} phone={phone}>
+              {registry && member.agents > 0 && (
+                <Link
+                  className={styles.registryLink}
+                  href={registry}
+                  onClick={(event) => {
+                    followPeopleLink(event, registry, navigation.onNavigate);
+                  }}
+                >
+                  See agents in the registry
+                </Link>
+              )}
+            </SponsoredAgents>
+            {((canStart && removal) || removalOutcome) && (
+              <div className={styles.remove}>
+                <OutcomeLine
+                  outcome={removalOutcome}
+                  onRetry={
+                    canStart && removal
+                      ? () => {
+                          remove.current?.focus();
+                          void previewRemoval();
+                        }
+                      : undefined
+                  }
+                />
+                {canStart && removal && (
+                  <Button
+                    ref={remove}
+                    type="button"
+                    disabled={locked || roleRunning}
+                    focusableWhenDisabled
+                    loading={removalChecking}
+                    onClick={() => void previewRemoval()}
+                  >
+                    Remove
+                  </Button>
+                )}
+              </div>
             )}
-          </div>
+          </>
         )}
       </div>
-      {roleReview && selectedRole && (
+      {showRecord && roleReview && selectedRole && (
         <RoleImpactDialog
           open={Boolean(openRoleReview)}
           person={person}
@@ -673,7 +768,7 @@ function Record({
           }
         />
       )}
-      {removalReview && (
+      {showRecord && removalReview && (
         <MemberEffects
           open={Boolean(openRemovalReview)}
           name={person.name}
