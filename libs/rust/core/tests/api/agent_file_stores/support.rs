@@ -13,8 +13,9 @@ use lorebay_core::{
 use lorebay_core::{
     AgentFileContent, AgentFileError, AgentFileStore, AllowAll, Allowance, Caller, Entitlements,
     EntitlementsCapabilities, FileContentRead, FileStreams, FreedBytes, LibraryState,
-    NewAgentFileStore, StoreAsk, StorePart, StoreProgress, StoreReport, WriteAsk,
-    put_agent_file_part, read_agent_file_content, report_agent_file, start_agent_file_store,
+    NewAgentFileStore, Refusal, RefusalKind, StoreAsk, StorePart, StoreProgress, StoreReport,
+    WriteAsk, WriteOperation, put_agent_file_part, read_agent_file_content, report_agent_file,
+    start_agent_file_store,
 };
 use lorebay_database::Database;
 use lorebay_storage::{
@@ -44,6 +45,7 @@ pub struct StoreFixture {
 #[derive(Default)]
 pub struct StoresRecorded {
     pub fail_settle: bool,
+    pub refuse_reports: bool,
     pub checked: Mutex<Vec<(Uuid, u64, Caller)>>,
     pub settled: Mutex<Vec<(Uuid, Option<u64>)>>,
 }
@@ -74,6 +76,16 @@ impl Entitlements for StoresRecorded {
         tx: &'a DatabaseTransaction,
         ask: &'a WriteAsk<'a>,
     ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
+        if self.refuse_reports {
+            return async {
+                Ok(Allowance::Refused(Refusal {
+                    kind: RefusalKind::Limit,
+                    code: "test.refused",
+                    sentence: "The report limit was reached.".into(),
+                }))
+            }
+            .boxed();
+        }
         AllowAll.allow(tx, ask)
     }
     fn audit_enabled<'a>(
@@ -85,6 +97,12 @@ impl Entitlements for StoresRecorded {
         AllowAll.audit_enabled(db, tenant, at)
     }
     fn capabilities(&self) -> EntitlementsCapabilities {
+        if self.refuse_reports {
+            return EntitlementsCapabilities {
+                operations: &[WriteOperation::CompleteAgentFile],
+                ..AllowAll.capabilities()
+            };
+        }
         AllowAll.capabilities()
     }
     fn check_store<'a>(

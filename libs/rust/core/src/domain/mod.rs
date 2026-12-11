@@ -1,6 +1,7 @@
 pub use agent_file_input::*;
 pub use agent_file_stores::*;
 pub use agent_files::*;
+pub use id::{decode_task_id, encode_task_id};
 pub use knowledge::*;
 pub use knowledge_error::*;
 pub use knowledge_history::*;

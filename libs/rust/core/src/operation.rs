@@ -213,8 +213,8 @@ impl LibraryState {
         .await
     }
 
-    /// A read with no caller, such as a signed address's check.
-    pub(crate) async fn run_server_read<T, E: From<anyhow::Error>>(
+    /// A read with no caller, such as a signed address's check or a server layer's look at its own records.
+    pub async fn run_server_read<T, E: From<anyhow::Error>>(
         &self,
         read: impl AsyncFnOnce(OperationHandle<'_>) -> Result<T, E>,
     ) -> Result<T, E> {

@@ -5,11 +5,12 @@ use std::time::{Duration, SystemTime};
 
 use futures_util::TryStreamExt;
 use lorebay_core::{
-    AgentFileError, AgentFileStore, ByteRange, CreatedTask, FileAt, FileStreams, LibraryState,
-    NewSpace, PART_MIN_SIZE, PART_SIZE_LIMIT, STORE_SIZE_LIMIT, StorePart, StoreReport,
-    TenantDetails, TenantKind, WriteOperation, change_tenant, create_space, create_task,
-    delete_agent_file, delete_task, delete_tenant, put_agent_file_part, read_task,
-    report_agent_file, tenants_by_id,
+    AgentFileError, AgentFileStore, ByteRange, CallTarget, CreatedTask, FileAt, FileStreams,
+    LibraryState, NewSpace, PART_MIN_SIZE, PART_SIZE_LIMIT, STORE_SIZE_LIMIT, StartedAgentFile,
+    StorePart, StoreReport, TargetKind, TenantDetails, TenantKind, WriteOperation,
+    authorize_repeat, change_tenant, create_space, create_task, delete_agent_file, delete_task,
+    delete_tenant, put_agent_file_part, read_started_agent_file, read_task, report_agent_file,
+    tenants_by_id,
 };
 use lorebay_jobs::{InProcessLeases, Job, JobRunner, ProcessRole, RunnerSettings};
 use lorebay_storage::{
@@ -79,6 +80,7 @@ async fn upload_streams_sealed_parts_and_commits() {
         );
         assert_eq!(fixture.read(&task).await.files[0].id, file.id);
         assert!(!fixture.read(&task).await.files[0].scanned);
+        assert_repeat_read(store, &task, &file).await;
         let saved = assert_saved_bytes(store, &file, &input).await;
         assert_empty_store(store, &state, &task, &saved).await;
     })
@@ -613,6 +615,42 @@ async fn assert_empty_store(
         .await
         .unwrap();
     assert_eq!(sealed, 53);
+}
+
+async fn assert_repeat_read(store: &StoreFixture, task: &CreatedTask, file: &AgentFileStore) {
+    let fixture = &store.fixture;
+    let state = fixture.state_on(
+        &fixture.database,
+        Gates {
+            entitlements: Some(Arc::new(StoresRecorded {
+                refuse_reports: true,
+                ..Default::default()
+            })),
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        report(store, &state, task, file, file.declared_size)
+            .await
+            .unwrap_err()
+            .code(),
+        "test.refused"
+    );
+    authorize_repeat(
+        &state,
+        &fixture.agent,
+        WriteOperation::CompleteAgentFile,
+        CallTarget::Object(TargetKind::File, &file.id),
+    )
+    .await
+    .unwrap();
+    let started = read_started_agent_file(&state, &fixture.agent, &file.id)
+        .await
+        .unwrap();
+    assert!(matches!(
+        started,
+        StartedAgentFile::Completed(completed) if completed.agent_file.id == file.id
+    ));
 }
 
 async fn assert_caps(

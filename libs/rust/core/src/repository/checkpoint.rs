@@ -15,6 +15,14 @@ pub(crate) struct CheckpointRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> CheckpointRepository<'_, C> {
+    pub async fn by_id(&self, task_id: &str, id: &str) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TaskId.eq(stored_id(task_id)))
+            .filter(Column::Id.eq(stored_id(id)))
+            .one(self.connection)
+            .await
+    }
+
     pub async fn latest_time(&self, task_id: &str) -> Result<Option<DateTimeWithTimeZone>, DbErr> {
         Entity::find()
             .select_only()

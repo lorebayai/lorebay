@@ -1,6 +1,7 @@
 use uuid::Uuid;
 
-pub(crate) fn decode_task_id(id: &str) -> Option<Uuid> {
+/// The UUID in a task ID; `None` when the ID is malformed.
+pub fn decode_task_id(id: &str) -> Option<Uuid> {
     if id.len() != TASK_ID_CHARS || id.as_bytes()[0] >= b'8' {
         return None;
     }
@@ -14,7 +15,8 @@ pub(crate) fn decode_task_id(id: &str) -> Option<Uuid> {
     Some(Uuid::from_u128(value))
 }
 
-pub(crate) fn encode_task_id(id: Uuid) -> String {
+/// The task ID for the UUID `decode_task_id` read from it.
+pub fn encode_task_id(id: Uuid) -> String {
     let mut value = id.as_u128();
     let mut encoded = [b'0'; TASK_ID_CHARS];
     for digit in encoded.iter_mut().rev() {
