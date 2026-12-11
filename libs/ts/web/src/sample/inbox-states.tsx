@@ -8,6 +8,7 @@ import type {
   InboxSelection,
   InboxStatus,
   InboxTab,
+  InboxWriteReceipt,
   InboxWriteRetry,
   OlderStatus,
 } from "../views/catch-up/notifications/inbox/inbox-model";
@@ -24,6 +25,9 @@ import {
   updateKinds,
   updates,
 } from "./inbox";
+import { inboxStoryIdentity } from "./inbox-identity";
+
+const { actors, provenance } = inboxStoryIdentity(requests);
 
 const spaces = Object.fromEntries(
   Object.entries(spaceNames).map(([id, name]) => [
@@ -82,7 +86,7 @@ export type InboxStatesStoryProps = {
   olderFailures?: number;
   status?: InboxStatus;
   readError?: string;
-  receipt?: string;
+  receipt?: InboxWriteReceipt;
   failedWrites?: number;
   /** Opens the take-back dialog with this many effects. */
   takeBack?: number;
@@ -274,8 +278,8 @@ export function InboxStatesStory({
         settledChanges={{}}
         unread={unread}
         spaces={spaces}
-        actors={{}}
-        provenance={{}}
+        actors={actors}
+        provenance={provenance}
         decisions={decisions}
         readTime={activityTime}
         count={count}

@@ -41,6 +41,11 @@ export type InboxWriteRetry = {
   /** This write is being sent again. */
   sending?: boolean;
 };
+export type InboxWriteReceipt = {
+  row: string;
+  message: string;
+  refused: boolean;
+};
 export type InboxStatus =
   "ready" | "loading" | "list-error" | "stale" | "no-access";
 export type OlderStatus = "idle" | "loading" | "error" | "done";
@@ -140,7 +145,7 @@ interface InboxContentProps {
   writeRetries?: readonly InboxWriteRetry[];
   /** Why the list on screen is an earlier read. */
   readError?: string;
-  receipt?: string;
+  receipt?: InboxWriteReceipt;
   recordDialog?: { id: string; content: ReactNode };
   detailNavigation?: { id: string; value: RouteNavigation };
   history?: Readonly<Record<string, readonly Activity[] | undefined>>;

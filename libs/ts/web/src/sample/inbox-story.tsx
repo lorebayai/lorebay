@@ -64,10 +64,8 @@ import {
   withStorySearch,
 } from "./frame-search";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
-import type { KindActor } from "@lorebay/ui/kind-mark";
 import { PageHeader } from "@lorebay/ui/page-header";
-import type { ProvenanceSegment } from "@lorebay/ui/provenance-line";
-import { agent, world } from "@lorebay/ui/story-data";
+import { world } from "@lorebay/ui/story-data";
 import {
   useContext,
   useEffect,
@@ -95,7 +93,6 @@ import {
   activityTime,
   alsoRequest,
   askedByYou,
-  byline,
   decisionActions,
   decisionVerb,
   decisionStory,
@@ -116,6 +113,7 @@ import {
   type OwnAgentCase,
   type OwnAgentState,
 } from "./inbox";
+import { inboxStoryIdentity } from "./inbox-identity";
 
 import type { InboxStoryState } from "./inbox";
 import {
@@ -248,9 +246,6 @@ const spaces = Object.fromEntries(
     id,
     { name, href: spaceHref(id) },
   ]),
-);
-const people = Object.fromEntries(
-  world.people.map(({ name }) => [name, { name, type: "person" } as const]),
 );
 function filtersFor(state: InboxStoryState): FilterSelections {
   if (state === "filtered")
@@ -682,17 +677,14 @@ export function InboxStory({
     ),
     also,
   ];
-  const actors: Record<string, KindActor> = {
-    ...people,
-    Rowanfield: { name: world.org.name, type: "org" },
-    Lorebay: { name: "Lorebay", type: "org" },
-    You: { name: reader, type: "person" },
-  };
-  for (const { actor: name } of updates) {
-    const entry = name && agent(name);
-    if (name && entry) actors[name] = { name, type: "agent", tint: entry.tint };
-  }
-  const provenance: Record<string, readonly ProvenanceSegment[]> = {};
+  const { actors, provenance } = inboxStoryIdentity(
+    allRequests,
+    reader,
+    (request) =>
+      request.assignment
+        ? assignmentWords(request.assignment)
+        : linkedQueue?.assignments?.[request.id]?.note,
+  );
   const unavailable: Record<string, RequestReceipt> = {};
   const management: Record<
     string,
@@ -704,18 +696,6 @@ export function InboxStory({
     ReturnType<typeof rosterFixtures>
   >();
   for (const request of allRequests) {
-    const actor = agent(request.asker);
-    if (actor) {
-      actors[request.asker] = {
-        name: request.asker,
-        type: "agent",
-        tint: actor.tint,
-      };
-      const author = byline(request.asker);
-      provenance[request.id] = [
-        { ...author, forName: request.askerSponsor ?? author.forName },
-      ];
-    } else provenance[request.id] = [{ kind: "text", text: request.asker }];
     if (state === "read-only" && request.target.spaceId === "crew") {
       unavailable[request.id] = {
         words: "Can’t be answered while Crew is read-only",
@@ -740,15 +720,6 @@ export function InboxStory({
             reader,
             connections: sampleRequestConnections(space),
           });
-    const assignmentNote = request.assignment
-      ? assignmentWords(request.assignment)
-      : linkedQueue?.assignments?.[request.id]?.note;
-    if (assignmentNote) {
-      provenance[request.id] = [
-        ...(provenance[request.id] ?? []),
-        { kind: "text", text: assignmentNote },
-      ];
-    }
     if (personal || !open) continue;
     const linked = linkedQueue?.assignments?.[request.id];
     if (linkedQueue) {

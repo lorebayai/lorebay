@@ -1166,20 +1166,20 @@ function InboxContent(projection: InboxViewProps) {
     return item?.title || item?.text || item?.object || id;
   }
   const markAllError = tab === "all" ? view.errors?.["mark-all"] : undefined;
-  const refused = Object.entries(projection.errors ?? {}).filter(
-    ([, words]) => words === view.receipt,
-  );
-  const receiptShown = refused.some(
-    ([id]) =>
-      id === view.recordDialog?.id ||
-      id === paneRecordId ||
-      (recordVisible && paneRequest?.fold?.some((child) => child.id === id)) ||
-      (id === "mark-all" && markAllError) ||
+  const { receipt } = view;
+  const refusedRow = receipt?.refused ? receipt.row : undefined;
+  const receiptShown =
+    refusedRow !== undefined &&
+    projection.errors?.[refusedRow] !== undefined &&
+    (refusedRow === view.recordDialog?.id ||
+      refusedRow === paneRecordId ||
+      (recordVisible &&
+        paneRequest?.fold?.some((child) => child.id === refusedRow)) ||
+      (refusedRow === "mark-all" && markAllError) ||
       (listVisible &&
         rowNavigation.some(
-          (row) => row.id === id && row.section !== "resolved",
-        )),
-  );
+          (row) => row.id === refusedRow && row.section !== "resolved",
+        )));
   const listView = paneRecordId
     ? { ...view, errors: { ...view.errors, [paneRecordId]: undefined } }
     : view;
@@ -1323,12 +1323,12 @@ function InboxContent(projection: InboxViewProps) {
             heading.current?.focus();
           }}
         />
-        {view.receipt && !receiptShown && (
+        {!phonePane && receipt?.message && !receiptShown && (
           <Notice
-            tone={refused.length > 0 ? "danger" : "info"}
-            role={refused.length > 0 ? "alert" : "status"}
+            tone={receipt.refused ? "danger" : "info"}
+            role={receipt.refused ? "alert" : "status"}
           >
-            {view.receipt}
+            {receipt.message}
           </Notice>
         )}
         {view.inboxBanner}

@@ -35,6 +35,7 @@ import type {
   InboxDecisionResult,
   InboxSelection,
   InboxSubject,
+  InboxWriteReceipt,
 } from "../../views/catch-up/notifications/inbox/inbox-model";
 import { InboxView } from "../../views/catch-up/notifications/inbox/inbox-view";
 import { TakeBackDialog } from "../../views/catch-up/notifications/inbox/take-back-dialog";
@@ -378,7 +379,7 @@ export function InboxClient({
   const [preview, setPreview] = useState<Preview>();
   const [goalConsent, setGoalConsent] = useState<GoalConsent>();
   const [sendingPreview, setSendingPreview] = useState(false);
-  const [receipt, setReceipt] = useState<string>();
+  const [receipt, setReceipt] = useState<InboxWriteReceipt>();
   const [localDecision, setLocalDecision] = useState<
     Record<string, InboxDecisionResult>
   >({});
@@ -818,7 +819,7 @@ export function InboxClient({
           ).map(({ field, detail }) => `${field}: ${detail}`),
         ].join(" ");
         recordError(row, problem);
-        setReceipt(problem);
+        setReceipt({ row, message: problem, refused: true });
         acceptedWrites.current.delete(accepted);
         setFailedWrites((previous) =>
           previous.filter((item) => item.accepted !== accepted),
@@ -903,7 +904,11 @@ export function InboxClient({
     setGoalConsent(undefined);
     const source = selectedRef.current;
     if (!source || itemId(source) !== intent.request.id) {
-      setReceipt("This confirmation changed. Review the current request.");
+      setReceipt({
+        row: intent.request.id,
+        message: "This confirmation changed. Review the current request.",
+        refused: false,
+      });
       return;
     }
     const generation = focusSequence.current;
@@ -932,7 +937,11 @@ export function InboxClient({
       requiresInboxHandoff(current) ||
       typeof revision !== "number"
     ) {
-      setReceipt("This confirmation changed. Review the current request.");
+      setReceipt({
+        row: intent.request.id,
+        message: "This confirmation changed. Review the current request.",
+        refused: false,
+      });
       return;
     }
     await beginGoal({ ...intent, revision }, true);
@@ -953,9 +962,11 @@ export function InboxClient({
         result.kind === "write" &&
         result.value.outcome === "waiting"
       ) {
-        setReceipt(
-          result.value.detail ?? "This confirmation is still waiting.",
-        );
+        setReceipt({
+          row: intent.request.id,
+          message: result.value.detail ?? "This confirmation is still waiting.",
+          refused: false,
+        });
         void refresh(latest.current.filters);
       }
     });
@@ -976,12 +987,15 @@ export function InboxClient({
           void restartGoal(consent.intent);
         } else if (result.kind === "write") {
           setGoalConsent(undefined);
-          setReceipt(
-            result.value.detail ??
+          setReceipt({
+            row: consent.intent.request.id,
+            message:
+              result.value.detail ??
               (result.value.outcome === "done"
                 ? "Confirmed achieved."
                 : "This confirmation is still waiting."),
-          );
+            refused: false,
+          });
           void refresh(latest.current.filters);
         }
       },
@@ -1074,12 +1088,15 @@ export function InboxClient({
       if (result.kind !== "write") return;
       const { value } = result;
       if (value.outcome !== "done") {
-        setReceipt(
-          value.detail ??
+        setReceipt({
+          row: subject.id,
+          message:
+            value.detail ??
             (value.outcome === "waiting"
               ? "This decision is still waiting."
               : "Some changes were recorded."),
-        );
+          refused: false,
+        });
         void refresh(latest.current.filters);
         return;
       }
@@ -1103,7 +1120,11 @@ export function InboxClient({
           intent.operation === "approve_knowledge" ||
           intent.operation === "decline_knowledge"
         )
-          setReceipt(value.detail ?? "The decision was recorded.");
+          setReceipt({
+            row: subject.id,
+            message: value.detail ?? "The decision was recorded.",
+            refused: false,
+          });
         else applied = terminal;
       }
       void refresh(latest.current.filters);

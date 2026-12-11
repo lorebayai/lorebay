@@ -59,6 +59,18 @@
   --consequence-list-count-columns: minmax(0, 1fr);
 }
 
+.failedWrites[data-variant="boxed"] {
+  align-items: baseline;
+}
+
+.failedWrites > svg {
+  /* The SVG's baseline is its bottom edge, below the center of the capitals. */
+  --failed-icon-offset: calc((var(--space-icon-sm) - 1cap) / 2);
+
+  margin-block-start: calc(-1 * var(--failed-icon-offset));
+  translate: 0 var(--failed-icon-offset);
+}
+
 .failedWrites > div {
   flex: 1;
 }

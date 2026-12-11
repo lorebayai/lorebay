@@ -14,7 +14,7 @@ import { ChoiceChip } from "@lorebay/ui/toggle-chips";
 import { VerbCounts } from "@lorebay/ui/verb-counts";
 import { CircleX } from "lucide-react";
 import { useState } from "react";
-import type { InboxViewProps } from "./inbox-model";
+import type { InboxFilterChoices, InboxViewProps } from "./inbox-model";
 import css from "./inbox-view.module.css";
 
 export function InboxControls({ view }: { view: InboxViewProps }) {
@@ -32,25 +32,31 @@ export function InboxControls({ view }: { view: InboxViewProps }) {
     onRetry,
   } = view;
   const all = tab === "all";
-  // An address can hold a value its list lacks; clearing it keeps the field, and so the focus.
+  // On desktop, keep the cleared field so its trigger can take focus.
   const [opened, setOpened] = useState(filters);
-  const selectedFields = Object.fromEntries(
-    Object.entries(filters).filter(([, values]) => values.length > 0),
-  );
-  if (Object.keys(selectedFields).some((id) => !opened[id]?.length)) {
-    setOpened({ ...opened, ...selectedFields });
+  if (!phone) {
+    const selectedFields = Object.fromEntries(
+      Object.entries(filters).filter(([, values]) => values.length > 0),
+    );
+    if (Object.keys(selectedFields).some((id) => !opened[id]?.length)) {
+      setOpened({ ...opened, ...selectedFields });
+    }
   }
-  const fields = filterChoices
-    .filter(
-      ({ id, options }) =>
-        filters[id]?.length ||
-        opened[id]?.length ||
-        (options.length > 0 && !(failedSpaceFilter && id === "space")),
-    )
-    .map((field) => ({ ...field, single: true }));
+  const fields = filterChoices.map((field) => ({ ...field, single: true }));
+  const hasOptions = ({ id, options }: InboxFilterChoices) =>
+    options.length > 0 && !(failedSpaceFilter && id === "space");
   const visibleFields = phone
-    ? fields
-    : fields.filter(({ id }) => id !== "unread");
+    ? fields.filter(hasOptions)
+    : fields.filter(
+        (field) =>
+          field.id !== "unread" &&
+          (filters[field.id]?.length ||
+            opened[field.id]?.length ||
+            hasOptions(field)),
+      );
+  const selectionOnlyFields = phone
+    ? fields.filter((field) => !hasOptions(field) && filters[field.id]?.length)
+    : [];
   const retry = failedSpaceFilter && (
     <Button
       className={css.filterRetry}
@@ -121,12 +127,13 @@ export function InboxControls({ view }: { view: InboxViewProps }) {
       data-filter-error={failedSpaceFilter || undefined}
     >
       {!phone && retry}
-      {visibleFields.length > 0 &&
+      {(visibleFields.length > 0 || selectionOnlyFields.length > 0) &&
         (phone ? (
           <FilterBar
             variant="staged"
             className={css.phoneFilter}
             fields={visibleFields}
+            selectionOnlyFields={selectionOnlyFields}
             value={filters}
             onValueChange={onFiltersChange}
           />
