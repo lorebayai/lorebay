@@ -1,15 +1,17 @@
 use rmcp::model::{JsonObject, Tool};
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use lorebay_core::{
-    AgentFileName, AgentFileSummary, NewAgentFile, PageOptions, PageSizeError, TaskChanges,
-    TaskFilters, TaskInclude, TaskKeyword, TaskResult, TaskState, TaskStateError, TaskTitle,
+    PageOptions, PageSizeError, TaskChanges, TaskFilters, TaskInclude, TaskKeyword, TaskResult,
+    TaskState, TaskStateError, TaskTitle,
 };
 
 use crate::catalog::ToolName;
 use crate::error::{ToolError, invalid_query};
 
+mod files;
 mod knowledge;
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -48,9 +50,7 @@ impl Arguments {
         if let Some(required) = tool.input_schema["required"].as_array() {
             for name in required.iter().filter_map(Value::as_str) {
                 if !values.contains_key(name) {
-                    errors.push(json!({
-                        "field":name, "code":"required", "message":format!("`{name}` is required.")
-                    }));
+                    errors.push(required_field(name));
                 }
             }
         }
@@ -81,6 +81,10 @@ impl Arguments {
                     &format!("`{name}` must be an unsigned integer."),
                 )
             })
+    }
+
+    pub fn id(&self, name: &str) -> Result<String, ToolError> {
+        self.string(name).map(id_only)
     }
 
     pub fn page(&self) -> Result<PageOptions, ToolError> {
@@ -141,17 +145,6 @@ impl Arguments {
         Ok(changes)
     }
 
-    pub fn agent_file(&self) -> Result<NewAgentFile, ToolError> {
-        let file_name = AgentFileName::try_from(self.string("file_name")?)
-            .map_err(|error| ToolError::agent_file_text("file_name", error))?;
-        let summary = AgentFileSummary::try_from(self.string("summary")?)
-            .map_err(|error| ToolError::agent_file_text("summary", error))?;
-        Ok(NewAgentFile::builder()
-            .file_name(file_name)
-            .summary(summary)
-            .build())
-    }
-
     pub fn tasks(&self) -> Result<(PageOptions, TaskFilters), ToolError> {
         let state = self.state().map_err(|error| {
             ToolError::query_field(
@@ -201,6 +194,44 @@ impl Arguments {
             .map(str::to_owned)
     }
 
+    fn optional_id(&self, name: &str) -> Option<String> {
+        self.optional_string(name).map(id_only)
+    }
+
+    fn contains(&self, name: &str) -> bool {
+        self.values.contains_key(name)
+    }
+
+    fn require_fields(&self, names: &[&str]) -> Result<(), ToolError> {
+        let errors: Vec<_> = names
+            .iter()
+            .copied()
+            .filter(|name| !self.contains(name))
+            .map(required_field)
+            .collect();
+        if !errors.is_empty() {
+            return Err(ToolError::body_fields(errors));
+        }
+        Ok(())
+    }
+
+    fn refuse_fields(&self, names: &[&str]) -> Result<(), ToolError> {
+        let errors: Vec<_> = names
+            .iter()
+            .copied()
+            .filter(|name| self.values.contains_key(*name))
+            .map(|name| {
+                json!({
+                    "field":name, "code":"invalid", "message":format!("`{name}` is not accepted.")
+                })
+            })
+            .collect();
+        if !errors.is_empty() {
+            return Err(ToolError::body_fields(errors));
+        }
+        Ok(())
+    }
+
     fn cursor(&self) -> Option<String> {
         self.values
             .get("cursor")
@@ -224,4 +255,14 @@ fn argument_error(name: &str, value: &Value, schema: Option<&Value>) -> Option<S
         _ => (false, "a valid value"),
     };
     (!valid).then(|| format!("`{name}` must be {expected}."))
+}
+
+fn required_field(name: &str) -> Value {
+    json!({"field":name, "code":"required", "message":format!("`{name}` is required.")})
+}
+
+// Core also reads a slug or a key; tools take the ID alone, so anything else finds nothing.
+fn id_only(value: String) -> String {
+    let is_id = Uuid::parse_str(&value).is_ok_and(|id| id.hyphenated().to_string() == value);
+    if is_id { value } else { String::new() }
 }

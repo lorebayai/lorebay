@@ -28,7 +28,7 @@ use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::space_access::{SpaceAccessError, tenant_space};
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
-use super::task_access::{TaskAction, check_task};
+use super::task_access::{TaskAccessError, TaskAction, check_task};
 use super::time::now_millis;
 use crate::entity::{space_agent_file as file, space_task};
 use crate::operation::OperationAccess;
@@ -98,6 +98,8 @@ pub struct FileContentRead<'a> {
 pub struct AgentFileStore {
     pub id: String,
     pub key: String,
+    #[serde(skip_serializing)]
+    pub space_id: String,
     pub upload: String,
     pub declared_size: u64,
     pub received: u64,
@@ -215,12 +217,7 @@ pub async fn start_agent_file_store(
         Uuid::now_v7(),
     )?;
     let expires = SystemTime::now() + STORE_LIFETIME;
-    let multipart = Multipart {
-        header: ObjectHeader::new()?.as_bytes().to_vec(),
-        upload_id: None,
-        parts: Vec::new(),
-        pending: None,
-    };
+    let multipart = Multipart::new()?;
     let store = file::ActiveModel {
         id: Set(id),
         storage_key: Set(location.as_str().to_owned()),
@@ -238,6 +235,7 @@ pub async fn start_agent_file_store(
     Ok(AgentFileStore {
         id: id.to_string(),
         key: format_key(KeyKind::File, row.number),
+        space_id: row.space_id.to_string(),
         upload: format!(
             "{}?store={id}",
             content_address(
@@ -397,20 +395,31 @@ pub fn file_purge_functions() -> Vec<Arc<dyn PurgeFunction>> {
     vec![Arc::new(FilePurge)]
 }
 
-/// Returns the authenticated content address without opening the key or blob.
+/// Returns a file's authenticated content address by its ID alone, without opening the key or blob; one in no space the caller can read is `NotFound`.
 pub async fn get_agent_file_download(
     state: &LibraryState,
     caller: &Caller,
-    space: &str,
-    file: &str,
+    file_id: &str,
 ) -> Result<AgentFileDownload, AgentFileError> {
     state
         .run_read(
             caller,
             "get_file_url",
-            CallTarget::Space(space),
+            CallTarget::Object(TargetKind::File, file_id),
             async |handle| {
-                let row = checked_content(handle, caller, space, file).await?;
+                handle
+                    .check_live_tenant(&caller.tenant_id)
+                    .await
+                    .map_err(SpaceAccessError::from)?;
+                let space = AgentFileRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .space_of(&caller.tenant_id, file_id)
+                    .await?
+                    .ok_or(AgentFileError::NotFound)?;
+                let row = checked_content(handle, caller, &space.to_string(), file_id)
+                    .await
+                    .map_err(unknown_file)?;
                 let download = content_address(
                     handle,
                     caller,
@@ -425,6 +434,15 @@ pub async fn get_agent_file_download(
         .await
 }
 
+fn unknown_file(error: AgentFileError) -> AgentFileError {
+    match error {
+        AgentFileError::Access(
+            TaskAccessError::NotFound | TaskAccessError::Space(SpaceAccessError::NotFound),
+        ) => AgentFileError::NotFound,
+        error => error,
+    }
+}
+
 const STORE_SWEEP_INTERVAL: Duration = Duration::from_secs(3600);
 const PURGE_FILES_LIMIT: u64 = 1000;
 
@@ -435,6 +453,17 @@ struct Multipart {
     upload_id: Option<String>,
     parts: Vec<Receipt>,
     pending: Option<Pending>,
+}
+
+impl Multipart {
+    fn new() -> Result<Self, AgentFileError> {
+        Ok(Self {
+            header: ObjectHeader::new()?.as_bytes().to_vec(),
+            upload_id: None,
+            parts: Vec::new(),
+            pending: None,
+        })
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, TypedBuilder)]
@@ -721,7 +750,11 @@ async fn checked_store(
         }
         .check(TaskAction::CompleteAgentFile),
     )
-    .await?;
+    .await
+    .map_err(|error| match at {
+        Some(_) => error.into(),
+        None => unknown_file(error.into()),
+    })?;
     let (row, _) = repo
         .by_id(
             &caller.tenant_id,

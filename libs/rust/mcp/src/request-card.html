@@ -341,7 +341,7 @@
       const rpcTimeoutMs = 10000;
       const protocolVersion = "2026-01-26";
 
-      /** @typedef {{ space: string; key: string }} RequestLookup */
+      /** @typedef {{ request_id: string }} RequestLookup */
       /** @typedef {NonNullable<ReturnType<typeof requestSnapshot>>} RequestSnapshot */
       /** @typedef {(message: Record<string, unknown>) => void} Reply */
 
@@ -424,8 +424,8 @@
         const data = object(result?.structuredContent);
         if (!data) return;
 
-        const space = text(data.space_key);
-        const spaceName = text(data.space_name);
+        const requestId = text(data.id);
+        const spaceName = text(object(data.space)?.name);
         const key = text(data.key);
         const target = object(data.target);
         const entry =
@@ -433,7 +433,7 @@
         const requester =
           text(data.requester_agent_name) ?? text(data.requested_by);
         const { action, status } = data;
-        if (!space || !spaceName || !key || !entry || !requester) return;
+        if (!requestId || !spaceName || !key || !entry || !requester) return;
         if (action !== "create" && action !== "change" && action !== "delete")
           return;
         if (
@@ -449,7 +449,8 @@
           delete: "Delete",
         }[action];
         return {
-          lookup: { space, key },
+          lookup: { request_id: requestId },
+          key,
           spaceName,
           entry,
           requester,
@@ -525,7 +526,7 @@
           pending && data.createdAt !== undefined
             ? ` · ${wait(data.createdAt)}`
             : "";
-        element("request-key").textContent = ` · ${data.lookup.key}`;
+        element("request-key").textContent = ` · ${data.key}`;
         element("rows").hidden = !pending;
         if (pending) element("pending-action").textContent = data.pendingAction;
         element("outdated").hidden = !data.outdated;
@@ -704,9 +705,8 @@
         switch (method) {
           case "ui/notifications/tool-input": {
             const args = object(object(params)?.arguments);
-            const space = text(args?.space);
-            const key = text(args?.key);
-            if (space && key) inputLookup = { space, key };
+            const requestId = text(args?.request_id);
+            if (requestId) inputLookup = { request_id: requestId };
             break;
           }
           case "ui/notifications/tool-result": {
@@ -750,10 +750,7 @@
           return;
         }
         if (generation !== refreshGeneration) return;
-        if (
-          refreshed?.lookup.key === lookup.key &&
-          refreshed.lookup.space === lookup.space
-        ) {
+        if (refreshed?.lookup.request_id === lookup.request_id) {
           snapshot = refreshed;
           settle();
         } else {

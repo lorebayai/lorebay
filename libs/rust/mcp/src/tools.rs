@@ -1,8 +1,7 @@
 use lorebay_core::{
-    Caller, CheckpointContent, FileStreams, LibraryState, NewAgentFileStore, Page, StoreReport,
-    TaskRead, TaskTarget, TaskTitle, add_checkpoint, change_task, claim_task, create_task,
-    get_agent_file_download, list_spaces, list_tasks, plan_task, read_task, release_task,
-    report_agent_file, start_agent_file_store,
+    Caller, CheckpointContent, FileStreams, LibraryState, Page, TaskRead, TaskTarget, TaskTitle,
+    add_checkpoint, change_task, claim_task, create_task, get_agent_file_download, list_spaces,
+    list_tasks, plan_task, read_task_by_id, release_task,
 };
 use rmcp::model::CallToolResult;
 use serde::Serialize;
@@ -12,6 +11,7 @@ use super::arguments::Arguments;
 use super::catalog::ToolName;
 use super::error::ToolError;
 
+mod files;
 mod knowledge;
 
 pub(super) async fn call(
@@ -29,35 +29,23 @@ pub(super) async fn call(
         ToolName::ListTasks => {
             let (options, filters) = arguments.tasks()?;
             page_response(
-                list_tasks(state, caller, &arguments.string("space")?, options, filters).await?,
+                list_tasks(state, caller, &arguments.id("space_id")?, options, filters).await?,
             )
         }
-        ToolName::GetTask => {
-            let space = arguments.string("space")?;
-            let task_id = arguments.string("task_id")?;
-            task_response(
-                read_task(
-                    state,
-                    caller,
-                    &space,
-                    id_only(&task_id),
-                    arguments.include()?,
-                )
-                .await?,
-            )
-        }
-        ToolName::AddCheckpoint => append(state, caller, &arguments).await,
-        ToolName::CreateAgentFile => register(state, streams, caller, &arguments).await,
-        ToolName::CompleteAgentFile => complete(state, streams, caller, &arguments).await,
-        ToolName::GetAgentFileUrl => value(
-            get_agent_file_download(
+        ToolName::GetTask => task_response(
+            read_task_by_id(
                 state,
                 caller,
-                &arguments.string("space")?,
-                &arguments.string("key")?,
+                &arguments.string("task_id")?,
+                arguments.include()?,
             )
             .await?,
         ),
+        ToolName::AddCheckpoint => append(state, caller, &arguments).await,
+        ToolName::UploadAgentFile => files::upload(state, streams, caller, &arguments).await,
+        ToolName::GetAgentFileUrl => {
+            value(get_agent_file_download(state, caller, &arguments.string("file_id")?).await?)
+        }
         ToolName::ListKnowledge => knowledge::list(state, caller, &arguments).await,
         ToolName::ReadKnowledge => knowledge::read(state, caller, &arguments).await,
         ToolName::CreatePersonRequest => {
@@ -72,48 +60,6 @@ pub(super) async fn call(
     Ok(CallToolResult::structured(result))
 }
 
-async fn register(
-    state: &LibraryState,
-    streams: &FileStreams,
-    caller: &Caller,
-    arguments: &Arguments,
-) -> Result<Value, ToolError> {
-    let task_id = arguments.string("task_id")?;
-    let input = NewAgentFileStore {
-        file: arguments.agent_file()?,
-        size: arguments.unsigned("size")?,
-    };
-    let store = state
-        .run_write(async |write| {
-            start_agent_file_store(write, streams, caller, target(&task_id), input).await
-        })
-        .await?;
-    value(store)
-}
-
-async fn complete(
-    state: &LibraryState,
-    streams: &FileStreams,
-    caller: &Caller,
-    arguments: &Arguments,
-) -> Result<Value, ToolError> {
-    let store = arguments.string("store_id")?;
-    let sent = arguments.unsigned("sent")?;
-    value(
-        report_agent_file(
-            state,
-            streams,
-            caller,
-            StoreReport {
-                at: None,
-                store: &store,
-                sent,
-            },
-        )
-        .await?,
-    )
-}
-
 async fn create(
     state: &LibraryState,
     caller: &Caller,
@@ -121,7 +67,7 @@ async fn create(
 ) -> Result<Value, ToolError> {
     let title = TaskTitle::try_from(arguments.string("title")?)
         .map_err(|error| ToolError::task_text("title", error))?;
-    let space = arguments.string("space")?;
+    let space = arguments.id("space_id")?;
     let task = state
         .run_write(async |write| {
             if arguments.enabled("planned") {
@@ -169,15 +115,6 @@ fn target(task_id: &str) -> TaskTarget<'_> {
         path_space: None,
         task_id,
     }
-}
-
-// Core reads a key inside the named space; tools take the ID alone, so a key finds no task.
-fn id_only(task_id: &str) -> &str {
-    let is_key = task_id
-        .strip_prefix("T-")
-        .and_then(|number| number.parse::<i64>().ok())
-        .is_some_and(|number| number > 0 && task_id == format!("T-{number}"));
-    if is_key { "" } else { task_id }
 }
 
 fn task_response(read: TaskRead) -> Result<Value, ToolError> {

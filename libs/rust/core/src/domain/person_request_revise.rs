@@ -31,17 +31,6 @@ pub async fn revise_person_request(
     key: &str,
     changes: Option<KnowledgeChanges>,
 ) -> Result<RevisedPersonRequest, PersonRequestError> {
-    let (request, _) = revise_person_request_with_space(write, caller, space, key, changes).await?;
-    Ok(request)
-}
-
-pub async fn revise_person_request_with_space(
-    write: &mut Write<'_>,
-    caller: &Caller,
-    space: &str,
-    key: &str,
-    changes: Option<KnowledgeChanges>,
-) -> Result<(RevisedPersonRequest, PersonRequestSpace), PersonRequestError> {
     write
         .begin_operation(
             caller,
@@ -50,10 +39,11 @@ pub async fn revise_person_request_with_space(
         )
         .await??;
     let item = ItemRef::parse(KeyKind::Request, key);
-    revise_in_space(write, caller, space, item, changes).await
+    let (request, _) = revise_in_space(write, caller, space, item, changes).await?;
+    Ok(request)
 }
 
-/// Revises a request by its ID alone, with the refusals of `revise_person_request_with_space`; one in no space the caller belongs to is `NotFound`.
+/// Revises a request by its ID alone, with the refusals of `revise_person_request`; one in no space the caller belongs to is `NotFound`.
 pub async fn revise_person_request_by_id(
     write: &mut Write<'_>,
     caller: &Caller,
