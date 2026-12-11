@@ -66,10 +66,9 @@ export const myAgentsWidgets = {
           agent: { id, name, harness: vendor, tone, sponsorLabel: "you" },
           spaceIds: spaces.map((space) => space.id),
           name: tool,
-          status:
-            id === moss.id && signInId === "claude-old"
-              ? { state: "unused" as const, label: "Unused since Nov 24" }
-              : { state: "live" as const },
+          status: used.startsWith("Nov")
+            ? { state: "unused" as const, label: `Unused since ${used}` }
+            : { state: "live" as const },
           lastUsed: used,
         })),
     ),
