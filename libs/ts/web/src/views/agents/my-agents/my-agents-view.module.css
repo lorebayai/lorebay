@@ -314,6 +314,7 @@
 
 .menus {
   flex: 1 1 20rem;
+  min-block-size: var(--space-control-md);
 }
 
 .workspace[data-phone] .controls {
