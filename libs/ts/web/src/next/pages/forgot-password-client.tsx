@@ -94,7 +94,14 @@ export function ForgotPasswordClient({
                       : result.resend === "sent"
                         ? "sent"
                         : undefined,
-                    failed: result.resend === "failed",
+                    failed:
+                      result.resend === "failed" &&
+                      // The check's own state is newer than the server's answer about it.
+                      !(
+                        challenge?.onRetry &&
+                        !result.ok &&
+                        result.code === "bot_check.failed"
+                      ),
                   }
                 : undefined
             }

@@ -46,8 +46,11 @@ export function refusalNotice(
   result: AuthState<unknown, unknown> | null,
 ): AccountNotice | undefined {
   if (!result || result.ok || result.fields) return undefined;
-  if (result.code === "bot_check.failed" && !result.detail)
-    return { message: securityCheckMessage };
+  if (result.code === "bot_check.failed")
+    return {
+      message: result.detail ?? securityCheckMessage,
+      securityCheck: true,
+    };
   return { message: result.detail ?? retryMessage };
 }
 

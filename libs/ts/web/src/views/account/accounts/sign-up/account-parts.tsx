@@ -48,6 +48,8 @@ export type AccountFormControls = {
 export type AccountNotice = {
   message: ReactNode;
   tone?: "danger" | "warning" | "info";
+  /** The server's refusal of the security check, whatever its words. */
+  securityCheck?: boolean;
 };
 
 export type AuthChallenge = {
@@ -130,15 +132,11 @@ export function challengeNotice(
     next: string;
   },
 ): AccountNotice | undefined {
-  if (
-    !challenge ||
-    challenge.state === "ready" ||
-    (refusal && !challenge.onRetry)
-  )
-    return refusal;
-  const detail = offline
-    ? accountOfflineMessage
-    : refusal?.message !== securityCheckMessage && refusal?.message;
+  if (!challenge || (refusal && !challenge.onRetry)) return refusal;
+  // The check's own state is newer than the server's answer about it.
+  const answer = refusal?.securityCheck ? undefined : refusal;
+  if (challenge.state === "ready") return answer;
+  const detail = offline ? accountOfflineMessage : answer?.message;
   return {
     message: (
       <>
