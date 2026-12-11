@@ -46,30 +46,26 @@ pub(super) async fn lock_request_space(
         .map_err(Into::into)
 }
 
-pub(super) async fn next_lead(
+pub(super) async fn next_leads(
     transaction: &DatabaseTransaction,
     tenant: &str,
     space: Uuid,
-) -> Result<Option<Uuid>, PersonRequestError> {
-    let leads: Vec<_> = MemberRepository::builder()
+    count: usize,
+) -> Result<Vec<Option<Uuid>>, PersonRequestError> {
+    let mut leads = MemberRepository::builder()
         .connection(transaction)
         .build()
         .active_in_space(tenant, &space.to_string())
-        .await?
-        .into_iter()
-        .filter(|member| matches!(member.role.as_str(), "owner" | "admin"))
-        .collect();
-    let Some(first) = leads.first() else {
-        return Ok(None);
+        .await?;
+    leads.retain(|member| matches!(member.role.as_str(), "owner" | "admin"));
+    let Some(previous) = leads.last() else {
+        return Ok(vec![None; count]);
     };
     let now = stored_time(now_millis()?)?;
     let rotation = RequestRotationRepository::builder()
         .connection(transaction)
         .build();
     // The first row starts immediately before the first candidate; only a committed opening advances it.
-    let previous = leads
-        .last()
-        .ok_or_else(|| anyhow::anyhow!("A space needs an eligible lead"))?;
     rotation
         .establish(space_request_rotation::ActiveModel {
             space_id: Set(space),
@@ -83,36 +79,28 @@ pub(super) async fn next_lead(
         .locked(space)
         .await?
         .ok_or_else(|| anyhow::anyhow!("Request rotation is missing"))?;
-    let selected = leads
+    let start = leads
         .iter()
-        .find(|member| {
+        .position(|member| {
             (member.created_at, member.account_id) > (cursor.last_joined_at, cursor.last_person_id)
         })
-        .unwrap_or(first);
+        .unwrap_or(0);
+    let selected: Vec<_> = leads.iter().cycle().skip(start).take(count).collect();
+    let last = selected
+        .last()
+        .ok_or_else(|| anyhow::anyhow!("A request opening is missing"))?;
     let mut cursor = cursor.into_active_model();
-    cursor.last_joined_at = Set(selected.created_at);
-    cursor.last_person_id = Set(selected.account_id);
+    cursor.last_joined_at = Set(last.created_at);
+    cursor.last_person_id = Set(last.account_id);
     cursor.updated_at = Set(now);
     rotation.update(cursor).await?;
-    Ok(Some(selected.account_id))
+    Ok(selected
+        .iter()
+        .map(|member| Some(member.account_id))
+        .collect())
 }
 
-pub(super) async fn record_assignment(
-    transaction: &DatabaseTransaction,
-    request: Uuid,
-    from: Option<Uuid>,
-    to: Option<Uuid>,
-    cause: &str,
-) -> Result<(), PersonRequestError> {
-    RequestAssignmentRepository::builder()
-        .connection(transaction)
-        .build()
-        .insert(assignment_model(request, from, to, cause)?)
-        .await?;
-    Ok(())
-}
-
-fn assignment_model(
+pub(super) fn assignment_model(
     request: Uuid,
     from: Option<Uuid>,
     to: Option<Uuid>,

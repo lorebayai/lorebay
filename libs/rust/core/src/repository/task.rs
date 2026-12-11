@@ -1,4 +1,4 @@
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, LikeExpr};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, LikeExpr, LockType};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
     QueryFilter, QueryOrder, QuerySelect,
@@ -64,7 +64,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             .filter(Column::Id.is_in(ids.iter().copied()))
             .order_by_asc(Column::Id);
         if self.connection.get_database_backend() == DbBackend::Postgres {
-            query = query.lock_exclusive();
+            query = query.lock(LockType::NoKeyUpdate);
         }
         query.all(self.connection).await?;
         Ok(())

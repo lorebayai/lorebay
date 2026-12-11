@@ -918,16 +918,7 @@ pub(super) async fn person(fixture: &Fixture, name: &str) -> anyhow::Result<Call
     })
 }
 pub(super) async fn member(fixture: &Fixture, name: &str, role: SpaceRole) -> anyhow::Result<()> {
-    add_space_member(
-        &fixture.state,
-        &fixture.person,
-        SPACE,
-        name,
-        SpaceRole::Contributor,
-    )
-    .await?;
-    change_space_member_role(&fixture.state, &fixture.person, SPACE, name, role).await?;
-    Ok(())
+    member_as(fixture, &fixture.person, name, role).await
 }
 fn new_entry(name: &str) -> Result<NewKnowledgeEntry, lorebay_core::KnowledgeInputError> {
     NewKnowledgeEntry::new(name.into(), "Summary".into(), "Content".into())

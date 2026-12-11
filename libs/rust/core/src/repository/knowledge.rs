@@ -1,6 +1,8 @@
+use std::collections::BTreeSet;
+
 use sea_orm::sea_query::{
-    Alias, ColumnRef, Expr, ExprTrait, Func, IntoColumnRef, JoinType, LikeExpr, OnConflict, Order,
-    Query, SelectStatement,
+    Alias, ColumnRef, Expr, ExprTrait, Func, IntoColumnRef, JoinType, LikeExpr, LockType,
+    OnConflict, Order, Query, SelectStatement,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, DeriveIden,
@@ -48,7 +50,6 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
         space: &str,
         targets: &[&KnowledgeTarget],
     ) -> Result<Vec<Model>, DbErr> {
-        use std::collections::BTreeSet;
         let mut names = BTreeSet::new();
         let mut ids = BTreeSet::new();
         let mut numbers = BTreeSet::new();
@@ -77,7 +78,7 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
             )
             .order_by_asc(Column::Id);
         if self.connection.get_database_backend() == DbBackend::Postgres {
-            query = query.lock_exclusive();
+            query = query.lock(LockType::NoKeyUpdate);
         }
         query.all(self.connection).await
     }

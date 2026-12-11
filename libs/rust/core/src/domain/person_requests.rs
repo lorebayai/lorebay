@@ -14,8 +14,8 @@ use crate::entity::{
 };
 use crate::operation::{OperationAccess, object_refs};
 use crate::repository::{
-    KnowledgeProposalRepository, KnowledgeRepository, PersonRequestRepository, SpaceRepository,
-    TaskRepository,
+    KnowledgeProposalRepository, KnowledgeRepository, PersonRequestRepository,
+    RequestAssignmentRepository, SpaceRepository, TaskRepository,
 };
 use crate::{
     CallTarget, Caller, LibraryState, OperationHandle, Refs, TargetKind, Write, WriteOperation,
@@ -25,7 +25,7 @@ use super::id::{encode_task_id, primary_key};
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{ensure_name_available, insert_entry};
 use super::person_request_list::{PersonRequestListItem, RequestProjectionMode, project_requests};
-use super::request_routing::{lock_request_space, next_lead, record_assignment};
+use super::request_routing::{assignment_model, lock_request_space, next_leads};
 use super::space_access::{READ_ROLES, SpaceAccessError, WRITE_ROLES, check_space, tenant_space};
 use super::spaces::{SpaceIdentity, space_identity};
 use super::task_access::{TaskAction, check_task, resolve_task};
@@ -186,22 +186,20 @@ pub async fn submit_person_requests(
     }
     let (space, task) = submission_space(write, caller, source).await?;
     let task_id = task.as_ref().map(|task| task.id);
-    let parents = submission_parents(write, caller, &space, task_id, contents.len()).await?;
-    let entries = lock_targets(write.transaction(), &space, &contents).await?;
+    let batches = prepare_batches(write, caller, &space, task_id, contents).await?;
+    persist_batches(write.transaction(), &batches).await?;
     let mut rows = Vec::new();
     let mut selected = Vec::new();
     let mut records = Vec::new();
-    let mut contents = contents.into_iter();
-    for parent in parents {
-        let count = if caller.agent_name.is_some() {
-            contents.len()
-        } else {
-            1
-        };
-        let batch = contents.by_ref().take(count).collect();
-        let (parent, ids, opened) = persist_batch(write, caller, parent, batch, &entries).await?;
+    for batch in batches {
+        let parent = batch.parent;
+        let ids: Vec<_> = batch
+            .proposals
+            .iter()
+            .map(|proposal| proposal.id.to_string())
+            .collect();
         let refs = submission_refs(write, caller, &parent, source).await?;
-        records.push((refs, submission_metadata(opened, &ids)));
+        records.push((refs, submission_metadata(batch.opened, &ids)));
         rows.push(parent);
         selected.push(ids);
     }
@@ -215,6 +213,67 @@ pub async fn submit_person_requests(
         );
     }
     Ok(results)
+}
+
+async fn prepare_batches(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &str,
+    task_id: Option<Uuid>,
+    contents: Vec<PersonRequestContent>,
+) -> Result<Vec<PreparedBatch>, PersonRequestError> {
+    let parents = submission_parents(write, caller, space, task_id, contents.len()).await?;
+    let entries = lock_targets(write.transaction(), space, &contents).await?;
+    let mut contents = contents.into_iter();
+    let mut batches = Vec::new();
+    for parent in parents {
+        let count = if caller.agent_name.is_some() {
+            contents.len()
+        } else {
+            1
+        };
+        let batch = contents.by_ref().take(count).collect();
+        batches.push(prepare_batch(write, caller, parent, batch, &entries).await?);
+    }
+    Ok(batches)
+}
+
+async fn persist_batches(
+    transaction: &DatabaseTransaction,
+    batches: &[PreparedBatch],
+) -> Result<(), PersonRequestError> {
+    let parents = batches
+        .iter()
+        .filter(|batch| batch.opened)
+        .map(|batch| batch.parent.clone().into_active_model())
+        .collect();
+    let assignments = batches
+        .iter()
+        .filter(|batch| batch.opened)
+        .map(|batch| assignment_model(batch.parent.id, None, batch.parent.waits_on, "opened"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let proposals = batches
+        .iter()
+        .flat_map(|batch| &batch.proposals)
+        .cloned()
+        .map(IntoActiveModel::into_active_model)
+        .collect();
+    PersonRequestRepository::builder()
+        .connection(transaction)
+        .build()
+        .insert_many(parents)
+        .await?;
+    RequestAssignmentRepository::builder()
+        .connection(transaction)
+        .build()
+        .insert_many(assignments)
+        .await?;
+    KnowledgeProposalRepository::builder()
+        .connection(transaction)
+        .build()
+        .insert_many(proposals)
+        .await?;
+    Ok(())
 }
 
 async fn project_submissions(
@@ -276,27 +335,27 @@ async fn submission_parents(
         } else {
             count
         };
-        // Each opening advances the durable lead cursor before the next parent chooses its lead.
-        for _ in 0..count {
-            let lead = next_lead(
-                write.transaction(),
-                &caller.tenant_id,
-                require_stored_id(space)?,
-            )
-            .await?;
+        for lead in next_leads(
+            write.transaction(),
+            &caller.tenant_id,
+            require_stored_id(space)?,
+            count,
+        )
+        .await?
+        {
             parents.push(new_parent(caller, space, task_id, lead)?);
         }
     }
     Ok(parents)
 }
 
-async fn persist_batch(
+async fn prepare_batch(
     write: &Write<'_>,
     caller: &Caller,
     mut parent: person_request::Model,
     contents: Vec<PersonRequestContent>,
     entries: &[entry::Model],
-) -> Result<(person_request::Model, Vec<String>, bool), PersonRequestError> {
+) -> Result<PreparedBatch, PersonRequestError> {
     let opened = parent.number == 0;
     // The existing counter allocator reserves each parent number before its child identities.
     if opened {
@@ -308,34 +367,19 @@ async fn persist_batch(
                 space::Column::NextPersonRequestNumber,
             )
             .await?;
-        PersonRequestRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .insert(parent.clone().into_active_model())
-            .await?;
-        record_assignment(
-            write.transaction(),
-            parent.id,
-            None,
-            parent.waits_on,
-            "opened",
-        )
-        .await?;
     }
-    let proposals = KnowledgeProposalRepository::builder()
-        .connection(write.transaction())
-        .build();
-    let mut ids = Vec::new();
     let mut models = Vec::new();
     // Creates use insert_entry to reserve their K-key and expose each reserved path to the next item.
     for content in contents {
         let proposal =
             proposed_model(write.transaction(), caller, &parent, content, entries).await?;
-        ids.push(proposal.id.to_string());
-        models.push(proposal.into_active_model());
+        models.push(proposal);
     }
-    proposals.insert_many(models).await?;
-    Ok((parent, ids, opened))
+    Ok(PreparedBatch {
+        parent,
+        proposals: models,
+        opened,
+    })
 }
 
 pub(super) async fn person_request_result(
@@ -602,6 +646,14 @@ pub(super) fn unknown_request(error: PersonRequestError) -> PersonRequestError {
         PersonRequestError::Access(SpaceAccessError::NotFound) => PersonRequestError::NotFound,
         error => error,
     }
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct PreparedBatch {
+    parent: person_request::Model,
+    proposals: Vec<proposal::Model>,
+    opened: bool,
 }
 
 fn submission_metadata(opened: bool, ids: &[String]) -> BTreeMap<String, serde_json::Value> {

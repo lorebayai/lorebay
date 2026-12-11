@@ -1,4 +1,4 @@
-use sea_orm::sea_query::{CaseStatement, Expr, ExprTrait, JoinType, Query};
+use sea_orm::sea_query::{CaseStatement, Expr, ExprTrait, JoinType, LockType, Query};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
     QueryFilter, QueryOrder, QuerySelect, RelationTrait,
@@ -40,8 +40,14 @@ pub(crate) struct PersonRequestAfter {
 }
 
 impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
-    pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
-        model.insert(self.connection).await
+    pub async fn insert_many(&self, models: Vec<ActiveModel>) -> Result<(), DbErr> {
+        if models.is_empty() {
+            return Ok(());
+        }
+        Entity::insert_many(models)
+            .exec_without_returning(self.connection)
+            .await?;
+        Ok(())
     }
     pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.update(self.connection).await
@@ -63,7 +69,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .filter(Column::Id.is_in(ids.iter().copied()))
             .order_by_asc(Column::Id);
         if self.connection.get_database_backend() == DbBackend::Postgres {
-            query = query.lock_exclusive();
+            query = query.lock(LockType::NoKeyUpdate);
         }
         query.all(self.connection).await
     }

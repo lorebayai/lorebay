@@ -1,6 +1,4 @@
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
-};
+use sea_orm::{ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -13,9 +11,6 @@ pub(crate) struct RequestAssignmentRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> RequestAssignmentRepository<'_, C> {
-    pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
-        model.insert(self.connection).await
-    }
     pub async fn insert_many(&self, models: Vec<ActiveModel>) -> Result<(), DbErr> {
         if models.is_empty() {
             return Ok(());
