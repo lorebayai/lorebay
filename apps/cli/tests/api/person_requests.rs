@@ -71,23 +71,21 @@ async fn person_request_delete_submits_person_request_without_confirmation() {
     let second = create_entry(&server, &space, "K-1.txt", "Key-shaped name", "Second").await;
     let third = create_entry(&server, &space, "K-01", "Name", "Third").await;
     let fourth = create_entry(&server, &space, "guides/sub.md", "Nested", "Fourth").await;
-    for (index, (entry, expected, target)) in [
-        (
-            first["id"].as_str().unwrap(),
-            &first,
-            "K-1 guides/a ?#%+#.md",
-        ),
-        (&knowledge_key(1), &first, "K-1 guides/a ?#%+#.md"),
-        (&knowledge_key(2), &second, "K-2 K-1.txt"),
-        ("k-1.txt", &second, "K-2 K-1.txt"),
-        ("K-01", &third, "K-3 K-01"),
-        ("guides/a ?#%+#.md", &first, "K-1 guides/a ?#%+#.md"),
-        ("guides/sub.md", &fourth, "K-4 guides/sub.md"),
-        (
-            &format!("team/{space}#K-1"),
-            &first,
-            "K-1 guides/a ?#%+#.md",
-        ),
+    let fifth = create_entry(&server, &space, "guides/.#K-1", "Dot", "Fifth").await;
+    let sixth = create_entry(&server, &space, "guides/..#K-1", "Parent", "Sixth").await;
+    let seventh = create_entry(&server, &space, "guides/#K-1", "Empty", "Seventh").await;
+    for (index, (entry, expected)) in [
+        (first["id"].as_str().unwrap(), &first),
+        (&knowledge_key(1), &first),
+        (&knowledge_key(2), &second),
+        ("k-1.txt", &second),
+        ("K-01", &third),
+        ("guides/a ?#%+#.md", &first),
+        ("guides/sub.md", &fourth),
+        (&format!("team/{space}#K-1"), &first),
+        ("guides/.#K-1", &fifth),
+        ("guides/..#K-1", &sixth),
+        ("guides/#K-1", &seventh),
     ]
     .into_iter()
     .enumerate()
@@ -115,7 +113,12 @@ async fn person_request_delete_submits_person_request_without_confirmation() {
         if mode == "json" {
             assert_eq!(body(&output), person_request);
         } else {
-            assert_person_request_fields(&output, &person_request, target);
+            let target = format!(
+                "{} {}",
+                expected["key"].as_str().unwrap(),
+                expected["name"].as_str().unwrap()
+            );
+            assert_person_request_fields(&output, &person_request, &target);
         }
     }
     person_request_json(&server, &["approve", &request_key(1), "--space", &space]).await;
@@ -127,58 +130,65 @@ async fn person_request_delete_submits_person_request_without_confirmation() {
 
 #[tokio::test]
 async fn person_request_change_proposes_old_version_as_rollback() {
-    let (server, space) = knowledge_context().await;
-    create_entry(
-        &server,
-        &space,
-        "guide.md",
-        "Old summary",
-        "# Old\n\tcontent",
-    )
-    .await;
-    let current = knowledge_json(
-        &server,
-        &[
-            "change",
-            &knowledge_key(1),
-            "--space",
+    for name in [
+        "guide#review.md",
+        "guides/.#K-1",
+        "guides/..#K-1",
+        "guides/#K-1",
+    ] {
+        let (server, space) = knowledge_context().await;
+        create_entry(
+            &server,
             &space,
-            "--name",
-            "guide#review.md",
-            "--summary",
-            "New",
-            "--content",
-            "New content",
-        ],
-    )
-    .await;
-    contributor(&server, &space).await;
-    let (old, person_request) =
-        propose_rollback(&server, &space, current["name"].as_str().unwrap()).await;
-    assert_eq!(person_request["status"], "pending");
-    assert_eq!(person_request["action"], "change");
-    assert_eq!(
-        person_request["target"],
-        json!({"id":current["id"],"key":current["key"],"name":current["name"]})
-    );
-    assert_eq!(person_request["new_name"], Value::Null);
-    assert_eq!(person_request["new_summary"], old["summary"]);
-    assert_eq!(person_request["new_content"], old["content"]);
-    assert_eq!(person_request["base_version"], 2);
-    assert_eq!(
-        show_entry(&server, &space, &knowledge_key(1)).await,
-        current
-    );
-    person_request_json(&server, &["approve", &request_key(1), "--space", &space]).await;
-    let restored = show_entry(&server, &space, &knowledge_key(1)).await;
-    assert_eq!(restored["version"], 3);
-    assert_eq!(restored["name"], "guide#review.md");
-    assert_eq!(restored["summary"], old["summary"]);
-    assert_eq!(restored["content"], old["content"]);
-    assert_eq!(
-        read_entry_version(&server, &space, &knowledge_key(1), 2).await,
-        current
-    );
+            "guide.md",
+            "Old summary",
+            "# Old\n\tcontent",
+        )
+        .await;
+        let current = knowledge_json(
+            &server,
+            &[
+                "change",
+                &knowledge_key(1),
+                "--space",
+                &space,
+                "--name",
+                name,
+                "--summary",
+                "New",
+                "--content",
+                "New content",
+            ],
+        )
+        .await;
+        contributor(&server, &space).await;
+        let (old, person_request) =
+            propose_rollback(&server, &space, current["name"].as_str().unwrap()).await;
+        assert_eq!(person_request["status"], "pending");
+        assert_eq!(person_request["action"], "change");
+        assert_eq!(
+            person_request["target"],
+            json!({"id":current["id"],"key":current["key"],"name":current["name"]})
+        );
+        assert_eq!(person_request["new_name"], Value::Null);
+        assert_eq!(person_request["new_summary"], old["summary"]);
+        assert_eq!(person_request["new_content"], old["content"]);
+        assert_eq!(person_request["base_version"], 2);
+        assert_eq!(
+            show_entry(&server, &space, &knowledge_key(1)).await,
+            current
+        );
+        person_request_json(&server, &["approve", &request_key(1), "--space", &space]).await;
+        let restored = show_entry(&server, &space, &knowledge_key(1)).await;
+        assert_eq!(restored["version"], 3);
+        assert_eq!(restored["name"], name);
+        assert_eq!(restored["summary"], old["summary"]);
+        assert_eq!(restored["content"], old["content"]);
+        assert_eq!(
+            read_entry_version(&server, &space, &knowledge_key(1), 2).await,
+            current
+        );
+    }
 }
 
 #[tokio::test]

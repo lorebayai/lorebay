@@ -109,6 +109,15 @@ pub(crate) fn resolve_sign_in(store: &Store, group: &str) -> Result<Session> {
     Ok(session)
 }
 
+pub(crate) fn qualified_space(input: &str) -> Result<(&str, &str)> {
+    let (namespace, slug) = input.split_once('/').ok_or_else(invalid_space)?;
+    if slug.contains('/') {
+        return Err(invalid_space());
+    }
+    api_path(&[namespace, slug])?;
+    Ok((namespace, slug))
+}
+
 fn invalid_reference() -> Failure {
     Failure::local(
         CLI_USAGE,
@@ -132,13 +141,4 @@ fn reference_conflict() -> Failure {
         CLI_USAGE,
         "The reference and --space name different spaces.",
     )
-}
-
-fn qualified_space(input: &str) -> Result<(&str, &str)> {
-    let (namespace, slug) = input.split_once('/').ok_or_else(invalid_space)?;
-    if slug.contains('/') {
-        return Err(invalid_space());
-    }
-    api_path(&[namespace, slug])?;
-    Ok((namespace, slug))
 }

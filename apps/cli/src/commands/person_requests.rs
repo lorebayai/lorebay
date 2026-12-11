@@ -2,7 +2,7 @@ use reqwest::Method;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::addressing::Space;
+use crate::addressing::{Space, qualified_space};
 use crate::args::{ContentOptions, KnowledgeChanges, Page, PersonRequestCommand};
 use crate::constants::{CLI_USAGE, CODE, REQUEST_GROUP};
 use crate::credentials::Store;
@@ -77,7 +77,7 @@ fn context(command: &PersonRequestCommand, store: &Store) -> Result<(Space, Stri
         | PersonRequestCommand::Delete { space, entry } => {
             if entry.contains('#')
                 && !entry.split_once('#').is_some_and(|(prefix, key)| {
-                    is_knowledge_key(key) && (prefix.is_empty() || prefix.split('/').count() == 2)
+                    is_knowledge_key(key) && (prefix.is_empty() || qualified_space(prefix).is_ok())
                 })
             {
                 let supplied = space.as_deref().ok_or_else(|| {
