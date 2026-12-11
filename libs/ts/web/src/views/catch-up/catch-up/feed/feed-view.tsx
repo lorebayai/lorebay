@@ -44,7 +44,13 @@ import {
   type RouteNavigation,
 } from "../../../../shell/route-navigation";
 import { ChevronRight, Ellipsis } from "lucide-react";
-import { useContext, useRef, type ReactNode } from "react";
+import {
+  useContext,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  type ReactNode,
+} from "react";
 import { useFeedArrivals } from "./feed-arrivals";
 import css from "./feed-view.module.css";
 
@@ -116,9 +122,11 @@ type FeedContinuation =
 function FeedMore({
   continuation,
   earlier = false,
+  beforeLoad,
 }: {
   continuation: FeedContinuation;
   earlier?: boolean;
+  beforeLoad?: () => void;
 }) {
   const changes = earlier ? "earlier changes" : "more changes";
   return (
@@ -127,7 +135,11 @@ function FeedMore({
       label={earlier ? "Earlier" : `Load ${changes}`}
       loadingLabel={`Loading ${changes}`}
       failedLabel={`Couldn’t load ${changes}.`}
-      onLoad={continuation.kind === "end" ? () => undefined : continuation.load}
+      onLoad={() => {
+        if (continuation.kind === "end") return;
+        beforeLoad?.();
+        continuation.load();
+      }}
     />
   );
 }
@@ -214,6 +226,26 @@ export function FeedView(props: FeedViewProps) {
   const seen = isReleased("seen_state", navigation.released);
   const pending = seen ? props.pending : undefined;
   const { list: stream, show } = useFeedArrivals(Boolean(pending));
+  const moreState = props.more?.kind;
+  const pagedCards = useRef<ReadonlySet<string>>(undefined);
+  const currentCards = useEffectEvent(() =>
+    props.days.flatMap(({ cards }) => cards),
+  );
+  useLayoutEffect(() => {
+    if (moreState === "loading") return;
+    const before = pagedCards.current;
+    pagedCards.current = undefined;
+    if (!before || moreState || document.activeElement !== document.body)
+      return;
+    const cards = currentCards();
+    const loaded = cards.find(({ id }) => !before.has(id)) ?? cards.at(-1);
+    const title =
+      loaded &&
+      stream.current?.querySelector<HTMLButtonElement>(
+        `[data-feed-card="${CSS.escape(loaded.id)}"] h3 button`,
+      );
+    (title ?? stream.current)?.focus();
+  }, [moreState, stream]);
   if (
     !routeIsVisible(
       navigation,
@@ -290,7 +322,16 @@ export function FeedView(props: FeedViewProps) {
     >
       <div className={css.stream} ref={stream} tabIndex={-1}>
         {dayGroups(days)}
-        {props.more && <FeedMore continuation={props.more} />}
+        {props.more && (
+          <FeedMore
+            continuation={props.more}
+            beforeLoad={() => {
+              pagedCards.current = new Set(
+                days.flatMap(({ cards }) => cards.map(({ id }) => id)),
+              );
+            }}
+          />
+        )}
         {!!related?.length && (
           <section aria-label="More changes in your spaces">
             <CardTitle>More changes in your spaces</CardTitle>
