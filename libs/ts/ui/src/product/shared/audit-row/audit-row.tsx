@@ -62,7 +62,7 @@ export function AuditActor({
       <span className={styles.actorMark}>
         <ActorMark actor={actor} />
       </span>
-      <span className={styles.actorWords}>
+      <span className={styles.actorWords} dir="auto">
         <ActorName actor={actor} />
         {children}
       </span>

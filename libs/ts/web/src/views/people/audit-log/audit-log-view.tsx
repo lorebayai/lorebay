@@ -114,6 +114,7 @@ function EventTarget({
   if (!href) return words;
   return (
     <Link
+      variant="prose"
       href={href}
       onClick={(event) => {
         followPeopleLink(event, href, navigation.onNavigate);
@@ -209,8 +210,10 @@ export function AuditLogView({
   const ready = availability === "ready" || availability === "stale";
   const privateCount = hidden && hidden.events > 0 && (
     <p className={styles.hiddenEvents}>
-      {counted(hidden.events, "event")} in{" "}
-      {counted(hidden.private_spaces, "private space")}
+      <bdi>
+        {counted(hidden.events, "event")} in{" "}
+        {counted(hidden.private_spaces, "private space")}
+      </bdi>
     </p>
   );
   const after =
@@ -370,9 +373,11 @@ export function AuditLogView({
                 />
               </PaginationItem>
               <li className={styles.pageCount} aria-live="polite">
-                {count === undefined || count < page
-                  ? `Page ${formatCount.format(page)}`
-                  : `${formatCount.format(page)} of ${formatCount.format(count)}`}
+                <bdi>
+                  {count === undefined || count < page
+                    ? `Page ${formatCount.format(page)}`
+                    : `${formatCount.format(page)} of ${formatCount.format(count)}`}
+                </bdi>
               </li>
               <PaginationItem>
                 <PaginationNext
