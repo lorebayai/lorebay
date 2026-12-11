@@ -226,6 +226,11 @@ async fn assert_openapi(address: SocketAddr) {
     );
     let role = &schema["properties"]["role"];
     assert!(role.to_string().contains("null"), "{role}");
+    assert!(
+        role.to_string()
+            .contains("#/components/schemas/NamespaceRole"),
+        "{role}"
+    );
     assert_eq!(
         document["components"]["schemas"]["NamespaceRole"]["enum"],
         json!(["admin", "member"])

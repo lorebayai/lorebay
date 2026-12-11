@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use tokio::time::sleep;
 use uuid::Uuid;
 
+use crate::authorization::assert_permission_set;
 use crate::helpers::{
     DEVICE_A, Server, Settings, TEST_PASSWORD, TEST_USERNAME, assert_problem,
     create_password_session_ok, decode_claims, list, login, namespace_path, password_session,
@@ -1489,15 +1490,5 @@ async fn assert_browser_namespace(server: &Server, access: &str) {
         format!("{}/team", server.public_url.trim_end_matches('/'))
     );
     assert_eq!(org["role"], "member");
-    let mut permissions: Vec<_> = org["permissions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|value| value.as_str().unwrap())
-        .collect();
-    permissions.sort_unstable();
-    assert_eq!(
-        permissions,
-        ["read_content", "read_tenant", "write_content"]
-    );
+    assert_permission_set(&org, &["read_tenant", "read_content", "write_content"]);
 }

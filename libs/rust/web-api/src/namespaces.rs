@@ -31,6 +31,15 @@ pub(crate) enum NamespaceRole {
     Member,
 }
 
+impl From<OrgRole> for NamespaceRole {
+    fn from(role: OrgRole) -> Self {
+        match role {
+            OrgRole::Admin => Self::Admin,
+            OrgRole::Member => Self::Member,
+        }
+    }
+}
+
 #[utoipa::path(
     get,
     path = "/v1/namespaces/{namespace}",
@@ -58,10 +67,7 @@ pub(crate) async fn read<S: WebApiState>(
     Ok(Json(
         NamespaceResponse::builder()
             .address(namespace.address)
-            .role(namespace.role.map(|role| match role {
-                OrgRole::Admin => NamespaceRole::Admin,
-                OrgRole::Member => NamespaceRole::Member,
-            }))
+            .role(namespace.role.map(Into::into))
             .permissions(namespace.permissions)
             .id(namespace.id)
             .slug(namespace.slug)

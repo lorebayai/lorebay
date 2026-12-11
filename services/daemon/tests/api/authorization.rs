@@ -851,10 +851,11 @@ async fn successful_tokens(response: Response) -> Value {
 async fn agent_token_binds_resource_tenant() {
     let server = two_people().await;
     let alice = server.tokens().await;
-    let org_id = read_namespace(&server, &alice, "team").await["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let org = read_namespace(&server, &alice, "team").await;
+    let org_id = org["id"].as_str().unwrap().to_owned();
+    assert_eq!(org["address"], format!("{}/team", server.public_url));
+    assert_eq!(org["role"], "member");
+    assert_permission_set(&org, &["read_tenant", "read_content", "write_content"]);
     let session = create_password_session_ok(&server, DEVICE_A).await;
     let alice_token = session["access_token"].as_str().unwrap();
     let (client_a, mut a) = authorize_bound_agent(
@@ -1200,7 +1201,7 @@ async fn assert_consent_unreleased(server: Server, input: Value, session: Value)
     server.stop().await;
 }
 
-fn assert_permission_set(namespace: &Value, expected: &[&str]) {
+pub(super) fn assert_permission_set(namespace: &Value, expected: &[&str]) {
     let mut actual: Vec<_> = namespace["permissions"]
         .as_array()
         .unwrap()
