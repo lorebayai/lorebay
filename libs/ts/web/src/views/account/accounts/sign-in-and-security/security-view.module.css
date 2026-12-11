@@ -200,6 +200,7 @@
   gap: var(--space-xs);
   padding-block: var(--space-xs);
   padding-inline: var(--space-border);
+  text-align: center;
 }
 
 .form[data-recovery] .scan > svg,
