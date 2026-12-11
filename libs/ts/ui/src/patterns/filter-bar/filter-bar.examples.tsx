@@ -379,3 +379,54 @@ export function FilterExample({
     </main>
   );
 }
+
+const longDepartment = "Field Operations and Customer Enablement";
+const choiceFields: FilterField[] = [
+  {
+    id: "department",
+    label: "Department",
+    single: true,
+    options: [
+      longDepartment,
+      "Accounting",
+      "Brand",
+      "Customer Research",
+      "Engineering",
+      "Finance",
+      "Manufacturing",
+      "Partnerships",
+      "Recruiting",
+      "Retail",
+      "Security",
+      "Support",
+      "Web",
+    ].map((value) => ({ value })),
+  },
+  {
+    id: "location",
+    label: "Location",
+    single: true,
+    options: ["Berlin", "London", "Remote"].map((value) => ({ value })),
+  },
+];
+
+export function SingleChoiceExample({ staged }: { staged?: boolean }) {
+  const [value, setValue] = useState<FilterSelections>({
+    department: [longDepartment],
+  });
+  const shared = {
+    fields: choiceFields,
+    value,
+    onValueChange: setValue,
+  };
+  return (
+    <main className={staged ? styles.phone : styles.stage}>
+      <h2>Directory</h2>
+      {staged ? (
+        <FilterBar variant="staged" defaultOpen {...shared} />
+      ) : (
+        <FilterBar {...shared} />
+      )}
+    </main>
+  );
+}

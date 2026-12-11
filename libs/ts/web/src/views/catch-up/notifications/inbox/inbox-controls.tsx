@@ -1,20 +1,7 @@
 "use client";
 
 import { Button } from "@lorebay/ui/button";
-import { FilterBar, type FilterSelections } from "@lorebay/ui/filter-bar";
-import {
-  Menu,
-  MenuCheckboxItem,
-  MenuContent,
-  MenuItemIndicator,
-  MenuTrigger,
-} from "@lorebay/ui/menu";
-import {
-  PhoneSheet,
-  PhoneSheetAction,
-  PhoneSheetContent,
-  PhoneSheetTrigger,
-} from "@lorebay/ui/phone-sheet";
+import { FilterBar } from "@lorebay/ui/filter-bar";
 import {
   Select,
   SelectContent,
@@ -25,119 +12,10 @@ import {
 } from "@lorebay/ui/select";
 import { ChoiceChip } from "@lorebay/ui/toggle-chips";
 import { VerbCounts } from "@lorebay/ui/verb-counts";
-import { ChevronDown, CircleX } from "lucide-react";
+import { CircleX } from "lucide-react";
 import { useState } from "react";
 import type { InboxFilterChoices, InboxViewProps } from "./inbox-model";
 import css from "./inbox-view.module.css";
-
-function ServerFilters({
-  fields,
-  value,
-  onChange,
-  phone,
-}: {
-  fields: readonly InboxFilterChoices[];
-  value: FilterSelections;
-  onChange: (value: FilterSelections) => void;
-  phone: boolean;
-}) {
-  const [draft, setDraft] = useState(value);
-  function choose(
-    previous: FilterSelections,
-    field: string,
-    option: string,
-    checked: boolean,
-  ) {
-    return { ...previous, [field]: checked ? [option] : [] };
-  }
-  if (phone)
-    return (
-      <PhoneSheet
-        onOpenChange={(open) => {
-          if (open) setDraft(value);
-        }}
-      >
-        <PhoneSheetTrigger
-          render={<Button className={css.phoneFilter} size="touch" />}
-        >
-          Filters
-        </PhoneSheetTrigger>
-        <PhoneSheetContent
-          variant="question"
-          title="Filters"
-          initialFocus="content"
-          detail={fields.map(({ id, label, options }) => (
-            <fieldset key={id} className={css.phoneFilterGroup}>
-              <legend className={css.phoneFilterLegend}>{label}</legend>
-              <div className={css.phoneFilterOptions}>
-                {options.map((option) => (
-                  <ChoiceChip
-                    key={option.value}
-                    pressed={draft[id]?.includes(option.value) ?? false}
-                    onPressedChange={(checked) => {
-                      setDraft((before) =>
-                        choose(before, id, option.value, checked),
-                      );
-                    }}
-                  >
-                    {option.label}
-                  </ChoiceChip>
-                ))}
-              </div>
-            </fieldset>
-          ))}
-        >
-          <PhoneSheetAction
-            variant="primary"
-            onClick={() => {
-              onChange(draft);
-            }}
-          >
-            Apply filters
-          </PhoneSheetAction>
-          <Button
-            size="touch"
-            variant="ghost"
-            onClick={() => {
-              setDraft({});
-            }}
-          >
-            Clear all
-          </Button>
-        </PhoneSheetContent>
-      </PhoneSheet>
-    );
-  return fields
-    .filter(({ id }) => id !== "unread")
-    .map(({ id, label, options }) => {
-      const current = value[id]?.[0];
-      const currentLabel = options.find(
-        (option) => option.value === current,
-      )?.label;
-      return (
-        <Menu key={id} presentation="popover">
-          <MenuTrigger render={<Button size="sm" trailingIcon={ChevronDown} />}>
-            {currentLabel ? `${label}: ${currentLabel}` : label}
-          </MenuTrigger>
-          <MenuContent aria-label={label}>
-            {options.map(({ value: option, label }) => (
-              <MenuCheckboxItem
-                key={option}
-                value={option}
-                checked={option === current}
-                onCheckedChange={(checked) => {
-                  onChange(choose(value, id, option, checked));
-                }}
-              >
-                {label}
-                <MenuItemIndicator />
-              </MenuCheckboxItem>
-            ))}
-          </MenuContent>
-        </Menu>
-      );
-    });
-}
 
 export function InboxControls({ view }: { view: InboxViewProps }) {
   const {
@@ -145,9 +23,7 @@ export function InboxControls({ view }: { view: InboxViewProps }) {
     tab,
     filters,
     order,
-    filterFields = [],
-    filterChoices,
-    filterCount,
+    filterChoices = [],
     head,
     failedSpaceFilter,
     status,
@@ -156,9 +32,31 @@ export function InboxControls({ view }: { view: InboxViewProps }) {
     onRetry,
   } = view;
   const all = tab === "all";
-  const fields = filterFields.filter(
-    ({ id }) => !(failedSpaceFilter && id === "space"),
-  );
+  // On desktop, keep the cleared field so its trigger can take focus.
+  const [opened, setOpened] = useState(filters);
+  if (!phone) {
+    const selectedFields = Object.fromEntries(
+      Object.entries(filters).filter(([, values]) => values.length > 0),
+    );
+    if (Object.keys(selectedFields).some((id) => !opened[id]?.length)) {
+      setOpened({ ...opened, ...selectedFields });
+    }
+  }
+  const fields = filterChoices.map((field) => ({ ...field, single: true }));
+  const hasOptions = ({ id, options }: InboxFilterChoices) =>
+    options.length > 0 && !(failedSpaceFilter && id === "space");
+  const visibleFields = phone
+    ? fields.filter(hasOptions)
+    : fields.filter(
+        (field) =>
+          field.id !== "unread" &&
+          (filters[field.id]?.length ||
+            opened[field.id]?.length ||
+            hasOptions(field)),
+      );
+  const selectionOnlyFields = phone
+    ? fields.filter((field) => !hasOptions(field) && filters[field.id]?.length)
+    : [];
   const retry = failedSpaceFilter && (
     <Button
       className={css.filterRetry}
@@ -171,44 +69,8 @@ export function InboxControls({ view }: { view: InboxViewProps }) {
       Space · Retry
     </Button>
   );
-  return (
-    <div
-      className={css.controls}
-      data-phone={phone || undefined}
-      data-filter-error={failedSpaceFilter || undefined}
-    >
-      {!phone && retry}
-      {filterChoices ? (
-        <ServerFilters
-          fields={filterChoices.filter(
-            ({ id }) => !(failedSpaceFilter && id === "space"),
-          )}
-          value={filters}
-          onChange={onFiltersChange}
-          phone={phone}
-        />
-      ) : (
-        fields.length > 0 &&
-        (phone && filterCount ? (
-          <FilterBar
-            variant="staged"
-            className={css.phoneFilter}
-            fields={fields}
-            value={filters}
-            onValueChange={onFiltersChange}
-            getResultCount={filterCount}
-          />
-        ) : (
-          <FilterBar
-            fields={fields.filter(({ id }) => phone || id !== "unread")}
-            value={filters}
-            onValueChange={(value) => {
-              onFiltersChange({ ...filters, ...value });
-            }}
-          />
-        ))
-      )}
-      {phone && retry}
+  const tools = (
+    <>
       <Select
         value={order}
         onValueChange={(value) => {
@@ -245,14 +107,6 @@ export function InboxControls({ view }: { view: InboxViewProps }) {
           </SelectList>
         </SelectContent>
       </Select>
-      {!all && head?.verbs && (
-        <VerbCounts
-          className={css.counts}
-          phone={phone}
-          loading={status === "loading"}
-          counts={head.verbs}
-        />
-      )}
       {all && !phone && (
         <ChoiceChip
           className={css.unread}
@@ -263,6 +117,44 @@ export function InboxControls({ view }: { view: InboxViewProps }) {
         >
           Unread
         </ChoiceChip>
+      )}
+    </>
+  );
+  return (
+    <div
+      className={css.controls}
+      data-phone={phone || undefined}
+      data-filter-error={failedSpaceFilter || undefined}
+    >
+      {!phone && retry}
+      {(visibleFields.length > 0 || selectionOnlyFields.length > 0) &&
+        (phone ? (
+          <FilterBar
+            variant="staged"
+            className={css.phoneFilter}
+            fields={visibleFields}
+            selectionOnlyFields={selectionOnlyFields}
+            value={filters}
+            onValueChange={onFiltersChange}
+          />
+        ) : (
+          <FilterBar
+            fields={visibleFields}
+            value={filters}
+            onValueChange={onFiltersChange}
+          >
+            {tools}
+          </FilterBar>
+        ))}
+      {phone && retry}
+      {(phone || visibleFields.length === 0) && tools}
+      {!all && head?.verbs && (
+        <VerbCounts
+          className={css.counts}
+          phone={phone}
+          loading={status === "loading"}
+          counts={head.verbs}
+        />
       )}
     </div>
   );

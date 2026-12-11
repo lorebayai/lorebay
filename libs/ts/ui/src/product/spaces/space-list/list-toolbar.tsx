@@ -281,7 +281,9 @@ function PhoneToolbar({
                               <CheckboxIndicator />
                             </Checkbox>
                             <span>{name}</span>
-                            <span className={css.count}>{count}</span>
+                            {count !== undefined && (
+                              <span className={css.count}>{count}</span>
+                            )}
                           </label>
                         );
                       },

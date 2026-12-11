@@ -273,12 +273,12 @@ export function ActivityDetail({
         {second}
         {receipt}
       </div>
-    ) : (
+    ) : second || receipt ? (
       <>
         {second}
         {receipt}
       </>
-    );
+    ) : undefined;
   const location = item.space ? spaces[item.space] : undefined;
   const space = location?.name;
   const spaceHref = allowedRouteHref(

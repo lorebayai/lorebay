@@ -51,6 +51,77 @@
   font: var(--type-body-sm);
 }
 
+.headFact {
+  white-space: nowrap;
+}
+
+.effects {
+  --consequence-list-count-columns: minmax(0, 1fr);
+}
+
+.failedWrites[data-variant="boxed"] {
+  align-items: baseline;
+}
+
+.failedWrites > svg {
+  /* The SVG's baseline is its bottom edge, below the center of the capitals. */
+  --failed-icon-offset: calc((var(--space-icon-sm) - 1cap) / 2);
+
+  margin-block-start: calc(-1 * var(--failed-icon-offset));
+  translate: 0 var(--failed-icon-offset);
+}
+
+.failedWrites > div {
+  flex: 1;
+}
+
+.failedRows {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.failedRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+}
+
+.failedRows[data-phone-record] .failedRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-xs);
+}
+
+.failedRow:not(:only-child) {
+  margin-block-start: var(--space-xs);
+  padding-block-start: var(--space-xs);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.failedRow > span {
+  display: grid;
+  min-inline-size: 0;
+}
+
+.failedRow > button {
+  flex: none;
+}
+
+.failedName {
+  overflow: hidden;
+  color: var(--color-on-surface);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.failedAction {
+  color: var(--color-on-surface-muted);
+}
+
 .tabPanel {
   display: grid;
   gap: var(--space-md);
@@ -91,32 +162,6 @@
 .page[data-phone] .controls :is(.order, .phoneFilter) {
   flex: none;
   block-size: var(--space-target-touch);
-}
-
-.phoneFilterGroup {
-  min-inline-size: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.phoneFilterGroup + .phoneFilterGroup {
-  margin-block-start: var(--space-md);
-}
-
-.phoneFilterLegend {
-  max-width: 100%;
-  padding: 0;
-  color: var(--color-on-surface-muted);
-  font: var(--type-label-sm);
-  overflow-wrap: anywhere;
-}
-
-.phoneFilterOptions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-xs);
-  margin-block-start: var(--space-xs);
 }
 
 .split {
@@ -162,8 +207,7 @@
   font: var(--type-headline-sm);
 }
 
-.group h2 span,
-.subdued {
+.group h2 span {
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
 }
@@ -206,10 +250,6 @@
   background: var(--color-surface-raised);
   border-end-start-radius: inherit;
   border-end-end-radius: inherit;
-}
-
-.subdued {
-  margin: 0;
 }
 
 .allTools {
@@ -312,10 +352,6 @@
   width: auto;
 }
 
-.older {
-  justify-self: start;
-}
-
 @media (height < 30rem) {
   .paneCard {
     display: block;
@@ -333,10 +369,6 @@
 
 .page[data-phone] .allTools {
   flex-wrap: nowrap;
-}
-
-.older {
-  margin-block-start: var(--space-md);
 }
 
 .resolved {
@@ -381,10 +413,6 @@
   }
 }
 
-.keepFilters > button {
-  display: none;
-}
-
 .controls .unread {
   min-height: 0;
   block-size: var(--space-control-sm);
@@ -400,27 +428,11 @@
   min-inline-size: 0;
 }
 
-.olderError {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-xs) var(--space-sm);
-  min-width: 0;
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
-}
-
-.olderError {
-  margin-block-start: var(--space-md);
-}
-
-.older,
-.olderRetry,
 .filterRetry {
   min-block-size: var(--space-control-sm);
 }
 
-.page[data-phone] :is(.older, .olderRetry, .filterRetry) {
+.page[data-phone] .filterRetry {
   min-block-size: var(--space-target-touch);
 }
 

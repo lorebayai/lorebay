@@ -70,7 +70,18 @@
   max-width: var(--filter-bar-chip-size);
   overflow-x: auto;
   scrollbar-width: thin;
+  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.optionLabel {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.option .optionLabel {
+  max-width: var(--filter-bar-chip-size);
+  margin-inline-end: auto;
 }
 
 .remove[data-size] {
@@ -157,6 +168,10 @@
   color: var(--color-on-surface-muted);
   font: var(--type-label-sm);
   overflow-wrap: anywhere;
+}
+
+.choices {
+  margin-block-start: var(--space-xs);
 }
 
 .chips {

@@ -1,4 +1,3 @@
-import { Button } from "@lorebay/ui/button";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import type { Request } from "../../../spaces/requests/request";
@@ -38,7 +37,7 @@ export function LoadingRows({ rows }: { rows: readonly Request[] }) {
 export function LoadingActivity() {
   return (
     <div role="status" aria-busy="true">
-      <VisuallyHidden>Loading older updates…</VisuallyHidden>
+      <VisuallyHidden>Loading the Inbox…</VisuallyHidden>
       {[0, 1, 2].map((index) => (
         <div key={index} className={css.activityRow} aria-hidden="true">
           <Skeleton
@@ -97,21 +96,5 @@ export function LoadingPane() {
         </div>
       </div>
     </div>
-  );
-}
-
-export function Retry({
-  run,
-  label = "Try again",
-  className,
-}: {
-  run: () => void;
-  label?: string;
-  className?: string;
-}) {
-  return (
-    <Button size="sm" className={className} onClick={run}>
-      {label}
-    </Button>
   );
 }
