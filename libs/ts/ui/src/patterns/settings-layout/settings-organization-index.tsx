@@ -62,7 +62,7 @@ export function SettingsOrganizationIndex({
                   <span>Requests waiting on you</span>
                   <span className={styles.indexCount}>
                     <span> {requests.count}</span>
-                    <Icon icon={ChevronRight} />
+                    <Icon icon={ChevronRight} className={styles.indexChevron} />
                   </span>
                 </Link>
               </li>
@@ -73,7 +73,7 @@ export function SettingsOrganizationIndex({
       {computerOnly.length > 0 && (
         <p className={styles.indexCaption}>
           {computerOnlyList.charAt(0).toUpperCase() + computerOnlyList.slice(1)}{" "}
-          are on a computer.
+          {computerOnly.length === 1 ? "is" : "are"} on a computer.
         </p>
       )}
     </>

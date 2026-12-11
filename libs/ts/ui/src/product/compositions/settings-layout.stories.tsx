@@ -445,7 +445,7 @@ const phoneTabs = (inbox: number) => [
     label: "Inbox",
     icon: Inbox,
     count: inbox || undefined,
-    description: inbox ? `${String(inbox)} waiting on you` : undefined,
+    description: inbox ? "Waiting on you" : undefined,
   },
   { id: "feed", label: "Feed", icon: Newspaper },
   { id: "spaces", label: "Spaces", icon: Layers },

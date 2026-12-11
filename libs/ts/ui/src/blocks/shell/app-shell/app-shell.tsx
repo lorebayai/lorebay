@@ -6,13 +6,17 @@ import {
   useRef,
   useState,
   type ComponentProps,
+  type FocusEvent,
   type MouseEventHandler,
   type ReactNode,
+  type UIEvent,
 } from "react";
 import { Icon } from "../../../icon";
 import { Badge } from "../../../primitives/badge";
+import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { cx } from "../../../styles/cx";
 import { InlineOverflow } from "../../../styles/inline-overflow";
+import { revealItem, showScrollEdges } from "../../../styles/scroll-edges";
 import { TopBar } from "../top-bar";
 import styles from "./app-shell.module.css";
 
@@ -107,7 +111,12 @@ function NavigationItem({
           <Badge count={count} size="sm" placement="rail" />
         )}
       </span>
-      <span>{label}</span>
+      <span>
+        {label}
+        {count != null && Number.isInteger(count) && count > 0 && (
+          <VisuallyHidden> {count}</VisuallyHidden>
+        )}
+      </span>
     </>
   );
   return href ? (
@@ -121,23 +130,8 @@ function NavigationItem({
   );
 }
 
-/** The section links a scope shows below the phone header, for `phoneSections`. */
-export function AppShellSections({
-  label,
-  sections,
-}: {
-  label: string;
-  sections: readonly AppShellSection[];
-}) {
-  const scrollport = useRef<HTMLElement>(null);
-  const selected = sections.find(({ current }) => current)?.id;
-
-  function showEdges(viewport: HTMLElement) {
-    const max = viewport.scrollWidth - viewport.clientWidth;
-    const position = Math.abs(viewport.scrollLeft);
-    viewport.toggleAttribute("data-fade-start", position > 1);
-    viewport.toggleAttribute("data-fade-end", position < max - 1);
-  }
+function useScrollRow<T extends HTMLElement>(current: string | undefined) {
+  const scrollport = useRef<T>(null);
 
   useLayoutEffect(() => {
     const viewport = scrollport.current;
@@ -147,18 +141,8 @@ export function AppShellSections({
     function layout() {
       if (!viewport || !list) return;
       const active = list.querySelector('[aria-current="page"]');
-      if (active) {
-        const bounds = viewport.getBoundingClientRect();
-        const item = active.getBoundingClientRect();
-        viewport.scrollBy({
-          left:
-            item.left < bounds.left
-              ? item.left - bounds.left
-              : Math.max(0, item.right - bounds.right),
-          behavior: "instant",
-        });
-      }
-      showEdges(viewport);
+      if (active) revealItem(viewport, active);
+      showScrollEdges(viewport);
     }
 
     layout();
@@ -168,17 +152,35 @@ export function AppShellSections({
     return () => {
       observer.disconnect();
     };
-  }, [selected]);
+  }, [current]);
+
+  return {
+    ref: scrollport,
+    onScroll: (event: UIEvent<T>) => {
+      showScrollEdges(event.currentTarget);
+    },
+    // A press that scrolled the row would move its target from under the pointer.
+    onFocus: (event: FocusEvent<T>) => {
+      if (event.target.matches(":focus-visible"))
+        revealItem(event.currentTarget, event.target);
+    },
+  };
+}
+
+/** The section links a scope shows below the phone header, for `phoneSections`. */
+export function AppShellSections({
+  label,
+  sections,
+}: {
+  label: string;
+  sections: readonly AppShellSection[];
+}) {
+  const row = useScrollRow<HTMLElement>(
+    sections.find(({ current }) => current)?.id,
+  );
 
   return (
-    <nav
-      ref={scrollport}
-      aria-label={label}
-      className={styles.sections}
-      onScroll={(event) => {
-        showEdges(event.currentTarget);
-      }}
-    >
+    <nav {...row} aria-label={label} className={styles.sections}>
       <div className={styles.sectionList}>
         {sections.map(({ id, label: name, href, onClick, current }) => {
           const props = {
@@ -228,6 +230,9 @@ export function AppShell({
 }: AppShellProps) {
   const frame = useRef<HTMLDivElement>(null);
   const [compact, setCompact] = useState(false);
+  const tabRow = useScrollRow<HTMLDivElement>(
+    phoneTabs.find(({ current }) => current)?.id,
+  );
 
   useLayoutEffect(() => {
     const element = frame.current;
@@ -302,9 +307,13 @@ export function AppShell({
           )}
         </div>
         <nav className={styles.dock} aria-label={phoneTabsLabel}>
-          {phoneTabs.map((item) => (
-            <NavigationItem key={item.id} item={item} phone />
-          ))}
+          <div {...tabRow} className={styles.tabs}>
+            <div className={styles.tabList}>
+              {phoneTabs.map((item) => (
+                <NavigationItem key={item.id} item={item} phone />
+              ))}
+            </div>
+          </div>
         </nav>
       </div>
     </div>

@@ -70,6 +70,13 @@ export type SettingsNavProps = Omit<
 
 type Section = SettingsNavEntry & { id: SettingsNavSection };
 
+/** A namespace's Core sections, in the order every list of them keeps. */
+export const namespaceSettingsSections = [
+  { id: "members", label: "Members", icon: Users },
+  { id: "audit-log", label: "Audit log", icon: List },
+  { id: "agents", label: "Agents", icon: Bot },
+] as const satisfies readonly Section[];
+
 const accountSections = {
   person: [
     { id: "profile", label: "Profile", icon: UserRound },
@@ -81,11 +88,7 @@ const accountSections = {
     { id: "notifications", label: "Notifications", icon: Bell },
     { id: "appearance", label: "Appearance", icon: SunMoon },
   ],
-  namespace: [
-    { id: "members", label: "Members", icon: Users },
-    { id: "audit-log", label: "Audit log", icon: List },
-    { id: "agents", label: "Agents", icon: Bot },
-  ],
+  namespace: namespaceSettingsSections,
 } satisfies Record<SettingsNavAccount["kind"], readonly Section[]>;
 
 const developerSections: readonly Section[] = [
