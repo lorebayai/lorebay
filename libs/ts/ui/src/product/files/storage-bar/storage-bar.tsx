@@ -55,7 +55,7 @@ export function StorageBar({
       : `New files stop at ${formatStorage(limitGb)}`;
   const context =
     limitGb !== undefined && usedGb > limitGb
-      ? `${format(usedGb - limitGb)} past the limit`
+      ? `${formatStorage(usedGb - limitGb)} past the limit`
       : undefined;
   const reading = empty ? "Nothing stored yet" : `${usage} stored`;
   const segments: MeterSegment[] | undefined = parts

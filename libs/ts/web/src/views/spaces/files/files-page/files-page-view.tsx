@@ -634,6 +634,10 @@ function FilesPage(
           };
           if (entry.kind === "storage") {
             const { storage } = widgetData;
+            if (!storage && frame.state)
+              return (
+                <Storage {...frame} state={frame.state} orgName={namespace} />
+              );
             return (
               storage && (
                 <Storage

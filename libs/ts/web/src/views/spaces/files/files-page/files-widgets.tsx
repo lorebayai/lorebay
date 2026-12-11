@@ -17,7 +17,7 @@ export type FileWidgetData = {
     EvidenceForChecksProps,
     "goals" | "evidence" | "accessReports"
   >;
-  /** Left out where the server gives the reader no storage for this space. */
+  /** Left out where the server gives the reader no storage for this space, or its first read failed. */
   storage?: Pick<
     StorageProps,
     | "orgName"
