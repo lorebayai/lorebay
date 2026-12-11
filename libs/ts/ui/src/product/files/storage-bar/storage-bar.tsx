@@ -93,6 +93,7 @@ export function StorageBar({
           end={end}
           segments={segments}
           segmentLabels={partNames}
+          keepLabelCase={parts?.some(({ id }) => !partOrder.includes(id))}
           usedLabel="Stored"
           restLabel="Room before new files stop"
           overLabel="Held past the limit"

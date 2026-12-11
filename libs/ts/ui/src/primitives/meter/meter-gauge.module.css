@@ -309,6 +309,13 @@
   content: "·" / "";
 }
 
+/* The parts' tips carry the whole name while the key is aria-hidden. */
+.segmentLabels[aria-hidden] > span:not([data-zero]) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .segmentLabels strong {
   color: var(--color-on-surface);
 }

@@ -37,6 +37,8 @@ export interface MeterGaugeProps {
   /** Amounts that make up the used part of the range, in track order. */
   segments?: readonly MeterSegment[];
   segmentLabels?: boolean;
+  /** Set for names people wrote, such as goals, so the key never lowercases them. */
+  keepLabelCase?: boolean;
   tickLabels?: boolean;
   usedLabel?: string;
   restLabel?: string;
@@ -66,6 +68,7 @@ export function MeterGauge({
   end,
   segments,
   segmentLabels = true,
+  keepLabelCase = false,
   tickLabels = true,
   usedLabel = "Used",
   restLabel = `Left of ${formatLabel(max)}`,
@@ -266,13 +269,13 @@ export function MeterGauge({
               className={styles.segmentLabels}
               aria-hidden={split.length > 0 || undefined}
             >
-              {segments.map((segment) => (
+              {segments.map((segment, index) => (
                 <span
-                  key={segment.label}
+                  key={`${String(index)}-${segment.label}`}
                   data-zero={!segment.value || undefined}
                 >
                   <strong>{formatLabel(segment.value)}</strong>{" "}
-                  {/^[A-Z][a-z]/.test(segment.label)
+                  {!keepLabelCase && /^[A-Z][a-z]/.test(segment.label)
                     ? segment.label.charAt(0).toLowerCase() +
                       segment.label.slice(1)
                     : segment.label}
