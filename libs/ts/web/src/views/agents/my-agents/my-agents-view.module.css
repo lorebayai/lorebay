@@ -405,9 +405,19 @@
 }
 
 .widgetBand {
-  display: grid;
+  display: flex;
   grid-column: 1 / -1;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  flex-wrap: wrap;
+  align-items: start;
   gap: var(--space-md);
   min-inline-size: 0;
+}
+
+.widgetBand > * {
+  flex: 1 1 16rem;
+  min-inline-size: min(100%, 16rem);
+}
+
+.widgetBand > [data-size="M"] {
+  flex: 2 1 26rem;
 }

@@ -1048,26 +1048,6 @@ export function MyAgentsView({
           )}
         </div>
       </header>
-      {(filled(myAgentsBand) ||
-        agentSpend ||
-        connectedTools ||
-        returnedWidget) && (
-        <div className={styles.widgetBand}>
-          {myAgentsBand}
-          {agentSpend && (
-            <AgentSpend {...agentSpend} size={phone ? "phone" : "M"} />
-          )}
-          {connectedTools && (
-            <ConnectedTools {...connectedTools} size={phone ? "phone" : "S"} />
-          )}
-          {returnedWidget && (
-            <ReturnedAndFailed
-              {...returnedWidget}
-              size={phone ? "phone" : "M"}
-            />
-          )}
-        </div>
-      )}
       {offline && (
         <div className={styles.notice}>
           <OfflineNotice onRetry={onRefresh} />
@@ -1326,6 +1306,26 @@ export function MyAgentsView({
         >
           {pane ?? (joinCard && <JoinCard {...joinCard} primary={!waiting} />)}
         </aside>
+      )}
+      {(filled(myAgentsBand) ||
+        agentSpend ||
+        connectedTools ||
+        returnedWidget) && (
+        <div className={styles.widgetBand}>
+          {myAgentsBand}
+          {agentSpend && (
+            <AgentSpend {...agentSpend} size={phone ? "phone" : "M"} />
+          )}
+          {connectedTools && (
+            <ConnectedTools {...connectedTools} size={phone ? "phone" : "S"} />
+          )}
+          {returnedWidget && (
+            <ReturnedAndFailed
+              {...returnedWidget}
+              size={phone ? "phone" : "M"}
+            />
+          )}
+        </div>
       )}
       {phone && answer?.request && (
         <AgentPane
