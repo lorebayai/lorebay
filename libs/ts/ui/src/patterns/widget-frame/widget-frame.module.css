@@ -172,11 +172,6 @@
   align-content: stretch;
 }
 
-/* Opening PhoneSheet makes the background inert, but keeps it visible behind the scrim. */
-.figure:is([data-state="ready"], [data-state="stale"]) > div[inert] {
-  visibility: visible;
-}
-
 .figure[data-state="stale"] {
   color: var(--color-on-surface-muted);
 }

@@ -19,13 +19,14 @@ import { Button } from "../../../primitives/button";
 import { cx } from "../../../styles/cx";
 import {
   StorageBar,
+  formatStorage,
+  isNearStorageLimit,
   storageLimitConsequence,
+  storageShare,
   type StoragePart,
 } from "../../files/storage-bar";
 import styles from "./storage.module.css";
 
-const gigabytes = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
-const formatGb = (value: number) => `${gigabytes.format(value)} GB`;
 const partsName = "Storage by part";
 
 export type StorageUsage = { usedGb: number; limitGb?: number };
@@ -37,6 +38,19 @@ export interface StorageBreakdown {
   /** Storage attributed to this selection, excluding the Other spaces row. */
   totalGb: number;
   parts: readonly StoragePart[];
+}
+
+/** A limit measures the whole namespace's storage. With no limit, only what the space stores is shown, when its breakdown is known. */
+export function shownStorage(
+  usage: StorageUsage | undefined,
+  breakdown: StorageBreakdown | undefined,
+) {
+  return usage && usage.limitGb === undefined && breakdown
+    ? {
+        usage: { usedGb: breakdown.totalGb },
+        parts: breakdown.parts.filter(({ id }) => id !== "other"),
+      }
+    : { usage, parts: breakdown?.parts };
 }
 
 export interface StorageWeek {
@@ -54,10 +68,7 @@ export interface StorageProjection {
   atLimit?: string;
 }
 
-type StorageSettledState = Extract<
-  WidgetFrameState,
-  { kind: "ready" | "stale" }
->;
+type StorageState = Exclude<WidgetFrameState, { kind: "empty" }>;
 type StoragePendingState = Extract<
   WidgetFrameState,
   { kind: "loading" | "failed" }
@@ -81,17 +92,30 @@ export type StorageProps = Omit<
   /** The saved result scope is independent of the frame's scope controls. */
   scopeIds?: readonly string[];
   onTrimOlderVersions?: () => void;
+  /** Nothing stored can be trimmed. */
+  trimDisabled?: boolean;
+  /** Drawn only with a limit. */
+  limitLineEnd?: ReactNode;
   footer?: ReactNode;
   seeAll?:
     | Omit<Extract<WidgetFrameSeeAll, { href: string }>, "label">
     | Omit<Extract<WidgetFrameSeeAll, { onClick: () => void }>, "label">;
 } & (
-    | { state?: StorageSettledState; usage: StorageUsage }
+    | { state?: StorageState; usage: StorageUsage }
     | { state: StoragePendingState; usage?: StorageUsage }
   );
 
-function PartsFigure({ parts }: { parts: readonly StoragePart[] }) {
+function PartsFigure({
+  parts,
+  limitGb,
+}: {
+  parts: readonly StoragePart[];
+  limitGb?: number;
+}) {
+  const unit = (gb: number) => formatStorage(gb, limitGb);
   const rows = parts.map(({ id, label, gb }) => ({ id, label, value: gb }));
+  // BarList's default scale never drops below 1, which would shrink a small space's bars.
+  const largestGb = Math.max(...parts.map(({ gb }) => gb));
   return (
     <Figure
       className={styles.chart}
@@ -100,10 +124,10 @@ function PartsFigure({ parts }: { parts: readonly StoragePart[] }) {
         caption: partsName,
         rowColumn: "Part",
         valueColumn: "Stored",
-        unit: "gb",
+        unit,
       })}
     >
-      <BarList name={partsName} rows={rows} unit="gb" />
+      <BarList name={partsName} rows={rows} unit={unit} max={largestGb} />
     </Figure>
   );
 }
@@ -121,6 +145,7 @@ function ProjectionFigure({
 }) {
   const { recorded, projected, atLimit, perWeekGb } = projection;
   const hasProjection = projected.length > 0;
+  const format = (gb: number) => formatStorage(gb, limitGb);
   const toPoint = ({ id, label, gb }: StorageWeek) => ({
     id,
     label,
@@ -137,11 +162,11 @@ function ProjectionFigure({
             {
               id: "stop",
               value: limitGb,
-              label: `New files stop at ${formatGb(limitGb)}`,
+              label: `New files stop at ${formatStorage(limitGb)}`,
             },
           ],
-    formatValue: formatGb,
-    end: { value: formatGb(usedGb), label: "stored now" },
+    formatValue: format,
+    end: { value: format(usedGb), label: "stored now" },
   };
 
   return (
@@ -151,12 +176,12 @@ function ProjectionFigure({
       title="Storage"
       takeaway={
         hasProjection && limitGb !== undefined && atLimit
-          ? `Past ${formatGb(limitGb)} around ${atLimit}.`
+          ? `Past ${formatStorage(limitGb)} around ${atLimit}.`
           : undefined
       }
       continuation={
         hasProjection
-          ? `Projected at ${formatGb(perWeekGb)} a week.`
+          ? `Projected at ${perWeekGb < 0 ? "-" : ""}${formatStorage(Math.abs(perWeekGb))} a week.`
           : undefined
       }
       legend={
@@ -185,12 +210,14 @@ function ProjectionFigure({
 
 export function Storage({
   orgName,
-  usage,
+  usage: given,
   breakdowns,
   projection,
   spaceId,
   scopeIds,
   onTrimOlderVersions,
+  trimDisabled,
+  limitLineEnd,
   footer,
   seeAll,
   size = "M",
@@ -211,46 +238,49 @@ export function Storage({
       spaceIds.every((id) => selected.has(id)),
   );
 
-  const name = `Storage in ${orgName}`;
+  const { usage, parts } = shownStorage(given, breakdown);
   const { usedGb = 0, limitGb } = usage ?? {};
-  const fullness = limitGb ? usedGb / limitGb : undefined;
-  // Decimal GB readings can round an exact 80% ratio slightly below 0.8.
-  const nearLimit = fullness !== undefined && fullness >= 0.8 - Number.EPSILON;
+  const name = `Storage in ${limitGb === undefined && breakdown ? breakdown.label : orgName}`;
+  const nearLimit = isNearStorageLimit(usedGb, limitGb);
   const detail = size !== "phone" && (size !== "S" || nearLimit);
+  const showParts = detail && usedGb > 0 && !!parts?.length;
   const trend = size === "L" && projection && projection.recorded.length > 0;
   const stale = state?.kind === "stale";
-  const full = limitGb !== undefined && usedGb >= limitGb;
-  const status = full
-    ? "Full."
-    : fullness === undefined
-      ? `${formatGb(usedGb)} stored.`
-      : `${String(Math.round(fullness * 100))}% used.`;
   const main = usage && !pending && (
     <div className={styles.main}>
-      <p className={styles.lead}>
-        {status}
-        {detail && breakdown && (
-          <span className={styles.continuation}>
-            {` ${breakdown.label} holds ${formatGb(breakdown.totalGb)}.`}
-          </span>
-        )}
-      </p>
+      {limitGb !== undefined && (
+        <p className={styles.lead}>
+          {usedGb > 0 && usedGb >= limitGb
+            ? "Full."
+            : `${storageShare(usedGb, limitGb)} used.`}
+          {breakdown && (
+            <span className={styles.continuation}>
+              {` ${breakdown.label} holds ${formatStorage(breakdown.totalGb, limitGb)}.`}
+            </span>
+          )}
+        </p>
+      )}
       <StorageBar
         {...usage}
-        parts={breakdown?.parts}
+        parts={parts}
+        partNames={!showParts}
         name={name}
         consequence={false}
         stale={stale}
       />
-      {detail && usedGb > 0 && !!breakdown?.parts.length && (
-        <PartsFigure parts={breakdown.parts} />
-      )}
+      {limitGb !== undefined && limitLineEnd}
+      {showParts && <PartsFigure parts={parts} limitGb={limitGb} />}
       {nearLimit && (
         <p className={styles.consequence}>{storageLimitConsequence}</p>
       )}
-      {size !== "phone" && onTrimOlderVersions && (
+      {onTrimOlderVersions && (
         <div className={styles.actions}>
-          <Button size="sm" variant="secondary" onClick={onTrimOlderVersions}>
+          <Button
+            size={size === "phone" ? "touch" : "sm"}
+            variant="secondary"
+            disabled={trimDisabled}
+            onClick={onTrimOlderVersions}
+          >
             Trim older versions
           </Button>
         </div>

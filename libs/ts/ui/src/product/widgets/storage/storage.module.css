@@ -29,6 +29,10 @@
   gap: var(--space-xs) 10px;
 }
 
+.frame[data-size="phone"] .actions > * {
+  inline-size: 100%;
+}
+
 .legend {
   font: var(--type-body-xs);
 }
@@ -96,18 +100,4 @@
   .frame[data-state="stale"] .main:not(.withProjection .main) {
     gap: var(--space-sm);
   }
-}
-
-.storageMeter {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.storageTrack {
-  position: relative;
-  min-block-size: 10px;
-}
-
-.storageNote {
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
 }

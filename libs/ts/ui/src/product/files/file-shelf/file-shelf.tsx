@@ -192,12 +192,13 @@ export function FileReviewQueue({
   menu,
   onOpen,
 }: FileReviewQueueProps) {
+  const empty = !summary && !cards.length && !rows.length;
   return (
     <WidgetFrame
       title="To review"
       headingLevel={2}
       size={size}
-      cardClassName={css.reviewQueue}
+      cardClassName={empty ? undefined : css.reviewQueue}
       menu={menu}
       headerActions={
         onOpen && (
@@ -212,11 +213,8 @@ export function FileReviewQueue({
         )
       }
     >
-      {summary ? (
-        <p className={css.queueSummary}>{summary}</p>
-      ) : (
-        <p>Nothing waiting for review.</p>
-      )}
+      {summary && <p className={css.queueSummary}>{summary}</p>}
+      {empty && <p>Nothing waiting for review</p>}
       {size === "phone"
         ? rows.length > 0 && (
             <ul

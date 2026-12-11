@@ -33,7 +33,6 @@ import {
   type QuestionBinding,
   type QuestionPick,
 } from "../../tasks/task-page/model";
-import { verifiedStamp } from "../task-live-view/result-panel";
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
@@ -462,9 +461,9 @@ export function RequestPanel({
         (full ? (
           <ResultReview
             review={full}
+            phone={view.phone}
             navigation={view.navigation}
             spaceId={view.scene.spaceId}
-            verifiedStamp={verifiedStamp}
           />
         ) : (
           <ResultTarget ask={ask} result={result} />

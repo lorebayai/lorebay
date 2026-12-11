@@ -29,9 +29,31 @@ files stop. Trim older versions shows to the space's owners and admins.
 Below the bars sits its `storageFooter` place, the foot a server may fill
 under Storage.
 
+## Storage past the limit
+
+Stories: Storage past the limit, and on a phone.
+
+The amount past the limit stands beside the amount stored. The bar runs
+past the mark where new files stop, and the part past it takes the
+warning color. "Full." leads, and the consequence stays in view.
+
+## Storage with no limit
+
+Stories: Storage with no limit, and on a phone.
+
+Where the server sets or shows no limit, the widget gives only this
+space's total and its parts: no share used, no mark and no consequence.
+
 ## Trim older versions
 
 Story: Trim older versions.
 
 The dialog a space's leads open from Storage. Apart from it, a lead
 deletes one version at a time from the file view.
+
+## Latest results didn't load
+
+Stories: Latest results didn't load, and on a phone.
+
+The widget keeps its title and its place, and says it didn't load beside
+Retry. The other widgets stay as they are.

@@ -1527,17 +1527,29 @@ here.
 - **StorageBar.** The Storage widget shows what is stored as named marks on
   the meter: a space's current files, older versions and evidence copies,
   then other spaces. Where the server sets a limit and shows it, mark where
-  new files stop; with no limit, mark nothing. Nothing stored uses a dashed
-  track. From 80% of the limit, show the consequence; show the update age
-  for stale readings.
-- **Storage.** S shows the marked storage bar and the share used. M adds the
-  space total and its storage parts, with a table, and below the bars the
-  `storageFooter` place. From 80% of the limit, S shows the same detail and
-  consequence. L places the recorded and projected 12-week chart beside it,
-  labeled as a projection, with a legend and a table. On phones, keep the
-  share used, the marked bar and the applicable consequence. Show the dashed
-  bar at zero. Offer Trim older versions to the space's leads where the caller
-  allows it. The `storageFooter` place sits below the bars at every size.
+  new files stop; with no limit, mark nothing, and print the amount alone
+  where the parts aren't known. Nothing stored uses a dashed track. Past the
+  limit, print the amount past it beside the reading. Amounts step from KB
+  to TB, so a small store never reads as zero, and an amount just off the
+  limit takes a second decimal, so it never reads as the limit. Under the bar,
+  a goal's name stays as its author wrote it, while the storage categories
+  start in lowercase. A name too long for one line is cut with an ellipsis
+  only where its part's tip on the bar gives it whole; past the limit the
+  parts have no tips, so names wrap there. From 80% of the limit, show the
+  consequence; show the update age for stale readings.
+- **Storage.** S shows the marked storage bar, the share used and the space
+  total. M adds the storage parts, with a table, and below the bars the
+  `storageFooter` place. Name each part once: under the bar, or beside its own
+  bar. On Home, the parts are named under the bar wherever its rows don't
+  show: at S below 80% of the limit, and on a phone, five names at most. From
+  80% of the limit, S shows the same detail and consequence. L
+  places the recorded and projected 12-week chart beside it, labeled as a
+  projection, with a legend and a table. On phones, keep the share used, the
+  marked bar and the applicable consequence. With no limit, only the space's
+  own amount and parts show, and the amount leads. Show the dashed bar at
+  zero. Offer Trim older versions to the space's leads where the caller allows
+  it, at every size and full width on a phone. The `storageFooter` place sits
+  below the bars at every size.
 - **GoalStatus.** Goal rows put the state beside the goal and still
   CheckPips under it, with the checked fraction at the right. The pips
   carry check progress: there is no checks track and no today tick on
@@ -2096,7 +2108,10 @@ here.
   the clock; a call in flight shows only its action's loading state. A read
   that failed ends its line with Try again. Focus stays on the action, and
   the line is read aloud once. In a comment composer the line replaces the
-  composer's own failed-send line.
+  composer's own failed-send line. While the server reports it still works on
+  the write, or after no answer to a write that isn't safe to send again, the
+  action stays locked, has a disabled button's `button-hover` behind
+  `on-surface-muted` text, and keeps its focus.
 - **LoadMore.** A list read in order, such as a feed, an inbox, comments or
   a roster, grows a page at a time from a secondary button centered under
   its last row that names what it loads; on a phone it spans the width.

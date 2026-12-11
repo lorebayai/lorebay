@@ -23,6 +23,52 @@ Stories in Storybook
 - Approval
 - You can also decide
 
+## The full review in the pane
+
+Selecting a review or a goal proposal shows everything it asks the reader to
+accept, above its actions.
+
+- A result gives its headline, then Deliverables, Decisions, Tested, Open
+  notes, Next step, Confidence and Related tasks. Each list is a row that says
+  how much it holds, and Tested also says how many checks failed. On a computer
+  Tested starts open and the other lists start closed; on a phone they all
+  start closed. A part with nothing in it says “None stated” and doesn't open.
+  Each tested item names who checked it, then what the task's agent says, with
+  the agent's evidence. A failed item says who reported the failure, with their
+  note and evidence, before the agent's.
+- A Knowledge change starts open and shows its difference as marked text. The
+  entry and its folder after approval sit in Preview as approved, which starts
+  closed. A difference too large to show gives its size and the most one read
+  shows, then the version in force and the preview, each open and whole.
+  A new entry names the entries like it, or says “None stated”.
+- A goal's terms are all in view. The owner's words are quoted with their
+  author, and each part an agent inferred has a dotted underline and the tag
+  “inferred”. A goal without a budget says “No budget”.
+- A change to a goal gives the agent's rationale, then each term before and
+  after, then the goal's health and checks after approval. Changed words keep
+  their author and their “inferred” tag inside the marked text.
+
+Stories in Storybook, under Full review
+
+- A long Rule change
+- Several Knowledge changes
+- A goal’s terms
+- A goal change
+- A result with little stated
+
+## Confirm achieved in the Inbox
+
+Confirm achieved opens over the pane. It lists every check with its state,
+who set it and the evidence, then what confirming changes and the reported
+spend. A refused confirmation stays open and says why just above the buttons.
+A goal with claims nobody has checked says how many are left and continues on
+the approval page.
+
+Stories in Storybook, under Full review
+
+- Confirm achieved with many checks
+- Confirm achieved, refused
+
 ## Resolved, with Not me
 
 The Resolved band opens a selected decision in the same pane as an open

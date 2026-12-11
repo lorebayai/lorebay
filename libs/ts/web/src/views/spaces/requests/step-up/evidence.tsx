@@ -6,6 +6,7 @@ import { CheckPip } from "@lorebay/ui/check-pips";
 import { Checkbox, CheckboxIndicator } from "@lorebay/ui/checkbox";
 import { DiffView } from "@lorebay/ui/diff-view";
 import { Link } from "@lorebay/ui/link";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { useId } from "react";
 import { PaymentEvidence } from "../waiting-on-you/decision-view";
 import { FrameWebBase } from "../../../../shell/app-frame";
@@ -14,7 +15,6 @@ import {
   KnowledgeProposal,
   ResultReview,
 } from "../waiting-on-you/review-evidence";
-import { verifiedStamp } from "../../outlines/task-live-view/result-panel";
 import {
   allowedRouteHref,
   allowedSourceHref,
@@ -33,6 +33,7 @@ import {
   type StepUpQuestion,
   type StepUpRequest,
 } from "./model";
+import { keepTogether } from "../../space-words";
 import css from "./step-up.module.css";
 
 export function PersonMark({ person }: { person: Person }) {
@@ -211,17 +212,18 @@ export function ProofCheck({
       <div>
         <strong>
           {check.key} · {check.wording}
+          <VisuallyHidden>
+            {passed ? ". Passed" : ". Claimed pass"}
+          </VisuallyHidden>
         </strong>
         <div className={css.checkDetails}>
           <div className={css.checkSource}>
-            {check.state_line} · {check.source}
+            {keepTogether(`${check.state_line} · ${check.source}`)}
           </div>
           {"corroboration" in check && check.corroboration && (
             <p>{check.corroboration}</p>
           )}
-          {check.state === "passed" && !evidence.length && (
-            <div>no evidence linked</div>
-          )}
+          {!evidence.length && <div>no evidence linked</div>}
           {evidence.map(({ label, link, attached }, index) => {
             return (
               <div key={index}>
@@ -245,7 +247,7 @@ export function ProofCheck({
                 ) : (
                   label
                 )}
-                {attached && <> · {attached}</>}
+                {attached && keepTogether(` · ${attached}`)}
               </div>
             );
           })}
@@ -291,6 +293,7 @@ function Facts({
 
 export function Evidence({
   request,
+  phone,
   base,
   navigation,
   passed,
@@ -299,6 +302,7 @@ export function Evidence({
   onCheck,
 }: {
   request: StepUpRequest;
+  phone: boolean;
   base: string;
   navigation: RouteNavigation;
   passed: ReadonlySet<string>;
@@ -389,9 +393,9 @@ export function Evidence({
         <FrameWebBase.Provider value={base}>
           <ResultReview
             review={subject.result}
+            phone={phone}
             navigation={navigation}
             spaceId={spaceId}
-            verifiedStamp={verifiedStamp}
             headingLevel={2}
           />
         </FrameWebBase.Provider>
@@ -399,12 +403,7 @@ export function Evidence({
     case "goal-change": {
       const current = goalChangeFor(request);
       return current ? (
-        <GoalProposal
-          review={current.review}
-          previewPips
-          redline
-          headingLevel={2}
-        />
+        <GoalProposal review={current.review} headingLevel={2} />
       ) : null;
     }
     case "rule": {
@@ -415,7 +414,7 @@ export function Evidence({
             <KnowledgeProposal
               navigation={navigation}
               spaceId={spaceId}
-              phone={false}
+              phone={phone}
               proposal={current.proposal}
               headingLevel={2}
             />

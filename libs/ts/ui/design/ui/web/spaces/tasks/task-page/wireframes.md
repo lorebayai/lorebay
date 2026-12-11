@@ -38,6 +38,10 @@ Story: Task page, waiting on a person.
 
 T-19 opens Crew FAQ in Changes at Answer 4. The passage notes sit beside it. Waiting on you gives Tested and the verdicts, and earlier verdicts are in Details.
 
+In the side panel and in a narrow window, the decision is pinned under the
+task. A review longer than 30% of the window scrolls by itself there, between
+the question and the verdicts.
+
 Story: Task page, a result waiting for review.
 
 [Submitted files and newer copies](../../files/task-files/wireframes.md#a-tasks-files-1).

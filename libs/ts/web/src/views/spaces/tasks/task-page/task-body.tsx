@@ -1,5 +1,4 @@
 import { ResultReview } from "../../requests/waiting-on-you/review-evidence";
-import { verifiedStamp } from "../../outlines/task-live-view/result-panel";
 import { CommentsPanel } from "../../comments/comments-panel";
 import {
   Tabs,
@@ -23,6 +22,7 @@ import {
 } from "./views";
 import { Work } from "./work";
 import css from "./page.module.css";
+import tabsCss from "./tabs.module.css";
 
 const labels: Record<TabId, string> = {
   result: "Result",
@@ -87,9 +87,9 @@ function ResultTabs({ view, compact }: { view: TaskView; compact?: boolean }) {
         {!view.historyRequest && view.result && (
           <ResultReview
             review={view.result}
+            phone={view.phone}
             navigation={view.navigation}
             spaceId={view.spaceId}
-            verifiedStamp={verifiedStamp}
             renderCheckpoint={(checkpoint) => {
               const chapter = view.historyLocations?.[checkpoint];
               return chapter !== undefined &&
@@ -98,6 +98,7 @@ function ResultTabs({ view, compact }: { view: TaskView; compact?: boolean }) {
                 ) ? (
                 <button
                   type="button"
+                  className={tabsCss.evidence}
                   onClick={() => {
                     view.openHistory(chapter);
                   }}

@@ -106,6 +106,7 @@
 
 .bar {
   position: relative;
+  isolation: isolate;
   min-inline-size: 0;
   block-size: var(--space-target-min);
 }
@@ -188,6 +189,11 @@
 .mark[data-last] .fill {
   border-start-end-radius: var(--radius-sm);
   border-end-end-radius: var(--radius-sm);
+}
+
+/* The smallest used part is wider than its share; what's left runs under it. */
+.bar .mark[data-variant="rest"] {
+  z-index: -1;
 }
 
 .mark[data-variant="rest"] .fill {
@@ -278,6 +284,7 @@
   --meter-segment-divider-width: 15px;
 
   display: flex;
+  min-inline-size: 0;
   flex-wrap: wrap;
   align-items: baseline;
   margin: 0;
@@ -301,6 +308,13 @@
   margin-inline-start: calc(-1 * var(--meter-segment-divider-width));
   text-align: center;
   content: "·" / "";
+}
+
+/* The parts' tips carry the whole name while the key is aria-hidden. */
+.segmentLabels[aria-hidden] > span:not([data-zero]) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .segmentLabels strong {
