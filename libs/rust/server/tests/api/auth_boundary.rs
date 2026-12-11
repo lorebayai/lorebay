@@ -2014,10 +2014,16 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for RefreshPause {
     }
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum RotationTiming {
+    PastWindow,
+    WithinWindow,
+}
+
 async fn race_paused_refresh_with_rotation(
     auth: &AuthState,
     refresh: &Value,
-    age_rotated: bool,
+    timing: RotationTiming,
 ) -> Result<(Response, Value)> {
     let (entered, observed) = oneshot::channel();
     let (release, resume) = mpsc::channel();
@@ -2055,7 +2061,7 @@ async fn race_paused_refresh_with_rotation(
         StatusCode::OK,
     )
     .await;
-    if age_rotated && winner.is_ok() {
+    if timing == RotationTiming::PastWindow && winner.is_ok() {
         let old = refresh.as_str().context("missing refresh str")?;
         age_rotated_at(auth, old).await?;
     }
@@ -2080,7 +2086,8 @@ async fn credentials_replay_revokes_rotation_committed_between_discovery_reads()
         let tokens = cli_credentials(&auth, "alice").await?;
         let refresh = tokens["refresh_token"].clone();
         let (grace_res, renewed) =
-            race_paused_refresh_with_rotation(&auth, &refresh, false).await?;
+            race_paused_refresh_with_rotation(&auth, &refresh, RotationTiming::WithinWindow)
+                .await?;
         let grace = credential_body(grace_res, StatusCode::OK).await?;
         assert_eq!(grace["refresh_token"], renewed["refresh_token"]);
         credential_body(
@@ -2098,7 +2105,8 @@ async fn credentials_replay_revokes_rotation_committed_between_discovery_reads()
         let tokens_late = cli_credentials(&auth, "alice").await?;
         let refresh_late = tokens_late["refresh_token"].clone();
         let (refused, renewed_late) =
-            race_paused_refresh_with_rotation(&auth, &refresh_late, true).await?;
+            race_paused_refresh_with_rotation(&auth, &refresh_late, RotationTiming::PastWindow)
+                .await?;
         credential_body(refused, StatusCode::UNAUTHORIZED).await?;
         credential_body(
             request(

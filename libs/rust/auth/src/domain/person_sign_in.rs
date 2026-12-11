@@ -564,6 +564,8 @@ pub(crate) async fn refresh(
     refresh_with_transport(state, database, token, transport).await
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct RefreshContext<'a> {
     state: &'a AuthState,
     transaction: &'a DatabaseTransaction,
@@ -594,13 +596,13 @@ pub(crate) async fn refresh_with_transport(
     .await?;
     // Read `now` after acquiring the parent lock so concurrent rotations do not predate us.
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
-    let context = RefreshContext {
-        state,
-        transaction: &transaction,
-        transport,
-        hash: &hash,
-        now,
-    };
+    let context = RefreshContext::builder()
+        .state(state)
+        .transaction(&transaction)
+        .transport(transport)
+        .hash(&hash)
+        .now(now)
+        .build();
     if locked.matches_current_hash(hash.expose()) {
         let tokens = rotate_locked_owner(&context, locked).await?;
         database.commit_write(transaction).await?;

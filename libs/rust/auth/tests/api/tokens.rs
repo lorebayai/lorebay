@@ -1378,25 +1378,19 @@ async fn delete_account_sessions_and_multi_row_person_sign_in_writer_serialize_w
         let cli2 = cli_sign_in(&auth, "alice").await?;
         let account_id = token_sub(&cli1)?;
         let (sid1, sid2) = (token_sid(&cli1)?, token_sid(&cli2)?);
-        let (id_low, id_high) = if sid1 < sid2 {
-            (sid1, sid2)
+        let (cli_low, cli_high) = if sid1 < sid2 {
+            (cli1, cli2)
         } else {
-            (sid2, sid1)
+            (cli2, cli1)
         };
-        // Move `id_low` to a newer heap tuple so unordered `DELETE` visits `id_high` first.
-        let tx = auth.database.begin_write().await?;
-        let when =
-            chrono::DateTime::<chrono::Utc>::from(t0 + Duration::from_secs(1)).fixed_offset();
-        tx.execute(
-            Query::update()
-                .table(Alias::new("person_sign_in"))
-                .value(Alias::new("last_used_at"), when)
-                .and_where(Expr::col(Alias::new("id")).eq(id_low)),
-        )
-        .await?;
-        auth.database.commit_write(tx).await?;
+        let (id_low, id_high) = (token_sid(&cli_low)?, token_sid(&cli_high)?);
+        // Rotate `id_low` via the refresh API so its row moves to a newer heap tuple.
+        let rt_low = cli_low["refresh_token"]
+            .as_str()
+            .context("missing refresh_token")?;
+        let (_, cli_low_rotated) = rotate_str(&auth, Some("lorebay-cli"), rt_low).await?;
 
-        let bearer = token(&cli2)?.to_owned();
+        let bearer = token(&cli_high)?.to_owned();
         let path = format!("/namespaces/org-a/people/{alice_person}");
         run_remove_person_and_end_sessions(
             (db, &auth),
@@ -1405,8 +1399,12 @@ async fn delete_account_sessions_and_multi_row_person_sign_in_writer_serialize_w
         )
         .await?;
 
-        assert!(verify_token(&parts, token(&cli1)?).await?.is_none());
-        assert!(verify_token(&parts, token(&cli2)?).await?.is_none());
+        assert!(
+            verify_token(&parts, token(&cli_low_rotated)?)
+                .await?
+                .is_none()
+        );
+        assert!(verify_token(&parts, token(&cli_high)?).await?.is_none());
         Ok(())
     })
     .await
@@ -1676,15 +1674,20 @@ async fn concurrent_refresh_retries_return_same_successor_without_revoking_owner
         let (auth, parts) = harness.apply_org(org, "org-a", &["alice"]).await?;
 
         let browser = create_browser_session(&auth, "alice").await?;
-        assert_concurrent_family_retry((db, &auth, &parts), ("session", None), &browser, false)
-            .await?;
+        assert_concurrent_family_retry(
+            (db, &auth, &parts),
+            ("session", None),
+            &browser,
+            RetryEndpointMode::SameEndpoint,
+        )
+        .await?;
 
         let cli = cli_sign_in(&auth, "alice").await?;
         let c_next = assert_concurrent_family_retry(
             (db, &auth, &parts),
             ("person_sign_in", Some("lorebay-cli")),
             &cli,
-            true,
+            RetryEndpointMode::CrossEndpoint,
         )
         .await?;
 
@@ -1693,7 +1696,7 @@ async fn concurrent_refresh_retries_return_same_successor_without_revoking_owner
             (db, &auth, &parts),
             ("agent_sign_in", Some(agent_client.as_str())),
             &agent,
-            false,
+            RetryEndpointMode::SameEndpoint,
         )
         .await?;
         Ok(())
@@ -1701,11 +1704,17 @@ async fn concurrent_refresh_retries_return_same_successor_without_revoking_owner
     .await
 }
 
+#[derive(Clone, Copy)]
+enum RetryEndpointMode {
+    CrossEndpoint,
+    SameEndpoint,
+}
+
 async fn assert_concurrent_family_retry(
     (db, auth, parts): (&TestDatabase, &AuthState, &Parts),
     (table, client_id): (&str, Option<&str>),
     initial: &Value,
-    cross_endpoint: bool,
+    endpoint_mode: RetryEndpointMode,
 ) -> Result<Value> {
     let r0 = initial["refresh_token"].as_str().context("r0")?.to_owned();
     let (a1, a2) = (auth.clone(), auth.clone());
@@ -1717,9 +1726,13 @@ async fn assert_concurrent_family_retry(
         auth,
         (table, token_sid(initial)?),
         move || async move {
-            match (cross_endpoint, cid1.as_deref()) {
-                (true, _) | (false, None) => refresh_web_response(&a1, &r1).await,
-                (false, Some(client)) => refresh_oauth_response(&a1, client, &r1).await,
+            match (endpoint_mode, cid1.as_deref()) {
+                (RetryEndpointMode::CrossEndpoint, _) | (RetryEndpointMode::SameEndpoint, None) => {
+                    refresh_web_response(&a1, &r1).await
+                }
+                (RetryEndpointMode::SameEndpoint, Some(client)) => {
+                    refresh_oauth_response(&a1, client, &r1).await
+                }
             }
         },
         move || async move {

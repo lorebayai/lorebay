@@ -68,10 +68,10 @@ bindings. Device-code token answers include the bound `namespace` slug.
 Browser session creation takes `FOR NO KEY UPDATE` on the account and writes
 the session and device as account-scoped `CreateSession`,
 keeping existing sessions live. Password sign-in resets the source address
-rate limit on commit. Browser refresh tokens rotate on `/v1/sign-in/refresh`,
-end sessions on replay across refresh endpoints and fail after 400 days
-unused. CLI sign-ins advance `last_used_at` hourly in bounded writes and fail
-after 90 days unused. Device decisions use `finish_write` as `CreateCliSignIn`.
+rate limit on commit. Browser, CLI and agent tokens rotate on refresh: a 10 s
+retry across refresh endpoints returns the successor and a fresh access token;
+later reuse ends the sign-in (400 d browser, 90 d CLI unused). CLI sign-ins
+advance `last_used_at` hourly; device decisions write via `CreateCliSignIn`.
 
 `retention_rules` deletes sessions unused for 430 days or ended for 30 days
 (with refresh history), devices unused for 400 days and setup links 30 days
