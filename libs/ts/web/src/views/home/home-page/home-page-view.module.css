@@ -59,10 +59,6 @@
   align-items: start;
 }
 
-.widgetOutlet {
-  display: contents;
-}
-
 .slot {
   min-inline-size: 0;
 }

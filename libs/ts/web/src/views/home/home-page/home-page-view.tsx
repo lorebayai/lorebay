@@ -57,13 +57,9 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  useSyncExternalStore,
   type CSSProperties,
   type ReactNode,
-  type RefCallback,
-  type RefObject,
 } from "react";
-import { createPortal } from "react-dom";
 import { widgetLanes } from "./layout";
 import { homeSentence } from "./sentence";
 
@@ -353,14 +349,12 @@ function arrangement(
   template: string,
   quiet: boolean,
   viewer = false,
-  slotRef?: (item: LayoutItem) => RefCallback<HTMLDivElement> | undefined,
 ) {
   function slot(item: LayoutItem) {
     const order = items.indexOf(item) + 1;
     return (
       <div
         key={item.id}
-        ref={slotRef?.(item)}
         className={css.slot}
         data-layout-kind={item.kind}
         data-layout-size={item.size}
@@ -381,202 +375,6 @@ function arrangement(
         </div>
       ))}
     </div>
-  );
-}
-
-function emptySubscription() {
-  return () => {};
-}
-
-function matchingControls(container: HTMLElement, control: HTMLElement) {
-  // A portal remount can change generated control IDs.
-  const label = control.getAttribute("aria-label") ?? control.textContent;
-  const attributes = ["href", "name", "role", "title", "type"];
-  return Array.from(container.getElementsByTagName(control.localName)).filter(
-    (element): element is HTMLElement =>
-      element instanceof HTMLElement &&
-      (element.getAttribute("aria-label") ?? element.textContent) === label &&
-      attributes.every(
-        (name) => element.getAttribute(name) === control.getAttribute(name),
-      ),
-  );
-}
-
-function createWidgetOutlet(waitingRef: RefObject<HTMLDivElement | null>) {
-  const outlet =
-    typeof document === "undefined" ? null : document.createElement("div");
-  if (outlet) outlet.className = css.widgetOutlet ?? "";
-  let movingFocus: HTMLElement | null = null;
-  let inlineFocus: { control: HTMLElement; index: number } | null = null;
-
-  const captureInlineFocus: RefCallback<HTMLDivElement> = (inline) => {
-    if (!inline) return;
-    inlineFocus = null;
-    return () => {
-      const focused = inline.ownerDocument.activeElement;
-      inlineFocus =
-        focused instanceof HTMLElement && inline.contains(focused)
-          ? {
-              control: focused,
-              index: matchingControls(inline, focused).indexOf(focused),
-            }
-          : null;
-    };
-  };
-
-  function restoreInlineFocus() {
-    if (!outlet || !inlineFocus) return;
-    const { control, index } = inlineFocus;
-    inlineFocus = null;
-    const document = outlet.ownerDocument;
-    if (document.activeElement === document.body) {
-      matchingControls(outlet, control)[index]?.focus({ preventScroll: true });
-    }
-  }
-
-  function attach(slot: HTMLDivElement) {
-    if (!outlet) return;
-    const document = slot.ownerDocument;
-    slot.append(outlet);
-    const focused = movingFocus;
-    movingFocus = null;
-    if (
-      focused &&
-      outlet.contains(focused) &&
-      document.activeElement === document.body
-    )
-      focused.focus({ preventScroll: true });
-
-    // The old slot can disconnect the outlet before a new slot attaches it.
-    return () => {
-      const focused = document.activeElement;
-      movingFocus =
-        focused instanceof HTMLElement && outlet.contains(focused)
-          ? focused
-          : null;
-    };
-  }
-
-  const attachSlot: RefCallback<HTMLDivElement> = (slot) => {
-    if (slot) return attach(slot);
-  };
-  const attachWaitingSlot: RefCallback<HTMLDivElement> = (slot) => {
-    if (!slot) return;
-    waitingRef.current = slot;
-    const detach = attach(slot);
-    return () => {
-      waitingRef.current = null;
-      detach?.();
-    };
-  };
-
-  return {
-    outlet,
-    attachSlot,
-    attachWaitingSlot,
-    captureInlineFocus,
-    restoreInlineFocus,
-  };
-}
-
-type WidgetPlacement = ReturnType<typeof createWidgetOutlet> & {
-  persistent: boolean;
-};
-
-function HomeArrangement({
-  phone,
-  items,
-  render,
-  template,
-  quiet,
-  viewer,
-  waitingRef,
-  widgetFailed,
-}: {
-  phone: boolean;
-  items: readonly LayoutItem[];
-  render: (item: LayoutItem) => ReactNode;
-  template: string;
-  quiet: boolean;
-  viewer: boolean;
-  waitingRef: RefObject<HTMLDivElement | null>;
-  widgetFailed: (item: LayoutItem) => boolean;
-}) {
-  const waiting = items.find(({ kind }) => kind === "waiting");
-  const needsOutlet = (item: LayoutItem) =>
-    item === waiting || widgetFailed(item);
-  function placements(previous?: ReadonlyMap<string, WidgetPlacement>) {
-    return new Map(
-      items.map((item) => {
-        const current = previous?.get(item.id);
-        return [
-          item.id,
-          {
-            ...(current ?? createWidgetOutlet(waitingRef)),
-            persistent: current?.persistent || needsOutlet(item),
-          },
-        ];
-      }),
-    );
-  }
-  const [outlets, setOutlets] = useState(placements);
-  if (
-    items.length !== outlets.size ||
-    items.some((item) => {
-      const current = outlets.get(item.id);
-      return !current || (!current.persistent && needsOutlet(item));
-    })
-  )
-    setOutlets(placements(outlets));
-  const hydrated = useSyncExternalStore(
-    emptySubscription,
-    () => true,
-    () => false,
-  );
-
-  useLayoutEffect(() => {
-    if (!hydrated) return;
-    for (const outlet of outlets.values()) {
-      if (outlet.persistent) outlet.restoreInlineFocus();
-    }
-  }, [hydrated, outlets]);
-
-  return (
-    <>
-      {arrangement(
-        phone,
-        items,
-        (item) =>
-          hydrated && outlets.get(item.id)?.persistent ? null : (
-            <div
-              className={css.widgetOutlet}
-              ref={outlets.get(item.id)?.captureInlineFocus}
-            >
-              {render(item)}
-            </div>
-          ),
-        template,
-        quiet,
-        viewer,
-        (item) => {
-          const outlet = outlets.get(item.id);
-          if (!outlet?.persistent) return;
-          return item === waiting
-            ? outlet.attachWaitingSlot
-            : outlet.attachSlot;
-        },
-      )}
-      {/* Slot refs attach the outlets before Figure can restore focus. */}
-      {hydrated &&
-        items.map((item) => {
-          const current = outlets.get(item.id);
-          return (
-            current?.persistent &&
-            current.outlet &&
-            createPortal(render(item), current.outlet, item.id)
-          );
-        })}
-    </>
   );
 }
 
@@ -1752,6 +1550,7 @@ function HomePageContent({
       <div
         className={css.widgetSlot}
         id={item.id === firstGoalWidget ? "my-goals" : undefined}
+        ref={waiting && (promoted || !hadWaiting) ? receiptFocus : undefined}
       >
         <WidgetCard
           kind={kind}
@@ -2524,21 +2323,14 @@ function HomePageContent({
                 />
               </>
             ) : (
-              <HomeArrangement
-                phone={phone}
-                items={renderItems}
-                render={renderWidget}
-                template={layout.trackTemplate ?? layout.id}
-                quiet={!hadWaiting}
-                viewer={viewer}
-                waitingRef={receiptFocus}
-                widgetFailed={(item) =>
-                  widgetKind(item.kind) &&
-                  !spaceWidgets?.[item.kind] &&
-                  leftSpace?.itemId !== item.id &&
-                  reading(item.kind, null).state === "failed"
-                }
-              />
+              arrangement(
+                phone,
+                renderItems,
+                renderWidget,
+                layout.trackTemplate ?? layout.id,
+                !hadWaiting,
+                viewer,
+              )
             )}
             {phone &&
               waitingAboveView &&
