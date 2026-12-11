@@ -101,14 +101,11 @@ def rate():
     codes = []
     for _ in range(SETTINGS["attempts"]):
         request = urllib.request.Request(
-            ORIGIN + "/api/v1/sign-in",
-            json.dumps(
-                {
-                    "username": PEOPLE[0]["username"],
-                    "password": PEOPLE[0]["password"] if SETTINGS["valid"] else "wrong-password",
-                }
-            ).encode(),
-            {"Content-Type": "application/json"},
+            ORIGIN + "/api/oauth/device",
+            urllib.parse.urlencode({
+                "client_id": "lorebay-cli" if SETTINGS["valid"] else "unknown-client",
+            }).encode(),
+            {"Content-Type": "application/x-www-form-urlencoded"},
         )
         try:
             response = urllib.request.urlopen(request, context=CONTEXT, timeout=20)
@@ -117,8 +114,9 @@ def rate():
         with response:
             codes.append(response.status)
             if response.status == 200:
-                token = json.load(response)["data"]["access_token"]
-                api("DELETE", "/api/v1/sign-in", token=token)
+                device = json.load(response)
+                require(bool(device.get("device_code") and device.get("user_code")),
+                        "Device request did not return authorization codes")
     print(json.dumps(codes))
 
 
@@ -184,13 +182,13 @@ def readyz_check():
 
 
 def slow_body():
-    held = [open_partial_post("/api/v1/sign-in", 100) for _ in range(3)]
+    held = [open_partial_post("/api/v1/sign-in/refresh", 100) for _ in range(3)]
     held += [open_partial_post("/api/v1/namespaces/team/spaces/probe/files/probe/upload/nested", 100) for _ in range(3)]
     try:
         hold_until_released()
         held[0].sendall(b'"x":1}' + b" " * 93)
         status, _, _ = read_http_head(held[0])
-        require(status in (400, 422), f"Completed sign-in slow body returned {status}, expected lorebayd 400/422")
+        require(status in (400, 422), f"Completed credential slow body returned {status}, expected lorebayd 400/422")
         held[3].sendall(b'"x":1}' + b" " * 93)
         nested_status, _, _ = read_http_head(held[3])
         require(nested_status == 404, f"Completed nested file slow body returned {nested_status}, expected 404")

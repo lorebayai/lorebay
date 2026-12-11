@@ -514,6 +514,7 @@ async fn claim_renamed_username(
     auth_a: &AuthState,
 ) -> Result<Caller> {
     let bob = account_id_of(harness, "bob").await?;
+    let original_personal = harness.personal_tenant("bob").await?;
     change_profile(
         &harness.state,
         bob,
@@ -523,6 +524,14 @@ async fn claim_renamed_username(
     )
     .await?;
     let bob_personal = harness.personal_tenant("alice").await?;
+    assert_eq!(bob_personal.id, original_personal.id);
+    let transaction = harness.state.database.connection().begin().await?;
+    assert!(
+        !tenant_slug_availability(&transaction, &TenantSlug::try_from("alice".to_owned())?)
+            .await?
+            .available
+    );
+    transaction.commit().await?;
     assert_ne!(bob_personal.id, harness.personal_tenant("alicia").await?.id);
     let runner = harness.start_job(db).await?;
     until(Duration::from_secs(10), async || {

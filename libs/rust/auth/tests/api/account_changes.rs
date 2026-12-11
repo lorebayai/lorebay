@@ -83,19 +83,23 @@ async fn verify_reclaim_and_org_claim(
     harness: &AuthHarness,
     alice: &Subject,
 ) -> Result<()> {
-    change_profile(
-        &harness.state,
-        alice.account,
-        ProfileChange::builder()
-            .username(TenantSlug::try_from("alice".to_owned())?)
-            .build(),
-    )
-    .await?;
-    assert_eq!(
-        harness.personal_tenant("alice").await?.id,
-        alice.personal.to_string()
-    );
-    assert_slug_state(harness, &["alice-2"], false).await?;
+    for username in ["alice", "alice-2", "alice"] {
+        change_profile(
+            &harness.state,
+            alice.account,
+            ProfileChange::builder()
+                .username(TenantSlug::try_from(username.to_owned())?)
+                .build(),
+        )
+        .await?;
+        let reserved = if username == "alice" {
+            "alice-2"
+        } else {
+            "alice"
+        };
+        assert_slug_state(harness, &[reserved], false).await?;
+    }
+    assert_claimed_slug(harness, "alice", &alice.personal.to_string()).await?;
     let runner = harness.start_job(db).await?;
     until(LONG_WAIT, async || {
         let tx = harness.state.database.connection().begin().await?;
@@ -107,8 +111,22 @@ async fn verify_reclaim_and_org_claim(
     })
     .await?;
     runner.stop().await;
+    assert_claimed_slug(harness, "alice", &alice.personal.to_string()).await?;
+    assert_slug_state(harness, &["alice-2"], true).await?;
     let claimed = harness.create_org(past_org_id(5), "alice-2").await?;
-    assert_eq!(harness.personal_tenant("alice-2").await?.id, claimed.id);
+    assert_claimed_slug(harness, "alice-2", &claimed.id).await?;
+    Ok(())
+}
+
+async fn assert_claimed_slug(harness: &AuthHarness, slug: &str, tenant: &str) -> Result<()> {
+    assert_eq!(harness.personal_tenant(slug).await?.id, tenant);
+    let transaction = harness.state.database.connection().begin().await?;
+    assert!(
+        !tenant_slug_availability(&transaction, &TenantSlug::try_from(slug.to_owned())?)
+            .await?
+            .available
+    );
+    transaction.commit().await?;
     Ok(())
 }
 

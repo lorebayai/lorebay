@@ -64,6 +64,7 @@ use crate::helpers::{
 };
 
 use crate::helpers::{cli_credentials, network_cli_credentials};
+use crate::sign_in_cleanup::approve_code;
 
 const COMMIT_REFUSED: &str = "commit refused by host adapter";
 pub(super) const AGENTS: &str = "/namespaces/team/agents";
@@ -2517,6 +2518,14 @@ pub(super) async fn mounted_request(
     address: SocketAddr,
     call: (&str, &str, Option<&str>, &str, &str),
 ) -> String {
+    mounted_request_at(address, &address.to_string(), call).await
+}
+
+pub(super) async fn mounted_request_at(
+    address: SocketAddr,
+    authority: &str,
+    call: (&str, &str, Option<&str>, &str, &str),
+) -> String {
     let (method, path, bearer, headers, body) = call;
     timeout(Duration::from_secs(10), async {
         let mut connection = loop {
@@ -2527,7 +2536,7 @@ pub(super) async fn mounted_request(
         };
         let authorization = bearer.map(|token| format!("Authorization: Bearer {token}\r\n")).unwrap_or_default();
         connection.write_all(format!(
-            "{method} {path} HTTP/1.1\r\nHost: {address}\r\n{authorization}{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len(),
+            "{method} {path} HTTP/1.1\r\nHost: {authority}\r\n{authorization}{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len(),
         ).as_bytes()).await.unwrap();
         let mut response = String::new();
         connection.read_to_string(&mut response).await.unwrap();
@@ -2554,9 +2563,7 @@ async fn mounted_callers_and_signed_files_keep_active_outcomes() {
         let person = log_in(auth).await?;
         let registered = credential_body(credential_request(auth, (Method::POST, "/oauth/register", json!({"client_name":"Worker", "redirect_uris":[CREDENTIAL_REDIRECT], "token_endpoint_auth_method":"none"}), None)).await?, StatusCode::CREATED).await?;
         let client = registered["client_id"].as_str().unwrap();
-        let decision = credential_body(credential_request(auth, (Method::POST, "/authorization-decision", credential_authorization(auth, client), Some(&person))).await?, StatusCode::OK).await?;
-        let redirect = Url::parse(decision["redirect_url"].as_str().unwrap())?;
-        let code = redirect.query_pairs().find(|(key, _)| key == "code").unwrap().1.into_owned();
+        let code = approve_code(auth, client, &person).await?;
         let tokens = credential_body(credential_request(auth, (Method::POST, "/oauth/token", json!({"grant_type":"authorization_code", "client_id":client, "code":code, "redirect_uri":CREDENTIAL_REDIRECT, "code_verifier":CREDENTIAL_VERIFIER}), None)).await?, StatusCode::OK).await?;
         let agent = credential_bearer(&tokens);
         let owner = people_in_tenant(auth.database.connection(), auth.org_tenant.get().unwrap()).await?.remove(0);
@@ -2917,7 +2924,7 @@ pub(super) async fn stored_content(fixture: &Fixture) -> Result<(String, String)
     with_mounted(fixture, async |mounted| {
         let address = mounted.public;
         let json_header = "Content-Type: application/json\r\n";
-        let login = network_cli_credentials(address, mounted.internal).await;
+        let login = network_cli_credentials(address, mounted.internal, mounted.auth.bases.api.as_str()).await;
         let person = login["access_token"].as_str().context("missing person token")?;
         let client = mounted_body(&mounted_request(address,("POST","/api/oauth/register",None,json_header,
             &json!({"client_name":"Worker","redirect_uris":[CREDENTIAL_REDIRECT],"token_endpoint_auth_method":"none"}).to_string())).await,201);

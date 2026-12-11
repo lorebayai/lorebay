@@ -30,7 +30,7 @@ async fn request_device_code_returns_user_code_and_verification_address() {
         config["bases"]["web"] = json!("https://lorebay.test/".to_owned())
     })
     .await;
-    let request = device_request(&server, CLI_CLIENT).await;
+    let request = device_request(&server, CLI_CLIENT, Some("untrusted.example")).await;
     let body = request.json::<Value>().await.unwrap();
     assert_eq!(
         body["verification_uri"],
@@ -81,7 +81,7 @@ async fn request_device_code_fails_when_client_is_not_cli() {
     let server = Server::start().await;
     let client = server.register_client("Device client").await;
     assert_error(
-        device_request(&server, &client).await,
+        device_request(&server, &client, None).await,
         "unauthorized_client",
     )
     .await;
@@ -108,10 +108,10 @@ async fn request_device_code_fails_when_rate_limit_is_exceeded() {
     };
     let server = Server::configured(configure(1)).await;
     assert_eq!(
-        device_request(&server, CLI_CLIENT).await.status(),
+        device_request(&server, CLI_CLIENT, None).await.status(),
         StatusCode::OK
     );
-    let response = device_request(&server, CLI_CLIENT).await;
+    let response = device_request(&server, CLI_CLIENT, None).await;
     assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
     assert!(response.headers().contains_key("retry-after"));
     assert_eq!(
@@ -128,20 +128,20 @@ async fn request_device_code_fails_when_rate_limit_is_exceeded() {
     assert!(response.json::<Value>().await.unwrap()["device_code"].is_string());
     sleep(Duration::from_millis(1100)).await;
     assert_eq!(
-        device_request(&server, CLI_CLIENT).await.status(),
+        device_request(&server, CLI_CLIENT, None).await.status(),
         StatusCode::OK
     );
     // Retaining the first lease avoids restarting Postgres between phases.
     let _expired = server.stop().await;
     let server = Server::configured(configure(60)).await;
     assert_eq!(
-        device_request(&server, CLI_CLIENT).await.status(),
+        device_request(&server, CLI_CLIENT, None).await.status(),
         StatusCode::OK
     );
     let directory = server.stop().await;
     let persistent = directory.database_url().is_some();
     let server = Server::restart_configured(directory, configure(60)).await;
-    let response = device_request(&server, CLI_CLIENT).await;
+    let response = device_request(&server, CLI_CLIENT, None).await;
     if persistent {
         assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
         assert!(response.headers().contains_key("retry-after"));
@@ -375,19 +375,20 @@ async fn read_device_request_fails_when_caller_is_agent() {
     server.stop().await;
 }
 
-async fn device_request(server: &Server, client: &str) -> Response {
-    server
+async fn device_request(server: &Server, client: &str, host: Option<&str>) -> Response {
+    let request = server
         .client
         .post(format!("http://{}{}", server.address, oauth("/device")))
-        .header("host", "untrusted.example")
-        .form(&[("client_id", client)])
-        .send()
-        .await
-        .unwrap()
+        .form(&[("client_id", client)]);
+    let request = match host {
+        Some(host) => request.header("host", host),
+        None => request,
+    };
+    request.send().await.unwrap()
 }
 
 pub(crate) async fn codes(server: &Server) -> Value {
-    let response = device_request(server, CLI_CLIENT).await;
+    let response = device_request(server, CLI_CLIENT, None).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()["cache-control"], "no-store");
     response.json().await.unwrap()

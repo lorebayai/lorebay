@@ -15,6 +15,8 @@ use typed_builder::TypedBuilder;
 use url::{Url, form_urlencoded};
 use uuid::Uuid;
 
+use crate::device_sign_in::{codes, decide, exchange};
+
 use super::{NAMESPACE, Server, TEST_PASSWORD, TEST_USERNAME, agents_path, api, oauth};
 
 pub const DEVICE_A: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
@@ -366,37 +368,10 @@ pub async fn login(server: &Server, username: &str) -> Value {
         .await;
     assert_eq!(session.status(), StatusCode::CREATED);
     let session: Value = session.json().await.unwrap();
-    let codes = server
-        .client
-        .post(format!("http://{}{}", server.address, oauth("/device")))
-        .form(&[("client_id", "lorebay-cli")])
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(codes.status(), StatusCode::OK);
-    let codes: Value = codes.json().await.unwrap();
-    let decision = server
-        .internal(
-            Method::POST,
-            &format!(
-                "/v1/me/device-requests/{}",
-                codes["user_code"].as_str().unwrap()
-            ),
-            "127.0.0.1",
-        )
-        .bearer_auth(session["access_token"].as_str().unwrap())
-        .json(&json!({"decision": "confirm"}))
-        .send()
-        .await
-        .unwrap();
+    let codes = codes(server).await;
+    let decision = decide(server, &codes, &session, "confirm").await;
     assert_eq!(decision.status(), StatusCode::OK);
-    let tokens = server
-        .token_request(&[
-            ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
-            ("client_id", "lorebay-cli"),
-            ("device_code", codes["device_code"].as_str().unwrap()),
-        ])
-        .await;
+    let tokens = exchange(server, "lorebay-cli", &codes).await;
     assert_eq!(tokens.status(), StatusCode::OK);
     tokens.json().await.unwrap()
 }

@@ -13,8 +13,9 @@ use lorebay_core::{
     SpaceRole, Tenant, TenantDetails, TenantError, TenantInputError, TenantKind, TenantSlug, Write,
     WriteOperation, WriteScope, add_person, add_space_member, change_person, change_person_as,
     change_space, change_tenant, create_space_as_owner, create_tenant, default_entitlements,
-    delete_memberships_by_accounts, delete_tenant, list_spaces, people_in_tenant, person_by_id,
-    read_namespace, read_role, read_space, remove_person, remove_person_as, resolve_space,
+    delete_memberships_by_accounts, delete_tenant, list_spaces, lock_tenant_for_rename,
+    people_in_tenant, person_by_id, read_namespace, read_role, read_space,
+    release_tenant_slug_reservations, remove_person, remove_person_as, resolve_space,
     tenant_slug_availability, tenants_by_id, tenants_by_slug, tenants_without_creator,
 };
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
@@ -266,61 +267,84 @@ async fn tenant_name_takes_100_characters() {
 
 #[tokio::test]
 async fn tenant_releases_old_slug_and_reclaims_when_free() {
-    let scenario = async |fixture: &Fixture| {
-        let created = create(fixture, FIRST_TENANT_ID, "Acme", "acme")
-            .await
-            .unwrap();
-        rename(fixture, &created.id, "acme-hq").await.unwrap();
-        let transaction = fixture.database.begin().await.unwrap();
-        let read = tenants_by_slug(&transaction, &["acme".to_owned(), "acme-hq".to_owned()])
-            .await
-            .unwrap();
-        assert_eq!(read["acme-hq"].id, created.id);
-        assert!(!read.contains_key("acme"));
-        let availability =
-            tenant_slug_availability(&transaction, &"acme".to_owned().try_into().unwrap())
-                .await
-                .unwrap();
-        assert!(availability.available, "renamed org slug must be released");
-        transaction.commit().await.unwrap();
-        let reclaimed = fixture
-            .state
-            .run_write(async |write| {
-                change_tenant(
-                    write,
-                    Some(&fixture.person),
-                    &created.id,
-                    details("Acme", "acme").unwrap(),
-                    TenantKind::Org,
-                )
-                .await
-            })
-            .await
-            .unwrap();
-        assert_eq!(reclaimed.slug, "acme");
-        assert_eq!(reclaimed.id, created.id);
-        assert_eq!(reclaimed.created_at, created.created_at);
-        let transaction = fixture.database.begin().await.unwrap();
-        let read = tenants_by_slug(&transaction, &["acme".to_owned(), "acme-hq".to_owned()])
-            .await
-            .unwrap();
-        assert_eq!(read["acme"].slug, "acme");
-        assert!(!read.contains_key("acme-hq"));
-        transaction.commit().await.unwrap();
-        let other = create(fixture, SECOND_TENANT_ID, "Other", "acme-hq")
-            .await
-            .unwrap();
-        let read = fixture.database.begin().await.unwrap();
-        let current = tenants_by_slug(&read, &["acme".to_owned(), "acme-hq".to_owned()])
-            .await
-            .unwrap();
-        assert_eq!(current["acme"].id, created.id);
-        assert_eq!(current["acme-hq"].id, other.id);
-        read.commit().await.unwrap();
-        assert_long_slug_suggestion(fixture).await.unwrap();
-    };
-    with_sqlite(async |fixture, _| scenario(fixture).await).await;
-    with_postgres(scenario).await;
+    for kind in [TenantKind::Org, TenantKind::Personal] {
+        let scenario =
+            async |fixture: &Fixture| verify_tenant_slug_reclaim(fixture, kind).await.unwrap();
+        with_sqlite(async |fixture, _| scenario(fixture).await).await;
+        with_postgres(scenario).await;
+    }
+}
+
+async fn verify_tenant_slug_reclaim(fixture: &Fixture, kind: TenantKind) -> anyhow::Result<()> {
+    let created = create(fixture, FIRST_TENANT_ID, "Acme", "acme").await?;
+    rename_as(fixture, &created.id, "acme-hq", kind).await?;
+    assert_retired_slug(
+        fixture,
+        &created.id,
+        "acme-hq",
+        "acme",
+        kind == TenantKind::Org,
+    )
+    .await?;
+    if kind == TenantKind::Personal {
+        assert!(matches!(
+            create(fixture, SECOND_TENANT_ID, "Other", "acme").await,
+            Err(TenantError::SlugTaken { .. })
+        ));
+    }
+    let reclaimed = rename_as(fixture, &created.id, "acme", kind).await?;
+    assert_eq!(reclaimed.slug, "acme");
+    assert_eq!(reclaimed.id, created.id);
+    assert_eq!(reclaimed.created_at, created.created_at);
+    assert_retired_slug(
+        fixture,
+        &created.id,
+        "acme",
+        "acme-hq",
+        kind == TenantKind::Org,
+    )
+    .await?;
+    if kind == TenantKind::Personal {
+        let transaction = fixture.database.begin().await?;
+        let current = lock_tenant_for_rename(&transaction, &created.id).await?;
+        release_tenant_slug_reservations(&transaction, &current).await?;
+        transaction.commit().await?;
+    }
+    assert_retired_slug(fixture, &created.id, "acme", "acme-hq", true).await?;
+    let other = create(fixture, SECOND_TENANT_ID, "Other", "acme-hq").await?;
+    let read = fixture.database.begin().await?;
+    let current = tenants_by_slug(&read, &["acme".to_owned(), "acme-hq".to_owned()]).await?;
+    assert_eq!(current["acme"].id, created.id);
+    assert_eq!(current["acme-hq"].id, other.id);
+    read.commit().await?;
+    assert_long_slug_suggestion(fixture).await?;
+    Ok(())
+}
+
+async fn assert_retired_slug(
+    fixture: &Fixture,
+    tenant: &str,
+    current: &str,
+    retired: &str,
+    available: bool,
+) -> anyhow::Result<()> {
+    let transaction = fixture.database.begin().await?;
+    let slugs = tenants_by_slug(&transaction, &[current.to_owned(), retired.to_owned()]).await?;
+    assert_eq!(slugs[current].id, tenant);
+    assert!(!slugs.contains_key(retired));
+    assert!(
+        !tenant_slug_availability(&transaction, &current.to_owned().try_into()?)
+            .await?
+            .available
+    );
+    assert_eq!(
+        tenant_slug_availability(&transaction, &retired.to_owned().try_into()?)
+            .await?
+            .available,
+        available
+    );
+    transaction.commit().await?;
+    Ok(())
 }
 
 #[tokio::test]
@@ -551,11 +575,18 @@ pub(super) async fn create(
 }
 
 async fn rename(fixture: &Fixture, id: &str, slug: &str) -> Result<Tenant, TenantError> {
+    rename_as(fixture, id, slug, TenantKind::Org).await
+}
+
+async fn rename_as(
+    fixture: &Fixture,
+    id: &str,
+    slug: &str,
+    kind: TenantKind,
+) -> Result<Tenant, TenantError> {
     fixture
         .state
-        .run_write(async |write| {
-            change_tenant(write, None, id, details("Acme", slug)?, TenantKind::Org).await
-        })
+        .run_write(async |write| change_tenant(write, None, id, details("Acme", slug)?, kind).await)
         .await
 }
 

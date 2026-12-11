@@ -11,11 +11,9 @@ use sea_orm::DatabaseTransaction;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::helpers::{Fixture, users_file_builder, write_users_file};
+use crate::helpers::{Fixture, network_cli_credentials, users_file_builder, write_users_file};
 use crate::listeners::{configure, request, request_headers, serve};
 use crate::writes::promote_admin;
-
-use crate::helpers::sign_in_config;
 
 const WEB_BASE: &str = "https://lorebay.test:8443/web";
 const ADMIN: &[&str] = &[
@@ -83,9 +81,9 @@ async fn namespace_read_returns_host_permissions_and_canonical_address() {
     fixture.config.bases.api = Some("https://lorebay.test:8444/api".into());
     fixture.config.bases.mcp = Some("https://lorebay.test:8445/mcp".into());
     let policy = Arc::new(NamespacePolicy::default());
-    let (serving, (_, internal, _)) =
+    let (serving, (public, internal, _)) =
         serve(users_file_builder(fixture.config.clone()).caller_policy(policy.clone())).await;
-    let token = sign_in(&fixture).await;
+    let token = sign_in(&fixture, public.unwrap(), internal).await;
     let people = get(internal, "/v1/namespaces/team/people", &token).await;
     let alice = people["items"]
         .as_array()
@@ -133,10 +131,16 @@ async fn namespace_read_returns_host_permissions_and_canonical_address() {
     fixture.close().await;
 }
 
-async fn sign_in(fixture: &Fixture) -> String {
-    sign_in_config(fixture.config.clone(), "alice")
-        .await
+async fn sign_in(fixture: &Fixture, public: SocketAddr, internal: SocketAddr) -> String {
+    network_cli_credentials(
+        public,
+        internal,
+        fixture.config.bases.api.as_deref().unwrap(),
+    )
+    .await["access_token"]
+        .as_str()
         .unwrap()
+        .to_owned()
 }
 
 async fn get(address: SocketAddr, path: &str, token: &str) -> Value {

@@ -829,7 +829,7 @@ async fn assert_org_resource_after_rename(
     })
     .await;
     assert_bound_org(&server, a, "acme", org_id).await;
-    assert_stale_mcp(&server, a).await;
+    assert_stale_org_address(&server, a).await;
     let refused = server
         .token_request(&[
             ("grant_type", "refresh_token"),
@@ -891,7 +891,7 @@ async fn assert_reassigned_org_slug(server: Server, a: &Value, org_id: &str) -> 
     let new_namespace: Value = new_namespace.json().await.unwrap();
     assert_ne!(new_namespace["id"], org_id);
     assert_eq!(new_namespace["kind"], "personal");
-    assert_stale_mcp(&server, a).await;
+    assert_stale_org_address(&server, a).await;
     server
 }
 
@@ -1061,19 +1061,39 @@ async fn assert_bound_org(server: &Server, tokens: &Value, slug: &str, expected_
     assert!(body["result"]["tools"].as_array().is_some());
 }
 
-async fn assert_stale_mcp(server: &Server, tokens: &Value) {
+async fn assert_stale_org_address(server: &Server, tokens: &Value) {
+    assert_problem(
+        server
+            .json(
+                Method::GET,
+                "/api/v1/namespaces/team",
+                Value::Null,
+                tokens["access_token"].as_str(),
+            )
+            .await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
     let response = bound_mcp(server, tokens, "team").await;
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-    assert!(
-        response.headers()["www-authenticate"]
-            .to_str()
-            .unwrap()
-            .starts_with("Bearer resource_metadata=")
-    );
+    let challenge = response.headers()["www-authenticate"].to_str().unwrap();
     assert_eq!(
-        response.json::<Value>().await.unwrap()["code"],
-        "auth.unauthorized"
+        challenge,
+        format!(
+            "Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource{}/team\"",
+            server.public_url.trim_end_matches('/'),
+            Url::parse(&server.mcp_resource).unwrap().path()
+        )
     );
+    assert!(!challenge.contains("acme"));
+    let body = response.json::<Value>().await.unwrap();
+    assert_eq!(body["code"], "auth.unauthorized");
+    assert_eq!(
+        body["detail"],
+        "This tool is connected to Team only. Connect it to team separately."
+    );
+    assert!(!body.to_string().contains("acme"));
 }
 
 async fn bound_mcp(server: &Server, tokens: &Value, slug: &str) -> Response {

@@ -97,7 +97,6 @@ pub(crate) struct AuthorizationInput {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct AuthorizationDetails {
     pub client_name: String,
-    pub default_agent_name: String,
     pub oauth_client_id: Uuid,
 }
 
@@ -287,8 +286,7 @@ async fn client_details<C: ConnectionTrait>(
         return Err(AuthorizationError::InvalidParameter("redirect_uri"));
     }
     Ok(AuthorizationDetails::builder()
-        .client_name(client.client_name.clone())
-        .default_agent_name(client.client_name)
+        .client_name(client.client_name)
         .oauth_client_id(client.id)
         .build())
 }
@@ -332,7 +330,7 @@ fn loopback_parts(uri: &str) -> Option<(&str, &str, &str)> {
 fn chosen_agent_name(details: AuthorizationDetails) -> Result<String, AuthorizationError> {
     let name = {
         let default = details
-            .default_agent_name
+            .client_name
             .trim()
             .chars()
             .take(AGENT_NAME_MAX_CHARACTERS)

@@ -10,13 +10,11 @@ use tokio::task::JoinHandle;
 use tower::ServiceExt;
 use url::Url;
 
-use crate::helpers::{Fixture, users_file_builder, write_users_file};
+use crate::helpers::{Fixture, sign_in_config, users_file_builder, write_users_file};
 use crate::release::{CORE_SURFACES, DEFAULT_OFF_SURFACES};
 use crate::web_proxy::serve;
 
 type Reply = (StatusCode, HeaderMap, Bytes);
-
-use crate::helpers::sign_in_config;
 
 #[tokio::test]
 async fn same_paths_under_one_two_and_three_hosts() {

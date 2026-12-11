@@ -46,7 +46,7 @@ use uuid::Uuid;
 
 use crate::auth_boundary::{
     SESSION_DEVICE, credential_body, credential_request, credential_request_with_device,
-    mounted_body, mounted_request,
+    mounted_body, mounted_request, mounted_request_at,
 };
 
 pub type ListenerAddresses = (Option<SocketAddr>, SocketAddr, Option<SocketAddr>);
@@ -211,17 +211,26 @@ pub async fn cli_credentials(auth: &AuthState, username: &str) -> Result<Value> 
             "device_code":codes["device_code"]}), None)).await?, StatusCode::OK).await
 }
 
-pub async fn network_cli_credentials(public: SocketAddr, internal: SocketAddr) -> Value {
+pub async fn network_cli_credentials(
+    public: SocketAddr,
+    internal: SocketAddr,
+    api_base: &str,
+) -> Value {
     let session = mounted_body(&mounted_request(internal, ("POST", "/v1/me/sessions", None,
         &format!("Content-Type: application/json\r\nLorebay-Device: {SESSION_DEVICE}\r\nLorebay-Client-Address: 127.0.0.1\r\n"),
         r#"{"method":"password","login":"alice","password":"test-password"}"#)).await, 201);
+    let api = url::Url::parse(api_base).unwrap();
+    let authority = &api[url::Position::BeforeHost..url::Position::AfterPort];
+    let device_path = format!("{}/oauth/device", api.path().trim_end_matches('/'));
+    let token_path = format!("{}/oauth/token", api.path().trim_end_matches('/'));
     let form_header = "Content-Type: application/x-www-form-urlencoded\r\n";
     let codes = mounted_body(
-        &mounted_request(
+        &mounted_request_at(
             public,
+            authority,
             (
                 "POST",
-                "/api/oauth/device",
+                &device_path,
                 None,
                 form_header,
                 "client_id=lorebay-cli",
@@ -252,9 +261,10 @@ pub async fn network_cli_credentials(public: SocketAddr, internal: SocketAddr) -
         codes["device_code"].as_str().unwrap()
     );
     mounted_body(
-        &mounted_request(
+        &mounted_request_at(
             public,
-            ("POST", "/api/oauth/token", None, form_header, &form),
+            authority,
+            ("POST", &token_path, None, form_header, &form),
         )
         .await,
         200,

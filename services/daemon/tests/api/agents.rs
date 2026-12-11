@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 use url::Url;
 
+use crate::authorization::read_request;
 use crate::helpers::{
     AuthorizedAgent, REDIRECT_URI, Server, Settings, TEST_PASSWORD, TEST_TIMEOUT, agent_path,
     agents_path, assert_problem, authorize_for_client, list_page, list_response, login, two_people,
@@ -432,8 +433,6 @@ async fn call_web_api_fails_when_agent_account_was_removed() {
     .await;
     server.stop().await;
 }
-
-use crate::authorization::read_request;
 
 const PKCE_CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 
