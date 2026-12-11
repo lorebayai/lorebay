@@ -5,9 +5,10 @@ use lorebay_core::{
     Caller, KnowledgeChanges, KnowledgeEntry, KnowledgeError, KnowledgeInputError, KnowledgeTarget,
     LibraryState, NewKnowledgeEntry, PageOptions, PersonRequest, PersonRequestContent,
     PersonRequestError, PersonRequestFilters, PersonRequestRevision, PersonRequestSource,
-    SubmittedPersonRequest, TaskTarget, VersionedKnowledgeTarget, WriteOperation,
-    approve_person_request, change_knowledge_entry, create_knowledge_entry, list_person_requests,
-    read_knowledge_entry, read_person_request, revise_person_request, submit_person_request,
+    SubmittedPersonRequest, TaskTarget, VersionedKnowledgeTarget, WaitingRequestFilters,
+    WriteOperation, approve_person_request, change_knowledge_entry, count_waiting_requests,
+    create_knowledge_entry, list_person_requests, list_waiting_requests, read_knowledge_entry,
+    read_person_request, revise_person_request, submit_person_request,
 };
 use tokio::sync::{Barrier, mpsc};
 
@@ -192,6 +193,7 @@ async fn submit(
                 PersonRequestSource::Space(SPACE),
                 PersonRequestContent::Create(NewKnowledgeEntry::new(
                     name.to_owned(),
+                    None,
                     "Summary".to_owned(),
                     "Proposed".to_owned(),
                 )?),
@@ -219,6 +221,7 @@ async fn prepare_change(
 ) -> Result<String, PersonRequestError> {
     let input = NewKnowledgeEntry::new(
         "Guide".to_owned(),
+        None,
         "Initial".to_owned(),
         "Initial".to_owned(),
     )?;
@@ -227,7 +230,12 @@ async fn prepare_change(
         .await?;
     let content = PersonRequestContent::Change(
         target()?,
-        KnowledgeChanges::new(None, None, Some("Proposed".to_owned()))?,
+        KnowledgeChanges::new(
+            None,
+            lorebay_core::DisplayNameChange::Keep,
+            None,
+            Some("Proposed".to_owned()),
+        )?,
     );
     let submitted = state
         .run_write(async |write| {
@@ -240,6 +248,7 @@ async fn prepare_change(
 async fn change(state: &LibraryState, caller: &Caller) -> Result<KnowledgeEntry, KnowledgeError> {
     let changes = KnowledgeChanges::new(
         None,
+        lorebay_core::DisplayNameChange::Keep,
         Some("Concurrent".to_owned()),
         Some("Intervening".to_owned()),
     )?;
@@ -264,6 +273,7 @@ async fn submit_agent(
 ) -> Result<SubmittedPersonRequest, PersonRequestError> {
     let content = PersonRequestContent::Create(NewKnowledgeEntry::new(
         "Second".to_owned(),
+        None,
         "Summary".to_owned(),
         "Proposed".to_owned(),
     )?);
@@ -332,6 +342,7 @@ async fn repeated_deletion(fixture: &Fixture) {
     )
     .await
     .unwrap();
+    assert_waiting_counts(fixture).await.unwrap();
     let reported = Records::default();
     super::report_task(
         &fixture.recording_state(&reported),
@@ -474,3 +485,56 @@ mod writes;
     reason = "integration race assertions fail on missing public outcomes"
 )]
 mod races;
+
+async fn assert_waiting_counts(fixture: &Fixture) -> Result<(), PersonRequestError> {
+    let counts = count_waiting_requests(&fixture.state, &fixture.person).await?;
+    let waiting = list_waiting_requests(
+        &fixture.state,
+        &fixture.person,
+        PageOptions::new(None, None)?,
+        WaitingRequestFilters::default(),
+        Some("UTC"),
+    )
+    .await?;
+    assert_eq!(waiting.counts.as_ref(), Some(&counts));
+    let head = waiting
+        .head
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("Missing waiting head"))?;
+    assert_eq!(head.total, counts.values().sum::<u64>());
+    assert!(head.total > 0);
+    let also_decide = list_waiting_requests(
+        &fixture.state,
+        &fixture.person,
+        PageOptions::new(None, None)?,
+        WaitingRequestFilters {
+            view: lorebay_core::WaitingRequestView::AlsoDecide,
+            ..WaitingRequestFilters::default()
+        },
+        Some("UTC"),
+    )
+    .await?;
+    assert!(also_decide.head.is_none());
+    assert!(also_decide.also_decide.is_none());
+    assert!(also_decide.also_decide_count.is_none());
+    assert!(also_decide.resolved.is_none());
+    assert!(also_decide.counts.is_none());
+    let encoded = serde_json::to_value(&also_decide).map_err(anyhow::Error::from)?;
+    for field in [
+        "head",
+        "also_decide",
+        "also_decide_count",
+        "resolved",
+        "counts",
+    ] {
+        assert!(encoded.get(field).is_none(), "{field}");
+    }
+    assert_eq!(
+        count_waiting_requests(&fixture.state, &fixture.agent)
+            .await
+            .err()
+            .map(|error| error.code()),
+        Some("caller.person_only")
+    );
+    Ok(())
+}

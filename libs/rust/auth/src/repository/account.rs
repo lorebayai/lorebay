@@ -1,7 +1,7 @@
-use sea_orm::sea_query::LockType;
+use sea_orm::sea_query::{JoinType, LockType};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
-    QuerySelect, Set, Unchanged,
+    QuerySelect, RelationTrait, Set, Unchanged,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -15,6 +15,20 @@ pub(crate) struct AccountRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> AccountRepository<'_, C> {
+    pub async fn person_time_zone(&self, person: &str) -> Result<Option<String>, DbErr> {
+        use crate::entity::account_person;
+        let Some(person) = super::super::domain::stored::stored_id(person) else {
+            return Ok(None);
+        };
+        account_person::Entity::find()
+            .select_only()
+            .column(Column::TimeZone)
+            .join(JoinType::InnerJoin, account_person::Relation::Account.def())
+            .filter(account_person::Column::PersonId.eq(person))
+            .into_tuple::<String>()
+            .one(self.connection)
+            .await
+    }
     pub async fn by_id(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
         Entity::find_by_id(id).one(self.connection).await
     }

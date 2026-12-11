@@ -1,5 +1,8 @@
-use axum::extract::State;
+use std::collections::BTreeMap;
+
+use axum::extract::{Request, State};
 use axum::http::StatusCode;
+use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use lorebay_core::{
@@ -7,8 +10,10 @@ use lorebay_core::{
     PersonRequestAction, PersonRequestContent, PersonRequestEntry, PersonRequestFilters,
     PersonRequestListItem, PersonRequestPerson, PersonRequestRejection, PersonRequestRevision,
     PersonRequestSource, PersonRequestStatus, RequestAssignment, RevisedPersonRequest,
-    SubmittedPersonRequest, TaskTarget, approve_person_request, list_person_requests,
-    read_person_request, reject_person_request, revise_person_request, submit_person_requests,
+    SubmittedPersonRequest, TaskTarget, WaitingRequestFilters, WaitingRequestOrder,
+    WaitingRequestView, WaitingRequestsPage, approve_person_request, list_person_requests,
+    list_waiting_requests, read_person_request, read_person_request_in_namespace,
+    reject_person_request, revise_person_request, submit_person_requests,
 };
 use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_problem::ProblemDocument;
@@ -19,10 +24,13 @@ use utoipa::{IntoParams, ToSchema};
 
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
-use crate::knowledge::{KNOWLEDGE_BODY_MAX_BYTES, present_string};
+use crate::knowledge::{
+    KNOWLEDGE_BODY_MAX_BYTES, method_refusal, present_nullable_string, present_string,
+};
 use crate::pagination::{api_page, page_options};
 use crate::problems::ApiProblem;
 use crate::spaces::SpacePath;
+use crate::tasks::TaskSpaceResponse;
 use crate::times::{api_time, optional_time};
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
@@ -32,13 +40,15 @@ pub(crate) struct ProposalRequest {
     action: String,
     #[serde(default, deserialize_with = "present_string")]
     #[schema(nullable = false)]
-    target_name: Option<String>,
+    target_path: Option<String>,
     #[serde(default, deserialize_with = "present_string")]
     #[schema(nullable = false)]
     target_key: Option<String>,
     #[serde(default, deserialize_with = "present_string")]
     #[schema(nullable = false)]
-    name: Option<String>,
+    path: Option<String>,
+    #[serde(default, deserialize_with = "present_nullable_string")]
+    name: Option<Option<String>>,
     #[serde(default, deserialize_with = "present_string")]
     #[schema(nullable = false)]
     summary: Option<String>,
@@ -103,7 +113,9 @@ pub(crate) struct ReviseRequest {
     proposal_id: String,
     #[serde(default, deserialize_with = "present_string")]
     #[schema(nullable = false)]
-    name: Option<String>,
+    path: Option<String>,
+    #[serde(default, deserialize_with = "present_nullable_string")]
+    name: Option<Option<String>>,
     #[serde(default, deserialize_with = "present_string")]
     #[schema(nullable = false)]
     summary: Option<String>,
@@ -135,6 +147,7 @@ pub(crate) struct PersonRequestEntryResponse {
     kind: String,
     id: String,
     key: String,
+    path: String,
     title: String,
     #[schema(required = true)]
     version: Option<i64>,
@@ -179,6 +192,9 @@ pub(crate) struct KnowledgeProposalResponse {
     outdated: Option<bool>,
     #[schema(required = true)]
     new_name: Option<String>,
+    clear_name: bool,
+    #[schema(required = true)]
+    new_path: Option<String>,
     #[schema(required = true)]
     new_summary: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -187,6 +203,8 @@ pub(crate) struct KnowledgeProposalResponse {
     base_version: Option<i64>,
     #[schema(required = true)]
     base_name: Option<String>,
+    #[schema(required = true)]
+    base_path: Option<String>,
     #[schema(required = true)]
     decided_by: Option<String>,
     #[schema(required = true)]
@@ -200,6 +218,14 @@ pub(crate) struct KnowledgeProposalResponse {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct PersonRequestListItemResponse {
+    kind: String,
+    verb: String,
+    space: TaskSpaceResponse,
+    blocking: bool,
+    #[schema(required = true)]
+    agent_open_count: Option<i64>,
+    #[schema(required = true)]
+    task: Option<RequestTaskResponse>,
     id: String,
     key: String,
     status: ApiPersonRequestStatus,
@@ -250,6 +276,82 @@ pub(crate) struct RevisedResponse {
     was_outdated: bool,
 }
 
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct RequestTaskResponse {
+    task_id: String,
+    key: String,
+}
+
+#[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
+#[into_params(parameter_in = Query)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct WaitingQuery {
+    view: Option<String>,
+    space: Option<String>,
+    kind: Option<String>,
+    agent: Option<String>,
+    order: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct NamespaceRequestPath {
+    request: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct WaitingVerbResponse {
+    answer: u64,
+    approve: u64,
+    review: u64,
+    decide: u64,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct WaitingHeadResponse {
+    total: u64,
+    blocking: u64,
+    #[schema(required = true)]
+    oldest_asked_at: Option<ApiTime>,
+    by_verb: WaitingVerbResponse,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct ResolvedWaitingResponse {
+    #[serde(flatten)]
+    request: PersonRequestListItemResponse,
+    decided_by: String,
+    decided_at: ApiTime,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct WaitingResponse {
+    server_time: ApiTime,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    head: Option<WaitingHeadResponse>,
+    items: Vec<PersonRequestListItemResponse>,
+    #[schema(required = true)]
+    next_cursor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    also_decide: Option<Vec<PersonRequestListItemResponse>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    also_decide_count: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    resolved: Option<Vec<ResolvedWaitingResponse>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    counts: Option<BTreeMap<String, u64>>,
+}
+
 impl From<PersonRequestAction> for ApiPersonRequestAction {
     fn from(action: PersonRequestAction) -> Self {
         match action {
@@ -277,6 +379,7 @@ impl From<PersonRequestEntry> for PersonRequestEntryResponse {
             kind: entry.kind,
             id: entry.id,
             key: entry.key,
+            path: entry.path,
             title: entry.title,
             version: entry.version,
         }
@@ -317,10 +420,13 @@ impl TryFrom<KnowledgeProposal> for KnowledgeProposalResponse {
             revised_at: optional_time(proposal.revised_at)?,
             outdated: proposal.outdated,
             new_name: proposal.new_name,
+            clear_name: proposal.clear_name,
+            new_path: proposal.new_path,
             new_summary: proposal.new_summary,
             new_content: proposal.new_content,
             base_version: proposal.base_version,
             base_name: proposal.base_name,
+            base_path: proposal.base_path,
             decided_by: proposal.decided_by,
             decided_at: optional_time(proposal.decided_at)?,
             reject_reason: proposal.reject_reason,
@@ -337,26 +443,34 @@ impl TryFrom<ProposalRequest> for PersonRequestContent {
         Ok(match value.action.as_str() {
             "create" => {
                 refuse_fields(&[
-                    ("target_name", &value.target_name),
+                    ("target_path", &value.target_path),
                     ("target_key", &value.target_key),
                 ])?;
                 Self::Create(NewKnowledgeEntry::new(
-                    required("name", value.name)?,
+                    required("path", value.path)?,
+                    value.name.flatten(),
                     required("summary", value.summary)?,
                     required("content", value.content)?,
                 )?)
             }
             "change" => Self::Change(
-                KnowledgeTarget::new(value.target_name, value.target_key)?,
-                KnowledgeChanges::new(value.name, value.summary, value.content)?,
+                KnowledgeTarget::new(value.target_path, value.target_key)?,
+                KnowledgeChanges::new(value.path, value.name.into(), value.summary, value.content)?,
             ),
             "delete" => {
+                if value.name.is_some() {
+                    return Err(ApiProblem::invalid(
+                        "name",
+                        "invalid",
+                        "`name` is not accepted.",
+                    ));
+                }
                 refuse_fields(&[
-                    ("name", &value.name),
+                    ("path", &value.path),
                     ("summary", &value.summary),
                     ("content", &value.content),
                 ])?;
-                Self::Delete(KnowledgeTarget::new(value.target_name, value.target_key)?)
+                Self::Delete(KnowledgeTarget::new(value.target_path, value.target_key)?)
             }
             _ => {
                 return Err(ApiProblem::invalid(
@@ -393,6 +507,15 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
     type Error = ApiProblem;
     fn try_from(item: PersonRequestListItem) -> Result<Self, Self::Error> {
         Ok(Self {
+            kind: item.kind,
+            verb: item.verb,
+            space: item.space.into(),
+            blocking: item.blocking,
+            agent_open_count: item.agent_open_count,
+            task: item.task.map(|task| RequestTaskResponse {
+                task_id: task.task_id,
+                key: task.key,
+            }),
             id: item.id,
             key: item.key,
             status: item.status.into(),
@@ -442,6 +565,95 @@ impl TryFrom<RevisedPersonRequest> for RevisedResponse {
             request: revised.person_request.try_into()?,
             proposal_id: revised.proposal_id,
             was_outdated: revised.was_outdated,
+        })
+    }
+}
+
+impl TryFrom<WaitingQuery> for WaitingRequestFilters {
+    type Error = ApiProblem;
+    fn try_from(query: WaitingQuery) -> Result<Self, Self::Error> {
+        let view = match query.view.as_deref().unwrap_or("waiting") {
+            "waiting" => WaitingRequestView::Waiting,
+            "also_decide" => WaitingRequestView::AlsoDecide,
+            _ => {
+                return Err(ApiProblem::invalid(
+                    "view",
+                    "invalid",
+                    "Send `waiting` or `also_decide`.",
+                ));
+            }
+        };
+        let order = match query.order.as_deref().unwrap_or("due") {
+            "due" => WaitingRequestOrder::Due,
+            "oldest" => WaitingRequestOrder::Oldest,
+            "space" => WaitingRequestOrder::Space,
+            "kind" => WaitingRequestOrder::Kind,
+            _ => {
+                return Err(ApiProblem::invalid(
+                    "order",
+                    "invalid",
+                    "Send `due`, `oldest`, `space` or `kind`.",
+                ));
+            }
+        };
+        Ok(Self {
+            view,
+            order,
+            space: query.space,
+            kind: query.kind,
+            agent: query.agent,
+        })
+    }
+}
+
+impl TryFrom<WaitingRequestsPage> for WaitingResponse {
+    type Error = ApiProblem;
+    fn try_from(page: WaitingRequestsPage) -> Result<Self, Self::Error> {
+        Ok(Self {
+            server_time: api_time(page.server_time)?,
+            head: page
+                .head
+                .map(|head| {
+                    Ok::<_, ApiProblem>(WaitingHeadResponse {
+                        total: head.total,
+                        blocking: head.blocking,
+                        oldest_asked_at: optional_time(head.oldest_asked_at)?,
+                        by_verb: WaitingVerbResponse {
+                            answer: head.by_verb.answer,
+                            approve: head.by_verb.approve,
+                            review: head.by_verb.review,
+                            decide: head.by_verb.decide,
+                        },
+                    })
+                })
+                .transpose()?,
+            items: page
+                .items
+                .into_iter()
+                .map(TryInto::try_into)
+                .collect::<Result<_, _>>()?,
+            next_cursor: page.next_cursor,
+            also_decide: page
+                .also_decide
+                .map(|items| items.into_iter().map(TryInto::try_into).collect())
+                .transpose()?,
+            also_decide_count: page.also_decide_count,
+            resolved: page
+                .resolved
+                .map(|items| {
+                    items
+                        .into_iter()
+                        .map(|item| {
+                            Ok::<_, ApiProblem>(ResolvedWaitingResponse {
+                                request: item.request.try_into()?,
+                                decided_by: item.decided_by,
+                                decided_at: api_time(item.decided_at)?,
+                            })
+                        })
+                        .collect::<Result<_, _>>()
+                })
+                .transpose()?,
+            counts: page.counts,
         })
     }
 }
@@ -608,16 +820,20 @@ pub(crate) async fn revise<S: WebApiState>(
     ApiPath(path): ApiPath<RequestPath>,
     ApiJson(request): ApiJson<ReviseRequest, KNOWLEDGE_BODY_MAX_BYTES>,
 ) -> Result<(StatusCode, Json<RevisedResponse>), ApiProblem> {
-    let changes =
-        if request.name.is_none() && request.summary.is_none() && request.content.is_none() {
-            None
-        } else {
-            Some(KnowledgeChanges::new(
-                request.name,
-                request.summary,
-                request.content,
-            )?)
-        };
+    let changes = if request.path.is_none()
+        && request.name.is_none()
+        && request.summary.is_none()
+        && request.content.is_none()
+    {
+        None
+    } else {
+        Some(KnowledgeChanges::new(
+            request.path,
+            request.name.into(),
+            request.summary,
+            request.content,
+        )?)
+    };
     let revised = state
         .library()
         .run_write(async |write| {
@@ -727,8 +943,95 @@ pub(crate) async fn decline<S: WebApiState>(
     Ok(Json(declined.try_into()?))
 }
 
+#[utoipa::path(
+    get,
+    path = "/v1/namespaces/{namespace}/requests",
+    operation_id = "list_waiting_requests",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        PageQuery,
+        WaitingQuery,
+    ),
+    responses(
+        (status = 200, body = WaitingResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended. Caller verification returns type, title, status, code, and errors.", body = Object, content_type = "application/problem+json"),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+    )
+)]
+pub(crate) async fn list_namespace<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    page: PageQuery,
+    ApiQuery(query): ApiQuery<WaitingQuery>,
+) -> Result<Json<WaitingResponse>, ApiProblem> {
+    caller.person()?;
+    let filters: WaitingRequestFilters = query.try_into()?;
+    let zone = if filters.view == WaitingRequestView::Waiting {
+        state
+            .caller_time_zone(caller.person_id())
+            .await
+            .map_err(|error| ApiProblem::internal(error.as_ref()))?
+    } else {
+        None
+    };
+    let page = list_waiting_requests(
+        state.library(),
+        &caller,
+        page_options(&page),
+        filters,
+        zone.as_deref(),
+    )
+    .await?;
+    Ok(Json(page.try_into()?))
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/namespaces/{namespace}/requests/{request}",
+    operation_id = "get_namespace_request",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("request" = String, Path, description = "The request's key or ID"),
+    ),
+    responses(
+        (status = 200, body = PersonRequestResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended. Caller verification returns type, title, status, code, and errors.", body = Object, content_type = "application/problem+json"),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "A refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+    )
+)]
+pub(crate) async fn read_namespace<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<NamespaceRequestPath>,
+) -> Result<Json<PersonRequestResponse>, ApiProblem> {
+    Ok(Json(
+        read_person_request_in_namespace(state.library(), &caller, &path.request)
+            .await?
+            .try_into()?,
+    ))
+}
+
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {
     Router::new()
+        .route("/namespaces/{namespace}/requests", get(list_namespace::<S>))
+        .route(
+            "/namespaces/{namespace}/requests/{request}",
+            get(read_namespace::<S>),
+        )
         .route(
             "/namespaces/{namespace}/spaces/{space}/requests",
             get(list::<S>),
@@ -743,15 +1046,15 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
         )
         .route(
             "/namespaces/{namespace}/spaces/{space}/knowledge/propose",
-            post(submit::<S>),
+            post(submit::<S>).fallback(static_method_refusal),
         )
         .route(
             "/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/approve",
-            post(approve::<S>),
+            post(approve::<S>).fallback(static_method_refusal),
         )
         .route(
             "/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/decline",
-            post(decline::<S>),
+            post(decline::<S>).fallback(static_method_refusal),
         )
 }
 
@@ -774,4 +1077,8 @@ fn refuse_fields(fields: &[(&str, &Option<String>)]) -> Result<(), ApiProblem> {
         ));
     }
     Ok(())
+}
+
+async fn static_method_refusal(request: Request) -> Response {
+    method_refusal(request.uri().path(), request.method(), "POST")
 }

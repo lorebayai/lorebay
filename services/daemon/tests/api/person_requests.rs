@@ -14,16 +14,21 @@ use helpers::*;
 mod batches;
 pub(crate) mod helpers;
 mod revisions;
+mod waiting;
 
 #[tokio::test]
 async fn submit_person_request_returns_pending_person_request_with_key() {
     let (server, owner) = setup().await;
     let person_request = submit(&server, &owner, creation("Guide")).await;
+    assert_eq!(person_request["kind"], "proposal");
+    assert_eq!(person_request["verb"], "review");
+    assert_eq!(person_request["blocking"], false);
+    assert_eq!(person_request.get("agent_open_count"), Some(&Value::Null));
     assert_eq!(person_request["key"], request_key(1));
     assert_eq!(person_request["proposals"][0]["action"], "create");
     assert_eq!(person_request["status"], "pending");
     assert_eq!(person_request["requested_by"], "alice");
-    assert_eq!(person_request["proposals"][0]["new_name"], "Guide");
+    assert_eq!(person_request["proposals"][0]["new_path"], "Guide");
     assert_eq!(person_request["proposals"][0]["new_summary"], "Summary");
     assert_eq!(person_request["proposals"][0]["new_content"], "Content");
     assert_eq!(person_request["from_task_key"], Value::Null);
@@ -36,7 +41,7 @@ async fn submit_person_request_returns_pending_person_request_with_key() {
         request_key(2)
     );
     for target in [
-        json!({"action":"delete","target_name":"Missing"}),
+        json!({"action":"delete","target_path":"Missing"}),
         json!({"action":"delete","target_key":knowledge_key(99)}),
     ] {
         assert_problem(
@@ -60,6 +65,10 @@ async fn submit_person_request_records_source_task_when_agent_submits() {
     let result = submit_from_task(&server, &agent, &task).await;
     assert_eq!(result["task_title"], "Improve guide");
     assert_eq!(result["from_task_key"], task["key"]);
+    assert_eq!(
+        result["task"],
+        json!({"task_id":task["task_id"],"key":task["key"]})
+    );
     assert_eq!(result["requester_agent_name"], "Writer");
     assert_eq!(result["requested_by"], "alice");
     let mut expected = result;
@@ -161,11 +170,11 @@ async fn submit_person_request_fails_when_change_carries_no_field() {
     seed(&server, &owner, "Guide").await;
     for body in [
         json!({"action":"change","target_key":knowledge_key(1)}),
-        json!({"action":"change","target_name":"Guide","target_key":knowledge_key(1),"content":"New"}),
-        json!({"action":"delete","target_name":"Guide","content":"Forbidden"}),
-        json!({"action":"create","name":"a/../b","summary":"Summary","content":"Body"}),
-        json!({"action":"create","name":"Guide","summary":"s".repeat(501),"content":"Body"}),
-        json!({"action":"create","name":"Guide","summary":"Summary","content":"a".repeat(1024*1024+1)}),
+        json!({"action":"change","target_path":"Guide","target_key":knowledge_key(1),"content":"New"}),
+        json!({"action":"delete","target_path":"Guide","content":"Forbidden"}),
+        json!({"action":"create","path":"a/../b","summary":"Summary","content":"Body"}),
+        json!({"action":"create","path":"Guide","summary":"s".repeat(501),"content":"Body"}),
+        json!({"action":"create","path":"Guide","summary":"Summary","content":"a".repeat(1024*1024+1)}),
     ] {
         assert_problem(
             request(&server, &owner, Method::POST, &submit_path(), batch(body)).await,
@@ -176,7 +185,7 @@ async fn submit_person_request_fails_when_change_carries_no_field() {
     }
     for body in [
         json!({"action":"change","target_key":knowledge_key(1),"content":null}),
-        json!({"action":"change","target_name":null,"target_key":null,"name":"Other"}),
+        json!({"action":"change","target_path":null,"target_key":null,"path":"Other"}),
     ] {
         assert_problem(
             request(&server, &owner, Method::POST, &submit_path(), batch(body)).await,
@@ -330,14 +339,14 @@ async fn assert_resolved_requests(server: &Server, owner: &Value) {
 async fn list_person_requests_shows_target_and_proposed_summary() {
     let (server, owner) = setup().await;
     let guide = seed(&server, &owner, "Guide").await;
-    submit(&server,&owner,json!({"action":"change","target_name":"guide","name":"Renamed","summary":"Proposed summary"})).await;
+    submit(&server,&owner,json!({"action":"change","target_path":"guide","path":"Renamed","summary":"Proposed summary"})).await;
     let page = list_page(&server, &owner, &requests_path(), &[]).await;
     let row = &page["items"][0];
     assert_eq!(
         row["target"],
-        json!({"kind":"entry","id":guide["id"],"key":knowledge_key(1),"title":"Guide","version":guide["version"]})
+        json!({"kind":"entry","id":guide["id"],"key":knowledge_key(1),"path":"Guide","title":"Guide","version":guide["version"]})
     );
-    assert_eq!(row["proposals"][0]["new_name"], "Renamed");
+    assert_eq!(row["proposals"][0]["new_path"], "Renamed");
     assert_eq!(row["proposals"][0]["new_summary"], "Proposed summary");
     assert_eq!(row["requested_by"], "alice");
     assert!(row.get("new_content").is_none());
@@ -417,7 +426,7 @@ async fn submit_person_request_accepts_content_at_size_limit() {
     {
         for action in ["create", "change"] {
             let target = if action == "change" {
-                format!(",\"target_name\":\"{}\"", "\\ud83d\\ude80".repeat(200))
+                format!(",\"target_path\":\"{}\"", "\\ud83d\\ude80".repeat(200))
             } else {
                 String::new()
             };
@@ -429,7 +438,7 @@ async fn submit_person_request_accepts_content_at_size_limit() {
                 "\\ud83d\\ude82"
             };
             let body = format!(
-                "{{\"proposals\":[{{\"action\":\"{action}\",\"name\":\"{}\",\"summary\":\"{}\",\"content\":\"{}\"{target}}}]{source}}}",
+                "{{\"proposals\":[{{\"action\":\"{action}\",\"path\":\"{}\",\"summary\":\"{}\",\"content\":\"{}\"{target}}}]{source}}}",
                 name.repeat(200),
                 "\\ud83d\\ude80".repeat(500),
                 "\\u0061".repeat(1024 * 1024)
@@ -524,7 +533,7 @@ async fn pending_create_reserves_name_until_declined() {
             &owner,
             Method::POST,
             &knowledge_path(),
-            json!({"name":"GUIDE","summary":"Summary","content":"Content"}),
+            json!({"path":"GUIDE","summary":"Summary","content":"Content"}),
         )
         .await,
         StatusCode::CONFLICT,
@@ -566,7 +575,7 @@ async fn approve_person_request_creates_entry_that_agents_can_read() {
     let guide = entry(&server, &owner, &knowledge_key(1)).await;
     assert_eq!(
         approved["target"],
-        json!({"kind":"entry","id":guide["id"],"key":knowledge_key(1),"title":"Guide","version":guide["version"]})
+        json!({"kind":"entry","id":guide["id"],"key":knowledge_key(1),"path":"Guide","title":"Guide","version":guide["version"]})
     );
     assert_eq!(
         entry(&server, &agent, &knowledge_key(1)).await["content"],
@@ -726,7 +735,7 @@ async fn approve_person_request_fails_when_rename_target_belongs_to_another_entr
     submit(
         &server,
         &owner,
-        json!({"action":"change","target_name":"guide","name":"OTHER","content":"Must not apply"}),
+        json!({"action":"change","target_path":"guide","path":"OTHER","content":"Must not apply"}),
     )
     .await;
     for deleted in [false, true] {
@@ -957,7 +966,7 @@ async fn approve_person_request_applies_reconciled_content_after_revision() {
     submit(
         &server,
         &owner,
-        json!({"action":"change","target_name":"guide","content":"Proposed content"}),
+        json!({"action":"change","target_path":"guide","content":"Proposed content"}),
     )
     .await;
     change_entry(
@@ -1043,13 +1052,13 @@ async fn approve_person_request_restores_deleted_entry_with_person_request_conte
     let person_request = submit(
         &server,
         &owner,
-        json!({"action":"change","target_name":"guide","name":"docs/Guide"}),
+        json!({"action":"change","target_path":"guide","path":"docs/Guide"}),
     )
     .await;
     assert_eq!(person_request["proposals"][0]["base_version"], 4);
     approve(&server, &owner, &request_key(2)).await;
     let renamed = entry(&server, &agent, &knowledge_key(1)).await;
-    assert_eq!(renamed["name"], "docs/Guide");
+    assert_eq!(renamed["path"], "docs/Guide");
     assert_eq!(renamed["content"], "Restored content");
     assert_eq!(renamed["summary"], "Summary");
     let history = versions(&server, &owner, &knowledge_key(1)).await;
@@ -1101,12 +1110,12 @@ async fn approve_person_request_renames_entry_without_version() {
     submit(
         &server,
         &owner,
-        json!({"action":"change","target_name":"Guide","name":"docs/Guide"}),
+        json!({"action":"change","target_path":"Guide","path":"docs/Guide"}),
     )
     .await;
     approve(&server, &owner, &request_key(1)).await;
     let renamed = entry(&server, &owner, &knowledge_key(1)).await;
-    assert_eq!(renamed["name"], "docs/Guide");
+    assert_eq!(renamed["path"], "docs/Guide");
     for field in [
         "key",
         "version",
@@ -1170,7 +1179,7 @@ async fn approve_person_request_deletes_entry_when_action_is_delete() {
     let second = submit(
         &server,
         &owner,
-        json!({"action":"delete","target_name":"guide"}),
+        json!({"action":"delete","target_path":"guide"}),
     )
     .await;
     assert_eq!(second["proposals"][0]["base_version"], 2);

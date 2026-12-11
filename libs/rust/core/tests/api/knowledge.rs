@@ -185,7 +185,12 @@ async fn create(
                 write,
                 caller,
                 SPACE,
-                NewKnowledgeEntry::new(name.to_owned(), summary.to_owned(), content.to_owned())?,
+                NewKnowledgeEntry::new(
+                    name.to_owned(),
+                    None,
+                    summary.to_owned(),
+                    content.to_owned(),
+                )?,
             )
             .await
         })
@@ -199,8 +204,12 @@ async fn change(
     summary: Option<&str>,
     version: i64,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
-    let changes =
-        KnowledgeChanges::new(None, summary.map(str::to_owned), content.map(str::to_owned))?;
+    let changes = KnowledgeChanges::new(
+        None,
+        lorebay_core::DisplayNameChange::Keep,
+        summary.map(str::to_owned),
+        content.map(str::to_owned),
+    )?;
     state
         .run_write(async |write| {
             change_knowledge_entry(

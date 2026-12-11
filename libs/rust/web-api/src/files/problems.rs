@@ -14,6 +14,11 @@ impl From<AgentFileError> for ApiProblem {
             error => error,
         };
         let (status, exit_code, detail) = match &error {
+            AgentFileError::InvalidCursor => return lorebay_http::invalid_cursor().into(),
+            AgentFileError::InvalidPageSize(_) => return lorebay_http::invalid_limit().into(),
+            AgentFileError::InvalidFilter(field) => {
+                return Self::invalid(field, "invalid", error.to_string());
+            }
             AgentFileError::FileTooLarge | AgentFileError::PartMisaligned => {
                 (422, 2, error.to_string())
             }

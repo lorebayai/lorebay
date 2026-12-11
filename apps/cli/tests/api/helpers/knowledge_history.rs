@@ -263,6 +263,7 @@ pub async fn assert_key_history(server: &Server, space: &str) {
 }
 
 pub fn assert_rollback_content(restored: &Value, original: &Value, name: &str, version: i64) {
+    assert_eq!(restored["path"], original["path"]);
     assert_eq!(restored["name"], name);
     assert_eq!(restored["key"], original["key"]);
     assert_eq!(restored["version"], version);

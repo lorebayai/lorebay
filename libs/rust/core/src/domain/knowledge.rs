@@ -21,6 +21,12 @@ use super::{
     VersionedKnowledgeTarget,
 };
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum KnowledgeTargetMatch {
+    Primary,
+    Secondary,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum KnowledgeVersionKind {
@@ -33,6 +39,7 @@ pub enum KnowledgeVersionKind {
 pub struct KnowledgeEntry {
     pub id: String,
     pub key: String,
+    pub path: String,
     pub name: String,
     pub version: Option<i64>,
     pub kind: Option<KnowledgeVersionKind>,
@@ -76,8 +83,15 @@ pub async fn create_knowledge_entry(
         )
         .await??;
     let space_id = direct_space(write, caller, space).await?;
-    ensure_name_available(write.transaction(), &space_id, &input.name, None).await?;
-    let entry = insert_entry(write.transaction(), &space_id, &input.name, Some(1)).await?;
+    ensure_path_available(write.transaction(), &space_id, &input.path, None).await?;
+    let entry = insert_entry(
+        write.transaction(),
+        &space_id,
+        &input.path,
+        input.display_name,
+        Some(1),
+    )
+    .await?;
     let version = append_version(
         write.transaction(),
         caller,
@@ -114,14 +128,8 @@ pub async fn change_knowledge_entry(
     let space_id = direct_space(write, caller, space).await?;
     let entry = locked_entry(write.transaction(), &space_id, &target.target).await?;
     check_version(&entry, target.version)?;
-    if let Some(name) = &changes.name {
-        ensure_name_available(
-            write.transaction(),
-            &space_id,
-            name,
-            Some(&entry.id.to_string()),
-        )
-        .await?;
+    if changes.path.is_some() {
+        return Err(KnowledgeInputError::PathChange.into());
     }
     let entry = apply_changes(write.transaction(), caller, entry, changes, None).await?;
     let version = latest(write.transaction(), &entry).await?;
@@ -213,8 +221,9 @@ pub async fn read_knowledge_entry_by_id(
                     .await?
                     .ok_or(KnowledgeError::NotFound)?;
                 let target = KnowledgeTarget {
-                    name: None,
+                    path: None,
                     key: Some(entry_id.to_owned()),
+                    fallback_path: None,
                 };
                 entry_in_space(handle, caller, &space.to_string(), &target)
                     .await
@@ -254,7 +263,12 @@ pub async fn roll_back_knowledge_entry(
         .await?
         .filter(|source| source.kind == "content")
         .ok_or(KnowledgeInputError::RollbackVersion)?;
-    let changes = KnowledgeChanges::new(None, source.summary, source.content)?;
+    let changes = KnowledgeChanges::new(
+        None,
+        super::DisplayNameChange::Keep,
+        source.summary,
+        source.content,
+    )?;
     let entry = apply_changes(write.transaction(), caller, entry, changes, None).await?;
     let version = latest(write.transaction(), &entry).await?;
     let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
@@ -266,6 +280,86 @@ pub async fn roll_back_knowledge_entry(
         vec![refs],
     );
     Ok(result)
+}
+
+pub async fn move_knowledge_entry(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &str,
+    target: VersionedKnowledgeTarget,
+    to: String,
+) -> Result<KnowledgeEntry, KnowledgeError> {
+    super::knowledge_input::validate_knowledge_path(&to)?;
+    write
+        .begin_operation(
+            caller,
+            WriteOperation::ChangeKnowledgeEntry,
+            CallTarget::Space(space),
+        )
+        .await??;
+    let space = direct_space(write, caller, space).await?;
+    let entry = locked_entry(write.transaction(), &space, &target.target).await?;
+    check_version(&entry, target.version)?;
+    ensure_path_available(
+        write.transaction(),
+        &space,
+        &to,
+        Some(&entry.id.to_string()),
+    )
+    .await?;
+    let current = latest(write.transaction(), &entry).await?;
+    let changes = KnowledgeChanges::new(
+        Some(to),
+        super::DisplayNameChange::Keep,
+        current.summary,
+        current.content,
+    )?;
+    let entry = apply_changes(write.transaction(), caller, entry, changes, None).await?;
+    let version = latest(write.transaction(), &entry).await?;
+    let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
+    refs.version = Some(version.version);
+    let result = named_entry(&caller.tenant_id, write.handle(), entry, version).await?;
+    write.record(
+        WriteOperation::ChangeKnowledgeEntry,
+        &caller.tenant_id,
+        vec![refs],
+    );
+    Ok(result)
+}
+
+pub async fn resolve_knowledge_target(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    primary: Option<&KnowledgeTarget>,
+    secondary: Option<&KnowledgeTarget>,
+) -> Result<Option<KnowledgeTargetMatch>, KnowledgeError> {
+    state
+        .run_read(
+            caller,
+            "get_knowledge",
+            CallTarget::Space(space),
+            async |handle| {
+                let space =
+                    check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
+                let space_id = space.space.id.to_string();
+                let repository = KnowledgeRepository::builder()
+                    .connection(handle.transaction())
+                    .build();
+                if let Some(target) = primary
+                    && visible_entry(&repository, &space_id, target, caller).await?
+                {
+                    return Ok(Some(KnowledgeTargetMatch::Primary));
+                }
+                if let Some(target) = secondary
+                    && visible_entry(&repository, &space_id, target, caller).await?
+                {
+                    return Ok(Some(KnowledgeTargetMatch::Secondary));
+                }
+                Ok(None)
+            },
+        )
+        .await
 }
 
 pub(super) async fn named_entry(
@@ -288,7 +382,8 @@ pub(super) async fn named_entry(
     Ok(KnowledgeEntry {
         id: entry.id.to_string(),
         key: format_key(KeyKind::Knowledge, entry.number),
-        name: entry.name,
+        name: resolved_display_name(&entry),
+        path: entry.path,
         version: Some(version.version),
         kind: Some(kind),
         state: KnowledgeEntryState::InForce,
@@ -299,18 +394,27 @@ pub(super) async fn named_entry(
     })
 }
 
-pub(super) async fn ensure_name_available(
+pub(super) async fn ensure_path_available(
     transaction: &DatabaseTransaction,
     space: &str,
-    name: &str,
+    path: &str,
     own_id: Option<&str>,
 ) -> Result<(), KnowledgeError> {
-    let holder = KnowledgeRepository::builder()
+    SpaceRepository::builder()
         .connection(transaction)
         .build()
-        .by_name(space, &name.to_lowercase())
+        .lock_by_id(space)
+        .await?
+        .ok_or(KnowledgeError::NotFound)?;
+    let holders = KnowledgeRepository::builder()
+        .connection(transaction)
+        .build()
+        .path_conflicts(space, &path.to_lowercase())
         .await?;
-    if let Some(holder) = holder.filter(|holder| Some(holder.id.to_string().as_str()) != own_id) {
+    if let Some(holder) = holders
+        .into_iter()
+        .find(|holder| Some(holder.id.to_string().as_str()) != own_id)
+    {
         return Err(KnowledgeError::NameTaken {
             deleted: holder.deleted_at.is_some(),
         });
@@ -321,7 +425,8 @@ pub(super) async fn ensure_name_available(
 pub(super) async fn insert_entry(
     transaction: &DatabaseTransaction,
     space_id: &str,
-    name: &str,
+    path: &str,
+    display_name: Option<String>,
     latest_version: Option<i64>,
 ) -> Result<entry::Model, KnowledgeError> {
     let number = SpaceRepository::builder()
@@ -334,8 +439,9 @@ pub(super) async fn insert_entry(
         id: primary_key(),
         space_id: require_stored_id(space_id)?,
         number,
-        name: name.to_owned(),
-        name_key: Some(name.to_lowercase()),
+        path: path.to_owned(),
+        display_name,
+        path_key: Some(path.to_lowercase()),
         latest_version,
         deleted_at: None,
         created_at: stored_time(now)?,
@@ -347,7 +453,7 @@ pub(super) async fn insert_entry(
         .insert(model.clone().into_active_model())
         .await?;
     if inserted == 0 {
-        ensure_name_available(transaction, space_id, name, None).await?;
+        ensure_path_available(transaction, space_id, path, None).await?;
         return Err(KnowledgeError::NameTaken { deleted: false });
     }
     Ok(model)
@@ -357,33 +463,19 @@ pub(super) async fn apply_changes(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     entry: entry::Model,
-    changes: KnowledgeChanges,
+    mut changes: KnowledgeChanges,
     person_request_id: Option<&str>,
 ) -> Result<entry::Model, KnowledgeError> {
-    let content =
-        if changes.content.is_some() || changes.summary.is_some() || entry.deleted_at.is_some() {
-            let previous = KnowledgeVersionRepository::builder()
-                .connection(transaction)
-                .build()
-                .last_content(&entry.id.to_string())
-                .await?;
-            Some((
-                changes
-                    .summary
-                    .or(previous.summary)
-                    .ok_or_else(|| anyhow::anyhow!("Content version has no summary"))?,
-                changes
-                    .content
-                    .or(previous.content)
-                    .ok_or_else(|| anyhow::anyhow!("Content version has no content"))?,
-            ))
-        } else {
-            None
-        };
+    let content = changed_content(transaction, &entry, &mut changes).await?;
     let mut model = entry.into_active_model();
-    if let Some(name) = changes.name {
-        model.name_key = Set(Some(name.to_lowercase()));
-        model.name = Set(name);
+    if let Some(path) = changes.path {
+        model.path_key = Set(Some(path.to_lowercase()));
+        model.path = Set(path);
+    }
+    match changes.display_name {
+        super::DisplayNameChange::Keep => {}
+        super::DisplayNameChange::Clear => model.display_name = Set(None),
+        super::DisplayNameChange::Set(name) => model.display_name = Set(Some(name)),
     }
     if content.is_some() {
         model.latest_version = Set(Some(next_version(*model.latest_version.as_ref())?));
@@ -528,7 +620,8 @@ async fn entry_in_space(
         return Ok(KnowledgeEntry {
             id: entry.id.to_string(),
             key: format_key(KeyKind::Knowledge, entry.number),
-            name: entry.name,
+            name: resolved_display_name(&entry),
+            path: entry.path,
             version: None,
             kind: None,
             state: KnowledgeEntryState::Proposed,
@@ -548,4 +641,62 @@ fn unknown_entry(error: KnowledgeError) -> KnowledgeError {
         KnowledgeError::Access(SpaceAccessError::NotFound) => KnowledgeError::NotFound,
         error => error,
     }
+}
+
+pub(super) fn display_name_or_derived(path: &str, display_name: Option<&str>) -> String {
+    display_name
+        .map(str::to_owned)
+        .unwrap_or_else(|| super::knowledge_input::derive_knowledge_display_name(path))
+}
+
+pub(super) fn resolved_display_name(entry: &entry::Model) -> String {
+    display_name_or_derived(&entry.path, entry.display_name.as_deref())
+}
+
+async fn changed_content(
+    transaction: &DatabaseTransaction,
+    entry: &entry::Model,
+    changes: &mut KnowledgeChanges,
+) -> Result<Option<(String, String)>, KnowledgeError> {
+    let content =
+        if changes.content.is_some() || changes.summary.is_some() || entry.deleted_at.is_some() {
+            let previous = KnowledgeVersionRepository::builder()
+                .connection(transaction)
+                .build()
+                .last_content(&entry.id.to_string())
+                .await?;
+            Some((
+                changes
+                    .summary
+                    .take()
+                    .or(previous.summary)
+                    .ok_or_else(|| anyhow::anyhow!("Content version has no summary"))?,
+                changes
+                    .content
+                    .take()
+                    .or(previous.content)
+                    .ok_or_else(|| anyhow::anyhow!("Content version has no content"))?,
+            ))
+        } else {
+            None
+        };
+    Ok(content)
+}
+
+async fn visible_entry<C: sea_orm::ConnectionTrait>(
+    repository: &KnowledgeRepository<'_, C>,
+    space_id: &str,
+    target: &KnowledgeTarget,
+    caller: &Caller,
+) -> Result<bool, KnowledgeError> {
+    Ok(repository
+        .target(space_id, target, false)
+        .await?
+        .is_some_and(|entry| {
+            if caller.agent_name.is_some() {
+                entry.deleted_at.is_none() && entry.latest_version.is_some()
+            } else {
+                entry.latest_version.is_some() || entry.deleted_at.is_none()
+            }
+        }))
 }

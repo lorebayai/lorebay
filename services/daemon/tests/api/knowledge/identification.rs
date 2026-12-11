@@ -1,0 +1,615 @@
+use reqwest::{Method, StatusCode};
+use serde_json::{Value, json};
+
+use super::helpers::*;
+use crate::helpers::{Server, assert_problem, list_page, namespace_space_path, request};
+
+#[tokio::test]
+async fn knowledge_paths_keep_identity_and_display_overrides_when_moved() {
+    let (server, alice) = setup().await;
+    let root = knowledge_path();
+    let first = create(
+        &server,
+        &alice,
+        "pricing/partner-pricing",
+        "Summary",
+        "Content",
+    )
+    .await;
+    assert_eq!(first["path"], "pricing/partner-pricing");
+    assert_eq!(first["name"], "Partner pricing");
+    for target in [
+        first["id"].as_str().unwrap(),
+        "K-1",
+        "PRICING/PARTNER-PRICING",
+    ] {
+        assert_eq!(
+            read(&server, &alice, &format!("{root}/{target}")).await,
+            first
+        );
+    }
+    let moved = move_with_display_override(&server, &alice, &first).await;
+    assert_operation_suffixes(&server, &alice, &moved).await;
+    assert_knowledge_methods(&server, &alice).await;
+    assert_tree_refusals(&server, &alice).await;
+    assert_uuid_shaped_path(&server, &alice).await;
+    server.stop().await;
+}
+
+async fn assert_uuid_shaped_path(server: &Server, alice: &Value) {
+    let root = knowledge_path();
+    let initial = "019b0200-0000-7000-8000-000000000099";
+    let moved = "019b0200-0000-7000-8000-000000000098";
+    let created = create(server, alice, initial, "UUID path", "Content").await;
+    assert_ne!(created["id"], initial);
+    assert_eq!(
+        read(server, alice, &format!("{root}/{initial}")).await,
+        created
+    );
+    let history = list_page(server, alice, &format!("{root}/{initial}/history"), &[]).await;
+    assert_eq!(history["items"].as_array().unwrap().len(), 1);
+    let updated = body(
+        request(
+            server,
+            alice,
+            Method::POST,
+            &format!("{root}/{initial}/move"),
+            json!({"version":1,"to":moved}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(updated["path"], moved);
+    assert_eq!(
+        read(server, alice, &format!("{root}/{moved}")).await,
+        updated
+    );
+}
+
+async fn assert_tree_refusals(server: &Server, alice: &Value) {
+    let root = knowledge_path();
+    let existing = seed(server, alice, "occupied").await;
+    for sibling in ["pricing-0", "pricing_0", "occupied-0", "occupied_0"] {
+        let created = seed(server, alice, sibling).await;
+        assert_eq!(created["path"], sibling);
+    }
+    for path in ["occupied/history", "pricing"] {
+        assert_problem(
+            request(
+                server,
+                alice,
+                Method::POST,
+                &root,
+                json!({"path":path,"summary":"Summary","content":"Content"}),
+            )
+            .await,
+            StatusCode::CONFLICT,
+            "knowledge.path_taken",
+        )
+        .await;
+    }
+    let source = seed(server, alice, "source").await;
+    let target = format!("{root}/{}/move", source["id"].as_str().unwrap());
+    for path in ["occupied/history", "pricing"] {
+        assert_problem(
+            request(
+                server,
+                alice,
+                Method::POST,
+                &target,
+                json!({"version":1,"to":path}),
+            )
+            .await,
+            StatusCode::CONFLICT,
+            "knowledge.path_taken",
+        )
+        .await;
+        assert_eq!(read(server, alice, &format!("{root}/source")).await, source);
+        assert_eq!(
+            read(server, alice, &format!("{root}/occupied")).await,
+            existing
+        );
+    }
+    assert_proposal_tree_refused(server, alice, &source).await;
+}
+
+#[tokio::test]
+async fn knowledge_identification_keeps_foreign_namespace_entries_unreachable() {
+    use crate::helpers::{DEVICE_A, authorize_for, call_error, create_password_session_ok};
+    use crate::tasks::helpers::create as create_task;
+
+    let (server, alice) = setup().await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let entries = namespace_entries(&server, &browser).await;
+    let foreign = entries[1]["id"].as_str().unwrap();
+    assert_foreign_knowledge_routes(&server, &alice, foreign).await;
+    let pending = internal_record(&server, &browser, Method::POST, "/v1/namespaces/alice/spaces/boundary/knowledge/propose", json!({"proposals":[{"action":"create","path":"pending","summary":"Pending","content":"Pending"}]})).await;
+    let request_id = pending["requests"][0]["id"].as_str().unwrap();
+    for path in [
+        format!("/v1/namespaces/team/requests/{request_id}"),
+        "/v1/namespaces/alice/requests".to_owned(),
+        "/v1/namespaces/team/spaces/private/knowledge/health/history".to_owned(),
+        "/v1/namespaces/team/spaces/boundary/knowledge/health/history".to_owned(),
+        "/v1/namespaces/team/spaces/boundary/knowledge/a//b/move".to_owned(),
+    ] {
+        assert_problem(
+            request(&server, &alice, Method::GET, &path, Value::Null).await,
+            StatusCode::NOT_FOUND,
+            "not_found.generic",
+        )
+        .await;
+    }
+    let agent = authorize_for(&server, &alice, "Boundary agent").await;
+    assert_agent_hidden_entry_dispatch(&server, &alice, &agent).await;
+    let task = create_task(&server, &agent, "boundary", "Foreign target").await;
+    assert_eq!(
+        call_error(
+            &server,
+            &agent,
+            "read_knowledge",
+            json!({"entry_id":foreign})
+        )
+        .await["code"],
+        "knowledge.not_found"
+    );
+    assert_eq!(call_error(&server, &agent, "create_request", json!({"task_id":task["task_id"],"action":"change","target_entry_id":foreign,"content":"Forbidden"})).await["code"], "knowledge.not_found");
+    assert_eq!(
+        internal_record(
+            &server,
+            &browser,
+            Method::GET,
+            &format!("/v1/namespaces/alice/spaces/boundary/knowledge/{foreign}"),
+            Value::Null
+        )
+        .await,
+        entries[1]
+    );
+    assert_foreign_file(&server, &alice, &browser).await;
+    server.stop().await;
+}
+
+async fn internal_record(
+    server: &Server,
+    browser: &Value,
+    method: Method,
+    path: &str,
+    input: Value,
+) -> Value {
+    let status = if method == Method::POST {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    let mut request = server
+        .internal(method, path, "127.0.0.1")
+        .bearer_auth(browser["access_token"].as_str().unwrap());
+    if !input.is_null() {
+        request = request.json(&input);
+    }
+    body(request.send().await.unwrap(), status).await
+}
+
+async fn move_with_display_override(server: &Server, alice: &Value, first: &Value) -> Value {
+    let root = knowledge_path();
+    let entry = format!("{root}/pricing/partner-pricing");
+    let named = change(server, alice, &entry, json!({"name":"Partner rates"})).await;
+    assert_eq!(named["name"], "Partner rates");
+    let moved = body(
+        request(
+            server,
+            alice,
+            Method::POST,
+            &format!("{entry}/move"),
+            json!({"version":named["version"],"to":"pricing/new-rates"}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(moved["id"], first["id"]);
+    assert_eq!(moved["key"], first["key"]);
+    assert_eq!(moved["path"], "pricing/new-rates");
+    assert_eq!(moved["name"], "Partner rates");
+    assert_eq!(moved["version"], 2);
+    assert_problem(
+        request(server, alice, Method::GET, &entry, Value::Null).await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    let entry = format!("{root}/pricing/new-rates");
+    let kept = change(server, alice, &entry, json!({"summary":"Updated"})).await;
+    assert_eq!(kept["name"], "Partner rates");
+    let cleared = change(server, alice, &entry, json!({"name":null})).await;
+    assert_eq!(cleared["path"], "pricing/new-rates");
+    assert_eq!(cleared["name"], "New rates");
+    assert_path_patch_refused(server, alice, &entry, &cleared).await;
+    let moved = body(
+        request(
+            server,
+            alice,
+            Method::POST,
+            &format!("{entry}/move"),
+            json!({"version":cleared["version"],"to":"guides/runbook"}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(moved["name"], "Runbook");
+    assert_eq!(moved["content"], "Content");
+    moved
+}
+
+async fn assert_operation_suffixes(server: &Server, alice: &Value, moved: &Value) {
+    let root = knowledge_path();
+    for suffix in ["history", "restore", "move"] {
+        let nested = seed(server, alice, &format!("pricing/{suffix}")).await;
+        assert_eq!(
+            read(server, alice, &format!("{root}/pricing/{suffix}")).await["id"],
+            nested["id"]
+        );
+    }
+    let history = list_page(
+        server,
+        alice,
+        &format!("{root}/guides/runbook/history"),
+        &[],
+    )
+    .await;
+    assert_eq!(history["items"].as_array().unwrap().len(), 4);
+    let restored = body(
+        request(
+            server,
+            alice,
+            Method::POST,
+            &format!("{root}/guides/runbook/restore"),
+            json!({"from":1,"version":moved["version"]}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(restored["summary"], "Summary");
+}
+
+async fn assert_agent_hidden_entry_dispatch(server: &Server, alice: &Value, agent: &Value) {
+    let root = "/v1/namespaces/team/spaces/boundary/knowledge";
+    let removed = body(
+        request(
+            server,
+            alice,
+            Method::POST,
+            root,
+            json!({"path":"removed-entry","summary":"Summary","content":"Content"}),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    body(
+        request(
+            server,
+            alice,
+            Method::DELETE,
+            &format!("{root}/{}?version=1", removed["id"].as_str().unwrap()),
+            Value::Null,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    body(
+        request(
+            server,
+            alice,
+            Method::POST,
+            &format!("{root}/propose"),
+            json!({"proposals":[{"action":"create","path":"proposed/entry","summary":"Summary","content":"Content"}]}),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    for (method, path) in [
+        (
+            Method::POST,
+            format!("{root}/{}", removed["id"].as_str().unwrap()),
+        ),
+        (
+            Method::PUT,
+            format!("{root}/{}", removed["id"].as_str().unwrap()),
+        ),
+        (Method::DELETE, format!("{root}/proposed/entry/history")),
+    ] {
+        assert_problem(
+            request(server, agent, method, &path, Value::Null).await,
+            StatusCode::NOT_FOUND,
+            "not_found.generic",
+        )
+        .await;
+    }
+}
+
+async fn assert_knowledge_methods(server: &Server, alice: &Value) {
+    let root = knowledge_path();
+    for (suffix, method, allow) in [
+        ("", Method::POST, "GET, HEAD, PATCH, DELETE"),
+        ("/history", Method::PATCH, "GET, HEAD"),
+        ("/restore", Method::GET, "POST"),
+        ("/move", Method::DELETE, "POST"),
+    ] {
+        let response = request(
+            server,
+            alice,
+            method,
+            &format!("{root}/guides/runbook{suffix}"),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(response.headers()["allow"], allow);
+        assert_problem(
+            response,
+            StatusCode::METHOD_NOT_ALLOWED,
+            "validation.method_not_allowed",
+        )
+        .await;
+    }
+    let response = request(
+        server,
+        alice,
+        Method::GET,
+        &format!("{root}/propose"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(response.headers()["allow"], "POST");
+    assert_problem(
+        response,
+        StatusCode::METHOD_NOT_ALLOWED,
+        "validation.method_not_allowed",
+    )
+    .await;
+    for path in ["K-1", "health", "proposals", "propose", "rules"] {
+        assert_problem(
+            request(
+                server,
+                alice,
+                Method::POST,
+                &root,
+                json!({"path":path,"summary":"Summary","content":"Content"}),
+            )
+            .await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+    }
+}
+
+async fn namespace_entries(server: &Server, browser: &Value) -> Vec<Value> {
+    let mut entries = Vec::new();
+    for namespace in ["team", "alice"] {
+        let spaces = format!("/v1/namespaces/{namespace}/spaces");
+        internal_record(
+            server,
+            browser,
+            Method::POST,
+            &spaces,
+            json!({"name":"Boundary","summary":"Isolation"}),
+        )
+        .await;
+        let root = format!("{spaces}/boundary/knowledge");
+        let entry = internal_record(
+            server,
+            browser,
+            Method::POST,
+            &root,
+            json!({"path":"pricing/guide.md","summary":namespace,"content":namespace}),
+        )
+        .await;
+        assert_eq!(entry["key"], "K-1");
+        for target in ["pricing/guide.md", "K-1"] {
+            assert_eq!(
+                internal_record(
+                    server,
+                    browser,
+                    Method::GET,
+                    &format!("{root}/{target}"),
+                    Value::Null
+                )
+                .await,
+                entry
+            );
+        }
+        entries.push(entry);
+    }
+    entries
+}
+
+async fn assert_foreign_knowledge_routes(server: &Server, alice: &Value, foreign: &str) {
+    let root = "/v1/namespaces/team/spaces/boundary/knowledge";
+    for (method, suffix, input) in [
+        (Method::GET, "", Value::Null),
+        (
+            Method::PATCH,
+            "",
+            json!({"version":1,"content":"Forbidden"}),
+        ),
+        (Method::DELETE, "?version=1", Value::Null),
+        (Method::GET, "/history", Value::Null),
+        (Method::POST, "/restore", json!({"version":1,"from":1})),
+        (Method::POST, "/move", json!({"version":1,"to":"forbidden"})),
+    ] {
+        assert_problem(
+            request(
+                server,
+                alice,
+                method,
+                &format!("{root}/{foreign}{suffix}"),
+                input,
+            )
+            .await,
+            StatusCode::NOT_FOUND,
+            "not_found.generic",
+        )
+        .await;
+    }
+    assert_problem(
+        request(
+            server,
+            alice,
+            Method::POST,
+            &format!("{root}/propose"),
+            json!({"proposals":[{"action":"change","target_key":foreign,"content":"Forbidden"}]}),
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+}
+
+async fn assert_path_patch_refused(server: &Server, alice: &Value, entry: &str, cleared: &Value) {
+    assert_problem(
+        request(
+            server,
+            alice,
+            Method::PATCH,
+            entry,
+            json!({"version":cleared["version"],"path":"forbidden"}),
+        )
+        .await,
+        StatusCode::BAD_REQUEST,
+        "validation.malformed",
+    )
+    .await;
+}
+
+async fn assert_foreign_file(server: &Server, alice: &Value, browser: &Value) {
+    let client = server.register_client("Personal files").await;
+    let resource = format!("{}/alice", server.mcp_resource);
+    let code = server
+        .approve_code_for(
+            &client,
+            browser["access_token"].as_str().unwrap(),
+            Some(&resource),
+        )
+        .await;
+    let agent = server
+        .exchange_code(&client, &code)
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    let root = "/v1/namespaces/alice/spaces/boundary";
+    let task = body(
+        request(
+            server,
+            &agent,
+            Method::POST,
+            &format!("{root}/tasks"),
+            json!({"title":"Personal file"}),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let task_id = task["task_id"].as_str().unwrap();
+    let file = body(request(server, &agent, Method::POST, &format!("{root}/tasks/{task_id}/upload"), json!({"name":"private.txt","size":1,"description":"Private","content":"x","encoding":"utf-8"})).await, StatusCode::CREATED).await;
+    let id = file["id"].as_str().unwrap();
+    assert_problem(
+        request(
+            server,
+            alice,
+            Method::GET,
+            &format!("/v1/namespaces/team/spaces/boundary/files/{id}"),
+            Value::Null,
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    let own = internal_record(
+        server,
+        browser,
+        Method::GET,
+        &format!("{root}/files/F-1"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(own["id"], file["id"]);
+    assert_eq!(own["kind"], "plain_text");
+}
+
+async fn assert_proposal_tree_refused(server: &Server, alice: &Value, source: &Value) {
+    let root = knowledge_path();
+    let submitted = body(
+        request(
+            server,
+            alice,
+            Method::POST,
+            &format!("{root}/propose"),
+            json!({"proposals":[{"action":"change","target_key":source["key"],"path":"pricing"}]}),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let pending = &submitted["requests"][0];
+    let proposal = &pending["proposals"][0]["id"];
+    let decision = format!("{root}/proposals/{}/approve", proposal.as_str().unwrap());
+    assert_problem(
+        request(
+            server,
+            alice,
+            Method::POST,
+            &decision,
+            json!({"revision":1}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "knowledge.path_taken",
+    )
+    .await;
+    let revisions = format!(
+        "{}/requests/{}/revisions",
+        namespace_space_path("team"),
+        pending["id"].as_str().unwrap()
+    );
+    revise_tree_target(server, alice, &revisions, proposal).await;
+    assert_problem(
+        request(
+            server,
+            alice,
+            Method::POST,
+            &decision,
+            json!({"revision":2}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "knowledge.path_taken",
+    )
+    .await;
+    assert_eq!(
+        read(server, alice, &format!("{root}/source")).await,
+        *source
+    );
+}
+
+async fn revise_tree_target(server: &Server, alice: &Value, revisions: &str, proposal: &Value) {
+    body(
+        request(
+            server,
+            alice,
+            Method::POST,
+            revisions,
+            json!({"proposal_id":proposal,"path":"occupied/history"}),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+}

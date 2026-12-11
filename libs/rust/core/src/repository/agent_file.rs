@@ -1,14 +1,15 @@
 use chrono::{DateTime, FixedOffset};
 use sea_orm::sea_query::{Expr, ExprTrait, JoinType, LockBehavior, LockType};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityName, EntityTrait,
-    QueryFilter, QueryOrder, QuerySelect, QueryTrait, RelationTrait,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityName,
+    EntityTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait, RelationTrait,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::domain::key::ItemRef;
-use crate::domain::stored::stored_id;
+use crate::domain::id::decode_task_id;
+use crate::domain::key::{ItemRef, KeyKind};
+use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::space_agent_file::{ActiveModel, Column, Entity, Model, Relation};
 use crate::entity::{space, space_task};
 
@@ -19,6 +20,79 @@ pub(crate) struct AgentFileRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
+    fn space_files(
+        &self,
+        space: &str,
+        filters: &crate::SpaceFileFilters,
+    ) -> sea_orm::Select<Entity> {
+        let mut query = Entity::find()
+            .join(JoinType::InnerJoin, Relation::SpaceTask.def())
+            .filter(Column::SpaceId.eq(stored_id(space)))
+            .filter(Column::CompletedAt.is_not_null())
+            .filter(Column::RefusedAt.is_null());
+        if let Some(task) = &filters.task {
+            query = query.filter(match ItemRef::parse(KeyKind::Task, task) {
+                ItemRef::Key(number) => space_task::Column::Number.eq(number),
+                ItemRef::Id(id) => space_task::Column::RandomId.eq(decode_task_id(id)),
+            });
+        }
+        if let Some(name) = &filters.name {
+            let (task, name) = name.split_once('/').unwrap_or(("", ""));
+            let number = match ItemRef::parse(KeyKind::Task, task) {
+                ItemRef::Key(number) => Some(number),
+                _ => None,
+            };
+            query = query
+                .filter(space_task::Column::Number.eq(number))
+                .filter(Column::FileName.eq(name));
+        }
+        query
+    }
+
+    pub async fn space_file_tasks(
+        &self,
+        request: SpaceFileListRequest<'_>,
+    ) -> Result<Vec<(Uuid, DateTime<FixedOffset>)>, DbErr> {
+        let mut query = self
+            .space_files(request.space, request.filters)
+            .select_only()
+            .column(Column::TaskId)
+            .column_as(Column::CompletedAt.max(), "latest")
+            .group_by(Column::TaskId);
+        if let Some(after) = request.after {
+            let time = stored_time(after.completed_at)?;
+            query = query.having(
+                Condition::any()
+                    .add(Column::CompletedAt.max().lt(time))
+                    .add(
+                        Condition::all()
+                            .add(Column::CompletedAt.max().eq(time))
+                            .add(Column::TaskId.lt(after.task)),
+                    ),
+            );
+        }
+        query
+            .order_by_desc(Column::CompletedAt.max())
+            .order_by_desc(Column::TaskId)
+            .limit(request.limit)
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn files_in_tasks(
+        &self,
+        space: &str,
+        filters: &crate::SpaceFileFilters,
+        tasks: &[Uuid],
+    ) -> Result<Vec<Model>, DbErr> {
+        self.space_files(space, filters)
+            .filter(Column::TaskId.is_in(tasks.iter().copied()))
+            .order_by_asc(Column::Number)
+            .all(self.connection)
+            .await
+    }
+
     pub async fn expired_store(
         &self,
         before: DateTime<FixedOffset>,
@@ -107,6 +181,7 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         Entity::find()
             .filter(Column::SpaceId.eq(stored_id(space_id)))
             .filter(condition)
+            .filter(Column::RefusedAt.is_null())
             .filter(Column::CompletedAt.is_not_null())
             .one(self.connection)
             .await
@@ -176,4 +251,20 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         rows.sort_by_key(|row| row.id);
         Ok(rows)
     }
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct SpaceFileAfter {
+    pub task: Uuid,
+    pub completed_at: i64,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct SpaceFileListRequest<'a> {
+    pub space: &'a str,
+    pub filters: &'a crate::SpaceFileFilters,
+    pub after: Option<SpaceFileAfter>,
+    pub limit: u64,
 }

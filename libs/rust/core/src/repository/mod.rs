@@ -1,4 +1,4 @@
-pub(crate) use agent_file::AgentFileRepository;
+pub(crate) use agent_file::{AgentFileRepository, SpaceFileAfter, SpaceFileListRequest};
 pub(crate) use checkpoint::CheckpointRepository;
 pub(crate) use knowledge::{KnowledgeListRequest, KnowledgeListRow, KnowledgeRepository};
 pub(crate) use knowledge_version::{KnowledgeVersionRepository, KnowledgeVersionRow};
@@ -34,3 +34,6 @@ mod request_assignment;
 mod request_rotation;
 pub(crate) use request_assignment::RequestAssignmentRepository;
 pub(crate) use request_rotation::RequestRotationRepository;
+
+mod waiting_request;
+pub(crate) use waiting_request::*;

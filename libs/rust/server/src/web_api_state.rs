@@ -2,6 +2,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
+use futures_util::future::BoxFuture;
 use lorebay_auth::{WEB_API_SURFACE, caller_resolver};
 use lorebay_core::{CallerResolver, FileStreams, LibraryState};
 use lorebay_types::Parts;
@@ -12,6 +13,7 @@ use crate::AppState;
 #[derive(Clone)]
 pub(crate) struct WebApiParts {
     library: LibraryState,
+    database: lorebay_database::Database,
     caller: Arc<dyn CallerResolver>,
     streams: FileStreams,
     slots: Arc<UploadSlots>,
@@ -20,6 +22,9 @@ pub(crate) struct WebApiParts {
 impl WebApiParts {
     pub(crate) fn new(parts: &Parts) -> Result<Self> {
         Ok(Self {
+            database: parts
+                .get::<lorebay_database::Database>()
+                .context("missing Database")?,
             library: parts
                 .get::<LibraryState>()
                 .context("missing LibraryState")?,
@@ -41,6 +46,13 @@ impl fmt::Debug for WebApiParts {
 impl WebApiState for AppState {
     fn library(&self) -> &LibraryState {
         &self.web_api.library
+    }
+
+    fn caller_time_zone(&self, person_id: &str) -> BoxFuture<'_, Result<Option<String>>> {
+        let person_id = person_id.to_owned();
+        Box::pin(
+            async move { lorebay_auth::person_time_zone(&self.web_api.database, &person_id).await },
+        )
     }
 
     fn caller_resolver(&self) -> &dyn CallerResolver {

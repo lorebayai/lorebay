@@ -13,7 +13,7 @@ use crate::repository::{
 use crate::{CallTarget, Caller, Refs, Write, WriteOperation};
 
 use super::key::ItemRef;
-use super::knowledge::{append_version, apply_changes, ensure_name_available, next_version};
+use super::knowledge::{append_version, apply_changes, ensure_path_available, next_version};
 use super::person_requests::person_request_result;
 use super::request_routing::lock_request_space;
 use super::space_access::{READ_ROLES, SpaceRole};
@@ -87,7 +87,7 @@ pub async fn reject_person_request(
             .ok_or(PersonRequestError::NotFound)?;
         if entry.latest_version.is_none() {
             let mut entry = entry.into_active_model();
-            entry.name_key = Set(None);
+            entry.path_key = Set(None);
             entry.deleted_at = Set(Some(stored_time(now_millis()?)?));
             entry.updated_at = Set(stored_time(now_millis()?)?);
             repository.update(entry).await?;
@@ -289,7 +289,8 @@ async fn apply_person_request(
         .await?
         .ok_or(PersonRequestError::Outdated)?;
     if entry.latest_version != person_request.base_version
-        || Some(&entry.name) != person_request.base_name.as_ref()
+        || Some(&entry.path) != person_request.base_path.as_ref()
+        || entry.display_name != person_request.base_display_name
     {
         return Err(PersonRequestError::Outdated);
     }
@@ -305,8 +306,8 @@ async fn apply_person_request(
     if person_request.action != "change" {
         return Err(anyhow::anyhow!("Invalid request action").into());
     }
-    if let Some(name) = &person_request.new_name {
-        ensure_name_available(
+    if let Some(name) = &person_request.new_path {
+        ensure_path_available(
             transaction,
             &person_request.space_id.to_string(),
             name,
@@ -315,7 +316,15 @@ async fn apply_person_request(
         .await?;
     }
     let changes = KnowledgeChanges::new(
-        person_request.new_name.clone(),
+        person_request.new_path.clone(),
+        if person_request.clear_display_name {
+            super::DisplayNameChange::Clear
+        } else {
+            person_request.new_display_name.clone().map_or(
+                super::DisplayNameChange::Keep,
+                super::DisplayNameChange::Set,
+            )
+        },
         person_request.new_summary.clone(),
         person_request.new_content.clone(),
     )?;
@@ -340,8 +349,15 @@ async fn apply_create(
     let entry = repository
         .lock_by_id(&proposal.knowledge_id.to_string())
         .await?
-        .filter(|entry| entry.latest_version.is_none() && entry.name_key.is_some())
+        .filter(|entry| entry.latest_version.is_none() && entry.path_key.is_some())
         .ok_or(PersonRequestError::Outdated)?;
+    ensure_path_available(
+        transaction,
+        &proposal.space_id.to_string(),
+        &entry.path,
+        Some(&entry.id.to_string()),
+    )
+    .await?;
     let mut entry = entry.into_active_model();
     entry.latest_version = Set(Some(1));
     entry.updated_at = Set(stored_time(now_millis()?)?);

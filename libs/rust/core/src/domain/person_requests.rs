@@ -23,7 +23,7 @@ use crate::{
 
 use super::id::{encode_task_id, primary_key};
 use super::key::{ItemRef, KeyKind, format_key};
-use super::knowledge::{ensure_name_available, insert_entry};
+use super::knowledge::{ensure_path_available, insert_entry};
 use super::person_request_list::{PersonRequestListItem, RequestProjectionMode, project_requests};
 use super::request_routing::{lock_request_space, next_leads};
 use super::space_access::{READ_ROLES, SpaceAccessError, WRITE_ROLES, check_space, tenant_space};
@@ -82,6 +82,40 @@ pub async fn submit_person_request_with_space(
         request,
         space_identity(write.transaction(), &space.to_string()).await?,
     ))
+}
+
+pub async fn read_person_request_in_namespace(
+    state: &LibraryState,
+    caller: &Caller,
+    request_ref: &str,
+) -> Result<PersonRequest, PersonRequestError> {
+    let ItemRef::Key(number) = ItemRef::parse(KeyKind::Request, request_ref) else {
+        return read_person_request_by_id(state, caller, request_ref)
+            .await
+            .map(|(request, _)| request);
+    };
+    state
+        .run_read(caller, "get_request", CallTarget::None, async |handle| {
+            super::waiting_requests::check_waiting_person(handle, caller).await?;
+            let rows = PersonRequestRepository::builder()
+                .connection(handle.transaction())
+                .build()
+                .namespace_key(&caller.tenant_id, caller.person_id(), number)
+                .await?;
+            match rows.as_slice() {
+                [row] => request_in_space(
+                    handle,
+                    caller,
+                    &row.space_id.to_string(),
+                    ItemRef::Id(&row.id.to_string()),
+                )
+                .await
+                .map(|(request, _)| request),
+                [] => Err(PersonRequestError::NotFound),
+                _ => Err(PersonRequestError::AmbiguousKey),
+            }
+        })
+        .await
 }
 
 pub async fn read_person_request(
@@ -497,30 +531,11 @@ async fn proposed_model(
     content: PersonRequestContent,
     entries: &[entry::Model],
 ) -> Result<proposal::Model, PersonRequestError> {
-    let (action, entry, name, summary, content) = match content {
-        PersonRequestContent::Create(input) => {
-            ensure_name_available(transaction, &parent.space_id.to_string(), &input.name, None)
-                .await?;
-            let entry =
-                insert_entry(transaction, &parent.space_id.to_string(), &input.name, None).await?;
-            (
-                "create",
-                entry,
-                Some(input.name),
-                Some(input.summary),
-                Some(input.content),
-            )
-        }
-        PersonRequestContent::Change(target, changes) => (
-            "change",
-            target_entry(&target, entries)?,
-            changes.name,
-            changes.summary,
-            changes.content,
-        ),
-        PersonRequestContent::Delete(target) => {
-            ("delete", target_entry(&target, entries)?, None, None, None)
-        }
+    let (action, entry, changes) = proposal_content(transaction, parent, content, entries).await?;
+    let (new_display_name, clear_display_name) = match changes.display_name {
+        super::DisplayNameChange::Keep => (None, false),
+        super::DisplayNameChange::Clear => (None, true),
+        super::DisplayNameChange::Set(name) => (Some(name), false),
     };
     Ok(proposal::Model {
         id: primary_key(),
@@ -533,14 +548,17 @@ async fn proposed_model(
         } else {
             entry.latest_version
         },
-        base_name: (action != "create").then_some(entry.name),
+        base_path: (action != "create").then_some(entry.path),
+        base_display_name: (action != "create").then_some(entry.display_name).flatten(),
+        new_display_name,
+        clear_display_name,
         revision: 1,
         reviser_agent_name: None,
         revised_by: None,
         revised_at: None,
-        new_name: name,
-        new_summary: summary,
-        new_content: content,
+        new_path: changes.path,
+        new_summary: changes.summary,
+        new_content: changes.content,
         requested_by: require_stored_id(&caller.person_id)?,
         requester_agent_name: caller.agent_name.clone(),
         status: "pending".to_owned(),
@@ -559,9 +577,9 @@ fn target_entry(
         .iter()
         .find(|entry| {
             target
-                .name
+                .path
                 .as_ref()
-                .is_some_and(|name| entry.name_key.as_ref() == Some(&name.to_lowercase()))
+                .is_some_and(|name| entry.path_key.as_ref() == Some(&name.to_lowercase()))
                 || target.key.as_ref().is_some_and(|key| {
                     *key == entry.id.to_string()
                         || *key == format_key(KeyKind::Knowledge, entry.number)
@@ -665,4 +683,49 @@ async fn submission_refs(
         );
     }
     Ok(refs)
+}
+
+async fn proposal_content(
+    transaction: &DatabaseTransaction,
+    parent: &person_request::Model,
+    content: PersonRequestContent,
+    entries: &[entry::Model],
+) -> Result<(&'static str, entry::Model, super::KnowledgeChanges), PersonRequestError> {
+    match content {
+        PersonRequestContent::Create(input) => {
+            ensure_path_available(transaction, &parent.space_id.to_string(), &input.path, None)
+                .await?;
+            let entry = insert_entry(
+                transaction,
+                &parent.space_id.to_string(),
+                &input.path,
+                input.display_name.clone(),
+                None,
+            )
+            .await?;
+            let changes = super::KnowledgeChanges::new(
+                Some(input.path),
+                input.display_name.map_or(
+                    super::DisplayNameChange::Keep,
+                    super::DisplayNameChange::Set,
+                ),
+                Some(input.summary),
+                Some(input.content),
+            )?;
+            Ok(("create", entry, changes))
+        }
+        PersonRequestContent::Change(target, changes) => {
+            Ok(("change", target_entry(&target, entries)?, changes))
+        }
+        PersonRequestContent::Delete(target) => Ok((
+            "delete",
+            target_entry(&target, entries)?,
+            super::KnowledgeChanges {
+                path: None,
+                display_name: super::DisplayNameChange::Keep,
+                summary: None,
+                content: None,
+            },
+        )),
+    }
 }

@@ -158,7 +158,7 @@ impl From<(AuthorizedSpace, String)> for Space {
     }
 }
 
-#[derive(Clone, Debug, TypedBuilder)]
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct SpaceIdentity {
     pub id: String,

@@ -14,14 +14,19 @@ pub struct Model {
     pub knowledge_id: Uuid,
     pub base_version: Option<i64>,
     #[sea_orm(column_type = "Text", nullable)]
-    pub base_name: Option<String>,
+    pub base_path: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub base_display_name: Option<String>,
+    pub clear_display_name: bool,
     pub revision: i64,
     #[sea_orm(column_type = "Text", nullable)]
     pub reviser_agent_name: Option<String>,
     pub revised_by: Option<Uuid>,
     pub revised_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "Text", nullable)]
-    pub new_name: Option<String>,
+    pub new_path: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub new_display_name: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub new_summary: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]

@@ -126,13 +126,18 @@ pub(super) async fn revise(
 ) -> Result<CallToolResult, ToolError> {
     let request_id = arguments.string("request_id")?;
     let proposal_id = arguments.id("proposal_id")?;
-    let name = arguments.optional_string("name");
+    let path = arguments.optional_string("path");
+    let name = arguments.display_name_change();
     let summary = arguments.optional_string("summary");
     let content = arguments.optional_string("content");
-    let changes = if name.is_none() && summary.is_none() && content.is_none() {
+    let changes = if path.is_none()
+        && name == lorebay_core::DisplayNameChange::Keep
+        && summary.is_none()
+        && content.is_none()
+    {
         None
     } else {
-        Some(KnowledgeChanges::new(name, summary, content)?)
+        Some(KnowledgeChanges::new(path, name, summary, content)?)
     };
     let call = arguments.write_call(
         caller,

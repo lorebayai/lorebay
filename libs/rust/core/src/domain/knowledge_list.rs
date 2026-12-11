@@ -7,7 +7,7 @@ use crate::repository::{KnowledgeListRequest, KnowledgeListRow, KnowledgeReposit
 use crate::{CallTarget, Caller, LibraryState};
 
 use super::key::{KeyKind, format_key};
-use super::knowledge_input::validate_knowledge_name;
+use super::knowledge_input::validate_knowledge_path;
 use super::space_access::{READ_ROLES, check_space};
 use super::{KnowledgeError, Page, PageOptions, TaskKeyword};
 
@@ -25,7 +25,7 @@ impl KnowledgeFilters {
         let prefix = prefix
             .map(|prefix| {
                 let prefix = prefix.strip_suffix('/').unwrap_or(&prefix);
-                validate_knowledge_name(prefix).map_err(|_| KnowledgeError::InvalidFilter)?;
+                validate_knowledge_path(prefix).map_err(|_| KnowledgeError::InvalidFilter)?;
                 Ok::<_, KnowledgeError>(prefix.to_lowercase())
             })
             .transpose()?;
@@ -43,6 +43,7 @@ impl KnowledgeFilters {
 pub struct KnowledgeListItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    pub path: String,
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
@@ -114,18 +115,20 @@ pub async fn list_knowledge(
 }
 
 fn listed_item(row: KnowledgeListRow, level: usize, search: bool) -> KnowledgeListItem {
-    let levels: Vec<_> = row.name.split('/').collect();
+    let levels: Vec<_> = row.path.split('/').collect();
     if !search && levels.len() > level + 1 {
         KnowledgeListItem {
             id: None,
-            name: format!("{}/", levels[..=level].join("/")),
+            path: format!("{}/", levels[..=level].join("/")),
+            name: super::knowledge_input::derive_knowledge_display_name(levels[level]),
             key: None,
             summary: None,
         }
     } else {
         KnowledgeListItem {
             id: Some(row.id.to_string()),
-            name: row.name,
+            name: super::knowledge::display_name_or_derived(&row.path, row.display_name.as_deref()),
+            path: row.path,
             key: Some(format_key(KeyKind::Knowledge, row.number)),
             summary: Some(row.summary),
         }

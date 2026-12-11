@@ -239,7 +239,7 @@ async fn create_request_waits_until_approved_or_withdrawn() {
     tasks::space_member(&server, &person, Method::POST, "contributor").await;
     for (index, decision) in ["approve", "decline", "decline"].into_iter().enumerate() {
         let task = tasks::create(&server, &agent, SPACE, "Wait for Knowledge decision").await;
-        let proposed = call(&server, &agent, "create_request", json!({"task_id":task["task_id"],"wait":true,"action":"create","name":format!("guide-{index}"),"summary":"Guide","content":"Guide body"})).await;
+        let proposed = call(&server, &agent, "create_request", json!({"task_id":task["task_id"],"wait":true,"action":"create","path":format!("guide-{index}"),"summary":"Guide","content":"Guide body"})).await;
         let waiting = tasks::read(&server, &person, task["key"].as_str().unwrap()).await;
         assert_eq!(waiting["state"], "waiting");
         assert_attribution(&waiting, "alice", Some("Research agent"));
@@ -438,7 +438,7 @@ async fn assert_waiting_request_appends(
         agent,
         "create_request",
         json!({
-            "task_id":task["task_id"],"wait":true,"action":"create","name":"duplicate-wait",
+            "task_id":task["task_id"],"wait":true,"action":"create","path":"duplicate-wait",
             "summary":"Guide","content":"Guide body"
         }),
     )

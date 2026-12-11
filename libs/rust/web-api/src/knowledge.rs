@@ -1,13 +1,15 @@
-use axum::extract::State;
-use axum::http::StatusCode;
-use axum::routing::{get, post};
+use axum::extract::{FromRequest, FromRequestParts, Request, State};
+use axum::http::{HeaderValue, Method, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{any, get};
 use axum::{Json, Router};
 use lorebay_core::{
     KNOWLEDGE_FIELDS_MAX_JSON_BYTES, KNOWLEDGE_NAME_MAX_CHARACTERS, KnowledgeChanges,
-    KnowledgeEntry, KnowledgeFilters, KnowledgeListItem, KnowledgeTarget, KnowledgeVersion,
-    KnowledgeVersionKind, NewKnowledgeEntry, VersionedKnowledgeTarget, change_knowledge_entry,
-    create_knowledge_entry, delete_knowledge_entry, list_knowledge, list_knowledge_versions,
-    read_knowledge_entry, read_knowledge_version, roll_back_knowledge_entry,
+    KnowledgeEntry, KnowledgeFilters, KnowledgeListItem, KnowledgeTarget, KnowledgeTargetMatch,
+    KnowledgeVersion, KnowledgeVersionKind, NewKnowledgeEntry, VersionedKnowledgeTarget,
+    change_knowledge_entry, create_knowledge_entry, delete_knowledge_entry, list_knowledge,
+    list_knowledge_versions, move_knowledge_entry, read_knowledge_entry, read_knowledge_version,
+    resolve_knowledge_target, roll_back_knowledge_entry,
 };
 use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_problem::ProblemDocument;
@@ -30,7 +32,8 @@ pub(crate) const KNOWLEDGE_BODY_MAX_BYTES: usize =
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CreateRequest {
-    name: String,
+    path: String,
+    name: Option<String>,
     summary: String,
     content: String,
 }
@@ -40,9 +43,8 @@ pub(crate) struct CreateRequest {
 #[serde(deny_unknown_fields)]
 pub(crate) struct ChangeRequest {
     version: i64,
-    #[serde(default, deserialize_with = "present_string")]
-    #[schema(nullable = false)]
-    name: Option<String>,
+    #[serde(default, deserialize_with = "present_nullable_string")]
+    name: Option<Option<String>>,
     #[serde(default, deserialize_with = "present_string")]
     #[schema(nullable = false)]
     summary: Option<String>,
@@ -57,6 +59,14 @@ pub(crate) struct ChangeRequest {
 pub(crate) struct RestoreRequest {
     from: i64,
     version: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct MoveRequest {
+    version: i64,
+    to: String,
 }
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -103,6 +113,7 @@ pub(crate) struct KnowledgeListItemResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     id: Option<String>,
+    path: String,
     name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -117,6 +128,7 @@ pub(crate) struct KnowledgeListItemResponse {
 pub(crate) struct KnowledgeEntryResponse {
     id: String,
     key: String,
+    path: String,
     name: String,
     #[schema(required = true)]
     version: Option<i64>,
@@ -157,6 +169,7 @@ impl From<KnowledgeListItem> for KnowledgeListItemResponse {
     fn from(item: KnowledgeListItem) -> Self {
         Self::builder()
             .id(item.id)
+            .path(item.path)
             .name(item.name)
             .key(item.key)
             .summary(item.summary)
@@ -166,7 +179,7 @@ impl From<KnowledgeListItem> for KnowledgeListItemResponse {
 
 impl EntryPath {
     fn target(&self) -> Result<KnowledgeTarget, ApiProblem> {
-        KnowledgeTarget::new(None, Some(self.entry.clone())).map_err(Into::into)
+        KnowledgeTarget::from_reference(self.entry.clone()).map_err(Into::into)
     }
 }
 
@@ -174,7 +187,7 @@ impl TryFrom<CreateRequest> for NewKnowledgeEntry {
     type Error = ApiProblem;
 
     fn try_from(request: CreateRequest) -> Result<Self, Self::Error> {
-        Self::new(request.name, request.summary, request.content).map_err(Into::into)
+        Self::new(request.path, request.name, request.summary, request.content).map_err(Into::into)
     }
 }
 
@@ -182,7 +195,7 @@ impl TryFrom<ChangeRequest> for KnowledgeChanges {
     type Error = ApiProblem;
 
     fn try_from(request: ChangeRequest) -> Result<Self, Self::Error> {
-        Self::new(request.name, request.summary, request.content).map_err(Into::into)
+        Self::new(None, request.name.into(), request.summary, request.content).map_err(Into::into)
     }
 }
 
@@ -193,6 +206,7 @@ impl TryFrom<KnowledgeEntry> for KnowledgeEntryResponse {
         Ok(Self::builder()
             .id(entry.id)
             .key(entry.key)
+            .path(entry.path)
             .name(entry.name)
             .version(entry.version)
             .kind(entry.kind.map(Into::into))
@@ -320,7 +334,7 @@ pub(crate) async fn create<S: WebApiState>(
     params(
         ("namespace" = String, Path, description = "The namespace's slug"),
         ("space" = String, Path, description = "The space's slug or ID"),
-        ("entry" = String, Path, description = "The entry's key or ID"),
+        ("entry" = String, Path, description = "The entry's path, key, or ID"),
         ReadQuery,
     ),
     responses(
@@ -358,7 +372,7 @@ pub(crate) async fn read<S: WebApiState>(
     params(
         ("namespace" = String, Path, description = "The namespace's slug"),
         ("space" = String, Path, description = "The space's slug or ID"),
-        ("entry" = String, Path, description = "The entry's key or ID"),
+        ("entry" = String, Path, description = "The entry's path, key, or ID"),
     ),
     request_body = ChangeRequest,
     responses(
@@ -368,7 +382,7 @@ pub(crate) async fn read<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
-        (status = 409, description = "knowledge.path_taken; knowledge.version_changed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "knowledge.version_changed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
@@ -401,7 +415,7 @@ pub(crate) async fn change<S: WebApiState>(
     params(
         ("namespace" = String, Path, description = "The namespace's slug"),
         ("space" = String, Path, description = "The space's slug or ID"),
-        ("entry" = String, Path, description = "The entry's key or ID"),
+        ("entry" = String, Path, description = "The entry's path, key, or ID"),
         RemoveQuery,
     ),
     responses(
@@ -439,7 +453,7 @@ pub(crate) async fn remove<S: WebApiState>(
     params(
         ("namespace" = String, Path, description = "The namespace's slug"),
         ("space" = String, Path, description = "The space's slug or ID"),
-        ("entry" = String, Path, description = "The entry's key or ID"),
+        ("entry" = String, Path, description = "The entry's path, key, or ID"),
         PageQuery,
     ),
     responses(
@@ -479,7 +493,7 @@ pub(crate) async fn history<S: WebApiState>(
     params(
         ("namespace" = String, Path, description = "The namespace's slug"),
         ("space" = String, Path, description = "The space's slug or ID"),
-        ("entry" = String, Path, description = "The entry's key or ID"),
+        ("entry" = String, Path, description = "The entry's path, key, or ID"),
     ),
     request_body = RestoreRequest,
     responses(
@@ -514,10 +528,46 @@ pub(crate) async fn restore<S: WebApiState>(
     Ok(Json(entry.try_into()?))
 }
 
-pub(super) fn present_string<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<String>, D::Error> {
-    String::deserialize(deserializer).map(Some)
+#[utoipa::path(
+    post,
+    path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/move",
+    operation_id = "move_knowledge",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("space" = String, Path, description = "The space's slug or ID"),
+        ("entry" = String, Path, description = "The entry's path, key, or ID"),
+    ),
+    request_body = MoveRequest,
+    responses(
+        (status = 200, body = KnowledgeEntryResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended. Caller verification returns type, title, status, code, and errors.", body = Object, content_type = "application/problem+json"),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 409, description = "knowledge.path_taken; knowledge.version_changed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout. Caller verification returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+    )
+)]
+pub(crate) async fn move_entry<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<EntryPath>,
+    ApiJson(request): ApiJson<MoveRequest>,
+) -> Result<Json<KnowledgeEntryResponse>, ApiProblem> {
+    let target = VersionedKnowledgeTarget::new(path.target()?, request.version)?;
+    let entry = state
+        .library()
+        .run_write(async |write| {
+            move_knowledge_entry(write, &caller, &path.space, target, request.to).await
+        })
+        .await?;
+    Ok(Json(entry.try_into()?))
 }
 
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {
@@ -527,15 +577,216 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
             get(list::<S>).post(create::<S>),
         )
         .route(
-            "/namespaces/{namespace}/spaces/{space}/knowledge/{entry}",
-            get(read::<S>).patch(change::<S>).delete(remove::<S>),
+            "/namespaces/{namespace}/spaces/{space}/knowledge/{*rest}",
+            any(dispatch::<S>),
         )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/history",
-            get(history::<S>),
-        )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/restore",
-            post(restore::<S>),
-        )
+}
+
+pub(super) fn method_refusal(path: &str, method: &Method, allow: &'static str) -> Response {
+    let mut response =
+        lorebay_http::ProblemResponse::from(lorebay_http::method_not_allowed(path, method))
+            .into_response();
+    response
+        .headers_mut()
+        .insert(header::ALLOW, HeaderValue::from_static(allow));
+    response
+}
+
+pub(super) fn present_string<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    String::deserialize(deserializer).map(Some)
+}
+
+pub(super) fn present_nullable_string<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(deserializer).map(Some)
+}
+
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct RestPath {
+    space: String,
+    rest: String,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum EntryOperation {
+    Entry,
+    History,
+    Move,
+    Restore,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum EntryAction {
+    Change,
+    History,
+    Move,
+    Read,
+    Remove,
+    Restore,
+}
+
+impl EntryOperation {
+    const fn allow(self) -> &'static str {
+        match self {
+            Self::Entry => "GET, HEAD, PATCH, DELETE",
+            Self::History => "GET, HEAD",
+            Self::Move | Self::Restore => "POST",
+        }
+    }
+}
+
+impl EntryAction {
+    fn resolve(operation: EntryOperation, method: &Method) -> Option<Self> {
+        let verb = if *method == Method::HEAD {
+            Method::GET
+        } else {
+            method.clone()
+        };
+        match (operation, verb) {
+            (EntryOperation::Entry, Method::GET) => Some(Self::Read),
+            (EntryOperation::Entry, Method::PATCH) => Some(Self::Change),
+            (EntryOperation::Entry, Method::DELETE) => Some(Self::Remove),
+            (EntryOperation::History, Method::GET) => Some(Self::History),
+            (EntryOperation::Move, Method::POST) => Some(Self::Move),
+            (EntryOperation::Restore, Method::POST) => Some(Self::Restore),
+            _ => None,
+        }
+    }
+}
+
+async fn dispatch<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<RestPath>,
+    request: Request,
+) -> Result<Response, ApiProblem> {
+    let entry_path = EntryPath {
+        space: path.space,
+        entry: path.rest,
+    };
+    let method = request.method().clone();
+    let (path, operation) =
+        resolve_operation(&state, &caller, &method, request.uri().query(), entry_path).await?;
+    let Some(action) = EntryAction::resolve(operation, &method) else {
+        return Ok(method_refusal(
+            request.uri().path(),
+            &method,
+            operation.allow(),
+        ));
+    };
+    execute_operation(state, caller, (path, action), request).await
+}
+
+async fn execute_operation<S: WebApiState>(
+    state: S,
+    caller: lorebay_core::Caller,
+    (path, action): (EntryPath, EntryAction),
+    request: Request,
+) -> Result<Response, ApiProblem> {
+    let state_extract = State(state.clone());
+    let caller = NamespaceCaller(caller);
+    let path = ApiPath(path);
+    match action {
+        EntryAction::Read => {
+            let (mut parts, _) = request.into_parts();
+            let query = ApiQuery::<ReadQuery>::from_request_parts(&mut parts, &state).await?;
+            Ok(read(state_extract, caller, path, query)
+                .await?
+                .into_response())
+        }
+        EntryAction::Change => {
+            let body = ApiJson::from_request(request, &state).await?;
+            Ok(change(state_extract, caller, path, body)
+                .await?
+                .into_response())
+        }
+        EntryAction::Remove => {
+            let (mut parts, _) = request.into_parts();
+            let query = ApiQuery::<RemoveQuery>::from_request_parts(&mut parts, &state).await?;
+            Ok(remove(state_extract, caller, path, query)
+                .await?
+                .into_response())
+        }
+        EntryAction::History => {
+            let (mut parts, _) = request.into_parts();
+            let page = PageQuery::from_request_parts(&mut parts, &state)
+                .await
+                .map_err(ApiProblem::from)?;
+            Ok(history(state_extract, caller, path, page)
+                .await?
+                .into_response())
+        }
+        EntryAction::Move => {
+            let body = ApiJson::from_request(request, &state).await?;
+            Ok(move_entry(state_extract, caller, path, body)
+                .await?
+                .into_response())
+        }
+        EntryAction::Restore => {
+            let body = ApiJson::from_request(request, &state).await?;
+            Ok(restore(state_extract, caller, path, body)
+                .await?
+                .into_response())
+        }
+    }
+}
+
+async fn resolve_operation<S: WebApiState>(
+    state: &S,
+    caller: &lorebay_core::Caller,
+    method: &Method,
+    query: Option<&str>,
+    mut path: EntryPath,
+) -> Result<(EntryPath, EntryOperation), ApiProblem> {
+    let primary = path.target().ok();
+    let suffix_pair = path
+        .entry
+        .rsplit_once('/')
+        .and_then(|(prefix, suffix)| match suffix {
+            "history" => Some((prefix, EntryOperation::History)),
+            "restore" => Some((prefix, EntryOperation::Restore)),
+            "move" => Some((prefix, EntryOperation::Move)),
+            _ => None,
+        });
+    let secondary = suffix_pair
+        .as_ref()
+        .and_then(|(prefix, _)| KnowledgeTarget::from_reference((*prefix).to_owned()).ok());
+    let matched = resolve_knowledge_target(
+        state.library(),
+        caller,
+        &path.space,
+        primary.as_ref(),
+        secondary.as_ref(),
+    )
+    .await?;
+    match matched {
+        Some(KnowledgeTargetMatch::Primary) => Ok((path, EntryOperation::Entry)),
+        Some(KnowledgeTargetMatch::Secondary) => {
+            let Some((prefix, operation)) = suffix_pair else {
+                return Err(ApiProblem::not_found());
+            };
+            path.entry = prefix.to_owned();
+            Ok((path, operation))
+        }
+        None if caller.agent_name.is_some()
+            && matches!(*method, Method::GET | Method::HEAD)
+            && primary.is_some()
+            && has_version_query(query) =>
+        {
+            Ok((path, EntryOperation::Entry))
+        }
+        None => Err(ApiProblem::not_found()),
+    }
+}
+
+fn has_version_query(query: Option<&str>) -> bool {
+    query.is_some_and(|query| {
+        query
+            .split('&')
+            .any(|pair| pair == "r" || pair.starts_with("r="))
+    })
 }

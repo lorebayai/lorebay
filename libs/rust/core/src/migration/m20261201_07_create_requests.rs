@@ -1,6 +1,6 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    big_integer, big_integer_null, text, text_null, timestamp_with_time_zone,
+    big_integer, big_integer_null, boolean, text, text_null, timestamp_with_time_zone,
     timestamp_with_time_zone_null, uuid, uuid_null,
 };
 
@@ -166,14 +166,17 @@ fn knowledge_proposal() -> TableCreateStatement {
         .col(text(SpaceKnowledgeProposal::Action))
         .col(uuid(SpaceKnowledgeProposal::KnowledgeId))
         .col(big_integer_null(SpaceKnowledgeProposal::BaseVersion))
-        .col(text_null(SpaceKnowledgeProposal::BaseName))
+        .col(text_null(SpaceKnowledgeProposal::BasePath))
+        .col(text_null(SpaceKnowledgeProposal::BaseDisplayName))
+        .col(boolean(SpaceKnowledgeProposal::ClearDisplayName).default(false))
         .col(big_integer(SpaceKnowledgeProposal::Revision).default(1))
         .col(text_null(SpaceKnowledgeProposal::ReviserAgentName))
         .col(uuid_null(SpaceKnowledgeProposal::RevisedBy))
         .col(timestamp_with_time_zone_null(
             SpaceKnowledgeProposal::RevisedAt,
         ))
-        .col(text_null(SpaceKnowledgeProposal::NewName))
+        .col(text_null(SpaceKnowledgeProposal::NewPath))
+        .col(text_null(SpaceKnowledgeProposal::NewDisplayName))
         .col(text_null(SpaceKnowledgeProposal::NewSummary))
         .col(text_null(SpaceKnowledgeProposal::NewContent))
         .col(uuid(SpaceKnowledgeProposal::RequestedBy))
@@ -253,8 +256,8 @@ fn knowledge_proposal_action() -> Condition {
             Cond::all()
                 .add(Expr::col(SpaceKnowledgeProposal::Action).eq("create"))
                 .add(Expr::col(SpaceKnowledgeProposal::BaseVersion).is_null())
-                .add(Expr::col(SpaceKnowledgeProposal::BaseName).is_null())
-                .add(Expr::col(SpaceKnowledgeProposal::NewName).is_not_null())
+                .add(Expr::col(SpaceKnowledgeProposal::BasePath).is_null())
+                .add(Expr::col(SpaceKnowledgeProposal::NewPath).is_not_null())
                 .add(Expr::col(SpaceKnowledgeProposal::NewSummary).is_not_null())
                 .add(Expr::col(SpaceKnowledgeProposal::NewContent).is_not_null()),
         )
@@ -263,10 +266,12 @@ fn knowledge_proposal_action() -> Condition {
                 .add(Expr::col(SpaceKnowledgeProposal::Action).eq("change"))
                 .add(Expr::col(SpaceKnowledgeProposal::KnowledgeId).is_not_null())
                 .add(Expr::col(SpaceKnowledgeProposal::BaseVersion).is_not_null())
-                .add(Expr::col(SpaceKnowledgeProposal::BaseName).is_not_null())
+                .add(Expr::col(SpaceKnowledgeProposal::BasePath).is_not_null())
                 .add(
                     Cond::any()
-                        .add(Expr::col(SpaceKnowledgeProposal::NewName).is_not_null())
+                        .add(Expr::col(SpaceKnowledgeProposal::NewPath).is_not_null())
+                        .add(Expr::col(SpaceKnowledgeProposal::NewDisplayName).is_not_null())
+                        .add(Expr::col(SpaceKnowledgeProposal::ClearDisplayName).eq(true))
                         .add(Expr::col(SpaceKnowledgeProposal::NewSummary).is_not_null())
                         .add(Expr::col(SpaceKnowledgeProposal::NewContent).is_not_null()),
                 ),
@@ -276,8 +281,8 @@ fn knowledge_proposal_action() -> Condition {
                 .add(Expr::col(SpaceKnowledgeProposal::Action).eq("delete"))
                 .add(Expr::col(SpaceKnowledgeProposal::KnowledgeId).is_not_null())
                 .add(Expr::col(SpaceKnowledgeProposal::BaseVersion).is_not_null())
-                .add(Expr::col(SpaceKnowledgeProposal::BaseName).is_not_null())
-                .add(Expr::col(SpaceKnowledgeProposal::NewName).is_null())
+                .add(Expr::col(SpaceKnowledgeProposal::BasePath).is_not_null())
+                .add(Expr::col(SpaceKnowledgeProposal::NewPath).is_null())
                 .add(Expr::col(SpaceKnowledgeProposal::NewSummary).is_null())
                 .add(Expr::col(SpaceKnowledgeProposal::NewContent).is_null()),
         )

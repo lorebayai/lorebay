@@ -1,3 +1,5 @@
+use futures_util::future::BoxFuture;
+
 use lorebay_core::{CallerResolver, FileStreams, LibraryState};
 
 use crate::UploadSlots;
@@ -6,6 +8,8 @@ use crate::UploadSlots;
 pub trait WebApiState: Clone + Send + Sync + 'static {
     /// Returns the shared Core state through which handlers access content and enforce permissions.
     fn library(&self) -> &LibraryState;
+
+    fn caller_time_zone(&self, person_id: &str) -> BoxFuture<'_, anyhow::Result<Option<String>>>;
 
     /// Accepts both person and agent sign-ins for the Web API surface.
     fn caller_resolver(&self) -> &dyn CallerResolver;

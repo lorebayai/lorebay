@@ -13,9 +13,11 @@ pub use slots::UploadSlots;
 pub(crate) use start::__path_start;
 pub(crate) use upload::__path_upload;
 
+pub(crate) use records::{__path_list, __path_read};
 mod content;
 mod headers;
 mod problems;
+mod records;
 mod slots;
 mod start;
 mod upload;
@@ -44,10 +46,19 @@ pub fn routes<S: WebApiState>() -> Router<S> {
             .build(),
     );
     let download = apply_limits(
-        Router::new().route(
-            "/namespaces/{namespace}/spaces/{space}/files/{file}/content",
-            get(content::content::<S>),
-        ),
+        Router::new()
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/files/{file}/content",
+                get(content::content::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/files",
+                get(records::list::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/files/{file}",
+                get(records::read::<S>),
+            ),
         RouteLimits::builder().build(),
     );
     start

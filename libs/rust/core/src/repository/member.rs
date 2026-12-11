@@ -185,6 +185,21 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .await
     }
 
+    pub async fn by_spaces_and_account(
+        &self,
+        space_ids: &[Uuid],
+        account_id: &str,
+    ) -> Result<Vec<Model>, DbErr> {
+        if space_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::SpaceId.is_in(space_ids.iter().copied()))
+            .filter(Column::AccountId.eq(stored_id(account_id)))
+            .all(self.connection)
+            .await
+    }
+
     pub async fn memberships(
         &self,
         account_id: &str,

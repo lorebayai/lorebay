@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use sea_orm::sea_query::{
     Alias, ColumnRef, Expr, ExprTrait, Func, IntoColumnRef, JoinType, LikeExpr, LockType,
-    OnConflict, Order, Query, SelectStatement,
+    OnConflict, Order, Query, SelectStatement, SimpleExpr,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, DeriveIden,
@@ -29,7 +29,8 @@ pub(crate) struct KnowledgeRepository<'a, C> {
 pub(crate) struct KnowledgeListRow {
     pub id: Uuid,
     pub number: i64,
-    pub name: String,
+    pub path: String,
+    pub display_name: Option<String>,
     pub summary: String,
     pub position: String,
 }
@@ -54,8 +55,8 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
         let mut ids = BTreeSet::new();
         let mut numbers = BTreeSet::new();
         for target in targets {
-            if let Some(name) = &target.name {
-                names.insert(name.to_lowercase());
+            if let Some(path) = &target.path {
+                names.insert(path.to_lowercase());
             } else if let Some(item) = target.item() {
                 match item {
                     ItemRef::Id(id) => {
@@ -72,7 +73,7 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
             .filter(Column::LatestVersion.is_not_null())
             .filter(
                 Condition::any()
-                    .add(Column::NameKey.is_in(names))
+                    .add(Column::PathKey.is_in(names))
                     .add(Column::Id.is_in(ids))
                     .add(Column::Number.is_in(numbers)),
             )
@@ -96,11 +97,26 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
         query.one(self.connection).await
     }
 
-    pub async fn by_name(&self, space: &str, name_key: &str) -> Result<Option<Model>, DbErr> {
+    pub async fn path_conflicts(&self, space: &str, path: &str) -> Result<Vec<Model>, DbErr> {
+        let mut parents = Vec::new();
+        for (index, _) in path.match_indices('/') {
+            parents.push(path[..index].to_owned());
+        }
+        parents.push(path.to_owned());
+        let path_key = collated(
+            self.connection.get_database_backend(),
+            Expr::col((Entity, Column::PathKey)),
+        );
         Entity::find()
             .filter(Column::SpaceId.eq(stored_id(space)))
-            .filter(Column::NameKey.eq(name_key))
-            .one(self.connection)
+            .filter(
+                Condition::any().add(Column::PathKey.is_in(parents)).add(
+                    Condition::all()
+                        .add(path_key.clone().gte(format!("{path}/")))
+                        .add(path_key.lt(format!("{path}0"))),
+                ),
+            )
+            .all(self.connection)
             .await
     }
 
@@ -110,17 +126,35 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
         target: &KnowledgeTarget,
         lock: bool,
     ) -> Result<Option<Model>, DbErr> {
-        let mut query = Entity::find().filter(Column::SpaceId.eq(stored_id(space)));
-        query = if let Some(name) = &target.name {
-            query.filter(Column::NameKey.eq(name.to_lowercase()))
-        } else if let Some(condition) = target
-            .item()
-            .and_then(|item| item.condition(Column::Number, Column::Id))
-        {
-            query.filter(condition)
+        let primary = if let Some(path) = &target.path {
+            Some(Column::PathKey.eq(path.to_lowercase()))
         } else {
+            target
+                .item()
+                .and_then(|item| item.condition(Column::Number, Column::Id))
+        };
+        let Some(condition) = primary else {
             return Ok(None);
         };
+        if let Some(found) = self.target_row(space, condition, lock).await? {
+            return Ok(Some(found));
+        }
+        let Some(fallback) = &target.fallback_path else {
+            return Ok(None);
+        };
+        self.target_row(space, Column::PathKey.eq(fallback.to_lowercase()), lock)
+            .await
+    }
+
+    async fn target_row(
+        &self,
+        space: &str,
+        condition: SimpleExpr,
+        lock: bool,
+    ) -> Result<Option<Model>, DbErr> {
+        let mut query = Entity::find()
+            .filter(Column::SpaceId.eq(stored_id(space)))
+            .filter(condition);
         if lock && self.connection.get_database_backend() == DbBackend::Postgres {
             query = query.lock_exclusive();
         }
@@ -130,7 +164,7 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
     pub async fn insert(&self, model: ActiveModel) -> Result<u64, DbErr> {
         Entity::insert(model)
             .on_conflict(
-                OnConflict::columns([Column::SpaceId, Column::NameKey])
+                OnConflict::columns([Column::SpaceId, Column::PathKey])
                     .do_nothing()
                     .to_owned(),
             )
@@ -151,7 +185,7 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
         let position = if let Some(keyword) = request.keyword {
             filter_page(&mut query, backend, &request);
             query.cond_where(keyword_match(backend, keyword));
-            Expr::col((Entity, Column::NameKey))
+            Expr::col((Entity, Column::PathKey))
         } else {
             query.join_subquery(
                 JoinType::InnerJoin,
@@ -233,7 +267,15 @@ enum KnowledgePage {
 
 fn latest_rows(space: &str) -> SelectStatement {
     Query::select()
-        .columns([Column::Id, Column::Number, Column::Name].map(|column| (Entity, column)))
+        .columns(
+            [
+                Column::Id,
+                Column::Number,
+                Column::Path,
+                Column::DisplayName,
+            ]
+            .map(|column| (Entity, column)),
+        )
         .column((VersionEntity, VersionColumn::Summary))
         .from(Entity)
         .join(
@@ -282,17 +324,17 @@ fn filter_page(
     backend: DbBackend,
     request: &KnowledgeListRequest<'_>,
 ) {
-    let name = collated(backend, Expr::col((Entity, Column::NameKey)));
+    let path = collated(backend, Expr::col((Entity, Column::PathKey)));
     if let Some(prefix) = request.prefix {
         query
-            .and_where(name.clone().gte(format!("{prefix}/")))
-            .and_where(name.clone().lt(format!("{prefix}0")));
+            .and_where(path.clone().gte(format!("{prefix}/")))
+            .and_where(path.clone().lt(format!("{prefix}0")));
     }
     if let Some(after) = request.after {
         let condition = if let Some(prefix) = after.strip_suffix('/') {
-            name.gte(format!("{prefix}0"))
+            path.gte(format!("{prefix}0"))
         } else {
-            name.gt(after)
+            path.gt(after)
         };
         query.and_where(condition);
     }
@@ -300,9 +342,9 @@ fn filter_page(
 
 fn level_position(backend: DbBackend, prefix: Option<&str>) -> Expr {
     let leading = prefix.map_or(0, |prefix| prefix.chars().count() + 1) as i32;
-    let name = Expr::col((Entity, Column::NameKey));
+    let path = Expr::col((Entity, Column::PathKey));
     let rest: Expr = Func::cust(Alias::new("substr"))
-        .args([name.clone(), Expr::value(leading + 1)])
+        .args([path.clone(), Expr::value(leading + 1)])
         .into();
     let function = if backend == DbBackend::Postgres {
         "strpos"
@@ -313,11 +355,11 @@ fn level_position(backend: DbBackend, prefix: Option<&str>) -> Expr {
         .args([rest, Expr::value("/")])
         .into();
     let directory = Func::cust(Alias::new("substr")).args([
-        name.clone(),
+        path.clone(),
         Expr::value(1),
         Expr::value(leading).add(slash.clone()),
     ]);
-    Expr::case(slash.gt(0), directory).finally(name).into()
+    Expr::case(slash.gt(0), directory).finally(path).into()
 }
 
 fn keyword_match(backend: DbBackend, keyword: &str) -> Condition {
@@ -325,7 +367,8 @@ fn keyword_match(backend: DbBackend, keyword: &str) -> Condition {
         backend,
         keyword,
         [
-            (Entity, Column::Name).into_column_ref(),
+            (Entity, Column::Path).into_column_ref(),
+            (Entity, Column::DisplayName).into_column_ref(),
             (VersionEntity, VersionColumn::Summary).into_column_ref(),
             (VersionEntity, VersionColumn::Content).into_column_ref(),
         ],

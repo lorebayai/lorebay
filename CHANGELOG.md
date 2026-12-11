@@ -8,6 +8,10 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Namespace request lists return waiting items, also-decide items,
+  person-timezone-filtered resolved requests and unfiltered space counts;
+  request reads include space, source task and entry identity, and space file
+  reads group files by task.
 - Full Web API task answers include the task's space ID, current slug and
   name, including reads with outline or results and task write answers.
 - Namespace reads return the canonical web address, the caller's org role
@@ -500,6 +504,13 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** Core and Web API separate Knowledge `path` from display `name`
+  and reject entry and folder path conflicts on create and move. `PATCH` edits
+  only display name, summary and content while `POST .../move` changes path;
+  CLI `knowledge change --path` calls move. MCP proposals and revisions take
+  `path` and `name` separately. Core adds namespace waiting lists, aggregate
+  counts, request identity reads and file metadata reads; `WebApiState` requires
+  `caller_time_zone`.
 - **Breaking:** Auth removes password `POST /v1/sign-in` and both
   `POST /v1/authorization-request` and `POST /v1/authorization-decision`.
   CLI credentials issue only through approved device authorization. The

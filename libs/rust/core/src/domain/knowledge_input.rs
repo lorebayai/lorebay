@@ -5,26 +5,30 @@ use super::key::{ItemRef, KeyKind, is_key_shaped};
 pub const KNOWLEDGE_NAME_MAX_CHARACTERS: usize = 200;
 pub const KNOWLEDGE_SUMMARY_MAX_CHARACTERS: usize = 500;
 pub const KNOWLEDGE_CONTENT_MAX_BYTES: usize = 1024 * 1024;
-/// Maximum JSON string payload for content, name and summary, excluding their enclosing object.
+/// Maximum JSON string payload for content, path and summary, excluding their enclosing object.
 pub const KNOWLEDGE_FIELDS_MAX_JSON_BYTES: usize = KNOWLEDGE_CONTENT_MAX_BYTES * 6
-    + (KNOWLEDGE_NAME_MAX_CHARACTERS + KNOWLEDGE_SUMMARY_MAX_CHARACTERS) * 12
+    + (2 * KNOWLEDGE_NAME_MAX_CHARACTERS + KNOWLEDGE_SUMMARY_MAX_CHARACTERS) * 12
     + 6;
 
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum KnowledgeInputError {
+    #[error("Expected a display name without control characters or surrounding whitespace.")]
+    DisplayName,
     #[error("Must not be empty.")]
     Empty(&'static str),
-    #[error("Provide exactly one of name and key.")]
+    #[error("Provide exactly one of path and key.")]
     InvalidTarget,
-    #[error("Choose a name whose first level isn't shaped like an entry key, such as K-3.")]
+    #[error("Choose a path whose first level isn't shaped like an entry key, such as K-3.")]
     KeyShapedName,
     #[error(
         "Expected nonempty path levels without dot levels, control characters or surrounding whitespace."
     )]
     Name,
-    #[error("Provide content, summary or name.")]
+    #[error("Provide path, name, summary or content.")]
     NoChanges,
+    #[error("Move an entry to change its path.")]
+    PathChange,
     #[error("Choose an existing content version to roll back to.")]
     RollbackVersion,
     #[error("Must be at most {1} UTF-8 bytes.")]
@@ -38,11 +42,12 @@ pub enum KnowledgeInputError {
 impl KnowledgeInputError {
     pub const fn field(&self) -> &'static str {
         match self {
+            Self::DisplayName => "name",
             Self::Empty(field)
             | Self::TooManyBytes(field, _)
             | Self::TooManyCharacters(field, _) => field,
             Self::InvalidTarget => "target",
-            Self::KeyShapedName | Self::Name => "name",
+            Self::KeyShapedName | Self::Name | Self::PathChange => "path",
             Self::NoChanges => "body",
             Self::RollbackVersion | Self::Version => "version",
         }
@@ -51,19 +56,41 @@ impl KnowledgeInputError {
 
 #[derive(Clone, Debug)]
 pub struct KnowledgeTarget {
-    pub(crate) name: Option<String>,
+    pub(crate) path: Option<String>,
     pub(crate) key: Option<String>,
+    pub(crate) fallback_path: Option<String>,
 }
 
 impl KnowledgeTarget {
-    pub fn new(name: Option<String>, key: Option<String>) -> Result<Self, KnowledgeInputError> {
-        if name.is_some() == key.is_some() {
+    pub fn from_reference(reference: String) -> Result<Self, KnowledgeInputError> {
+        if uuid::Uuid::parse_str(&reference).is_ok() {
+            let fallback_path = validate_knowledge_path(&reference)
+                .is_ok()
+                .then(|| reference.clone());
+            Ok(Self {
+                path: None,
+                key: Some(reference),
+                fallback_path,
+            })
+        } else if is_key_shaped(KeyKind::Knowledge, &reference) {
+            Self::new(None, Some(reference))
+        } else {
+            Self::new(Some(reference), None)
+        }
+    }
+
+    pub fn new(path: Option<String>, key: Option<String>) -> Result<Self, KnowledgeInputError> {
+        if path.is_some() == key.is_some() {
             return Err(KnowledgeInputError::InvalidTarget);
         }
-        if let Some(name) = &name {
-            validate_knowledge_name(name)?;
+        if let Some(path) = &path {
+            validate_knowledge_path(path)?;
         }
-        Ok(Self { name, key })
+        Ok(Self {
+            path,
+            key,
+            fallback_path: None,
+        })
     }
 
     pub(crate) fn item(&self) -> Option<ItemRef<'_>> {
@@ -90,22 +117,28 @@ impl VersionedKnowledgeTarget {
 
 #[derive(Clone, Debug)]
 pub struct NewKnowledgeEntry {
-    pub(crate) name: String,
+    pub(crate) path: String,
+    pub(crate) display_name: Option<String>,
     pub(crate) summary: String,
     pub(crate) content: String,
 }
 
 impl NewKnowledgeEntry {
     pub fn new(
-        name: String,
+        path: String,
+        display_name: Option<String>,
         summary: String,
         content: String,
     ) -> Result<Self, KnowledgeInputError> {
-        validate_knowledge_name(&name)?;
+        validate_knowledge_path(&path)?;
+        if let Some(name) = &display_name {
+            validate_display_name(name)?;
+        }
         validate_summary(&summary)?;
         validate_content(&content)?;
         Ok(Self {
-            name,
+            path,
+            display_name,
             summary,
             content,
         })
@@ -114,22 +147,31 @@ impl NewKnowledgeEntry {
 
 #[derive(Clone, Debug)]
 pub struct KnowledgeChanges {
-    pub(crate) name: Option<String>,
+    pub(crate) path: Option<String>,
+    pub(crate) display_name: DisplayNameChange,
     pub(crate) summary: Option<String>,
     pub(crate) content: Option<String>,
 }
 
 impl KnowledgeChanges {
     pub fn new(
-        name: Option<String>,
+        path: Option<String>,
+        display_name: DisplayNameChange,
         summary: Option<String>,
         content: Option<String>,
     ) -> Result<Self, KnowledgeInputError> {
-        if name.is_none() && summary.is_none() && content.is_none() {
+        if path.is_none()
+            && display_name == DisplayNameChange::Keep
+            && summary.is_none()
+            && content.is_none()
+        {
             return Err(KnowledgeInputError::NoChanges);
         }
-        if let Some(name) = &name {
-            validate_knowledge_name(name)?;
+        if let Some(path) = &path {
+            validate_knowledge_path(path)?;
+        }
+        if let DisplayNameChange::Set(name) = &display_name {
+            validate_display_name(name)?;
         }
         if let Some(summary) = &summary {
             validate_summary(summary)?;
@@ -138,16 +180,17 @@ impl KnowledgeChanges {
             validate_content(content)?;
         }
         Ok(Self {
-            name,
+            path,
+            display_name,
             summary,
             content,
         })
     }
 }
 
-pub(super) fn validate_knowledge_name(name: &str) -> Result<(), KnowledgeInputError> {
-    validate_characters("name", name, KNOWLEDGE_NAME_MAX_CHARACTERS)?;
-    if name.split('/').any(|level| {
+pub(super) fn validate_knowledge_path(path: &str) -> Result<(), KnowledgeInputError> {
+    validate_characters("path", path, KNOWLEDGE_NAME_MAX_CHARACTERS)?;
+    if path.split('/').any(|level| {
         level.is_empty()
             || matches!(level, "." | "..")
             || level.trim() != level
@@ -155,11 +198,13 @@ pub(super) fn validate_knowledge_name(name: &str) -> Result<(), KnowledgeInputEr
     }) {
         return Err(KnowledgeInputError::Name);
     }
-    if name
-        .split('/')
-        .next()
-        .is_some_and(|level| is_key_shaped(KeyKind::Knowledge, level))
-    {
+    if path.split('/').next().is_some_and(|level| {
+        is_key_shaped(KeyKind::Knowledge, level)
+            || matches!(
+                level.to_ascii_lowercase().as_str(),
+                "health" | "proposals" | "propose" | "rules"
+            )
+    }) {
         return Err(KnowledgeInputError::KeyShapedName);
     }
     Ok(())
@@ -194,4 +239,43 @@ fn validate_content(content: &str) -> Result<(), KnowledgeInputError> {
         ));
     }
     Ok(())
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum DisplayNameChange {
+    Clear,
+    #[default]
+    Keep,
+    Set(String),
+}
+
+impl From<Option<Option<String>>> for DisplayNameChange {
+    fn from(value: Option<Option<String>>) -> Self {
+        match value {
+            None => Self::Keep,
+            Some(None) => Self::Clear,
+            Some(Some(name)) => Self::Set(name),
+        }
+    }
+}
+
+fn validate_display_name(name: &str) -> Result<(), KnowledgeInputError> {
+    validate_characters("name", name, KNOWLEDGE_NAME_MAX_CHARACTERS)?;
+    if name.trim() != name || name.chars().any(char::is_control) {
+        return Err(KnowledgeInputError::DisplayName);
+    }
+    Ok(())
+}
+
+pub(super) fn derive_knowledge_display_name(path: &str) -> String {
+    let last = path
+        .rsplit('/')
+        .next()
+        .unwrap_or(path)
+        .replace(['-', '_'], " ");
+    let mut chars = last.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().collect::<String>() + chars.as_str())
+        .unwrap_or_default()
 }

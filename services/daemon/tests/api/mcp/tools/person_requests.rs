@@ -24,7 +24,7 @@ async fn call_create_person_request_returns_task_title_and_pending_person_reques
     .await;
     for (index, body) in [
         person_requests::creation("New guide"),
-        json!({"action":"change", "target_name":"Existing", "name":"Renamed", "summary":"New summary", "content":"New content"}),
+        json!({"action":"change", "target_path":"Existing", "path":"Renamed", "summary":"New summary", "content":"New content"}),
         json!({"action":"delete", "target_entry_id":existing["id"]}),
     ].into_iter().enumerate() {
         let mut arguments = body;
@@ -107,7 +107,7 @@ async fn call_create_person_request_accepts_content_at_size_limit() {
         stored["proposals"][0]["new_content"],
         "x".repeat(CONTENT_LIMIT)
     );
-    assert_eq!(stored["proposals"][0]["new_name"], "\u{1f601}".repeat(200));
+    assert_eq!(stored["proposals"][0]["new_path"], "\u{1f601}".repeat(200));
     assert_eq!(
         stored["proposals"][0]["new_summary"],
         "\u{1f600}".repeat(500)
@@ -152,9 +152,9 @@ async fn call_list_person_requests_matches_keyword() {
     person_requests::seed(&server, &person, "Nested/Needle").await;
     for body in [
         person_requests::creation("Needle name"),
-        json!({"action":"create", "name":"Other", "summary":"Needle summary", "content":"Body"}),
+        json!({"action":"create", "path":"Other", "summary":"Needle summary", "content":"Body"}),
         json!({"action":"change", "target_key":knowledge_key(1), "content":"Body"}),
-        json!({"action":"create", "name":"Unrelated", "summary":"Summary", "content":"Needle in content only"}),
+        json!({"action":"create", "path":"Unrelated", "summary":"Summary", "content":"Needle in content only"}),
     ] {
         person_requests::submit(&server, &person, body).await;
     }
@@ -265,7 +265,7 @@ async fn call_get_person_request_returns_rejection_reason() {
     assert_eq!(pending["space"], space);
     assert_eq!(
         pending["target"],
-        json!({"kind":"entry","id":guide["id"],"key":knowledge_key(1),"title":"Guide","version":guide["version"]})
+        json!({"kind":"entry","id":guide["id"],"key":knowledge_key(1),"path":"Guide","title":"Guide","version":guide["version"]})
     );
     assert!(pending["created_at"].as_i64().unwrap() > 0);
     person_requests::change_entry(
@@ -312,20 +312,20 @@ async fn call_get_person_request_returns_rejection_reason() {
     server.stop().await;
 }
 
-const MCP_BODY_LIMIT: usize = 6 * CONTENT_LIMIT + 12 * (200 + 500 + 200) + 6 + 4096;
+const MCP_BODY_LIMIT: usize = 6 * CONTENT_LIMIT + 12 * (200 + 200 + 500 + 200) + 6 + 4096;
 
 async fn assert_invalid_person_requests(server: &Server, agent: &Value, task: &Value) {
     for body in [
         json!({"action":"invalid"}),
-        json!({"action":"create", "name":"Missing content", "summary":"Summary"}),
-        json!({"action":"create", "name":"", "summary":"Summary", "content":"Content"}),
-        json!({"action":"create", "name":"x".repeat(201), "summary":"Summary", "content":"Content"}),
-        json!({"action":"create", "name":"Guide", "summary":"x".repeat(501), "content":"Content"}),
-        json!({"action":"create", "name":"Guide", "summary":"Summary", "content":""}),
-        json!({"action":"create", "name":"Guide", "summary":"Summary", "content":false}),
-        json!({"action":"create", "name":"Guide", "summary":"Summary", "content":"Content", "target_entry_id":knowledge_key(1)}),
+        json!({"action":"create", "path":"Missing content", "summary":"Summary"}),
+        json!({"action":"create", "path":"", "summary":"Summary", "content":"Content"}),
+        json!({"action":"create", "path":"x".repeat(201), "summary":"Summary", "content":"Content"}),
+        json!({"action":"create", "path":"Guide", "summary":"x".repeat(501), "content":"Content"}),
+        json!({"action":"create", "path":"Guide", "summary":"Summary", "content":""}),
+        json!({"action":"create", "path":"Guide", "summary":"Summary", "content":false}),
+        json!({"action":"create", "path":"Guide", "summary":"Summary", "content":"Content", "target_entry_id":knowledge_key(1)}),
         json!({"action":"change", "target_entry_id":knowledge_key(1)}),
-        json!({"action":"change", "target_entry_id":knowledge_key(1), "target_name":"Existing", "content":"Content"}),
+        json!({"action":"change", "target_entry_id":knowledge_key(1), "target_path":"Existing", "content":"Content"}),
         json!({"action":"delete"}),
         json!({"action":"delete", "target_entry_id":knowledge_key(1), "content":"Content"}),
         json!({"action":"delete", "target_entry_id":knowledge_key(1), "space":SPACE}),
@@ -373,7 +373,7 @@ async fn assert_invalid_filters(server: &Server, agent: &Value) {
 fn escaped_person_request(task: &Value) -> String {
     let mut body = request_body("tools/call", NEWEST_VERSION);
     body["params"]["name"] = json!("create_request");
-    body["params"]["arguments"] = json!({"task_id":task["task_id"], "action":"change", "target_name":"TARGET", "name":"NAME", "summary":"SUMMARY", "content":"CONTENT"});
+    body["params"]["arguments"] = json!({"task_id":task["task_id"], "action":"change", "target_path":"TARGET", "path":"NAME", "summary":"SUMMARY", "content":"CONTENT"});
     body.to_string()
         .replace(
             "\"TARGET\"",

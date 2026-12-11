@@ -38,14 +38,25 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
         let Some(id) = stored_id(id) else {
             return Ok(None);
         };
-        Entity::find_by_id(id)
+        Ok(self.current_identities(&[id]).await?.into_iter().next())
+    }
+
+    pub async fn current_identities(
+        &self,
+        ids: &[Uuid],
+    ) -> Result<Vec<(Uuid, String, String)>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
             .select_only()
             .columns([Column::Id, Column::Name])
             .column(space_slug::Column::Slug)
             .join(JoinType::InnerJoin, Relation::SpaceSlug.def())
+            .filter(Column::Id.is_in(ids.iter().copied()))
             .filter(space_slug::Column::RetainedAt.is_null())
             .into_tuple()
-            .one(self.connection)
+            .all(self.connection)
             .await
     }
 

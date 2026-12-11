@@ -75,7 +75,7 @@ async fn pending_departure_request(router: &Router, alice: &str, bob: &str) -> (
         add_admin(router, alice, &base, name).await;
     }
     let response = expect_json(router, (Method::POST, &format!("{base}/knowledge/propose")),
-        Some(json!({"proposals":[{"action":"create","name":"Guide","summary":"Review","content":"Body"}]})),
+        Some(json!({"proposals":[{"action":"create","path":"Guide","summary":"Review","content":"Body"}]})),
         (Some(bob), None), StatusCode::CREATED).await;
     let request = response["requests"][0].clone();
     assert_eq!(request["waits_on"]["name"], "alice");

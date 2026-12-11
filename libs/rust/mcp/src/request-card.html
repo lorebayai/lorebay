@@ -484,7 +484,9 @@
         const proposal = object(value);
         const target = object(proposal?.target);
         const id = text(proposal?.id);
-        const entry = text(target?.title);
+        const path = text(target?.path);
+        const title = text(target?.title);
+        const entry = title && path ? `${title} · ${path}` : path;
         const key = text(target?.key);
         const revision = proposal?.revision;
         const status = text(proposal?.status);

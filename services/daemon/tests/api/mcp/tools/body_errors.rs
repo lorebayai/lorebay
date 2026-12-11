@@ -80,18 +80,18 @@ async fn create_request_names_invalid_action_fields() {
     for (body, field, code, message) in [
         (
             json!({"action":"create", "summary":"Summary", "content":"Content"}),
-            "name",
+            "path",
             "required",
-            "`name` is required.",
+            "`path` is required.",
         ),
         (
-            json!({"action":"create", "name":"Guide", "content":"Content"}),
+            json!({"action":"create", "path":"Guide", "content":"Content"}),
             "summary",
             "required",
             "`summary` is required.",
         ),
         (
-            json!({"action":"create", "name":"Guide", "summary":"Summary"}),
+            json!({"action":"create", "path":"Guide", "summary":"Summary"}),
             "content",
             "required",
             "`content` is required.",
@@ -103,7 +103,7 @@ async fn create_request_names_invalid_action_fields() {
             "`action` must be one of `change`, `create`, `delete`.",
         ),
         (
-            json!({"action":"create", "name":"Guide", "summary":"Summary", "content":"Content", "target_entry_id":"private-sentinel"}),
+            json!({"action":"create", "path":"Guide", "summary":"Summary", "content":"Content", "target_entry_id":"private-sentinel"}),
             "target_entry_id",
             "invalid",
             "`target_entry_id` is not accepted.",
@@ -145,12 +145,12 @@ async fn create_request_names_wrongly_typed_body_fields() {
         (json!({"action":false}), "action"),
         (json!({"action":{"private-sentinel":true}}), "action"),
         (
-            json!({"action":"create", "name":5, "summary":"Summary", "content":"Content"}),
-            "name",
+            json!({"action":"create", "path":5, "summary":"Summary", "content":"Content"}),
+            "path",
         ),
         (
-            json!({"action":"create", "name":{"private-sentinel":true}, "summary":"Summary", "content":"Content"}),
-            "name",
+            json!({"action":"create", "path":{"private-sentinel":true}, "summary":"Summary", "content":"Content"}),
+            "path",
         ),
         (
             json!({"action":"delete", "target_entry_id":5}),

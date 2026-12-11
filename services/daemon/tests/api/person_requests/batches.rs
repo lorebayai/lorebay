@@ -33,6 +33,7 @@ async fn proposal_batches_expose_parent_children_and_proposed_entry_identity() {
     let target = &parent["proposals"][0]["target"];
     assert_eq!(target["kind"], "entry");
     assert_eq!(target["key"], knowledge_key(1));
+    assert_eq!(target["path"], "One");
     assert_eq!(target["title"], "One");
     assert_eq!(target["version"], Value::Null);
     let path = format!("{}/{}", knowledge_path(), target["id"].as_str().unwrap());
@@ -106,11 +107,11 @@ async fn mcp_revision_and_replays_keep_selected_child_in_task_batch() {
     let (server, owner) = setup().await;
     let agent = authorize_for(&server, &owner, "Writer").await;
     let task = create_task(&server, &agent, "team", "Three proposals").await;
-    let first_arguments = json!({"task_id":task["task_id"],"action":"create","name":"First","summary":"First","content":"First body","idempotency_key":Uuid::now_v7()});
+    let first_arguments = json!({"task_id":task["task_id"],"action":"create","path":"First","summary":"First","content":"First body","idempotency_key":Uuid::now_v7()});
     let first = call(&server, &agent, "create_request", first_arguments.clone()).await;
     let mut ids = vec![first["proposal_ids"][0].clone()];
     for name in ["Middle", "Last"] {
-        let next = call(&server, &agent, "create_request", json!({"task_id":task["task_id"],"action":"create","name":name,"summary":name,"content":name})).await;
+        let next = call(&server, &agent, "create_request", json!({"task_id":task["task_id"],"action":"create","path":name,"summary":name,"content":name})).await;
         assert_eq!(next["id"], first["id"]);
         assert_eq!(next["waits_on"], first["waits_on"]);
         ids.push(next["proposal_ids"][0].clone());
@@ -138,7 +139,7 @@ async fn mcp_revision_and_replays_keep_selected_child_in_task_batch() {
     assert_eq!(repeat_revision["proposal_id"], ids[1]);
     assert_eq!(repeat_revision["proposals"][1]["revision"], 2);
     let another_task = create_task(&server, &agent, "team", "Another batch").await;
-    let other = call(&server, &agent, "create_request", json!({"task_id":another_task["task_id"],"action":"create","name":"Other","summary":"Other","content":"Other"})).await;
+    let other = call(&server, &agent, "create_request", json!({"task_id":another_task["task_id"],"action":"create","path":"Other","summary":"Other","content":"Other"})).await;
     assert_eq!(
         call_error(
             &server,
@@ -165,7 +166,7 @@ async fn asking_agent_hears_new_waiter_in_next_unrelated_tool_response() {
     let initial = super::helpers::submit(&server, &owner, creation("Initial")).await;
     let agent = authorize_for(&server, &owner, "Asking agent").await;
     let task = create_task(&server, &agent, "team", "Pass this request").await;
-    let asked = call(&server, &agent, "create_request", json!({"task_id":task["task_id"],"action":"create","name":"Asked","summary":"Review","content":"Body"})).await;
+    let asked = call(&server, &agent, "create_request", json!({"task_id":task["task_id"],"action":"create","path":"Asked","summary":"Review","content":"Body"})).await;
     assert_ne!(asked["waits_on"]["id"], initial["waits_on"]["id"]);
     space_member(&server, &owner, Method::PATCH, "viewer").await;
     let result = invoke(
@@ -228,8 +229,19 @@ async fn assert_no_effective_writes(server: &Server, owner: &Value, path: &str, 
             let body = response.json::<Value>().await.unwrap();
             actual.push((status, body["code"].clone()));
         }
+        if state == "declined" {
+            for (method, target) in [
+                (Method::PUT, path.to_owned()),
+                (Method::DELETE, format!("{path}/history")),
+            ] {
+                let response = request(server, owner, method, &target, Value::Null).await;
+                let status = response.status().as_u16();
+                let body = response.json::<Value>().await.unwrap();
+                actual.push((status, body["code"].clone()));
+            }
+        }
     }
-    assert_eq!(actual, vec![(404, json!("not_found.generic")); 6]);
+    assert_eq!(actual, vec![(404, json!("not_found.generic")); 8]);
 }
 
 async fn assert_batch_selectors(server: &Server, owner: &Value, agent: &Value) {
@@ -296,31 +308,136 @@ async fn assert_request_schema(server: &Server) {
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     let document = response.json::<Value>().await.unwrap();
-    let schemas = &document["components"]["schemas"];
+    for (path, method) in [
+        ("/v1/namespaces/{namespace}/requests", "get"),
+        ("/v1/namespaces/{namespace}/requests/{request}", "get"),
+        (
+            "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/move",
+            "post",
+        ),
+        ("/v1/namespaces/{namespace}/spaces/{space}/files", "get"),
+        (
+            "/v1/namespaces/{namespace}/spaces/{space}/files/{file}",
+            "get",
+        ),
+    ] {
+        let operation = &document["paths"][path][method];
+        assert!(operation.is_object(), "{method} {path}");
+        for status in ["401", "403", "404", "500"] {
+            let content = &operation["responses"][status]["content"];
+            assert!(
+                content["application/problem+json"].is_object(),
+                "{method} {path} {status}"
+            );
+            assert!(
+                content.get("application/json").is_none(),
+                "{method} {path} {status} json"
+            );
+        }
+    }
+    assert_request_schema_fields(&document["components"]["schemas"]);
+    assert_waiting_schema_fields(&document["components"]["schemas"]);
+}
+
+fn assert_waiting_schema_fields(schemas: &Value) {
+    let waiting = &schemas["WaitingResponse"]["properties"];
+    for field in ["head", "also_decide_count", "counts"] {
+        assert_ne!(
+            waiting[field]["nullable"],
+            json!(true),
+            "WaitingResponse.{field}"
+        );
+        assert!(
+            waiting[field].get("oneOf").is_none(),
+            "WaitingResponse.{field}"
+        );
+    }
+}
+
+fn assert_request_schema_fields(schemas: &Value) {
     for (schema, fields) in [
         ("SubmitRequest", &["proposals"][..]),
         (
             "PersonRequestListItemResponse",
-            &["waits_on", "proposals", "assignments"][..],
+            &[
+                "waits_on",
+                "proposals",
+                "assignments",
+                "kind",
+                "verb",
+                "space",
+                "blocking",
+                "task",
+                "agent_open_count",
+            ][..],
         ),
         (
             "KnowledgeProposalResponse",
-            &["id", "target", "revision", "status", "decisions"][..],
+            &[
+                "id",
+                "target",
+                "revision",
+                "status",
+                "clear_name",
+                "decisions",
+            ][..],
         ),
         (
             "RequestAssignmentResponse",
             &["from", "to", "cause", "at"][..],
         ),
         ("ReviseRequest", &["proposal_id"][..]),
-        ("KnowledgeEntryResponse", &["state"][..]),
+        ("KnowledgeEntryResponse", &["state", "path", "name"][..]),
+        ("ResolvedWaitingResponse", &["decided_by", "decided_at"][..]),
+        (
+            "FileDetailResponse",
+            &[
+                "id",
+                "key",
+                "name",
+                "title",
+                "kind",
+                "space",
+                "task",
+                "attached_to",
+            ][..],
+        ),
     ] {
-        let required = schemas[schema]["required"]
-            .as_array()
-            .unwrap_or_else(|| panic!("Missing schema: {schema}"));
+        let required = required_schema_fields(schemas, schema);
         for field in fields {
-            assert!(required.contains(&json!(field)), "{schema}.{field}");
+            assert!(required.contains(&(*field).to_owned()), "{schema}.{field}");
         }
     }
+}
+
+fn required_schema_fields(schemas: &Value, schema: &str) -> Vec<String> {
+    let mut fields = Vec::new();
+    let entry = &schemas[schema];
+    assert!(entry.is_object(), "Missing schema: {schema}");
+    if let Some(required) = entry["required"].as_array() {
+        fields.extend(
+            required
+                .iter()
+                .filter_map(|value| value.as_str().map(str::to_owned)),
+        );
+    }
+    if let Some(all_of) = entry["allOf"].as_array() {
+        for part in all_of {
+            if let Some(required) = part["required"].as_array() {
+                fields.extend(
+                    required
+                        .iter()
+                        .filter_map(|value| value.as_str().map(str::to_owned)),
+                );
+            }
+            if let Some(reference) = part["$ref"].as_str()
+                && let Some(target) = reference.strip_prefix("#/components/schemas/")
+            {
+                fields.extend(required_schema_fields(schemas, target));
+            }
+        }
+    }
+    fields
 }
 
 async fn assert_never_effective(server: &Server, owner: &Value) {

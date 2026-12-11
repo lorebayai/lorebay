@@ -65,7 +65,7 @@ async fn update_task_repeats_state_without_clearing_request_wait() {
     let (server, person, agent) = tasks::setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Wait for approval").await;
     repeat_state(&server, &agent, &task, "working").await;
-    let proposed = call(&server, &agent, "create_request", json!({"task_id":task["task_id"],"wait":true,"action":"create","name":"approved-guide","summary":"Guide","content":"Guide body"})).await;
+    let proposed = call(&server, &agent, "create_request", json!({"task_id":task["task_id"],"wait":true,"action":"create","path":"approved-guide","summary":"Guide","content":"Guide body"})).await;
     repeat_state(&server, &agent, &task, "waiting").await;
     let path = format!(
         "{}/approve",

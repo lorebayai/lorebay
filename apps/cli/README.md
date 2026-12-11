@@ -45,7 +45,7 @@ cargo run -p lorebay-cli -- knowledge show K-1 --space acme/team --version 1
 cargo run -p lorebay-cli -- knowledge history 'acme/team#K-1'
 cargo run -p lorebay-cli -- knowledge create deploy/staging.md --space acme/team --summary 'Staging steps' --content '# Staging'
 cargo run -p lorebay-cli -- knowledge create deploy/production.md --space acme/team --summary 'Production steps' --content-file guide.md
-cargo run -p lorebay-cli -- knowledge change K-1 --space acme/team --name deploy/test.md --content-file - --version 1 < guide.md
+cargo run -p lorebay-cli -- knowledge change K-1 --space acme/team --path deploy/test.md --content-file - --version 1 < guide.md
 cargo run -p lorebay-cli -- knowledge delete K-1 --space acme/team --yes --version 1
 cargo run -p lorebay-cli -- knowledge rollback K-1 1 --space acme/team --version 2
 cargo run -p lorebay-cli -- request list --space acme/team --status pending --keyword staging
@@ -74,8 +74,9 @@ full text references such as `acme/team#T-1`; a key, ID or `#T-1` needs
 
 Downloads use the current version and a safe response filename in the existing
 `--to` directory (the current directory by default). Only `--replace` permits
-replacing a file. Knowledge entry targets use keys, IDs or references; name
-lookup, file upload, file deletion and deleted Knowledge listing are not served.
+replacing a file. Knowledge targets take paths, keys, IDs or text references;
+`--name` sets the display name, and `knowledge change --path` moves the path.
+File uploads, deletions and deleted Knowledge listings have no CLI commands.
 
 ## Configuration
 

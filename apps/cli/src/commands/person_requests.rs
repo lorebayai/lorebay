@@ -1,12 +1,11 @@
 use reqwest::Method;
 use serde_json::{Value, json};
-use uuid::Uuid;
 
-use crate::addressing::{Space, qualified_space};
+use crate::addressing::{Space, is_knowledge_key};
 use crate::args::{ContentOptions, KnowledgeChanges, Page, PersonRequestCommand};
-use crate::constants::{CLI_USAGE, CODE, REQUEST_GROUP};
+use crate::constants::{CODE, REQUEST_GROUP};
 use crate::credentials::Store;
-use crate::error::{Failure, Result};
+use crate::error::Result;
 use crate::http::Http;
 use crate::output::{self, Field, Fields, Outcome};
 
@@ -20,11 +19,12 @@ pub(super) async fn run(command: PersonRequestCommand, store: &Store) -> Result<
             change(&space, target("change", &key), changes).await
         }
         PersonRequestCommand::Create {
+            path,
             name,
             summary,
             content: source,
             ..
-        } => create(&space, &name, &summary, source).await,
+        } => create(&space, (&path, name.as_deref()), &summary, source).await,
         PersonRequestCommand::Delete { .. } => submit(&space, &target("delete", &key), None).await,
         PersonRequestCommand::List {
             status,
@@ -79,21 +79,7 @@ fn context(command: &PersonRequestCommand, store: &Store) -> Result<(Space, Stri
         } => (space.as_deref(), person_request),
         PersonRequestCommand::Change { space, entry, .. }
         | PersonRequestCommand::Delete { space, entry } => {
-            if entry.contains('#')
-                && !entry.split_once('#').is_some_and(|(prefix, key)| {
-                    is_knowledge_key(key) && (prefix.is_empty() || qualified_space(prefix).is_ok())
-                })
-            {
-                let supplied = space.as_deref().ok_or_else(|| {
-                    Failure::local(CLI_USAGE, "Supply --space for an entry name.")
-                })?;
-                super::api_path(&[entry])?;
-                return Ok((
-                    Space::resolve(store, supplied, REQUEST_GROUP)?,
-                    entry.clone(),
-                ));
-            }
-            (space.as_deref(), entry)
+            return Space::knowledge(store, space.as_deref(), entry, REQUEST_GROUP);
         }
         PersonRequestCommand::Create { space, .. } | PersonRequestCommand::List { space, .. } => {
             return Ok((Space::resolve(store, space, REQUEST_GROUP)?, String::new()));
@@ -105,6 +91,7 @@ fn context(command: &PersonRequestCommand, store: &Store) -> Result<(Space, Stri
 async fn change(space: &Space, mut body: Value, changes: KnowledgeChanges) -> Result<Outcome> {
     let (text, digest) = content::read(changes.content)?;
     for (field, value) in [
+        ("path", changes.path),
         ("name", changes.name),
         ("summary", changes.summary),
         ("content", text),
@@ -125,6 +112,7 @@ async fn revise(
     let (text, digest) = content::read(changes.content)?;
     let mut body = json!({"proposal_id": proposal_id});
     for (field, value) in [
+        ("path", changes.path),
         ("name", changes.name),
         ("summary", changes.summary),
         ("content", text),
@@ -147,13 +135,13 @@ async fn revise(
 
 async fn create(
     space: &Space,
-    name: &str,
+    (path, name): (&str, Option<&str>),
     summary: &str,
     source: ContentOptions,
 ) -> Result<Outcome> {
     let (text, digest) = content::read(source)?;
     let body = json!({
-        "action": "create", "name": name, "summary": summary,
+        "action": "create", "path":path, "name": name, "summary": summary,
         "content": text,
     });
     submit(space, &body, digest.as_deref()).await
@@ -212,7 +200,7 @@ fn person_request_field(request: &Value, field: &str) -> String {
         "target" => format!(
             "{} {}",
             display_value(&request["target"]["key"]),
-            display_value(&request["target"]["title"])
+            display_value(&request["target"]["path"])
         ),
         "proposals" => request["proposals"]
             .as_array()
@@ -224,7 +212,7 @@ fn person_request_field(request: &Value, field: &str) -> String {
                             "{} {} {} revision {} {} {} outdated {} {}",
                             display_value(&proposal["id"]),
                             display_value(&proposal["target"]["key"]),
-                            display_value(&proposal["target"]["title"]),
+                            display_value(&proposal["target"]["path"]),
                             display_value(&proposal["revision"]),
                             display_value(&proposal["status"]),
                             display_value(&proposal["action"]),
@@ -325,19 +313,11 @@ async fn submit(space: &Space, body: &Value, digest: Option<&str>) -> Result<Out
     .await
 }
 
-fn is_knowledge_key(entry: &str) -> bool {
-    entry.strip_prefix("K-").is_some_and(|number| {
-        number
-            .parse::<i64>()
-            .is_ok_and(|number| number > 0 && entry == format!("K-{number}"))
-    }) || Uuid::parse_str(entry).is_ok()
-}
-
 fn target(action: &str, entry: &str) -> Value {
     let field = if is_knowledge_key(entry) {
         "target_key"
     } else {
-        "target_name"
+        "target_path"
     };
     json!({"action": action, (field): entry})
 }
@@ -371,10 +351,13 @@ fn proposal_fields(proposal: &Value) -> Vec<Field> {
         ("Action", "action"),
         ("Status", "status"),
         ("Target", "target"),
+        ("Proposed path", "new_path"),
         ("Proposed name", "new_name"),
+        ("Clear name", "clear_name"),
         ("Proposed summary", "new_summary"),
         ("Content", "new_content"),
         ("Base version", "base_version"),
+        ("Base path", "base_path"),
         ("Base name", "base_name"),
         ("Revision", "revision"),
         ("Outdated", "outdated"),

@@ -1,7 +1,10 @@
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use crate::commands::{api_path, unsupported};
-use crate::constants::{CLI_USAGE, NAMESPACES, SPACES, TASK_GROUP, WEB_API_SURFACE};
+use crate::constants::{
+    CLI_USAGE, KNOWLEDGE_GROUP, NAMESPACES, SPACES, TASK_GROUP, WEB_API_SURFACE,
+};
 use crate::credentials::{Session, Store};
 use crate::error::{Failure, Result};
 use crate::output;
@@ -26,6 +29,25 @@ impl Space {
         };
         let session = resolve_sign_in(&store, group)?;
         Ok(Self::builder().session(session).slug(slug).build())
+    }
+
+    pub fn knowledge(
+        store: &Store,
+        supplied: Option<&str>,
+        reference: &str,
+        group: &str,
+    ) -> Result<(Self, String)> {
+        let text_reference = reference.split_once('#').is_some_and(|(prefix, key)| {
+            is_knowledge_key(key) && (prefix.is_empty() || qualified_space(prefix).is_ok())
+        });
+        if let Some(supplied) = supplied
+            && !text_reference
+        {
+            let levels: Vec<_> = reference.split('/').collect();
+            api_path(&levels)?;
+            return Ok((Self::resolve(store, supplied, group)?, reference.to_owned()));
+        }
+        Self::item(store, supplied, reference, group)
     }
 
     pub fn task(store: &Store, supplied: Option<&str>, reference: &str) -> Result<(Self, String)> {
@@ -91,6 +113,15 @@ impl Space {
         api_path(&segments)
     }
 
+    pub fn knowledge_path(&self, entry: &str, suffix: Option<&str>) -> Result<String> {
+        let mut tail = vec![KNOWLEDGE_GROUP];
+        tail.extend(entry.split('/'));
+        if let Some(suffix) = suffix {
+            tail.push(suffix);
+        }
+        self.path(&tail)
+    }
+
     pub fn argument(&self) -> String {
         output::shell_word(&format!("{}/{}", self.session.sign_in.namespace, self.slug))
     }
@@ -141,4 +172,12 @@ fn reference_conflict() -> Failure {
         CLI_USAGE,
         "The reference and --space name different spaces.",
     )
+}
+
+pub(crate) fn is_knowledge_key(entry: &str) -> bool {
+    entry.strip_prefix("K-").is_some_and(|number| {
+        number
+            .parse::<i64>()
+            .is_ok_and(|number| number > 0 && entry == format!("K-{number}"))
+    }) || Uuid::parse_str(entry).is_ok()
 }

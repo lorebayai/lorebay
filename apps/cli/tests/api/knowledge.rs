@@ -4,14 +4,14 @@ use serde_json::json;
 
 use crate::helpers::{
     SECOND_USERNAME, assert_cancelled, assert_changed_history, assert_content_file_limits,
-    assert_empty_knowledge_search, assert_history_pages, assert_key_deletion, assert_key_history,
-    assert_keyword_conflict, assert_knowledge_error, assert_knowledge_prefix_pages,
-    assert_old_knowledge_version, assert_other_content_sources, assert_rollback_content,
-    assert_rollback_refusals, assert_single_knowledge_entry, assert_success, assert_usage,
-    assert_version_usage, assert_viewer_reads_history, assert_viewer_reads_knowledge, body,
-    confirm_deletion, content_input, create_entry, knowledge_context, knowledge_json,
-    knowledge_key, output_args, pages, piped_yes, read_entry_version, rollback_second_version,
-    show_entry,
+    assert_empty_knowledge_search, assert_foreign_knowledge_id, assert_history_pages,
+    assert_key_deletion, assert_key_history, assert_keyword_conflict, assert_knowledge_error,
+    assert_knowledge_prefix_pages, assert_old_knowledge_version, assert_other_content_sources,
+    assert_rollback_content, assert_rollback_refusals, assert_single_knowledge_entry,
+    assert_success, assert_usage, assert_version_usage, assert_viewer_reads_history,
+    assert_viewer_reads_knowledge, body, confirm_deletion, content_input, create_entry,
+    knowledge_context, knowledge_json, knowledge_key, output_args, pages, piped_yes,
+    read_entry_version, rollback_second_version, show_entry,
 };
 
 #[tokio::test]
@@ -59,6 +59,7 @@ async fn knowledge_create_then_show_prints_content() {
             .unwrap()
             .contains("Content: # Source\n\ttext\n")
     );
+    assert_foreign_knowledge_id(&server, &space).await;
 }
 
 #[tokio::test]
@@ -123,21 +124,27 @@ async fn knowledge_change_renames_entry() {
             &knowledge_key(1),
             "--space",
             &space,
-            "--name",
+            "--path",
             name,
+            "--name",
+            "Team guide",
+            "--summary",
+            "Moved summary",
             "--json",
             "--version",
             "1",
         ])
         .await;
     assert_success(&renamed);
-    let mut expected = entry;
-    expected["name"] = json!(name);
-    assert_eq!(body(&renamed), expected);
-    assert_eq!(
-        show_entry(&server, &space, &knowledge_key(1)).await,
-        expected
-    );
+    let moved = body(&renamed);
+    assert_eq!(moved["id"], entry["id"]);
+    assert_eq!(moved["key"], entry["key"]);
+    assert_eq!(moved["path"], name);
+    assert_eq!(moved["name"], "Team guide");
+    assert_eq!(moved["version"], 3);
+    assert_eq!(moved["summary"], "Moved summary");
+    assert_eq!(moved["content"], entry["content"]);
+    assert_eq!(show_entry(&server, &space, name).await, moved);
 }
 
 #[tokio::test]
@@ -161,14 +168,14 @@ async fn knowledge_list_prints_entries_and_prefixes() {
     let items = pages(
         &server,
         &["knowledge", "list", "--space", &space],
-        "name",
+        "path",
         &names,
     )
     .await;
     assert_eq!(items.len(), 27);
-    let prefix = items.iter().find(|item| item["name"] == "Deploy/").unwrap();
-    assert_eq!(*prefix, json!({"name":"Deploy/"}));
-    let entry = items.iter().find(|item| item["name"] == "a.md").unwrap();
+    let prefix = items.iter().find(|item| item["path"] == "Deploy/").unwrap();
+    assert_eq!(*prefix, json!({"path":"Deploy/","name":"Deploy"}));
+    let entry = items.iter().find(|item| item["path"] == "a.md").unwrap();
     assert_eq!(entry["key"], knowledge_key(1));
     assert_eq!(entry["summary"], "Summary\n\t\u{1b}[31m");
     assert_knowledge_prefix_pages(&server, &space).await;
@@ -202,7 +209,7 @@ async fn knowledge_list_searches_by_keyword() {
     let items = pages(
         &server,
         &["knowledge", "list", "--space", &space, "--keyword", keyword],
-        "name",
+        "path",
         &names,
     )
     .await;
@@ -617,7 +624,7 @@ async fn knowledge_rollback_restores_old_content() {
     .await;
     assert_eq!(
         found,
-        json!([{"id":original["id"],"name": name, "key": knowledge_key(1), "summary": "Second summary"}])
+        json!([{"id":original["id"],"path":"guide.md", "name": name, "key": knowledge_key(1), "summary": "Second summary"}])
     );
     assert_history_pages(
         &server,

@@ -120,7 +120,7 @@ pub async fn submit_agent_person_request(
             Method::POST,
             &format!("{}/knowledge/propose", space_path(space)),
             json!({
-                "task_id":task_id, "proposals":[{"action": "create", "name": "agent.md", "summary": "Agent guide",
+                "task_id":task_id, "proposals":[{"action": "create", "path": "agent.md", "summary": "Agent guide",
                 "content": "# Shared\n\tcontent"}],
             }),
             agent["access_token"].as_str(),
@@ -153,7 +153,7 @@ pub fn assert_person_request_fields(output: &Output, request: &Value, target: &s
             format!(
                 "{} {}",
                 child["target"]["key"].as_str().unwrap(),
-                child["target"]["title"].as_str().unwrap()
+                child["target"]["path"].as_str().unwrap()
             )
             .contains(target)
         );
@@ -163,10 +163,13 @@ pub fn assert_person_request_fields(output: &Output, request: &Value, target: &s
                 ("Action", "action"),
                 ("Status", "status"),
                 ("Target", "target"),
+                ("Proposed path", "new_path"),
                 ("Proposed name", "new_name"),
+                ("Clear name", "clear_name"),
                 ("Proposed summary", "new_summary"),
                 ("Content", "new_content"),
                 ("Base version", "base_version"),
+                ("Base path", "base_path"),
                 ("Base name", "base_name"),
                 ("Revision", "revision"),
                 ("Outdated", "outdated"),
@@ -201,7 +204,7 @@ fn expected_field(record: &Value, field: &str) -> String {
         ("target", _) => format!(
             "{} {}",
             record["target"]["key"].as_str().unwrap(),
-            record["target"]["title"].as_str().unwrap()
+            record["target"]["path"].as_str().unwrap()
         ),
         ("waits_on", Value::Null) => "Unassigned".into(),
         ("waits_on", person) => person["name"].as_str().unwrap().to_owned(),
@@ -725,7 +728,7 @@ pub async fn assert_current_request_approval(server: &Server, space: &str, perso
     assert!(decided["decided_at"].as_str().unwrap().ends_with('Z'));
     assert!(decided.get("outdated").is_none());
     let entry = show_entry(server, space, &entry_key).await;
-    assert_eq!(entry["name"], "renamed.md");
+    assert_eq!(entry["path"], "renamed.md");
     assert_eq!(entry["summary"], "Intervening");
     assert_eq!(
         entry["content"],

@@ -1,9 +1,11 @@
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 
+use crate::knowledge::helpers::change as change_knowledge;
+
 use crate::helpers::{Server, create_space, list_page, namespace_space_path, request, request_key};
 
-pub const BODY_LIMIT: usize = 6 * 1024 * 1024 + 12 * (200 + 500 + 200) + 6 + 1024;
+pub const BODY_LIMIT: usize = 6 * 1024 * 1024 + 12 * (200 + 200 + 500 + 200) + 6 + 1024;
 
 pub fn knowledge_path() -> String {
     format!("{}/knowledge", namespace_space_path("team"))
@@ -74,7 +76,7 @@ pub fn batch(mut proposal: Value) -> Value {
 }
 
 pub fn creation(name: &str) -> Value {
-    json!({"action":"create", "name":name, "summary":"Summary", "content":"Content"})
+    json!({"action":"create", "path":name, "summary":"Summary", "content":"Content"})
 }
 
 pub fn by_key(key: &str) -> String {
@@ -192,7 +194,7 @@ pub async fn submit_deleted_targets(server: &Server, owner: &Value, agent: &Valu
         server,
         agent,
         with_task(
-            json!({"action":"change","target_name":"deleted GUIDE","summary":"Restore summary"}),
+            json!({"action":"change","target_path":"deleted GUIDE","summary":"Restore summary"}),
             task,
         ),
     )
@@ -201,7 +203,7 @@ pub async fn submit_deleted_targets(server: &Server, owner: &Value, agent: &Valu
     assert_eq!(proposal["base_version"], 2);
     assert_eq!(
         proposal["target"],
-        json!({"kind":"entry","id":seeded["id"],"key":key,"title":"Deleted guide","version":2})
+        json!({"kind":"entry","id":seeded["id"],"key":key,"path":"Deleted guide","title":"Deleted guide","version":2})
     );
     assert_eq!(result["key"], request_key(1));
     assert_eq!(result["task_title"], "Improve guide");
@@ -240,18 +242,12 @@ pub async fn old_entry(server: &Server, caller: &Value, key: &str, version: i64)
     .await
 }
 
-pub async fn change_entry(server: &Server, owner: &Value, key: &str, mut changes: Value) -> Value {
-    changes["version"] = entry(server, owner, key).await["version"].clone();
-    body(
-        request(
-            server,
-            owner,
-            Method::PATCH,
-            &format!("{}/{key}", knowledge_path()),
-            changes,
-        )
-        .await,
-        StatusCode::OK,
+pub async fn change_entry(server: &Server, owner: &Value, key: &str, changes: Value) -> Value {
+    change_knowledge(
+        server,
+        owner,
+        &format!("{}/{key}", knowledge_path()),
+        changes,
     )
     .await
 }
