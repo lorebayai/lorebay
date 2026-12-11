@@ -5,6 +5,7 @@ import { fireEvent, userEvent, within } from "storybook/test";
 import { Card } from "../card";
 import { Tile } from "../tile";
 import {
+  NativeSelect,
   Select,
   SelectContent,
   SelectEmpty,
@@ -277,4 +278,18 @@ export const WrappingValueOnPhone: Story = {
       </Select>
     );
   },
+};
+
+const withoutScript = (
+  <NativeSelect aria-label="Namespace" defaultValue="">
+    <option value="" disabled>
+      Choose a namespace
+    </option>
+    <option value="rowanfield">Rowanfield</option>
+    <option value="pinecrest">Pinecrest</option>
+  </NativeSelect>
+);
+export const WithoutScript: Story = { render: () => withoutScript };
+export const WithoutScriptRightToLeft: Story = {
+  render: () => <div dir="rtl">{withoutScript}</div>,
 };

@@ -117,6 +117,38 @@ export function SelectTrigger({
   );
 }
 
+export type NativeSelectProps = Omit<
+  ComponentProps<"select">,
+  "ref" | "defaultValue"
+> & {
+  defaultValue: string;
+  /** Receives a choice made before the page's script ran. */
+  onPicked?: (value: string) => void;
+};
+
+/** The browser's own select on the `lg` field trigger, for a form that works without script. */
+export function NativeSelect({
+  className,
+  onPicked,
+  ...props
+}: NativeSelectProps) {
+  return (
+    <span className={styles.native}>
+      <select
+        {...props}
+        ref={(select) => {
+          if (select && select.value !== props.defaultValue)
+            onPicked?.(select.value);
+        }}
+        className={cx(styles.trigger, className)}
+        data-variant="field"
+        data-size="lg"
+      />
+      <Icon icon={ChevronsUpDown} className={styles.chevron} />
+    </span>
+  );
+}
+
 export type SelectValueProps = Omit<
   ComponentProps<typeof UiSelectValue>,
   "className"

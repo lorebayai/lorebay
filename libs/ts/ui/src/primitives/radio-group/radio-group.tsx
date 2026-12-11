@@ -55,6 +55,61 @@ export function RadioIndicator({ className, ...props }: RadioIndicatorProps) {
   );
 }
 
+export type NativeRadioGroupProps = {
+  "aria-labelledby": string;
+  name: string;
+  form?: string;
+  options: readonly { value: string; label: string }[];
+  defaultValue?: string;
+  disabled?: boolean;
+  /** Receives a choice made before the page's script ran. */
+  onPicked?: (value: string) => void;
+};
+
+/** The rows of a RadioGroup as the browser's own radios, for a form that works without script. */
+export function NativeRadioGroup({
+  name,
+  form,
+  options,
+  defaultValue,
+  disabled,
+  onPicked,
+  ...props
+}: NativeRadioGroupProps) {
+  const id = useId();
+  return (
+    <div
+      {...props}
+      ref={(group) => {
+        const picked =
+          group?.querySelector<HTMLInputElement>("input:checked")?.value;
+        if (picked !== undefined && picked !== defaultValue) onPicked?.(picked);
+      }}
+      role="radiogroup"
+      className={styles.group}
+      data-variant="rows"
+    >
+      {options.map(({ value, label }) => (
+        <label key={value} className={styles.option} htmlFor={`${id}-${value}`}>
+          <input
+            id={`${id}-${value}`}
+            type="radio"
+            className={styles.radio}
+            name={name}
+            form={form}
+            value={value}
+            defaultChecked={value === defaultValue}
+            disabled={disabled}
+          />
+          <span className={styles.copy}>
+            <span className={styles.label}>{label}</span>
+          </span>
+        </label>
+      ))}
+    </div>
+  );
+}
+
 export type RadioOptionProps = Pick<RadioProps, "value" | "disabled"> & {
   label: string;
   description?: ReactNode;
