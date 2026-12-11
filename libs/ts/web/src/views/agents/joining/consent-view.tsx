@@ -297,7 +297,12 @@ function NamespaceReview({
           </option>
         ))}
       </NativeSelect>
-      <Button type="submit" size="page-action" disabled={disabled}>
+      <Button
+        type="submit"
+        size="page-action"
+        disabled={disabled}
+        focusableWhenDisabled
+      >
         {words.review}
       </Button>
     </form>
