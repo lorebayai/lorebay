@@ -3,7 +3,6 @@
 import { ConfirmDialogPresence } from "../../../../shell/confirm-dialog-presence";
 
 import { ManualCopy } from "@lorebay/ui/manual-copy";
-import { Skeleton } from "@lorebay/ui/skeleton";
 import { Button } from "@lorebay/ui/button";
 import { FactList, type Fact } from "@lorebay/ui/fact-list";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
@@ -31,6 +30,7 @@ import {
   RecordPane,
   Row,
   RowGroup,
+  SpacePageLoading,
 } from "@lorebay/ui/space-list";
 import { WaitingCard, type DecisionReceipt } from "@lorebay/ui/waiting-card";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
@@ -293,7 +293,12 @@ export function MembersView(props: MembersViewProps) {
     return (
       <AddressStateView state="offline" phone={phone} onRetry={props.onRetry} />
     );
-  if (state === "loading") return <MembersLoading phone={phone} />;
+  if (state === "loading")
+    return (
+      <section className={css.page} data-space-phone={phone || undefined}>
+        <SpacePageLoading page="members" release={1} phone={phone} />
+      </section>
+    );
   if (state === "error")
     return (
       <section className={css.page} data-space-phone={phone || undefined}>
@@ -312,34 +317,6 @@ export function MembersView(props: MembersViewProps) {
       {...props}
       webBase={base}
     />
-  );
-}
-
-function MembersLoading({ phone }: { phone: boolean }) {
-  return (
-    <section
-      className={css.page}
-      data-space-phone={phone || undefined}
-      aria-busy="true"
-      role="status"
-      aria-label="Loading members"
-    >
-      <Header
-        title="Members"
-        detail={<Skeleton className={css.loadingByline} />}
-      />
-      <div className={css.loadingRows}>
-        {[1, 2, 3].map((row) => (
-          <div className={css.loadingRow} key={row}>
-            <Skeleton shape="circle" className={css.loadingMark} />
-            <div className={css.loadingLines}>
-              <Skeleton className={css.loadingTitle} />
-              <Skeleton className={css.loadingByline} />
-            </div>
-          </div>
-        ))}
-      </div>
-    </section>
   );
 }
 
@@ -382,6 +359,7 @@ function Roster({
   onRetry,
 }: MembersViewProps) {
   const origin = useRef<HTMLElement>(null);
+  const section = useRef<HTMLElement>(null);
   const prompt = phone && joinPrompt ? joinPrompt : undefined;
   const promptScope =
     prompt &&
@@ -390,6 +368,7 @@ function Roster({
     scope?: string;
     fallback?: string;
   }>({ scope: promptScope });
+  const [manualAttempt, setManualAttempt] = useState(0);
   if (copyState.scope !== promptScope) setCopyState({ scope: promptScope });
   const activeCopy = useRef<object | undefined>(undefined);
   useLayoutEffect(
@@ -408,8 +387,9 @@ function Roster({
         onCopyPrompt?.(value);
       },
       () => {
-        if (activeCopy.current === attempt)
-          setCopyState({ scope: promptScope, fallback: value });
+        if (activeCopy.current !== attempt) return;
+        setCopyState({ scope: promptScope, fallback: value });
+        setManualAttempt((current) => current + 1);
       },
     );
   }
@@ -878,6 +858,7 @@ function Roster({
           message="No match"
           onClear={() => {
             onAddress({ ...address, query: "", filters: {}, page: 0 });
+            section.current?.querySelector("input")?.focus();
           }}
         />
       )}
@@ -984,6 +965,7 @@ function Roster({
 
   return (
     <section
+      ref={section}
       data-section-search=""
       className={css.page}
       data-space-phone={phone || undefined}
@@ -1019,6 +1001,7 @@ function Roster({
       {spaceBanner}
       {copyState.scope === promptScope && copyState.fallback && (
         <ManualCopy
+          key={manualAttempt}
           value={copyState.fallback}
           label="Join prompt to copy by hand"
         />

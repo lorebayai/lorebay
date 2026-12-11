@@ -289,7 +289,7 @@ function MembersScenario({
   const [address, setAddress] = useState<MembersAddress>(
     (): MembersAddress =>
       restoredAddress ?? {
-        query: "",
+        query: state === "no-match" ? "Unlisted person" : "",
         filters: state === "former" ? { access: ["Former"] } : {},
         sort: "role",
         page: 0,

@@ -55,6 +55,7 @@
 }
 .agentSeparator {
   display: none;
+  margin-inline: var(--space-2xs);
 }
 .roleDetail {
   color: var(--color-on-surface-muted);
@@ -264,46 +265,9 @@
 }
 
 .personalLine {
+  align-self: center;
+  align-content: center;
+  min-block-size: var(--space-control-lg);
   margin: 0;
   font: var(--type-body-md);
-}
-
-.loadingRows {
-  min-inline-size: 0;
-  border: var(--space-border) solid var(--color-outline-subtle);
-  border-radius: var(--radius-md);
-  background: var(--color-surface-raised);
-}
-
-.loadingRow {
-  display: flex;
-  align-items: center;
-  min-block-size: 64px;
-  gap: var(--space-sm);
-  padding: var(--space-xs) var(--space-md);
-}
-
-.loadingRow + .loadingRow {
-  border-block-start: var(--space-border) solid var(--color-outline-subtle);
-}
-
-.loadingMark {
-  flex: none;
-  inline-size: 32px;
-  block-size: 32px;
-}
-
-.loadingLines {
-  display: grid;
-  flex: 1;
-  min-inline-size: 0;
-  gap: var(--space-xs);
-}
-
-.loadingTitle {
-  max-inline-size: 13rem;
-}
-
-.loadingByline {
-  inline-size: min(100%, 10rem);
 }

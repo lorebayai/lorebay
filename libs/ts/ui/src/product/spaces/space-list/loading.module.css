@@ -36,6 +36,53 @@
 .byline {
   inline-size: min(100%, 10rem);
 }
+.role {
+  flex: none;
+  inline-size: 5rem;
+  margin-inline-end: 6rem;
+}
+.facts {
+  min-block-size: 1lh;
+}
+.tools {
+  display: flex;
+  gap: var(--space-xs);
+  margin-block-end: var(--space-md);
+}
+.search,
+.filters {
+  --skeleton-block-height: var(--space-control-md);
+}
+.search {
+  inline-size: 198px;
+}
+.filters {
+  inline-size: 22rem;
+}
+/* On a phone the ready header's first row is as tall as its More button. */
+.loading[data-phone] h1:has(+ * > .facts) {
+  min-block-size: var(--space-target-touch);
+}
+.loading[data-phone] .facts {
+  min-block-size: calc(2lh + var(--space-2xs));
+}
+.loading[data-phone] :is(.search, .filters) {
+  --skeleton-block-height: var(--space-2xl);
+}
+.loading[data-phone] .search {
+  flex: 1;
+}
+.loading[data-phone] .filters {
+  flex: none;
+  inline-size: 93px;
+}
+.loading[data-phone] .members .row {
+  gap: var(--space-xs);
+  padding-inline: var(--space-sm);
+}
+.members .row + .row {
+  border-block-start: 0;
+}
 .title {
   inline-size: min(100%, 17rem);
   block-size: 2rem;

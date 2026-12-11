@@ -1,3 +1,4 @@
+import { Delayed } from "../../../primitives/delayed";
 import { Skeleton } from "../../../primitives/skeleton";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { Header } from "./rows";
@@ -12,7 +13,13 @@ const heading: Record<string, string> = {
 };
 const rows = [1, 2, 3];
 
-function RowSkeletons({ mark = true }: { mark?: boolean }) {
+function RowSkeletons({
+  mark = true,
+  role = false,
+}: {
+  mark?: boolean;
+  role?: boolean;
+}) {
   return (
     <div className={css.rows}>
       {rows.map((row) => (
@@ -22,6 +29,7 @@ function RowSkeletons({ mark = true }: { mark?: boolean }) {
             <Skeleton className={css.rowTitle} />
             <Skeleton className={css.byline} />
           </div>
+          {role && <Skeleton className={css.role} />}
         </div>
       ))}
     </div>
@@ -74,7 +82,7 @@ export function SpacePageLoading({
         <Header
           title={knownTitle}
           detail={
-            page === "members" ? <Skeleton className={css.byline} /> : undefined
+            page === "members" ? <div className={css.facts} /> : undefined
           }
         />
       ) : (
@@ -122,6 +130,14 @@ export function SpacePageLoading({
             </div>
           )}
         </div>
+      ) : page === "members" ? (
+        <Delayed className={css.members}>
+          <div className={css.tools}>
+            <Skeleton shape="block" className={css.search} />
+            <Skeleton shape="block" className={css.filters} />
+          </div>
+          <RowSkeletons role={!phone} />
+        </Delayed>
       ) : (
         <RowSkeletons />
       )}

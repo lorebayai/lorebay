@@ -3,6 +3,8 @@
 import { OverlayPresence } from "../../../../shell/overlay-presence";
 import { Button } from "@lorebay/ui/button";
 import { Notice } from "@lorebay/ui/notice";
+import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
+import { Pagination, type PaginationLabels } from "@lorebay/ui/pagination";
 import { SearchField } from "@lorebay/ui/search-field";
 import {
   Select,
@@ -34,7 +36,7 @@ import {
   LockKeyhole,
   Plus,
 } from "lucide-react";
-import { useContext, useId, useRef } from "react";
+import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
 import {
   CreateASpaceView,
   type CreateASpaceViewProps,
@@ -44,6 +46,7 @@ import { OwnerJoin, SpaceRecord } from "./space-record";
 import { isReleased } from "../../../../capabilities";
 import { routePath } from "../../../../routes";
 import { FrameWebBase } from "../../../../shell/app-frame";
+import { motionReduced } from "../../../../shell/list-motion";
 import {
   allowedRouteHref,
   followRouteLink,
@@ -79,7 +82,14 @@ export interface OrgSpacesViewProps {
     | "no-access";
   query: string;
   filter: SpaceFilter;
+  /** `page` and `morePage` count from 0. */
   page: number;
+  morePage: number;
+  /**
+   * Each space's latest Join, by space ID: `pending` from the press, then a refusal if there is one.
+   * Keep `pending` until `spaces` and the frame's links show the space as joined, then remove the entry and set `receipt` in that same update.
+   */
+  joins?: Readonly<Partial<Record<string, WriteOutcome>>>;
   dialog?: DirectoryDialogState;
   canJoin: boolean;
   canJoinAsOwner: boolean;
@@ -96,10 +106,12 @@ export interface OrgSpacesViewProps {
     | "onCreate"
     | "lifecycle"
   >;
+  /** Says what a write did. A Join sets it in the same update that removes its `joins` entry. */
   receipt?: string;
   onQuery: (value: string) => void;
   onFilter: (value: SpaceFilter) => void;
   onPage: (value: number) => void;
+  onMorePage: (value: number) => void;
   onDialog: (dialog?: DirectoryDialogState) => void;
   backHref?: string;
   onRetry: () => void;
@@ -117,6 +129,56 @@ function isSpaceFilter(value: unknown): value is SpaceFilter {
   return typeof value === "string" && Object.hasOwn(filters, value);
 }
 
+function pageOf<T>(items: readonly T[], page: number) {
+  const last = Math.max(0, Math.ceil(items.length / pageSize) - 1);
+  const shown = Math.max(0, Math.min(page, last));
+  return {
+    rows: items.slice(shown * pageSize, (shown + 1) * pageSize),
+    shown,
+  };
+}
+
+const paginationLabels: PaginationLabels = {
+  previous: "Previous",
+  previousPage: "Previous page of spaces",
+  next: "Next",
+  nextPage: "Next page of spaces",
+  page: (page) => `Spaces page ${page}`,
+  range: (range, total) => (
+    <>
+      {range} of {total} spaces
+    </>
+  ),
+};
+
+function SpacePages({
+  label,
+  total,
+  page,
+  onPage,
+}: {
+  label: string;
+  total: number;
+  page: number;
+  onPage: (value: number) => void;
+}) {
+  if (total <= pageSize) return null;
+  return (
+    <Pagination
+      className={css.pager}
+      aria-label={label}
+      rangeTypography="body"
+      page={page + 1}
+      total={total}
+      pageSize={pageSize}
+      labels={paginationLabels}
+      onPageChange={(next) => {
+        onPage(next - 1);
+      }}
+    />
+  );
+}
+
 export function OrgSpacesView({
   organization,
   namespace,
@@ -128,6 +190,8 @@ export function OrgSpacesView({
   query,
   filter,
   page,
+  morePage,
+  joins = {},
   dialog,
   canJoin,
   canJoinAsOwner,
@@ -137,6 +201,7 @@ export function OrgSpacesView({
   onQuery,
   onFilter,
   onPage,
+  onMorePage,
   onDialog,
   backHref,
   onRetry,
@@ -152,6 +217,11 @@ export function OrgSpacesView({
   const more = useRef<HTMLHeadingElement>(null);
   const directory = useRef<HTMLElement>(null);
   const origin = useRef<HTMLElement>(null);
+  const receiptLine = useRef<HTMLDivElement>(null);
+  const joining = useRef(new Set<string>());
+  const dialogShown = useRef(false);
+  const openedHere = useRef(false);
+  const scrollToReceipt = useRef(false);
   const loading = state === "loading";
   const offline = state === "offline";
   const unavailable =
@@ -195,13 +265,11 @@ export function OrgSpacesView({
   const others = spaces.filter(
     (space) => !ledgerIds.has(space.id) && matches(space),
   );
-  const pageCount = Math.max(1, Math.ceil(yours.length / pageSize));
-  const shownPage = Math.max(0, Math.min(page, pageCount - 1));
-  const rows = yours.slice(shownPage * pageSize, (shownPage + 1) * pageSize);
-  const selected =
-    dialog && "id" in dialog
-      ? spaces.find(({ id }) => id === dialog.id)
-      : undefined;
+  const yourPages = pageOf(yours, page);
+  const morePages = pageOf(others, morePage);
+  const rows = yourPages.rows;
+  const selectedId = dialog && "id" in dialog ? dialog.id : undefined;
+  const selected = spaces.find(({ id }) => id === selectedId);
   const size = phone ? "touch" : "lg";
   const moreTitle = `More in ${organization}`;
   const empty = !loading && state !== "error" && spaces.length === 0;
@@ -209,7 +277,7 @@ export function OrgSpacesView({
     create &&
     (!create.personal || isReleased("personal_spaces", navigation.released)),
   );
-  const showCreate = mayCreate && !dialog && (state === "ready" || offline);
+  const showCreate = mayCreate && (state === "ready" || offline);
   const canChangeMembership =
     canJoin && state === "ready" && routeIsVisible(navigation, "space");
   const mayJoin = (space: DirectorySpace) =>
@@ -232,20 +300,78 @@ export function OrgSpacesView({
                 mayJoin(selected)))
           ? { kind: dialog.kind, space: selected }
           : undefined;
+  // Each opened dialog gets a number, so an answer shown in it ends with it.
+  const openId =
+    selection && "space" in selection ? selection.space.id : undefined;
+  const dialogKey =
+    selection && `${namespace}:${selection.kind}:${openId ?? ""}`;
+  const [opening, setOpening] = useState({ dialogKey, number: 1 });
+  const [answeredIn, setAnsweredIn] = useState<
+    Readonly<Partial<Record<string, number>>>
+  >(openId ? { [openId]: 1 } : {});
+  if (opening.dialogKey !== dialogKey) {
+    const number = dialogKey ? opening.number + 1 : opening.number;
+    setOpening({ dialogKey, number });
+    // A waiting Join is answered in its space's open dialog, or else in its row.
+    const waiting = Object.keys(joins).filter(
+      (id) => joins[id]?.kind === "pending",
+    );
+    setAnsweredIn((places) => ({
+      ...places,
+      ...Object.fromEntries(
+        waiting.map((id) => [id, id === openId ? number : undefined]),
+      ),
+    }));
+  }
+  const joinPending = ({ id }: DirectorySpace) => joins[id]?.kind === "pending";
+  const dialogOutcome = ({ id }: DirectorySpace) =>
+    answeredIn[id] === opening.number ? joins[id] : undefined;
   const close = () => {
     onDialog();
   };
+  useLayoutEffect(() => {
+    const dialogClosed = dialogShown.current && !dialog;
+    const dialogOpened = Boolean(dialog) && !dialogShown.current;
+    dialogShown.current = Boolean(dialog);
+    // A dialog the frame opened has no recorded opener; null makes it return to its real one.
+    if (dialogOpened && !openedHere.current) origin.current = null;
+    if (dialog) openedHere.current = false;
+    for (const id of joining.current) {
+      const joined = spaces.some((space) => space.id === id && space.joined);
+      const outcome = joins[id];
+      if (outcome?.kind === "pending" || (!joined && !outcome)) continue;
+      joining.current.delete(id);
+      // An outcome means this Join gave no new line.
+      if (!joined || outcome || !receiptLine.current) continue;
+      // Focus elsewhere means the reader moved on, unless a closing dialog put it there.
+      const focusNow = dialogClosed || document.activeElement === document.body;
+      // An open dialog whose opener has left returns focus to the line.
+      const focusLater = dialog && origin.current?.isConnected === false;
+      if (!focusNow && !focusLater) continue;
+      origin.current = receiptLine.current;
+      scrollToReceipt.current = true;
+      if (focusNow) receiptLine.current.focus({ preventScroll: true });
+    }
+  });
+  function join(space: DirectorySpace) {
+    if (joinPending(space)) return;
+    if (space.visibility === "Open") joining.current.add(space.id);
+    setAnsweredIn((places) => ({
+      ...places,
+      [space.id]: space.id === openId ? opening.number : undefined,
+    }));
+    onJoin(space);
+  }
+  function narrow() {
+    onPage(0);
+    onMorePage(0);
+  }
 
   const modal = (
     <OverlayPresence
       key={namespace}
       selection={selection}
-      selectionKey={
-        selection &&
-        ("space" in selection
-          ? `${namespace}:${selection.kind}:${selection.space.id}`
-          : `${namespace}:create`)
-      }
+      selectionKey={dialogKey}
     >
       {(shown, lifecycle) => {
         if (shown.kind === "create")
@@ -274,9 +400,11 @@ export function OrgSpacesView({
               organization={organization}
               origin={origin}
               onClose={close}
+              joining={joinPending(shown.space)}
+              outcome={dialogOutcome(shown.space)}
               onJoin={(space) => {
                 if (lifecycle.open && canChangeMembership && mayJoin(space))
-                  onJoin(space);
+                  join(space);
               }}
             />
           );
@@ -298,9 +426,11 @@ export function OrgSpacesView({
               state === "ready"
             }
             onClose={close}
+            joining={joinPending(shown.space)}
+            outcome={dialogOutcome(shown.space)}
             onJoin={(space) => {
               if (lifecycle.open && canChangeMembership && mayJoin(space))
-                onJoin(space);
+                join(space);
             }}
             onRestore={(space) => {
               if (lifecycle.open && state === "ready") onRestore(space);
@@ -349,6 +479,7 @@ export function OrgSpacesView({
   }
 
   function open(next: DirectoryDialogState) {
+    openedHere.current = true;
     const focused = document.activeElement;
     origin.current =
       focused instanceof HTMLElement && focused !== document.body
@@ -367,13 +498,13 @@ export function OrgSpacesView({
       if (canJoinAsOwner) open({ kind: "owner", id: space.id });
       return;
     }
-    onJoin(space);
+    join(space);
   }
 
   function clear() {
     onQuery("");
     onFilter("all");
-    onPage(0);
+    narrow();
     directory.current?.querySelector("input")?.focus();
   }
 
@@ -428,10 +559,15 @@ export function OrgSpacesView({
           </div>
         </div>
         {!privateSpace && <PeopleFacts space={space} />}
+        <OutcomeLine
+          className={css.outcome}
+          outcome={answeredIn[space.id] ? undefined : joins[space.id]}
+        />
         {mayJoin(space) && (
           <Button
             size={size}
             disabled={!canChangeMembership}
+            loading={joinPending(space)}
             aria-describedby={offline ? offlineId : undefined}
             variant="secondary"
             className={css.join}
@@ -491,7 +627,7 @@ export function OrgSpacesView({
           value={query}
           onValueChange={(value) => {
             onQuery(value);
-            onPage(0);
+            narrow();
           }}
           shortcutScope={directory}
         />
@@ -500,7 +636,7 @@ export function OrgSpacesView({
           onValueChange={(value) => {
             if (!isSpaceFilter(value)) return;
             onFilter(value);
-            onPage(0);
+            narrow();
           }}
           presentation={phone ? "sheet" : "popover"}
         >
@@ -531,36 +667,6 @@ export function OrgSpacesView({
       )}
     </div>
   );
-  const pager = pageCount > 1 && (
-    <nav className={css.pager} aria-label="Your spaces pages">
-      <p role="status">
-        {shownPage * pageSize + 1}–
-        {Math.min((shownPage + 1) * pageSize, yours.length)} of {yours.length}{" "}
-        spaces
-      </p>
-      <div>
-        <Button
-          size={size}
-          disabled={shownPage === 0}
-          onClick={() => {
-            onPage(shownPage - 1);
-          }}
-        >
-          Previous
-        </Button>
-        <Button
-          size={size}
-          disabled={shownPage + 1 >= pageCount}
-          onClick={() => {
-            onPage(shownPage + 1);
-          }}
-        >
-          Next
-        </Button>
-      </div>
-    </nav>
-  );
-
   const directoryView = (
     <section
       className={css.page}
@@ -591,7 +697,22 @@ export function OrgSpacesView({
         </div>
       )}
       {receipt && (
-        <Notice role="status" tone="success">
+        <Notice
+          ref={receiptLine}
+          className={css.receipt}
+          role="status"
+          tone="success"
+          tabIndex={-1}
+          onFocus={(event) => {
+            if (!scrollToReceipt.current) return;
+            scrollToReceipt.current = false;
+            // Centered, a line near the top brings the page's heading with it.
+            event.currentTarget.scrollIntoView({
+              block: "center",
+              behavior: motionReduced() ? "instant" : "smooth",
+            });
+          }}
+        >
           {receipt}
         </Notice>
       )}
@@ -626,7 +747,14 @@ export function OrgSpacesView({
             showOverview={!nameQuery && filter === "all"}
             title={filter === "archived" ? "Archived spaces" : "Your spaces"}
             controls={controls}
-            pager={pager}
+            pager={
+              <SpacePages
+                label="Your spaces pages"
+                total={yours.length}
+                page={yourPages.shown}
+                onPage={onPage}
+              />
+            }
             onOpen={openSpace}
           />
           {!loading && others.length > 0 && (
@@ -635,8 +763,14 @@ export function OrgSpacesView({
                 {moreTitle}
               </h2>
               <ul className={css.list} role="list">
-                {others.map(browse)}
+                {morePages.rows.map(browse)}
               </ul>
+              <SpacePages
+                label={`${moreTitle} pages`}
+                total={others.length}
+                page={morePages.shown}
+                onPage={onMorePage}
+              />
             </section>
           )}
         </>

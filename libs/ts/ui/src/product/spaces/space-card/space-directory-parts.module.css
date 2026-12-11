@@ -60,6 +60,7 @@
   inline-size: 14px;
   block-size: var(--space-ledger-goal-bar-height);
   color: var(--color-on-surface-muted);
+  transform: scaleX(var(--inline-direction-sign));
 }
 
 .visibility,
@@ -90,8 +91,8 @@
   font: var(--type-body-sm);
 }
 
-.peopleCounts > span + span::before {
-  margin-inline-end: var(--space-xs);
+.peopleCounts > span:not(:last-child)::after {
+  margin-inline-start: var(--space-xs);
   content: "·";
 }
 
@@ -302,8 +303,8 @@
     min-block-size: var(--space-2xl);
   }
 
-  .name {
-    min-block-size: var(--space-target-touch);
+  .identity :is(h2, h3) {
+    padding-block-start: calc((var(--space-control-md) - 1lh) / 2);
   }
 }
 
