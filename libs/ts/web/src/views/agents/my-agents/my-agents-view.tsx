@@ -15,6 +15,7 @@ import { Button } from "@lorebay/ui/button";
 import { Card } from "@lorebay/ui/card";
 import { AgentPromptCopy } from "../join-prompt/join-view";
 import { DialogTitle } from "@lorebay/ui/dialog";
+import { Delayed } from "@lorebay/ui/delayed";
 import { Dock } from "@lorebay/ui/dock";
 import {
   FilterBar,
@@ -194,7 +195,7 @@ function RosterRow({
   const readOnly = record.connection === "read-only";
   const line = readOnly
     ? record.line
-      ? `Last read · ${record.line}`
+      ? `Last read\u00a0· ${record.line}`
       : "Nothing read yet"
     : expandedRequest
       ? (record.task?.title ?? record.line)
@@ -285,7 +286,7 @@ function AgentSetup({
           <h2>
             {join || empty?.createSpaceHref
               ? "Create your first space"
-              : "You don’t have any agents yet"}
+              : "No agents yet"}
           </h2>
           <p>Your agent can join once you have a space.</p>
           <div className={styles.setupActions}>
@@ -345,6 +346,7 @@ function AgentRequest({
 }) {
   if (!phone)
     return <p className={styles.inlineQuestion}>{request.question}</p>;
+  const space = record.spaces.find(({ id }) => id === request.target.spaceId);
   return (
     <div className={styles.request}>
       <p className={styles.requestByline}>
@@ -352,10 +354,10 @@ function AgentRequest({
         {record.harness && (
           <HarnessLogo harness={record.harness} presentation="nested" />
         )}{" "}
-        asks · {request.age}
+        asks{"\u00a0"}· {request.age}
       </p>
       <p className={styles.requestTarget}>
-        {record.spaces.find(({ id }) => id === request.target.spaceId)?.name} ·{" "}
+        {space && `${space.name}\u00a0· `}
         <RequestTarget
           target={request.target}
           navigation={
@@ -369,7 +371,9 @@ function AgentRequest({
         “{request.question}”
       </DialogTitle>
       {request.meanwhile && (
-        <p className={styles.meanwhile}>Meanwhile · “{request.meanwhile}”</p>
+        <p className={styles.meanwhile}>
+          Meanwhile{"\u00a0"}· “{request.meanwhile}”
+        </p>
       )}
     </div>
   );
@@ -422,7 +426,9 @@ function RosterDecision({
           <Check size={18} aria-hidden="true" />
           <OutcomeLine
             className={styles.outcomeLine}
-            words={outcome.message ?? `${outcome.verb} · ${outcome.answer}`}
+            words={
+              outcome.message ?? `${outcome.verb}\u00a0· ${outcome.answer}`
+            }
             action={onUndo && { label: "Undo", run: onUndo }}
           />
         </div>
@@ -449,7 +455,11 @@ function RosterDecision({
           }
         />
       ) : (
-        <AgentFocusedRequest request={request} navigation={navigation} />
+        <AgentFocusedRequest
+          request={request}
+          navigation={navigation}
+          phone={phone}
+        />
       )}
     </div>
   );
@@ -574,26 +584,28 @@ export function MyAgentsView({
         <header className={styles.header}>
           <h1>My agents</h1>
         </header>
-        <Card className={styles.loadingRows}>
-          {[54, 72, 61, 46, 67].map((width) => (
-            <div className={styles.loadingRow} key={width}>
-              <Skeleton shape="block" className={styles.loadingTile} />
-              <div className={styles.loadingWords}>
-                <Skeleton style={{ inlineSize: `${String(width)}%` }} />
+        <Delayed className={styles.loading}>
+          <Card className={styles.loadingRows}>
+            {[54, 72, 61, 46, 67].map((width) => (
+              <div className={styles.loadingRow} key={width}>
+                <Skeleton className={styles.loadingTile} />
+                <div className={styles.loadingWords}>
+                  <Skeleton style={{ inlineSize: `${String(width)}%` }} />
+                  <Skeleton />
+                </div>
                 <Skeleton />
               </div>
-              <Skeleton className={styles.loadingLine} />
-            </div>
-          ))}
-        </Card>
-        {!phone && (
-          <Card className={styles.loadingAside}>
-            <Skeleton />
-            <Skeleton />
-            <Skeleton shape="block" className={styles.loadingPrompt} />
-            <Skeleton shape="block" className={styles.loadingButton} />
+            ))}
           </Card>
-        )}
+          {!phone && (
+            <Card className={styles.loadingAside}>
+              <Skeleton />
+              <Skeleton />
+              <Skeleton shape="block" className={styles.loadingPrompt} />
+              <Skeleton shape="block" className={styles.loadingButton} />
+            </Card>
+          )}
+        </Delayed>
       </section>,
     );
 
@@ -637,6 +649,7 @@ export function MyAgentsView({
   const narrowed =
     search.trim() !== "" ||
     Object.values(filters).some((values) => values.length);
+  // The controls stay once shown, so clearing the last filter keeps its focus.
   if (page && narrowed && !controlsShown) setControlsShown(true);
   const showRosterControls =
     showGroups || Boolean(page && (narrowed || controlsShown));
@@ -954,7 +967,8 @@ export function MyAgentsView({
       actions={decisionFor(answer)}
     >
       <p className={styles.requestTarget}>
-        {answer.name} asks · {answer.request.age} ·{" "}
+        {answer.name} asks{"\u00a0"}· {answer.request.age}
+        {"\u00a0· "}
         <RequestTarget
           target={answer.request.target}
           navigation={
@@ -966,7 +980,7 @@ export function MyAgentsView({
       </p>
       {answer.request.meanwhile && (
         <p className={styles.meanwhile}>
-          Meanwhile · “{answer.request.meanwhile}”
+          Meanwhile{"\u00a0"}· “{answer.request.meanwhile}”
         </p>
       )}
     </AgentPane>
@@ -1103,7 +1117,7 @@ export function MyAgentsView({
         })}
         {noAgents && frame.counts.waiting > 0 && inboxHref && (
           <p>
-            {frame.counts.waiting} waiting on you ·{" "}
+            {frame.counts.waiting} waiting on you{"\u00a0· "}
             <Link
               href={inboxHref}
               onClick={(event) => {
@@ -1254,7 +1268,7 @@ export function MyAgentsView({
           <details className={styles.history} open={historyOpen || undefined}>
             <summary>
               Disconnected in the last 30 days
-              {!page && ` · ${String(recent.length)}`}
+              {!page && `\u00a0· ${String(recent.length)}`}
             </summary>
             <Card className={styles.rosterSheet}>
               <ul className={styles.list}>

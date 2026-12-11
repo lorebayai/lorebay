@@ -42,7 +42,14 @@
   gap: var(--space-2xs);
 }
 
-.controls,
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  align-items: start;
+  min-inline-size: 0;
+}
+
 .counts,
 .setupActions {
   display: flex;
@@ -65,28 +72,13 @@
   display: none;
 }
 
-.filters {
-  display: grid;
-  align-content: start;
-  gap: var(--space-md);
-  min-inline-size: 0;
-  gap: var(--space-sm);
-}
-
-.request {
-  display: grid;
-  align-content: start;
-  gap: var(--space-md);
-  min-inline-size: 0;
-  gap: var(--space-sm);
-}
-
+.filters,
+.request,
 .decision {
   display: grid;
   align-content: start;
-  gap: var(--space-md);
-  min-inline-size: 0;
   gap: var(--space-sm);
+  min-inline-size: 0;
 }
 
 .main,
@@ -94,6 +86,14 @@
 .setup,
 .more {
   min-inline-size: 0;
+}
+
+.main,
+.setup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--space-md);
 }
 
 .rosterNote {
@@ -166,6 +166,10 @@
   font: var(--type-body-sm);
 }
 
+.groupHeading:first-child {
+  padding-block-start: var(--space-xs);
+}
+
 .groupHeading ~ .groupHeading {
   margin-block-start: calc(
     var(--space-xs) + var(--space-sm) + var(--space-3xs)
@@ -185,18 +189,22 @@
 .answers {
   display: grid;
   gap: var(--space-xs);
-  padding: var(--space-sm);
   max-inline-size: 32rem;
-  padding: var(--space-sm) var(--space-sm) var(--space-md) 58px;
+  padding-block: var(--space-sm) var(--space-md);
+  padding-inline: 58px var(--space-sm);
 }
 
 .failedRecovery {
   display: grid;
-  gap: var(--space-xs);
-  padding: var(--space-sm);
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-sm);
   padding-inline-start: 64px;
+}
+
+.failedRecovery > :nth-child(n + 3) {
+  grid-column: 1 / -1;
 }
 
 .inlineQuestion {
@@ -251,12 +259,8 @@
 }
 
 .loadingTile {
-  inline-size: var(--space-control-lg);
   block-size: var(--space-control-lg);
-}
-
-.loadingLine {
-  inline-size: min(100%, 22rem);
+  border-radius: var(--radius-md);
 }
 
 .workspace[data-phone] {
@@ -303,10 +307,6 @@
   flex-wrap: nowrap;
 }
 
-.controls {
-  align-items: start;
-}
-
 .menus {
   flex: 1 1 20rem;
 }
@@ -323,11 +323,6 @@
   inline-size: 100%;
 }
 
-.dock {
-  --button-touch-height: var(--space-target-touch);
-  --dock-inline-spacing: var(--space-md);
-}
-
 @media (width <= 1024px) {
   .workspace {
     grid-template-columns: minmax(0, 1fr) minmax(16rem, 38%);
@@ -337,6 +332,19 @@
     grid-template-columns: minmax(0, 1fr);
     justify-items: start;
   }
+
+  .failedRecovery > button {
+    margin-inline-start: calc(
+      -1 * (var(--button-lg-padding) + var(--space-border))
+    );
+  }
+}
+
+.loading.loading {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: start;
 }
 
 .loadingRows.loadingRows {
@@ -369,7 +377,14 @@
 }
 
 .workspace[data-phone] .counts {
-  --counts-edge: var(--shell-inset-right);
+  --counts-edge: calc(
+    (
+        var(--shell-inset-left) + var(--shell-inset-right) +
+          var(--inline-direction-sign) *
+          (var(--shell-inset-right) - var(--shell-inset-left))
+      ) /
+      2
+  );
 
   flex-wrap: nowrap;
   overflow-x: auto;
@@ -377,10 +392,6 @@
   margin-inline-end: calc(-1 * var(--counts-edge));
   padding-block: var(--space-3xs);
   padding-inline: var(--space-3xs) var(--counts-edge);
-}
-
-.workspace[data-phone] .counts:dir(rtl) {
-  --counts-edge: var(--shell-inset-left);
 }
 
 .workspace[data-phone] .countButton {

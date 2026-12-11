@@ -124,6 +124,9 @@ button.agentRow {
 
 .agentRow[data-selected],
 .splitRow[data-selected] {
+  /* The tile's own tint is the selection's, so it lifts off a picked row. */
+  --color-agent-tint-1: var(--color-surface-raised);
+
   background: var(--color-primary-subtle);
 }
 
@@ -286,21 +289,53 @@ button.agentRow {
   outline-offset: calc(-1 * var(--space-focus-ring));
 }
 
+@container (width <= 26rem) {
+  .agentRow:not([data-plain], [data-history], [data-split]) {
+    grid-template-columns:
+      var(--space-control-lg) minmax(0, 1fr) auto
+      var(--agent-row-figure, 0px) var(--space-icon-sm);
+    column-gap: var(--space-xs);
+  }
+
+  .agentRow[data-split] {
+    grid-template-columns: var(--space-control-lg) minmax(0, 1fr) auto var(
+        --agent-row-figure,
+        0px
+      );
+    column-gap: var(--space-xs);
+  }
+
+  .agentRow:not([data-plain]) .rosterMark {
+    grid-row: 1;
+    justify-self: end;
+    white-space: nowrap;
+  }
+
+  .agentRow:not([data-plain]) .todayFigure {
+    grid-row: 1;
+  }
+
+  .agentRow:not([data-plain], [data-history]) .rosterLine {
+    grid-column: 2 / 5;
+  }
+}
+
 @container (width <= 19rem) {
-  .agentRow[data-phone] .rosterMark {
+  .agentRow:not([data-plain]) .rosterMark {
     grid-column: 3 / 5;
   }
 
+  .agentRow:not([data-plain], [data-history]) .rosterLine,
   .agentRow[data-phone]:not([data-plain]) .rosterLine {
     grid-column: 2 / 4;
   }
 
-  .agentRow[data-phone] .todayFigure {
+  .agentRow:not([data-plain]) .todayFigure {
     grid-row: 2;
   }
 }
 
-@container (inline-size < 13em) {
+@container (width < 16rem) {
   .agentRow:not([data-plain]),
   .agentRow[data-phone][data-split]:not([data-plain]) {
     grid-template-columns: var(--space-control-lg) minmax(0, 1fr) var(
@@ -315,9 +350,7 @@ button.agentRow {
   .agentRow:not([data-plain]) .rosterMark {
     grid-column: 2;
     grid-row: 2;
-  }
-
-  .agentRow[data-phone]:not([data-plain]) .rosterMark {
+    justify-self: start;
     white-space: normal;
   }
 
@@ -327,10 +360,10 @@ button.agentRow {
     grid-row: 3;
   }
 
-  .agentRow .todayFigure,
-  .agentRow[data-phone] .todayFigure {
+  .agentRow:not([data-plain]) .todayFigure {
     grid-column: 2;
     grid-row: 4;
+    inline-size: min(52px, 100%);
   }
 
   .agentRow .rosterChevron {
