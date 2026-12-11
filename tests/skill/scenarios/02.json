@@ -109,7 +109,6 @@
       "action": {
         "tool": "get_task",
         "arguments": {
-          "space": "{space}",
           "task_id": "{task_id}",
           "include_results": true
         },
