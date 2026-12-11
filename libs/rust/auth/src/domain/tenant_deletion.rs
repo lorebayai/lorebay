@@ -73,7 +73,7 @@ pub(super) async fn end_agent_sign_ins(
 }
 
 /// Deletes refresh history for already-locked person sign-in parents, then the parents.
-pub(super) async fn end_person_sign_ins(
+pub(crate) async fn end_person_sign_ins(
     transaction: &DatabaseTransaction,
     sign_in_ids: &[Uuid],
 ) -> Result<u64, DbErr> {

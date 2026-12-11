@@ -19,12 +19,20 @@ pub(crate) struct PersonSignInRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> PersonSignInRepository<'_, C> {
-    pub async fn delete_by_account(&self, account_id: Uuid) -> Result<u64, DbErr> {
-        Ok(Entity::delete_many()
+    pub async fn lock_by_account_for_update(&self, account_id: Uuid) -> Result<Vec<Uuid>, DbErr> {
+        let query = Entity::find()
+            .select_only()
+            .column(Column::Id)
             .filter(Column::AccountId.eq(account_id))
-            .exec(self.connection)
-            .await?
-            .rows_affected)
+            .order_by_asc(Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query.lock_exclusive()
+        } else {
+            query
+        }
+        .into_tuple::<Uuid>()
+        .all(self.connection)
+        .await
     }
 
     pub async fn expired_page(

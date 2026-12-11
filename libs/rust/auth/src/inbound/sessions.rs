@@ -7,6 +7,7 @@ use uuid::Uuid;
 use super::events::{AccountEvent, AccountEventKind, append_account_event};
 use super::{AccountInbound, InboundError};
 use crate::domain::account_deletion::refuse_deleted_account;
+use crate::domain::tenant_deletion::end_person_sign_ins;
 use crate::domain::write::{PreparedWrite, finish_write};
 use crate::entity::account;
 use crate::repository::account::AccountRepository;
@@ -101,11 +102,12 @@ impl AccountInbound {
                 update.signed_out_before = Set(Some(ended_at));
                 accounts.update(update).await?;
             }
-            PersonSignInRepository::builder()
+            let ids = PersonSignInRepository::builder()
                 .connection(transaction)
                 .build()
-                .delete_by_account(account_id)
-                .await?
+                .lock_by_account_for_update(account_id)
+                .await?;
+            end_person_sign_ins(transaction, &ids).await?
         } else {
             0
         };

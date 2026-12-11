@@ -33,8 +33,9 @@ use super::helpers::{
     AuthHarness, InMemoryAccountMap, MAX_RESPONSE_BODY_BYTES, OAUTH_REDIRECT, PKCE_VERIFIER,
     TestDatabase, agent_sign_in, approved_device_code, auth_request, auth_request_on_listener,
     cli_sign_in, create_browser_session, decode_claims_payload, default_bases, hold_row,
-    load_users_into, past_org_id, register_and_authorize, resolve_agent, response_json, token,
-    token_sid, token_sub, until, verify_token, wait_for_database_lock_waiters, with_database,
+    load_users_into, past_org_id, person_id_in, register_and_authorize, resolve_agent,
+    response_json, token, token_sid, token_sub, until, verify_token,
+    wait_for_database_lock_waiters, with_database,
 };
 
 const API_BASE: &str = "http://127.0.0.1:8080/api";
@@ -1359,6 +1360,119 @@ async fn cleanup_and_delete_account_sessions_serialize_without_deadlock() -> Res
         assert_oauth_invalid_grant(refresh_oauth_response(&auth, "lorebay-cli", &c1).await?).await
     })
     .await
+}
+
+#[tokio::test]
+async fn delete_account_sessions_and_multi_row_person_sign_in_writer_serialize_without_deadlock()
+-> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let t0 = aligned_now()?;
+        harness.clock.set(t0);
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (auth, parts) = harness.apply_org(org, "org-a", &["alice"]).await?;
+        let alice_person = person_id_in(&harness, org, "alice").await?;
+
+        let cli1 = cli_sign_in(&auth, "alice").await?;
+        let cli2 = cli_sign_in(&auth, "alice").await?;
+        let account_id = token_sub(&cli1)?;
+        let (sid1, sid2) = (token_sid(&cli1)?, token_sid(&cli2)?);
+        let (id_low, id_high) = if sid1 < sid2 {
+            (sid1, sid2)
+        } else {
+            (sid2, sid1)
+        };
+        // Move `id_low` to a newer heap tuple so unordered `DELETE` visits `id_high` first.
+        let tx = auth.database.begin_write().await?;
+        let when =
+            chrono::DateTime::<chrono::Utc>::from(t0 + Duration::from_secs(1)).fixed_offset();
+        tx.execute(
+            Query::update()
+                .table(Alias::new("person_sign_in"))
+                .value(Alias::new("last_used_at"), when)
+                .and_where(Expr::col(Alias::new("id")).eq(id_low)),
+        )
+        .await?;
+        auth.database.commit_write(tx).await?;
+
+        let bearer = token(&cli2)?.to_owned();
+        let path = format!("/namespaces/org-a/people/{alice_person}");
+        run_remove_person_and_end_sessions(
+            (db, &auth),
+            (id_low, id_high),
+            (account_id, &path, &bearer),
+        )
+        .await?;
+
+        assert!(verify_token(&parts, token(&cli1)?).await?.is_none());
+        assert!(verify_token(&parts, token(&cli2)?).await?.is_none());
+        Ok(())
+    })
+    .await
+}
+
+async fn run_remove_person_and_end_sessions(
+    (db, auth): (&TestDatabase, &AuthState),
+    (id_low, id_high): (Uuid, Uuid),
+    (account_id, path, bearer): (Uuid, &str, &str),
+) -> Result<()> {
+    if let Some(observer) = db.observer.as_ref()
+        && observer.get_database_backend() == DbBackend::Postgres
+    {
+        let held_low =
+            hold_row(observer, "person_sign_in", ("id", id_low), LockType::Update).await?;
+        let held_high = hold_row(
+            observer,
+            "person_sign_in",
+            ("id", id_high),
+            LockType::Update,
+        )
+        .await?;
+        let (a1, p1, b1) = (auth.clone(), path.to_owned(), bearer.to_owned());
+        let remove = tokio::spawn(async move {
+            auth_request(&a1, Method::DELETE, &p1, json!({}), Some(&b1)).await
+        });
+        wait_for_database_lock_waiters(auth.database.connection(), 1, |w| {
+            w[0].contains("person_sign_in")
+        })
+        .await?;
+        let inbound = AccountInbound::new(auth.clone());
+        let end_sessions = tokio::spawn(async move {
+            inbound
+                .delete_account_sessions(account_id, None, SessionsEnd::SignedOutElsewhere)
+                .await
+        });
+        wait_for_database_lock_waiters(auth.database.connection(), 2, |w| {
+            w.iter().all(|q| q.contains("person_sign_in"))
+        })
+        .await?;
+        held_high.commit().await?;
+        wait_for_database_lock_waiters(auth.database.connection(), 2, |w| {
+            w.iter().all(|q| q.contains("person_sign_in"))
+        })
+        .await?;
+        held_low.commit().await?;
+        let remove_res = remove.await??;
+        assert!(
+            matches!(remove_res.status(), StatusCode::OK | StatusCode::NOT_FOUND),
+            "unexpected remove status: {}",
+            remove_res.status(),
+        );
+        end_sessions.await??;
+    } else {
+        let inbound = AccountInbound::new(auth.clone());
+        let (remove_res, end_res) = tokio::join!(
+            auth_request(auth, Method::DELETE, path, json!({}), Some(bearer)),
+            inbound.delete_account_sessions(account_id, None, SessionsEnd::SignedOutElsewhere),
+        );
+        assert!(matches!(
+            remove_res?.status(),
+            StatusCode::OK | StatusCode::NOT_FOUND
+        ));
+        end_res?;
+    }
+    Ok(())
 }
 
 async fn run_cleanup_and_end_sessions(
