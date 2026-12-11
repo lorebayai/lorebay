@@ -126,7 +126,7 @@ export function challengeNotice(
   }: {
     disabled?: boolean;
     offline?: boolean;
-    /** The server's answer, shown in place of a check that can't run again. */
+    /** The server's answer: beside a check that can run again, in place of one that can't. */
     refusal?: AccountNotice;
     /** The ID of the button that takes the focus from Try again when the notice goes. */
     next: string;

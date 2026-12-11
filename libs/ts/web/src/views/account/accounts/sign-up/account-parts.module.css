@@ -58,6 +58,10 @@
   gap: var(--space-xs);
 }
 
+.alternatives > form {
+  margin-block-end: calc(var(--space-lg) - var(--space-xs));
+}
+
 .alternatives:empty {
   display: none;
 }
