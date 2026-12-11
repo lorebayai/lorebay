@@ -106,9 +106,10 @@ export const registryScenario = {
   departure: {
     organization: world.org.name,
     agents: [
-      { ...larkRow, stops: [] },
+      { ...larkRow, sponsor: undefined, stops: [] },
       {
         ...mossRow,
+        sponsor: undefined,
         stops: [
           `G-2 ${partnerLaunch} loses its agent`,
           "1 working task canceled: T-65",

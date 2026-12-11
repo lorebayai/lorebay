@@ -15,7 +15,7 @@ export type AgentDeparture = {
   /** Each agent with what stops for it, such as "1 working task canceled: T-65". */
   agents: readonly (AgentIdentity & {
     id: string;
-    /** Tells apart two agents of one name. */
+    /** Give it only when another agent has the same name; the dialog then names the agent by it, such as "Sam Ortiz’s Harbor". */
     sponsor?: string;
     stops: readonly string[];
   })[];
@@ -81,13 +81,7 @@ export function AgentDepartureDialog({
   const { organization, access = [], stopPrompt } = departure;
   const agents = departure.agents.map(({ sponsor, ...agent }) => ({
     ...agent,
-    called:
-      sponsor &&
-      departure.agents.some(
-        ({ id, name }) => id !== agent.id && name === agent.name,
-      )
-        ? `${sponsor}’s ${agent.name}`
-        : agent.name,
+    called: sponsor ? `${sponsor}’s ${agent.name}` : agent.name,
   }));
   const line = useRef<HTMLDivElement>(null);
   useEffect(() => {
