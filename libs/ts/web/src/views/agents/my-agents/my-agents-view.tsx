@@ -259,20 +259,22 @@ function AgentSetup({
         empty?.connectHref &&
         empty.goalHref &&
         !offline ? (
-        <SetupCard
-          step={join.connected ? "join" : "connect"}
-          data={{
-            tool: "your tool",
-            space: join.target.name,
-            agent: "Your agent",
-          }}
-          joinPrompt={join.target.prompt}
-          connectHref={empty.connectHref}
-          goalHref={empty.goalHref}
-          focusAfterExit={sampleHeading}
-          onConnect={join.onConnect}
-          setupCardLine={setupCardLine}
-        />
+        <div className={styles.setupCardEnd}>
+          <SetupCard
+            step={join.connected ? "join" : "connect"}
+            data={{
+              tool: "your tool",
+              space: join.target.name,
+              agent: "Your agent",
+            }}
+            joinPrompt={join.target.prompt}
+            connectHref={empty.connectHref}
+            goalHref={empty.goalHref}
+            focusAfterExit={sampleHeading}
+            onConnect={join.onConnect}
+            setupCardLine={setupCardLine}
+          />
+        </div>
       ) : join && hasSpaces ? (
         <JoinCard
           {...join}

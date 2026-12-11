@@ -292,23 +292,22 @@ button.agentRow {
 @container (width <= 26rem) {
   .agentRow:not([data-plain], [data-history], [data-split]) {
     grid-template-columns:
-      var(--space-control-lg) minmax(0, 1fr) auto
+      var(--space-control-lg) minmax(min-content, 1fr) auto
       var(--agent-row-figure, 0px) var(--space-icon-sm);
     column-gap: var(--space-xs);
   }
 
   .agentRow[data-split] {
-    grid-template-columns: var(--space-control-lg) minmax(0, 1fr) auto var(
-        --agent-row-figure,
-        0px
-      );
+    grid-template-columns:
+      var(--space-control-lg) minmax(min-content, 1fr)
+      auto var(--agent-row-figure, 0px);
     column-gap: var(--space-xs);
   }
 
   .agentRow:not([data-plain]) .rosterMark {
     grid-row: 1;
     justify-self: end;
-    white-space: nowrap;
+    white-space: normal;
   }
 
   .agentRow:not([data-plain]) .todayFigure {
@@ -317,6 +316,9 @@ button.agentRow {
 
   .agentRow:not([data-plain], [data-history]) .rosterLine {
     grid-column: 2 / 5;
+
+    /* The ellipsized line spans the status column and must not widen the name's. */
+    contain: inline-size;
   }
 }
 
@@ -351,7 +353,6 @@ button.agentRow {
     grid-column: 2;
     grid-row: 2;
     justify-self: start;
-    white-space: normal;
   }
 
   .agentRow:not([data-plain]) .rosterLine,

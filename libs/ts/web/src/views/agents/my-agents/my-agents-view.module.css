@@ -88,6 +88,11 @@
   min-inline-size: 0;
 }
 
+.setupCardEnd {
+  /* SetupCard keeps its own margin below, and the grid gap would double it. */
+  margin-block-end: calc(-1 * var(--space-md));
+}
+
 .main,
 .setup {
   display: grid;
@@ -333,7 +338,7 @@
     justify-items: start;
   }
 
-  .failedRecovery > button {
+  .failedRecovery > [data-variant="ghost"] {
     margin-inline-start: calc(
       -1 * (var(--button-lg-padding) + var(--space-border))
     );
