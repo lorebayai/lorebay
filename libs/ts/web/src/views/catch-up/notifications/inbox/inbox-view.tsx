@@ -318,6 +318,11 @@ function InboxContent(projection: InboxViewProps) {
   const { namespaceId, navigation, phone, filters, readTime } = projection;
   const [initialRecordId] = useState(projection.selected?.id);
   const [open, setOpen] = useState(projection.initiallyOpen ?? false);
+  const [foldSelection, setFoldSelection] = useState<{
+    parentKey: string;
+    placement: "phone" | "all" | "waiting" | "without-tabs";
+    id: string;
+  }>();
   const [showEffects, setShowEffects] = useState(
     projection.initiallyShowEffects ?? false,
   );
@@ -563,6 +568,32 @@ function InboxContent(projection: InboxViewProps) {
   const current = tab === "all" ? activeAll?.request : queueRecord;
   const activity = tab === "all" ? activeAll : picked;
   const currentId = activity?.id ?? current?.id;
+  const paneKey = view.editor?.id === currentId ? view.editor?.key : currentId;
+  const panePlacement = phone ? "phone" : allTab ? tab : "without-tabs";
+  const phonePane =
+    phone && open && !vanished && !showEffects && !closingEffects;
+  const loading = view.status === "loading";
+  const listError = view.status === "list-error";
+  const offlineUnloaded = view.offline && (loading || listError);
+  const listVisible = !listError && !loading && !phonePane;
+  const recordVisible =
+    view.status !== "no-access" &&
+    !offlineUnloaded &&
+    (phone ? phonePane : listVisible);
+  const foldId =
+    foldSelection &&
+    recordVisible &&
+    foldSelection.parentKey === paneKey &&
+    foldSelection.placement === panePlacement
+      ? foldSelection.id
+      : undefined;
+  if (foldSelection && !foldId) setFoldSelection(undefined);
+  const foldChild = current?.fold?.find(({ id }) => id === foldId);
+  const paneRequest = foldChild ?? current;
+  const paneRecordId =
+    recordVisible && !paneRequest?.fold
+      ? (paneRequest?.id ?? activity?.id)
+      : undefined;
   const initialRecord = currentId === initialRecordId;
   const paneFocus = initialRecord
     ? view.initialDecisionForm !== undefined || view.initialKnowledgeDecline
@@ -938,7 +969,7 @@ function InboxContent(projection: InboxViewProps) {
 
   const content = (current || activity) && (
     <InboxRecord
-      key={view.editor?.id === currentId ? view.editor?.key : currentId}
+      key={paneKey}
       view={{
         ...view,
         initiallyManage: initialRecord ? view.initiallyManage : undefined,
@@ -953,6 +984,23 @@ function InboxContent(projection: InboxViewProps) {
       }}
       request={current}
       activity={activity}
+      foldChild={foldChild}
+      onFoldChildChange={(id) => {
+        if (id && paneKey) {
+          setFoldSelection({
+            parentKey: paneKey,
+            placement: panePlacement,
+            id,
+          });
+        } else {
+          setFoldSelection((previous) =>
+            previous?.placement === panePlacement &&
+            previous.parentKey === paneKey
+              ? undefined
+              : previous,
+          );
+        }
+      }}
       answerScope={phone ? detail : answerScope}
       focusPane={focusPane}
       viewed={viewed}
@@ -974,24 +1022,20 @@ function InboxContent(projection: InboxViewProps) {
       writeManagement={writeManagement}
     />
   );
-  const problem =
-    view.status === "list-error" ? (
-      <PageListState
-        title="The Inbox couldn’t load"
-        line="Try again to see what is waiting."
-        pose="error"
-        action={{
-          label: "Try again",
-          onClick: () => {
-            heading.current?.focus();
-            view.onRetry("list");
-          },
-        }}
-      />
-    ) : undefined;
-  const loading = view.status === "loading";
-  const offlineUnloaded =
-    view.offline && (loading || view.status === "list-error");
+  const problem = listError ? (
+    <PageListState
+      title="The Inbox couldn’t load"
+      line="Try again to see what is waiting."
+      pose="error"
+      action={{
+        label: "Try again",
+        onClick: () => {
+          heading.current?.focus();
+          view.onRetry("list");
+        },
+      }}
+    />
+  ) : undefined;
   const hasFilters = Object.values(filters).some((values) => values.length);
   const controls = <InboxControls view={view} />;
   const skeleton = (
@@ -1053,13 +1097,10 @@ function InboxContent(projection: InboxViewProps) {
         />
       </div>
     );
-  const phonePane =
-    phone && open && !vanished && !showEffects && !closingEffects;
   const nestedDialog =
     phonePane && currentId && view.recordDialog?.id === currentId
       ? view.recordDialog.content
       : undefined;
-  const ownsRecord = currentId && (phone ? phonePane : !problem && !loading);
   const pane = currentId && (
     <InboxPane
       phone={phone}
@@ -1088,7 +1129,6 @@ function InboxContent(projection: InboxViewProps) {
     const item = inboxActivities(view).find((item) => item.id === id);
     return item?.title ?? item?.text ?? item?.object;
   }
-  const listVisible = !problem && !loading && !phonePane;
   const markAllError = tab === "all" ? view.errors?.["mark-all"] : undefined;
   const refused = Object.entries(projection.errors ?? {}).filter(
     ([, words]) => words === view.receipt,
@@ -1096,15 +1136,16 @@ function InboxContent(projection: InboxViewProps) {
   const receiptShown = refused.some(
     ([id]) =>
       id === view.recordDialog?.id ||
-      (ownsRecord && id === currentId) ||
+      id === paneRecordId ||
+      (recordVisible && paneRequest?.fold?.some((child) => child.id === id)) ||
       (id === "mark-all" && markAllError) ||
       (listVisible &&
         rowNavigation.some(
           (row) => row.id === id && row.section !== "resolved",
         )),
   );
-  const listView = ownsRecord
-    ? { ...view, errors: { ...view.errors, [currentId]: undefined } }
+  const listView = paneRecordId
+    ? { ...view, errors: { ...view.errors, [paneRecordId]: undefined } }
     : view;
   const headFacts = [
     `${countLabel(view.count)} waiting on you`,
@@ -1228,8 +1269,7 @@ function InboxContent(projection: InboxViewProps) {
           </OfflineNotice>
         ) : (
           view.readError &&
-          !problem &&
-          !loading && (
+          listVisible && (
             <OfflineNotice
               onRetry={() => {
                 heading.current?.focus();
@@ -1241,9 +1281,7 @@ function InboxContent(projection: InboxViewProps) {
           )
         )}
         <FailedWrites
-          retries={view.writeRetries?.filter(
-            ({ id }) => !ownsRecord || id !== currentId,
-          )}
+          retries={view.writeRetries?.filter(({ id }) => id !== paneRecordId)}
           nameOf={recordName}
           returnFocus={() => {
             heading.current?.focus();

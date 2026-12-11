@@ -77,6 +77,8 @@ export function InboxRecord({
   view,
   request,
   activity,
+  foldChild,
+  onFoldChildChange,
   answerScope,
   focusPane,
   viewed,
@@ -93,6 +95,8 @@ export function InboxRecord({
   view: InboxViewProps;
   request?: Request;
   activity?: Activity;
+  foldChild?: Request;
+  onFoldChildChange: (id?: string) => void;
   answerScope: RefObject<HTMLElement | null>;
   focusPane: () => void;
   viewed: Readonly<Record<string, readonly string[]>>;
@@ -121,7 +125,6 @@ export function InboxRecord({
   const [mode, setMode] = useState<ManagementMode>(
     view.initiallyManage ?? "menu",
   );
-  const [foldId, setFoldId] = useState<string>();
   const [lastEditor, setLastEditor] = useState<{
     read: object;
     callbacks: NonNullable<InboxViewProps["decisions"]>[string];
@@ -131,6 +134,7 @@ export function InboxRecord({
   }>();
   const { phone, actors, spaces, readTime } = view;
   const detailId = request?.id ?? activity?.id;
+  const current = foldChild ?? request;
   const navigation =
     view.detailNavigation && view.detailNavigation.id === detailId
       ? {
@@ -138,7 +142,9 @@ export function InboxRecord({
           onNavigate: view.navigation.onNavigate,
         }
       : view.navigation;
-  const writeRetries = view.writeRetries?.filter(({ id }) => id === detailId);
+  const writeRetries = view.writeRetries?.filter(
+    ({ id }) => id === (current?.id ?? activity?.id),
+  );
   const retry = view.focusRetry?.id === detailId ? view.focusRetry : undefined;
   const focusRetry = retry && (
     <>
@@ -167,7 +173,7 @@ export function InboxRecord({
       : undefined;
 
   function openFoldChild(id?: string) {
-    setFoldId(id);
+    onFoldChildChange(id);
     setMode("menu");
     focusPane();
   }
@@ -184,7 +190,7 @@ export function InboxRecord({
     );
 
   const error = detailId && view.errors?.[detailId];
-  if (!request)
+  if (!current)
     return (
       activity && (
         <ActivityDetail
@@ -219,7 +225,6 @@ export function InboxRecord({
       )
     );
 
-  const current = request.fold?.find(({ id }) => id === foldId) ?? request;
   const { id } = current;
   const targetSpace = spaces[current.target.spaceId];
   const space = targetSpace && {
@@ -396,7 +401,7 @@ export function InboxRecord({
       if (suspended || !transfer) return;
       writeManagement(current, "transfer", person, reason, () => {
         if (transfer.intent === "reassign") return;
-        if (foldId) openFoldChild();
+        if (foldChild) openFoldChild();
         else next(id);
       });
     },
@@ -444,7 +449,7 @@ export function InboxRecord({
         chatHint={view.chatHints?.[id]}
         details={view.inboxPaneDetails?.[id]}
         back={
-          foldId && (
+          foldChild && (
             <Button
               size="sm"
               variant="ghost"
