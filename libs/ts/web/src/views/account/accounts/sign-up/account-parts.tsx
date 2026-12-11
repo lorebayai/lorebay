@@ -51,7 +51,8 @@ export type AccountNotice = {
 };
 
 export type AuthChallenge = {
-  state: "failed" | "checking" | "ready";
+  /** "refused" is the server's answer to a check; it holds nothing, because the next check already runs. */
+  state: "refused" | "failed" | "checking" | "ready";
   /** Absent where the check can't run again in this document. */
   onRetry?: () => void;
 };
@@ -327,6 +328,7 @@ export function AccountProviders({
   onPick,
   divider = true,
   form,
+  waiting = false,
 }: {
   choices: readonly AccountProvider[];
   logos?: Readonly<Record<string, SignInProviderLogo>>;
@@ -335,6 +337,8 @@ export function AccountProviders({
   onPick: (provider: string) => void;
   divider?: boolean;
   form?: string;
+  /** Blocks the buttons without taking the focus off the pressed one. */
+  waiting?: boolean;
 }) {
   if (choices.length === 0) return null;
   return (
@@ -352,7 +356,8 @@ export function AccountProviders({
             value: form ? provider.id : undefined,
             loading: typeof busy === "object" && busy.provider === provider.id,
             loadingLabel: `Opening ${provider.name}…`,
-            disabled: disabled || busy !== undefined,
+            disabled: disabled || waiting || busy !== undefined,
+            focusableWhenDisabled: waiting,
             onClick: form
               ? undefined
               : () => {
@@ -490,6 +495,7 @@ export function AccountForm({
   action,
   controls,
   challenge,
+  checksEmailLink,
   getHref,
   children,
 }: {
@@ -500,6 +506,8 @@ export function AccountForm({
   action?: AccountFormAction;
   controls?: AccountFormControls;
   challenge?: AuthChallenge;
+  /** True where the server checks the email link too, as sign-up does. */
+  checksEmailLink?: boolean;
   getHref?: string;
   children: ReactNode;
 }) {
@@ -525,9 +533,11 @@ export function AccountForm({
       noValidate
       onSubmit={(event) => {
         if (getHref) return;
-        // The server runs no check for a button with its own intent, such as the email link.
+        // The server runs no check for most buttons with their own intent.
+        const { submitter } = event.nativeEvent;
         const checked =
-          event.nativeEvent.submitter?.getAttribute("name") !== "intent";
+          submitter?.getAttribute("name") !== "intent" ||
+          (checksEmailLink && submitter.getAttribute("value") === "email_link");
         if (busy || (checked && holdForChallenge(challenge)))
           event.preventDefault();
         else if (controls) controls.onSubmit?.(event);
@@ -559,6 +569,7 @@ export function AccountAuthPanel({
   action,
   controls,
   challenge,
+  checksEmailLink,
   formId,
   errors,
   providers,
@@ -581,6 +592,7 @@ export function AccountAuthPanel({
   action?: AccountFormAction;
   controls?: AccountFormControls;
   challenge?: AuthChallenge;
+  checksEmailLink?: boolean;
   formId?: string;
   errors?: object | string;
   providers?: ReactNode;
@@ -627,6 +639,7 @@ export function AccountAuthPanel({
             action={action}
             controls={controls}
             challenge={challenge}
+            checksEmailLink={checksEmailLink}
           >
             {children}
             <ChallengeStatus challenge={challenge} />

@@ -10,17 +10,19 @@ import {
   AccountAlert,
   AccountFocused,
   AccountLink,
+  challengeNotice,
+  ChallengeStatus,
+  holdForChallenge,
   type AccountFormAction,
   type AccountFormControls,
   type AccountNotice,
+  type AuthChallenge,
 } from "./account-parts";
 import { retryMessage } from "./account-validation";
 import styles from "./email-link-view.module.css";
 
 export type ResendEmail = {
-  id?: string;
   status?: "sending" | "sent";
-  checking?: boolean;
   onResend: () => void;
   form?: string;
   failed?: boolean;
@@ -30,6 +32,9 @@ export type EmailSentViewProps = {
   title: string;
   children?: ReactNode;
   resend?: ResendEmail;
+  challenge?: AuthChallenge;
+  challengeField?: ReactNode;
+  /** Replaces "Try again in a minute." after a failed resend. */
   notice?: AccountNotice;
   before?: ReactNode;
   after?: ReactNode;
@@ -39,10 +44,15 @@ export function EmailSentView({
   title,
   children,
   resend,
+  challenge,
+  challengeField,
   notice,
   before,
   after,
 }: EmailSentViewProps) {
+  const resendId = useId();
+  const checking = challenge?.state === "checking";
+
   return (
     <AccountFocused
       title={title}
@@ -57,12 +67,17 @@ export function EmailSentView({
       }
     >
       <AccountAlert
-        notice={
-          notice ?? (resend?.failed ? { message: retryMessage } : undefined)
-        }
+        notice={challengeNotice(challenge, {
+          disabled: resend?.status === "sending",
+          refusal:
+            notice ?? (resend?.failed ? { message: retryMessage } : undefined),
+          next: resendId,
+        })}
       />
       {(resend || before || after) && (
         <div className={styles.lines}>
+          {challengeField}
+          {resend && <ChallengeStatus challenge={challenge} />}
           {before}
           {resend && (
             <p>
@@ -74,15 +89,17 @@ export function EmailSentView({
                 </span>
               ) : (
                 <AccountLink
-                  id={resend.id}
-                  onClick={resend.onResend}
+                  id={resendId}
+                  onClick={() => {
+                    if (!holdForChallenge(challenge)) resend.onResend();
+                  }}
                   form={resend.form}
                   disabled={resend.status === "sending"}
-                  waiting={resend.checking}
+                  waiting={checking}
                 >
                   {resend.status === "sending"
                     ? "Sending…"
-                    : resend.checking
+                    : checking
                       ? "Checking…"
                       : "Send it again"}
                 </AccountLink>
@@ -144,15 +161,17 @@ export function SignUpEmailSentView({
 
 export type SignInConfirmationSentViewProps = {
   email: string;
-  resend?: ResendEmail;
-};
+} & Pick<
+  EmailSentViewProps,
+  "resend" | "challenge" | "challengeField" | "notice"
+>;
 
 export function SignInConfirmationSentView({
   email,
-  resend,
+  ...props
 }: SignInConfirmationSentViewProps) {
   return (
-    <EmailSentView title="Check your email" resend={resend}>
+    <EmailSentView {...props} title="Check your email">
       <ReceiptAddress email={email} />
     </EmailSentView>
   );
