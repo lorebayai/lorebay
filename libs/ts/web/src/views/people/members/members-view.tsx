@@ -171,7 +171,9 @@ export function MembersView({
         if (finishFocus()) observer.disconnect();
       });
       observer.observe(pane, { childList: true, subtree: true });
-      return () => observer.disconnect();
+      return () => {
+        observer.disconnect();
+      };
     }
   });
 
