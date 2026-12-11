@@ -537,10 +537,8 @@ function RegistryScope({
   const stale = availability === "stale";
   const narrowed =
     query.trim() !== "" || Object.values(filters).some((value) => value);
-  const noAgents =
-    shown &&
-    agents.length === 0 &&
-    (!page || (page.continuation.kind === "end" && !narrowed));
+  // Every agent has a sponsor, so a sponsor choice means the org has agents a search may hide.
+  const noAgents = shown && agents.length === 0 && options.sponsor.length === 0;
   const past = pastRequests?.filter(
     ({ kind, state }) => kind === "approval" && state === "resolved",
   );
