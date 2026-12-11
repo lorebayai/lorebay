@@ -306,7 +306,12 @@ function pagedFilters(
     {
       id: "space",
       label: "Space",
-      options: agentSpaces.map(({ id, name }) => ({ value: id, label: name })),
+      options: [
+        ...agentSpaces.map(({ id, name }) => ({ value: id, label: name })),
+        ...(records.some(({ spaces }) => !spaces.length)
+          ? [{ value: "unassigned", label: "No space yet" }]
+          : []),
+      ],
     },
     {
       id: "tool",
@@ -522,12 +527,9 @@ export function PeopleAgentsStory({
       ? personalAgentRoster(personalScope)
       : [];
   const activeRecords = ownsOrganization ? records : personalRecords;
-  const pagedRecords =
-    paged &&
-    sortAgents(matchingAgents(activeRecords, filters, search), order).slice(
-      0,
-      loaded,
-    );
+  const pagedMatches =
+    paged && sortAgents(matchingAgents(activeRecords, filters, search), order);
+  const pagedRecords = pagedMatches?.slice(0, loaded);
   const inPersonalSample =
     !ownsOrganization && (personalOnly || personalRecords.length > 0);
   const personalSpaces = personalScope.listed
@@ -971,7 +973,7 @@ export function PeopleAgentsStory({
           total: activeRecords.length,
           filters: pagedFilters(activeRecords),
           continuation:
-            next === "end"
+            next === "end" || !pagedMatches || loaded >= pagedMatches.length
               ? { kind: "end" }
               : {
                   kind: next,

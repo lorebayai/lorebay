@@ -1,41 +1,77 @@
-import {
-  storyAgentSpendInput,
-  storyConnectedToolsHome,
-} from "@lorebay/ui/story-data";
+import { storyAgentSpendInput } from "@lorebay/ui/story-data";
 import type { MyAgentsViewProps } from "../views/agents/my-agents/my-agents-view";
-import { cedar, larkRecord, moss, tern } from "./people";
+import type { AgentRecord } from "../views/agents/my-agents/model";
+import { cedar, larkRecord, moss, sampleRoster, tern } from "./people";
 
 type Widgets = Pick<
   MyAgentsViewProps,
   "agentSpend" | "connectedTools" | "returnedAndFailed"
 >;
 
-const sponsored = [moss, larkRecord, cedar, tern];
+const dailyAmounts = (amounts: Readonly<Record<number, number>>) =>
+  Object.fromEntries(
+    Object.entries(amounts).map(([day, amount]) => [
+      `2026-11-${day.padStart(2, "0")}`,
+      amount,
+    ]),
+  );
+
+const spendSubject = ({
+  id,
+  name,
+  vendor,
+  harness,
+  tone,
+  spaces,
+}: AgentRecord) => ({
+  id,
+  spaceId: spaces[0]?.id ?? "",
+  agent: { name, vendor, harness, tone },
+  agentHref: `/agents/${id}`,
+});
 
 /** The band's widgets, with the reader's own agents as their subject. */
 export const myAgentsWidgets = {
   agentSpend: {
     days: storyAgentSpendInput.days,
-    records: storyAgentSpendInput.records
-      .slice(0, sponsored.length)
-      .map((record, index) => {
-        const { id, name, vendor, harness, tone } = sponsored[index] ?? moss;
-        return {
-          ...record,
-          id,
-          agent: { name, vendor, harness, tone },
-          agentHref: `/agents/${id}`,
-        };
-      }),
+    records: [
+      {
+        ...spendSubject(moss),
+        report: { kind: "reported", amount: 3.4, age: "1 h" },
+        reportAgeMinutes: 60,
+        dailyAmounts: dailyAmounts({
+          11: 2.2,
+          12: 4.1,
+          13: 5.6,
+          18: 3.8,
+          19: 2.9,
+        }),
+      },
+      { ...spendSubject(larkRecord), report: { kind: "subscription" } },
+      {
+        ...spendSubject(cedar),
+        report: { kind: "stopped", lastReported: "Nov 21", age: "3 h" },
+        lastReportedDayId: storyAgentSpendInput.days.at(-1)?.id ?? "",
+        dailyAmounts: dailyAmounts({ 17: 2.5, 18: 4.2, 19: 3.1, 20: 5.3 }),
+      },
+      { ...spendSubject(tern), report: { kind: "subscription" } },
+    ],
   },
   connectedTools: {
-    records: storyConnectedToolsHome.records.map((record) => {
-      const { id, name, tone } = record.agent.id === "tide" ? moss : tern;
-      return {
-        ...record,
-        agent: { ...record.agent, id, name, tone, sponsorLabel: "you" },
-      };
-    }),
+    records: sampleRoster.flatMap(
+      ({ id, name, vendor, tone, spaces, signsIn }) =>
+        signsIn.map(({ id: signInId, tool, used }) => ({
+          id: `${id}-${signInId}`,
+          agent: { id, name, harness: vendor, tone, sponsorLabel: "you" },
+          spaceIds: spaces.map((space) => space.id),
+          name: tool,
+          status:
+            id === moss.id && signInId === "claude-old"
+              ? { state: "unused" as const, label: "Unused since Nov 24" }
+              : { state: "live" as const },
+          lastUsed: used,
+        })),
+    ),
   },
   returnedAndFailed: {
     records: [
