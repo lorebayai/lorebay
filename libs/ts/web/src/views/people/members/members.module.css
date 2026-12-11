@@ -142,6 +142,7 @@
 
 .paneTitle h2 {
   min-inline-size: 0;
+  justify-self: start;
   margin: 0;
   font: var(--type-headline-md);
 }
@@ -166,8 +167,29 @@
   overflow-wrap: anywhere;
 }
 
-.identity > :first-child {
+.identity > :first-child,
+.effectAgent > :first-child {
   flex: none;
+}
+
+.roleFact {
+  display: grid;
+  gap: var(--space-2xs);
+}
+
+.roleChoice,
+.saved {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs) var(--space-xs);
+}
+
+.saved {
+  --icon-size: var(--space-icon-sm);
+
+  color: var(--color-success);
+  font: var(--type-body-sm);
 }
 
 .facts {
@@ -182,6 +204,12 @@
 .memberAgents,
 .remove {
   margin-block-start: var(--space-lg);
+}
+
+.remove {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-sm);
 }
 
 .memberAgents h3 {
@@ -200,11 +228,27 @@
 }
 
 .effectAgent {
-  flex-wrap: wrap;
+  align-items: start;
+  color: var(--color-on-surface);
+}
+
+.effectCounts {
+  display: block;
+  color: var(--color-on-surface-muted);
 }
 
 .effectLines {
   white-space: pre-line;
+}
+
+/* The answer stays above the buttons while the effects scroll. */
+.removalAnswer {
+  position: sticky;
+  inset-block-end: calc(-1 * var(--space-lg));
+  margin-block-end: calc(-1 * var(--space-lg));
+  padding-block: var(--space-md);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  background: var(--color-surface-raised);
 }
 
 .rows[data-phone] .row {
@@ -242,9 +286,4 @@
   flex: none;
   inline-size: max-content;
   max-inline-size: min(100%, var(--member-row-menu-width));
-}
-
-.removalRefusal {
-  color: var(--color-danger);
-  overflow-wrap: anywhere;
 }

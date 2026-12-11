@@ -56,6 +56,8 @@ export interface RemovalImpact {
   privateGoals?: { goals: number; spaces: number };
   privateRequests?: { requests: number; spaces: number };
   hostLines?: readonly string[];
+  /** The server's words when its own rule already holds the removal back. */
+  refusal?: string;
 }
 
 export const formatCount = new Intl.NumberFormat("en-US");
