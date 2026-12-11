@@ -839,7 +839,8 @@ here.
   a clear quiet zone. In two-step sign-in, show the selectable key in groups
   of four and copy it as one string. Put the key beside the QR in the
   numbered desktop setup. On a phone, lead with the authenticator link and
-  manual key, and let the user reveal the QR for another device.
+  manual key, and let the user reveal the QR for another device. Where the
+  setup is a page of its own, center the QR, link and key under its title.
 - **Verification codes.** Give a six-digit app code six cells in two groups
   of three, with one native field for typing, pasting and autofill. Check the
   complete code and keep the digits available for correction on a wrong

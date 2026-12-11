@@ -128,6 +128,18 @@
   font: var(--type-mono-md);
 }
 
+.form[data-recovery] .scan {
+  text-align: center;
+}
+
+.form[data-recovery] .manualRow {
+  justify-content: center;
+}
+
+.form[data-recovery] .qrTrigger {
+  margin-inline: auto;
+}
+
 .codeField {
   align-content: start;
   gap: var(--space-xs);
@@ -185,8 +197,12 @@
 
 .qrPreview {
   display: grid;
-  justify-items: start;
   gap: var(--space-xs);
   padding-block: var(--space-xs);
   padding-inline: var(--space-border);
+}
+
+.form[data-recovery] .scan > svg,
+.qrPreview > svg {
+  justify-self: center;
 }

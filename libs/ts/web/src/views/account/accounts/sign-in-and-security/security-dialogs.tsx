@@ -252,7 +252,10 @@ export function AuthenticatorSetupView({
                 open={Boolean(setup.qrOpen)}
                 onOpenChange={onQrOpenChange}
               >
-                <DisclosureTrigger variant="inline">
+                <DisclosureTrigger
+                  variant="inline"
+                  className={styles.qrTrigger}
+                >
                   Show the QR code
                 </DisclosureTrigger>
                 <DisclosurePanel>
