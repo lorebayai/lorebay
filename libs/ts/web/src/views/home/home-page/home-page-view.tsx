@@ -958,7 +958,9 @@ function HomePageContent({
     const snapshot = copyLayout(update(latestLayout.current));
     const attemptId = ++nextLayoutAttempt.current;
     const action =
-      saveSessionId === undefined ? `layout:${String(attemptId)}` : "save";
+      saveSessionId === undefined
+        ? `layout:${String(attemptId)}`
+        : `save:${String(saveSessionId)}`;
     const base = {
       ...shownLayout,
       pinIds: shownLayout.pinIds ?? projectedPinIds,
