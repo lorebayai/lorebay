@@ -1,0 +1,101 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { at, isSignInFor } from "../address";
+import { cliFor, logIn } from "../cli";
+import { cliSetup, test } from "../fixtures";
+import {
+  agentNeeds,
+  browserSignInNeeds,
+  cliItems,
+  cliSignInNeeds,
+  needsAll,
+  needsWithRefusals,
+  openInbox,
+  personAt,
+  toolRecord,
+} from "../flows";
+import { CliCodePage } from "../pages/cli-code";
+import { Shell } from "../pages/shell";
+import { SignInPage } from "../pages/sign-in";
+
+test("web/account/accounts: Sign this browser out and keep my other sign-ins", async ({
+  target,
+  discovery,
+  page,
+  signIn,
+  connect,
+  openContext,
+}) => {
+  const org = await target.makeOrg(1);
+  if (
+    !(await needsWithRefusals({ discovery, page, org }, ...browserSignInNeeds))
+  ) {
+    return;
+  }
+  const person = personAt(org, 0);
+  const web = discovery.bases.web;
+  const codePageNeeds = needsAll(...cliSignInNeeds);
+  const cliReads = needsAll(...cliSignInNeeds, "surface.web_api");
+  const other = await signIn(org, person);
+  if (cliReads) cliItems(await other.cli.run("space", "list"));
+  const agent = needsAll(...agentNeeds)
+    ? await connect(org, person, "Sign-out agent")
+    : undefined;
+  await new SignInPage(page, web).signIn(person.username, person.password);
+  const thisBrowserBefore = await openContext(
+    await page.context().storageState(),
+  );
+
+  const signOut = () =>
+    test.step("signing out from the avatar menu ends this browser's sign-in", async () => {
+      await openInbox(page, web, org.slug, org.name);
+      await new Shell(page, web).signOut();
+    });
+
+  if (codePageNeeds) {
+    const home = await mkdtemp(join(tmpdir(), "lorebay-e2e-cli-"));
+    try {
+      await logIn(cliSetup(target, home), web, async (code) => {
+        const codeTab = await thisBrowserBefore.newPage();
+        const codePage = new CliCodePage(codeTab, web);
+        await codePage.open(code);
+        await signOut();
+        await test.step("a confirm on the ended sign-in asks for a sign-in, then lands back", async () => {
+          const codeAddress = at(
+            web,
+            `sign-in/code?${new URLSearchParams({ code }).toString()}`,
+          );
+          await codePage.submit(org.name);
+          await codeTab.waitForURL((url) => isSignInFor(url, web, codeAddress));
+          await new SignInPage(codeTab, web).submit(
+            person.username,
+            person.password,
+          );
+          await codeTab.waitForURL(
+            (url) =>
+              url.origin === codeAddress.origin &&
+              url.pathname === codeAddress.pathname,
+          );
+          await codePage.ready();
+          await codePage.submit(org.name);
+          await codePage.expectConfirmed();
+        });
+      });
+      if (cliReads) {
+        cliItems(await cliFor(cliSetup(target, home)).run("space", "list"));
+      }
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  } else {
+    await signOut();
+  }
+
+  await test.step("my other browser, my CLI and my agent stay signed in", async () => {
+    await openInbox(other.page, web, org.slug, org.name);
+    if (cliReads) cliItems(await other.cli.run("space", "list"));
+    if (agent) toolRecord(await agent.call("list_spaces"));
+  });
+});
