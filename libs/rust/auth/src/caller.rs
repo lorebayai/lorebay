@@ -141,7 +141,8 @@ async fn agent_namespace_boundary(
         return Ok(VerifiedCaller::Agent(connection));
     };
     let namespace_route = route.as_str().contains("/namespaces/");
-    if !namespace_route {
+    let path = parts.uri.path();
+    if !namespace_route || path.ends_with("/ok") || path.ends_with("/decline") {
         return Ok(VerifiedCaller::Agent(connection));
     }
     let slug = &parts
@@ -155,12 +156,7 @@ async fn agent_namespace_boundary(
         slug,
     )
     .await?;
-    let path = parts.uri.path();
-    if path.ends_with("/session-start")
-        || path.ends_with("/join")
-        || path.ends_with("/ok")
-        || path.ends_with("/decline")
-    {
+    if path.ends_with("/session-start") || path.ends_with("/join") {
         return Ok(VerifiedCaller::Agent(connection));
     }
     let selected = state
