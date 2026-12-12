@@ -621,12 +621,24 @@ async fn check_admission_events(db: &TestDatabase) -> Result<()> {
     let mut harness = InboxHarness::with_policy(db, Arc::new(ManageAgents)).await?;
     let space = harness.space("alice").await?.to_string();
     let (own, other) = admission_sources(&harness, &space).await?;
-    disconnect_sources(&harness, &own, &other).await?;
-    let events = read_events(db.database.connection(), Position::START, 1000)
-        .await?
-        .into_iter()
-        .filter(|event| event.tenant_id == Some(harness.tenant) && agent_event(event))
-        .collect::<Vec<_>>();
+    let terminal = disconnect_sources(&harness, &own, &other).await?;
+    let events = until(async || {
+        let events = read_events(db.database.connection(), Position::START, 1000)
+            .await?
+            .into_iter()
+            .filter(|event| event.tenant_id == Some(harness.tenant) && agent_event(event))
+            .collect::<Vec<_>>();
+        let visible = events.iter().any(|event| {
+            event.kind == "agent_sign_in.credential_reused"
+                && event
+                    .refs
+                    .record
+                    .as_ref()
+                    .is_some_and(|record| record.id.to_string() == terminal)
+        });
+        Ok(visible.then_some(events))
+    })
+    .await?;
     assert_emitter_counts(&events);
     audit_notices(db, &events).await?;
     assert_event_names(&harness, &events).await?;
@@ -661,13 +673,20 @@ async fn sponsor_self_departure(db: &TestDatabase, harness: &mut InboxHarness) -
         refused["detail"],
         "alice left Team. This tool can't work there now; a Server admin can add alice back."
     );
-    let ended = read_events(db.database.connection(), Position::START, 1000)
-        .await?
-        .into_iter()
-        .filter(|event| {
-            event.tenant_id == Some(harness.tenant) && event.kind == "agent.disconnected"
-        })
-        .collect::<Vec<_>>();
+    let ended = until(async || {
+        let events = read_events(db.database.connection(), Position::START, 1000)
+            .await?
+            .into_iter()
+            .filter(|event| {
+                event.tenant_id == Some(harness.tenant) && event.kind == "agent.disconnected"
+            })
+            .collect::<Vec<_>>();
+        let visible = events
+            .iter()
+            .any(|event| event.metadata["reason"] == "left");
+        Ok(visible.then_some(events))
+    })
+    .await?;
     assert_eq!(
         ended.len(),
         3,
@@ -811,7 +830,7 @@ async fn admission_sources(harness: &InboxHarness, space: &str) -> Result<(Strin
     Ok((id, pending))
 }
 
-async fn disconnect_sources(harness: &InboxHarness, own: &str, other: &str) -> Result<()> {
+async fn disconnect_sources(harness: &InboxHarness, own: &str, other: &str) -> Result<String> {
     for (id, bearer, body) in [
         (own, "password:alice", json!({"confirm":true})),
         (
@@ -847,7 +866,7 @@ async fn disconnect_sources(harness: &InboxHarness, own: &str, other: &str) -> R
     )
     .await?;
     assert_eq!(ended["ending"]["reason"], "code_replayed");
-    Ok(())
+    Ok(connection)
 }
 
 fn agent_event(event: &Event) -> bool {
