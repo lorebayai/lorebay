@@ -14,6 +14,7 @@ export {
   cliRecord,
   cliRefusal,
   needsAll,
+  onlyProposal,
   personAt,
   signInNeeds,
   spaceWith,
@@ -21,7 +22,11 @@ export {
   toolRefusal,
   toolWrite,
   type AddedRole,
+  type EntryRecord,
+  type ProposalRecord,
+  type RequestRecord,
   type Space,
+  type TaskRecord,
 } from "./flows";
 export type { Agent, ToolResult } from "./mcp";
 export { CliCodePage } from "./pages/cli-code";

@@ -114,3 +114,46 @@ export async function spaceWith(
   }
   return space;
 }
+
+/** The task fields journeys read, as MCP prints them. */
+export interface TaskRecord {
+  readonly task_id: string;
+  readonly key: string;
+  readonly title: string;
+  readonly state: string;
+  readonly person: string;
+  readonly holder: string | null;
+  readonly agent_name: string | null;
+  readonly state_reason: string | null;
+  readonly result: string;
+  readonly result_version: number;
+}
+
+/** One proposal of a Knowledge request. */
+export interface ProposalRecord {
+  readonly id: string;
+  readonly revision: number;
+}
+
+/** The request fields journeys read, as MCP and the CLI print them. */
+export interface RequestRecord {
+  readonly id: string;
+  readonly key: string;
+  readonly proposals: readonly ProposalRecord[];
+}
+
+/** The only proposal of a request that asks for one change. */
+export function onlyProposal(request: RequestRecord): ProposalRecord {
+  expect(request.proposals).toHaveLength(1);
+  const [proposal] = request.proposals;
+  if (!proposal) throw new Error("The request has no proposal");
+  return proposal;
+}
+
+/** A Knowledge entry's fields journeys read, as the CLI prints them. */
+export interface EntryRecord {
+  readonly id: string;
+  readonly key: string;
+  readonly version: number;
+  readonly content: string;
+}

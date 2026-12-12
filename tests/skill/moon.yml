@@ -9,7 +9,6 @@ tasks:
     command: "python3 -B tests/skill/check.py"
     inputs:
       - "**/*"
-      - "/tests/common/**/*"
     options:
       runFromWorkspaceRoot: true
   skill:

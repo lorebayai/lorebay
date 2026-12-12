@@ -12,7 +12,6 @@ from harness import Harness, sanitize, scrub
 from server import managed_server, mcp_address
 
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "common"))
 from callers import home_leases, prepare_callers
 from checks import Checks, expand, server_tools
 from leases import HomeInUse

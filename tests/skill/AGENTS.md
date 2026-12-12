@@ -26,7 +26,7 @@ configuration, evidence and person's verdict.
   sign-in ends; after a server wipe, restore it through the external scripts.
 - The suite must never sign in to a model or read a credential file. People
   must sign in the homes to their models and authorize their agents before
-  a run. Starting state and checks must reuse `tests/common/` callers.
+  a run. Starting state and checks must reuse the callers in `clients.py`.
 - Each role's turns must continue one non-interactive harness session.
   Each session must keep a redacted transcript and record the installed
   `SKILL.md` path, checksum and evidence of loading; installation alone must

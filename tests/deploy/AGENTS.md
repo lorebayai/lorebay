@@ -23,5 +23,5 @@ and must not import a crate or substitute source builds for release files.
   trust the supplied authority without disabling certificate verification.
 - The deployment task sets `runInCI: false`. Run it with
   `moon run tests/deploy:deploy -- /absolute/path/to/config.json`.
-- A pull request that changes `deploy/`, `tests/deploy/` or `tests/common/`
-  must run the suite, and the run must pass before the pull request lands.
+- A pull request that changes `deploy/` or `tests/deploy/` must run the
+  suite, and the run must pass before the pull request lands.
