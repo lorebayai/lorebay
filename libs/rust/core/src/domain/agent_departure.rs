@@ -569,13 +569,12 @@ async fn locked_sponsored_removal(
     .await
     .map_err(anyhow::Error::from)?
     .ok_or(AgentMembershipError::NotFound)?;
-    if caller.person_id != person.id
-        && !write
-            .state()
-            .permissions(write.transaction(), caller)
-            .await?
-            .iter()
-            .any(|permission| permission == "manage_agents")
+    if !write
+        .state()
+        .permissions(write.transaction(), caller)
+        .await?
+        .iter()
+        .any(|permission| permission == "manage_agents")
     {
         let sentence =
             sponsored_removal_words(write, caller, &member, person.name, space.name.clone())

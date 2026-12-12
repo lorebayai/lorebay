@@ -156,16 +156,18 @@ async fn control_refusals(
     empty: bool,
 ) {
     let path = format!("/api/v1/namespaces/team/agents/{id}/disconnect");
-    let refusal = json_call(
-        addresses.0,
-        ("POST", &path),
-        bob,
-        json!({"confirm":true, "sponsor":"alice"}),
-        403,
-    )
-    .await;
-    assert_eq!(refusal["code"], "access.role_not_allowed");
-    assert_word(&refusal["detail"], empty, "host control disconnect alice");
+    for bearer in [bob, alice] {
+        let refusal = json_call(
+            addresses.0,
+            ("POST", &path),
+            bearer,
+            json!({"confirm":true, "sponsor":"alice"}),
+            403,
+        )
+        .await;
+        assert_eq!(refusal["code"], "access.role_not_allowed");
+        assert_word(&refusal["detail"], empty, "host control disconnect alice");
+    }
     let path = format!(
         "/api/v1/namespaces/team/spaces/{}/agents/{id}",
         prompt["space"]["id"].as_str().unwrap()
@@ -185,10 +187,11 @@ async fn control_refusals(
         ("DELETE", &path),
         alice,
         json!({"sponsor":"alice"}),
-        200,
+        403,
     )
     .await;
-    assert_eq!(preview["outcome"], "preview");
+    assert_eq!(preview["code"], "access.role_not_allowed");
+    assert_word(&preview["detail"], empty, "host control remove alice");
 }
 
 async fn remove(public: SocketAddr, person: &str, prompt: &Value, id: &str) {

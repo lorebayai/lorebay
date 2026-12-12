@@ -96,6 +96,12 @@ async fn agent_disconnect_keeps_agent_and_connection_history() {
             "--json",
         ])
         .await;
+    assert_eq!(repeated.status.code(), Some(1));
+    let error: Value = serde_json::from_slice(&repeated.stderr).unwrap();
+    assert_eq!(error["code"], "access.role_not_allowed");
+    let repeated = server
+        .run(&["agent", "disconnect", &id, "--yes", "--json"])
+        .await;
     assert_success(&repeated);
     assert_eq!(body(&repeated)["agent"], body(&output)["agent"]);
     assert_eq!(body(&output)["outcome"], "done");

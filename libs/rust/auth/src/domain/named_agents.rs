@@ -1746,13 +1746,12 @@ async fn sponsored_control_owner(
         .map_err(anyhow::Error::from)?
         .remove(&caller.tenant_id)
         .ok_or(NamedAgentError::NotFound)?;
-    if caller.person_id != person.id
-        && !state
-            .library
-            .permissions(write.transaction(), caller)
-            .await?
-            .iter()
-            .any(|permission| permission == "manage_agents")
+    if !state
+        .library
+        .permissions(write.transaction(), caller)
+        .await?
+        .iter()
+        .any(|permission| permission == "manage_agents")
     {
         let sentence = state.library.settings().server_words.render(
             lorebay_core::ServerWordPlace::SponsorOnlyAgentControl,
