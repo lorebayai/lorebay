@@ -329,10 +329,7 @@ async fn overlapping_syncs_keep_one_person_id_per_username() {
         let observer = options.connect_for_migrations().await?;
         let tenant_id = auth.org_tenant.get().context("missing org")?.to_owned();
         let records = Records::default();
-        let actors = [
-            sync_actor(&fixture, &auth, &options, &records).await?,
-            sync_actor(&fixture, &auth, &options, &records).await?,
-        ];
+        let actors = overlap_sync_actors(&fixture, &auth, &options, &records, &observer).await?;
         let databases = actors.each_ref().map(|actor| actor.database.clone());
         let path = write_users_file(fixture.directory.path(), "sync-users.json", SNAPSHOT);
         let slug = fixture.config.org.slug_or_default();
@@ -618,6 +615,25 @@ async fn assert_synced_people(auth: &AuthState, alice_id: &str) -> Result<[[Uuid
     }
     transaction.commit().await?;
     Ok([bob, carol])
+}
+
+async fn overlap_sync_actors(
+    fixture: &Fixture,
+    original: &AuthState,
+    options: &DatabaseOptions,
+    records: &Records,
+    observer: &DatabaseConnection,
+) -> Result<[AuthState; 2]> {
+    let actors = [
+        sync_actor(fixture, original, options, records).await?,
+        sync_actor(fixture, original, options, records).await?,
+    ];
+    if observer.get_database_backend() == DbBackend::Sqlite {
+        for actor in &actors {
+            set_sqlite_busy_timeout(actor.database.connection(), 5_000).await?;
+        }
+    }
+    Ok(actors)
 }
 
 async fn sync_actor(

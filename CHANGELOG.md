@@ -14,6 +14,12 @@ that depends on a crate under `libs/rust/` can observe.
   reauthorized per-namespace waiting-request counts. An off `web_api` release
   gate verifies sent Web API credentials without resolving a bootstrap-org link,
   returning `501` for live browser sessions without org membership.
+- Preview operations on Public and Internal answer 501
+  `server.feature_unsupported` for `previews` with `exit_code: 7`.
+  Public preview paths answer 501 without `exit_code`, naming `rich-previews`
+  for media, live, tab and tab renewals and `previews` for the other paths.
+  Neither preview surface appears in discovery; release overrides are ignored
+  with unknown-surface warnings.
 - Namespace request lists return waiting items, also-decide items,
   person-timezone-filtered resolved requests and unfiltered space counts;
   request reads include space, source task and entry identity, and space file
@@ -61,9 +67,10 @@ that depends on a crate under `libs/rust/` can observe.
   space creators and admins as ownerless takers; restarts preserve existing
   settings.
 - `lorebayd serve` starts the server; omission still selects `serve`.
-- Unreleased surfaces answer 501 `server.feature_unsupported` with response
-  field `exit_code: 7` before method and media-type checks. Signed callbacks
-  read the body within their limits and check the signature before 501.
+- Unreleased surfaces answer 501 `server.feature_unsupported` with
+  `exit_code: 7` (except public preview paths) before method and media-type
+  checks. Signed callbacks read the body within their limits and check the
+  signature before 501.
   Other routes answer 501 before body checks, after verifying a sent
   credential where the route group has a verifier; groups without one
   answer 501 directly, as do calls without credentials.
@@ -552,6 +559,11 @@ that depends on a crate under `libs/rust/` can observe.
 - Concurrent sign-in endings, OAuth authorization code exchanges, member
   removals, and credential cleanup serialize in parent-first lock order
   without Postgres deadlocks.
+- Knowledge summaries and content containing NUL bytes answer
+  `422 validation.failed` over the Web API and `request.invalid_body` over
+  MCP. Knowledge request decline reasons containing NUL bytes also answer
+  `422 validation.failed` over the Web API. These inputs no longer fail on
+  Postgres with `500 server.internal`.
 
 ### Library
 
@@ -564,6 +576,14 @@ that depends on a crate under `libs/rust/` can observe.
   posting provenance fields.
 - `lorebay-auth` exports `verify_web_api_bearer` to verify Web API bearer
   tokens without resolving a bootstrap-org tenant caller.
+- **Breaking:** Server removes `previews` and `rich_previews` release entries;
+  configuration cannot enable them. The five preview operations and nine
+  public preview paths answer 501; public preview problems omit `exit_code`.
+- **Breaking:** Core `NewKnowledgeEntry::new` and `KnowledgeChanges::new`
+  return `KnowledgeInputError::NulByte` for summaries or content containing
+  NUL bytes. `PersonRequestRejection::new` returns
+  `PersonRequestError::InvalidReason` for decline reasons containing NUL
+  bytes. These checks run in the constructors before any database operation.
 - **Breaking:** Core and Web API separate Knowledge `path` from display `name`
   and reject entry and folder path conflicts on create and move. `PATCH` edits
   only display name, summary and content while `POST .../move` changes path;

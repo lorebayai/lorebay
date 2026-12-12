@@ -306,7 +306,7 @@ export const WorstCase: Story = {
               variant={variant}
               label="Username"
               value={<Mono>lorebay.example.com/{worstPerson.personal}</Mono>}
-              hint="Old links work until someone else takes it."
+              hint="Old links stop working once it changes, and someone else can take the old username only once the change finishes. Your tokens, webhooks, and agents at the new address keep working."
               action={
                 <OpenButton
                   opens="Change username"

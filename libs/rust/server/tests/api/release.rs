@@ -26,8 +26,10 @@ use tokio::time::{sleep, timeout};
 use tower::ServiceExt;
 use tracing::instrument::WithSubscriber;
 
-use crate::auth_boundary::{SESSION_DEVICE, mounted_body, mounted_request};
-use crate::helpers::{Fixture, TEST_HASH_KEY, sign_in, users_file_builder, write_users_file};
+use crate::auth_boundary::{SESSION_DEVICE, mounted_body, mounted_request, mounted_request_at};
+use crate::helpers::{
+    Fixture, TEST_HASH_KEY, network_cli_credentials, sign_in, users_file_builder, write_users_file,
+};
 use crate::listeners::{configure, serve};
 
 #[tokio::test]
@@ -51,6 +53,17 @@ async fn default_release_set_holds_released_surfaces() {
         )
         .collect::<BTreeMap<_, _>>();
     assert_eq!(actual, expected);
+    for overrides in [
+        json!({"previews": true}),
+        json!({"rich_previews": true}),
+        json!({"previews": true, "rich_previews": true}),
+    ] {
+        let sources = configuration_sources(&fixture, overrides);
+        assert_eq!(
+            reported(ServerConfig::load(&sources).unwrap(), &[]).await,
+            expected
+        );
+    }
     fixture.close().await;
 }
 
@@ -128,6 +141,7 @@ async fn unknown_release_surface_starts_and_names_it() {
         "webhooks": true, "track_record": true, "lenses": true,
         "layout_versions": true, "quick_cards": true, "canvas": true,
         "nudges": true, "system_sources": true, "recent_files": true,
+        "previews": true, "rich_previews": true,
     });
     let sources = configuration_sources(&fixture, overrides.clone());
     let actual = reported(ServerConfig::load(&sources).unwrap(), &[])
@@ -143,6 +157,12 @@ async fn unknown_release_surface_starts_and_names_it() {
         output.contains("release.webhooks is ignored: unknown surface"),
         "{output}"
     );
+    for name in ["previews", "rich_previews"] {
+        assert!(
+            output.contains(&format!("release.{name} is ignored: unknown surface")),
+            "{output}"
+        );
+    }
     fixture.close().await;
 }
 
@@ -202,11 +222,12 @@ pub(super) const CORE_SURFACES: &str = "mcp oauth web_api uploads api_reference 
     live_view overview files_page activity space_settings goal_page
     achievement_requests board goal_check_forms copy_done_condition goal_map
     goals_timeline suggestions template_suggestions space_looks space_order
-    knowledge_view library_view personal_spaces previews rich_previews web_uploads trim";
+    knowledge_view library_view personal_spaces web_uploads trim";
 pub(super) const DEFAULT_OFF_SURFACES: &str = "sign_in_security account_deletion appearance
     single_key_shortcuts notifications unsubscribe inbox live presence personal_spaces";
 const ABSENT_SURFACES: &str = "webhooks track_record lenses layout_versions quick_cards
-    canvas nudges system_sources recent_files passkey host_surface another_host_surface unknown_surface";
+    canvas nudges system_sources recent_files passkey host_surface another_host_surface unknown_surface
+    previews rich_previews";
 
 fn configuration_sources(fixture: &Fixture, release: Value) -> SectionSources {
     configuration_values(fixture, json!({"release": release}))
@@ -702,6 +723,7 @@ async fn unreleased_surface_verifies_a_sent_credential_first() {
         ("POST", "/api/v1/namespaces/team/spaces"),
         ("POST", "/api/v1/sign-in"),
         ("GET", "/api/v1/namespaces"),
+        ("POST", "/api/v1/namespaces/team/preview-grants"),
     ] {
         assert_unsupported(call(&router, method, path, None).await, "web_api").await;
         for (cred, expected_code, expected_detail) in [
@@ -733,6 +755,9 @@ async fn unreleased_surface_verifies_a_sent_credential_first() {
         )
     );
     fixture.close().await;
+    for overrides in [json!({}), json!({"previews": true, "rich_previews": true})] {
+        assert_preview_operations(overrides).await;
+    }
 }
 
 #[tokio::test]
@@ -750,6 +775,189 @@ async fn surface_without_a_caller_verifier_answers_501_before_credentials() {
         assert_unsupported(call(&router, "DELETE", path, Some("bad")).await, "oauth").await;
     }
     fixture.close().await;
+    for base in [None, Some("https://lorebay.test/previews/edge")] {
+        for overrides in [json!({}), json!({"previews": true, "rich_previews": true})] {
+            assert_public_previews(base, overrides).await;
+        }
+    }
+}
+
+const PREVIEW_OPERATIONS: &[&str] = &[
+    "/v1/namespaces/team/preview-grants",
+    "/v1/namespaces/team/preview-grants/renewals",
+    "/v1/namespaces/team/spaces/unknown/files/unknown/versions/unknown/preview",
+    "/v1/namespaces/team/spaces/unknown/files/unknown/versions/unknown/preview/text",
+    "/v1/namespaces/team/spaces/unknown/files/unknown/versions/unknown/preview/listing",
+];
+
+async fn assert_preview_operations(overrides: Value) {
+    let fixture = Fixture::new().await;
+    let sources = configuration_sources(&fixture, overrides);
+    let mut config = ServerConfig::load(&sources).unwrap();
+    configure(&mut config);
+    config.users_file = Some(write_users_file(
+        fixture.directory.path(),
+        "previews-users.json",
+        &["alice"],
+    ));
+    let api_base = "http://127.0.0.1:8080/api";
+    let (serving, addresses) = serve(users_file_builder(config)).await;
+    let public = addresses.0.unwrap();
+    let internal = addresses.1;
+    let tokens = network_cli_credentials(public, internal, api_base).await;
+    let bearer = tokens["access_token"].as_str().unwrap();
+    for (address, prefix, authority) in [
+        (public, "/api", "127.0.0.1:8080".to_owned()),
+        (internal, "", internal.to_string()),
+    ] {
+        assert_preview_operation_listener(address, prefix, &authority, bearer).await;
+    }
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+async fn assert_preview_operation_listener(
+    address: SocketAddr,
+    prefix: &str,
+    authority: &str,
+    bearer: &str,
+) {
+    for path in PREVIEW_OPERATIONS {
+        let response = mounted_request_at(
+            address,
+            authority,
+            (
+                "DELETE",
+                &format!("{prefix}{path}"),
+                None,
+                "Content-Type: text/plain\r\n",
+                "invalid JSON",
+            ),
+        )
+        .await;
+        assert_preview_problem(&response, "previews", Some(7));
+    }
+    let path = format!("{prefix}{}", PREVIEW_OPERATIONS[0]);
+    for token in ["bad", bearer] {
+        let response = mounted_request_at(
+            address,
+            authority,
+            (
+                "POST",
+                &path,
+                Some(token),
+                "Content-Type: application/json\r\n",
+                r#"{"purpose":"media"}"#,
+            ),
+        )
+        .await;
+        if token == "bad" {
+            assert!(
+                response
+                    .to_ascii_lowercase()
+                    .contains("www-authenticate: bearer\r\n"),
+                "{response}"
+            );
+            assert_eq!(mounted_body(&response, 401)["code"], "auth.unauthorized");
+        } else {
+            assert_preview_problem(&response, "previews", Some(7));
+        }
+    }
+}
+
+async fn assert_public_previews(base: Option<&str>, overrides: Value) {
+    let fixture = Fixture::new().await;
+    let sources = configuration_sources(&fixture, overrides);
+    let mut config = ServerConfig::load(&sources).unwrap();
+    config.bases.previews = base.map(str::to_owned);
+    configure(&mut config);
+    let (serving, addresses) = serve(Server::builder(config)).await;
+    let public = addresses.0.unwrap();
+    let (authority, prefix) = base.map_or(("127.0.0.1:8080", ""), |_| {
+        ("lorebay.test", "/previews/edge")
+    });
+    for (suffix, surface) in [
+        ("still/not-a-width", "previews"),
+        ("display", "previews"),
+        ("pages/not-a-page", "previews"),
+        ("pages/not-a-page/strip", "previews"),
+        ("sprite", "previews"),
+        ("media", "rich_previews"),
+        ("live", "rich_previews"),
+        ("tab", "rich_previews"),
+        ("tab/renewals", "rich_previews"),
+    ] {
+        let path = format!("{prefix}/previews/invalid-token/{suffix}");
+        let response =
+            mounted_request_at(public, authority, ("GET", &path, Some("bad"), "", "")).await;
+        assert_preview_problem(&response, surface, None);
+    }
+    assert_preview_http_ordering(public, authority, prefix).await;
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+async fn assert_preview_http_ordering(address: SocketAddr, authority: &str, prefix: &str) {
+    for suffix in ["display", "media"] {
+        let path = format!("{prefix}/previews/invalid-token/{suffix}");
+        let response = mounted_request_at(
+            address,
+            authority,
+            (
+                "PATCH",
+                &path,
+                Some("bad"),
+                "Content-Type: text/plain\r\n",
+                "invalid JSON",
+            ),
+        )
+        .await;
+        assert_preview_problem(
+            &response,
+            if suffix == "display" {
+                "previews"
+            } else {
+                "rich_previews"
+            },
+            None,
+        );
+        let response = mounted_request_at(address, authority, ("HEAD", &path, None, "", "")).await;
+        assert!(response.starts_with("HTTP/1.1 501 "), "{response}");
+        assert!(
+            response
+                .to_ascii_lowercase()
+                .contains("content-type: application/problem+json\r\n"),
+            "{response}"
+        );
+        assert_eq!(response.split_once("\r\n\r\n").unwrap().1, "");
+    }
+    let response = mounted_request_at(
+        address,
+        authority,
+        ("GET", &format!("{prefix}/previews/x"), None, "", ""),
+    )
+    .await;
+    mounted_body(&response, 404);
+}
+
+fn assert_preview_problem(response: &str, surface: &str, exit_code: Option<u8>) {
+    assert!(
+        response
+            .to_ascii_lowercase()
+            .contains("content-type: application/problem+json\r\n"),
+        "{response}"
+    );
+    let mut expected = json!({
+        "type": "about:blank", "title": "Feature unsupported", "status": 501,
+        "code": "server.feature_unsupported",
+        "detail": format!("This Lorebay server doesn't support {}.", surface.replace('_', "-")),
+    });
+    if let Some(code) = exit_code {
+        expected["exit_code"] = json!(code);
+    }
+    assert_eq!(mounted_body(response, 501), expected);
 }
 
 #[tokio::test]

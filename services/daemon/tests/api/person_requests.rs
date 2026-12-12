@@ -183,6 +183,28 @@ async fn submit_person_request_fails_when_change_carries_no_field() {
         )
         .await;
     }
+    for (body, field) in [
+        (
+            json!({"action":"create","path":"Unused","summary":"Summary\0","content":"Body"}),
+            "summary",
+        ),
+        (
+            json!({"action":"create","path":"Unused","summary":"Summary","content":"Body\0"}),
+            "content",
+        ),
+    ] {
+        let problem = assert_problem(
+            request(&server, &owner, Method::POST, &submit_path(), batch(body)).await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        assert_eq!(problem["errors"][0]["field"], field);
+        assert_eq!(
+            problem["errors"][0]["detail"],
+            "Must not contain NUL bytes."
+        );
+    }
     for body in [
         json!({"action":"change","target_key":knowledge_key(1),"content":null}),
         json!({"action":"change","target_path":null,"target_key":null,"path":"Other"}),
@@ -851,6 +873,29 @@ async fn reject_person_request_keeps_person_request_with_reason() {
 async fn reject_person_request_fails_when_reason_is_missing() {
     let (server, owner) = setup().await;
     submit(&server, &owner, creation("Guide")).await;
+    let decline_path = format!("{}/decline", proposal_path(&server, &request_key(1)).await);
+    assert_invalid_decline_requests(&server, &owner, &decline_path).await;
+    assert_eq!(
+        read(&server, &owner, &request_key(1)).await["status"],
+        "pending"
+    );
+    let reason = "\u{1f680}".repeat(2000);
+    let result = body(
+        request(
+            &server,
+            &owner,
+            Method::POST,
+            &decline_path,
+            json!({"revision":1,"reason":reason}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(result["proposals"][0]["reject_reason"], reason);
+}
+
+async fn assert_invalid_decline_requests(server: &Server, owner: &Value, decline_path: &str) {
     for (body, status, code) in [
         (json!({}), StatusCode::BAD_REQUEST, "validation.malformed"),
         (
@@ -870,37 +915,30 @@ async fn reject_person_request_fails_when_reason_is_missing() {
         ),
     ] {
         assert_problem(
-            request(
-                &server,
-                &owner,
-                Method::POST,
-                &format!("{}/decline", proposal_path(&server, &request_key(1)).await),
-                body,
-            )
-            .await,
+            request(server, owner, Method::POST, decline_path, body).await,
             status,
             code,
         )
         .await;
     }
-    assert_eq!(
-        read(&server, &owner, &request_key(1)).await["status"],
-        "pending"
-    );
-    let reason = "\u{1f680}".repeat(2000);
-    let result = body(
+    let problem = assert_problem(
         request(
-            &server,
-            &owner,
+            server,
+            owner,
             Method::POST,
-            &format!("{}/decline", proposal_path(&server, &request_key(1)).await),
-            json!({"revision":1,"reason":reason}),
+            decline_path,
+            json!({"revision":1,"reason":"Reason\0"}),
         )
         .await,
-        StatusCode::OK,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
     )
     .await;
-    assert_eq!(result["proposals"][0]["reject_reason"], reason);
+    assert_eq!(problem["errors"][0]["field"], "reason");
+    assert_eq!(
+        problem["errors"][0]["detail"],
+        "Provide a reason of 1 to 2000 characters without NUL bytes."
+    );
 }
 
 #[tokio::test]

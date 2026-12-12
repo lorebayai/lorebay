@@ -109,7 +109,9 @@ pub struct PersonRequestRejection {
 
 impl PersonRequestRejection {
     pub fn new(reason: String, revision: i64) -> Result<Self, PersonRequestError> {
-        if reason.trim().is_empty() || reason.chars().count() > PERSON_REQUEST_REASON_MAX_CHARACTERS
+        if reason.trim().is_empty()
+            || reason.contains('\0')
+            || reason.chars().count() > PERSON_REQUEST_REASON_MAX_CHARACTERS
         {
             return Err(PersonRequestError::InvalidReason);
         }
@@ -145,7 +147,7 @@ pub enum PersonRequestError {
     InvalidFilter,
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),
-    #[error("Provide a reason of 1 to 2000 characters.")]
+    #[error("Provide a reason of 1 to 2000 characters without NUL bytes.")]
     InvalidReason,
     #[error("Provide a positive revision.")]
     InvalidRevision,
