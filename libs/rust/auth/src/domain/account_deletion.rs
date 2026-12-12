@@ -20,7 +20,7 @@ use super::account::account_scoped_record;
 use super::account_change::{next_candidate_for, write_tenant};
 use super::primary_key;
 use super::stored::stored_time;
-use super::tenant_deletion::delete_tenant_credentials;
+use super::tenant_deletion::end_tenant_credentials;
 use super::write::{PreparedWrite, finish_optional_write, finish_write};
 use crate::entity::{account_change, account_deletion};
 use crate::repository::account::AccountRepository;
@@ -330,7 +330,7 @@ async fn prepare_personal_deletion(
                 .map_err(anyhow::Error::from)
         })
         .await?;
-    delete_tenant_credentials(transaction, personal_tenant_id, None).await?;
+    end_tenant_credentials(transaction, personal_tenant_id, None).await?;
     Ok(Some(PreparedWrite::from(outcome)))
 }
 

@@ -1,5 +1,10 @@
+use std::str::from_utf8;
+use std::sync::Arc;
+
 use anyhow::{Context, Result, anyhow, ensure};
-use aws_lc_rs::rand::SystemRandom;
+use aws_lc_rs::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
+use aws_lc_rs::hkdf::{HKDF_SHA256, Salt};
+use aws_lc_rs::rand::{self, SystemRandom};
 use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair};
 use jsonwebtoken::jwk::{Jwk, JwkSet, PublicKeyUse};
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
@@ -10,6 +15,7 @@ use sea_orm::Set;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use super::stored::{stored_id, stored_time};
 use super::{primary_key, random_id};
@@ -49,6 +55,33 @@ pub(crate) struct TokenSubject {
     pub audiences: Vec<String>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum RefreshOwnerKind {
+    AgentSignIn,
+    PersonSignIn,
+    Session,
+}
+
+impl RefreshOwnerKind {
+    fn tag(self) -> &'static [u8] {
+        match self {
+            Self::AgentSignIn => b"agent_sign_in",
+            Self::PersonSignIn => b"person_sign_in",
+            Self::Session => b"session",
+        }
+    }
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct SuccessorContext {
+    pub owner_kind: RefreshOwnerKind,
+    pub owner_id: Uuid,
+    pub account_id: Uuid,
+    pub tenant_id: Option<Uuid>,
+    pub old_token_hash: String,
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct LocalTokens {
@@ -57,6 +90,7 @@ pub(crate) struct LocalTokens {
     kid: String,
     key_set: JwkSet,
     issuer: String,
+    refresh_successor_key: Arc<LessSafeKey>,
 }
 
 impl LocalTokens {
@@ -86,12 +120,14 @@ impl LocalTokens {
         jwk.common.public_key_use = Some(PublicKeyUse::Signature);
         let verifying_key =
             DecodingKey::from_jwk(&jwk).context("could not build token-signing verifying key")?;
+        let refresh_successor_key = Arc::new(derive_refresh_successor_key(unwrapped.expose())?);
         Ok(Self {
             signing_key,
             verifying_key,
             kid,
             key_set: JwkSet { keys: vec![jwk] },
             issuer: issuer.trim_end_matches('/').to_owned(),
+            refresh_successor_key,
         })
     }
 
@@ -154,9 +190,97 @@ impl LocalTokens {
     pub(crate) fn issuer(&self) -> &str {
         &self.issuer
     }
+
+    pub(crate) fn seal_refresh_successor(
+        &self,
+        context: &SuccessorContext,
+        successor: &Secret<String>,
+    ) -> Result<Vec<u8>> {
+        let mut nonce = [0; SUCCESSOR_NONCE_LEN];
+        rand::fill(&mut nonce)
+            .map_err(|_| anyhow!("could not generate refresh successor nonce"))?;
+        let aad = successor_aad(context)?;
+        let mut buffer = Zeroizing::new(Vec::with_capacity(
+            successor.expose().len() + SUCCESSOR_TAG_LEN,
+        ));
+        buffer.extend_from_slice(successor.expose().as_bytes());
+        self.refresh_successor_key
+            .seal_in_place_append_tag(
+                Nonce::assume_unique_for_key(nonce),
+                Aad::from(aad.as_slice()),
+                &mut *buffer,
+            )
+            .map_err(|_| anyhow!("could not encrypt refresh successor"))?;
+        let mut sealed = Vec::with_capacity(SUCCESSOR_NONCE_LEN + buffer.len());
+        sealed.extend_from_slice(&nonce);
+        sealed.extend_from_slice(&buffer);
+        Ok(sealed)
+    }
+
+    pub(crate) fn open_refresh_successor(
+        &self,
+        context: &SuccessorContext,
+        sealed: &[u8],
+    ) -> Result<Secret<String>> {
+        ensure!(
+            sealed.len() >= SUCCESSOR_NONCE_LEN + SUCCESSOR_TAG_LEN,
+            "corrupt refresh successor"
+        );
+        let nonce = Nonce::try_assume_unique_for_key(&sealed[..SUCCESSOR_NONCE_LEN])
+            .map_err(|_| anyhow!("invalid refresh successor nonce"))?;
+        let aad = successor_aad(context)?;
+        let mut buffer = Zeroizing::new(sealed[SUCCESSOR_NONCE_LEN..].to_vec());
+        let plain_len = self
+            .refresh_successor_key
+            .open_in_place(nonce, Aad::from(aad.as_slice()), &mut buffer)
+            .map_err(|_| anyhow!("could not decrypt refresh successor"))?
+            .len();
+        let token = from_utf8(&buffer[..plain_len])
+            .context("refresh successor is not valid UTF-8")?
+            .to_owned();
+        Ok(Secret::from(token))
+    }
 }
 
 const TOKEN_EXPIRY_LEEWAY_SECONDS: u64 = 60;
+pub(crate) const REFRESH_REUSE_WINDOW_MILLIS: i64 = 10_000;
+const SUCCESSOR_KEY_LEN: usize = 32;
+const SUCCESSOR_NONCE_LEN: usize = 12;
+const SUCCESSOR_TAG_LEN: usize = 16;
+const REFRESH_SUCCESSOR_PURPOSE: &[u8] = b"refresh_successor";
+
+fn derive_refresh_successor_key(signing_key_der: &[u8]) -> Result<LessSafeKey> {
+    let salt = Salt::new(HKDF_SHA256, &[]);
+    let prk = salt.extract(signing_key_der);
+    let mut key_bytes = Zeroizing::new([0_u8; SUCCESSOR_KEY_LEN]);
+    prk.expand(&[REFRESH_SUCCESSOR_PURPOSE], &AES_256_GCM)
+        .map_err(|_| anyhow!("could not expand refresh successor key"))?
+        .fill(key_bytes.as_mut())
+        .map_err(|_| anyhow!("could not fill refresh successor key"))?;
+    UnboundKey::new(&AES_256_GCM, key_bytes.as_ref())
+        .map(LessSafeKey::new)
+        .map_err(|_| anyhow!("could not construct refresh successor cipher"))
+}
+
+fn successor_aad(context: &SuccessorContext) -> Result<Vec<u8>> {
+    let hash_bytes = context.old_token_hash.as_bytes();
+    let hash_len = u32::try_from(hash_bytes.len()).context("refresh token hash too long")?;
+    let mut aad = Vec::with_capacity(64 + hash_bytes.len());
+    aad.extend_from_slice(b"refresh_successor_v1");
+    aad.extend_from_slice(context.owner_kind.tag());
+    aad.extend_from_slice(context.owner_id.as_bytes());
+    aad.extend_from_slice(context.account_id.as_bytes());
+    match context.tenant_id {
+        Some(tenant) => {
+            aad.push(1);
+            aad.extend_from_slice(tenant.as_bytes());
+        }
+        None => aad.push(0),
+    }
+    aad.extend_from_slice(&hash_len.to_be_bytes());
+    aad.extend_from_slice(hash_bytes);
+    Ok(aad)
+}
 
 async fn read_key_row(database: &Database) -> Result<Option<Model>> {
     TokenSigningKeyRepository::builder()

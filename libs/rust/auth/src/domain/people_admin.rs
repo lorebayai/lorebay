@@ -18,8 +18,8 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::access::{PersonCaller, active_linked_person};
-use super::account::remove_credentials;
 use super::stored::require_stored_id;
+use super::tenant_deletion::end_tenant_credentials;
 use crate::entity::account_person;
 use crate::repository::account::AccountRepository;
 use crate::repository::account_person::AccountPersonRepository;
@@ -383,10 +383,15 @@ async fn run_person_removal(
         });
     }
     let already_removed = target_person.removed_at.is_some();
-    let person = remove_person_as(write, &context.library_caller, &context.target_id_str).await?;
     if !already_removed {
-        remove_credentials(write.transaction(), &person, target_link.account_id).await?;
+        end_tenant_credentials(
+            write.transaction(),
+            target_link.tenant_id,
+            Some(target_link.account_id),
+        )
+        .await?;
     }
+    remove_person_as(write, &context.library_caller, &context.target_id_str).await?;
     Ok(())
 }
 

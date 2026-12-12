@@ -98,9 +98,11 @@ pub(super) enum DeviceSignInRequest {
 #[derive(DeriveIden)]
 pub(super) enum RefreshTokenHistory {
     AgentSignInId,
+    EncryptedSuccessor,
     ExpiresAt,
     Id,
     PersonSignInId,
+    RotatedAt,
     SessionId,
     Table,
     TokenHash,

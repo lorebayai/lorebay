@@ -12,6 +12,8 @@ use uuid::Uuid;
 
 use super::account::scoped_record;
 use super::person_sign_in::CLI_INACTIVITY_MILLIS;
+use super::tenant_deletion::{end_agent_sign_ins, end_person_sign_ins};
+use super::token::REFRESH_REUSE_WINDOW_MILLIS;
 use crate::repository::OAuthClientRepository;
 use crate::repository::account::AccountRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
@@ -19,6 +21,7 @@ use crate::repository::device_sign_in_request::DeviceSignInRequestRepository;
 use crate::repository::oauth_code::OauthCodeRepository;
 use crate::repository::person_sign_in::PersonSignInRepository;
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
+use crate::repository::session::SessionRepository;
 
 const CLEANUP_BATCH_SIZE: u64 = 100;
 
@@ -65,6 +68,7 @@ pub async fn remove_expired_credentials(
         )
         .await?
         + remove_parent_refresh_history(&target, ParentHistoryCleanup::AgentSignIns).await?;
+    clear_expired_refresh_successors(&target).await?;
     let person_sign_ins =
         remove_tenant_kind(&target, TenantCleanup::PersonSignIns { last_used_before }).await?;
     let agent_sign_ins = remove_tenant_kind(&target, TenantCleanup::AgentSignIns).await?;
@@ -168,11 +172,13 @@ impl TenantCleanup {
     ) -> Result<Vec<Uuid>, DbErr> {
         match self {
             Self::AgentSignIns => {
-                AgentSignInRepository::builder()
+                let locked = AgentSignInRepository::builder()
                     .connection(transaction)
                     .build()
-                    .delete_expired_in_tenant(tenant, ids, now)
-                    .await
+                    .lock_expired_for_update(tenant, ids, now)
+                    .await?;
+                end_agent_sign_ins(transaction, &locked).await?;
+                Ok(locked)
             }
             Self::Codes => {
                 OauthCodeRepository::builder()
@@ -182,11 +188,13 @@ impl TenantCleanup {
                     .await
             }
             Self::PersonSignIns { last_used_before } => {
-                PersonSignInRepository::builder()
+                let locked = PersonSignInRepository::builder()
                     .connection(transaction)
                     .build()
-                    .delete_expired_in_tenant(tenant, ids, now, last_used_before)
-                    .await
+                    .lock_expired_for_update(tenant, ids, now, last_used_before)
+                    .await?;
+                end_person_sign_ins(transaction, &locked).await?;
+                Ok(locked)
             }
         }
     }
@@ -241,7 +249,10 @@ impl AccountCleanup {
 #[derive(Clone, Copy)]
 enum ParentHistoryCleanup {
     AgentSignIns,
+    AgentSuccessors { cutoff: i64 },
     PersonSignIns { last_used_before: i64 },
+    PersonSuccessors { cutoff: i64 },
+    SessionSuccessors { cutoff: i64 },
 }
 
 impl ParentHistoryCleanup {
@@ -269,6 +280,18 @@ impl ParentHistoryCleanup {
                 repo.person_history_page(target.now, last_used_before, after, CLEANUP_BATCH_SIZE)
                     .await
             }
+            Self::AgentSuccessors { cutoff } => {
+                repo.clearable_agent_successor_page(cutoff, after, CLEANUP_BATCH_SIZE)
+                    .await
+            }
+            Self::PersonSuccessors { cutoff } => {
+                repo.clearable_person_successor_page(cutoff, after, CLEANUP_BATCH_SIZE)
+                    .await
+            }
+            Self::SessionSuccessors { cutoff } => {
+                repo.clearable_session_successor_page(cutoff, after, CLEANUP_BATCH_SIZE)
+                    .await
+            }
         }
     }
 
@@ -293,10 +316,31 @@ impl ParentHistoryCleanup {
                     .lock_expired_for_no_key_update(parent_ids, now, last_used_before)
                     .await
             }
+            Self::AgentSuccessors { .. } => {
+                AgentSignInRepository::builder()
+                    .connection(transaction)
+                    .build()
+                    .lock_for_no_key_update_in(parent_ids)
+                    .await
+            }
+            Self::PersonSuccessors { .. } => {
+                PersonSignInRepository::builder()
+                    .connection(transaction)
+                    .build()
+                    .lock_for_no_key_update_in(parent_ids)
+                    .await
+            }
+            Self::SessionSuccessors { .. } => {
+                SessionRepository::builder()
+                    .connection(transaction)
+                    .build()
+                    .lock_for_no_key_update_in(parent_ids)
+                    .await
+            }
         }
     }
 
-    async fn delete(
+    async fn apply(
         self,
         transaction: &DatabaseTransaction,
         ids: &[Uuid],
@@ -308,6 +352,15 @@ impl ParentHistoryCleanup {
         match self {
             Self::AgentSignIns => repo.delete_for_agent_sign_ins(ids, parent_ids).await,
             Self::PersonSignIns { .. } => repo.delete_for_person_sign_ins(ids, parent_ids).await,
+            Self::AgentSuccessors { cutoff } => {
+                repo.clear_agent_successors(ids, parent_ids, cutoff).await
+            }
+            Self::PersonSuccessors { cutoff } => {
+                repo.clear_person_successors(ids, parent_ids, cutoff).await
+            }
+            Self::SessionSuccessors { cutoff } => {
+                repo.clear_session_successors(ids, parent_ids, cutoff).await
+            }
         }
     }
 }
@@ -423,6 +476,20 @@ async fn remove_refresh_history(target: &CleanupTarget<'_>) -> Result<u64, Crede
     Ok(removed)
 }
 
+async fn clear_expired_refresh_successors(
+    target: &CleanupTarget<'_>,
+) -> Result<(), CredentialCleanupError> {
+    let cutoff = target.now.saturating_sub(REFRESH_REUSE_WINDOW_MILLIS);
+    for cleanup in [
+        ParentHistoryCleanup::AgentSuccessors { cutoff },
+        ParentHistoryCleanup::PersonSuccessors { cutoff },
+        ParentHistoryCleanup::SessionSuccessors { cutoff },
+    ] {
+        remove_parent_refresh_history(target, cleanup).await?;
+    }
+    Ok(())
+}
+
 async fn remove_parent_refresh_history(
     target: &CleanupTarget<'_>,
     cleanup: ParentHistoryCleanup,
@@ -491,7 +558,7 @@ async fn run_parent_history_groups(
             }
         };
         let deleted = match cleanup
-            .delete(&transaction, &history_ids, &locked_parents)
+            .apply(&transaction, &history_ids, &locked_parents)
             .await
         {
             Ok(deleted) => deleted,

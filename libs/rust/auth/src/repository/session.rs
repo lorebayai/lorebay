@@ -1,8 +1,8 @@
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::sea_query::{Expr, SimpleExpr};
+use sea_orm::sea_query::{Expr, LockType, SimpleExpr};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
-    QuerySelect,
+    QueryOrder, QuerySelect,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -50,16 +50,6 @@ impl<C: ConnectionTrait> SessionRepository<'_, C> {
             .into_tuple::<Uuid>()
             .all(self.connection)
             .await
-    }
-
-    pub async fn by_refresh_hash(&self, hash: &str) -> Result<Option<Model>, DbErr> {
-        let query = Entity::find().filter(Column::RefreshTokenHash.eq(hash));
-        let query = if self.connection.get_database_backend() == DbBackend::Postgres {
-            query.lock_exclusive()
-        } else {
-            query
-        };
-        query.one(self.connection).await
     }
 
     pub async fn by_id(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
@@ -138,14 +128,22 @@ impl<C: ConnectionTrait> SessionRepository<'_, C> {
             .select_only()
             .column(Column::Id)
             .filter(Column::AccountId.eq(end.account))
-            .filter(Column::EndedAt.is_null());
+            .filter(Column::EndedAt.is_null())
+            .order_by_asc(Column::Id);
         if let Some(except) = end.except {
             query = query.filter(Column::Id.ne(except));
         }
         if let Some(method) = end.method {
             query = query.filter(Column::Method.eq(method));
         }
-        let ids = query.into_tuple::<Uuid>().all(self.connection).await?;
+        let ids = if self.connection.get_database_backend() == DbBackend::Postgres {
+            query.lock_exclusive()
+        } else {
+            query
+        }
+        .into_tuple::<Uuid>()
+        .all(self.connection)
+        .await?;
         for batch in ids.chunks(SESSION_ID_BATCH_SIZE) {
             self.end_matching(
                 Column::Id.is_in(batch.iter().copied()),
@@ -164,6 +162,44 @@ impl<C: ConnectionTrait> SessionRepository<'_, C> {
             .exec(self.connection)
             .await?;
         Ok(())
+    }
+
+    pub async fn lock_for_update(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
+        let query = Entity::find().filter(Column::Id.eq(id));
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query.lock_exclusive()
+        } else {
+            query
+        }
+        .one(self.connection)
+        .await
+    }
+
+    pub async fn lock_for_no_key_update_in(&self, ids: &[Uuid]) -> Result<Vec<Uuid>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut sorted = ids.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        let mut locked = Vec::new();
+        for chunk in sorted.chunks(SESSION_ID_BATCH_SIZE) {
+            let query = Entity::find()
+                .select_only()
+                .column(Column::Id)
+                .filter(Column::Id.is_in(chunk.iter().copied()))
+                .order_by_asc(Column::Id);
+            let mut batch = if self.connection.get_database_backend() == DbBackend::Postgres {
+                query.lock(LockType::NoKeyUpdate)
+            } else {
+                query
+            }
+            .into_tuple::<Uuid>()
+            .all(self.connection)
+            .await?;
+            locked.append(&mut batch);
+        }
+        Ok(locked)
     }
 
     async fn end_matching(

@@ -501,6 +501,14 @@ that depends on a crate under `libs/rust/` can observe.
   slot count less one failures past a limit. A sign-in whose client goes
   away keeps its slot until its password check ends, and a wrong password
   still counts.
+- Refresh token retries within 10 seconds of rotation across browser sessions,
+  CLI sign-ins, and agent sign-ins return the rotated refresh token with a
+  fresh access token instead of revoking the credential; reuse at or after 10
+  seconds ends the owning sign-in, and expired successor ciphertexts are
+  cleared after 10 seconds while keeping the token hash until original expiry.
+- Concurrent sign-in endings, OAuth authorization code exchanges, member
+  removals, and credential cleanup serialize in parent-first lock order
+  without Postgres deadlocks.
 
 ### Library
 
@@ -511,6 +519,11 @@ that depends on a crate under `libs/rust/` can observe.
   `path` and `name` separately. Core adds namespace waiting lists, aggregate
   counts, request identity reads and file metadata reads; `WebApiState` requires
   `caller_time_zone`.
+- **Breaking:** Auth adds `rotated_at` and `encrypted_successor` to
+  `refresh_token_history` in the unfrozen Auth create schema (recreate
+  existing databases), derives a refresh-successor encryption key from the
+  token-signing key, and adds a 10-second refresh reuse window with successor
+  cleanup recorded as `DeleteReplacedRefreshTokens`.
 - **Breaking:** Auth removes password `POST /v1/sign-in` and both
   `POST /v1/authorization-request` and `POST /v1/authorization-decision`.
   CLI credentials issue only through approved device authorization. The

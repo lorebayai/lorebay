@@ -18,25 +18,24 @@ use super::access::AccessError;
 use super::account::account_scoped_record;
 use super::account_deletion::refuse_deleted_account;
 use super::person_sign_in::{
-    LoginError, PasswordAttemptError, Tokens, check_password_attempt, issue_tokens,
-    new_refresh_token, token_audiences,
+    LoginError, PasswordAttemptError, check_password_attempt, issue_tokens, new_refresh_token,
+    token_audiences,
 };
 use super::primary_key;
-use super::stored::{DAY_MILLIS, stored_time, truncate_hour, wire_time};
+use super::stored::{DAY_MILLIS, stored_time, truncate_hour};
 use super::token::{TokenKind, TokenSubject};
 use super::write::{PreparedWrite, finish_write};
 use crate::AuthState;
-use crate::entity::{refresh_token_history, session};
+use crate::entity::session;
 use crate::rate_limit::{RateLimitError, reset_rate_limit};
 use crate::repository::account::AccountRepository;
 use crate::repository::device::{DeviceRepository, DeviceUpsert};
-use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
 use crate::repository::session::SessionRepository;
 
 const CLIENT_AGENT_MAX_BYTES: usize = 512;
 const DEVICE_ID_BYTES: usize = 32;
 const DEVICE_ID_CHARS: usize = 43;
-const SESSION_IDLE_MILLIS: i64 = 400 * DAY_MILLIS;
+pub(crate) const SESSION_IDLE_MILLIS: i64 = 400 * DAY_MILLIS;
 
 #[derive(Debug, Error)]
 pub(crate) enum SessionError {
@@ -237,59 +236,6 @@ async fn write_session_and_device(
         .await?;
     accounts.mark_signed_in(&account).await?;
     Ok(created)
-}
-
-pub(crate) async fn rotate_refresh(
-    state: &AuthState,
-    transaction: &DatabaseTransaction,
-    hash: &Secret<String>,
-    account_id: Uuid,
-    now: i64,
-) -> Result<Tokens, LoginError> {
-    let repository = SessionRepository::builder().connection(transaction).build();
-    let Some(row) = repository
-        .by_refresh_hash(hash.expose())
-        .await?
-        .filter(|row| row.account_id == account_id)
-    else {
-        return Err(LoginError::Unauthorized);
-    };
-    let cutoff = session_idle_cutoff(now)?;
-    let Some(session) = repository.live_session(row.id, cutoff).await? else {
-        return Err(LoginError::SessionEnded);
-    };
-    let refresh_token = new_refresh_token()?;
-    let tokens = issue_tokens(
-        state,
-        TokenSubject::builder()
-            .account(account_id)
-            .sign_in(session.id)
-            .kind(TokenKind::BrowserSession)
-            .tenant(None)
-            .audiences(token_audiences(state, TokenKind::BrowserSession))
-            .build(),
-        refresh_token.clone(),
-        now,
-    )?;
-    RefreshTokenHistoryRepository::builder()
-        .connection(transaction)
-        .build()
-        .insert(refresh_token_history::ActiveModel {
-            id: Set(primary_key()),
-            token_hash: Set(hash.expose().clone()),
-            agent_sign_in_id: Set(None),
-            person_sign_in_id: Set(None),
-            session_id: Set(Some(session.id)),
-            expires_at: Set(stored_time(
-                wire_time(session.last_used_at) + SESSION_IDLE_MILLIS,
-            )?),
-        })
-        .await?;
-    let mut model: session::ActiveModel = session.into();
-    model.refresh_token_hash = Set(Some(sha256_hex(refresh_token.expose())));
-    model.last_used_at = Set(stored_time(truncate_hour(now))?);
-    repository.update(model).await?;
-    Ok(tokens)
 }
 
 fn build_session_created(
