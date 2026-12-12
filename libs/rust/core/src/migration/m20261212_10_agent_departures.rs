@@ -3,6 +3,8 @@ use sea_orm_migration::schema::{
     text, text_null, timestamp_with_time_zone, timestamp_with_time_zone_null, uuid,
 };
 
+use super::identifiers::Member;
+
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
 
@@ -33,10 +35,10 @@ impl MigrationTrait for Migration {
             .alter_table(
                 Table::alter()
                     .table(Member::Table)
-                    .add_column(
-                        text_null(Member::RemovedCause)
-                            .check(Expr::col(Member::RemovedCause).is_in(CAUSES)),
-                    )
+                    .add_column(text_null(Member::RemovedCause).check((
+                        "member_removed_cause_check",
+                        Expr::col(Member::RemovedCause).is_in(CAUSES),
+                    )))
                     .to_owned(),
             )
             .await?;
@@ -73,12 +75,4 @@ enum AgentDepartureNotice {
     SponsorName,
     Table,
     TenantId,
-}
-
-#[derive(DeriveIden)]
-enum Member {
-    RemovedActorName,
-    RemovedAt,
-    RemovedCause,
-    Table,
 }

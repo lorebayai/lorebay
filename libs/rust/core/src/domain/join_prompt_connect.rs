@@ -27,8 +27,13 @@ pub(crate) fn connect_step(
                     .host(&state.settings().public_url)
                     .build(),
             );
+            let tail = if words.is_empty() {
+                String::new()
+            } else {
+                format!("\n\n{words}")
+            };
             format!(
-                "Open {tool}'s connectors. Add a connector, paste the name and MCP address below, add it, then connect.\n\nName: Lorebay · {tenant}\nMCP address: {address}\n\n{words}"
+                "Open {tool}'s connectors. Add a connector, paste the name and MCP address below, add it, then connect.\n\nName: Lorebay · {tenant}\nMCP address: {address}{tail}"
             )
         }
         "claude-code" => format!(

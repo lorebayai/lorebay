@@ -663,6 +663,10 @@ that depends on a crate under `libs/rust/` can observe.
   its once-only departure sentence and its original status, code and fields.
   Emitted agent event kinds change as described above; consumers must update
   their kind registrations.
+- **Breaking:** `CallerPolicy` sees `resolve_caller_namespace` for transport
+  routing and `get_request_arrivals` for internal arrival composition,
+  replacing the former `get_namespace` and `list_requests` read names there.
+  Client namespace and request reads retain their original names and guards.
 - Core adds `ServerWords`, `ServerWordPlace`, `ServerWordsInput`,
   `LibrarySettings::server_words` and `personal_spaces_released`,
   `NewSpace::from_mcp`, `create_space_for_agent`, `CreatedAgentSpace`,
@@ -671,9 +675,7 @@ that depends on a crate under `libs/rust/` can observe.
 - Core adds a departure-notice table and nullable member departure fields.
   `consume_departure_notice` commits consumption before business work;
   Hosts surface its returned sentence. `read_agent_session_start_spaces`
-  serves session-start composition. Request-arrival composition uses the
-  internal `get_request_arrivals` policy read. `resolve_caller_namespace` serves
-  transport routing; client namespace reads retain their guard.
+  serves session-start composition.
   `LibraryState::permissions` reuses a Host's permission hook in an existing
   transaction. `require_agent_space` serves Auth-owned operation boundaries.
   `ServerBuilder::server_words` registers the same words for Core and Auth.

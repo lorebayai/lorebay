@@ -106,7 +106,7 @@ pub(crate) async fn remember_departure(
 ) -> anyhow::Result<()> {
     let Some(last) = members
         .iter()
-        .filter(|row| row.state != "removed")
+        .filter(|row| matches!(row.state.as_str(), "active" | "pending"))
         .max_by_key(|row| row.space_id)
     else {
         return Ok(());

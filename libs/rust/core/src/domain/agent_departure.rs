@@ -642,13 +642,19 @@ async fn end_memberships(
         } else {
             None
         };
+        let removed_cause = match input.cause.as_str() {
+            "sponsor_left" => "sponsor_left",
+            "sponsor_removed" => "sponsor_removed",
+            _ => "agent_removed",
+        };
         MemberRepository::builder()
             .connection(write.transaction())
             .build()
             .end_agents_with_cause(
                 &members.iter().map(|row| row.id).collect::<Vec<_>>(),
-                input,
+                removed_cause,
                 actor_name,
+                input.now,
             )
             .await?;
         if matches!(
