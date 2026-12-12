@@ -25,19 +25,36 @@ once:
 pnpm --filter @lorebay/e2e exec playwright install chromium
 ```
 
-The journeys build `lorebayd`, the CLI and `@lorebay/app`, start the server
-and the app on loopback, and run against them on SQLite when `DATABASE_URL`
-is unset; with `DATABASE_URL`, they use an empty Postgres 18 database. Run
-them with `CARGO_TARGET_DIR` unset so they use the build outputs in the
-checkout's `target/debug`:
+The journeys build `lorebayd`, the CLI and `@lorebay/app` and start the
+server and the app on loopback. Keep `CARGO_TARGET_DIR` unset so they use the
+build outputs in the checkout's `target/debug`.
+
+Run on SQLite with `DATABASE_URL` unset.
 
 ```bash
 env -u DATABASE_URL moon run tests/e2e:journeys
-cid=$(docker run -d --rm -e POSTGRES_PASSWORD=journeys -p 127.0.0.1::5432 postgres:18)
-timeout 60 sh -c 'until docker exec "$1" pg_isready -q -h 127.0.0.1; do sleep 1; done' sh "$cid"
-port=$(docker port "$cid" 5432/tcp | head -1 | awk -F: '{print $NF}')
-DATABASE_URL="postgres://postgres:journeys@127.0.0.1:$port/postgres" moon run tests/e2e:journeys
-docker stop "$cid"
+```
+
+Run on a disposable Postgres 18 container with Bash.
+
+```bash
+(
+  cid=$(docker run -d --rm -e POSTGRES_PASSWORD=journeys \
+    -p 127.0.0.1::5432 postgres:18) || exit $?
+  [[ -n $cid ]] || exit 1
+  trap 'docker stop "$cid" >/dev/null || true' EXIT
+
+  timeout 60 sh -c 'until docker exec "$1" pg_isready -q -h 127.0.0.1; do sleep 1; done' \
+    sh "$cid" || exit $?
+  binding=$(docker port "$cid" 5432/tcp) || exit $?
+  port=${binding#127.0.0.1:}
+  if [[ $binding != 127.0.0.1:* || ! $port =~ ^[1-9][0-9]{0,4}$ ]] || (( port > 65535 )); then
+    printf 'Expected a mapped Postgres port on 127.0.0.1.\n' >&2
+    exit 1
+  fi
+
+  DATABASE_URL="postgres://postgres:journeys@127.0.0.1:$port/postgres" moon run tests/e2e:journeys
+)
 ```
 
 The story sweep builds both Storybooks, then opens every story:
@@ -57,7 +74,7 @@ pnpm exec playwright test --config stories.config.ts --last-failed
 | Variable | Default | Values |
 | --- | --- | --- |
 | `LOREBAY_E2E_PORT` | `47180` | The first of four consecutive loopback ports the journeys' server and app take |
-| `DATABASE_URL` | SQLite in the run's folder | An empty Postgres database for the journeys' server |
+| `DATABASE_URL` | SQLite in the run's folder | A disposable, empty Postgres 18 database. The journeys' server writes to it at startup. |
 
 ## Invariants
 
