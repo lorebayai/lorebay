@@ -1,7 +1,7 @@
 use sea_orm::sea_query::{Expr, ExprTrait, JoinType, LockType, Query};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
-    QuerySelect, RelationTrait,
+    QueryOrder, QuerySelect, RelationTrait,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -84,6 +84,16 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
             query = query.lock(LockType::NoKeyUpdate);
         }
         query.one(self.connection).await
+    }
+
+    pub async fn lock_by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        let mut query = Entity::find()
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .order_by_asc(Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::NoKeyUpdate);
+        }
+        query.all(self.connection).await
     }
 
     pub async fn take_number(&self, id: &str, counter: Column) -> Result<i64, DbErr> {

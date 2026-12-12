@@ -6,6 +6,7 @@ use super::stored::{require_stored_id, stored_time};
 use crate::entity::{agent_departure_notice, member};
 use crate::repository::{
     AgentDepartureNoticeRepository, MemberRepository, PersonRepository, SpaceRepository,
+    TenantRepository,
 };
 use crate::{
     AgentDepartureInput, Caller, CallerError, LibraryState, Refusal, RefusalKind, SpaceAccessError,
@@ -45,24 +46,32 @@ pub(crate) async fn take_departure(
     transaction: &DatabaseTransaction,
     caller: &Caller,
 ) -> anyhow::Result<Option<ConsumedDeparture>> {
-    crate::lock_tenant_for_write(transaction, &caller.tenant_id).await?;
-    let mut spaces = SpaceRepository::builder()
+    if TenantRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_for_write(&caller.tenant_id)
+        .await?
+        .is_none()
+    {
+        return Ok(None);
+    }
+    let spaces = SpaceRepository::builder()
         .connection(transaction)
         .build()
         .in_tenant(&caller.tenant_id)
         .await?;
-    spaces.sort_by_key(|space| space.id);
-    for space in &spaces {
-        SpaceRepository::builder()
-            .connection(transaction)
-            .build()
-            .lock_by_id(&space.id.to_string())
-            .await?;
-    }
+    let mut ids = spaces.into_iter().map(|space| space.id).collect::<Vec<_>>();
+    ids.sort_unstable();
+    ids.dedup();
+    SpaceRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_by_ids(&ids)
+        .await?;
     MemberRepository::builder()
         .connection(transaction)
         .build()
-        .lock_spaces(&spaces.iter().map(|space| space.id).collect::<Vec<_>>())
+        .lock_spaces(&ids)
         .await?;
     if agent_memberships(transaction, caller)
         .await?

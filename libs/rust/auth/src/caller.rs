@@ -1,8 +1,8 @@
 use anyhow::Error;
 use axum::extract::{FromRef, FromRequestParts, MatchedPath};
 use axum::http::{HeaderMap, Method, header, request::Parts};
-use lorebay_core::{CallerError, TenantError};
-use lorebay_http::mark_target_namespace;
+use lorebay_core::{Caller, CallerError, TenantError};
+use lorebay_http::{TargetNamespace, mark_target_namespace};
 use lorebay_types::Secret;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -140,10 +140,23 @@ async fn agent_namespace_boundary(
     let Some(route) = parts.extensions.get::<MatchedPath>() else {
         return Ok(VerifiedCaller::Agent(connection));
     };
-    let path = parts.uri.path();
     let namespace_route = route.as_str().contains("/namespaces/");
-    if !namespace_route
-        || path.ends_with("/session-start")
+    if !namespace_route {
+        return Ok(VerifiedCaller::Agent(connection));
+    }
+    let slug = &parts
+        .extensions
+        .get::<TargetNamespace>()
+        .ok_or(TenantError::NotFound)?
+        .0;
+    lorebay_core::resolve_caller_namespace(
+        &state.library,
+        &VerifiedCaller::Agent(connection.clone()).library_caller(),
+        slug,
+    )
+    .await?;
+    let path = parts.uri.path();
+    if path.ends_with("/session-start")
         || path.ends_with("/join")
         || path.ends_with("/ok")
         || path.ends_with("/decline")
@@ -170,19 +183,20 @@ async fn agent_namespace_boundary(
             .as_ref()
             .is_some_and(|agent| path.ends_with(&format!("/agents/{}", agent.id)));
     if !own_status {
-        if let Some(notice) = lorebay_core::consume_departure_notice(&state.library, &selected)
-            .await
-            .map_err(|error| internal_problem(error.as_ref(), "departure notice"))?
-        {
-            return Err(notice.into_refusal().into());
-        }
-        lorebay_core::require_agent_space(
-            &state.library,
-            &selected,
-            lorebay_core::CallTarget::None,
-        )
-        .await
-        .map_err(|error| internal_problem(error.as_ref(), "agent space access"))??;
+        require_agent_work_space(state, &selected).await?;
     }
     Ok(VerifiedCaller::Agent(connection))
+}
+
+async fn require_agent_work_space(state: &AuthState, caller: &Caller) -> Result<(), AuthProblem> {
+    if let Some(notice) = lorebay_core::consume_departure_notice(&state.library, caller)
+        .await
+        .map_err(|error| internal_problem(error.as_ref(), "departure notice"))?
+    {
+        return Err(notice.into_refusal().into());
+    }
+    lorebay_core::require_agent_space(&state.library, caller, lorebay_core::CallTarget::None)
+        .await
+        .map_err(|error| internal_problem(error.as_ref(), "agent space access"))??;
+    Ok(())
 }

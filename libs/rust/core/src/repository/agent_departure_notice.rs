@@ -35,6 +35,13 @@ impl<C: ConnectionTrait> AgentDepartureNoticeRepository<'_, C> {
         Ok(())
     }
 
+    pub async fn by_agent(&self, agent: Uuid, tenant: Uuid) -> Result<Option<Model>, DbErr> {
+        Entity::find_by_id(agent)
+            .filter(Column::TenantId.eq(tenant))
+            .one(self.connection)
+            .await
+    }
+
     pub async fn take_locked(&self, agent: Uuid, tenant: Uuid) -> Result<Option<Model>, DbErr> {
         let mut query = Entity::find_by_id(agent).filter(Column::TenantId.eq(tenant));
         if self.connection.get_database_backend() == DbBackend::Postgres {

@@ -1879,6 +1879,11 @@ async fn tenant_lock_races(fixture: &Fixture, other: &Fixture) -> anyhow::Result
         assert_writer_refuses_deleted_tenant(&error);
     }
 
+    let read = list_spaces(state, &fixture.agent, page())
+        .await
+        .unwrap_err();
+    assert_eq!(read.code(), "not_found.generic");
+
     let re_erasure = delete(TENANT_ID, TenantKind::Org).await?;
     let committed = records.lock().map_err(|e| anyhow::anyhow!("{e}"))?.clone();
     assert_eq!(committed.len(), 2);

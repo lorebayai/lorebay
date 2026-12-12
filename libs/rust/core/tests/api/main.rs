@@ -267,26 +267,17 @@ async fn report_agent_file_keeps_last_activity_when_checkpoint_is_newer() {
             ..Gates::default()
         });
         let agent = fixture.agent.clone();
-        let preparing_state = fixture.state.clone();
+        let completing = task.clone();
         let streams = fixture.streams.clone();
         let complete = tokio::spawn(async move {
-            let prepared = lorebay_core::prepare_agent_file_report(
-                &preparing_state,
+            complete_agent_file(
+                &completion_state,
                 &streams,
                 &agent,
-                lorebay_core::StoreReport {
-                    at: None,
-                    store: &agent_file.id,
-                    sent: 6,
-                },
+                target(&completing),
+                &agent_file.id,
             )
             .await
-            .unwrap();
-            completion_state
-                .run_write(async |write| {
-                    lorebay_core::complete_agent_file(write, &agent, prepared).await
-                })
-                .await
         });
         complete_pause.reached().await;
         let older = now_millis();

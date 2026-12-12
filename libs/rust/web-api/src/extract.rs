@@ -45,15 +45,15 @@ impl<S: WebApiState> FromRequestParts<S> for NamespaceCaller {
         let slug = params
             .get("namespace")
             .ok_or_else(|| ApiProblem::not_found().into_response())?;
+        read_namespace(state.library(), &caller, slug)
+            .await
+            .map_err(|error| ApiProblem::from(error).into_response())?;
         if let Some(notice) = lorebay_core::consume_departure_notice(state.library(), &caller)
             .await
             .map_err(|error| ApiProblem::internal(error.as_ref()).into_response())?
         {
             return Err(ApiProblem::from(notice.into_refusal()).into_response());
         }
-        read_namespace(state.library(), &caller, slug)
-            .await
-            .map_err(|error| ApiProblem::from(error).into_response())?;
         Ok(Self(caller))
     }
 }

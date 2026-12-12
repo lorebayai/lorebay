@@ -1,6 +1,8 @@
 use crate::ServerWords;
 use crate::domain::agent_departure_notice::take_departure;
 use crate::domain::agent_space_access::{check_agent_in_space, no_space_exempt};
+use crate::domain::stored::require_stored_id;
+use crate::repository::AgentDepartureNoticeRepository;
 use std::collections::BTreeMap;
 use std::collections::HashSet;
 use std::fmt;
@@ -276,17 +278,25 @@ impl LibraryState {
             operation: operation.into(),
             target,
         };
+        let result = self
+            .run_server_read(async |handle| {
+                Ok::<_, anyhow::Error>(match self.allow_call(handle.transaction(), &call).await? {
+                    Ok(()) => Ok(read(handle).await),
+                    Err(error) => Err(error),
+                })
+            })
+            .await?;
         if caller.agent.is_some()
             && !no_space_exempt(call.operation)
-            && let Some(notice) = crate::consume_departure_notice(self, caller).await?
+            && matches!(&result, Ok(_) | Err(CallerError::AgentNoSpace(_)))
+            && let Some(notice) = self.take_agent_departure(caller).await?
         {
             return Err(notice.into_refusal().into());
         }
-        self.run_server_read(async |handle| {
-            self.allow_call(handle.transaction(), &call).await??;
-            read(handle).await
-        })
-        .await
+        match result {
+            Ok(result) => result,
+            Err(error) => Err(error.into()),
+        }
     }
 
     /// A read with no caller, such as a signed address's check or a server layer's look at its own records.
@@ -310,6 +320,22 @@ impl LibraryState {
         &self,
         caller: &Caller,
     ) -> InterfaceResult<Option<crate::ConsumedDeparture>> {
+        let agent = require_stored_id(caller.agent()?)?;
+        let tenant = require_stored_id(&caller.tenant_id)?;
+        let exists = self
+            .run_server_read(async |handle| {
+                AgentDepartureNoticeRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .by_agent(agent, tenant)
+                    .await
+                    .map_err(anyhow::Error::from)
+            })
+            .await?
+            .is_some();
+        if !exists {
+            return Ok(None);
+        }
         let transaction = self.database.begin_write().await?;
         let result = take_departure(&transaction, caller).await;
         match result {

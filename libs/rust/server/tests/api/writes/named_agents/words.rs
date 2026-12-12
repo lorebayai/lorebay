@@ -218,6 +218,17 @@ async fn no_space_calls(
     empty: bool,
 ) {
     remove(addresses.0, person, prompt, id).await;
+    for route in ["spaces", "agents"] {
+        let foreign = json_call(
+            addresses.0,
+            ("GET", &format!("/api/v1/namespaces/other-org/{route}")),
+            token,
+            Value::Null,
+            404,
+        )
+        .await;
+        assert_eq!(foreign["code"], "not_found.generic");
+    }
     let start = json_call(
         addresses.0,
         ("GET", "/api/v1/namespaces/team/session-start"),
