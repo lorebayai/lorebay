@@ -1,11 +1,9 @@
-use std::collections::BTreeMap;
-use std::env;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use lorebay_config::{SectionSources, SectionsError};
+use lorebay_config::{SectionSources, process_environment};
 use lorebay_daemon::{hash_password, run};
 use lorebay_http::readiness;
 use lorebay_server::{ServerCommand, ServerConfig};
@@ -51,7 +49,7 @@ async fn main() -> Result<()> {
             .env_prefix(CONFIG_ENV_PREFIX)
             .json_file(args.config)
             .dotenv_file(args.dotenv)
-            .environment(configuration_environment()?)
+            .environment(process_environment(CONFIG_ENV_PREFIX)?)
             .build(),
     )?;
     if let Some(Command::Readiness) = args.command {
@@ -77,29 +75,6 @@ async fn main() -> Result<()> {
         )?)
     };
     run(config, command).await
-}
-
-fn configuration_environment() -> Result<BTreeMap<String, String>, SectionsError> {
-    env::vars_os()
-        .filter_map(|(key, value)| {
-            let key = key.to_string_lossy().into_owned();
-            if !key
-                .to_ascii_uppercase()
-                .starts_with(&format!("{CONFIG_ENV_PREFIX}__"))
-            {
-                return None;
-            }
-            Some(
-                value
-                    .into_string()
-                    .map(|value| (key.clone(), value))
-                    .map_err(|_| SectionsError::Invalid {
-                        key,
-                        reason: "value must be valid UTF-8".into(),
-                    }),
-            )
-        })
-        .collect()
 }
 
 fn print_password_hash() -> Result<()> {
