@@ -374,6 +374,33 @@ pub async fn problem(response: Response, expected: StatusCode, code: &str) -> Re
     Ok(body)
 }
 
+pub(super) async fn provision_space(
+    server: &RunningServer,
+    owner: &PersonHandle,
+    namespace: &OrgHandle,
+) -> Result<Value> {
+    let path = format!("/v1/namespaces/{}/spaces", namespace.slug);
+    let space = created(
+        server
+            .request(Method::POST, &path, Some(&owner.browser))
+            .json(&json!({"name":"Private sweep space", "summary":"tenant-private-marker"}))
+            .send()
+            .await?,
+    )
+    .await?;
+    Ok(space)
+}
+
+pub(super) async fn discovery(server: &RunningServer) -> Result<Value> {
+    Ok(server
+        .request(Method::GET, "/v1/discovery", None)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?)
+}
+
 async fn identifiers(
     server: &RunningServer,
     owner: &PersonHandle,
@@ -471,31 +498,4 @@ async fn namespace_response(
     }
     denied(response, kind).await?;
     Ok(())
-}
-
-pub(super) async fn provision_space(
-    server: &RunningServer,
-    owner: &PersonHandle,
-    namespace: &OrgHandle,
-) -> Result<Value> {
-    let path = format!("/v1/namespaces/{}/spaces", namespace.slug);
-    let space = created(
-        server
-            .request(Method::POST, &path, Some(&owner.browser))
-            .json(&json!({"name":"Private sweep space", "summary":"tenant-private-marker"}))
-            .send()
-            .await?,
-    )
-    .await?;
-    Ok(space)
-}
-
-pub(super) async fn discovery(server: &RunningServer) -> Result<Value> {
-    Ok(server
-        .request(Method::GET, "/v1/discovery", None)
-        .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await?)
 }

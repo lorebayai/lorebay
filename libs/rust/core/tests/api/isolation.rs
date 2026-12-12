@@ -18,10 +18,11 @@ use super::helpers::{
 // the library's real caller boundary, never a service-side database assertion.
 #[tokio::test]
 async fn isolation_sweep_org_and_user_namespace() {
-    if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres") {
-        with_postgres(isolation).await;
-    } else {
+    if env::var("LOREBAY_TEST_DATABASE").as_deref() != Ok("postgres") {
         with_sqlite(async |fixture, _| isolation(fixture).await).await;
+    }
+    if env::var("LOREBAY_TEST_DATABASE").as_deref() != Ok("sqlite") {
+        with_postgres(isolation).await;
     }
 }
 

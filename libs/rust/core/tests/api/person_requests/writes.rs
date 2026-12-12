@@ -18,6 +18,16 @@ use uuid::Uuid;
 use super::super::events::{WAIT, eventually};
 use super::super::helpers::{Fixture, Records, SPACE, target, with_postgres, with_sqlite};
 
+pub(crate) async fn cross_tenant_pass(fixture: &Fixture, other: &Caller) -> anyhow::Result<()> {
+    let protected = proposal(fixture, other, "Protected request").await?;
+    let key = &protected.person_request.details.key;
+    let before = read_person_request(&fixture.state, other, SPACE, key).await?;
+    pass_in_first_tenant(fixture).await?;
+    let after = read_person_request(&fixture.state, other, SPACE, key).await?;
+    assert_eq!(serde_json::to_value(after)?, serde_json::to_value(before)?);
+    Ok(())
+}
+
 #[tokio::test]
 async fn submit_routes_new_requests_in_turn_and_keeps_open_task_batch() {
     with_postgres(async |fixture| route_and_batch(fixture).await.unwrap()).await;
@@ -574,16 +584,6 @@ async fn refuse_stale_and_wrong_child(
 async fn member_eligibility_changes_pass_requests_to_correct_lead() {
     with_postgres(async |fixture| eligibility(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| eligibility(fixture).await.unwrap()).await;
-}
-
-pub(crate) async fn cross_tenant_pass(fixture: &Fixture, other: &Caller) -> anyhow::Result<()> {
-    let protected = proposal(fixture, other, "Protected request").await?;
-    let key = &protected.person_request.details.key;
-    let before = read_person_request(&fixture.state, other, SPACE, key).await?;
-    pass_in_first_tenant(fixture).await?;
-    let after = read_person_request(&fixture.state, other, SPACE, key).await?;
-    assert_eq!(serde_json::to_value(after)?, serde_json::to_value(before)?);
-    Ok(())
 }
 
 async fn pass_in_first_tenant(fixture: &Fixture) -> anyhow::Result<()> {
