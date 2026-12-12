@@ -5,7 +5,7 @@ use super::helpers::with_database;
 use driver::IdentityDriver;
 
 mod driver;
-mod keys;
+pub(crate) mod keys;
 
 lorebay_testkit::identity_fixture!();
 

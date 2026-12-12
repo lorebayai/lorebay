@@ -14,10 +14,11 @@ use lorebay_auth::{
     remove_expired_credentials,
 };
 use lorebay_core::{
-    Allowance, Caller, CallerError, Entitlements, EntitlementsCapabilities, FreedBytes, NewSpace,
-    OperationWriteRecord, PageOptions, RecordRef, Refs, Refusal, RefusalKind, SpaceRole, StoreAsk,
-    TenantError, TenantSlug, WriteAsk, WriteOperation, WriteScope, add_space_member,
-    create_space_as_owner, list_space_members, person_by_id, resolve_tenant_slug, tenants_by_id,
+    Allowance, Caller, CallerError, CliSignInEndReason, Entitlements, EntitlementsCapabilities,
+    FreedBytes, NewSpace, OperationWriteRecord, PageOptions, RecordRef, Refs, Refusal, RefusalKind,
+    SpaceRole, StoreAsk, TenantError, TenantSlug, WriteAsk, WriteOperation, WriteScope,
+    add_space_member, create_space_as_owner, list_space_members, person_by_id, resolve_tenant_slug,
+    tenants_by_id,
 };
 use lorebay_http::{ListenerKind, TargetNamespace};
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
@@ -31,11 +32,11 @@ use uuid::Uuid;
 
 use super::helpers::{
     AuthHarness, OAUTH_REDIRECT, PKCE_CHALLENGE, PKCE_VERIFIER, TestDatabase, agent_sign_in,
-    approved_device_code, assert_commits, auth_request, cli_sign_in, create_browser_session,
-    delete_account_record, delete_tenant_record, future_org_id, hold_row, past_org_id,
-    person_id_in, probe_nowait, register_and_authorize, remove_person_record, resolve_agent,
-    response_json, token, token_sid, until, verify_token, wait_for_database_lock_waiters,
-    with_database,
+    approved_device_code, assert_cli_ended, assert_cli_ended_http, assert_commits, auth_request,
+    cli_sign_in, create_browser_session, delete_account_record, delete_tenant_record,
+    future_org_id, hold_row, past_org_id, person_id_in, probe_nowait, register_and_authorize,
+    remove_person_record, resolve_agent, response_json, token, token_sid, until, verify_token,
+    wait_for_database_lock_waiters, with_database,
 };
 
 const LONG_WAIT: Duration = Duration::from_secs(10);
@@ -69,6 +70,7 @@ async fn delete_org_tenant_ends_sign_ins_bound_to_tenant() -> Result<()> {
         harness.create_org(org_a, "org-a").await?;
         harness.create_org(org_b, "org-b").await?;
         let creds_a = issue_org_creds(&harness, org_a, "org-a").await?;
+        let ended_cli_a = setup_ended_org_cli(&creds_a).await?;
         let creds_b = issue_org_creds(&harness, org_b, "org-b").await?;
         let device_code = approved_device_code(&creds_a.state, token(&creds_a.alice.cli)?).await?;
         let (code_client, pending_code) =
@@ -82,6 +84,7 @@ async fn delete_org_tenant_ends_sign_ins_bound_to_tenant() -> Result<()> {
         assert_delete_record(&harness.take_records(), org_a);
 
         assert_org_a_ended(&creds_a, &device_code, (&code_client, &pending_code)).await?;
+        assert_ended_org_cli_erased(&creds_a, &ended_cli_a).await?;
         assert_org_b_live(&creds_b).await?;
         assert_slug_held(&harness.state, bob_account, "org-a").await?;
         let tombstone_id = assert_one_day_tombstone(&harness, org_a).await?;
@@ -168,20 +171,14 @@ async fn remove_member_ends_sign_ins_only_in_that_org() -> Result<()> {
 
         harness.apply_users(org_a, "org-a", &["alice"]).await?;
 
-        let a_problem = response_json(
-            auth_request(
-                &auth_a,
-                Method::GET,
-                "/namespaces/org-a/agents",
-                json!({}),
-                Some(token(&bob_a)?),
-            )
-            .await?,
-            StatusCode::UNAUTHORIZED,
+        assert_cli_ended_http(
+            &auth_a,
+            "/namespaces/org-a/agents",
+            token(&bob_a)?,
+            CliSignInEndReason::Removed,
         )
         .await?;
-        assert_eq!(a_problem["code"], "auth.unauthorized");
-        assert!(verify_token(&parts_a, token(&bob_a)?).await?.is_none());
+        assert_cli_ended(&parts_a, token(&bob_a)?, CliSignInEndReason::Removed).await?;
 
         assert!(verify_token(&parts_b, token(&bob_b)?).await?.is_some());
 
@@ -678,6 +675,7 @@ struct S1Setup {
     person_b: Uuid,
     person_c: Uuid,
     alice_cli_token: String,
+    alice_ended_cli_token: String,
     bob_cli_token: String,
     session_id: Uuid,
     session_refresh: String,
@@ -698,28 +696,11 @@ async fn setup_s1_state(
     let _ = agent_sign_in(auth_a, token(&alice_cli_a)?, "s1-agent").await?;
     let _ = register_and_authorize(auth_a, token(&alice_cli_a)?, "s1-pending").await?;
     let _ = approved_device_code(auth_a, token(&alice_cli_a)?).await?;
+    let alice_ended_cli = sign_out_new_cli(auth_a, "alice").await?;
     let _ = cli_sign_in(auth_c, "alice").await?;
     let bob_cli = cli_sign_in(auth_a, "bob").await?;
 
-    let session = create_browser_session(auth_a, "alice").await?;
-    let session_id = Uuid::parse_str(
-        session["session"]["id"]
-            .as_str()
-            .context("missing session id")?,
-    )?;
-    let refreshed = response_json(
-        auth_request(
-            auth_a,
-            Method::POST,
-            "/sign-in/refresh",
-            json!({ "refresh_token": refresh(&session)? }),
-            None,
-        )
-        .await?,
-        StatusCode::OK,
-    )
-    .await?;
-    let session_refresh = refresh(&refreshed)?.to_owned();
+    let (session_id, session_refresh) = setup_s1_session(auth_a).await?;
 
     harness
         .seed_identity(alice, TEST_ISSUER, TEST_SUBJECT)
@@ -745,10 +726,47 @@ async fn setup_s1_state(
         .person_b(person_id_in(harness, org_b, "alice").await?)
         .person_c(person_id_in(harness, org_c, "alice").await?)
         .alice_cli_token(token(&alice_cli_a)?)
+        .alice_ended_cli_token(token(&alice_ended_cli)?)
         .bob_cli_token(token(&bob_cli)?)
         .session_id(session_id)
         .session_refresh(session_refresh)
         .build())
+}
+
+async fn sign_out_new_cli(auth: &AuthState, username: &str) -> Result<Value> {
+    let cli = cli_sign_in(auth, username).await?;
+    let logout = auth_request(
+        auth,
+        Method::DELETE,
+        "/sign-in",
+        json!({}),
+        Some(token(&cli)?),
+    )
+    .await?;
+    anyhow::ensure!(logout.status() == StatusCode::OK);
+    Ok(cli)
+}
+
+async fn setup_s1_session(auth_a: &AuthState) -> Result<(Uuid, String)> {
+    let session = create_browser_session(auth_a, "alice").await?;
+    let session_id = Uuid::parse_str(
+        session["session"]["id"]
+            .as_str()
+            .context("missing session id")?,
+    )?;
+    let refreshed = response_json(
+        auth_request(
+            auth_a,
+            Method::POST,
+            "/sign-in/refresh",
+            json!({ "refresh_token": refresh(&session)? }),
+            None,
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    Ok((session_id, refresh(&refreshed)?.to_owned()))
 }
 
 async fn verify_s1_before_job(
@@ -868,6 +886,25 @@ async fn run_s1_job_to_completion(
     assert_s1_tombstones_and_privacy(harness, setup).await
 }
 
+async fn assert_s1_revoked_access(auth_a: &AuthState, setup: &S1Setup) -> Result<()> {
+    for cli_token in [&setup.alice_cli_token, &setup.alice_ended_cli_token] {
+        let cli_err = response_json(
+            auth_request(
+                auth_a,
+                Method::GET,
+                "/namespaces/org-a/agents",
+                json!({}),
+                Some(cli_token),
+            )
+            .await?,
+            StatusCode::UNAUTHORIZED,
+        )
+        .await?;
+        assert_eq!(cli_err["code"], "auth.unauthorized");
+    }
+    Ok(())
+}
+
 async fn assert_s1_post_deletion_api(
     harness: &AuthHarness,
     auth_a: &AuthState,
@@ -890,19 +927,7 @@ async fn assert_s1_post_deletion_api(
         .await,
         Err(ProfileError::NotFound)
     ));
-    let cli_err = response_json(
-        auth_request(
-            auth_a,
-            Method::GET,
-            "/namespaces/org-a/agents",
-            json!({}),
-            Some(&setup.alice_cli_token),
-        )
-        .await?,
-        StatusCode::UNAUTHORIZED,
-    )
-    .await?;
-    assert_eq!(cli_err["code"], "auth.unauthorized");
+    assert_s1_revoked_access(auth_a, setup).await?;
     let refresh_err = response_json(
         auth_request(
             auth_a,
@@ -1237,6 +1262,59 @@ async fn assert_org_a_ended(
 ) -> Result<()> {
     assert_org_a_users_ended(creds).await?;
     assert_org_a_grants_ended(creds, device_code, pending_code).await
+}
+
+async fn setup_ended_org_cli(creds: &OrgCreds) -> Result<Value> {
+    let ended_cli = sign_out_new_cli(&creds.state, "alice").await?;
+    assert_cli_ended_http(
+        &creds.state,
+        "/namespaces/org-a/agents",
+        token(&ended_cli)?,
+        CliSignInEndReason::SignedOut,
+    )
+    .await?;
+    assert_cli_ended(
+        &creds.parts,
+        token(&ended_cli)?,
+        CliSignInEndReason::SignedOut,
+    )
+    .await?;
+    Ok(ended_cli)
+}
+
+async fn assert_ended_org_cli_erased(creds: &OrgCreds, ended_cli: &Value) -> Result<()> {
+    let access_after = response_json(
+        auth_request(
+            &creds.state,
+            Method::GET,
+            "/namespaces/org-a/agents",
+            json!({}),
+            Some(token(ended_cli)?),
+        )
+        .await?,
+        StatusCode::UNAUTHORIZED,
+    )
+    .await?;
+    assert_eq!(access_after["code"], "auth.unauthorized");
+    let refresh_after = response_json(
+        auth_request(
+            &creds.state,
+            Method::POST,
+            "/sign-in/refresh",
+            json!({ "refresh_token": refresh(ended_cli)? }),
+            None,
+        )
+        .await?,
+        StatusCode::UNAUTHORIZED,
+    )
+    .await?;
+    assert_eq!(refresh_after["code"], "auth.unauthorized");
+    assert!(
+        verify_token(&creds.parts, token(ended_cli)?)
+            .await?
+            .is_none()
+    );
+    Ok(())
 }
 
 async fn assert_org_a_users_ended(creds: &OrgCreds) -> Result<()> {
@@ -1665,24 +1743,41 @@ async fn remove_member_locks_auth_credentials_before_core_removal() -> Result<()
         )
         .await?;
 
-        assert!(verify_token(&parts, token(&alice.cli)?).await?.is_none());
-        assert!(resolve_agent(&parts, token(&alice.agent)?).await?.is_none());
-        assert!(verify_token(&parts, token(&bob.cli)?).await?.is_some());
-        assert!(resolve_agent(&parts, token(&bob.agent)?).await?.is_some());
-        let members = list_space_members(
-            &state.library,
-            &bob_caller,
-            "shared",
-            PageOptions::new(None, None)?,
-        )
-        .await?;
-        assert!(
-            !members.items.iter().any(|m| m.username == "alice")
-                && members.items.iter().any(|m| m.username == "bob")
-        );
-        Ok(())
+        assert_alice_removed_state(&state, &parts, &alice, &bob, &bob_caller).await
     })
     .await
+}
+
+async fn assert_alice_removed_state(
+    state: &AuthState,
+    parts: &Parts,
+    alice: &UserCreds,
+    bob: &UserCreds,
+    bob_caller: &Caller,
+) -> Result<()> {
+    assert_cli_ended(parts, token(&alice.cli)?, CliSignInEndReason::Removed).await?;
+    assert_cli_ended_http(
+        state,
+        "/namespaces/org-a/agents",
+        token(&alice.cli)?,
+        CliSignInEndReason::Removed,
+    )
+    .await?;
+    assert!(resolve_agent(parts, token(&alice.agent)?).await?.is_none());
+    assert!(verify_token(parts, token(&bob.cli)?).await?.is_some());
+    assert!(resolve_agent(parts, token(&bob.agent)?).await?.is_some());
+    let members = list_space_members(
+        &state.library,
+        bob_caller,
+        "shared",
+        PageOptions::new(None, None)?,
+    )
+    .await?;
+    anyhow::ensure!(
+        !members.items.iter().any(|m| m.username == "alice")
+            && members.items.iter().any(|m| m.username == "bob")
+    );
+    Ok(())
 }
 
 #[tokio::test]
@@ -1734,22 +1829,7 @@ async fn people_admin_remove_person_locks_auth_credentials_before_core_removal_a
         )
         .await?;
 
-        assert!(verify_token(&parts, token(&alice.cli)?).await?.is_none());
-        assert!(resolve_agent(&parts, token(&alice.agent)?).await?.is_none());
-        assert!(verify_token(&parts, token(&bob.cli)?).await?.is_some());
-        assert!(resolve_agent(&parts, token(&bob.agent)?).await?.is_some());
-        let members = list_space_members(
-            &state.library,
-            &bob_caller,
-            "shared",
-            PageOptions::new(None, None)?,
-        )
-        .await?;
-        assert!(
-            !members.items.iter().any(|m| m.username == "alice")
-                && members.items.iter().any(|m| m.username == "bob")
-        );
-        Ok(())
+        assert_alice_removed_state(&state, &parts, &alice, &bob, &bob_caller).await
     })
     .await
 }

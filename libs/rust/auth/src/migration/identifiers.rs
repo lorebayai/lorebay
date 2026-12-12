@@ -27,6 +27,8 @@ pub(super) enum PersonSignIn {
     AccountId,
     CreatedAt,
     DeviceName,
+    EndReason,
+    EndedAt,
     ExpiresAt,
     Id,
     LastUsedAt,

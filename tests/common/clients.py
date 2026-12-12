@@ -122,7 +122,7 @@ class Clients:
             expect(page.locator("#login")).to_be_hidden()
 
     def login(self, person, wrong=False, origin=None, home=None, refused=False):
-        args = [self.executable, "login", origin or self.origin, "--json", "--no-browser"]
+        args = [self.executable, "login", "--server", origin or self.origin, "--json", "--no-browser"]
         child = subprocess.Popen(
             args, env=self.environment(person, home), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )

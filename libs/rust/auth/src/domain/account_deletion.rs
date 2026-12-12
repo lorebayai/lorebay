@@ -20,7 +20,7 @@ use super::account::account_scoped_record;
 use super::account_change::{next_candidate_for, write_tenant};
 use super::primary_key;
 use super::stored::stored_time;
-use super::tenant_deletion::end_tenant_credentials;
+use super::tenant_deletion::{CliTenantEnding, end_tenant_credentials, erase_person_sign_ins};
 use super::write::{PreparedWrite, finish_optional_write, finish_write};
 use crate::entity::{account_change, account_deletion};
 use crate::repository::account::AccountRepository;
@@ -29,6 +29,7 @@ use crate::repository::account_deletion::AccountDeletionRepository;
 use crate::repository::account_identity::AccountIdentityRepository;
 use crate::repository::account_person::AccountPersonRepository;
 use crate::repository::device::DeviceRepository;
+use crate::repository::person_sign_in::PersonSignInRepository;
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
 use crate::repository::session::{SessionRefreshToken, SessionRepository};
 use crate::{AuthState, OutsideIdentity};
@@ -330,7 +331,13 @@ async fn prepare_personal_deletion(
                 .map_err(anyhow::Error::from)
         })
         .await?;
-    end_tenant_credentials(transaction, personal_tenant_id, None).await?;
+    end_tenant_credentials(
+        transaction,
+        personal_tenant_id,
+        None,
+        CliTenantEnding::Erase,
+    )
+    .await?;
     Ok(Some(PreparedWrite::from(outcome)))
 }
 
@@ -449,12 +456,18 @@ async fn delete_account_rows(
 ) -> Result<(), DbErr> {
     let sessions = SessionRepository::builder().connection(transaction).build();
     let session_ids = sessions.ids_by_account(account_id).await?;
-    RefreshTokenHistoryRepository::builder()
+    let person_sign_ins = PersonSignInRepository::builder()
         .connection(transaction)
-        .build()
-        .delete_by_sessions(&session_ids)
+        .build();
+    let person_sign_in_ids = person_sign_ins
+        .lock_by_account_for_update(account_id)
         .await?;
+    let history = RefreshTokenHistoryRepository::builder()
+        .connection(transaction)
+        .build();
+    history.delete_by_sessions(&session_ids).await?;
     sessions.delete_by_account(account_id).await?;
+    erase_person_sign_ins(transaction, &person_sign_in_ids).await?;
     DeviceRepository::builder()
         .connection(transaction)
         .build()

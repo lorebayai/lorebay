@@ -1,15 +1,28 @@
 use axum::Json;
 use axum::body::Bytes;
-use axum::extract::OriginalUri;
-use axum::extract::rejection::BytesRejection;
-use axum::http::header::CONTENT_TYPE;
-use axum::http::{Method, StatusCode};
+use axum::extract::{DefaultBodyLimit, FromRequest, OriginalUri, Request};
+use axum::http::header::{CONTENT_TYPE, RETRY_AFTER};
+use axum::http::{HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
-use lorebay_http::{NOT_FOUND_GENERIC, ProblemResponse, method_not_allowed as method_problem};
-use lorebay_problem::{ABOUT_BLANK, ExitCodes, FieldError, PROBLEM_JSON, Problem, ProblemDetails};
+use lorebay_http::{
+    NOT_FOUND_GENERIC, ProblemResponse, malformed, method_not_allowed as method_problem,
+    payload_too_large,
+};
+use lorebay_problem::{ErrorCode, ExitCodes, PROBLEM_JSON, Problem};
 
-pub(crate) async fn not_found(body: Result<Bytes, BytesRejection>) -> Response {
-    match body {
+// Keep the unknown-path fallback coupled to Axum's 2 MiB default Bytes limit.
+const FALLBACK_BODY_LIMIT: usize = 2 * 1024 * 1024;
+const SERVER_NOT_READY_DETAIL: &str = "This Lorebay server isn't ready. Try again in a moment.";
+const SERVER_NOT_READY: ErrorCode = ErrorCode {
+    code: "server.not_ready",
+    status: 503,
+    title: "Service Unavailable",
+    exit_code: 8,
+};
+
+pub(crate) async fn not_found(mut request: Request) -> Response {
+    DefaultBodyLimit::max(FALLBACK_BODY_LIMIT).apply(&mut request);
+    match Bytes::from_request(request, &()).await {
         Ok(_) => ProblemResponse::from(
             Problem::builder()
                 .code(NOT_FOUND_GENERIC)
@@ -17,33 +30,10 @@ pub(crate) async fn not_found(body: Result<Bytes, BytesRejection>) -> Response {
                 .build(),
         )
         .into_response(),
-        Err(error) if error.status() == StatusCode::PAYLOAD_TOO_LARGE => problem(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "request.body_too_large",
-            Vec::new(),
-        )
-        .into_response(),
-        Err(error) if error.status().is_client_error() => problem(
-            StatusCode::BAD_REQUEST,
-            "request.invalid_body",
-            vec![
-                FieldError::builder()
-                    .field("body")
-                    .code("invalid")
-                    .message("Could not read request body.")
-                    .build(),
-            ],
-        )
-        .into_response(),
-        Err(error) => {
-            tracing::error!(%error, "could not read request body");
-            problem(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "server.internal",
-                Vec::new(),
-            )
-            .into_response()
+        Err(error) if error.status() == StatusCode::PAYLOAD_TOO_LARGE => {
+            ProblemResponse::from(payload_too_large(FALLBACK_BODY_LIMIT)).into_response()
         }
+        Err(_) => ProblemResponse::from(malformed()).into_response(),
     }
 }
 
@@ -57,20 +47,18 @@ pub(crate) async fn method_not_allowed(OriginalUri(uri): OriginalUri, method: Me
         .into_response()
 }
 
-pub(crate) fn unavailable() -> ProblemDetails {
-    problem(
+pub(crate) fn unavailable() -> Response {
+    let problem = Problem::builder()
+        .code(SERVER_NOT_READY)
+        .detail(SERVER_NOT_READY_DETAIL)
+        .build();
+    (
         StatusCode::SERVICE_UNAVAILABLE,
-        "server.not_ready",
-        Vec::new(),
+        [
+            (CONTENT_TYPE, HeaderValue::from_static(PROBLEM_JSON)),
+            (RETRY_AFTER, HeaderValue::from_static("1")),
+        ],
+        Json(problem.document(ExitCodes::Include)),
     )
-}
-
-fn problem(status: StatusCode, code: &'static str, errors: Vec<FieldError>) -> ProblemDetails {
-    ProblemDetails::builder()
-        .problem_type(ABOUT_BLANK)
-        .title(status.canonical_reason().unwrap_or("Internal Server Error"))
-        .status(status.as_u16())
-        .code(code)
-        .errors(errors)
-        .build()
+        .into_response()
 }

@@ -225,7 +225,7 @@ async fn login_refuses_metadata_endpoint_on_another_server() {
     proxy.fault.store(CHANGE_METADATA, Ordering::SeqCst);
     let output = proxy
         .server
-        .run(&["login", &proxy.url, "--no-browser", "--json"])
+        .run(&["login", "--server", &proxy.url, "--no-browser", "--json"])
         .await;
     assert_eq!(output.status.code(), Some(8));
     assert!(output.stdout.is_empty());
@@ -332,7 +332,7 @@ async fn login_device_refuses_metadata_endpoint_on_another_server() {
     proxy.fault.store(CHANGE_DEVICE_METADATA, Ordering::SeqCst);
     let output = proxy
         .server
-        .run(&["login", &proxy.url, "--device", "--json"])
+        .run(&["login", "--server", &proxy.url, "--device", "--json"])
         .await;
     assert_eq!(output.status.code(), Some(8));
     assert!(output.stdout.is_empty());
@@ -531,7 +531,7 @@ impl Proxy {
     async fn device_login(&self) -> DeviceSigningIn {
         let child = self
             .server
-            .cli(&["login", &self.url, "--device", "--json"])
+            .cli(&["login", "--server", &self.url, "--device", "--json"])
             .spawn()
             .unwrap();
         DeviceSigningIn::start(child).await

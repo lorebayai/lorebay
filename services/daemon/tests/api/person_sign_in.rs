@@ -203,20 +203,14 @@ async fn refresh_person_sign_in_ends_person_sign_in_when_refresh_token_was_alrea
     );
     let directory = server.stop().await;
     let server = Server::restart(directory).await;
-    assert_eq!(
-        server
-            .log_out(refreshed["access_token"].as_str())
-            .await
-            .status(),
-        StatusCode::UNAUTHORIZED
-    );
-    assert_eq!(
+    for response in [
+        server.log_out(refreshed["access_token"].as_str()).await,
         server
             .refresh(refreshed["refresh_token"].as_str().unwrap())
-            .await
-            .status(),
-        StatusCode::UNAUTHORIZED
-    );
+            .await,
+    ] {
+        assert_cli_reused_ended(response).await;
+    }
     assert_eq!(
         server
             .log_out(independent["access_token"].as_str())
@@ -313,26 +307,133 @@ async fn assert_idle_cli_sign_in_s9(server: &Server) {
         )
         .await;
     assert_problem(recheck, StatusCode::UNAUTHORIZED, "cli_sign_in.ended").await;
+    assert_idle_cli_refresh_first_s9(server).await;
+}
+
+async fn assert_cli_reused_ended(response: Response) {
+    let ended = assert_problem(response, StatusCode::UNAUTHORIZED, "cli_sign_in.ended").await;
+    assert_eq!(ended["exit_code"], 3);
+    assert!(
+        ended["detail"]
+            .as_str()
+            .unwrap()
+            .contains("ended because its refresh token was reused")
+    );
+}
+
+async fn assert_idle_cli_refresh_first_s9(server: &Server) {
+    let now = Utc::now();
+    let ninety = (now - TimeDelta::days(90)).fixed_offset();
+    let refresh_first = server.tokens().await;
+    let refresh_first_access = refresh_first["access_token"].as_str().unwrap();
+    let refresh_first_token = refresh_first["refresh_token"].as_str().unwrap();
+    server
+        .set_timestamp_by_hash(
+            ("person_sign_in", "refresh_token_hash", "last_used_at"),
+            refresh_first_token,
+            ninety,
+        )
+        .await;
+    let refresh_ended = assert_problem(
+        server.refresh(refresh_first_token).await,
+        StatusCode::UNAUTHORIZED,
+        "cli_sign_in.ended",
+    )
+    .await;
+    assert_eq!(refresh_ended["exit_code"], 3);
+    assert!(
+        refresh_ended["detail"]
+            .as_str()
+            .unwrap()
+            .contains("ended after 90 days unused")
+    );
+    server
+        .set_timestamp_by_hash(
+            ("person_sign_in", "refresh_token_hash", "last_used_at"),
+            refresh_first_token,
+            now.fixed_offset(),
+        )
+        .await;
+    let persisted = assert_problem(
+        server
+            .json(
+                Method::GET,
+                &namespace_path("/people"),
+                Value::Null,
+                Some(refresh_first_access),
+            )
+            .await,
+        StatusCode::UNAUTHORIZED,
+        "cli_sign_in.ended",
+    )
+    .await;
+    assert!(
+        persisted["detail"]
+            .as_str()
+            .unwrap()
+            .contains("ended after 90 days unused")
+    );
 }
 
 #[tokio::test]
 async fn log_out_ends_person_sign_in() {
     let server = Server::start().await;
     let tokens = server.tokens().await;
+    let second = server.tokens().await;
     assert_eq!(tokens["expires_in"], 900);
     let access = tokens["access_token"].as_str();
     assert_eq!(server.log_out(access).await.status(), StatusCode::OK);
-    assert_eq!(
-        server.log_out(access).await.status(),
-        StatusCode::UNAUTHORIZED
+    let ended = assert_problem(
+        server.log_out(access).await,
+        StatusCode::UNAUTHORIZED,
+        "cli_sign_in.ended",
+    )
+    .await;
+    assert_eq!(ended["exit_code"], 3);
+    assert!(
+        ended["detail"]
+            .as_str()
+            .unwrap()
+            .contains("Lorebay CLI was signed out.")
+    );
+    let refresh_ended = assert_problem(
+        server
+            .refresh(tokens["refresh_token"].as_str().unwrap())
+            .await,
+        StatusCode::UNAUTHORIZED,
+        "cli_sign_in.ended",
+    )
+    .await;
+    assert_eq!(refresh_ended["exit_code"], 3);
+    assert!(
+        refresh_ended["detail"]
+            .as_str()
+            .unwrap()
+            .contains("Lorebay CLI was signed out.")
     );
     assert_eq!(
         server
-            .refresh(tokens["refresh_token"].as_str().unwrap())
+            .refresh(second["refresh_token"].as_str().unwrap())
             .await
             .status(),
-        StatusCode::UNAUTHORIZED
+        StatusCode::OK
     );
+    let fresh = server.tokens().await;
+    assert_eq!(
+        server
+            .refresh(fresh["refresh_token"].as_str().unwrap())
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_problem(
+        server
+            .refresh(tokens["refresh_token"].as_str().unwrap())
+            .await,
+        StatusCode::UNAUTHORIZED,
+        "cli_sign_in.ended",
+    )
+    .await;
     server.stop().await;
 }
 
@@ -1130,7 +1231,13 @@ async fn assert_browser_sign_out(server: &Server, session: &Value) {
         .send()
         .await
         .unwrap();
-    assert_problem(old_web_api, StatusCode::UNAUTHORIZED, "session.ended").await;
+    let old_web_api_body =
+        assert_problem(old_web_api, StatusCode::UNAUTHORIZED, "session.ended").await;
+    assert_eq!(old_web_api_body["exit_code"], 3);
+    assert_eq!(
+        old_web_api_body["detail"],
+        "This browser's sign-in ended. Sign in again."
+    );
     assert_problem(
         internal_refresh(server, refresh).await,
         StatusCode::UNAUTHORIZED,

@@ -29,23 +29,38 @@ async fn agent_list_fails_with_login_hint_when_not_logged_in() {
             "cli.login_required",
         );
     }
-    server.login().await;
-    let credentials = server.credentials();
-    server
-        .json(
-            Method::DELETE,
-            &api("/sign-in"),
-            Value::Null,
-            credentials["access_token"].as_str(),
-        )
-        .await;
-    assert_login_required(
-        server.run(&["agent", "list", "--json"]).await,
-        "json",
-        "invalid_grant",
-    );
-    assert!(!server.home().join(CREDENTIALS_FILE).exists());
-    assert_ended_sign_in(&server, credentials).await;
+    for mode in ["human", "json"] {
+        server.login().await;
+        let credentials = server.credentials();
+        let other = (mode == "json").then(|| add_namespace(&server));
+        server
+            .json(
+                Method::DELETE,
+                &api("/sign-in"),
+                Value::Null,
+                credentials["access_token"].as_str(),
+            )
+            .await;
+        let args = if mode == "json" {
+            vec!["agent", "list", "--namespace", "team", "--json"]
+        } else {
+            vec!["agent", "list"]
+        };
+        assert_login_required(server.run(&args).await, mode, "cli_sign_in.ended");
+        if let Some(other) = other {
+            let remaining: Value =
+                serde_json::from_slice(&fs::read(server.home().join(CREDENTIALS_FILE)).unwrap())
+                    .unwrap();
+            assert_eq!(remaining["sign_ins"], json!([other]));
+            fs::remove_file(server.home().join(CREDENTIALS_FILE)).unwrap();
+        } else {
+            assert!(!server.home().join(CREDENTIALS_FILE).exists());
+        }
+        assert_server_sign_in_ended(&server, &credentials).await;
+        if mode == "json" {
+            assert_ended_sign_in(&server, credentials).await;
+        }
+    }
 }
 
 #[tokio::test]
@@ -326,10 +341,16 @@ async fn agent_list_keeps_cli_sign_in_when_two_commands_retry_unauthorized() {
 fn assert_login_required(output: Output, mode: &str, expected_code: &str) {
     assert_eq!(output.status.code(), Some(3));
     assert!(output.stdout.is_empty());
-    if expected_code == "cli.login_required" || expected_code == "invalid_grant" {
+    if matches!(
+        expected_code,
+        "cli.login_required" | "invalid_grant" | "cli_sign_in.ended"
+    ) {
         assert!(String::from_utf8_lossy(&output.stderr).contains("lorebay login"));
     }
     assert_eq!(String::from_utf8_lossy(&output.stderr).lines().count(), 1);
+    if expected_code == "cli_sign_in.ended" {
+        assert!(String::from_utf8_lossy(&output.stderr).contains("was signed out"));
+    }
     if expected_code == "invalid_grant" {
         assert!(
             String::from_utf8_lossy(&output.stderr).contains(

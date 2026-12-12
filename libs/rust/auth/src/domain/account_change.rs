@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use super::account_deletion::run_deletion_step;
 use super::stored::{require_stored_id, stored_time};
-use super::tenant_deletion::end_tenant_credentials;
+use super::tenant_deletion::{CliTenantEnding, end_tenant_credentials};
 use super::write::{PreparedWrite, finish_optional_write};
 use crate::AuthState;
 use crate::entity::{account, account_change, account_person};
@@ -320,7 +320,13 @@ async fn run_tenant_write(
                 change_person(write, tenant_id, &person_id_str, details).await?;
             } else {
                 let tenant_uuid = require_stored_id(tenant_id)?;
-                end_tenant_credentials(write.transaction(), tenant_uuid, Some(account.id)).await?;
+                end_tenant_credentials(
+                    write.transaction(),
+                    tenant_uuid,
+                    Some(account.id),
+                    CliTenantEnding::Erase,
+                )
+                .await?;
                 remove_person(write, tenant_id, &person_id_str).await?;
             }
             Ok::<_, anyhow::Error>(())

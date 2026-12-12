@@ -3,20 +3,20 @@ use std::collections::BTreeMap;
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, FixedOffset};
 use lorebay_core::{
-    Caller, LibraryState, NewTenant, OperationWriteRecord, Person, PersonDetails, RecordRef, Refs,
-    TenantDetails, TenantKind, TenantSlug, Write, WriteOperation, WriteScope, add_person,
-    add_person_as, create_tenant, lock_tenant_for_person_change, people_in_tenant, person_by_id,
-    remove_person,
+    Caller, CliSignInEndReason, LibraryState, NewTenant, OperationWriteRecord, Person,
+    PersonDetails, RecordRef, Refs, TenantDetails, TenantKind, TenantSlug, Write, WriteOperation,
+    WriteScope, add_person, add_person_as, create_tenant, lock_tenant_for_person_change,
+    people_in_tenant, person_by_id, remove_person,
 };
 use lorebay_database::Database;
-use lorebay_types::unix_millis;
+use lorebay_types::{Clock, unix_millis};
 use sea_orm::{DatabaseTransaction, IntoActiveModel, TransactionTrait};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::account_change::read_personal_slug;
 use super::stored::stored_time;
-use super::tenant_deletion::end_tenant_credentials;
+use super::tenant_deletion::{CliTenantEnding, end_tenant_credentials};
 use super::users::{UsersFileAccountMap, UsersFileAccounts};
 use super::write::{PreparedWrite, finish_write};
 use super::{primary_key, stored::require_stored_id};
@@ -65,11 +65,15 @@ impl UsersFileAccounts {
             if let Some(person_id) = linked.get(account_id)
                 && people.contains_key(&person_id.to_string())
             {
-                remove_member(library, database, org_tenant_id, *account_id)
-                    .await
-                    .with_context(|| {
-                        format!("could not remove username {username} from the org")
-                    })?;
+                remove_member(
+                    library,
+                    database,
+                    state.clock.as_ref(),
+                    org_tenant_id,
+                    *account_id,
+                )
+                .await
+                .with_context(|| format!("could not remove username {username} from the org"))?;
             }
         }
         self.account_ids
@@ -398,9 +402,11 @@ async fn join_org(
 async fn remove_member(
     state: &LibraryState,
     database: &Database,
+    clock: &dyn Clock,
     org_tenant_id: &str,
     account_id: Uuid,
 ) -> Result<()> {
+    let now = unix_millis(clock.now())?;
     let transaction = database.begin_write().await?;
     let result = async {
         AccountRepository::builder()
@@ -419,7 +425,16 @@ async fn remove_member(
         let tenant_uuid = require_stored_id(org_tenant_id)?;
         state
             .run_write_in_transaction(&transaction, async |write| {
-                end_tenant_credentials(write.transaction(), tenant_uuid, Some(account_id)).await?;
+                end_tenant_credentials(
+                    write.transaction(),
+                    tenant_uuid,
+                    Some(account_id),
+                    CliTenantEnding::Retain {
+                        now,
+                        reason: CliSignInEndReason::Removed,
+                    },
+                )
+                .await?;
                 remove_person(write, org_tenant_id, &link.person_id.to_string()).await?;
                 Ok::<_, anyhow::Error>(())
             })

@@ -131,12 +131,16 @@ async fn check_readiness_fails_when_shutdown_has_begun() {
         response.headers()["content-type"],
         "application/problem+json"
     );
+    assert_eq!(response.headers()["retry-after"], "1");
+    let body = response.json::<Value>().await.unwrap();
+    assert_eq!(body["type"], "about:blank");
+    assert_eq!(body["title"], "Service Unavailable");
+    assert_eq!(body["status"], 503);
+    assert_eq!(body["code"], "server.not_ready");
+    assert_eq!(body["exit_code"], 8);
     assert_eq!(
-        response.json::<Value>().await.unwrap(),
-        json!({
-            "type": "about:blank", "title": "Service Unavailable", "status": 503,
-            "code": "server.not_ready", "errors": []
-        })
+        body["detail"],
+        "This Lorebay server isn't ready. Try again in a moment."
     );
     let response = client
         .get(format!("http://{}/healthz", server.address))

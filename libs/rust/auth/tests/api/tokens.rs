@@ -1,6 +1,6 @@
 use std::future::Future;
-use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
+use std::sync::{Arc, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
@@ -10,18 +10,22 @@ use axum::http::Request;
 use axum::http::{Extensions, HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use jsonwebtoken::jwk::JwkSet;
-use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
+use jsonwebtoken::{
+    Algorithm, DecodingKey, EncodingKey, Validation, decode, decode_header, encode,
+};
 use lorebay_auth::{
     AccountInbound, AuthProblem, AuthState, ProfileChange, SessionsEnd, UsersFileAccounts,
     Verified, VerifiedCaller, WEB_API_SURFACE, caller_resolver, change_profile,
     remove_expired_credentials, token_verifier,
 };
 use lorebay_core::{
-    Caller, CallerError, LibraryState, NewSpace, PageOptions, Person, SpaceRole, TaskFilters,
-    TenantKind, TenantSlug, WriteOperation, add_space_member, create_space_as_owner, create_task,
-    list_tasks, person_by_id, tenant_slug_availability, tenants_by_slug,
+    Caller, CallerError, CliSignInEndReason, LibraryState, NewSpace, PageOptions, Person,
+    SpaceRole, TaskFilters, TenantKind, TenantSlug, WriteOperation, add_space_member,
+    create_space_as_owner, create_task, list_tasks, person_by_id, tenant_slug_availability,
+    tenants_by_slug,
 };
 use lorebay_http::{ApiTime, ListenerKind, TargetNamespace};
+use lorebay_storage::{KeyProvider, LocalKeyFile};
 use lorebay_types::{Bases, Clock, Parts, sha256_hex};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
 use sea_orm::{ConnectionTrait, DbBackend, TransactionTrait};
@@ -29,13 +33,15 @@ use serde_json::{Value, json};
 use url::Url;
 use uuid::Uuid;
 
+use crate::conformance::keys::CapturingKeys;
+
 use super::helpers::{
-    AuthHarness, InMemoryAccountMap, MAX_RESPONSE_BODY_BYTES, OAUTH_REDIRECT, PKCE_VERIFIER,
-    TestDatabase, agent_sign_in, approved_device_code, auth_request, auth_request_on_listener,
-    cli_sign_in, create_browser_session, decode_claims_payload, default_bases, hold_row,
-    load_users_into, past_org_id, person_id_in, register_and_authorize, resolve_agent,
-    response_json, token, token_sid, token_sub, until, verify_token,
-    wait_for_database_lock_waiters, with_database,
+    AuthHarness, InMemoryAccountMap, KeySource, MAX_RESPONSE_BODY_BYTES, OAUTH_REDIRECT,
+    PKCE_VERIFIER, TestDatabase, agent_sign_in, approved_device_code, assert_cli_ended,
+    assert_cli_ended_http, auth_request, auth_request_on_listener, cli_sign_in,
+    create_browser_session, decode_claims_payload, default_bases, hold_row, load_users_into,
+    past_org_id, person_id_in, register_and_authorize, resolve_agent, response_json, token,
+    token_sid, token_sub, until, verify_token, wait_for_database_lock_waiters, with_database,
 };
 
 const API_BASE: &str = "http://127.0.0.1:8080/api";
@@ -285,11 +291,32 @@ async fn verify_token_fails_when_browser_session_ended() -> Result<()> {
 }
 
 #[tokio::test]
-async fn verify_token_returns_none_when_cli_sign_in_logged_out() -> Result<()> {
+async fn verify_token_fails_with_cli_sign_in_ended_when_logged_out() -> Result<()> {
     with_database(async |db| {
         let org_a = past_org_id(1);
-        let harness = AuthHarness::new(db).await?;
+        let org_b = past_org_id(2);
+        let key_dir = tempfile::tempdir()?;
+        let captured = CapturingKeys::builder()
+            .inner(
+                Arc::new(LocalKeyFile::new(Some(key_dir.path().join("keys"))))
+                    as Arc<dyn KeyProvider>,
+            )
+            .build();
+        let harness = AuthHarness::open_with_keys(
+            db,
+            KeySource::builder()
+                .file(Some(key_dir.path().join("keys")))
+                .provider(Some(Arc::new(captured.clone()) as Arc<dyn KeyProvider>))
+                .build(),
+            default_bases()?,
+            None,
+            None,
+        )
+        .await?;
+        let t0 = aligned_now()?;
+        harness.clock.set(t0);
         harness.create_org(org_a, "org-a").await?;
+        harness.create_org(org_b, "org-b").await?;
         let (auth_a, parts_a) = harness.apply_org(org_a, "org-a", &["alice"]).await?;
         let cli = cli_sign_in(&auth_a, "alice").await?;
         let cli_token = token(&cli)?;
@@ -303,10 +330,88 @@ async fn verify_token_returns_none_when_cli_sign_in_logged_out() -> Result<()> {
         )
         .await?;
         assert_eq!(logout.status(), StatusCode::OK);
-        assert!(verify_token(&parts_a, cli_token).await?.is_none());
-        Ok(())
+        assert_cli_ended(&parts_a, cli_token, CliSignInEndReason::SignedOut).await?;
+        assert_cli_ended_http(
+            &auth_a,
+            "/namespaces/org-a/agents",
+            cli_token,
+            CliSignInEndReason::SignedOut,
+        )
+        .await?;
+        assert_wrong_tenant_claim_stays_unauthorized(
+            &harness,
+            &captured,
+            (&auth_a, &parts_a),
+            (org_a, org_b),
+            (cli_token, t0),
+        )
+        .await
     })
     .await
+}
+
+async fn assert_wrong_tenant_claim_stays_unauthorized(
+    harness: &AuthHarness,
+    captured: &CapturingKeys,
+    (auth_a, parts_a): (&AuthState, &lorebay_types::Parts),
+    (org_a, org_b): (Uuid, Uuid),
+    (ended_token, t0): (&str, SystemTime),
+) -> Result<()> {
+    let resign = |bearer: &str, tenant_id: Option<String>, exp: u64| -> Result<String> {
+        let mut claims = decode_claims_payload(bearer)?;
+        claims["exp"] = json!(exp);
+        match tenant_id {
+            Some(tenant) => claims["tenant_id"] = json!(tenant),
+            None => {
+                claims
+                    .as_object_mut()
+                    .context("claims")?
+                    .remove("tenant_id");
+            }
+        }
+        let guard = captured
+            .material
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let key = guard.as_ref().context("missing captured signing key")?;
+        Ok(encode(
+            &decode_header(bearer)?,
+            &claims,
+            &EncodingKey::from_ec_der(key.expose()),
+        )?)
+    };
+    let future_exp = t0.duration_since(UNIX_EPOCH)?.as_secs() + 300;
+    for claim in [Some(org_b.to_string()), None] {
+        let forged = resign(ended_token, claim, future_exp)?;
+        assert!(verify_token(parts_a, &forged).await?.is_none());
+        let response = auth_request(
+            auth_a,
+            Method::GET,
+            "/namespaces/org-a/agents",
+            json!({}),
+            Some(&forged),
+        )
+        .await?;
+        assert_unauthorized_problem(response).await?;
+    }
+    let idle = cli_sign_in(auth_a, "alice").await?;
+    let idle_token = token(&idle)?;
+    let t_idle = t0 + Duration::from_secs(90 * 86_400);
+    harness.clock.set(t_idle);
+    let idle_exp = t_idle.duration_since(UNIX_EPOCH)?.as_secs() + 300;
+    let idle_wrong_tenant = resign(idle_token, Some(org_b.to_string()), idle_exp)?;
+    assert!(verify_token(parts_a, &idle_wrong_tenant).await?.is_none());
+    let response = auth_request(
+        auth_a,
+        Method::GET,
+        "/namespaces/org-a/agents",
+        json!({}),
+        Some(&idle_wrong_tenant),
+    )
+    .await?;
+    assert_unauthorized_problem(response).await?;
+    let idle_right_tenant = resign(idle_token, Some(org_a.to_string()), idle_exp)?;
+    assert_cli_ended(parts_a, &idle_right_tenant, CliSignInEndReason::Unused).await
 }
 
 #[tokio::test]
@@ -1399,12 +1504,23 @@ async fn delete_account_sessions_and_multi_row_person_sign_in_writer_serialize_w
         )
         .await?;
 
-        assert!(
-            verify_token(&parts, token(&cli_low_rotated)?)
-                .await?
-                .is_none()
-        );
-        assert!(verify_token(&parts, token(&cli_high)?).await?.is_none());
+        for cli in [&cli_low_rotated, &cli_high] {
+            let error = verify_token(&parts, token(cli)?)
+                .await
+                .err()
+                .context("ended CLI sign-in must return CliSignInEnded")?;
+            assert!(
+                matches!(
+                    error.downcast_ref::<lorebay_core::CallerError>(),
+                    Some(lorebay_core::CallerError::CliSignInEnded { reason, .. })
+                        if matches!(
+                            reason,
+                            CliSignInEndReason::Removed | CliSignInEndReason::SignedOutElsewhere
+                        )
+                ),
+                "{error}"
+            );
+        }
         Ok(())
     })
     .await
@@ -1635,7 +1751,13 @@ async fn assert_family_reuse_window(
     // Retry did not slide R0's window: at 10.000s R0 is late and ends the owner.
     harness.clock.set(t0 + Duration::from_millis(10_000));
     refresh_for_family(auth, client_id, &r0, expected_err).await?;
-    assert_access_invalid(parts, token(&t2)?, client_id).await?;
+    assert_access_invalid(
+        parts,
+        token(&t2)?,
+        client_id,
+        CliSignInEndReason::RefreshReused,
+    )
+    .await?;
     refresh_for_family(auth, client_id, &r2, expected_err).await?;
     Ok(())
 }
@@ -1658,7 +1780,13 @@ async fn assert_late_reuse_at_10_001_ms(
         .to_owned();
     harness.clock.set(t0 + Duration::from_millis(10_001));
     refresh_for_family(auth, client_id, &r0, expected_err).await?;
-    assert_access_invalid(parts, token(&t1)?, client_id).await?;
+    assert_access_invalid(
+        parts,
+        token(&t1)?,
+        client_id,
+        CliSignInEndReason::RefreshReused,
+    )
+    .await?;
     refresh_for_family(auth, client_id, &r1, expected_err).await?;
     Ok(())
 }
@@ -1964,18 +2092,37 @@ async fn assert_cross_client_and_endpoint_late_revokes_owner(
     (agent_client, other_client, a0, a2, a_access): (&str, &str, &str, &str, &str),
 ) -> Result<()> {
     assert_oauth_invalid_grant(refresh_oauth_response(auth, "lorebay-cli", b0).await?).await?;
-    assert_access_invalid(parts, b_access, None).await?;
+    assert_access_invalid(parts, b_access, None, CliSignInEndReason::RefreshReused).await?;
     assert_eq!(
         refresh_web_response(auth, b2).await?.status(),
         StatusCode::UNAUTHORIZED
     );
 
     assert_oauth_invalid_grant(refresh_oauth_response(auth, agent_client, c0).await?).await?;
-    assert_access_invalid(parts, c_access, Some("lorebay-cli")).await?;
+    assert_access_invalid(
+        parts,
+        c_access,
+        Some("lorebay-cli"),
+        CliSignInEndReason::RefreshReused,
+    )
+    .await?;
+    assert_cli_ended_http(
+        auth,
+        "/namespaces/org-a/agents",
+        c_access,
+        CliSignInEndReason::RefreshReused,
+    )
+    .await?;
     assert_oauth_invalid_grant(refresh_oauth_response(auth, "lorebay-cli", c2).await?).await?;
 
     assert_oauth_invalid_grant(refresh_oauth_response(auth, other_client, a0).await?).await?;
-    assert_access_invalid(parts, a_access, Some(agent_client)).await?;
+    assert_access_invalid(
+        parts,
+        a_access,
+        Some(agent_client),
+        CliSignInEndReason::RefreshReused,
+    )
+    .await?;
     assert_oauth_invalid_grant(refresh_oauth_response(auth, agent_client, a2).await?).await
 }
 
@@ -1992,23 +2139,19 @@ async fn assert_concurrent_end_and_grace_never_revives(
         .to_owned();
     let (r1, t1) = rotate_str(auth, client_id, &r0).await?;
     let sid = token_sid(&t1)?;
-    let end_bearer = match disconnect_agent {
-        Some((bearer, _)) => bearer.to_owned(),
-        None => token(&t1)?.to_owned(),
-    };
-    let end_path = match disconnect_agent {
-        Some((_, name)) => format!("/namespaces/org-a/agents/{name}/disconnect"),
-        None => "/sign-in".to_owned(),
-    };
-    let end_method = if disconnect_agent.is_some() {
-        Method::POST
-    } else {
-        Method::DELETE
-    };
-    let expected_end = if disconnect_agent.is_some() {
-        StatusCode::NO_CONTENT
-    } else {
-        StatusCode::OK
+    let (end_bearer, end_path, end_method, expected_end) = match disconnect_agent {
+        Some((bearer, name)) => (
+            bearer.to_owned(),
+            format!("/namespaces/org-a/agents/{name}/disconnect"),
+            Method::POST,
+            StatusCode::NO_CONTENT,
+        ),
+        None => (
+            token(&t1)?.to_owned(),
+            "/sign-in".to_owned(),
+            Method::DELETE,
+            StatusCode::OK,
+        ),
     };
     let (a1, a2) = (auth.clone(), auth.clone());
     let cid = client_id.map(str::to_owned);
@@ -2034,13 +2177,19 @@ async fn assert_concurrent_end_and_grace_never_revives(
     if grace_res.status() == StatusCode::OK {
         let grace = response_json(grace_res, StatusCode::OK).await?;
         assert_eq!(grace["refresh_token"], r1);
-        assert_access_invalid(parts, token(&grace)?, client_id).await?;
+        assert_access_invalid(
+            parts,
+            token(&grace)?,
+            client_id,
+            CliSignInEndReason::SignedOut,
+        )
+        .await?;
     } else {
         assert_eq!(grace_res.status(), expected_err);
     }
     refresh_for_family(auth, client_id, &r0, expected_err).await?;
     refresh_for_family(auth, client_id, &r1, expected_err).await?;
-    assert_access_invalid(parts, token(&t1)?, client_id).await
+    assert_access_invalid(parts, token(&t1)?, client_id, CliSignInEndReason::SignedOut).await
 }
 
 #[tokio::test]
@@ -2345,9 +2494,14 @@ async fn refresh_successor_persists_across_state_restart_and_corrupt_ciphertext_
     .await
 }
 
-async fn assert_access_invalid(parts: &Parts, bearer: &str, client_id: Option<&str>) -> Result<()> {
+async fn assert_access_invalid(
+    parts: &Parts,
+    bearer: &str,
+    client_id: Option<&str>,
+    expected_cli_reason: CliSignInEndReason,
+) -> Result<()> {
     match client_id {
-        Some("lorebay-cli") => assert!(verify_token(parts, bearer).await?.is_none()),
+        Some("lorebay-cli") => assert_cli_ended(parts, bearer, expected_cli_reason).await?,
         None => assert!(verify_token(parts, bearer).await.is_err()),
         Some(_) => assert!(resolve_agent(parts, bearer).await?.is_none()),
     }

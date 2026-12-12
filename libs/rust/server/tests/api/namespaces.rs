@@ -242,4 +242,36 @@ async fn assert_openapi(address: SocketAddr) {
         document["components"]["schemas"]["NamespaceRole"]["enum"],
         json!(["admin", "member"])
     );
+    assert_problem_openapi(&document);
+}
+
+fn assert_problem_openapi(document: &Value) {
+    let responses = &document["paths"]["/v1/namespaces/{namespace}"]["get"]["responses"];
+    for status in ["401", "404", "500", "503"] {
+        assert_eq!(
+            responses[status]["content"]["application/problem+json"]["schema"]["$ref"],
+            "#/components/schemas/ProblemDocument",
+            "status {status}"
+        );
+    }
+    let problem = &document["components"]["schemas"]["ProblemDocument"];
+    let problem_required = problem["required"].as_array().unwrap();
+    for field in ["type", "title", "status", "code", "detail"] {
+        assert!(
+            problem_required.contains(&json!(field)),
+            "{field}: {problem}"
+        );
+    }
+    assert_eq!(
+        problem["properties"]["errors"]["items"]["$ref"],
+        "#/components/schemas/InvalidFieldDocument"
+    );
+    let field_doc = &document["components"]["schemas"]["InvalidFieldDocument"];
+    let field_required = field_doc["required"].as_array().unwrap();
+    for field in ["field", "code", "detail"] {
+        assert!(
+            field_required.contains(&json!(field)),
+            "{field}: {field_doc}"
+        );
+    }
 }

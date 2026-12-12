@@ -1,5 +1,6 @@
 use std::error::Error as StdError;
 
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
     CallerError, KnowledgeError, KnowledgeInputError, PersonRequestError, Refusal, RefusalKind,
@@ -8,8 +9,9 @@ use lorebay_core::{
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
-    NOT_FOUND_GENERIC, ProblemResponse, invalid_cursor, invalid_limit, server_internal,
-    server_timeout, validation_failed,
+    AUTH_UNAUTHORIZED, CALLER_ACCOUNT_DELETED, CLI_SIGN_IN_ENDED, NOT_FOUND_GENERIC,
+    ProblemResponse, SESSION_ENDED, invalid_cursor, invalid_limit, server_internal, server_timeout,
+    validation_failed,
 };
 use lorebay_problem::{ErrorCode, InvalidField, Problem};
 
@@ -113,6 +115,14 @@ impl ApiProblem {
         Problem::builder().code(code).detail(detail).build().into()
     }
 
+    pub(crate) fn into_response_inner(self) -> ProblemResponse {
+        self.0
+    }
+
+    pub(crate) fn unauthorized() -> Self {
+        Self::new(AUTH_UNAUTHORIZED, "Sign in to continue.")
+    }
+
     pub(crate) fn not_found() -> Self {
         Self::new(
             NOT_FOUND_GENERIC,
@@ -156,16 +166,25 @@ impl From<ProblemResponse> for ApiProblem {
 
 impl IntoResponse for ApiProblem {
     fn into_response(self) -> Response {
-        self.0.into_response()
+        let mut response = self.0.into_response();
+        if response.status() == StatusCode::UNAUTHORIZED {
+            response
+                .headers_mut()
+                .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+        }
+        response
     }
 }
 
 impl From<CallerError> for ApiProblem {
     fn from(error: CallerError) -> Self {
         match error {
+            CallerError::AccountDeleted => Self::new(CALLER_ACCOUNT_DELETED, error.to_string()),
             CallerError::AgentRequired => Self::new(TASK_AGENT_ONLY, error.to_string()),
+            CallerError::CliSignInEnded { .. } => Self::new(CLI_SIGN_IN_ENDED, error.to_string()),
             CallerError::PersonRequired => Self::new(CALLER_PERSON_ONLY, error.to_string()),
             CallerError::Refused(refusal) => refusal.into(),
+            CallerError::SessionEnded => Self::new(SESSION_ENDED, error.to_string()),
             error => Self::internal(&error),
         }
     }

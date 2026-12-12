@@ -29,11 +29,11 @@ use lorebay_auth::{
     oauth_routes, profile_routes, routes, session_routes, state as auth_state, token_verifier,
 };
 use lorebay_core::{
-    Caller, CallerResolver, ChangeConsumer, DatabaseTransactions, Entitlements, EventLog,
-    EventWake, LibraryInterfaces, LibrarySettings, LibraryState, NewTenant, OperationWriteRecord,
-    Person, RecordRef, Refs, Tenant, TenantDetails, TenantKind, TenantSlug, WriteOperation,
-    WriteRecord, WriteScope, create_tenant, delete_tenant, people_in_tenant, resolve_tenant_slug,
-    tenants_by_id,
+    Caller, CallerError, CallerResolver, ChangeConsumer, CliSignInEndReason, DatabaseTransactions,
+    Entitlements, EventLog, EventWake, LibraryInterfaces, LibrarySettings, LibraryState, NewTenant,
+    OperationWriteRecord, Person, RecordRef, Refs, Tenant, TenantDetails, TenantKind, TenantSlug,
+    WriteOperation, WriteRecord, WriteScope, create_tenant, delete_tenant, people_in_tenant,
+    resolve_tenant_slug, tenants_by_id,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read, migrate};
 use lorebay_http::{
@@ -1378,6 +1378,46 @@ pub(super) async fn load_users_into(
     Ok(Arc::new(
         UsersFileAccounts::load(&path, org_slug, map).await?,
     ))
+}
+
+pub async fn assert_cli_ended(
+    parts: &Parts,
+    bearer: &str,
+    expected: CliSignInEndReason,
+) -> Result<()> {
+    let error = verify_token(parts, bearer)
+        .await
+        .err()
+        .context("expected ended CLI error")?;
+    let Some(CallerError::CliSignInEnded { reason, .. }) = error.downcast_ref::<CallerError>()
+    else {
+        anyhow::bail!("expected CallerError::CliSignInEnded, got {error:#}");
+    };
+    anyhow::ensure!(*reason == expected, "expected {expected:?}, got {reason:?}");
+    Ok(())
+}
+
+pub async fn assert_cli_ended_http(
+    state: &AuthState,
+    path: &str,
+    bearer: &str,
+    expected: CliSignInEndReason,
+) -> Result<()> {
+    let response = auth_request(state, Method::GET, path, json!({}), Some(bearer)).await?;
+    assert_eq!(response.headers()["www-authenticate"], "Bearer");
+    let body = response_json(response, StatusCode::UNAUTHORIZED).await?;
+    assert_eq!(body["code"], "cli_sign_in.ended");
+    assert_eq!(body["exit_code"], 3);
+    let detail = body["detail"].as_str().context("missing detail")?;
+    assert!(
+        detail.contains(&format!("Lorebay CLI {}", expected.clause())),
+        "{body}"
+    );
+    assert!(
+        detail.contains("Run lorebay login --server ") && detail.ends_with('.'),
+        "{body}"
+    );
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug)]

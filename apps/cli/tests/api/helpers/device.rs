@@ -59,7 +59,14 @@ pub async fn reject_device_login(server: &Server, error: &str) -> Output {
         }
     });
     let output = server
-        .run(&["login", &url, "--device", "--json", "--no-browser"])
+        .run(&[
+            "login",
+            "--server",
+            &url,
+            "--device",
+            "--json",
+            "--no-browser",
+        ])
         .await;
     timeout(WAIT, task).await.unwrap().unwrap();
     output

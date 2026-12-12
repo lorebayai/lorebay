@@ -27,7 +27,7 @@ async fn login_device_saves_cli_sign_in_when_person_approves() {
     .unwrap();
     fs::set_permissions(&opener, fs::Permissions::from_mode(0o700)).unwrap();
     let child = server
-        .cli(&["login", &server.url, "--device", "--json"])
+        .cli(&["login", "--server", &server.url, "--device", "--json"])
         .env("BROWSER", opener)
         .spawn()
         .unwrap();
@@ -111,7 +111,14 @@ async fn login_device_succeeds_when_no_browser_is_also_given() {
     let server = Server::start().await;
     let login = DeviceSigningIn::start(
         server
-            .cli(&["login", &server.url, "--device", "--no-browser", "--json"])
+            .cli(&[
+                "login",
+                "--server",
+                &server.url,
+                "--device",
+                "--no-browser",
+                "--json",
+            ])
             .spawn()
             .unwrap(),
     )
@@ -125,7 +132,7 @@ async fn login_device_succeeds_when_no_browser_is_also_given() {
 async fn login_uses_home_directory_when_override_is_absent() {
     let server = Server::configured(json!({"identity": {"device_poll_interval_seconds": 1}})).await;
     let child = server
-        .cli(&["login", &server.url, "--device"])
+        .cli(&["login", "--server", &server.url, "--device"])
         .env_remove("LOREBAY_HOME")
         .spawn()
         .unwrap();
@@ -193,7 +200,9 @@ async fn login_fails_when_server_is_plain_http_outside_loopback() {
         "http://[::2]",
         "ftp://localhost",
     ] {
-        let output = server.run(&["login", address, "--device", "--json"]).await;
+        let output = server
+            .run(&["login", "--server", address, "--device", "--json"])
+            .await;
         assert_eq!(output.status.code(), Some(2));
         assert!(output.stdout.is_empty());
         let error: Value = serde_json::from_slice(&output.stderr).unwrap();
@@ -208,6 +217,8 @@ async fn help_and_usage_use_documented_exit_codes() {
     assert_command_help_documented(&server).await;
     for arguments in [
         vec!["login"],
+        vec!["login", "http://127.0.0.1:8080"],
+        vec!["login", "http://127.0.0.1:8080", "--json"],
         vec!["task"],
         vec!["request"],
         vec!["space", "create", "--unknown"],

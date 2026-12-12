@@ -11,7 +11,8 @@ use lorebay_core::{
 };
 use lorebay_database::{begin_read, is_database_timeout};
 use lorebay_http::{
-    CALLER_ACCOUNT_DELETED, ProblemResponse, TargetNamespace, mark_target_namespace,
+    AUTH_UNAUTHORIZED, CALLER_ACCOUNT_DELETED, ProblemResponse, TargetNamespace,
+    mark_target_namespace,
 };
 use lorebay_problem::{ErrorCode, Problem};
 
@@ -109,10 +110,3 @@ fn challenged(library: &LibraryState, slug: &str, refusal: impl IntoResponse) ->
     );
     ([(WWW_AUTHENTICATE, challenge)], refusal).into_response()
 }
-
-const AUTH_UNAUTHORIZED: ErrorCode = ErrorCode {
-    code: "auth.unauthorized",
-    status: 401,
-    title: "Unauthorized",
-    exit_code: 3,
-};

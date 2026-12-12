@@ -225,14 +225,28 @@ impl Server {
 
     pub async fn device_signing_in(&self) -> DeviceSigningIn {
         let child = self
-            .cli(&["login", &self.url, "--device", "--json", "--no-browser"])
+            .cli(&[
+                "login",
+                "--server",
+                &self.url,
+                "--device",
+                "--json",
+                "--no-browser",
+            ])
             .spawn()
             .unwrap();
         DeviceSigningIn::start(child).await
     }
 
     async fn device_signing_in_as(&self, username: &str) -> DeviceSigningIn {
-        let mut command = self.cli(&["login", &self.url, "--device", "--json", "--no-browser"]);
+        let mut command = self.cli(&[
+            "login",
+            "--server",
+            &self.url,
+            "--device",
+            "--json",
+            "--no-browser",
+        ]);
         command.env("LOREBAY_HOME", self.directory.path().join(username));
         DeviceSigningIn::start(command.spawn().unwrap()).await
     }

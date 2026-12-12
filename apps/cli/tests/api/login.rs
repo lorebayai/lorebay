@@ -22,7 +22,7 @@ async fn login_saves_cli_sign_in_when_person_approves() {
         };
         let login = DeviceSigningIn::start(
             server
-                .cli(&["login", &input, "--no-browser", "--json"])
+                .cli(&["login", "--server", &input, "--no-browser", "--json"])
                 .spawn()
                 .unwrap(),
         )
@@ -60,7 +60,7 @@ async fn login_preserves_cli_sign_in_when_new_sign_in_fails() {
     let before = fs::read(server.home().join(CREDENTIALS_FILE)).unwrap();
     let login = DeviceSigningIn::start(
         server
-            .cli(&["login", &server.url, "--no-browser"])
+            .cli(&["login", "--server", &server.url, "--no-browser"])
             .spawn()
             .unwrap(),
     )
@@ -72,7 +72,7 @@ async fn login_preserves_cli_sign_in_when_new_sign_in_fails() {
     let second = Server::start().await;
     let login = DeviceSigningIn::start(
         server
-            .cli(&["login", &second.url, "--no-browser", "--json"])
+            .cli(&["login", "--server", &second.url, "--no-browser", "--json"])
             .spawn()
             .unwrap(),
     )
@@ -92,7 +92,13 @@ async fn login_preserves_cli_sign_in_when_new_sign_in_fails() {
 #[tokio::test]
 async fn login_continues_when_browser_cannot_open() {
     let server = Server::start().await;
-    let login = DeviceSigningIn::start(server.cli(&["login", &server.url]).spawn().unwrap()).await;
+    let login = DeviceSigningIn::start(
+        server
+            .cli(&["login", "--server", &server.url])
+            .spawn()
+            .unwrap(),
+    )
+    .await;
     server.decide_device(&login, "confirm").await;
     let output = login.finish().await;
     assert_success(&output);
@@ -106,7 +112,7 @@ async fn login_opens_browser_unless_no_browser_is_given() {
     fs::write(&opener, "#!/bin/sh\nprintf '%s' \"$1\" > opened-url\n").unwrap();
     fs::set_permissions(&opener, fs::Permissions::from_mode(0o700)).unwrap();
     for no_browser in [false, true] {
-        let mut arguments = vec!["login", &server.url];
+        let mut arguments = vec!["login", "--server", &server.url];
         if no_browser {
             arguments.extend(["--no-browser", "--device"]);
         }
@@ -136,7 +142,7 @@ async fn login_completes_while_browser_launcher_waits() {
     fs::write(&opener, "#!/bin/sh\nexec /bin/sleep 5\n").unwrap();
     fs::set_permissions(&opener, fs::Permissions::from_mode(0o700)).unwrap();
     let child = server
-        .cli(&["login", &server.url])
+        .cli(&["login", "--server", &server.url])
         .env("BROWSER", &opener)
         .spawn()
         .unwrap();

@@ -34,5 +34,22 @@ async fn call_web_api_fails_with_not_found_when_path_is_unknown() {
             assert_eq!(response.json::<Value>().await.unwrap(), expected);
         }
     }
+    let oversized = server
+        .client
+        .post(format!("http://{}/unknown", server.address))
+        .body(vec![b'x'; 2 * 1024 * 1024 + 1])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(oversized.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(
+        oversized.headers()["content-type"],
+        "application/problem+json"
+    );
+    let oversized_body = oversized.json::<Value>().await.unwrap();
+    assert_eq!(oversized_body["type"], "about:blank");
+    assert_eq!(oversized_body["code"], "validation.payload_too_large");
+    assert_eq!(oversized_body["exit_code"], 2);
+    assert!(oversized_body["detail"].as_str().unwrap().contains("2 MiB"));
     server.stop().await;
 }

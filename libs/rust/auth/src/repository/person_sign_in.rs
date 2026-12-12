@@ -1,8 +1,9 @@
+use lorebay_core::CliSignInEndReason;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Expr, LockType};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
-    QueryFilter, QueryOrder, QuerySelect,
+    ActiveEnum as _, ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr,
+    DeriveActiveEnum, EntityTrait, EnumIter, QueryFilter, QueryOrder, QuerySelect,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -12,21 +13,80 @@ use crate::domain::stored::stored_time;
 use crate::entity::person_sign_in::{ActiveModel, Column, Entity, Model};
 use crate::entity::refresh_token_history;
 
+#[derive(Clone, Copy, Debug, DeriveActiveEnum, EnumIter, Eq, PartialEq)]
+#[sea_orm(rs_type = "String", db_type = "Text")]
+pub(crate) enum StoredCliSignInEndReason {
+    #[sea_orm(string_value = "expired")]
+    Expired,
+    #[sea_orm(string_value = "recovered")]
+    Recovered,
+    #[sea_orm(string_value = "refresh_reused")]
+    RefreshReused,
+    #[sea_orm(string_value = "removed")]
+    Removed,
+    #[sea_orm(string_value = "signed_out")]
+    SignedOut,
+    #[sea_orm(string_value = "signed_out_elsewhere")]
+    SignedOutElsewhere,
+    #[sea_orm(string_value = "unused")]
+    Unused,
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct PersonSignInRepository<'a, C> {
     pub connection: &'a C,
 }
 
+impl From<CliSignInEndReason> for StoredCliSignInEndReason {
+    fn from(reason: CliSignInEndReason) -> Self {
+        match reason {
+            CliSignInEndReason::Expired => Self::Expired,
+            CliSignInEndReason::Recovered => Self::Recovered,
+            CliSignInEndReason::RefreshReused => Self::RefreshReused,
+            CliSignInEndReason::Removed => Self::Removed,
+            CliSignInEndReason::SignedOut => Self::SignedOut,
+            CliSignInEndReason::SignedOutElsewhere => Self::SignedOutElsewhere,
+            CliSignInEndReason::Unused => Self::Unused,
+        }
+    }
+}
+
+impl From<StoredCliSignInEndReason> for CliSignInEndReason {
+    fn from(reason: StoredCliSignInEndReason) -> Self {
+        match reason {
+            StoredCliSignInEndReason::Expired => Self::Expired,
+            StoredCliSignInEndReason::Recovered => Self::Recovered,
+            StoredCliSignInEndReason::RefreshReused => Self::RefreshReused,
+            StoredCliSignInEndReason::Removed => Self::Removed,
+            StoredCliSignInEndReason::SignedOut => Self::SignedOut,
+            StoredCliSignInEndReason::SignedOutElsewhere => Self::SignedOutElsewhere,
+            StoredCliSignInEndReason::Unused => Self::Unused,
+        }
+    }
+}
+
 impl<C: ConnectionTrait> PersonSignInRepository<'_, C> {
     pub async fn lock_by_account_for_update(&self, account_id: Uuid) -> Result<Vec<Uuid>, DbErr> {
+        self.lock_by_account(account_id, LockType::Update).await
+    }
+
+    pub async fn lock_by_account_for_no_key_update(
+        &self,
+        account_id: Uuid,
+    ) -> Result<Vec<Uuid>, DbErr> {
+        self.lock_by_account(account_id, LockType::NoKeyUpdate)
+            .await
+    }
+
+    async fn lock_by_account(&self, account_id: Uuid, lock: LockType) -> Result<Vec<Uuid>, DbErr> {
         let query = Entity::find()
             .select_only()
             .column(Column::Id)
             .filter(Column::AccountId.eq(account_id))
             .order_by_asc(Column::Id);
         if self.connection.get_database_backend() == DbBackend::Postgres {
-            query.lock_exclusive()
+            query.lock(lock)
         } else {
             query
         }
@@ -109,16 +169,41 @@ impl<C: ConnectionTrait> PersonSignInRepository<'_, C> {
         Entity::update_many()
             .col_expr(Column::LastUsedAt, Expr::value(last_used_at))
             .filter(Column::Id.eq(id))
+            .filter(Column::EndedAt.is_null())
             .filter(Column::LastUsedAt.lt(last_used_at))
             .exec(self.connection)
             .await?;
         Ok(())
     }
 
-    pub async fn lock_for_update(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
+    pub async fn end_by_ids(
+        &self,
+        ids: &[Uuid],
+        ended_at: DateTimeWithTimeZone,
+        reason: CliSignInEndReason,
+    ) -> Result<Vec<Uuid>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let stored_reason = StoredCliSignInEndReason::from(reason).to_value();
+        let mut ended = Vec::new();
+        for chunk in ids.chunks(super::session::SESSION_ID_BATCH_SIZE) {
+            let rows = Entity::update_many()
+                .col_expr(Column::EndedAt, Expr::value(ended_at))
+                .col_expr(Column::EndReason, Expr::value(stored_reason.clone()))
+                .filter(Column::Id.is_in(chunk.iter().copied()))
+                .filter(Column::EndedAt.is_null())
+                .exec_with_returning(self.connection)
+                .await?;
+            ended.extend(rows.into_iter().map(|row| row.id));
+        }
+        Ok(ended)
+    }
+
+    pub async fn lock_for_no_key_update(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
         let query = Entity::find().filter(Column::Id.eq(id));
         if self.connection.get_database_backend() == DbBackend::Postgres {
-            query.lock_exclusive()
+            query.lock(LockType::NoKeyUpdate)
         } else {
             query
         }
@@ -131,6 +216,25 @@ impl<C: ConnectionTrait> PersonSignInRepository<'_, C> {
         tenant_id: Uuid,
         account_id: Option<Uuid>,
     ) -> Result<Vec<Model>, DbErr> {
+        self.lock_in_tenant(tenant_id, account_id, LockType::Update)
+            .await
+    }
+
+    pub async fn lock_in_tenant_for_no_key_update(
+        &self,
+        tenant_id: Uuid,
+        account_id: Option<Uuid>,
+    ) -> Result<Vec<Model>, DbErr> {
+        self.lock_in_tenant(tenant_id, account_id, LockType::NoKeyUpdate)
+            .await
+    }
+
+    async fn lock_in_tenant(
+        &self,
+        tenant_id: Uuid,
+        account_id: Option<Uuid>,
+        lock: LockType,
+    ) -> Result<Vec<Model>, DbErr> {
         let mut query = Entity::find()
             .filter(Column::TenantId.eq(tenant_id))
             .order_by_asc(Column::Id);
@@ -138,7 +242,7 @@ impl<C: ConnectionTrait> PersonSignInRepository<'_, C> {
             query = query.filter(Column::AccountId.eq(account_id));
         }
         if self.connection.get_database_backend() == DbBackend::Postgres {
-            query.lock_exclusive()
+            query.lock(lock)
         } else {
             query
         }
@@ -146,13 +250,13 @@ impl<C: ConnectionTrait> PersonSignInRepository<'_, C> {
         .await
     }
 
-    pub async fn lock_expired_for_update(
+    pub async fn lock_expired_in_tenant_for_no_key_update(
         &self,
         tenant_id: Uuid,
         ids: &[Uuid],
         expires_at: i64,
         last_used_before: i64,
-    ) -> Result<Vec<Uuid>, DbErr> {
+    ) -> Result<Vec<Model>, DbErr> {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
@@ -160,18 +264,16 @@ impl<C: ConnectionTrait> PersonSignInRepository<'_, C> {
         sorted.sort_unstable();
         sorted.dedup();
         let query = Entity::find()
-            .select_only()
-            .column(Column::Id)
             .filter(Column::Id.is_in(sorted))
             .filter(Column::TenantId.eq(tenant_id))
             .filter(expired_condition(expires_at, last_used_before)?)
             .order_by_asc(Column::Id);
         let query = if self.connection.get_database_backend() == DbBackend::Postgres {
-            query.lock_exclusive()
+            query.lock(LockType::NoKeyUpdate)
         } else {
             query
         };
-        query.into_tuple::<Uuid>().all(self.connection).await
+        query.all(self.connection).await
     }
 
     pub async fn lock_for_no_key_update_in(&self, ids: &[Uuid]) -> Result<Vec<Uuid>, DbErr> {
@@ -217,8 +319,15 @@ impl<C: ConnectionTrait> PersonSignInRepository<'_, C> {
     }
 }
 
+pub(crate) fn decode_end_reason(value: &str) -> Option<CliSignInEndReason> {
+    StoredCliSignInEndReason::try_from_value(&value.to_owned())
+        .ok()
+        .map(Into::into)
+}
+
 fn expired_condition(expires_at: i64, last_used_before: i64) -> Result<Condition, DbErr> {
     Ok(Condition::all()
+        .add(Column::EndedAt.is_null())
         .add(
             Condition::any()
                 .add(Column::ExpiresAt.lte(stored_time(expires_at)?))

@@ -117,9 +117,16 @@ pub fn caller_resolver(parts: &Parts, surface: Surface) -> Result<Arc<dyn Caller
 pub(crate) fn map_verification_refusal<T>(error: impl Into<LoginError>) -> Result<Option<T>> {
     match error.into() {
         LoginError::AccountDeleted => Err(CallerError::AccountDeleted.into()),
-        LoginError::CliSignInEnded { device, host } => {
-            Err(CallerError::CliSignInEnded { device, host }.into())
+        LoginError::CliSignInEnded {
+            device,
+            reason,
+            host,
+        } => Err(CallerError::CliSignInEnded {
+            device,
+            reason,
+            host,
         }
+        .into()),
         LoginError::SessionEnded => Err(CallerError::SessionEnded.into()),
         LoginError::Tenant(error) => Err(error.into()),
         LoginError::Unauthorized => Ok(None),

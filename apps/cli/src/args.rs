@@ -51,7 +51,10 @@ pub(crate) enum Command {
     },
     /// Sign in through a browser on this or another computer.
     Login {
-        #[arg(help = "Server host or one of its addresses, such as lorebay.example.com")]
+        #[arg(
+            long,
+            help = "Server host or one of its addresses, such as lorebay.example.com"
+        )]
         server: String,
         #[arg(long, help = "Print the sign-in URL instead of opening a browser")]
         no_browser: bool,

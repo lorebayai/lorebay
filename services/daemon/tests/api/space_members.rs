@@ -461,14 +461,8 @@ async fn list_space_members_omits_person_when_account_was_removed_from_users_fil
             json!([{"type":"human","username":"alice","role":"owner"}])
         );
     }
-    for tokens in [&bob, &agent] {
-        assert_problem(
-            list_response(&members_path(), &server, tokens, &[]).await,
-            StatusCode::UNAUTHORIZED,
-            "auth.unauthorized",
-        )
-        .await;
-    }
+    assert_member_list_unauthorized(&server, &bob, "cli_sign_in.ended").await;
+    assert_member_list_unauthorized(&server, &agent, "auth.unauthorized").await;
     assert_problem(
         mutation(&server, &owner, Method::POST, "bob", "viewer").await,
         StatusCode::CONFLICT,
@@ -477,7 +471,9 @@ async fn list_space_members_omits_person_when_account_was_removed_from_users_fil
     .await;
     let directory = server.stop().await;
     let server = Server::restart_with_users(directory, USERS).await;
-    let bob = login(&server, "bob").await;
+    let bob_restored = login(&server, "bob").await;
+    assert_member_list_unauthorized(&server, &bob, "cli_sign_in.ended").await;
+    let bob = bob_restored;
     assert_eq!(
         list(&server, &bob, &namespace_path("/spaces")).await,
         json!([])
@@ -487,6 +483,24 @@ async fn list_space_members_omits_person_when_account_was_removed_from_users_fil
     assert_target_role(&server, &owner, "alice", "owner").await;
     assert_hidden_space(&server, &bob).await;
     server.stop().await;
+}
+
+async fn assert_member_list_unauthorized(server: &Server, tokens: &Value, code: &str) {
+    let body = assert_problem(
+        list_response(&members_path(), server, tokens, &[]).await,
+        StatusCode::UNAUTHORIZED,
+        code,
+    )
+    .await;
+    assert_eq!(body["exit_code"], 3);
+    if code == "cli_sign_in.ended" {
+        assert!(
+            body["detail"]
+                .as_str()
+                .unwrap()
+                .contains("ended because you were removed from this org")
+        );
+    }
 }
 
 async fn assert_agent_refused(method: Method, bob_role: Option<&str>, role: &str) {

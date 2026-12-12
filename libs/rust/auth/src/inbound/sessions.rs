@@ -1,4 +1,5 @@
 use chrono::{DateTime, Utc};
+use lorebay_core::CliSignInEndReason;
 use sea_orm::{DatabaseTransaction, Set};
 use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
@@ -90,10 +91,7 @@ impl AccountInbound {
             history.delete_by_sessions(batch).await?;
         }
 
-        let cli_sign_ins = if matches!(
-            reason,
-            SessionsEnd::PasswordRecovered | SessionsEnd::SignedOutElsewhere
-        ) {
+        let cli_sign_ins = if let Some(cli_reason) = reason.cli_end_reason() {
             if account
                 .signed_out_before
                 .is_none_or(|cutoff| cutoff < ended_at)
@@ -105,9 +103,11 @@ impl AccountInbound {
             let ids = PersonSignInRepository::builder()
                 .connection(transaction)
                 .build()
-                .lock_by_account_for_update(account_id)
+                .lock_by_account_for_no_key_update(account_id)
                 .await?;
-            end_person_sign_ins(transaction, &ids).await?
+            let ended =
+                end_person_sign_ins(transaction, &ids, now.timestamp_millis(), cli_reason).await?;
+            u64::try_from(ended.len()).unwrap_or(u64::MAX)
         } else {
             0
         };
@@ -123,6 +123,14 @@ impl AccountInbound {
 }
 
 impl SessionsEnd {
+    const fn cli_end_reason(&self) -> Option<CliSignInEndReason> {
+        match self {
+            Self::PasswordRecovered => Some(CliSignInEndReason::Recovered),
+            Self::SignedOutElsewhere => Some(CliSignInEndReason::SignedOutElsewhere),
+            Self::IdentityUnlinked { .. } | Self::PasskeyRemoved | Self::PasswordChanged => None,
+        }
+    }
+
     fn session_filter(&self) -> (Option<&str>, &'static str) {
         match self {
             Self::IdentityUnlinked { provider } => (Some(provider), "identity_unlinked"),

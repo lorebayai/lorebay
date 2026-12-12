@@ -35,7 +35,7 @@ and create a space:
 ```bash
 install -m 0755 lorebay /usr/local/bin/
 cargo install --locked --git https://github.com/lorebayai/lorebay --tag v0.1.4 lorebay-cli
-lorebay login --device https://lorebay.example.com
+lorebay login --device --server https://lorebay.example.com
 lorebay space create --name Team --summary 'Team work'
 ```
 

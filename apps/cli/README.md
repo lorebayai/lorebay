@@ -17,7 +17,7 @@ The installed `lorebay` takes the arguments below in place of
 
 ```bash
 moon run apps/cli:format apps/cli:lint apps/cli:build apps/cli:integration
-cargo run -p lorebay-cli -- login https://lorebay.example.com/api --no-browser
+cargo run -p lorebay-cli -- login --server https://lorebay.example.com/api --no-browser
 cargo run -p lorebay-cli -- agent list --json
 cargo run -p lorebay-cli -- agent list --namespace team --after '<cursor>' --json
 cargo run -p lorebay-cli -- agent revoke 'Claude Code (home)' --yes
