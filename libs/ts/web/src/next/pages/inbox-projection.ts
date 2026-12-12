@@ -317,7 +317,7 @@ export function questionReceiptTrail(
     addressed &&
     row.space &&
     target?.kind === "task" &&
-    (!row.task || row.task.id === row.target.id) &&
+    (!row.task || row.task.task_id === row.target.id) &&
     focus?.navigation
       ? allowedRouteHref(
           base,

@@ -298,7 +298,7 @@ export async function readInboxTarget(namespace: string, row: InboxRequest) {
   const scope = { namespace, space: row.space.slug };
   if (target.kind === "task" || target.kind === "result") {
     const record = await call(getTask, { ...scope, task: target.id });
-    if (record.id !== target.id || record.space.id !== row.space.id)
+    if (record.task_id !== target.id || record.space.id !== row.space.id)
       invalidProjection();
     return { kind: "task" as const, key: record.key, title: record.title };
   }
@@ -337,7 +337,7 @@ export async function readInboxReview(
   ) {
     const task = await call(getTaskReview, { ...scope, task: target.id });
     if (
-      task.id !== target.id ||
+      task.task_id !== target.id ||
       task.space.id !== space.id ||
       task.result.version !== words.version
     )

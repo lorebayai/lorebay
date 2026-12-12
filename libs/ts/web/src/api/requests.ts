@@ -233,7 +233,7 @@ const row = ref.extend({
     title: z.string(),
     version: positive,
   }),
-  task: keyed.nullable(),
+  task: z.object({ task_id: z.string(), key: z.string() }).nullable(),
   asked_at: time,
   due: time.nullable(),
   blocking: z.boolean(),
