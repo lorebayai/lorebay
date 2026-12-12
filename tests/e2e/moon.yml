@@ -1,18 +1,13 @@
 language: "typescript"
 layer: "automation"
 
-fileGroups:
-  typescript:
-    - "/libs/ts/web/src/**/*"
-    - "/libs/ts/web/package.json"
-    - "/libs/ts/ui/src/**/*"
-    - "/libs/ts/ui/package.json"
+dependsOn: ["@lorebay/ui"]
 
 tasks:
   story-sweep:
     toolchains: ["javascript", "node", "typescript"]
     command: "playwright test --config stories.config.ts"
-    deps: ["libs/ts/ui:build-storybook", "libs/ts/web:build-storybook"]
+    deps: ["@lorebay/ui:build-storybook", "@lorebay/web:build-storybook"]
     options:
       # The installed browser sits outside moon's hash, so a cached pass proves nothing.
       cache: false
