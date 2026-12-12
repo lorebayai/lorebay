@@ -1,5 +1,5 @@
 import { mkdir, readFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { Org, Person, Target } from "../target";
@@ -34,16 +34,15 @@ export function addresses() {
     internal: at(1),
     render: at(2),
     webProcess: at(3),
-    webProcessPort: first + 3,
+    ports: [first, first + 1, first + 2, first + 3] as const,
   };
 }
 
 /** The builds `moon run tests/e2e:journeys` makes first. */
 export function builds() {
-  const target = resolve(root, process.env.CARGO_TARGET_DIR ?? "target");
   return {
-    lorebayd: join(target, "debug", "lorebayd"),
-    lorebay: join(target, "debug", "lorebay"),
+    lorebayd: join(root, "target", "debug", "lorebayd"),
+    lorebay: join(root, "target", "debug", "lorebay"),
     app: join(root, "apps", "app"),
   };
 }
@@ -62,7 +61,7 @@ function taken(error: unknown): boolean {
   return error instanceof Error && "code" in error && error.code === "EEXIST";
 }
 
-// Workers are separate processes, so a person is claimed by creating their folder, which only one worker can.
+// Workers are separate processes, so a person is claimed by creating their folder.
 async function claim(folder: string, username: string): Promise<boolean> {
   try {
     await mkdir(join(folder, "claims", username));
