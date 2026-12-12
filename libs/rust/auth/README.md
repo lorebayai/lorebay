@@ -30,11 +30,12 @@ outside bearer token. First use needs the earliest timed `amr` entry or
 root OAuth/metadata. Converted auth routes and `VerifiedCaller` answer contract
 problems without `data`. Web serves consent at `<web base>/oauth/authorize`.
 
-`create_setup_link` gives or renews a live link by org and address (72 hours
-by default) and records `CreateSetupLink`. Only new links return a code.
-`setup_link_address` builds the web URL. In one Core write entry, `create_org`
-creates the org with its creator as admin and owner of an optional first space.
-
+`create_setup_link` renews 72h org links, records `CreateSetupLink` and gives a
+code only for new links; `setup_link_address` builds their URL. `create_org`
+makes an org, admin and optional first space in one write. `add_org_person`
+adds or restores accounts as an admin. `invite_org_person` checks admin and
+policy under lock, adds existing accounts in all modes and provisions new ones
+without setup links (`closed` refuses); provider calls run outside transactions.
 `token_verifier(&Parts)` needs `Database`, `DatabaseConnection`, `Arc<Identity>`
 and `Arc<dyn Clock>`. It checks all three local token kinds and reports their
 audiences and bound tenant. `Identity` matches `identity.issuers` token issuer,
@@ -47,13 +48,12 @@ are Internal-only.
 
 `UsersFileAccounts` implements `AccountStore` for password checks only;
 `apply(&state, org_tenant_id)` syncs users via `UsersFileAccountMap`,
-creating account, map row, personal namespace (username slug), person and link
-in one write. First joins use the current profile as `member`; rejoins keep ID,
+creating account, map row, personal namespace, person and link in one write.
+First joins use the current profile as `member`; rejoins keep ID,
 name and first-added time, update username and restore no space roles; removal
 keeps account, personal namespace and link. Joins/rejoins take `FOR SHARE` on
 the account and removal takes `FOR KEY SHARE`, holding it and Core's tenant
 lock through `finish_write`.
-
 Callers carry their linked tenant person and a kind from account ownership.
 Account-bound calls take account and live-tenant key-share locks and a link
 share lock before credential locks and writes, including replay revocation.
@@ -88,8 +88,8 @@ tenant, resuming after the last finished one or restarting on a newer change.
 removes the person from each org, then deletes the Personal namespace and
 account, freeing the username and journaling both scope-key erasures.
 `delete_org_tenant` deletes the org, ends sign-ins and journals its scope-key
-erasure. Auth and OAuth check credentials before mapping typed tenant
-refusals to HTTP 404 `not_found.generic`.
+erasure. Auth and OAuth map typed tenant refusals to HTTP 404
+`not_found.generic` after checking credentials.
 
 ## Usage
 

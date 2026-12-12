@@ -71,6 +71,7 @@ pub struct ServerBuilder {
     users_file_accounts: Option<Arc<dyn UsersFileAccountMap>>,
     consumers: Vec<Arc<dyn ChangeConsumer>>,
     jobs: Vec<Arc<dyn Job>>,
+    initialize: Option<Initializer>,
     mcp_tools: Vec<McpTool>,
     mcp_server_name: String,
     migrations: HostMigrations,
@@ -118,6 +119,7 @@ impl Server {
             users_file_accounts: None,
             consumers: Vec::new(),
             jobs: Vec::new(),
+            initialize: None,
             mcp_tools: Vec::new(),
             mcp_server_name: DEFAULT_MCP_SERVER_NAME.to_owned(),
             migrations: HostMigrations::default(),
@@ -133,6 +135,16 @@ impl ServerBuilder {
     pub fn account_store(mut self, account_store: Arc<dyn AccountStore>) -> Self {
         self.custom_account_store = true;
         self.parts.insert(account_store);
+        self
+    }
+
+    /// Binds host adapters to opened state before either entry point serves requests.
+    /// A returned error refuses startup and closes the opened database.
+    pub fn initialize(
+        mut self,
+        initialize: impl FnOnce(&AppState) -> Result<()> + Send + Sync + 'static,
+    ) -> Self {
+        self.initialize = Some(Box::new(initialize));
         self
     }
 
@@ -454,6 +466,9 @@ impl ServerBuilder {
             }
             let state = AppState::new(&self.parts, &self.config)?;
             self.sync_users(&state).await?;
+            if let Some(initialize) = self.initialize.take() {
+                initialize(&state)?;
+            }
             Ok(state)
         }
         .await;
@@ -606,6 +621,8 @@ impl ServerBuilder {
         Ok(())
     }
 }
+
+type Initializer = Box<dyn FnOnce(&AppState) -> Result<()> + Send + Sync>;
 
 fn insert_sections(parts: &mut Parts, config: &ServerConfig) {
     parts.insert(config.identity.clone());
