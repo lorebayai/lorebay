@@ -1135,7 +1135,14 @@ async fn owned_tenant_and_person_noops_commit_empty_records_sqlite() {
 }
 
 #[tokio::test]
-async fn change_space_records_only_effective_changes_sqlite() {
+async fn change_space_records_only_effective_changes() {
+    with_postgres(async |fixture| {
+        fixture.space().await;
+        space_changes(fixture).await;
+        assert_agent_roster(fixture).await;
+        agent_controls::check(fixture).await.unwrap();
+    })
+    .await;
     with_sqlite(async |fixture, _| {
         fixture.space().await;
         space_changes(fixture).await;

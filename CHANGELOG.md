@@ -548,6 +548,10 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Fixed
 
+- Pending agent joins remain decidable when their sponsor becomes a Viewer;
+  departure still withdraws taskless knowledge requests. Oversized session
+  keys on ordinary MCP tools return a validation refusal, and concurrent
+  agent controls preserve the deleted-account refusal.
 - Task titles, results, checkpoints, keywords and state reasons; task,
   Knowledge, request, waiting-request and space-file filters; space names
   and summaries; agent file names, descriptions and the `text` field; and

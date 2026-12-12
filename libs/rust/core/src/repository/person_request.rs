@@ -120,6 +120,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
                     .add(Column::Id.in_subquery(joins))
                     .add(
                         Condition::all()
+                            .add(Column::Kind.ne("agent_join"))
                             .add(Column::RequesterAgentId.is_in(agents.iter().copied()))
                             .add(Column::SpaceId.is_in(spaces.iter().copied())),
                     ),

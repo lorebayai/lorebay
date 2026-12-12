@@ -1,8 +1,10 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use lorebay_core::{
-    Caller, CreatedTask, NewKnowledgeEntry, NewSpace, PersonRequestContent, PersonRequestSource,
-    PersonRequestStatus, TaskState, create_knowledge_entry, create_space_as_owner, create_task,
-    plan_task, read_person_request_by_id, remove_agent, submit_person_request,
+    AgentIdentity, Caller, CreatedTask, NewKnowledgeEntry, NewSpace, PersonDetails,
+    PersonRequestContent, PersonRequestSource, PersonRequestStatus, SpaceChanges, SpaceRole,
+    TaskState, TenantKind, add_person, add_space_member, change_space, change_space_member_role,
+    create_knowledge_entry, create_space_as_owner, create_task, decide_agent_join, plan_task,
+    read_agent_admissions, read_person_request_by_id, remove_agent, submit_person_request,
 };
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
@@ -140,6 +142,7 @@ pub(super) async fn check(fixture: &Fixture) -> Result<()> {
         serde_json::to_value(again.effects)?,
         serde_json::json!({"spaces":0,"working_tasks":0,"planned_assignments":0,"requests":0})
     );
+    pending_join_survives_demotion(fixture, &peer).await?;
     Ok(())
 }
 
@@ -181,4 +184,99 @@ async fn held_plan(fixture: &Fixture) -> Result<CreatedTask> {
         )
         .await?;
     Ok(planned)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one demotion preserves pending admission while withdrawing taskless work"
+)]
+async fn pending_join_survives_demotion(fixture: &Fixture, peer: &Caller) -> Result<()> {
+    let state = &fixture.state;
+    let bob = Caller {
+        person_id: Uuid::now_v7().to_string(),
+        ..fixture.person.clone()
+    };
+    state
+        .run_write(async |write| {
+            add_person(
+                write,
+                &bob.tenant_id,
+                TenantKind::Org,
+                &bob.person_id,
+                PersonDetails::new("bob".into(), "Bob".into())?,
+            )
+            .await
+        })
+        .await?;
+    add_space_member(state, &fixture.person, SPACE, "bob", SpaceRole::Contributor).await?;
+    change_space_member_role(state, &fixture.person, SPACE, "bob", SpaceRole::Owner).await?;
+    state
+        .run_write(async |write| {
+            change_space(
+                write,
+                &fixture.person,
+                SPACE,
+                SpaceChanges::new(None, None, None, Some(true), None)?,
+            )
+            .await
+        })
+        .await?;
+    let pending = Caller {
+        agent: Some(AgentIdentity {
+            id: Uuid::now_v7().to_string(),
+            name: "Pending joiner".into(),
+        }),
+        ..fixture.agent.clone()
+    };
+    fixture.join_agent(&pending, SPACE).await;
+    let admission = read_agent_admissions(state, &fixture.person, pending.agent()?)
+        .await?
+        .remove(0);
+    assert_eq!(admission.state, "pending");
+    let request = admission.request.context("pending join request")?;
+    let taskless = state
+        .run_write(async |write| {
+            submit_person_request(
+                write,
+                peer,
+                PersonRequestSource::Space(SPACE),
+                PersonRequestContent::Create(NewKnowledgeEntry::new(
+                    "demotion-guide".into(),
+                    None,
+                    "Summary".into(),
+                    "Content".into(),
+                )?),
+            )
+            .await
+        })
+        .await?;
+    change_space_member_role(state, &bob, SPACE, "alice", SpaceRole::Viewer).await?;
+    let (parent, _) = read_person_request_by_id(state, &bob, &request).await?;
+    assert_eq!(parent.details.status, PersonRequestStatus::Pending);
+    let approved = decide_agent_join(state, &bob, &request, true).await?;
+    assert_eq!(approved.state, "active");
+    let (withdrawn, _) =
+        read_person_request_by_id(state, &bob, &taskless.person_request.details.id).await?;
+    assert_eq!(withdrawn.details.status, PersonRequestStatus::Withdrawn);
+    assert_eq!(
+        withdrawn.details.cause.as_deref(),
+        Some("sponsor_role_changed")
+    );
+    state
+        .run_write(async |write| {
+            create_knowledge_entry(
+                write,
+                &bob,
+                SPACE,
+                NewKnowledgeEntry::new(
+                    "demotion-guide".into(),
+                    None,
+                    "Released".into(),
+                    "Body".into(),
+                )?,
+            )
+            .await
+        })
+        .await?;
+    Ok(())
 }

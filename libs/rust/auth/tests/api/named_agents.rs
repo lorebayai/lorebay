@@ -1452,6 +1452,12 @@ async fn named_and_connection_departure(
         start(auth, token(&alternate)?, "").await?["agent"]["id"],
         second["join"]["agent"]["id"]
     );
+    lorebay_auth::delete_account(auth, super::helpers::token_sub(person)?).await?;
+    let refused = lorebay_auth::disconnect_agent(auth, &caller, &id, true)
+        .await
+        .err()
+        .context("deleted account must refuse graph control")?;
+    assert_eq!(refused.code(), "caller.account_deleted");
     Ok(())
 }
 

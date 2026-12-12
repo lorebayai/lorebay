@@ -282,6 +282,9 @@ impl From<CallerError> for AuthProblem {
                     .build()
                     .into()
             }
+            CallerError::InvalidSession => {
+                field_problem("session_id", "too_long", error.to_string()).into()
+            }
             CallerError::AccountDeleted => account_deleted().into(),
             CallerError::CliSignInEnded { .. } => Problem::builder()
                 .code(CLI_SIGN_IN_ENDED)

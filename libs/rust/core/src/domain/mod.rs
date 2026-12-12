@@ -75,6 +75,8 @@ pub enum CallerError {
         reason: CliSignInEndReason,
         host: String,
     },
+    #[error("A session key must be at most 256 UTF-8 bytes.")]
+    InvalidSession,
     #[error("A person is required")]
     PersonRequired,
     /// The caller policy's or Entitlements' refusal.
@@ -109,6 +111,7 @@ impl CallerError {
             Self::AgentSignInEnded { .. } => "agent_sign_in.ended",
             Self::CliSignInEnded { .. } => CLI_SIGN_IN_ENDED_CODE,
             Self::PersonRequired => "caller.person_only",
+            Self::InvalidSession => "validation.failed",
             Self::Refused(refusal) => refusal.code,
             Self::SessionEnded => SESSION_ENDED_CODE,
         }

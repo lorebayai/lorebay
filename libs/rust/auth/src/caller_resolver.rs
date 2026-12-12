@@ -317,6 +317,7 @@ impl CallerResolver for SignInResolver {
             .await
             .map_err(|error| match error {
                 crate::NamedAgentError::NotFound => anyhow::Error::from(CallerError::AgentNotFound),
+                crate::NamedAgentError::InvalidSession => CallerError::InvalidSession.into(),
                 crate::NamedAgentError::Caller(error) => error.into(),
                 error => error.into(),
             })?;

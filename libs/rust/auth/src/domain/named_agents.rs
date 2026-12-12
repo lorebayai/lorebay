@@ -68,6 +68,7 @@ impl From<AccessError> for NamedAgentError {
     fn from(error: AccessError) -> Self {
         match error {
             AccessError::Tenant(lorebay_core::TenantError::NotFound) => Self::NotFound,
+            AccessError::AccountDeleted => Self::Caller(CallerError::AccountDeleted),
             other => Self::Internal(other.into()),
         }
     }

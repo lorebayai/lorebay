@@ -247,6 +247,32 @@ async fn assert_multi_agent_selection(
         .await["code"],
         "agent.not_named"
     );
+    let refused = call_error(
+        server,
+        agent,
+        "list_spaces",
+        json!({"agent_id":joined["agent"]["id"],"session_id":"é".repeat(129)}),
+    )
+    .await;
+    assert_eq!(refused["code"], "validation.failed");
+    assert_eq!(
+        refused["message"],
+        "A session key must be at most 256 UTF-8 bytes."
+    );
+    let response = request(
+        server,
+        agent,
+        Method::GET,
+        &namespace_path(&format!("/session-start?session_id={}", "x".repeat(257))),
+        Value::Null,
+    )
+    .await;
+    assert_problem(
+        response,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
     let selected = call(
         server,
         agent,

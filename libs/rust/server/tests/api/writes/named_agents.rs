@@ -314,6 +314,57 @@ async fn required_approvals(
         200,
     )
     .await;
+    *policy.join.lock().unwrap() = None;
+    json_call(
+        public,
+        ("POST", &format!("{path}/members")),
+        alice,
+        json!({"person":"bob","role":"contributor"}),
+        201,
+    )
+    .await;
+    json_call(
+        public,
+        ("PATCH", &format!("{path}/members/bob")),
+        alice,
+        json!({"role":"owner"}),
+        200,
+    )
+    .await;
+    let pending_tool = connection(addresses, alice, prompt, "Demoted sponsor tool").await;
+    let pending = join(public, &pending_tool, prompt, "Pending after demotion", 202).await;
+    let request = pending["admission"]["request"].as_str().unwrap();
+    let internal_path = path.strip_prefix("/api").unwrap();
+    json_call(
+        internal,
+        ("PATCH", &format!("{internal_path}/members/alice")),
+        &bob_browser,
+        json!({"role":"viewer"}),
+        200,
+    )
+    .await;
+    let readable = json_call(
+        internal,
+        ("GET", &format!("{internal_path}/requests/{request}")),
+        &bob_browser,
+        Value::Null,
+        200,
+    )
+    .await;
+    assert_eq!(readable["status"], "pending");
+    let decision = format!(
+        "/v1/namespaces/team/agents/{}/ok",
+        pending["agent"]["id"].as_str().unwrap()
+    );
+    let approved = json_call(
+        internal,
+        ("POST", &decision),
+        &bob_browser,
+        json!({"space":prompt["space"]["id"]}),
+        200,
+    )
+    .await;
+    assert_eq!(approved["state"], "active");
 }
 
 async fn browser_session(internal: SocketAddr, username: &str) -> String {

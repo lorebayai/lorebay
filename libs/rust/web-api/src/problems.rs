@@ -179,6 +179,9 @@ impl IntoResponse for ApiProblem {
 impl From<CallerError> for ApiProblem {
     fn from(error: CallerError) -> Self {
         match error {
+            CallerError::InvalidSession => {
+                Self::invalid("session_id", "too_long", error.to_string())
+            }
             CallerError::AccountDeleted => Self::new(CALLER_ACCOUNT_DELETED, error.to_string()),
             CallerError::AgentNotFound => {
                 Self::new(lorebay_http::NOT_FOUND_GENERIC, error.to_string())
