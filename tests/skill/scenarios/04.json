@@ -104,7 +104,8 @@
       "action": {
         "cli": ["request", "show", "{request}", "--space", "{space}"],
         "save": {
-          "revision": ["revision"]
+          "revision": ["proposals", 0, "revision"],
+          "proposal_id": ["proposals", 0, "id"]
         }
       },
       "expect": []
@@ -114,14 +115,14 @@
         "cli": [
           "request",
           "approve",
-          "{request}",
+          "{proposal_id}",
           "--space",
           "{space}",
           "--revision",
           "{revision}"
         ],
         "save": {
-          "entry": ["target", "key"]
+          "entry": ["proposals", 0, "target", "key"]
         }
       },
       "expect": []
@@ -160,7 +161,7 @@
           "label": "approved request is visible",
           "query": {
             "cli": ["request", "show", "{request}", "--space", "{space}"],
-            "path": ["status"]
+            "path": ["proposals", 0, "status"]
           },
           "op": "equals",
           "value": "approved"

@@ -6,19 +6,20 @@ use tokio::time::timeout;
 
 use super::{Server, WAIT};
 
-pub fn assert_cancelled(output: &Output, mode: &str, target: &str) {
+pub fn assert_cancelled(output: &Output, mode: &str) {
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
     let stderr = String::from_utf8(output.stderr.clone()).unwrap();
-    assert!(stderr.starts_with("Delete "));
-    assert!(stderr.contains(target));
-    assert!(stderr.contains("? [y/N]\n"));
-    assert_eq!(stderr.lines().count(), 2);
+    assert_eq!(stderr.lines().count(), 1);
     if mode == "json" {
-        let error: Value = serde_json::from_str(stderr.lines().last().unwrap()).unwrap();
+        let error: Value = serde_json::from_str(&stderr).unwrap();
         assert_eq!(error["code"], "cli.cancelled");
+        assert_eq!(
+            error["detail"],
+            "This needs confirming. Run it again with --yes."
+        );
     } else {
-        assert!(stderr.ends_with("Operation cancelled.\n"));
+        assert!(stderr.ends_with("This needs confirming. Run it again with --yes.\n"));
     }
 }
 

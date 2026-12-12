@@ -22,7 +22,6 @@ pub(crate) const REQUEST_GROUP: &str = "request";
 pub(crate) const GRANT_TYPE: &str = "grant_type";
 pub(crate) const IDEMPOTENCY_KEY: &str = "Idempotency-Key";
 pub(crate) const INVALID_GRANT: &str = "invalid_grant";
-pub(crate) const LOGIN_HINT: &str = "Run `lorebay login` again.";
 pub(crate) const LOGIN_REQUIRED_EXIT: u8 = 3;
 pub(crate) const REFRESH_TOKEN: &str = "refresh_token";
 pub(crate) const RESOURCE: &str = "resource";

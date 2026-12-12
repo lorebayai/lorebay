@@ -165,7 +165,7 @@ impl Store {
         self.read_saved()?.ok_or_else(|| {
             Failure::local(
                 CLI_CREDENTIALS,
-                "Could not decode credentials.json; run `lorebay login` again.",
+                "Could not decode credentials.json; run `lorebay login --server <server>` again.",
             )
         })
     }

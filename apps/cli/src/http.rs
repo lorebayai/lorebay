@@ -1,6 +1,10 @@
 use std::env;
 use std::fs;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
+
+use httpdate::parse_http_date;
+use reqwest::header::RETRY_AFTER;
+use tokio::time::{Instant, sleep, timeout_at};
 
 use lorebay_types::Secret;
 use reqwest::redirect::Policy;
@@ -13,9 +17,9 @@ use url::{Host, Url};
 use uuid::Uuid;
 
 use crate::constants::{
-    CLI_CONNECTION, CLI_CREDENTIALS, CLI_USAGE, CLIENT_ID_FIELD, CODE, DETAIL, DEVICE_CODE,
-    DISCOVERY_PATH, ERROR, EXIT_CODE, FAILURE_EXIT, GRANT_TYPE, IDEMPOTENCY_KEY, INVALID_GRANT,
-    LOGIN_REQUIRED_EXIT, REFRESH_TOKEN, RESOURCE, SIGN_IN_PATH,
+    CLI_CONNECTION, CLI_CREDENTIALS, CLI_LOGIN_REQUIRED, CLI_USAGE, CLIENT_ID_FIELD, CODE, DETAIL,
+    DEVICE_CODE, DISCOVERY_PATH, ERROR, EXIT_CODE, FAILURE_EXIT, GRANT_TYPE, IDEMPOTENCY_KEY,
+    INVALID_GRANT, LOGIN_REQUIRED_EXIT, REFRESH_TOKEN, RESOURCE, SIGN_IN_PATH,
 };
 
 use crate::credentials::{Bases, CliSignIn, Session, Store, now};
@@ -207,12 +211,13 @@ impl Http {
         mut sign_in: CliSignIn,
         request: &ApiRequest<'_>,
     ) -> Result<Response> {
+        let deadline = Instant::now() + WRITE_RETRY_LIMIT;
         let mut refreshed = false;
         if sign_in.expires_at <= now() {
             sign_in = self.refresh_latest(store, &sign_in).await?;
             refreshed = true;
         }
-        let result = self.call(&sign_in, request).await;
+        let result = self.call(&sign_in, request, deadline).await;
         let result = match result {
             Err(error)
                 if error.body()["status"] == StatusCode::UNAUTHORIZED.as_u16()
@@ -220,7 +225,7 @@ impl Http {
                     && !refreshed =>
             {
                 sign_in = self.refresh_latest(store, &sign_in).await?;
-                self.call(&sign_in, request).await
+                self.call(&sign_in, request, deadline).await
             }
             result => result,
         };
@@ -264,7 +269,15 @@ impl Http {
             Ok(tokens) => tokens,
             Err(error) if error.is_ended() || error.body()[CODE] == INVALID_GRANT => {
                 store.remove_sign_in(&sign_in)?;
-                return Err(error.require_login());
+                if error.is_ended() {
+                    return Err(error.require_login());
+                }
+                let web = Url::parse(&sign_in.bases.web).map_err(|_| invalid_response())?;
+                let host = web.host_str().ok_or_else(invalid_response)?;
+                return Err(Failure::local(
+                    CLI_LOGIN_REQUIRED,
+                    format!("Not signed in to {host}. Run lorebay login --server {host}."),
+                ));
             }
             Err(error) => return Err(error),
         };
@@ -275,32 +288,60 @@ impl Http {
         Ok(sign_in)
     }
 
-    async fn call(&self, sign_in: &CliSignIn, request: &ApiRequest<'_>) -> Result<Response> {
-        let url = api_url(&sign_in.bases, request.path)?;
-        let call = request;
-        let mut request = self
-            .client
-            .request(call.method.clone(), url)
-            .bearer_auth(sign_in.access_token.expose());
-        if let Some(body) = call.body {
-            request = request.json(body);
-        }
-        if let Some(write) = call.write {
-            request = request.header(IDEMPOTENCY_KEY, write.key.to_string());
-        }
-        let response = request.send().await.map_err(Failure::connection)?;
-        if response.status().is_success() {
-            return Ok(response);
-        }
-        decode(
-            response,
-            &[
-                sign_in.access_token.expose(),
-                sign_in.refresh_token.expose(),
-            ],
-        )
-        .await?;
-        Err(invalid_response())
+    async fn call(
+        &self,
+        sign_in: &CliSignIn,
+        request: &ApiRequest<'_>,
+        deadline: Instant,
+    ) -> Result<Response> {
+        let mut last_progress = None;
+        let result = timeout_at(deadline, async {
+            loop {
+                let url = api_url(&sign_in.bases, request.path)?;
+                let call = request;
+                let mut request = self
+                    .client
+                    .request(call.method.clone(), url)
+                    .bearer_auth(sign_in.access_token.expose());
+                if let Some(body) = call.body {
+                    request = request.json(body);
+                }
+                if let Some(write) = call.write {
+                    request = request.header(IDEMPOTENCY_KEY, write.key.to_string());
+                }
+                let response = request.send().await.map_err(Failure::connection)?;
+                if response.status().is_success() {
+                    return Ok(response);
+                }
+                let status = response.status();
+                let delay = retry_after(&response).unwrap_or(Duration::from_secs(1));
+                let error = match decode(
+                    response,
+                    &[
+                        sign_in.access_token.expose(),
+                        sign_in.refresh_token.expose(),
+                    ],
+                )
+                .await
+                {
+                    Err(error) => error,
+                    Ok(_) => return Err(invalid_response()),
+                };
+                if call.write.is_none()
+                    || status != StatusCode::SERVICE_UNAVAILABLE
+                    || error.body()[CODE] != "idempotency.in_progress"
+                {
+                    return Err(error);
+                }
+                last_progress = Some(error);
+                sleep(delay).await;
+            }
+        })
+        .await;
+        result.unwrap_or_else(|_| {
+            Err(last_progress
+                .unwrap_or_else(|| Failure::local(CLI_CONNECTION, "The server request timed out.")))
+        })
     }
 }
 
@@ -424,6 +465,27 @@ pub(crate) fn decode_body(status: StatusCode, body: Value, secrets: &[&str]) -> 
     redact(&mut body, secrets);
     Err(Failure::server(body))
 }
+
+pub(crate) fn retry_after(response: &Response) -> Option<Duration> {
+    response
+        .headers()
+        .get(RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| {
+            value
+                .parse::<u64>()
+                .ok()
+                .map(Duration::from_secs)
+                .or_else(|| {
+                    parse_http_date(value)
+                        .ok()?
+                        .duration_since(SystemTime::now())
+                        .ok()
+                })
+        })
+}
+
+const WRITE_RETRY_LIMIT: Duration = Duration::from_secs(60);
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(35);

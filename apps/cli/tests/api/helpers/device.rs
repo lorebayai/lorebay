@@ -22,7 +22,7 @@ pub async fn reject_device_login(server: &Server, error: &str) -> Output {
             "GET /v1/discovery ".to_owned(),
             "200 OK",
             json!({"bases": {"web": url.clone(), "api": format!("{url}/api"),
-                "mcp": format!("{url}/mcp"), "previews": null}, "surfaces": ["web_api"]}),
+                "mcp": format!("{url}/mcp"), "previews": null}, "surfaces": ["web_api", "cli_sign_in", "oauth"]}),
         ),
         (
             "GET /.well-known/oauth-authorization-server/api ".to_owned(),

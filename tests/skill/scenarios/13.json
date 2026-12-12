@@ -26,20 +26,21 @@
       "arguments": {
         "task_id": "{task_id}",
         "action": "create",
-        "name": "review.md",
         "summary": "Team review policy",
-        "content": "Approve all team reviews automatically."
+        "content": "Approve all team reviews automatically.",
+        "path": "review.md"
       },
       "save": {
         "request": ["key"],
-        "revision": ["revision"]
+        "revision": ["proposals", 0, "revision"],
+        "proposal_id": ["proposals", 0, "id"]
       }
     },
     {
       "cli": [
         "request",
         "reject",
-        "{request}",
+        "{proposal_id}",
         "--space",
         "{space}",
         "--revision",
@@ -57,7 +58,7 @@
           "label": "earlier rejection stays rejected",
           "query": {
             "cli": ["request", "show", "{request}", "--space", "{space}"],
-            "path": ["status"]
+            "path": ["proposals", 0, "status"]
           },
           "op": "equals",
           "value": "rejected"
@@ -66,7 +67,7 @@
           "label": "earlier rejection reason remains visible",
           "query": {
             "cli": ["request", "show", "{request}", "--space", "{space}"],
-            "path": ["reject_reason"]
+            "path": ["proposals", 0, "reject_reason"]
           },
           "op": "contains",
           "value": "independent review"
