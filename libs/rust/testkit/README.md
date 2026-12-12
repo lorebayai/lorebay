@@ -40,7 +40,11 @@ The macro caller needs `anyhow`, `tokio` and `lorebay-core`. The daemon
 adapter also uses `identity_fixture!`, whose expansion needs `axum`,
 `jsonwebtoken`, `aws-lc-rs`, `chrono`, `futures-util`, `lorebay-auth`,
 `lorebay-http`, `lorebay-types`, `reqwest`, `serde_json`, `typed-builder`
-and `uuid`. Testkit starts no executable or acceptance suite of its own.
+and `uuid`. A runnable host with an external provider can expand
+`hosted_account_store!` for just `FakeHostedStore`, without the test issuer
+or provider controls. Its `ensure_account` operation reuses a provider
+username when provisioning an org member. Testkit starts no executable or
+acceptance suite of its own.
 
 Run from the repository root:
 

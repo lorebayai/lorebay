@@ -2766,6 +2766,9 @@ async fn list_namespaces_orders_pages_and_counts_own_active_links() -> Result<()
             &org_a.tenant.id,
         )
         .await?;
+        harness
+            .apply_users(org_z, "org-z", &["bob", "carol"])
+            .await?;
         assert_admin_adds_independent_person(&harness, &auth_z, &org_a, token(&alice_browser)?)
             .await
     })
@@ -2800,7 +2803,7 @@ async fn assert_admin_adds_independent_person(
     let caller = token_caller(auth, browser, &org.tenant.slug).await?;
     let alice = account_id_of(harness, "alice").await?;
     let bob = account_id_of(harness, "bob").await?;
-    let personal = harness.personal_tenant("alice").await?;
+    let carol = account_id_of(harness, "carol").await?;
     let join = OrgPersonJoin::builder()
         .tenant_id(Uuid::parse_str(&org.tenant.id)?)
         .actor_account_id(alice)
@@ -2813,37 +2816,12 @@ async fn assert_admin_adds_independent_person(
     harness.take_records();
     let added = add_org_person(auth, join.clone()).await?;
     assert_ne!(added.id, caller.person_id);
-    let commits = harness.take_records();
-    assert_eq!(commits.len(), 1);
-    assert_eq!(commits[0].len(), 1);
-    assert_eq!(commits[0][0].operation, WriteOperation::AddPerson);
-    let recorded = commits[0][0].caller.as_ref().context("AddPerson actor")?;
-    assert_eq!(recorded.person_id, caller.person_id);
-    assert_eq!(recorded.tenant_id, org.tenant.id);
+    assert_single_org_add(harness, &caller);
     assert!(matches!(
         add_org_person(auth, join.clone()).await,
         Err(AddOrgPersonError::AlreadyMember)
     ));
-    let personal_join = OrgPersonJoin {
-        tenant_id: Uuid::parse_str(&personal.id)?,
-        ..join
-    };
-    assert!(matches!(
-        add_org_person(auth, personal_join).await,
-        Err(AddOrgPersonError::PersonalNamespace { .. })
-    ));
-    let people = response_json(
-        auth_request(
-            auth,
-            Method::GET,
-            &format!("/namespaces/{}/people", org.tenant.slug),
-            Value::Null,
-            Some(browser),
-        )
-        .await?,
-        StatusCode::OK,
-    )
-    .await?;
+    let people = org_people(auth, browser, &org.tenant.slug).await?;
     assert!(
         people["items"]
             .as_array()
@@ -2851,6 +2829,150 @@ async fn assert_admin_adds_independent_person(
             .iter()
             .any(|person| person["id"] == added.id && person["username"] == "bob")
     );
+    assert_org_member_cannot_add(auth, &org.tenant.slug, &join, carol).await?;
+    assert_personal_join_refusals(harness, auth, browser, &join).await?;
+    assert_org_restore(harness, auth, browser, &join, &added).await
+}
+
+fn assert_single_org_add(harness: &AuthHarness, caller: &Caller) {
+    let commits = harness.take_records();
+    assert_eq!(commits.len(), 1);
+    assert_eq!(commits[0].len(), 1);
+    assert_eq!(commits[0][0].operation, WriteOperation::AddPerson);
+    assert_eq!(commits[0][0].caller.as_ref(), Some(caller));
+}
+
+async fn org_people(auth: &AuthState, browser: &str, slug: &str) -> Result<Value> {
+    response_json(
+        auth_request(
+            auth,
+            Method::GET,
+            &format!("/namespaces/{slug}/people"),
+            Value::Null,
+            Some(browser),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await
+}
+
+async fn assert_org_member_cannot_add(
+    auth: &AuthState,
+    slug: &str,
+    join: &OrgPersonJoin,
+    target: Uuid,
+) -> Result<()> {
+    let bob = create_browser_session(auth, "bob").await?;
+    let caller = token_caller(auth, token(&bob)?, slug).await?;
+    assert_eq!(caller.org_role, Some(OrgRole::Member));
+    let before = org_people(auth, token(&bob)?, slug).await?;
+    let member_join = OrgPersonJoin {
+        actor_account_id: join.target_account_id,
+        target_account_id: target,
+        username: "carol".into(),
+        name: "Carol".into(),
+        caller,
+        ..join.clone()
+    };
+    assert!(matches!(
+        add_org_person(auth, member_join).await,
+        Err(AddOrgPersonError::RoleNotAllowed { .. })
+    ));
+    assert_eq!(org_people(auth, token(&bob)?, slug).await?, before);
+    Ok(())
+}
+
+async fn assert_personal_join_refusals(
+    harness: &AuthHarness,
+    auth: &AuthState,
+    browser: &str,
+    join: &OrgPersonJoin,
+) -> Result<()> {
+    let personal = harness.personal_tenant("alice").await?;
+    let own = OrgPersonJoin {
+        tenant_id: Uuid::parse_str(&personal.id)?,
+        caller: token_caller(auth, browser, &personal.slug).await?,
+        ..join.clone()
+    };
+    assert!(matches!(
+        add_org_person(auth, own).await,
+        Err(AddOrgPersonError::PersonalNamespace { .. })
+    ));
+    let foreign = harness.personal_tenant("bob").await?;
+    let foreign_join = OrgPersonJoin {
+        tenant_id: Uuid::parse_str(&foreign.id)?,
+        ..join.clone()
+    };
+    assert!(
+        matches!(
+            add_org_person(auth, foreign_join).await,
+            Err(AddOrgPersonError::NotFound)
+        ),
+        "foreign Personal namespace must not reveal its kind or name"
+    );
+    Ok(())
+}
+
+async fn assert_org_restore(
+    harness: &AuthHarness,
+    auth: &AuthState,
+    browser: &str,
+    join: &OrgPersonJoin,
+    added: &Person,
+) -> Result<()> {
+    response_json(
+        auth_request(
+            auth,
+            Method::DELETE,
+            &format!("/namespaces/org-a/people/{}", added.id),
+            Value::Null,
+            Some(browser),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    harness.take_records();
+    let returning = OrgPersonJoin {
+        name: "Bob Returned".into(),
+        role: OrgRole::Admin,
+        ..join.clone()
+    };
+    let restored = add_org_person(auth, returning).await?;
+    assert_eq!(restored.id, added.id);
+    assert_eq!(restored.name, added.name);
+    assert_eq!(restored.created_at, added.created_at);
+    assert_eq!(restored.removed_at, None);
+    assert_single_org_add(harness, &join.caller);
+    let people = org_people(auth, browser, "org-a").await?;
+    let bob = people["items"]
+        .as_array()
+        .context("org people")?
+        .iter()
+        .find(|person| person["id"] == added.id)
+        .context("restored Bob")?;
+    assert_eq!(bob["username"], "bob");
+    let session = create_browser_session(auth, "bob").await?;
+    let namespaces = response_json(
+        auth_request(
+            auth,
+            Method::GET,
+            "/namespaces",
+            Value::Null,
+            Some(token(&session)?),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    let org = namespaces["items"]
+        .as_array()
+        .context("namespaces")?
+        .iter()
+        .find(|item| item["id"] == join.tenant_id.to_string())
+        .context("restored org membership")?;
+    assert_eq!(org["role"], "admin");
     Ok(())
 }
 

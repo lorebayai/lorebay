@@ -83,6 +83,7 @@ impl From<AccessError> for AddOrgPersonError {
 }
 
 /// Adds an existing account to an org as its active admin, restoring a removed link when present.
+/// Restoration keeps the person ID, name and creation time, and applies the requested role.
 /// The person and account link commit together, with the admin as the AddPerson caller.
 pub async fn add_org_person(
     state: &AuthState,
@@ -118,9 +119,6 @@ async fn add_in(write: &mut Write<'_>, join: &OrgPersonJoin) -> Result<Person, A
     }
     let tenant_id = join.tenant_id.to_string();
     let tenant = lock_tenant_for_person_change(write.transaction(), &tenant_id).await?;
-    if tenant_kind(write.transaction(), &tenant_id).await? == TenantKind::Personal {
-        return Err(AddOrgPersonError::PersonalNamespace { name: tenant.name });
-    }
     let links = AccountPersonRepository {
         connection: write.transaction(),
     };
@@ -136,10 +134,13 @@ async fn add_in(write: &mut Write<'_>, join: &OrgPersonJoin) -> Result<Person, A
     .await?
     .filter(|person| person.removed_at.is_none())
     .ok_or(AddOrgPersonError::NotFound)?;
-    if join.caller.tenant_id != tenant_id
-        || join.caller.person_id() != person.id
-        || join.caller.tenant_kind != TenantKind::Org
-    {
+    if join.caller.tenant_id != tenant_id || join.caller.person_id() != person.id {
+        return Err(AddOrgPersonError::NotFound);
+    }
+    if tenant_kind(write.transaction(), &tenant_id).await? == TenantKind::Personal {
+        return Err(AddOrgPersonError::PersonalNamespace { name: tenant.name });
+    }
+    if join.caller.tenant_kind != TenantKind::Org {
         return Err(AddOrgPersonError::NotFound);
     }
     if actor.role.as_deref() != Some(OrgRole::Admin.as_str()) {
@@ -154,12 +155,20 @@ async fn add_target(
     write: &mut Write<'_>,
     join: &OrgPersonJoin,
 ) -> Result<Person, AddOrgPersonError> {
-    let link = AccountPersonRepository {
+    let links = AccountPersonRepository {
         connection: write.transaction(),
-    }
-    .lock_share(join.target_account_id, join.tenant_id)
-    .await?;
-    let id = if let Some(link) = &link {
+    };
+    let link = if join.actor_account_id == join.target_account_id {
+        links
+            .lock_share(join.target_account_id, join.tenant_id)
+            .await?
+    } else {
+        links
+            .lock_no_key_update(join.target_account_id, join.tenant_id)
+            .await?
+    };
+    let details = PersonDetails::new(join.username.clone(), join.name.clone())?;
+    let (id, details) = if let Some(link) = &link {
         let person = person_by_id(
             write.transaction(),
             &join.tenant_id.to_string(),
@@ -170,18 +179,18 @@ async fn add_target(
         if person.removed_at.is_none() {
             return Err(AddOrgPersonError::AlreadyMember);
         }
-        link.person_id
+        (
+            link.person_id,
+            PersonDetails::new(join.username.clone(), person.name)?,
+        )
     } else {
-        primary_key()
+        (primary_key(), details)
     };
     let input = OrgJoin::builder()
         .account_id(join.target_account_id)
         .tenant_id(join.caller.tenant_id.as_str())
         .person_id(id)
-        .details(PersonDetails::new(
-            join.username.clone(),
-            join.name.clone(),
-        )?)
+        .details(details)
         .new_link_role(join.role)
         .caller(Some(&join.caller))
         .has_link(link.is_some())

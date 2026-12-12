@@ -5,13 +5,13 @@ use axum::http::StatusCode;
 use axum::routing::post;
 use axum::{Extension, Json, Router};
 use lorebay_auth::{
-    AccountInbound, AccountStore, AddOrgPersonError, AuthProblem, AuthState, CreateOrgError,
-    NewAccount, NewOrg, OrgPersonJoin, OrgRole, VerifiedCaller, add_org_person, create_org,
+    AccountInbound, AddOrgPersonError, AuthProblem, AuthState, CreateOrgError, NewAccount, NewOrg,
+    OrgPersonJoin, OrgRole, VerifiedCaller, add_org_person, create_org,
 };
 use lorebay_core::{
     PersonDetails, PersonError, TenantDetails, TenantError, TenantKind, TenantSlug, read_namespace,
 };
-use lorebay_http::server_internal;
+use lorebay_http::{NOT_FOUND_GENERIC, VALIDATION_FAILED, server_internal};
 use lorebay_problem::{ErrorCode, Problem};
 use lorebay_server::{Capability, HostRoute, Listener};
 use serde::Deserialize;
@@ -21,14 +21,9 @@ use uuid::Uuid;
 
 pub use fixtures::FakeHostedStore;
 
-// The reusable fixture includes an issuer as well as the adapter; this host only runs the adapter.
-#[expect(
-    dead_code,
-    reason = "the identity fixture also exports an independently runnable issuer"
-)]
 mod fixtures {
-    lorebay_testkit::identity_fixture!();
-    pub use identity_fixture::FakeHostedStore;
+    lorebay_testkit::hosted_account_store!();
+    pub use hosted_account_store::FakeHostedStore;
 }
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -114,8 +109,7 @@ async fn add(
     // The builder opens AuthState before the adapter's first account operation.
     let _ = store.bind(AccountInbound::new(auth.clone()));
     let account = store
-        .create(
-            None,
+        .ensure_account(
             NewAccount::builder()
                 .username(body.username.clone())
                 .email(Some(format!("{}@lorebay.example.com", body.username)))
@@ -146,24 +140,23 @@ async fn add(
 }
 
 fn problem(status: u16, code: &'static str, detail: impl Into<String>) -> AuthProblem {
-    Problem::builder()
-        .code(ErrorCode {
+    with_code(
+        ErrorCode {
             code,
             status,
             title: "Request refused",
-            exit_code: match status {
-                404 => 4,
-                422 => 2,
-                _ => 1,
-            },
-        })
-        .detail(detail)
-        .build()
-        .into()
+            exit_code: 1,
+        },
+        detail,
+    )
+}
+
+fn with_code(code: ErrorCode, detail: impl Into<String>) -> AuthProblem {
+    Problem::builder().code(code).detail(detail).build().into()
 }
 
 fn invalid(error: impl ToString) -> AuthProblem {
-    problem(422, "validation.failed", error.to_string())
+    with_code(VALIDATION_FAILED, error.to_string())
 }
 
 fn create_problem(error: CreateOrgError) -> AuthProblem {
@@ -177,7 +170,7 @@ fn create_problem(error: CreateOrgError) -> AuthProblem {
         CreateOrgError::Tenant(error) => error.into(),
         CreateOrgError::Person(error) => person_problem(error),
         CreateOrgError::AccountDeleted | CreateOrgError::NotFound => {
-            problem(404, "not_found.generic", error.to_string())
+            with_code(NOT_FOUND_GENERIC, error.to_string())
         }
         _ => server_internal().into(),
     }
@@ -194,7 +187,7 @@ fn add_problem(error: AddOrgPersonError) -> AuthProblem {
         }
         AddOrgPersonError::RoleNotAllowed { .. } => problem(403, error.code(), error.to_string()),
         AddOrgPersonError::NotFound | AddOrgPersonError::AccountDeleted => {
-            problem(404, "not_found.generic", error.to_string())
+            with_code(NOT_FOUND_GENERIC, error.to_string())
         }
         AddOrgPersonError::Person(error) => person_problem(error),
         AddOrgPersonError::Internal(_) => server_internal().into(),

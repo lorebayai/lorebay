@@ -588,10 +588,12 @@ that depends on a crate under `libs/rust/` can observe.
 - Core's `add_person_for` authorizes and records an acting person while adding
   a distinct target. Auth's `add_org_person`, `OrgPersonJoin` and
   `AddOrgPersonError` let an active org admin add an existing account or restore
-  its removed membership in one write entry.
+  its removed membership in one write entry, keeping the person's identity,
+  name and creation time while applying the requested role.
 - Server's `reference_host` example wires hosted accounts, org creation and
-  admin membership routes, and a caller policy that freezes writes to spaces
-  named `Frozen ...`. Its executable runs the shared isolation sweep,
+  admin membership routes with idempotent account provisioning, and a caller
+  policy that freezes writes to spaces named `Frozen ...`. Its executable
+  runs the shared isolation sweep,
   including credentials bound to different orgs and host route completeness.
 - **Breaking:** Auth device approval routes return every active namespace and
   require a namespace slug on confirmation when several are available.

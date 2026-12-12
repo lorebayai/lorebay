@@ -1,7 +1,7 @@
 use anyhow::{Result, ensure};
 use lorebay_testkit::two_tenants;
 use lorebay_testkit::{
-    AuthKind, NamespaceMode, OrgHandle, PersonHandle, RunningServer, TestConfig,
+    AuthKind, NamespaceMode, OrgHandle, PersonHandle, RunningServer, TestConfig, TokenHandle,
 };
 use lorebay_testkit::{
     IsolationLedger as Ledger, call_isolation_tool, cross_org_isolation, isolation_text as text,
@@ -12,7 +12,7 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::helpers::reference_host::{body, foreign_person, namespace, start};
+use crate::helpers::reference_host::{body, foreign_person, namespace, start, start_with_provider};
 
 const EXPECTED_HOST_ROUTES: &[&str] = &["POST /v1/ref/orgs", "POST /v1/ref/orgs/{org}/people"];
 
@@ -44,7 +44,7 @@ async fn isolation_sweep_many_orgs() -> Result<()> {
 #[tokio::test]
 async fn reference_host_serves_discovery_hosted_orgs_and_caller_policy() -> Result<()> {
     let config = TestConfig::from_environment(NamespaceMode::OrgAndPersonal);
-    let (a, b) = tokio::try_join!(start(config.clone()), start(config))?;
+    let ((a, provider), b) = tokio::try_join!(start_with_provider(config.clone()), start(config))?;
     let (discovery_a, discovery_b) = tokio::try_join!(discovery(&a), discovery(&b))?;
     assert_ne!(discovery_a["bases"]["api"], discovery_b["bases"]["api"]);
     let fixture = two_tenants(&a).await?;
@@ -61,7 +61,7 @@ async fn reference_host_serves_discovery_hosted_orgs_and_caller_policy() -> Resu
         .send()
         .await?;
     problem(duplicate, StatusCode::CONFLICT, "tenant.slug_taken").await?;
-    adds_independent_person(&a, &fixture.alice, org).await?;
+    adds_independent_person(&a, &fixture.alice, org, &provider).await?;
     let mut ledger = Ledger::new();
     host_cases(&a, &fixture, &mut ledger).await?;
     assert_host_cases_complete(&ledger)?;
@@ -114,6 +114,7 @@ async fn adds_independent_person(
     server: &RunningServer,
     owner: &PersonHandle,
     org: &OrgHandle,
+    provider: &str,
 ) -> Result<()> {
     let before = read(server, "/v1/me/profile", &owner.browser).await?;
     let people = read(
@@ -159,14 +160,62 @@ async fn adds_independent_person(
         read(server, "/v1/me/profile", &owner.browser).await?,
         before
     );
-    let duplicate = server
-        .client
-        .post(url)
-        .bearer_auth(&cli.bearer)
-        .json(&input)
-        .send()
-        .await?;
-    problem(duplicate, StatusCode::CONFLICT, "ref.already_member").await?;
+    assert_duplicate_preserves_provider(server, &cli, &url, &input, provider).await?;
+    assert_eq!(
+        read(
+            server,
+            &format!("/v1/namespaces/{}", org.slug),
+            &dana.browser
+        )
+        .await?,
+        joined
+    );
+    Ok(())
+}
+
+async fn assert_duplicate_preserves_provider(
+    server: &RunningServer,
+    cli: &TokenHandle,
+    url: &str,
+    input: &Value,
+    provider: &str,
+) -> Result<()> {
+    let accounts_url = format!("{provider}/accounts/list");
+    let before = body(
+        server
+            .client
+            .post(&accounts_url)
+            .json(&json!({}))
+            .send()
+            .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    let duplicate = || {
+        server
+            .client
+            .post(url)
+            .bearer_auth(&cli.bearer)
+            .json(input)
+            .send()
+    };
+    let (a, b) = tokio::try_join!(duplicate(), duplicate())?;
+    problem(a, StatusCode::CONFLICT, "ref.already_member").await?;
+    problem(b, StatusCode::CONFLICT, "ref.already_member").await?;
+    let after = body(
+        server
+            .client
+            .post(accounts_url)
+            .json(&json!({}))
+            .send()
+            .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(
+        after, before,
+        "duplicate add must not create another provider identity"
+    );
     Ok(())
 }
 

@@ -1,3 +1,4 @@
+use std::env;
 use std::fs;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -65,14 +66,7 @@ impl Process {
                 "device_rate_limit":AUTH_REQUESTS_PER_WINDOW,
                 "device_verification_rate_limit":AUTH_REQUESTS_PER_WINDOW}}))?,
         )?;
-        let mut child = Command::new(executable)
-            .arg("--config")
-            .arg(config)
-            .arg("serve")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .kill_on_drop(true)
-            .spawn()?;
+        let mut child = child_command(&executable, &config).spawn()?;
         let mut lines = BufReader::new(child.stdout.take().context("child stdout")?).lines();
         let (address, internal) = timeout(TIMEOUT, read_addresses(&mut lines)).await??;
         let logs = tokio::spawn(async move { while let Ok(Some(_)) = lines.next_line().await {} });
@@ -139,6 +133,27 @@ impl Drop for Process {
     }
 }
 
+fn child_command(executable: &Path, config: &Path) -> Command {
+    let mut command = Command::new(executable);
+    for (key, _) in env::vars_os() {
+        if key
+            .to_string_lossy()
+            .to_ascii_uppercase()
+            .starts_with("LOREBAY_REF__")
+        {
+            command.env_remove(key);
+        }
+    }
+    command
+        .arg("--config")
+        .arg(config)
+        .arg("serve")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .kill_on_drop(true);
+    command
+}
+
 fn ensure_example_built() -> Result<PathBuf> {
     static BUILD: OnceLock<Result<PathBuf, String>> = OnceLock::new();
     BUILD
@@ -158,7 +173,24 @@ fn ensure_example_built() -> Result<PathBuf> {
                         .success(),
                     "reference host build failed"
                 );
-                Ok(root.join("target/debug/examples/reference_host"))
+                let metadata = BuildCommand::new("cargo")
+                    .args([
+                        "metadata",
+                        "--locked",
+                        "--offline",
+                        "--no-deps",
+                        "--format-version",
+                        "1",
+                        "--manifest-path",
+                    ])
+                    .arg(root.join("Cargo.toml"))
+                    .output()?;
+                ensure!(metadata.status.success(), "reference host metadata failed");
+                let metadata: Value = serde_json::from_slice(&metadata.stdout)?;
+                let target = metadata["target_directory"]
+                    .as_str()
+                    .context("missing Cargo target directory")?;
+                Ok(Path::new(target).join("debug/examples/reference_host"))
             };
             build().map_err(|error| error.to_string())
         })
