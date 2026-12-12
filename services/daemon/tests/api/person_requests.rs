@@ -174,7 +174,9 @@ async fn submit_person_request_fails_when_change_carries_no_field() {
         json!({"action":"delete","target_path":"Guide","content":"Forbidden"}),
         json!({"action":"create","path":"a/../b","summary":"Summary","content":"Body"}),
         json!({"action":"create","path":"Guide","summary":"s".repeat(501),"content":"Body"}),
+        json!({"action":"create","path":"Unused","summary":"Summary\0","content":"Body"}),
         json!({"action":"create","path":"Guide","summary":"Summary","content":"a".repeat(1024*1024+1)}),
+        json!({"action":"create","path":"Unused","summary":"Summary","content":"Body\0"}),
     ] {
         assert_problem(
             request(&server, &owner, Method::POST, &submit_path(), batch(body)).await,
@@ -865,6 +867,11 @@ async fn reject_person_request_fails_when_reason_is_missing() {
         ),
         (
             json!({"revision":1,"reason":"a".repeat(2001)}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        ),
+        (
+            json!({"revision":1,"reason":"Reason\0"}),
             StatusCode::UNPROCESSABLE_ENTITY,
             "validation.failed",
         ),

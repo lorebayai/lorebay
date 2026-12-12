@@ -559,6 +559,9 @@ that depends on a crate under `libs/rust/` can observe.
 - Concurrent sign-in endings, OAuth authorization code exchanges, member
   removals, and credential cleanup serialize in parent-first lock order
   without Postgres deadlocks.
+- Knowledge summaries and content, and Knowledge request decline reasons,
+  containing NUL bytes answer `422 validation.failed` (`request.invalid_body`
+  over MCP) instead of failing on Postgres with `500 server.internal`.
 
 ### Library
 

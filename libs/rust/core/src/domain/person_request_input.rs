@@ -109,7 +109,9 @@ pub struct PersonRequestRejection {
 
 impl PersonRequestRejection {
     pub fn new(reason: String, revision: i64) -> Result<Self, PersonRequestError> {
-        if reason.trim().is_empty() || reason.chars().count() > PERSON_REQUEST_REASON_MAX_CHARACTERS
+        if reason.trim().is_empty()
+            || reason.contains('\0')
+            || reason.chars().count() > PERSON_REQUEST_REASON_MAX_CHARACTERS
         {
             return Err(PersonRequestError::InvalidReason);
         }

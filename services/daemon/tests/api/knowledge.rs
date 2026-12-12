@@ -2,8 +2,8 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    assert_problem, authorize_for, create_space, knowledge_key, list, list_page, list_response,
-    login, namespace_path, namespace_space_path, request, two_people, walk,
+    Server, assert_problem, authorize_for, create_space, knowledge_key, list, list_page,
+    list_response, login, namespace_path, namespace_space_path, request, two_people, walk,
 };
 use crate::tasks::helpers::space_member;
 
@@ -638,8 +638,10 @@ async fn create_knowledge_entry_fails_when_name_breaks_naming_rules() {
     for body in [
         json!({"path":"a".repeat(201),"summary":"Summary","content":"Content"}),
         json!({"path":"Guide","summary":"s".repeat(501),"content":"Content"}),
+        json!({"path":"Guide","summary":"Summary\0","content":"Content"}),
         json!({"path":"Guide","summary":"","content":"Content"}),
         json!({"path":"Guide","summary":"Summary","content":""}),
+        json!({"path":"Guide","summary":"Summary","content":"Content\0"}),
     ] {
         assert_problem(
             request(&server, &owner, Method::POST, &knowledge_path(), body).await,
@@ -806,6 +808,14 @@ async fn change_knowledge_entry_keeps_field_left_out() {
     .await;
     assert_eq!(second["summary"], "New summary");
     assert_eq!(second["version"], 3);
+    assert_invalid_change_requests(&server, &owner).await;
+    assert_eq!(
+        read(&server, &owner, &by_key(&knowledge_key(1))).await,
+        second
+    );
+}
+
+async fn assert_invalid_change_requests(server: &Server, owner: &Value) {
     for (input, status, code) in [
         (json!({}), StatusCode::BAD_REQUEST, "validation.malformed"),
         (
@@ -819,6 +829,16 @@ async fn change_knowledge_entry_keeps_field_left_out() {
             "validation.failed",
         ),
         (
+            json!({"version":3,"summary":"Summary\0"}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        ),
+        (
+            json!({"version":3,"content":"Content\0"}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        ),
+        (
             json!({"version":3,"name":" "}),
             StatusCode::UNPROCESSABLE_ENTITY,
             "validation.failed",
@@ -826,8 +846,8 @@ async fn change_knowledge_entry_keeps_field_left_out() {
     ] {
         assert_problem(
             request(
-                &server,
-                &owner,
+                server,
+                owner,
                 Method::PATCH,
                 &by_key(&knowledge_key(1)),
                 input,
@@ -838,10 +858,6 @@ async fn change_knowledge_entry_keeps_field_left_out() {
         )
         .await;
     }
-    assert_eq!(
-        read(&server, &owner, &by_key(&knowledge_key(1))).await,
-        second
-    );
 }
 
 #[tokio::test]
