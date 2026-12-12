@@ -224,6 +224,8 @@ async function shortNotice(
       },
     };
   }
+  if (link.kind === "task")
+    return readObject(link.kind, scope, link.key, query);
   return readObject(link.kind, scope, link.key ?? link.id, query);
 }
 

@@ -63,7 +63,9 @@ export const taskReview = z.object({
   result: taskResult,
   verified_count: z.string(),
   related_tasks: z.array(
-    keyed.extend({
+    z.object({
+      task_id: z.string(),
+      key: z.string(),
       title: z.string(),
       review: z.enum([
         "unreviewed",

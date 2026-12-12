@@ -7,6 +7,7 @@ const scope = z.object({ namespace: z.string(), space: z.string() });
 const space = z.object({ id: z.string(), slug: z.string() });
 const namedSpace = space.extend({ name: z.string() });
 const keyed = z.object({ id: z.string(), key: z.string() });
+const taskRef = z.object({ task_id: z.string(), key: z.string() });
 const version = z.number().int().positive().optional();
 const attachment = z.object({
   goal: keyed.optional(),
@@ -57,7 +58,7 @@ export const getTask = {
   method: "GET",
   path: "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}",
   input: scope.extend({ task: z.string(), attempt: version }),
-  answer: keyed.extend({ title: z.string(), space: namedSpace }),
+  answer: taskRef.extend({ title: z.string(), space: namedSpace }),
   surface: "web_api",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
@@ -148,7 +149,7 @@ export const getFile = {
   answer: file.extend({
     title: z.string().optional(),
     space: space.optional(),
-    task: keyed.nullish(),
+    task: taskRef.nullish(),
     attached_to: attachment.nullish(),
   }),
   surface: "web_api",

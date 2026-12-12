@@ -655,12 +655,12 @@ async function prepareDecision(
         });
         if (
           (fields.ofKey && duplicate.key !== fields.ofKey) ||
-          (fields.of && duplicate.id !== fields.of) ||
+          (fields.of && duplicate.task_id !== fields.of) ||
           duplicate.space.id !== row.space?.id ||
-          duplicate.id === bound.task
+          duplicate.task_id === bound.task
         )
           invalidTaskDecline("Enter another task’s key in this space.");
-        of = duplicate.id;
+        of = duplicate.task_id;
       }
       return prepareWrite(
         targetWrites.decline_task,

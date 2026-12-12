@@ -413,7 +413,7 @@ export function ResultReview({
           {!!task.related_tasks.length && (
             <ul className={css.items} role="list">
               {task.related_tasks.map((entry) => (
-                <li key={entry.id} className={css.item}>
+                <li key={entry.task_id} className={css.item}>
                   <span className={css.itemName}>
                     <span className={css.key}>{entry.key}</span> {entry.title}
                   </span>
