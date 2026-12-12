@@ -6,11 +6,11 @@ use std::time::{Duration, SystemTime};
 use futures_util::TryStreamExt;
 use lorebay_core::{
     AgentFileError, AgentFileStore, ByteRange, CallTarget, CreatedTask, FileAt, FileStreams,
-    LibraryState, NewSpace, PART_MIN_SIZE, PART_SIZE_LIMIT, STORE_SIZE_LIMIT, StartedAgentFile,
-    StorePart, StoreReport, TargetKind, TenantDetails, TenantKind, WriteOperation,
-    authorize_repeat, change_tenant, create_space, create_task, delete_agent_file, delete_task,
-    delete_tenant, put_agent_file_part, read_started_agent_file, read_task, report_agent_file,
-    tenants_by_id,
+    LibraryState, NewSpace, PART_MIN_SIZE, PART_SIZE_LIMIT, PageOptions, STORE_SIZE_LIMIT,
+    SpaceFileFilters, StartedAgentFile, StorePart, StoreReport, TargetKind, TenantDetails,
+    TenantKind, WriteOperation, authorize_repeat, change_tenant, create_space, create_task,
+    delete_agent_file, delete_task, delete_tenant, list_space_files, put_agent_file_part,
+    read_space_file, read_started_agent_file, read_task, report_agent_file, tenants_by_id,
 };
 use lorebay_jobs::{InProcessLeases, Job, JobRunner, ProcessRole, RunnerSettings};
 use lorebay_storage::{
@@ -81,6 +81,9 @@ async fn upload_streams_sealed_parts_and_commits() {
         assert_eq!(fixture.read(&task).await.files[0].id, file.id);
         assert!(!fixture.read(&task).await.files[0].scanned);
         assert_repeat_read(store, &task, &file).await;
+        assert_space_file_record(fixture, &task, &file)
+            .await
+            .unwrap();
         let saved = assert_saved_bytes(store, &file, &input).await;
         assert_empty_store(store, &state, &task, &saved).await;
     })
@@ -1102,4 +1105,30 @@ fn assert_delete_records(
         );
         assert_eq!(record.refs[0].outermost.as_ref().unwrap().id, task);
     }
+}
+
+async fn assert_space_file_record(
+    fixture: &Fixture,
+    task: &CreatedTask,
+    store: &AgentFileStore,
+) -> Result<(), AgentFileError> {
+    let detail = read_space_file(&fixture.state, &fixture.person, SPACE, &store.id).await?;
+    assert_eq!(detail.file.file.id, store.id);
+    assert_eq!(
+        detail.task.as_ref().map(|task| task.task_id.as_str()),
+        Some(task.task_id.expose().as_str())
+    );
+    let page = list_space_files(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        PageOptions::new(None, None)?,
+        SpaceFileFilters::default(),
+    )
+    .await?;
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].files.len(), 1);
+    assert_eq!(page.items[0].files[0].file.id, store.id);
+    assert_eq!(page.items[0].task.key, task.key);
+    Ok(())
 }

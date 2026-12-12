@@ -10,6 +10,7 @@ use crate::tasks::helpers::space_member;
 use helpers::*;
 
 pub(crate) mod helpers;
+mod identification;
 
 #[tokio::test]
 async fn list_knowledge_versions_returns_every_version_with_who_applied_it() {
@@ -20,6 +21,7 @@ async fn list_knowledge_versions_returns_every_version_with_who_applied_it() {
     space_member(&server, &owner, Method::PATCH, "admin").await;
     let bob = login(&server, "bob").await;
     let first = seed(&server, &owner, "Guide").await;
+    assert_eq!(first["path"], "Guide");
     let second = change(
         &server,
         &bob,
@@ -279,7 +281,7 @@ async fn roll_back_knowledge_entry_restores_deleted_entry_as_new_version() {
     let rolled = roll_back(&server, &owner, &by_key(&knowledge_key(1)), 1).await;
     assert_eq!(rolled["version"], 3);
     assert_eq!(rolled["kind"], "content");
-    assert_eq!(rolled["name"], "K-99.txt");
+    assert_eq!(rolled["path"], "K-99.txt");
     assert_eq!(rolled["content"], first["content"]);
     assert_eq!(rolled["summary"], first["summary"]);
     let agent = authorize_for(&server, &owner, "Reader").await;
@@ -329,7 +331,7 @@ async fn roll_back_knowledge_entry_keeps_current_name() {
         &server,
         &owner,
         &by_key(&knowledge_key(1)),
-        json!({"name":"docs/New"}),
+        json!({"path":"docs/New"}),
     )
     .await;
     let next = list_page(
@@ -341,9 +343,9 @@ async fn roll_back_knowledge_entry_keeps_current_name() {
     .await;
     assert_eq!(next["items"], json!([version_metadata(&first)]));
     let rolled = roll_back(&server, &owner, &by_key(&knowledge_key(1)), 1).await;
-    assert_eq!(rolled["name"], "docs/New");
+    assert_eq!(rolled["path"], "docs/New");
     assert_eq!(rolled["key"], first["key"]);
-    assert_eq!(rolled["version"], 3);
+    assert_eq!(rolled["version"], 4);
     assert_eq!(rolled["summary"], first["summary"]);
     assert_eq!(
         read(&server, &owner, &by_key(&knowledge_key(1))).await,
@@ -355,7 +357,7 @@ async fn roll_back_knowledge_entry_keeps_current_name() {
             &owner,
             &format!("{}?r=1", by_key(&knowledge_key(1)))
         )
-        .await["name"],
+        .await["path"],
         "docs/New"
     );
 }
@@ -466,7 +468,7 @@ async fn create_knowledge_entry_returns_key_and_first_version() {
     assert_eq!(created["key"], knowledge_key(1));
     assert_eq!(created["version"], 1);
     assert_eq!(created["kind"], "content");
-    assert_eq!(created["name"], "deploy/Guide.md");
+    assert_eq!(created["path"], "deploy/Guide.md");
     assert_eq!(created["summary"], "Summary");
     assert_eq!(created["content"], "Content");
     assert_eq!(created["applied_by"], "alice");
@@ -496,7 +498,7 @@ async fn create_knowledge_entry_fails_when_caller_is_contributor() {
                 &bob,
                 Method::POST,
                 &knowledge_path(),
-                json!({"name":"Guide", "summary":"Summary", "content":"Content"}),
+                json!({"path":"Guide", "summary":"Summary", "content":"Content"}),
             )
             .await,
             StatusCode::FORBIDDEN,
@@ -519,7 +521,7 @@ async fn create_knowledge_entry_fails_when_caller_is_agent() {
             &agent,
             Method::POST,
             &knowledge_path(),
-            json!({"name":"Guide", "summary":"Summary", "content":"Content"}),
+            json!({"path":"Guide", "summary":"Summary", "content":"Content"}),
         )
         .await,
         StatusCode::FORBIDDEN,
@@ -563,7 +565,7 @@ async fn create_knowledge_entry_fails_when_name_differs_only_in_case() {
             &owner,
             Method::POST,
             &knowledge_path(),
-            json!({"name":"deploy/guide.MD", "summary":"Other", "content":"Other"}),
+            json!({"path":"deploy/guide.MD", "summary":"Other", "content":"Other"}),
         )
         .await,
         StatusCode::CONFLICT,
@@ -587,7 +589,7 @@ async fn create_knowledge_entry_fails_when_name_belongs_to_deleted_entry() {
             &owner,
             Method::POST,
             &knowledge_path(),
-            json!({"name":"guide", "summary":"Other", "content":"Other"}),
+            json!({"path":"guide", "summary":"Other", "content":"Other"}),
         )
         .await,
         StatusCode::CONFLICT,
@@ -625,7 +627,7 @@ async fn create_knowledge_entry_fails_when_name_breaks_naming_rules() {
                 &owner,
                 Method::POST,
                 &knowledge_path(),
-                json!({"name":name, "summary":"Summary", "content":"Content"}),
+                json!({"path":name, "summary":"Summary", "content":"Content"}),
             )
             .await,
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -634,10 +636,10 @@ async fn create_knowledge_entry_fails_when_name_breaks_naming_rules() {
         .await;
     }
     for body in [
-        json!({"name":"a".repeat(201),"summary":"Summary","content":"Content"}),
-        json!({"name":"Guide","summary":"s".repeat(501),"content":"Content"}),
-        json!({"name":"Guide","summary":"","content":"Content"}),
-        json!({"name":"Guide","summary":"Summary","content":""}),
+        json!({"path":"a".repeat(201),"summary":"Summary","content":"Content"}),
+        json!({"path":"Guide","summary":"s".repeat(501),"content":"Content"}),
+        json!({"path":"Guide","summary":"","content":"Content"}),
+        json!({"path":"Guide","summary":"Summary","content":""}),
     ] {
         assert_problem(
             request(&server, &owner, Method::POST, &knowledge_path(), body).await,
@@ -653,7 +655,7 @@ async fn create_knowledge_entry_fails_when_name_breaks_naming_rules() {
 async fn create_knowledge_entry_accepts_content_at_size_limit() {
     let (server, owner) = setup().await;
     let body = format!(
-        "{{\"name\":\"{}\",\"summary\":\"{}\",\"content\":\"{}\"}}",
+        "{{\"path\":\"{}\",\"summary\":\"{}\",\"content\":\"{}\"}}",
         "\\ud83d\\ude80".repeat(200),
         "\\ud83d\\ude80".repeat(500),
         "\\u0061".repeat(CONTENT_LIMIT)
@@ -670,7 +672,7 @@ async fn create_knowledge_entry_accepts_content_at_size_limit() {
         StatusCode::CREATED,
     )
     .await;
-    assert_eq!(created["name"], "\u{1f680}".repeat(200));
+    assert_eq!(created["path"], "\u{1f680}".repeat(200));
     assert_eq!(created["summary"], "\u{1f680}".repeat(500));
     assert_eq!(created["content"], "a".repeat(CONTENT_LIMIT));
     assert_eq!(
@@ -713,7 +715,7 @@ async fn create_knowledge_entry_fails_when_content_exceeds_size_limit() {
                 &owner,
                 Method::POST,
                 &knowledge_path(),
-                json!({"name":"Guide","summary":"Summary","content":content}),
+                json!({"path":"Guide","summary":"Summary","content":content}),
             )
             .await,
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -727,7 +729,7 @@ async fn create_knowledge_entry_fails_when_content_exceeds_size_limit() {
         (Method::PATCH, by_key(&knowledge_key(1))),
     ] {
         let body = padded_body(
-            json!({"name":"Guide","summary":"Summary","content":"a".repeat(CONTENT_LIMIT)})
+            json!({"path":"Guide","summary":"Summary","content":"a".repeat(CONTENT_LIMIT)})
                 .to_string(),
             ENTRY_BODY_LIMIT + 1,
         );
@@ -817,7 +819,7 @@ async fn change_knowledge_entry_keeps_field_left_out() {
             "validation.failed",
         ),
         (
-            json!({"version":3,"name":"a/../b"}),
+            json!({"version":3,"name":" "}),
             StatusCode::UNPROCESSABLE_ENTITY,
             "validation.failed",
         ),
@@ -843,20 +845,20 @@ async fn change_knowledge_entry_keeps_field_left_out() {
 }
 
 #[tokio::test]
-async fn rename_knowledge_entry_keeps_key_and_adds_no_version() {
+async fn move_knowledge_entry_keeps_key_and_adds_content_version() {
     let (server, owner) = setup().await;
     let first = seed(&server, &owner, "Guide").await;
     let changed = change(
         &server,
         &owner,
         &by_key(&knowledge_key(1)),
-        json!({"name":"docs/Guide.md"}),
+        json!({"path":"docs/Guide.md"}),
     )
     .await;
     assert_eq!(changed["key"], first["key"]);
-    assert_eq!(changed["version"], 1);
+    assert_eq!(changed["version"], 2);
     assert_eq!(changed["content"], first["content"]);
-    assert_eq!(changed["applied_at"], first["applied_at"]);
+    assert!(changed["applied_at"].as_str() >= first["applied_at"].as_str());
     assert_eq!(
         read(&server, &owner, &by_key(&knowledge_key(1))).await,
         changed
@@ -871,12 +873,12 @@ async fn rename_knowledge_entry_succeeds_when_only_case_changes() {
         &server,
         &owner,
         &by_key(&knowledge_key(1)),
-        json!({"name":"GUIDE"}),
+        json!({"path":"GUIDE"}),
     )
     .await;
-    assert_eq!(changed["name"], "GUIDE");
+    assert_eq!(changed["path"], "GUIDE");
     assert_eq!(changed["key"], knowledge_key(1));
-    assert_eq!(changed["version"], 1);
+    assert_eq!(changed["version"], 2);
     assert_eq!(
         read(&server, &owner, &by_key(&knowledge_key(1))).await,
         changed
@@ -896,9 +898,9 @@ async fn rename_knowledge_entry_fails_when_name_belongs_to_another_entry() {
             request(
                 &server,
                 &owner,
-                Method::PATCH,
-                &by_key(&knowledge_key(1)),
-                json!({"version":1,"name":"OTHER", "content":"Must not apply"}),
+                Method::POST,
+                &resource(&by_key(&knowledge_key(1)), "move"),
+                json!({"version":1,"to":"OTHER"}),
             )
             .await,
             StatusCode::CONFLICT,
@@ -1093,13 +1095,13 @@ async fn list_knowledge_returns_entries_and_next_level_prefixes() {
     let root = list(&server, &owner, &knowledge_path()).await;
     assert_eq!(
         root,
-        json!([{"id":ids[0],"name":"a.md","key":knowledge_key(1),"summary":"Summary"},{"name":"deploy-old/"},{"name":"deploy/"},{"id":ids[4],"name":"z.md","key":knowledge_key(5),"summary":"Summary"}])
+        json!([{"id":ids[0],"path":"a.md","name":"A.md","key":knowledge_key(1),"summary":"Summary"},{"path":"deploy-old/","name":"Deploy old"},{"path":"deploy/","name":"Deploy"},{"id":ids[4],"path":"z.md","name":"Z.md","key":knowledge_key(5),"summary":"Summary"}])
     );
-    let prefix = root[2]["name"].as_str().unwrap();
+    let prefix = root[2]["path"].as_str().unwrap();
     let level = list_page(&server, &owner, &knowledge_path(), &[("prefix", prefix)]).await;
     assert_eq!(
         level["items"],
-        json!([{"name":"deploy/deep/"},{"id":ids[1],"name":"deploy/one.md","key":knowledge_key(2),"summary":"Summary"}])
+        json!([{"path":"deploy/deep/","name":"Deep"},{"id":ids[1],"path":"deploy/one.md","name":"One.md","key":knowledge_key(2),"summary":"Summary"}])
     );
     assert_eq!(
         list_page(&server, &owner, &knowledge_path(), &[("prefix", "DEPLOY")]).await,
@@ -1109,7 +1111,7 @@ async fn list_knowledge_returns_entries_and_next_level_prefixes() {
         &server,
         &owner,
         &knowledge_path(),
-        &[("prefix", level["items"][0]["name"].as_str().unwrap())],
+        &[("prefix", level["items"][0]["path"].as_str().unwrap())],
     )
     .await;
     assert_eq!(deeper["items"][0]["key"], knowledge_key(3));
@@ -1134,16 +1136,16 @@ async fn list_knowledge_merges_levels_that_differ_only_in_case() {
     }
     assert_eq!(
         list(&server, &owner, &knowledge_path()).await,
-        json!([{"name":"Deploy/"}])
+        json!([{"path":"Deploy/","name":"Deploy"}])
     );
     assert_eq!(
         list_page(&server, &owner, &knowledge_path(), &[("prefix", "deploy/")]).await["items"],
-        json!([{"name":"DEPLOY/Other/"},{"name":"Deploy/Sub/"}])
+        json!([{"path":"DEPLOY/Other/","name":"Other"},{"path":"Deploy/Sub/","name":"Sub"}])
     );
     delete(&server, &owner, &by_key(&knowledge_key(1))).await;
     assert_eq!(
         list(&server, &owner, &knowledge_path()).await,
-        json!([{"name":"deploy/"}])
+        json!([{"path":"deploy/","name":"Deploy"}])
     );
 }
 
@@ -1157,7 +1159,7 @@ async fn list_knowledge_follows_cursor_through_level() {
     let rows = walk(&server, &owner, &path, "1", 4).await;
     assert_eq!(
         rows.iter()
-            .map(|row| row["name"].as_str().unwrap())
+            .map(|row| row["path"].as_str().unwrap())
             .collect::<Vec<_>>(),
         ["a", "b/", "C", "D"]
     );
@@ -1212,7 +1214,7 @@ async fn list_knowledge_matches_keyword_in_name_summary_and_content() {
     .await;
     seed(&server, &owner, "Unrelated").await;
     let matches = keyword_pages(&server, &owner, "NEEDLE", 3).await;
-    assert_eq!(matches[1]["name"], "deploy/needle");
+    assert_eq!(matches[1]["path"], "deploy/needle");
     let chinese = list_page(
         &server,
         &owner,
@@ -1293,6 +1295,6 @@ async fn list_knowledge_fails_when_prefix_and_keyword_are_both_given() {
     }
     assert_eq!(
         list(&server, &owner, &knowledge_path()).await,
-        json!([{"name":"deploy/"}])
+        json!([{"path":"deploy/","name":"Deploy"}])
     );
 }

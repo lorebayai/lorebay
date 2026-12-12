@@ -41,14 +41,25 @@ pub(super) enum SpaceAgentFile {
 #[derive(DeriveIden)]
 pub(super) enum SpaceKnowledge {
     CreatedAt,
+
     DeletedAt,
+
+    DisplayName,
+
     Id,
+
     LatestVersion,
-    Name,
-    NameKey,
+
     Number,
+
+    Path,
+
+    PathKey,
+
     SpaceId,
+
     Table,
+
     UpdatedAt,
 }
 
@@ -117,15 +128,18 @@ pub(super) enum SpaceRequestRotation {
 #[derive(DeriveIden)]
 pub(super) enum SpaceKnowledgeProposal {
     Action,
-    BaseName,
+    BaseDisplayName,
+    BasePath,
     BaseVersion,
+    ClearDisplayName,
     CreatedAt,
     DecidedAt,
     DecidedBy,
     Id,
     KnowledgeId,
     NewContent,
-    NewName,
+    NewDisplayName,
+    NewPath,
     NewSummary,
     RejectReason,
     RequestId,

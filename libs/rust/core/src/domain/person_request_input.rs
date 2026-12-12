@@ -125,6 +125,8 @@ impl PersonRequestRejection {
 pub enum PersonRequestError {
     #[error(transparent)]
     Access(#[from] SpaceAccessError),
+    #[error("More than one space has a request with this key. Open it by space or request ID.")]
+    AmbiguousKey,
     #[error(transparent)]
     Caller(#[from] CallerError),
     #[error(transparent)]
@@ -166,6 +168,7 @@ pub enum PersonRequestError {
 impl PersonRequestError {
     pub const fn code(&self) -> &'static str {
         match self {
+            Self::AmbiguousKey => "request.invalid_query",
             Self::Access(error) => error.code(),
             Self::Caller(error) => error.code(),
             Self::Database(_) | Self::Internal(_) => "server.internal",

@@ -3,9 +3,12 @@
 Core operations for tenant people, spaces and content. With `lorebay-types`,
 `lorebay-database` and `lorebay-mcp` it forms the library: the features
 every Host shares, namely tenants, spaces, tasks, checkpoints, files,
-Knowledge request batches and the MCP tools. It rotates request waiters and
-passes requests on within membership and departure writes; Hosts supply
-`takes_ownerless` grants for last-Owner takeover. `lorebayd` is the first Host.
+Knowledge entries (`path` as address, `name` as display name, tree-conflict
+checks), request batches and the MCP tools. It rotates request waiters, passes
+requests on during membership and departure writes, and serves person-only
+waiting lists and unfiltered space counts excluding Viewer spaces, request
+identities with space and source task, and task-grouped space files with file
+kinds. Hosts supply `takes_ownerless` grants; `lorebayd` is the first Host.
 
 ## Usage
 
@@ -30,25 +33,24 @@ lorebay-server = { git = "https://github.com/lorebayai/lorebay", rev = "<commit>
 lorebay-types = { git = "https://github.com/lorebayai/lorebay", rev = "<commit>" }
 ```
 
-Use `sqlite` for SQLite. Build with Rust 1.100 or later, the release this
-repository pins. Use the releases of the public dependencies that the root
-[Cargo.toml](../../../Cargo.toml) pins under `[workspace.dependencies]`.
+Use `sqlite` for SQLite. Build with Rust 1.100 or later, the release this repo
+pins, using the public dependency releases in the root
+[Cargo.toml](../../../Cargo.toml) `[workspace.dependencies]`.
 
-Construct `LibraryState` with the three interfaces. Feed tenant people through
-handed-transaction operations. `NewTenant` takes an ID and optional creator;
-creation, changes and deletion take an optional caller.
-Host-only `delete_tenant` takes an `ErasureRegistry`, is its entry's sole
+Construct `LibraryState` with the three interfaces and feed tenant people
+through handed-transaction operations. `NewTenant` takes an ID and optional
+creator; creation, changes and deletion take an optional caller.
+Host-only `delete_tenant` takes an `ErasureRegistry` as its entry's sole
 operation, erases the tenant's root scope key and re-erases deleted tenants;
-`delete_personal_namespace` also frees the namespace's slugs for account
-deletion. Tenant slugs use the shared reserved list and resolve only while
-current. Org renames release old slugs at commit; Personal renames reserve
-old usernames without resolution until Auth finishes profile propagation.
-Hosts pass the actual `TenantKind` to `change_tenant`. Names take at most 100
-characters. Core's `migrations()` returns its create migrations. Hosts get
-`OssMigrator` from `lorebay-server` and register their migrator through
-`HostMigrations::of::<M>()` on `ServerBuilder::migrations`. A Host assembling
-its own server calls `lorebay_database::migrate` with that OSS migrator and its
-host descriptor before operations. The runner owns locking, commit and rollback.
+`delete_personal_namespace` also frees its slugs for account deletion. Tenant
+slugs use the shared reserved list and resolve only while current. Org renames
+release old slugs at commit; Personal renames reserve old usernames without
+resolution until Auth finishes profile propagation. Hosts pass the actual
+`TenantKind` to `change_tenant`. Names take at most 100 characters. Core's
+`migrations()` returns its create migrations. Hosts get `OssMigrator` from
+`lorebay-server` and register their migrator with `HostMigrations::of::<M>()`
+on `ServerBuilder::migrations`, or call `lorebay_database::migrate` with both
+before operations. The runner owns locking, commit and rollback.
 
 `run_write` runs one operation and forwards its complete ordered records. For a
 handed transaction, retain the outcome and call `finish_write` with its records;
@@ -71,28 +73,22 @@ A personal namespace keeps one person ID, even after removal. Hosts take
 person writers hold that same lock through commit. Tenant-scoped access requires
 a live tenant; ordinary child writes hold its key-share lock through commit.
 
-The OSS migrator creates the event log's and jobs' tables. Call
-`register_positions` at startup to save each log consumer's first position
-before accepting writes or starting process roles. `EventLog::append` records
-events with exactly one tenant or account and calls in-write consumers with
-assigned positions, stored timestamps, and ascending unique recipient IDs.
-Propagate append errors to roll back the enclosing write. Read the log from the
-pool or a transaction with no pending event appends. Run a `LogConsumerJob` for
-each `ChangeConsumer` with a `LogHandler`. It resumes from the saved position
-under the handler's lease class and key and fences stale epochs and handler
-versions, even while idle. Handler data errors retry and park the event.
-Database outages stop the run and leave the event pending. The handler publishes
-after commit and reconstructs scoped resyncs for unpublished log and replay
-progress under the current lease. A new holder recovers inherited log and
-parked publication before applying more events. For a backlog skip, it calls
-`event_scopes`, the bounded read of tenant and space scopes. Resync every live
-stream on every process when the read returns `EventScopes::TooMany`. `jobs()`
-includes `EventRetentionJob` with key 8 in the library lease class. The job
-keeps events for at least 90 days and deletes only behind the applied,
-published, and pending parked progress floors. Keep a moment's names with
-`keep_moment_facts` in its write, before the event's append; `moment_facts`
-answers them by event ID to its recipients and audit readers. The job releases
-them once the event is gone and no audit entry holds them.
+The OSS migrator creates event log and job tables. Call `register_positions`
+at startup before accepting writes or starting process roles. `EventLog::append`
+records events for one tenant or account and calls in-write consumers with
+positions, timestamps and unique ascending recipient IDs; propagate append
+errors to roll back the write. Read the log from the pool or a transaction
+with no pending appends. Run a `LogConsumerJob` per `ChangeConsumer` with a
+`LogHandler` to resume from the saved position under its lease and key,
+fencing stale epochs and versions while idle. Handler data errors retry and
+park; DB outages stop the run. The handler publishes after commit and rebuilds
+scoped resyncs under the current lease; a new holder recovers inherited log and
+parked publication first. Backlog skips call `event_scopes`, resyncing every
+live stream on `TooMany`. `jobs()` includes `EventRetentionJob` (key 8),
+keeping 90+ days behind the applied, published and pending parked floors. Keep
+moment names with `keep_moment_facts` before append (`moment_facts` serves
+recipients and audit readers) until the event is purged and unreferenced by
+audit.
 
 Run `moon run libs/rust/core:format libs/rust/core:lint libs/rust/core:build`
 from the root; `lint` checks crate layers. For scenarios, run

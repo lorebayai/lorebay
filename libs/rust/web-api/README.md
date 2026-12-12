@@ -21,6 +21,15 @@ require `proposal_id`. Knowledge proposal decision paths take proposal UUIDs.
 Proposed entries have identity and state but no effective version or applied
 content; a historical version retains its own kind and content.
 
+`GET /namespaces/{namespace}/requests` returns waiting lists and unfiltered
+space counts, and `requests/{request}` reads by UUID or unambiguous R-key.
+Knowledge returns separate `path` and display `name` with multi-level paths.
+`PATCH` edits display name, summary and content;
+`POST .../knowledge/{entry}/move` takes `{version, to}` and keeps entry
+identity and custom display names. File lists page by task, and file details
+return metadata. Hosts supply person time zones via
+`WebApiState::caller_time_zone`.
+
 ## Usage
 
 Run from the repository root:

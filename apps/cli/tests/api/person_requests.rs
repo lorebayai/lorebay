@@ -25,7 +25,7 @@ async fn person_request_create_submits_pending_person_request() {
     assert_eq!(person_request["target"]["key"], knowledge_key(1));
     assert_eq!(person_request["proposals"][0]["action"], "create");
     assert_eq!(person_request["status"], "pending");
-    assert_eq!(person_request["proposals"][0]["new_name"], "guide.md");
+    assert_eq!(person_request["proposals"][0]["new_path"], "guide.md");
     assert_eq!(person_request["proposals"][0]["new_summary"], summary);
     assert_eq!(person_request["proposals"][0]["new_content"], content);
     assert_eq!(person_request["requested_by"], server.username);
@@ -110,7 +110,7 @@ async fn person_request_delete_submits_person_request_without_confirmation() {
         assert_eq!(person_request["proposals"][0]["action"], "delete");
         assert_eq!(
             person_request["target"],
-            json!({"kind":"entry","id":expected["id"],"key":expected["key"],"title":expected["name"],"version":expected["version"]})
+            json!({"kind":"entry","id":expected["id"],"key":expected["key"],"path":expected["path"],"title":expected["name"],"version":expected["version"]})
         );
         assert_eq!(
             &show_entry(&server, &space, expected["key"].as_str().unwrap()).await,
@@ -122,7 +122,7 @@ async fn person_request_delete_submits_person_request_without_confirmation() {
             let target = format!(
                 "{} {}",
                 expected["key"].as_str().unwrap(),
-                expected["name"].as_str().unwrap()
+                expected["path"].as_str().unwrap()
             );
             assert_person_request_fields(&output, &person_request, &target);
         }
@@ -158,7 +158,7 @@ async fn person_request_change_proposes_old_version_as_rollback() {
                 &knowledge_key(1),
                 "--space",
                 &space,
-                "--name",
+                "--path",
                 name,
                 "--summary",
                 "New",
@@ -169,7 +169,7 @@ async fn person_request_change_proposes_old_version_as_rollback() {
         .await;
         contributor(&server, &space).await;
         let (old, person_request) =
-            propose_rollback(&server, &space, current["name"].as_str().unwrap()).await;
+            propose_rollback(&server, &space, current["path"].as_str().unwrap()).await;
         assert_proposal_snapshot(&person_request, &old, &current);
         assert_eq!(
             show_entry(&server, &space, &knowledge_key(1)).await,
@@ -177,12 +177,12 @@ async fn person_request_change_proposes_old_version_as_rollback() {
         );
         person_request_json(&server, &["approve", &request_key(1), "--space", &space]).await;
         let restored = show_entry(&server, &space, &knowledge_key(1)).await;
-        assert_eq!(restored["version"], 3);
-        assert_eq!(restored["name"], name);
+        assert_eq!(restored["version"], 4);
+        assert_eq!(restored["path"], name);
         assert_eq!(restored["summary"], old["summary"]);
         assert_eq!(restored["content"], old["content"]);
         assert_eq!(
-            read_entry_version(&server, &space, &knowledge_key(1), 2).await,
+            read_entry_version(&server, &space, &knowledge_key(1), 3).await,
             current
         );
     }
@@ -358,7 +358,7 @@ async fn person_request_show_marks_outdated() {
             &entry_key,
             "--space",
             &space,
-            "--name",
+            "--path",
             "renamed.md",
             "--content",
             "# Proposed\n\tcontent",
@@ -442,7 +442,7 @@ async fn person_request_approve_makes_agent_person_request_readable_as_knowledge
         )
         .await;
     assert_eq!(read, show_entry(&server, &space, &knowledge_key(1)).await);
-    assert_eq!(read["name"], person_request["proposals"][0]["new_name"]);
+    assert_eq!(read["path"], person_request["proposals"][0]["new_path"]);
     assert_eq!(
         read["summary"],
         person_request["proposals"][0]["new_summary"]
@@ -636,9 +636,9 @@ fn assert_proposal_snapshot(person_request: &Value, old: &Value, current: &Value
     assert_eq!(person_request["proposals"][0]["action"], "change");
     assert_eq!(
         person_request["target"],
-        json!({"kind":"entry","id":current["id"],"key":current["key"],"title":current["name"],"version":current["version"]})
+        json!({"kind":"entry","id":current["id"],"key":current["key"],"path":current["path"],"title":current["name"],"version":current["version"]})
     );
-    assert_eq!(person_request["proposals"][0]["new_name"], Value::Null);
+    assert_eq!(person_request["proposals"][0]["new_path"], Value::Null);
     assert_eq!(
         person_request["proposals"][0]["new_summary"],
         old["summary"]
@@ -647,5 +647,8 @@ fn assert_proposal_snapshot(person_request: &Value, old: &Value, current: &Value
         person_request["proposals"][0]["new_content"],
         old["content"]
     );
-    assert_eq!(person_request["proposals"][0]["base_version"], 2);
+    assert_eq!(
+        person_request["proposals"][0]["base_version"],
+        current["version"]
+    );
 }

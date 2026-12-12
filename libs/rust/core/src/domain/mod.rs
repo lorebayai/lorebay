@@ -21,6 +21,7 @@ pub use space_access::{
     resolve_space,
 };
 pub(crate) use space_access::{role_in_space, tenant_space};
+pub use space_files::*;
 pub use spaces::*;
 pub use task_access::TaskAccessError;
 pub use task_filter::*;
@@ -31,6 +32,7 @@ pub use task_state::*;
 pub use tasks::*;
 pub use tenant_input::*;
 pub use tenants::*;
+pub use waiting_requests::*;
 
 use lorebay_types::{CALLER_ACCOUNT_DELETED_CODE, CLI_SIGN_IN_ENDED_CODE, SESSION_ENDED_CODE};
 use thiserror::Error;
@@ -91,6 +93,7 @@ mod person_requests;
 mod request_arrivals;
 pub(crate) mod request_routing;
 mod space_access;
+mod space_files;
 mod space_slug;
 mod spaces;
 pub(crate) mod stored;
@@ -104,3 +107,4 @@ mod tasks;
 mod tenant_input;
 mod tenants;
 mod time;
+mod waiting_requests;

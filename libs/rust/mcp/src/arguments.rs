@@ -270,6 +270,12 @@ fn argument_error(name: &str, value: &Value, schema: Option<&Value>) -> Option<S
         Some("string") => (value.is_string(), "a string"),
         Some("boolean") => (value.is_boolean(), "a boolean"),
         Some("integer") => (value.as_u64().is_some(), "an integer"),
+        _ if schema["type"]
+            .as_array()
+            .is_some_and(|types| types == &[json!("string"), json!("null")]) =>
+        {
+            (value.is_string() || value.is_null(), "a string or null")
+        }
         _ if name == "result_version" => (
             value.is_null() || value.as_i64().is_some_and(|version| version > 0),
             "a positive integer or null",

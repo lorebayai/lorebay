@@ -1,0 +1,563 @@
+use chrono::{DateTime, Utc};
+use jiff::{Timestamp, tz::TimeZone};
+use sea_orm::{
+    ConnectionTrait,
+    sea_query::{Alias, Expr, ExprTrait, Query},
+};
+use uuid::Uuid;
+
+use reqwest::{Method, StatusCode};
+use serde_json::{Value, json};
+
+use crate::helpers::{
+    Server, assert_problem, authorize_for, create_space, list_page, list_response, login,
+    namespace_path, namespace_space_path, request, two_people,
+};
+use crate::tasks::helpers::space_member;
+
+use super::helpers::*;
+
+#[tokio::test]
+async fn waiting_requests_count_batches_and_keep_namespace_counts_when_filtered() {
+    let server = two_people().await;
+    let alice = server.tokens().await;
+    let team = create_space(&server, &alice, "Team", "Shared").await;
+    space_member(&server, &alice, Method::POST, "contributor").await;
+    let bob = login(&server, "bob").await;
+    let (alice_agent, bob_agent) = assert_agent_counts(&server, &alice, &bob).await;
+    let path = namespace_path("/requests");
+    let cursor = assert_waiting_page(&server, &alice, (&alice_agent, &bob_agent), &team).await;
+    assert_waiting_filters(&server, &alice, &bob, &cursor).await;
+    assert_also_decide(&server, &bob).await;
+    assert_problem(
+        request(&server, &alice_agent, Method::GET, &path, Value::Null).await,
+        StatusCode::FORBIDDEN,
+        "caller.person_only",
+    )
+    .await;
+    space_member(&server, &alice, Method::PATCH, "owner").await;
+    let own_owner = submit(&server, &alice, creation("Owner-own-party")).await;
+    assert_eq!(own_owner["waits_on"]["name"], "bob");
+    let own_view = list_page(&server, &alice, &path, &[("space", "team")]).await;
+    assert!(
+        !own_view["also_decide"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == own_owner["id"])
+    );
+    space_member(&server, &bob, Method::PATCH, "viewer").await;
+    let viewer = list_page(&server, &bob, &path, &[]).await;
+    assert_eq!(viewer["head"]["total"], 0);
+    assert_eq!(viewer["also_decide_count"], 0);
+    assert_eq!(viewer["items"], json!([]));
+    assert_eq!(viewer["resolved"], json!([]));
+    server.stop().await;
+}
+
+async fn assert_waiting_filters(server: &Server, alice: &Value, bob: &Value, cursor: &str) {
+    let path = namespace_path("/requests");
+    for query in [
+        vec![("cursor", "invalid")],
+        vec![("space", "other"), ("cursor", cursor)],
+        vec![("space", "team"), ("order", "oldest"), ("cursor", cursor)],
+        vec![("view", "invalid")],
+        vec![("kind", "task")],
+        vec![("agent", " ")],
+        vec![("order", "invalid")],
+        vec![("limit", "0")],
+        vec![("limit", "101")],
+    ] {
+        assert_problem(
+            list_response(&path, server, alice, &query).await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+    }
+    assert_problem(
+        list_response(&path, server, bob, &[("space", "team"), ("cursor", cursor)]).await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_waiting_order_and_agent_filters(server, alice).await;
+}
+
+async fn assert_waiting_order_and_agent_filters(server: &Server, alice: &Value) {
+    let path = namespace_path("/requests");
+    let expected = list_page(server, alice, &path, &[("space", "team")]).await;
+    for order in ["due", "oldest", "kind", "space"] {
+        let page = list_page(
+            server,
+            alice,
+            &path,
+            &[("space", "team"), ("order", order), ("kind", "proposal")],
+        )
+        .await;
+        assert_eq!(page["head"], expected["head"]);
+        assert_eq!(page["items"], expected["items"]);
+        assert_eq!(page["counts"], expected["counts"]);
+    }
+    let harbor = list_page(
+        server,
+        alice,
+        &path,
+        &[("space", "team"), ("agent", "Harbor")],
+    )
+    .await;
+    assert_eq!(harbor["head"]["total"], 10);
+    assert_eq!(harbor["items"].as_array().unwrap().len(), 10);
+    assert!(
+        harbor["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|item| item["requester_agent_name"] == "Harbor")
+    );
+    assert_eq!(harbor["counts"], expected["counts"]);
+    let by_space = list_page(server, alice, &path, &[("order", "space"), ("limit", "1")]).await;
+    assert_eq!(by_space["items"][0]["space"]["slug"], "other");
+    let by_space_next = list_page(
+        server,
+        alice,
+        &path,
+        &[
+            ("order", "space"),
+            ("limit", "1"),
+            ("cursor", by_space["next_cursor"].as_str().unwrap()),
+        ],
+    )
+    .await;
+    assert_eq!(by_space_next["items"][0]["space"]["slug"], "team");
+}
+
+#[tokio::test]
+async fn namespace_request_reads_disambiguate_only_readable_spaces_and_hide_own_party() {
+    let server = two_people().await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team", "Shared").await;
+    space_member(&server, &alice, Method::POST, "contributor").await;
+    let bob = login(&server, "bob").await;
+    let request1 = submit(&server, &alice, creation("team-entry")).await;
+    let path = namespace_path("/requests");
+    assert_eq!(
+        list_page(&server, &alice, &format!("{path}/R-1"), &[]).await,
+        request1
+    );
+    assert_eq!(request1["target"]["version"], Value::Null);
+    assert!(request1["target"]["id"].is_string());
+    create_space(&server, &alice, "Private", "Private").await;
+    body(
+        request(
+            &server,
+            &alice,
+            Method::POST,
+            &format!("{}/knowledge/propose", namespace_space_path("private")),
+            json!({"proposals":[creation("private-entry")]}),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let problem = assert_problem(
+        request(
+            &server,
+            &alice,
+            Method::GET,
+            &format!("{path}/R-1"),
+            Value::Null,
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert!(!problem.to_string().contains("private"));
+    assert!(!problem.to_string().contains("team"));
+    assert_eq!(
+        list_page(&server, &bob, &format!("{path}/R-1"), &[]).await["id"],
+        request1["id"]
+    );
+    let id = request1["id"].as_str().unwrap();
+    assert_eq!(
+        list_page(&server, &alice, &format!("{path}/{id}"), &[]).await,
+        request1
+    );
+    assert_request_decisions(&server, &alice, &bob, &request1).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn waiting_resolved_uses_profile_day_and_keeps_passed_on_requests() {
+    let server = two_people().await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team", "Shared").await;
+    space_member(&server, &alice, Method::POST, "contributor").await;
+    let bob = login(&server, "bob").await;
+    let resolved = resolve_passed_requests(&server, &alice, &bob).await;
+    create_space(&server, &alice, "Other", "Still waiting").await;
+    let pending = body(
+        request(
+            &server,
+            &alice,
+            Method::POST,
+            &format!("{}/knowledge/propose", namespace_space_path("other")),
+            json!({"proposals":[creation("Pending")]}),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    age_resolved_requests(&server, &alice, &resolved).await;
+    let path = namespace_path("/requests");
+    let page = list_page(&server, &alice, &path, &[]).await;
+    assert_eq!(page["head"]["total"], 1);
+    assert_eq!(page["resolved"].as_array().unwrap().len(), 1);
+    assert_eq!(page["resolved"][0]["id"], resolved[0]["id"]);
+    assert_eq!(page["resolved"][0]["decided_by"], "bob");
+    assert!(page["resolved"][0]["decided_at"].is_string());
+    assert_eq!(page["resolved"][0]["proposals"][0]["status"], "approved");
+    assert_empty_resolved(&server, &alice, (&pending, &resolved)).await;
+    let alice_member = format!("{}/members/alice", namespace_space_path("team"));
+    body(
+        request(
+            &server,
+            &bob,
+            Method::PATCH,
+            &alice_member,
+            json!({"role":"viewer"}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let hidden = list_page(&server, &alice, &path, &[]).await;
+    assert_eq!(hidden["resolved"].as_array().unwrap().len(), 1);
+    assert_eq!(hidden["resolved"][0]["id"], pending["id"]);
+    server.stop().await;
+}
+
+async fn assert_agent_counts(server: &Server, alice: &Value, bob: &Value) -> (Value, Value) {
+    let alice_agent = authorize_for(server, alice, "Harbor").await;
+    let bob_agent = authorize_for(server, bob, "Harbor").await;
+    for (caller, prefix) in [(&alice_agent, "Alice"), (&bob_agent, "Bob")] {
+        for number in 1..=3 {
+            submit(server, caller, creation(&format!("{prefix}-{number}"))).await;
+        }
+    }
+    let path = namespace_path("/requests");
+    let page = list_page(server, alice, &path, &[]).await;
+    assert_eq!(page["head"]["total"], 6);
+    for item in page["items"].as_array().unwrap() {
+        assert_eq!(item.get("agent_open_count"), Some(&Value::Null));
+    }
+    for number in 4..=5 {
+        submit(server, &alice_agent, creation(&format!("Alice-{number}"))).await;
+    }
+    let page = list_page(server, alice, &path, &[]).await;
+    for item in page["items"].as_array().unwrap() {
+        assert_eq!(item.get("agent_open_count"), Some(&Value::Null));
+    }
+    submit(server, &alice_agent, creation("Alice-6")).await;
+    let page = list_page(server, alice, &path, &[]).await;
+    assert_eq!(page["head"]["total"], 9);
+    let mut alice_request_id = None;
+    for item in page["items"].as_array().unwrap() {
+        if item["requested_by"] == "alice" && alice_request_id.is_none() {
+            alice_request_id = item["id"].as_str().map(str::to_owned);
+        }
+        assert_eq!(
+            item["agent_open_count"],
+            if item["requested_by"] == "alice" {
+                json!(6)
+            } else {
+                Value::Null
+            }
+        );
+        assert_eq!(item["blocking"], false);
+    }
+    let agent_read = list_page(
+        server,
+        &alice_agent,
+        &format!("{path}/{}", alice_request_id.unwrap()),
+        &[],
+    )
+    .await;
+    assert_eq!(agent_read.get("agent_open_count"), Some(&Value::Null));
+    (alice_agent, bob_agent)
+}
+
+async fn assert_waiting_page(
+    server: &Server,
+    alice: &Value,
+    (alice_agent, bob_agent): (&Value, &Value),
+    team: &Value,
+) -> String {
+    let path = namespace_path("/requests");
+    let batch = request(
+        server,
+        bob_agent,
+        Method::POST,
+        &submit_path(),
+        json!({"proposals":[creation("Batch-one"),creation("Batch-two")]}),
+    )
+    .await
+    .json::<Value>()
+    .await
+    .unwrap();
+    assert_eq!(batch["requests"].as_array().unwrap().len(), 1);
+    let human_bob = login(server, "bob").await;
+    submit(server, &human_bob, creation("Human-bob")).await;
+    let other = create_space(server, alice, "Other", "Other work").await;
+    body(
+        request(
+            server,
+            alice_agent,
+            Method::POST,
+            &format!("{}/knowledge/propose", namespace_space_path("other")),
+            json!({"proposals":[creation("Other-request")]}),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let page = list_page(server, alice, &path, &[("space", "team"), ("limit", "1")]).await;
+    assert_eq!(page["head"]["total"], 11);
+    assert_eq!(page["head"]["blocking"], 0);
+    assert_eq!(
+        page["head"]["by_verb"],
+        json!({"answer":0,"approve":0,"review":11,"decide":0})
+    );
+    assert_eq!(page["counts"][team["id"].as_str().unwrap()], 11);
+    assert_eq!(page["counts"][other["id"].as_str().unwrap()], 1);
+    assert_eq!(page["items"][0]["space"]["slug"], "team");
+    let cursor = page["next_cursor"].as_str().unwrap();
+    let next = list_page(
+        server,
+        alice,
+        &path,
+        &[("space", "team"), ("cursor", cursor)],
+    )
+    .await;
+    for field in ["head", "counts", "also_decide_count"] {
+        assert_eq!(page[field], next[field]);
+    }
+    for field in ["also_decide", "resolved"] {
+        assert!(next.get(field).is_none());
+    }
+    assert_ne!(page["items"][0]["id"], next["items"][0]["id"]);
+    cursor.to_owned()
+}
+
+async fn assert_also_decide(server: &Server, bob: &Value) {
+    let path = namespace_path("/requests");
+    let bob_page = list_page(server, bob, &path, &[]).await;
+    assert_eq!(bob_page["head"]["total"], 0);
+    assert_eq!(bob_page["also_decide_count"], 6);
+    assert!(bob_page["counts"].as_object().unwrap().is_empty());
+    assert!(
+        bob_page["also_decide"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|item| item["requested_by"] == "alice")
+    );
+    let all = list_page(
+        server,
+        bob,
+        &path,
+        &[("view", "also_decide"), ("limit", "1")],
+    )
+    .await;
+    assert_eq!(all["items"].as_array().unwrap().len(), 1);
+    assert!(all.get("head").is_none());
+    let next_also = list_page(
+        server,
+        bob,
+        &path,
+        &[
+            ("view", "also_decide"),
+            ("limit", "1"),
+            ("cursor", all["next_cursor"].as_str().unwrap()),
+        ],
+    )
+    .await;
+    assert_eq!(next_also["items"].as_array().unwrap().len(), 1);
+    assert_ne!(next_also["items"][0]["id"], all["items"][0]["id"]);
+    assert!(next_also.get("head").is_none());
+}
+
+async fn assert_request_decisions(server: &Server, alice: &Value, bob: &Value, request1: &Value) {
+    let path = namespace_path("/requests");
+    let id = request1["id"].as_str().unwrap();
+    let own = submit(server, bob, creation("Bob-own")).await;
+    assert_eq!(own["proposals"][0]["decisions"], json!(["decline"]));
+    let agent = authorize_for(server, bob, "Reader").await;
+    assert_eq!(
+        list_page(server, &agent, &format!("{path}/{id}"), &[]).await["proposals"][0]["decisions"],
+        json!([])
+    );
+    space_member(server, alice, Method::PATCH, "viewer").await;
+    assert_eq!(
+        list_page(server, bob, &format!("{path}/{id}"), &[]).await["proposals"][0]["decisions"],
+        json!([])
+    );
+    assert_problem(
+        request(
+            server,
+            bob,
+            Method::GET,
+            &format!("{path}/R-999"),
+            Value::Null,
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+}
+
+async fn resolve_passed_requests(server: &Server, alice: &Value, bob: &Value) -> Vec<Value> {
+    let mut resolved = Vec::new();
+    for number in 1..=7 {
+        resolved.push(submit(server, alice, creation(&format!("Resolved-{number}"))).await);
+    }
+    space_member(server, alice, Method::PATCH, "owner").await;
+    let alice_member = format!("{}/members/alice", namespace_space_path("team"));
+    body(
+        request(
+            server,
+            alice,
+            Method::PATCH,
+            &alice_member,
+            json!({"role":"contributor"}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let passed = read(server, alice, "R-1").await;
+    assert_eq!(passed["waits_on"]["name"], "bob");
+    assert!(
+        passed["assignments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|assignment| assignment["from"]["name"] == "alice"
+                && assignment["to"]["name"] == "bob")
+    );
+    for request in &resolved {
+        approve(server, bob, request["key"].as_str().unwrap()).await;
+    }
+    resolved
+}
+
+async fn age_resolved_requests(server: &Server, alice: &Value, resolved: &[Value]) {
+    let database = set_waiting_time_zone(server, alice).await;
+    let now = Utc::now().timestamp_millis();
+    let midnight = Timestamp::from_millisecond(now)
+        .unwrap()
+        .to_zoned_datetime(TimeZone::get("America/New_York").unwrap())
+        .start_of_day()
+        .unwrap()
+        .timestamp()
+        .as_millisecond();
+    let times = [
+        midnight + (now - midnight) / 2,
+        midnight - 1,
+        now - 2 * 86_400_000,
+        now - 3 * 86_400_000,
+        now - 4 * 86_400_000,
+        now - 5 * 86_400_000,
+        now - 91 * 86_400_000,
+    ];
+    for (row, at) in resolved.iter().zip(times) {
+        database
+            .execute(
+                Query::update()
+                    .table(Alias::new("space_person_request"))
+                    .value(
+                        Alias::new("decided_at"),
+                        DateTime::from_timestamp_millis(at).unwrap().fixed_offset(),
+                    )
+                    .value(
+                        Alias::new("created_at"),
+                        DateTime::from_timestamp_millis(at - 1000)
+                            .unwrap()
+                            .fixed_offset(),
+                    )
+                    .and_where(
+                        Expr::col(Alias::new("id"))
+                            .eq(Uuid::parse_str(row["id"].as_str().unwrap()).unwrap()),
+                    ),
+            )
+            .await
+            .unwrap();
+    }
+    database.close().await.unwrap();
+}
+
+async fn set_waiting_time_zone(server: &Server, alice: &Value) -> sea_orm::DatabaseConnection {
+    let profile = list_page(server, alice, "/v1/me/profile", &[]).await;
+    let database = server.directory.open_database().await;
+    database
+        .execute(
+            Query::update()
+                .table(Alias::new("account"))
+                .value(Alias::new("time_zone"), "America/New_York")
+                .and_where(
+                    Expr::col(Alias::new("id"))
+                        .eq(Uuid::parse_str(profile["id"].as_str().unwrap()).unwrap()),
+                ),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        list_page(server, alice, "/v1/me/profile", &[]).await["time_zone"],
+        "America/New_York"
+    );
+    database
+}
+
+async fn assert_empty_resolved(
+    server: &Server,
+    alice: &Value,
+    (pending, resolved): (&Value, &[Value]),
+) {
+    let path = namespace_path("/requests");
+    let child = pending["proposals"][0]["id"].as_str().unwrap();
+    body(
+        request(
+            server,
+            alice,
+            Method::POST,
+            &format!(
+                "{}/knowledge/proposals/{child}/approve",
+                namespace_space_path("other")
+            ),
+            json!({"revision":1}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let empty = list_page(server, alice, &path, &[]).await;
+    assert_eq!(empty["head"]["total"], 0);
+    assert_eq!(empty["resolved"].as_array().unwrap().len(), 5);
+    assert_eq!(empty["resolved"][0]["id"], pending["id"]);
+    assert_eq!(empty["resolved"][0]["decided_by"], "alice");
+    assert!(empty["resolved"][0]["decided_at"].is_string());
+    assert_eq!(empty["resolved"][0]["proposals"][0]["status"], "approved");
+    let filtered_other = list_page(server, alice, &path, &[("space", "other")]).await;
+    assert_eq!(filtered_other["resolved"].as_array().unwrap().len(), 1);
+    assert_eq!(filtered_other["resolved"][0]["id"], pending["id"]);
+    assert_eq!(filtered_other["counts"], empty["counts"]);
+    assert!(
+        !empty["resolved"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == resolved[6]["id"])
+    );
+}

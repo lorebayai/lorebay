@@ -6,7 +6,7 @@ use crate::helpers::{
 };
 
 pub const CONTENT_LIMIT: usize = 1024 * 1024;
-pub const ENTRY_BODY_LIMIT: usize = 6 * CONTENT_LIMIT + 12 * (200 + 500 + 200) + 6 + 1024;
+pub const ENTRY_BODY_LIMIT: usize = 6 * CONTENT_LIMIT + 12 * (200 + 200 + 500 + 200) + 6 + 1024;
 
 pub fn knowledge_path() -> String {
     format!("{}/knowledge", namespace_space_path("team"))
@@ -39,7 +39,7 @@ pub async fn create(
             owner,
             Method::POST,
             &knowledge_path(),
-            json!({"name": name, "summary": summary, "content": content}),
+            json!({"path": name, "summary": summary, "content": content}),
         )
         .await,
         StatusCode::CREATED,
@@ -117,9 +117,34 @@ pub async fn read(server: &Server, caller: &Value, path: &str) -> Value {
 }
 
 pub async fn change(server: &Server, owner: &Value, path: &str, mut changes: Value) -> Value {
-    changes["version"] = read(server, owner, path).await["version"].clone();
+    let mut entry = read(server, owner, path).await;
+    if let Some(to) = changes.as_object_mut().unwrap().remove("path") {
+        entry = body(
+            request(
+                server,
+                owner,
+                Method::POST,
+                &format!("{path}/move"),
+                json!({"version":entry["version"],"to":to}),
+            )
+            .await,
+            StatusCode::OK,
+        )
+        .await;
+        if changes.as_object().unwrap().is_empty() {
+            return entry;
+        }
+    }
+    changes["version"] = entry["version"].clone();
     body(
-        request(server, owner, Method::PATCH, path, changes).await,
+        request(
+            server,
+            owner,
+            Method::PATCH,
+            &by_key(entry["id"].as_str().unwrap()),
+            changes,
+        )
+        .await,
         StatusCode::OK,
     )
     .await
@@ -167,8 +192,11 @@ pub async fn keyword_pages(
 pub async fn unicode_level(server: &Server, owner: &Value, prefix: &str) {
     let entry = seed(server, owner, &format!("{prefix}/Next/entry")).await;
     let page = list_page(server, owner, &knowledge_path(), &[("prefix", prefix)]).await;
-    assert_eq!(page["items"], json!([{"name":format!("{prefix}/Next/")} ]));
-    let next = page["items"][0]["name"].as_str().unwrap();
+    assert_eq!(
+        page["items"],
+        json!([{"path":format!("{prefix}/Next/"),"name":"Next"} ])
+    );
+    let next = page["items"][0]["path"].as_str().unwrap();
     let page = list_page(server, owner, &knowledge_path(), &[("prefix", next)]).await;
     assert_eq!(page["items"][0]["key"], entry["key"]);
 }

@@ -37,6 +37,7 @@ const POLICY_REFUSED_DETAIL: &str = "Policy refused this write.";
 #[derive(Default)]
 struct TestCallerPolicy {
     armed: AtomicBool,
+    deny_get_knowledge: AtomicBool,
     change_person_asks: AtomicUsize,
 }
 
@@ -56,6 +57,18 @@ impl CallerPolicy for TestCallerPolicy {
     ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
         if call.operation == CallOperation::Write(WriteOperation::ChangePerson) {
             self.change_person_asks.fetch_add(1, Ordering::SeqCst);
+        }
+        if self.deny_get_knowledge.load(Ordering::SeqCst)
+            && call.operation == CallOperation::Read("get_knowledge")
+        {
+            return ready(Ok(Allowance::Refused(
+                Refusal::builder()
+                    .kind(RefusalKind::Rule)
+                    .code("test.policy_refused")
+                    .sentence(POLICY_REFUSED_DETAIL)
+                    .build(),
+            )))
+            .boxed();
         }
         if self.armed.load(Ordering::SeqCst)
             && matches!(
@@ -114,6 +127,7 @@ async fn writes_succeed_through_the_server_on_both_backends() {
     let key_k = assert_patch_and_idempotency(&router, &callers, &ids, &policy).await;
     assert_validation_and_not_found(&router, &fixture, &callers, &ids).await;
     let key_k5 = assert_policy_armed(&router, &callers, &ids, &policy, &key_k).await;
+    assert_knowledge_policy_isolation(&router, callers.alice, &space_slug, &policy).await;
     assert_removals(&router, &callers, &ids, &space_slug, &key_k5).await;
 
     drop(router);
@@ -443,6 +457,159 @@ async fn assert_policy_armed(
     .await;
     policy.armed.store(false, Ordering::SeqCst);
     key_k5
+}
+
+async fn assert_knowledge_policy_isolation(
+    router: &Router,
+    alice: &str,
+    space_slug: &str,
+    policy: &TestCallerPolicy,
+) {
+    let base = format!("/api/v1/namespaces/team/spaces/{space_slug}/knowledge");
+    let created = expect_json(
+        router,
+        (Method::POST, &base),
+        Some(json!({"path":"policy-guide","summary":"Initial","content":"Body"})),
+        (Some(alice), None),
+        StatusCode::CREATED,
+    )
+    .await;
+    let key = created["key"].as_str().unwrap();
+    let entry_path = format!("{base}/{key}");
+    policy.deny_get_knowledge.store(true, Ordering::SeqCst);
+    assert_knowledge_policy_isolation_probes(router, alice, &base, &entry_path).await;
+    assert_suffix_input_isolation(router, alice, &base, policy).await;
+    let missing_path = format!("{base}/missing-guide");
+    let (existing_bad_body, _) = send_json(
+        router,
+        Method::PATCH,
+        &entry_path,
+        Some(Value::Null),
+        (Some(alice), None),
+    )
+    .await;
+    let (missing_bad_body, _) = send_json(
+        router,
+        Method::PATCH,
+        &missing_path,
+        Some(Value::Null),
+        (Some(alice), None),
+    )
+    .await;
+    assert_ne!(existing_bad_body, StatusCode::NOT_FOUND);
+    assert_eq!(missing_bad_body, existing_bad_body);
+    expect_json(
+        router,
+        (Method::PATCH, &entry_path),
+        Some(json!({"version":1,"summary":"Updated"})),
+        (Some(alice), None),
+        StatusCode::OK,
+    )
+    .await;
+    policy.deny_get_knowledge.store(false, Ordering::SeqCst);
+}
+
+async fn assert_knowledge_policy_isolation_probes(
+    router: &Router,
+    alice: &str,
+    base: &str,
+    entry_path: &str,
+) {
+    for path in [entry_path, &format!("{base}/missing-guide")] {
+        expect_problem(
+            router,
+            (Method::GET, path),
+            None,
+            (Some(alice), None),
+            (StatusCode::FORBIDDEN, "test.policy_refused"),
+        )
+        .await;
+        expect_problem(
+            router,
+            (Method::PUT, path),
+            None,
+            (Some(alice), None),
+            (
+                StatusCode::METHOD_NOT_ALLOWED,
+                "validation.method_not_allowed",
+            ),
+        )
+        .await;
+    }
+    for path in [
+        format!("{entry_path}/history"),
+        format!("{base}/policy-guide/history"),
+    ] {
+        expect_json(
+            router,
+            (Method::GET, &path),
+            None,
+            (Some(alice), None),
+            StatusCode::OK,
+        )
+        .await;
+    }
+    expect_problem(
+        router,
+        (Method::GET, &format!("{base}/missing-guide/history")),
+        None,
+        (Some(alice), None),
+        (StatusCode::FORBIDDEN, "test.policy_refused"),
+    )
+    .await;
+    let mut versions = Vec::new();
+    for suffix in ["?r=1", "?%72=1"] {
+        versions.push(
+            expect_json(
+                router,
+                (Method::GET, &format!("{entry_path}{suffix}")),
+                None,
+                (Some(alice), None),
+                StatusCode::OK,
+            )
+            .await,
+        );
+    }
+    assert_eq!(versions[1], versions[0]);
+}
+
+async fn assert_suffix_input_isolation(
+    router: &Router,
+    alice: &str,
+    base: &str,
+    policy: &TestCallerPolicy,
+) {
+    policy.deny_get_knowledge.store(false, Ordering::SeqCst);
+    expect_json(
+        router,
+        (Method::POST, base),
+        Some(json!({"path":"suffix-guide/history","summary":"Initial","content":"Body"})),
+        (Some(alice), None),
+        StatusCode::CREATED,
+    )
+    .await;
+    policy.deny_get_knowledge.store(true, Ordering::SeqCst);
+    for path in [
+        format!("{base}/suffix-guide/history"),
+        format!("{base}/missing-guide/history"),
+    ] {
+        expect_problem(
+            router,
+            (Method::PATCH, &path),
+            Some(Value::Null),
+            (Some(alice), None),
+            (StatusCode::BAD_REQUEST, "validation.malformed"),
+        )
+        .await;
+        expect_problem(
+            router,
+            (Method::DELETE, &path),
+            None,
+            (Some(alice), None),
+            (StatusCode::BAD_REQUEST, "validation.malformed"),
+        )
+        .await;
+    }
 }
 
 async fn assert_removals(

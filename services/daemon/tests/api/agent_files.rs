@@ -15,6 +15,7 @@ use helpers::{complete, content, prepare, register, registration};
 
 mod download;
 pub(crate) mod helpers;
+mod records;
 
 const MIB: usize = 1024 * 1024;
 

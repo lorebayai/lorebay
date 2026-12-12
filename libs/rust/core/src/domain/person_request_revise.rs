@@ -3,7 +3,7 @@ use serde::Serialize;
 use typed_builder::TypedBuilder;
 
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
-use crate::entity::space_knowledge_proposal;
+use crate::entity::{space_knowledge, space_knowledge_proposal};
 use crate::operation::object_refs;
 use crate::repository::{
     KnowledgeProposalRepository, KnowledgeRepository, PersonRequestRepository,
@@ -11,7 +11,7 @@ use crate::repository::{
 use crate::{CallTarget, Caller, TargetKind, Write, WriteOperation};
 
 use super::key::{ItemRef, KeyKind};
-use super::knowledge::ensure_name_available;
+use super::knowledge::ensure_path_available;
 use super::person_request_apply::lock_parent_child;
 use super::person_requests::{person_request_result, unknown_request};
 use super::time::now_millis;
@@ -154,32 +154,30 @@ async fn refresh_proposal(
         .ok_or(super::KnowledgeError::NotFound)?;
     let was_outdated = proposal.action != "create"
         && (proposal.base_version != entry.latest_version
-            || proposal.base_name.as_ref() != Some(&entry.name));
+            || proposal.base_path.as_ref() != Some(&entry.path)
+            || proposal.base_display_name != entry.display_name);
     if proposal.action != "create" {
         proposal.base_version = entry.latest_version;
-        proposal.base_name = Some(entry.name.clone());
+        proposal.base_path = Some(entry.path.clone());
+        proposal.base_display_name = entry.display_name.clone();
     }
     if let Some(changes) = changes {
-        proposal.new_name = changes.name.or(proposal.new_name);
+        proposal.new_path = changes.path.or(proposal.new_path);
+        match changes.display_name {
+            super::DisplayNameChange::Keep => {}
+            super::DisplayNameChange::Clear => {
+                proposal.clear_display_name = true;
+                proposal.new_display_name = None;
+            }
+            super::DisplayNameChange::Set(name) => {
+                proposal.clear_display_name = false;
+                proposal.new_display_name = Some(name);
+            }
+        }
         proposal.new_summary = changes.summary.or(proposal.new_summary);
         proposal.new_content = changes.content.or(proposal.new_content);
     }
-    if proposal.action == "create"
-        && let Some(name) = &proposal.new_name
-    {
-        ensure_name_available(
-            write.transaction(),
-            &proposal.space_id.to_string(),
-            name,
-            Some(&entry.id.to_string()),
-        )
-        .await?;
-        let mut entry = entry.into_active_model();
-        entry.name = Set(name.clone());
-        entry.name_key = Set(Some(name.to_lowercase()));
-        entry.updated_at = Set(stored_time(now_millis()?)?);
-        knowledge.update(entry).await?;
-    }
+    refresh_reserved_entry(write, &proposal, entry).await?;
     proposal.revision = proposal
         .revision
         .checked_add(1)
@@ -188,4 +186,37 @@ async fn refresh_proposal(
     proposal.reviser_agent_name = caller.agent_name.clone();
     proposal.revised_at = Some(stored_time(now_millis()?)?);
     Ok((proposal, was_outdated))
+}
+
+async fn refresh_reserved_entry(
+    write: &Write<'_>,
+    proposal: &space_knowledge_proposal::Model,
+    entry: space_knowledge::Model,
+) -> Result<(), PersonRequestError> {
+    if proposal.action == "create"
+        && let Some(name) = &proposal.new_path
+    {
+        ensure_path_available(
+            write.transaction(),
+            &proposal.space_id.to_string(),
+            name,
+            Some(&entry.id.to_string()),
+        )
+        .await?;
+        let mut entry = entry.into_active_model();
+        entry.path = Set(name.clone());
+        if proposal.clear_display_name {
+            entry.display_name = Set(None);
+        } else if let Some(name) = &proposal.new_display_name {
+            entry.display_name = Set(Some(name.clone()));
+        }
+        entry.path_key = Set(Some(name.to_lowercase()));
+        entry.updated_at = Set(stored_time(now_millis()?)?);
+        KnowledgeRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .update(entry)
+            .await?;
+    }
+    Ok(())
 }

@@ -40,6 +40,29 @@ pub(crate) struct PersonRequestAfter {
 }
 
 impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
+    pub async fn namespace_key(
+        &self,
+        tenant: &str,
+        person: &str,
+        number: i64,
+    ) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .join(JoinType::InnerJoin, Relation::Space.def())
+            .filter(space::Column::TenantId.eq(stored_id(tenant)))
+            .filter(Column::Number.eq(number))
+            .filter(
+                Column::SpaceId.in_subquery(
+                    Query::select()
+                        .column(member::Column::SpaceId)
+                        .from(member::Entity)
+                        .and_where(Expr::col(member::Column::AccountId).eq(stored_id(person)))
+                        .to_owned(),
+                ),
+            )
+            .limit(2)
+            .all(self.connection)
+            .await
+    }
     pub async fn insert_many(&self, models: Vec<ActiveModel>) -> Result<(), DbErr> {
         if models.is_empty() {
             return Ok(());
@@ -155,9 +178,11 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
                     self.connection.get_database_backend(),
                     keyword,
                     [
-                        (proposal::Entity, proposal::Column::NewName).into(),
+                        (proposal::Entity, proposal::Column::NewPath).into(),
+                        (proposal::Entity, proposal::Column::NewDisplayName).into(),
                         (proposal::Entity, proposal::Column::NewSummary).into(),
-                        (entry::Entity, entry::Column::Name).into(),
+                        (entry::Entity, entry::Column::Path).into(),
+                        (entry::Entity, entry::Column::DisplayName).into(),
                     ],
                 ));
             query = query.filter(Column::Id.in_subquery(matching.to_owned()));

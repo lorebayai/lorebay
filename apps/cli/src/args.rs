@@ -97,7 +97,7 @@ pub(crate) enum Command {
 pub(crate) enum KnowledgeCommand {
     /// Change an entry's name, summary or content.
     #[command(group(ArgGroup::new("changes").required(true).multiple(true)
-        .args(["name", "summary", "content", "content_file"])))]
+        .args(["path", "name", "summary", "content", "content_file"])))]
     Change {
         #[arg(long, help = "Space containing the entry")]
         space: Option<String>,
@@ -114,8 +114,10 @@ pub(crate) enum KnowledgeCommand {
     Create {
         #[arg(long, help = "Space to create the entry in")]
         space: String,
-        #[arg(help = "Entry name, such as deploy/staging.md")]
-        name: String,
+        #[arg(help = "Entry path, such as deploy/staging.md")]
+        path: String,
+        #[arg(long, help = "Display name override")]
+        name: Option<String>,
         #[arg(long, help = "Short summary of the entry")]
         summary: String,
         #[command(flatten)]
@@ -235,7 +237,7 @@ pub(crate) enum PersonRequestCommand {
     },
     /// Propose changes to an entry's name, summary or content.
     #[command(group(ArgGroup::new("changes").required(true).multiple(true)
-        .args(["name", "summary", "content", "content_file"])))]
+        .args(["path", "name", "summary", "content", "content_file"])))]
     Change {
         #[arg(long, help = "Space containing the entry")]
         space: Option<String>,
@@ -250,8 +252,10 @@ pub(crate) enum PersonRequestCommand {
     Create {
         #[arg(long, help = "Space to propose the entry in")]
         space: String,
-        #[arg(help = "Entry name, such as deploy/staging.md")]
-        name: String,
+        #[arg(help = "Entry path, such as deploy/staging.md")]
+        path: String,
+        #[arg(long, help = "Display name override")]
+        name: Option<String>,
         #[arg(long, help = "Short summary of the entry")]
         summary: String,
         #[command(flatten)]
@@ -439,7 +443,9 @@ pub(crate) struct ContentOptions {
 #[builder(field_defaults(setter(into)))]
 #[group(multiple = true)]
 pub(crate) struct KnowledgeChanges {
-    #[arg(long, help = "New entry name")]
+    #[arg(long, help = "New entry path")]
+    pub path: Option<String>,
+    #[arg(long, help = "New display name")]
     pub name: Option<String>,
     #[arg(long, help = "New summary of the entry")]
     pub summary: Option<String>,

@@ -254,3 +254,14 @@ fn account_profile_update(
         ..Default::default()
     }
 }
+
+pub async fn person_time_zone(
+    database: &lorebay_database::Database,
+    person_id: &str,
+) -> anyhow::Result<Option<String>> {
+    Ok(AccountRepository::builder()
+        .connection(database.connection())
+        .build()
+        .person_time_zone(person_id)
+        .await?)
+}

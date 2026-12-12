@@ -18,22 +18,22 @@ impl Arguments {
     /// `None` when the call names the entry by its space and name.
     pub fn entry_id(&self) -> Result<Option<String>, ToolError> {
         if let Some(entry_id) = self.optional_string("entry_id") {
-            self.refuse_fields(&["space_id", "name"])?;
+            self.refuse_fields(&["space_id", "path"])?;
             return Ok(Some(entry_id));
         }
-        if !self.contains("space_id") && !self.contains("name") {
+        if !self.contains("space_id") && !self.contains("path") {
             return Err(ToolError::body_field(
                 "entry_id",
                 "required",
-                "Provide `entry_id`, or `space_id` with `name`.",
+                "Provide `entry_id`, or `space_id` with `path`.",
             ));
         }
-        self.require_fields(&["space_id", "name"])?;
+        self.require_fields(&["space_id", "path"])?;
         Ok(None)
     }
 
     pub fn knowledge_target(&self) -> Result<KnowledgeTarget, ToolError> {
-        KnowledgeTarget::new(self.optional_string("name"), None).map_err(Into::into)
+        KnowledgeTarget::new(self.optional_string("path"), None).map_err(Into::into)
     }
 
     pub fn person_request_filters(&self) -> Result<PersonRequestFilters, ToolError> {
@@ -49,9 +49,10 @@ impl Arguments {
     pub fn person_request(&self) -> Result<PersonRequestContent, ToolError> {
         match self.string("action")?.as_str() {
             "create" => {
-                self.refuse_fields(&["target_name", "target_entry_id"])?;
+                self.refuse_fields(&["target_path", "target_entry_id"])?;
                 Ok(PersonRequestContent::Create(NewKnowledgeEntry::new(
-                    self.string("name")?,
+                    self.string("path")?,
+                    self.optional_string("name"),
                     self.string("summary")?,
                     self.string("content")?,
                 )?))
@@ -59,13 +60,14 @@ impl Arguments {
             "change" => Ok(PersonRequestContent::Change(
                 self.person_request_target()?,
                 KnowledgeChanges::new(
-                    self.optional_string("name"),
+                    self.optional_string("path"),
+                    self.display_name_change(),
                     self.optional_string("summary"),
                     self.optional_string("content"),
                 )?,
             )),
             "delete" => {
-                self.refuse_fields(&["name", "summary", "content"])?;
+                self.refuse_fields(&["path", "name", "summary", "content"])?;
                 Ok(PersonRequestContent::Delete(self.person_request_target()?))
             }
             _ => Err(ToolError::body_field(
@@ -76,16 +78,28 @@ impl Arguments {
         }
     }
 
+    pub fn display_name_change(&self) -> lorebay_core::DisplayNameChange {
+        match self.values.get("name") {
+            None => lorebay_core::DisplayNameChange::Keep,
+            Some(serde_json::Value::Null) => lorebay_core::DisplayNameChange::Clear,
+            Some(value) => value
+                .as_str()
+                .map_or(lorebay_core::DisplayNameChange::Keep, |name| {
+                    lorebay_core::DisplayNameChange::Set(name.to_owned())
+                }),
+        }
+    }
+
     fn person_request_target(&self) -> Result<KnowledgeTarget, ToolError> {
-        if self.contains("target_name") == self.contains("target_entry_id") {
+        if self.contains("target_path") == self.contains("target_entry_id") {
             return Err(ToolError::body_field(
                 "target_entry_id",
                 "invalid",
-                "Provide exactly one of `target_name` and `target_entry_id`.",
+                "Provide exactly one of `target_path` and `target_entry_id`.",
             ));
         }
         KnowledgeTarget::new(
-            self.optional_string("target_name"),
+            self.optional_string("target_path"),
             self.optional_id("target_entry_id"),
         )
         .map_err(Into::into)

@@ -117,12 +117,18 @@ pub async fn assert_knowledge_prefix_pages(server: &Server, space: &str) {
             assert!(last.stderr.is_empty());
             if mode == "json" {
                 assert_eq!(list_items(&first).len(), 25);
-                assert_eq!(list_items(&last), vec![json!({"name":"deploy/nested/"})]);
+                assert_eq!(
+                    list_items(&last),
+                    vec![json!({"path":"deploy/nested/","name":"Nested"})]
+                );
             } else {
                 assert!(
                     String::from_utf8_lossy(&first.stdout).contains("Summary\\n\\t\\u{1b}[31m")
                 );
-                assert_eq!(last.stdout, b"Name\tKey\tSummary\ndeploy/nested/\t\t\n");
+                assert_eq!(
+                    last.stdout,
+                    b"Path\tName\tKey\tSummary\ndeploy/nested/\tNested\t\t\n"
+                );
             }
         }
     }
@@ -386,4 +392,61 @@ pub async fn assert_single_knowledge_entry(server: &Server, space: &str) {
         .await;
     assert_success(&list);
     assert_eq!(list_items(&list).len(), 1);
+}
+
+pub async fn assert_foreign_knowledge_id(server: &Server, space: &str) {
+    use super::PASSWORD;
+    use reqwest::Method;
+
+    let browser = server
+        .internal_json(
+            Method::POST,
+            "/v1/me/sessions",
+            json!({"method":"password","login":server.username,"password":PASSWORD}),
+            None,
+        )
+        .await;
+    let token = browser["access_token"].as_str();
+    let root = format!("/v1/namespaces/{}/spaces", server.username);
+    server
+        .internal_json(
+            Method::POST,
+            &root,
+            json!({"name":"Foreign","summary":"Foreign"}),
+            token,
+        )
+        .await;
+    let path = format!("{root}/foreign/knowledge");
+    let foreign = server
+        .internal_json(
+            Method::POST,
+            &path,
+            json!({"path":"guide.md","summary":"Foreign","content":"Foreign"}),
+            token,
+        )
+        .await;
+    let id = foreign["id"].as_str().unwrap();
+    for arguments in [
+        vec!["knowledge", "show", id, "--space", space, "--json"],
+        vec![
+            "knowledge",
+            "change",
+            id,
+            "--space",
+            space,
+            "--version",
+            "1",
+            "--name",
+            "Forbidden",
+            "--json",
+        ],
+    ] {
+        assert_knowledge_error(&server.run(&arguments).await, "json", "not_found.generic");
+    }
+    assert_eq!(
+        server
+            .internal_json(Method::GET, &format!("{path}/{id}"), Value::Null, token)
+            .await,
+        foreign
+    );
 }

@@ -1,0 +1,248 @@
+use reqwest::{Method, StatusCode};
+use serde_json::{Value, json};
+
+use super::helpers::{register, registration};
+use crate::helpers::{
+    Server, assert_problem, create_space, list_page, list_response, login, namespace_space_path,
+    request,
+};
+use crate::tasks::helpers::{SPACE, create, setup, space_member};
+
+#[tokio::test]
+async fn space_files_keep_task_groups_and_filter_files_before_reading_details() {
+    let (server, alice, agent) = setup().await;
+    let second = create(&server, &agent, SPACE, "Older files").await;
+    let first = create(&server, &agent, SPACE, "Newer files").await;
+    let created = upload_record_files(&server, &agent, (&first, &second)).await;
+    let incomplete = register(&server, &agent, &first, 1).await;
+    let root = format!("{}/files", namespace_space_path(SPACE));
+    let by_task = assert_file_groups(&server, (&alice, &agent), (&first, &second), &created).await;
+    assert_file_details(&server, (&alice, &agent), &first, &created).await;
+    assert_problem(
+        request(
+            &server,
+            &alice,
+            Method::GET,
+            &format!("{root}/{}", incomplete["id"].as_str().unwrap()),
+            Value::Null,
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    assert_file_visibility(&server, &alice, (&first, &by_task), &created[1]).await;
+    server.stop().await;
+}
+
+async fn upload_record_files(
+    server: &Server,
+    agent: &Value,
+    (first, second): (&Value, &Value),
+) -> Vec<Value> {
+    let mut created = Vec::new();
+    for (task, names) in [
+        (second, vec!["deck.pptx"]),
+        (
+            first,
+            vec![
+                "deck.pptx",
+                "notes.md",
+                "handout.pdf",
+                "plain.txt",
+                "unknown.bin",
+                "LICENSE",
+            ],
+        ),
+    ] {
+        for name in names {
+            let response = registration(server, agent, SPACE, task["task_id"].as_str().unwrap(), json!({"name":name,"size":1,"description":"Shared file","content":"x","encoding":"utf-8"})).await;
+            assert_eq!(response.status(), StatusCode::CREATED);
+            created.push(response.json::<Value>().await.unwrap());
+        }
+    }
+    created
+}
+
+async fn assert_file_groups(
+    server: &Server,
+    (alice, agent): (&Value, &Value),
+    (first, second): (&Value, &Value),
+    created: &[Value],
+) -> Value {
+    let root = format!("{}/files", namespace_space_path(SPACE));
+    let page = list_page(server, alice, &root, &[("limit", "1")]).await;
+    assert_eq!(page["items"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        page["items"][0]["task"],
+        json!({"task_id":first["task_id"],"key":first["key"],"title":"Newer files"})
+    );
+    assert_eq!(page["items"][0]["files"].as_array().unwrap().len(), 6);
+    let next = list_page(
+        server,
+        alice,
+        &root,
+        &[
+            ("cursor", page["next_cursor"].as_str().unwrap()),
+            ("limit", "1"),
+        ],
+    )
+    .await;
+    assert_eq!(next["items"][0]["task"]["task_id"], second["task_id"]);
+    assert_eq!(next["items"][0]["files"].as_array().unwrap().len(), 1);
+    assert_eq!(next["next_cursor"], Value::Null);
+    let name = format!("{}/deck.pptx", first["key"].as_str().unwrap());
+    let filtered = list_page(server, alice, &root, &[("name", &name)]).await;
+    assert_eq!(filtered["items"].as_array().unwrap().len(), 1);
+    assert_eq!(filtered["items"][0]["files"].as_array().unwrap().len(), 1);
+    assert_eq!(filtered["items"][0]["files"][0]["id"], created[1]["id"]);
+    let by_task = list_page(
+        server,
+        agent,
+        &root,
+        &[("task", first["key"].as_str().unwrap())],
+    )
+    .await;
+    assert_eq!(by_task["items"][0]["files"].as_array().unwrap().len(), 6);
+    assert_eq!(
+        list_page(
+            server,
+            alice,
+            &root,
+            &[("task", first["task_id"].as_str().unwrap())],
+        )
+        .await,
+        by_task
+    );
+    assert_file_filter_refusals(server, alice, &root).await;
+    by_task
+}
+
+async fn assert_file_filter_refusals(server: &Server, alice: &Value, root: &str) {
+    for (query, field) in [
+        ([("name", "invalid")], "name"),
+        ([("name", "T-1/")], "name"),
+        ([("task", "invalid")], "task"),
+        ([("cursor", "invalid")], "cursor"),
+        ([("limit", "0")], "limit"),
+        ([("limit", "101")], "limit"),
+    ] {
+        let problem = assert_problem(
+            list_response(root, server, alice, &query).await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        assert_eq!(problem["errors"][0]["field"], field, "{query:?}");
+    }
+}
+
+async fn assert_file_details(
+    server: &Server,
+    (alice, agent): (&Value, &Value),
+    first: &Value,
+    created: &[Value],
+) {
+    let root = format!("{}/files", namespace_space_path(SPACE));
+    for (file, kind) in
+        created
+            .iter()
+            .skip(1)
+            .zip(["slides", "markdown", "pdf", "plain_text", "other", "other"])
+    {
+        let detail = list_page(
+            server,
+            alice,
+            &format!("{root}/{}", file["id"].as_str().unwrap()),
+            &[],
+        )
+        .await;
+        assert_eq!(detail["id"], file["id"]);
+        assert_eq!(detail["key"], file["key"]);
+        assert_eq!(detail["title"], file["name"]);
+        assert_eq!(
+            detail["name"],
+            format!(
+                "{}/{}",
+                first["key"].as_str().unwrap(),
+                file["name"].as_str().unwrap()
+            )
+        );
+        assert_eq!(detail["kind"], kind);
+        assert_eq!(detail["task"]["task_id"], first["task_id"]);
+        assert_eq!(detail["space"]["slug"], SPACE);
+        assert_eq!(detail.get("attached_to"), Some(&Value::Null));
+        assert_eq!(detail["size"], 1);
+        assert_eq!(detail["summary"], "Shared file");
+        assert_eq!(
+            list_page(
+                server,
+                agent,
+                &format!("{root}/{}", file["key"].as_str().unwrap()),
+                &[]
+            )
+            .await,
+            detail
+        );
+    }
+}
+
+async fn assert_file_visibility(
+    server: &Server,
+    alice: &Value,
+    (first, by_task): (&Value, &Value),
+    file: &Value,
+) {
+    let root = format!("{}/files", namespace_space_path(SPACE));
+    space_member(server, alice, Method::POST, "viewer").await;
+    let viewer = login(server, "bob").await;
+    assert_eq!(
+        list_page(
+            server,
+            &viewer,
+            &root,
+            &[("task", first["key"].as_str().unwrap())]
+        )
+        .await,
+        *by_task
+    );
+    assert_eq!(
+        list_page(
+            server,
+            &viewer,
+            &format!("{root}/{}", file["key"].as_str().unwrap()),
+            &[]
+        )
+        .await["id"],
+        file["id"]
+    );
+    create_space(server, alice, "Private", "Wrong space").await;
+    assert_problem(
+        request(
+            server,
+            alice,
+            Method::GET,
+            &format!(
+                "{}/files/{}",
+                namespace_space_path("private"),
+                file["id"].as_str().unwrap()
+            ),
+            Value::Null,
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    let content = request(
+        server,
+        alice,
+        Method::GET,
+        &format!("{root}/{}/content", file["key"].as_str().unwrap()),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(content.status(), StatusCode::OK);
+    assert_eq!(content.headers()["x-content-type-options"], "nosniff");
+    assert_eq!(content.text().await.unwrap(), "x");
+}

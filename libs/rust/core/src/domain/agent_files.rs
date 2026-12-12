@@ -34,6 +34,15 @@ pub enum AgentFileError {
     FileTooLarge,
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
+    #[error("Invalid cursor")]
+    InvalidCursor,
+    #[error("{}", match *.0 {
+        "task" => "Expected a task key or ID.",
+        _ => "Expected a task and file name in T-1/file form.",
+    })]
+    InvalidFilter(&'static str),
+    #[error(transparent)]
+    InvalidPageSize(#[from] super::PageSizeError),
     #[error("The file is larger than its declared size")]
     LargerThanDeclared,
     #[error("File not found")]
@@ -142,6 +151,9 @@ impl AgentFileError {
             Self::Access(error) => error.code(),
             Self::Caller(error) => error.code(),
             Self::Database(_) | Self::Internal(_) => "server.internal",
+            Self::InvalidCursor | Self::InvalidFilter(_) | Self::InvalidPageSize(_) => {
+                "validation.failed"
+            }
             Self::FileTooLarge => "file.too_large",
             Self::LargerThanDeclared => "file.larger_than_declared",
             Self::PartChanged { .. } => "file.part_changed",

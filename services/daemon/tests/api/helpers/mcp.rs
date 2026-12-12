@@ -119,12 +119,11 @@ pub async fn invoke(
     let result = &body["result"];
     let text_record =
         serde_json::from_str::<Value>(result["content"][0]["text"].as_str().unwrap()).unwrap();
-    let mut structured_record = result["structuredContent"].clone();
+    let structured_record = result["structuredContent"].clone();
     if result["isError"] == false
         && matches!(name, "create_request" | "get_request" | "revise_request")
     {
-        let fields = structured_record.as_object_mut().unwrap();
-        assert!(fields.remove("space").unwrap().is_object());
+        assert!(structured_record["space"].is_object());
     }
     assert_eq!(text_record, structured_record);
     if version == NEWEST_VERSION {

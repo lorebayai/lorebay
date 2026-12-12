@@ -21,17 +21,18 @@ impl MigrationTrait for Migration {
 }
 
 fn knowledge(backend: DbBackend) -> TableCreateStatement {
-    let mut name_key = text_null(SpaceKnowledge::NameKey);
+    let mut path_key = text_null(SpaceKnowledge::PathKey);
     if backend == DbBackend::Postgres {
-        name_key.extra("COLLATE \"C\"");
+        path_key.extra("COLLATE \"C\"");
     }
     Table::create()
         .table(SpaceKnowledge::Table)
         .col(uuid(SpaceKnowledge::Id).primary_key())
         .col(uuid(SpaceKnowledge::SpaceId))
         .col(big_integer(SpaceKnowledge::Number))
-        .col(text(SpaceKnowledge::Name))
-        .col(name_key)
+        .col(text(SpaceKnowledge::Path))
+        .col(text_null(SpaceKnowledge::DisplayName))
+        .col(path_key)
         .col(big_integer_null(SpaceKnowledge::LatestVersion))
         .col(timestamp_with_time_zone_null(SpaceKnowledge::DeletedAt))
         .col(timestamp_with_time_zone(SpaceKnowledge::CreatedAt))
@@ -45,10 +46,10 @@ fn knowledge(backend: DbBackend) -> TableCreateStatement {
         )
         .index(
             Index::create()
-                .name("space_knowledge_space_name_key")
+                .name("space_knowledge_space_path_key")
                 .unique()
                 .col(SpaceKnowledge::SpaceId)
-                .col(SpaceKnowledge::NameKey),
+                .col(SpaceKnowledge::PathKey),
         )
         .check(
             Cond::any()
@@ -56,12 +57,12 @@ fn knowledge(backend: DbBackend) -> TableCreateStatement {
                 .add(
                     Cond::all()
                         .add(Expr::col(SpaceKnowledge::LatestVersion).gte(1))
-                        .add(Expr::col(SpaceKnowledge::NameKey).is_not_null()),
+                        .add(Expr::col(SpaceKnowledge::PathKey).is_not_null()),
                 ),
         )
         .check(
             Cond::any()
-                .add(Expr::col(SpaceKnowledge::NameKey).is_not_null())
+                .add(Expr::col(SpaceKnowledge::PathKey).is_not_null())
                 .add(
                     Cond::all()
                         .add(Expr::col(SpaceKnowledge::LatestVersion).is_null())

@@ -25,8 +25,8 @@ pub(super) fn list_knowledge() -> (ToolName, Tool) {
 pub(super) fn read_knowledge() -> (ToolName, Tool) {
     tool(
         ToolName::ReadKnowledge,
-        "Read the latest version of one Knowledge entry, including its content and summary. Provide entry_id, or space_id with name. Deleted entries are not found.",
-        json!({"entry_id":entry_id(), "space_id":space_id(), "name":name()}),
+        "Read the latest version of one Knowledge entry, including its content and summary. Provide entry_id, or space_id with path. Deleted entries are not found.",
+        json!({"entry_id":entry_id(), "space_id":space_id(), "path":path()}),
         &[],
         true,
     )
@@ -35,12 +35,12 @@ pub(super) fn read_knowledge() -> (ToolName, Tool) {
 pub(super) fn create_person_request() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::CreatePersonRequest,
-        "Request a Knowledge change using task_id, not a space ID or task key. action create requires name, summary and content. action change requires exactly one of target_name or target_entry_id and at least one replacement name, summary or content. action delete requires exactly one target and no replacement fields. Content is nonempty Markdown, at most 1048576 UTF-8 bytes. Only your party's tasks accept submissions, including finished tasks. Set wait=true from your working task to wait for its decision. Only the holder submits from a held task. Returns the pending request and task title; Knowledge changes only after a person approves it.",
+        "Request a Knowledge change using task_id, not a space ID or task key. action create requires path, summary and content. action change requires exactly one of target_path or target_entry_id and at least one replacement path, name, summary or content. action delete requires exactly one target and no replacement fields. Content is nonempty Markdown, at most 1048576 UTF-8 bytes. Only your party's tasks accept submissions, including finished tasks. Set wait=true from your working task to wait for its decision. Only the holder submits from a held task. Returns the pending request and task title; Knowledge changes only after a person approves it.",
         json!({
             "task_id":{"type":"string"},
             "wait":{"type":"boolean", "default":false},
             "action":{"type":"string", "enum":["create", "change", "delete"]},
-            "target_name":name(), "target_entry_id":entry_id(), "name":name(),
+            "target_path":path(), "target_entry_id":entry_id(), "name":display_name(), "path":path(),
             "summary":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_SUMMARY_MAX_CHARACTERS},
             "content":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_CONTENT_MAX_BYTES,
                 "description":"Nonempty Markdown, at most 1048576 UTF-8 bytes."}
@@ -77,8 +77,8 @@ pub(super) fn get_person_request() -> (ToolName, Tool) {
 pub(super) fn revise_person_request() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::RevisePersonRequest,
-        "Revise one pending child of your party's request by request_id and proposal_id. Replace any provided name, summary or content; omit all three to refresh its target version and name. A delete request takes no replacement fields. Keeps the key, raises the revision and records your agent name. Returns was_outdated for the request before this revision and outdated for the request after it. No earlier revision is kept.",
-        json!({"request_id":request_id(), "proposal_id": {"type":"string","format":"uuid","description":"The child proposal ID returned by create_request or get_request."}, "name":name(),
+        "Revise one pending child of your party's request by request_id and proposal_id. Replace any provided path, name, summary or content; omit replacement fields to refresh its target version and name. A delete request takes no replacement fields. Keeps the key, raises the revision and records your agent name. Returns was_outdated for the request before this revision and outdated for the request after it. No earlier revision is kept.",
+        json!({"request_id":request_id(), "proposal_id": {"type":"string","format":"uuid","description":"The child proposal ID returned by create_request or get_request."}, "name":display_name(), "path":path(),
             "summary":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_SUMMARY_MAX_CHARACTERS},
             "content":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_CONTENT_MAX_BYTES}}),
         &["request_id", "proposal_id"],
@@ -92,7 +92,7 @@ fn with_request_card((name, tool): (ToolName, Tool)) -> (ToolName, Tool) {
     (name, tool.with_meta(meta))
 }
 
-fn name() -> Value {
+fn path() -> Value {
     json!({"type":"string", "minLength":1, "maxLength":KNOWLEDGE_NAME_MAX_CHARACTERS,
         "description":"Entry name with nonempty slash-separated levels; no dot levels, control characters or surrounding whitespace."})
 }
@@ -107,4 +107,9 @@ fn request_id() -> Value {
 
 fn keyword() -> Value {
     json!({"type":"string", "minLength":1, "maxLength":KEYWORD_MAX_CHARACTERS})
+}
+
+fn display_name() -> Value {
+    json!({"type":["string", "null"], "minLength":1, "maxLength":KNOWLEDGE_NAME_MAX_CHARACTERS,
+        "description":"Display name override. Null clears the override."})
 }

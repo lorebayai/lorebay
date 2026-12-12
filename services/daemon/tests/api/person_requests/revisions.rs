@@ -16,7 +16,7 @@ async fn revise_request_keeps_key_and_records_person_and_each_agent() {
     let peer = authorize_for(&server, &person, "Revising agent").await;
     let task = create_task(&server, &author, "team", "Review guide").await;
     let first = call(&server, &author, "create_request", json!({
-        "task_id":task["task_id"],"action":"create","name":"Guide","summary":"Summary","content":"Original"
+        "task_id":task["task_id"],"action":"create","path":"Guide","name":"Custom guide","summary":"Summary","content":"Original"
     })).await;
     assert_eq!(first["proposals"][0]["revision"], 1);
     assert!(first.get("was_outdated").is_none());
@@ -29,6 +29,7 @@ async fn revise_request_keeps_key_and_records_person_and_each_agent() {
     )
     .await;
     assert_eq!(second["proposals"][0]["revision"], 2);
+    assert_eq!(second["proposals"][0]["target"]["title"], "Custom guide");
     assert_eq!(second["was_outdated"], false);
     assert_eq!(second["proposals"][0]["outdated"], false);
     assert_eq!(second["proposals"][0]["revised_by"], "alice");
@@ -44,11 +45,13 @@ async fn revise_request_keeps_key_and_records_person_and_each_agent() {
         &peer,
         "revise_request",
         json!({
-            "request_id":first["id"],"proposal_id":first["proposals"][0]["id"],"name":"Revised guide","content":"Agent revision"
+            "request_id":first["id"],"proposal_id":first["proposals"][0]["id"],"path":"Revised guide","name":null,"content":"Agent revision"
         }),
     )
     .await;
     assert_eq!(third["key"], first["key"]);
+    assert_eq!(third["proposals"][0]["target"]["title"], "Revised guide");
+    assert_eq!(third["proposals"][0]["new_name"], Value::Null);
     assert_eq!(third["proposals"][0]["revision"], 3);
     assert_eq!(third["requester_agent_name"], "Submitting agent");
     assert_eq!(
@@ -66,8 +69,57 @@ async fn revise_request_keeps_key_and_records_person_and_each_agent() {
         entry(&server, &person, &knowledge_key(1)).await["content"],
         "Agent revision"
     );
-    refuse_decided_revision(&server, &peer, &first).await;
+    refuse_decided_and_preview_names(&server, &person, &peer, &first).await;
     server.stop().await;
+}
+
+async fn refuse_decided_and_preview_names(
+    server: &Server,
+    person: &Value,
+    peer: &Value,
+    first: &Value,
+) {
+    refuse_decided_revision(server, peer, first).await;
+    assert_clear_and_keep_name_preview(server, person).await;
+}
+
+async fn assert_clear_and_keep_name_preview(server: &Server, person: &Value) {
+    let custom = body(
+        request(
+            server,
+            person,
+            Method::POST,
+            &knowledge_path(),
+            json!({"path":"custom/guide.md","name":"Custom title","summary":"Initial","content":"Body"}),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let key = custom["key"].as_str().unwrap();
+    let keep = submit(
+        server,
+        person,
+        json!({"action":"change","target_key":key,"summary":"Keep summary"}),
+    )
+    .await;
+    let keep_read = read(server, person, keep["key"].as_str().unwrap()).await;
+    assert_eq!(keep_read["proposals"][0]["clear_name"], false);
+    assert_eq!(keep_read["proposals"][0]["new_name"], Value::Null);
+    approve(server, person, keep["key"].as_str().unwrap()).await;
+    assert_eq!(entry(server, person, key).await["name"], "Custom title");
+
+    let clear = submit(
+        server,
+        person,
+        json!({"action":"change","target_key":key,"name":null,"summary":"Clear summary"}),
+    )
+    .await;
+    let clear_read = read(server, person, clear["key"].as_str().unwrap()).await;
+    assert_eq!(clear_read["proposals"][0]["clear_name"], true);
+    assert_eq!(clear_read["proposals"][0]["new_name"], Value::Null);
+    approve(server, person, clear["key"].as_str().unwrap()).await;
+    assert_eq!(entry(server, person, key).await["name"], "Guide.md");
 }
 
 async fn refuse_decided_revision(server: &Server, peer: &Value, first: &Value) {
@@ -91,7 +143,7 @@ async fn approve_request_refuses_changed_content_summary_and_name_until_revised(
     for (index, changes) in [
         json!({"content":"Concurrent content"}),
         json!({"summary":"Concurrent summary"}),
-        json!({"name":"Renamed guide"}),
+        json!({"path":"Renamed guide"}),
     ]
     .into_iter()
     .enumerate()
@@ -126,7 +178,7 @@ async fn approve_request_refuses_changed_content_summary_and_name_until_revised(
         .await;
         assert_eq!(revised["proposals"][0]["revision"], 2);
         assert_eq!(revised["proposals"][0]["base_version"], current["version"]);
-        assert_eq!(revised["proposals"][0]["base_name"], current["name"]);
+        assert_eq!(revised["proposals"][0]["base_path"], current["path"]);
         assert_eq!(revised["proposals"][0]["outdated"], false);
         assert_eq!(revised["was_outdated"], true);
         assert_eq!(revised["key"], initial["key"]);
@@ -153,7 +205,7 @@ async fn approve_create_refuses_taken_name_and_revise_delete_refreshes_snapshot(
             &person,
             Method::POST,
             &knowledge_path(),
-            json!({"name":"GUIDE","summary":"Summary","content":"Content"}),
+            json!({"path":"GUIDE","summary":"Summary","content":"Content"}),
         )
         .await,
         StatusCode::CONFLICT,
@@ -162,7 +214,7 @@ async fn approve_create_refuses_taken_name_and_revise_delete_refreshes_snapshot(
     .await;
     let unchanged = revise(&server, &person, &first, json!({})).await;
     assert_eq!(unchanged["was_outdated"], false);
-    let renamed = revise(&server, &person, &first, json!({"name":"Available"})).await;
+    let renamed = revise(&server, &person, &first, json!({"path":"Available"})).await;
     assert_eq!(renamed["was_outdated"], false);
     assert_eq!(renamed["target"]["key"], knowledge_key(1));
     assert_eq!(renamed["target"]["id"], unchanged["target"]["id"]);
@@ -252,7 +304,7 @@ async fn revise_request_reports_taken_create_name_through_mcp() {
     let submitted = submit(&server, &person, creation("Guide")).await;
     let original = seed(&server, &person, "Taken").await;
     let error = call_error(&server, &agent, "revise_request",
-        json!({"request_id":submitted["id"],"proposal_id":submitted["proposals"][0]["id"],"name":"TAKEN"})).await;
+        json!({"request_id":submitted["id"],"proposal_id":submitted["proposals"][0]["id"],"path":"TAKEN"})).await;
     assert_eq!(error["code"], "knowledge.name_taken");
     assert_eq!(read(&server, &person, &request_key(1)).await, submitted);
     let renamed = call(
@@ -260,7 +312,7 @@ async fn revise_request_reports_taken_create_name_through_mcp() {
         &agent,
         "revise_request",
         json!({
-            "request_id":submitted["id"],"proposal_id":submitted["proposals"][0]["id"],"name":"Available"
+            "request_id":submitted["id"],"proposal_id":submitted["proposals"][0]["id"],"path":"Available"
         }),
     )
     .await;
@@ -270,7 +322,7 @@ async fn revise_request_reports_taken_create_name_through_mcp() {
     assert_eq!(entry(&server, &person, &knowledge_key(2)).await, original);
     approve_revision(&server, &person, &request_key(1), 2).await;
     assert_eq!(
-        entry(&server, &person, &knowledge_key(1)).await["name"],
+        entry(&server, &person, &knowledge_key(1)).await["path"],
         "Available"
     );
     server.stop().await;

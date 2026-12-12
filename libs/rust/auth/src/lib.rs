@@ -12,7 +12,7 @@ pub use domain::{
     credential_cleanup::{CredentialCleanupError, RemovedCredentials, remove_expired_credentials},
     password::hash_password,
     person_sign_in::Identity,
-    profile::{ProfileChange, ProfileError, change_profile},
+    profile::{ProfileChange, ProfileError, change_profile, person_time_zone},
     tenant_deletion::{TenantDeletionError, delete_org_tenant},
     users::{UsersFileAccountMap, UsersFileAccounts},
 };

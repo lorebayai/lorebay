@@ -26,11 +26,14 @@ async fn call_list_knowledge_returns_top_level_when_prefix_is_missing() {
     );
     assert_eq!(
         first["data"],
-        json!([{"id":guide["id"], "name":"Guide", "key":knowledge_key(1), "summary":"Overview"}])
+        json!([{"id":guide["id"], "path":"Guide","name":"Guide", "key":knowledge_key(1), "summary":"Overview"}])
     );
     arguments["cursor"] = first["meta"]["next_cursor"].clone();
     let second = call(&server, &agent, "list_knowledge", arguments).await;
-    assert_eq!(second, json!({"data":[{"name":"Team/"}], "meta":{}}));
+    assert_eq!(
+        second,
+        json!({"data":[{"path":"Team/","name":"Team"}], "meta":{}})
+    );
     let nested = call(
         &server,
         &agent,
@@ -76,7 +79,7 @@ async fn call_list_knowledge_searches_space_when_keyword_is_given() {
     let mut names = Vec::new();
     loop {
         let page = call(&server, &agent, "list_knowledge", arguments.clone()).await;
-        names.push(page["data"][0]["name"].clone());
+        names.push(page["data"][0]["path"].clone());
         let Some(cursor) = page["meta"]["next_cursor"].as_str() else {
             break;
         };
@@ -116,12 +119,12 @@ async fn call_read_knowledge_returns_latest_version_by_name_or_id() {
         &server,
         &person,
         &knowledge_key(1),
-        json!({"name":"Team/Guide", "summary":"Current", "content":"Version two"}),
+        json!({"path":"Team/Guide", "summary":"Current", "content":"Version two"}),
     )
     .await;
-    assert_eq!(latest["version"], 2);
+    assert_eq!(latest["version"], 3);
     for arguments in [
-        json!({"space_id":server.space_id(), "name":"team/GUIDE"}),
+        json!({"space_id":server.space_id(), "path":"team/GUIDE"}),
         json!({"entry_id":latest["id"]}),
     ] {
         assert_eq!(
@@ -130,11 +133,11 @@ async fn call_read_knowledge_returns_latest_version_by_name_or_id() {
         );
     }
     for arguments in [
-        json!({"space_id":server.space_id(), "name":"Team/Guide", "entry_id":latest["id"]}),
+        json!({"space_id":server.space_id(), "path":"Team/Guide", "entry_id":latest["id"]}),
         json!({"space_id":server.space_id()}),
-        json!({"space_id":server.space_id(), "name":false}),
+        json!({"space_id":server.space_id(), "path":false}),
         json!({"entry_id":latest["id"], "unknown":"refused"}),
-        json!({"space_id":server.space_id(), "name":"x".repeat(201)}),
+        json!({"space_id":server.space_id(), "path":"x".repeat(201)}),
     ] {
         assert_eq!(
             call_error(&server, &agent, "read_knowledge", arguments).await["code"],
@@ -150,7 +153,7 @@ async fn call_read_knowledge_fails_when_entry_is_deleted() {
     let guide = knowledge::create(&server, &person, "Guide", "Summary", "Content").await;
     person_requests::delete_entry(&server, &person, &knowledge_key(1)).await;
     for arguments in [
-        json!({"space_id":server.space_id(), "name":"Guide"}),
+        json!({"space_id":server.space_id(), "path":"Guide"}),
         json!({"entry_id":guide["id"]}),
     ] {
         assert_eq!(
@@ -192,7 +195,7 @@ async fn call_read_knowledge_returns_approved_content_to_another_agent() {
             &server,
             &reader,
             "read_knowledge",
-            json!({"space_id":server.space_id(), "name":"Team/Convention"})
+            json!({"space_id":server.space_id(), "path":"Team/Convention"})
         )
         .await["code"],
         "knowledge.not_found"
@@ -204,7 +207,7 @@ async fn call_read_knowledge_returns_approved_content_to_another_agent() {
         &server,
         &reader,
         "read_knowledge",
-        json!({"space_id":server.space_id(), "name":"Team/Convention"}),
+        json!({"space_id":server.space_id(), "path":"Team/Convention"}),
     )
     .await;
     assert_eq!(

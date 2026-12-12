@@ -483,7 +483,12 @@ fn mutate(
                     &request.person_request.details.id,
                     PersonRequestRevision {
                         proposal_id: request.proposal_ids[0].clone(),
-                        changes: Some(KnowledgeChanges::new(None, Some("Revised".into()), None)?),
+                        changes: Some(KnowledgeChanges::new(
+                            None,
+                            lorebay_core::DisplayNameChange::Keep,
+                            Some("Revised".into()),
+                            None,
+                        )?),
                     },
                 )
                 .await

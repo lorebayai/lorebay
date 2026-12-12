@@ -1,7 +1,7 @@
 use futures_util::future::try_join_all;
 use lorebay_core::{
     Caller, CreatedTask, Event, KnowledgeChanges, KnowledgeEntryState, KnowledgeTarget,
-    NewKnowledgeEntry, NewSpace, PersonDetails, PersonGrantChanges, PersonRequest,
+    NewKnowledgeEntry, NewSpace, PageOptions, PersonDetails, PersonGrantChanges, PersonRequest,
     PersonRequestContent, PersonRequestError, PersonRequestRejection, PersonRequestRevision,
     PersonRequestSource, PersonRequestStatus, Position, RevisedPersonRequest, SpaceAccessError,
     SpaceMemberError, SpaceRole, SubmittedPersonRequest, TenantKind, WriteOperation, add_person,
@@ -135,7 +135,12 @@ async fn concurrent_openings(fixture: &Fixture, bob: &Caller) -> anyhow::Result<
                     vec![
                         PersonRequestContent::Change(
                             KnowledgeTarget::new(None, Some(existing.id.clone()))?,
-                            KnowledgeChanges::new(None, None, Some(name.to_owned()))?,
+                            KnowledgeChanges::new(
+                                None,
+                                lorebay_core::DisplayNameChange::Keep,
+                                None,
+                                Some(name.to_owned()),
+                            )?,
                         ),
                         create(name)?,
                     ],
@@ -507,6 +512,7 @@ async fn selected_revision(fixture: &Fixture) -> anyhow::Result<()> {
                     proposal_id: submitted.proposal_ids[1].clone(),
                     changes: Some(lorebay_core::KnowledgeChanges::new(
                         None,
+                        lorebay_core::DisplayNameChange::Keep,
                         Some("Revised".into()),
                         None,
                     )?),
@@ -960,7 +966,7 @@ pub(super) async fn member(fixture: &Fixture, name: &str, role: SpaceRole) -> an
     member_as(fixture, &fixture.person, name, role).await
 }
 fn new_entry(name: &str) -> Result<NewKnowledgeEntry, lorebay_core::KnowledgeInputError> {
-    NewKnowledgeEntry::new(name.into(), "Summary".into(), "Content".into())
+    NewKnowledgeEntry::new(name.into(), None, "Summary".into(), "Content".into())
 }
 pub(super) fn create(name: &str) -> Result<PersonRequestContent, PersonRequestError> {
     Ok(PersonRequestContent::Create(new_entry(name)?))
@@ -1325,6 +1331,7 @@ async fn unassigned_requests(fixture: &Fixture) -> anyhow::Result<()> {
     )
     .await?;
     assert_ownerless_visibility(fixture, &viewer, &current).await?;
+    assert_ownerless_waiting(fixture, (&bob, &decider, &viewer), &current).await?;
     let arrivals = lorebay_core::request_arrivals(&fixture.state, &agent).await?;
     assert_eq!(arrivals.len(), 1);
     assert!(arrivals[0].waits_on.is_none());
@@ -1475,7 +1482,12 @@ async fn retained_entry_paths(
     for content in [
         PersonRequestContent::Change(
             KnowledgeTarget::new(None, Some(existing.id.clone()))?,
-            KnowledgeChanges::new(None, Some("Suggested".into()), None)?,
+            KnowledgeChanges::new(
+                None,
+                lorebay_core::DisplayNameChange::Keep,
+                Some("Suggested".into()),
+                None,
+            )?,
         ),
         PersonRequestContent::Delete(KnowledgeTarget::new(None, Some(existing.key.clone()))?),
     ] {
@@ -1628,4 +1640,43 @@ async fn assert_last_owner_cannot_leave(fixture: &Fixture, bob: &Caller, carol: 
             .unwrap_err(),
         SpaceMemberError::Access(SpaceAccessError::PermissionRequired)
     ));
+}
+
+async fn assert_ownerless_waiting(
+    fixture: &Fixture,
+    (requester, decider, viewer): (&Caller, &Caller, &Caller),
+    current: &PersonRequest,
+) -> anyhow::Result<()> {
+    let page = lorebay_core::list_waiting_requests(
+        &fixture.state,
+        decider,
+        PageOptions::new(None, None)?,
+        lorebay_core::WaitingRequestFilters::default(),
+        Some("UTC"),
+    )
+    .await?;
+    assert_eq!(page.head.as_ref().unwrap().total, 0);
+    assert_eq!(page.also_decide_count, Some(1));
+    assert!(page.counts.as_ref().unwrap().is_empty());
+    assert_eq!(
+        page.also_decide
+            .as_ref()
+            .and_then(|items| items.first())
+            .map(|item| &item.id),
+        Some(&current.details.id)
+    );
+    for excluded in [requester, viewer] {
+        let page = lorebay_core::list_waiting_requests(
+            &fixture.state,
+            excluded,
+            PageOptions::new(None, None)?,
+            lorebay_core::WaitingRequestFilters::default(),
+            Some("UTC"),
+        )
+        .await?;
+        assert_eq!(page.head.as_ref().unwrap().total, 0);
+        assert_eq!(page.also_decide_count, Some(0));
+        assert!(page.counts.as_ref().unwrap().is_empty());
+    }
+    Ok(())
 }
