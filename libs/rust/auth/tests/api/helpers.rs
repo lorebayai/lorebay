@@ -1588,10 +1588,24 @@ fn build_library_state(
     build_library_state_with_consumers(database, records, hold, Vec::new())
 }
 
-#[derive(Default)]
+#[derive(Clone, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct LibraryOverrides {
     entitlements: Option<Arc<dyn Entitlements>>,
     policy: Option<Arc<dyn CallerPolicy>>,
+}
+
+impl Debug for LibraryOverrides {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
+        formatter
+            .debug_struct("LibraryOverrides")
+            .field(
+                "entitlements",
+                &self.entitlements.as_ref().map(|_| "<Entitlements>"),
+            )
+            .field("policy", &self.policy.as_ref().map(|_| "<CallerPolicy>"))
+            .finish()
+    }
 }
 
 fn build_library_state_with_consumers(

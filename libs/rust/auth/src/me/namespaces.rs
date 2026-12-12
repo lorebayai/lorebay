@@ -105,12 +105,14 @@ const LIST_NAME: &str = "namespaces";
     clippy::arbitrary_source_item_ordering,
     reason = "Personal namespaces sort before orgs"
 )]
-#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum NamespaceSortKey {
     Personal(Uuid),
     Org(SystemTime, Uuid),
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct NamespaceCandidate {
     id: String,
     slug: String,
