@@ -409,6 +409,19 @@ async fn frozen_space(server: &RunningServer, owner: &PersonHandle, org: &OrgHan
     .await?;
     let space_path = format!("{path}/{}", text(&space, "slug")?);
     let before = read(server, &space_path, &owner.browser).await?;
+    let prompt = read(
+        server,
+        &format!("{space_path}/join-prompt?tool=chatgpt"),
+        &owner.browser,
+    )
+    .await?;
+    let connect = text(&prompt, "connect_step")?;
+    ensure!(
+        connect.contains("chatgpt connects from its vendor's network."),
+        "{prompt}"
+    );
+    ensure!(connect.contains("public HTTPS"), "{prompt}");
+
     let response = server
         .request(Method::PATCH, &space_path, Some(&owner.browser))
         .json(&json!({"summary":"Changed"}))

@@ -1340,6 +1340,26 @@ async fn space_join_waits_for_lead_and_host_without_granting_pending_access() ->
         );
         assert_eq!(pending["status"], starting["status"]);
         assert!(starting.get("work").is_none());
+        let waiting_caller = Caller {
+            agent: Some(lorebay_core::AgentIdentity {
+                id: alpha.into(),
+                name: "Alpha".into(),
+            }),
+            ..verified(&auth, token(&tool)?).await?.library_caller()
+        };
+        let pending_space = read_space(&auth.library, &waiting_caller, "team")
+            .await
+            .unwrap_err();
+        assert_eq!(pending_space.code(), "agent.join_waiting");
+        let ordinary = lorebay_core::list_spaces(
+            &auth.library,
+            &waiting_caller,
+            PageOptions::new(None, None)?,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(ordinary.code(), "agent.no_space");
+
         let inbox = list_waiting_requests(
             &auth.library,
             &approver,

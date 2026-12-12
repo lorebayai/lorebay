@@ -74,6 +74,7 @@ async fn agent_disconnect_keeps_agent_and_connection_history() {
     server.login().await;
     let name = "Claude Code / home? #+%";
     server.agent(name).await;
+    server.agent("Zulu live").await;
     let before = server.run(&["agent", "list", "--json"]).await;
     assert_success(&before);
     assert_eq!(list_items(&before)[0]["name"], name);
@@ -113,8 +114,16 @@ async fn agent_disconnect_keeps_agent_and_connection_history() {
     );
     let after = server.run(&["agent", "list", "--json"]).await;
     assert_success(&after);
-    assert_eq!(list_items(&after)[0]["id"], id);
-    assert_eq!(list_items(&after)[0]["state"], "disconnected");
+    let items = list_items(&after);
+    assert_eq!(
+        items
+            .iter()
+            .map(|agent| agent["name"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["Zulu live", name]
+    );
+    assert_eq!(items[1]["id"], id);
+    assert_eq!(items[1]["state"], "disconnected");
     let shown = server.run(&["agent", "show", &id, "--json"]).await;
     assert_success(&shown);
     assert_eq!(body(&shown)["sign_ins"][0]["state"], "disconnected");
