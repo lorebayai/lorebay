@@ -13,6 +13,7 @@ export class ConsentPage {
     await expect(connect).toBeVisible();
     const posting = this.page.getByRole("radiogroup", {
       name: "Where does this tool post?",
+      exact: true,
     });
     // Hydration replaces the native radios; a check made during the swap is lost.
     await expect(this.page.locator('input[name="posting"]')).toHaveCount(0);

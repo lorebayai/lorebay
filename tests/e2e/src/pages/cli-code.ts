@@ -18,7 +18,10 @@ export class CliCodePage {
       exact: true,
     });
     await expect(confirm).toBeVisible();
-    const group = this.page.getByRole("radiogroup", { name: "Works in" });
+    const group = this.page.getByRole("radiogroup", {
+      name: "Works in",
+      exact: true,
+    });
     // Hydration replaces the native radios; a check made during the swap is lost.
     await expect(group.locator('input[name="namespace"]')).toHaveCount(0);
     if (await group.isVisible()) {
