@@ -1,15 +1,13 @@
-use std::fmt::Write;
 use std::net::{IpAddr, Ipv4Addr};
 
 use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 
-use aws_lc_rs::digest::{SHA256, digest};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_types::sha256_hex;
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use sea_orm::sea_query::{Alias, Expr, Query, SimpleExpr};
-use sea_orm::{ConnectionTrait, DeriveIden, ExprTrait};
+use sea_orm::{ConnectionTrait, ExprTrait};
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use url::{Url, form_urlencoded};
@@ -378,34 +376,6 @@ impl Server {
         assert_eq!(result.rows_affected(), 1);
         database.close().await.unwrap();
     }
-
-    pub async fn remove_agent_sign_ins(&self) {
-        let database = self.open_database().await;
-        let statement = Query::delete()
-            .from_table(Alias::new("agent_sign_in"))
-            .to_owned();
-        database.execute(&statement).await.unwrap();
-        database.close().await.unwrap();
-    }
-
-    pub async fn set_oauth_code_agent_name(&self, code: &str, name: &str) {
-        let hash = digest(&SHA256, code.as_bytes()).as_ref().iter().fold(
-            String::with_capacity(64),
-            |mut out, byte| {
-                let _ = write!(out, "{byte:02x}");
-                out
-            },
-        );
-        let database = self.open_database().await;
-        let statement = Query::update()
-            .table(OauthCode::Table)
-            .value(OauthCode::AgentName, Expr::value(name))
-            .and_where(Expr::col(OauthCode::CodeHash).eq(hash))
-            .to_owned();
-        let result = database.execute(&statement).await.unwrap();
-        assert_eq!(result.rows_affected(), 1);
-        database.close().await.unwrap();
-    }
 }
 
 pub async fn login(server: &Server, username: &str) -> Value {
@@ -472,10 +442,178 @@ pub async fn authorize_for_client_with(
         .await;
     let response = server.exchange_code_at(client, &code, redirect_uri).await;
     assert_eq!(response.status(), StatusCode::OK);
+    let tokens = response.json::<Value>().await.unwrap();
+    join_authorized_agent(server, person, &tokens).await;
     AuthorizedAgent::builder()
         .client_id(client)
-        .tokens(response.json::<Value>().await.unwrap())
+        .tokens(tokens)
         .build()
+}
+
+pub async fn named_agent_id(server: &Server, tokens: &Value) -> String {
+    let start = super::list_page(
+        server,
+        tokens,
+        &super::namespace_path("/session-start"),
+        &[],
+    )
+    .await;
+    start["agent"]["id"].as_str().unwrap().to_owned()
+}
+
+pub async fn join_authorized_agent(server: &Server, person: &Value, tokens: &Value) {
+    let bearer = tokens["access_token"].as_str();
+    let start = server
+        .json(
+            Method::GET,
+            &super::namespace_path("/session-start"),
+            Value::Null,
+            bearer,
+        )
+        .await;
+    assert_eq!(start.status(), StatusCode::OK);
+    let start: Value = start.json().await.unwrap();
+    let connection = start["connection"].as_str().unwrap();
+    let facts = server
+        .json(
+            Method::GET,
+            &super::namespace_path(&format!("/sign-ins/{connection}")),
+            Value::Null,
+            person["access_token"].as_str(),
+        )
+        .await;
+    assert_eq!(facts.status(), StatusCode::OK);
+    let facts: Value = facts.json().await.unwrap();
+    let name = facts["tool"]["name"].as_str().unwrap();
+    let spaces = super::list_page(
+        server,
+        person,
+        &super::namespace_path("/spaces"),
+        &[("limit", "100")],
+    )
+    .await;
+    let mut spaces = spaces["items"].as_array().unwrap().clone();
+    if spaces.is_empty() {
+        let owner = decode_claims(person["access_token"].as_str().unwrap())["sub"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let response = server
+            .json(
+                Method::POST,
+                &super::namespace_path("/spaces"),
+                json!({"name":format!("Agent setup {owner}"),"summary":"Credential setup"}),
+                person["access_token"].as_str(),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        spaces.push(response.json().await.unwrap());
+    }
+    for space in spaces {
+        join_agent_in_space(server, person, tokens, space["id"].as_str().unwrap(), name).await;
+    }
+}
+
+pub async fn join_agent_in_space(
+    server: &Server,
+    person: &Value,
+    tokens: &Value,
+    space: &str,
+    name: &str,
+) {
+    join_agent_in_namespace(server, person, tokens, (NAMESPACE, space), name).await;
+}
+
+pub async fn join_agent_in_namespace(
+    server: &Server,
+    person: &Value,
+    tokens: &Value,
+    target: (&str, &str),
+    name: &str,
+) {
+    let (namespace, space) = target;
+    let response = server
+        .internal(
+            Method::GET,
+            &format!("/v1/namespaces/{namespace}/spaces/{space}/join-prompt"),
+            "127.0.0.1",
+        )
+        .bearer_auth(person["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let prompt: Value = response.json().await.unwrap();
+    let path = format!("/api/v1/namespaces/{namespace}/spaces/{space}/join");
+    let body = json!({"name":name,"code":prompt["join_code"]});
+    let joined = server
+        .json(
+            Method::POST,
+            &path,
+            body.clone(),
+            tokens["access_token"].as_str(),
+        )
+        .await;
+    let joined = if joined.status() == StatusCode::CONFLICT {
+        assert_eq!(
+            joined.json::<Value>().await.unwrap()["code"],
+            "agent.name_taken"
+        );
+        server
+            .json(Method::POST, &path, body, tokens["access_token"].as_str())
+            .await
+    } else {
+        joined
+    };
+    if joined.status() == StatusCode::ACCEPTED {
+        let waiting: Value = joined.json().await.unwrap();
+        confirm_agent_join(server, person, &waiting).await;
+    } else {
+        assert_eq!(
+            joined.status(),
+            StatusCode::OK,
+            "{}",
+            joined.text().await.unwrap()
+        );
+    }
+}
+
+async fn confirm_agent_join(server: &Server, person: &Value, waiting: &Value) {
+    let code = waiting["short_link"]
+        .as_str()
+        .unwrap()
+        .rsplit('/')
+        .next()
+        .unwrap();
+    let response = server
+        .internal(
+            Method::GET,
+            &format!("/v1/namespaces/{NAMESPACE}/links/{code}"),
+            "127.0.0.1",
+        )
+        .bearer_auth(person["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let resolved: Value = response.json().await.unwrap();
+    let response = server
+        .internal(
+            Method::POST,
+            &super::namespace_path("/sign-ins"),
+            "127.0.0.1",
+        )
+        .bearer_auth(person["access_token"].as_str().unwrap())
+        .json(&json!({"request":resolved["request"],"decision":"connect"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "{}",
+        response.text().await.unwrap()
+    );
 }
 
 pub async fn authorize_for(server: &Server, tokens: &Value, name: &str) -> Value {
@@ -483,34 +621,6 @@ pub async fn authorize_for(server: &Server, tokens: &Value, name: &str) -> Value
     authorize_for_client(server, &client, tokens).await.tokens
 }
 
-pub async fn assert_taken(response: Response) {
-    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(!response.headers().contains_key("location"));
-    assert_eq!(
-        response.json::<Value>().await.unwrap(),
-        json!({
-            "type": "about:blank",
-            "title": "Validation failed",
-            "status": 422,
-            "code": "validation.failed",
-            "detail": "Some values in this call aren't valid.",
-            "errors": [{
-                "field": "agent_name",
-                "code": "taken",
-                "detail": "You already have an agent with this name."
-            }],
-            "exit_code": 2
-        })
-    );
-}
-
 pub const SECOND_LOOPBACK: IpAddr = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2));
 
 const PKCE_CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
-
-#[derive(DeriveIden)]
-enum OauthCode {
-    AgentName,
-    CodeHash,
-    Table,
-}

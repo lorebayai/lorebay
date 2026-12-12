@@ -40,7 +40,10 @@ impl TaskListFilter<'_> {
             condition = condition.add(Column::PersonId.eq(stored_id(person_id)));
         }
         if let Some(agent) = self.agent {
-            condition = condition.add(Column::AgentName.eq(agent));
+            condition = match stored_id(agent) {
+                Some(id) => condition.add(Column::AgentId.eq(id)),
+                None => condition.add(Expr::val(false)),
+            };
         }
         if let Some(state) = self.state {
             condition = condition.add(Column::State.eq(state));
@@ -56,6 +59,25 @@ impl TaskListFilter<'_> {
 }
 
 impl<C: ConnectionTrait> TaskRepository<'_, C> {
+    pub async fn open_for_agents(
+        &self,
+        agents: &[Uuid],
+        spaces: &[Uuid],
+    ) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::SpaceId.is_in(spaces.iter().copied()))
+            .filter(
+                Condition::any()
+                    .add(Column::AgentId.is_in(agents.iter().copied()))
+                    .add(Column::Holder.is_in(agents.iter().copied())),
+            )
+            .filter(Column::State.is_in(["planned", "working", "waiting"]))
+            .order_by_asc(Column::SpaceId)
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
     pub async fn lock_ids(&self, ids: &[Uuid]) -> Result<(), DbErr> {
         if ids.is_empty() {
             return Ok(());

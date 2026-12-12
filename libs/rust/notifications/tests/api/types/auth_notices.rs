@@ -1,0 +1,452 @@
+use chrono::TimeDelta;
+use futures_util::future::BoxFuture;
+use std::collections::{BTreeMap, HashMap};
+use std::io;
+use std::net::SocketAddr;
+use std::sync::{Arc, PoisonError};
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use axum::body::{Body, to_bytes};
+use axum::http::{Method, Request, StatusCode};
+use lorebay_auth::{
+    AgentCaller, AgentSignInTimers, AuthState, JoinSpaceInput, join_space,
+    remove_expired_credentials,
+};
+use lorebay_core::{
+    Caller, Event, FactsReader, LogHandler, OrgRole, Position, TenantKind, get_space_join_prompt,
+    moment_facts, read_events,
+};
+use lorebay_http::{ClientIp, ListenerKind};
+use lorebay_live::InProcessLiveBus;
+use lorebay_notifications::{
+    CurrentNotification, DeliveryState, EmailClass, NotificationFacts, TypeRegistry, core_types,
+    list_deliveries, list_inbox,
+};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+use url::Url;
+
+use crate::delivery::{delivery_when, email_consumer};
+use crate::helpers::{
+    CapturingNotifier, InboxHarness, TestClock, TestDatabase, run_worker, worker_settings,
+};
+use crate::inbox::inbox_query;
+use crate::pipeline::{Directory, commit_part};
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one Auth production, duplicate consumption and delivery scenario"
+)]
+pub(super) async fn check(db: &TestDatabase) -> Result<()> {
+    let (mut harness, first, tokens, client) = produced_sign_in(db).await?;
+    let events = produce_lifecycle(&mut harness, (&first, tokens, client)).await?;
+    audit_notices(db, &events).await?;
+    let event = &first;
+    let names = moment_facts(
+        db.database.connection(),
+        &FactsReader::Recipient {
+            account_id: harness.account,
+            person_ids: vec![harness.person],
+        },
+        &[event.id],
+    )
+    .await?
+    .remove(&event.id)
+    .context("Auth occurrence names")?;
+    let clock = Arc::new(TestClock::new(event.occurred_at + TimeDelta::seconds(21)));
+    let mut directory = Directory {
+        accounts: HashMap::from([(harness.person, harness.account)]),
+        slugs: HashMap::from([(harness.tenant, "team".into())]),
+        database: Some(db.database.clone()),
+        ..Directory::default()
+    };
+    directory
+        .addresses
+        .insert(harness.account, "member@example.test".into());
+    directory
+        .zones
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(harness.account, "Europe/Berlin".into());
+    directory.current.insert(
+        (harness.account, event.id),
+        CurrentNotification::Ready(NotificationFacts::builder().names(names.clone()).build()),
+    );
+    let agent = event
+        .refs
+        .outermost
+        .as_ref()
+        .context("real agent reference")?
+        .id;
+    directory
+        .names
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(agent, "Renamed after the notice".into());
+    for notice in &events {
+        let mut facts = moment_facts(
+            db.database.connection(),
+            &FactsReader::Recipient {
+                account_id: harness.account,
+                person_ids: vec![harness.person],
+            },
+            &[notice.id],
+        )
+        .await?
+        .remove(&notice.id)
+        .context("kept Auth notice facts")?;
+        facts.insert(agent, "Renamed after the notice".into());
+        directory.current.insert(
+            (harness.account, notice.id),
+            CurrentNotification::Ready(NotificationFacts::builder().names(facts).build()),
+        );
+    }
+    let consumer = Arc::new(email_consumer(
+        core_types(),
+        directory.clone(),
+        Arc::new(InProcessLiveBus::default()),
+        clock.clone(),
+        vec![
+            EmailClass::Security,
+            EmailClass::Transactional,
+            EmailClass::Activity,
+        ],
+    )?);
+    db.register(consumer.clone()).await?;
+    let read = consumer.read(&db.database, &events).await?;
+    for notice in &events {
+        for _ in 0..2 {
+            commit_part(&db.database, &consumer, notice, &read, None).await?;
+        }
+    }
+    let rows = list_inbox(
+        db.database.connection(),
+        &inbox_query(harness.account, harness.tenant, 10),
+    )
+    .await?;
+    assert_eq!(rows.len(), events.len());
+    let created = rows
+        .iter()
+        .find(|row| row.event_id == event.id)
+        .context("new sign-in inbox row")?;
+    assert_eq!(created.agent_id, Some(agent));
+    assert_eq!(
+        list_deliveries(db.database.connection(), harness.account)
+            .await?
+            .len(),
+        2
+    );
+    let words = super::render(&directory, created, Some((harness.account, harness.person))).await?;
+    assert_eq!(words.subject, "New sign-in for Harbor");
+    let notifier = Arc::new(CapturingNotifier::default());
+    let jobs = run_worker(
+        db,
+        TypeRegistry::new(core_types())?,
+        worker_settings(directory, clock, notifier.clone(), None)?,
+    )
+    .await?;
+    let sent = delivery_when(db, harness.account, |row| {
+        row.state == DeliveryState::Sent && row.type_key == "agents.credential_reused"
+    })
+    .await;
+    jobs.stop().await;
+    sent?;
+    let mail = notifier.emails();
+    assert_eq!(mail.len(), 2);
+    for mail in &mail {
+        assert!(mail.text.contains("Harbor"));
+        assert!(!mail.text.contains("Renamed after the notice"));
+        assert!(mail.text.contains("Workbench"));
+    }
+    Ok(())
+}
+
+async fn produced_sign_in(db: &TestDatabase) -> Result<(InboxHarness, Event, Value, String)> {
+    let harness = InboxHarness::new(db).await?;
+    let space = harness.space("alice").await?;
+    let (connection, tokens, client) = create_connection(&harness.auth).await?;
+    let person = Caller::builder()
+        .tenant_id(harness.tenant.to_string())
+        .person_id(harness.person.to_string())
+        .agent(None)
+        .agent_sign_in_id(None)
+        .tenant_kind(TenantKind::Org)
+        .org_role(Some(OrgRole::Member))
+        .build();
+    let prompt = get_space_join_prompt(&harness.auth.library, &person, &space.to_string()).await?;
+    let caller = AgentCaller::builder()
+        .tenant_id(harness.tenant.to_string())
+        .account_id(harness.account.to_string())
+        .person_id(harness.person.to_string())
+        .tenant_kind(TenantKind::Org)
+        .org_role(Some(OrgRole::Member))
+        .agent_sign_in_id(connection)
+        .agent(None)
+        .build();
+    join_space(
+        &harness.auth,
+        &caller,
+        JoinSpaceInput {
+            name: "Harbor".into(),
+            join_code: prompt.join_code,
+            target_space: None,
+            rename_of: None,
+        },
+        None,
+    )
+    .await?;
+    let event = read_events(db.database.connection(), Position::default(), 1000)
+        .await?
+        .into_iter()
+        .find(|event| {
+            event.tenant_id == Some(harness.tenant) && event.kind == "agent_sign_in.created"
+        })
+        .context("Auth produced sign-in notice")?;
+    assert_eq!(event.recipients, [harness.person]);
+    assert_eq!(
+        event
+            .refs
+            .record
+            .as_ref()
+            .context("connection reference")?
+            .kind,
+        "agent_sign_in"
+    );
+    Ok((harness, event, tokens, client))
+}
+
+async fn create_connection(auth: &AuthState) -> Result<(String, Value, String)> {
+    let registered = request(auth, Method::POST, "/oauth/register", json!({"client_name":"Workbench","redirect_uris":["http://127.0.0.1:49152/callback"],"token_endpoint_auth_method":"none"}), StatusCode::CREATED).await?;
+    let authorized = request(auth, Method::POST, "/namespaces/team/sign-ins", json!({"request":{"client_id":registered["client_id"],"redirect_uri":"http://127.0.0.1:49152/callback","response_type":"code","code_challenge":"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM","code_challenge_method":"S256","resource":"http://localhost:8080/mcp/team"},"decision":"connect","posts":false}), StatusCode::CREATED).await?;
+    let redirect = Url::parse(
+        authorized["redirect"]
+            .as_str()
+            .context("authorization redirect")?,
+    )?;
+    let code = redirect
+        .query_pairs()
+        .find(|(key, _)| key == "code")
+        .context("authorization code")?
+        .1
+        .into_owned();
+    let tokens = request(auth, Method::POST, "/oauth/token", json!({"grant_type":"authorization_code","client_id":registered["client_id"],"redirect_uri":"http://127.0.0.1:49152/callback","code":code,"code_verifier":"dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"}), StatusCode::OK).await?;
+    let connections = request(
+        auth,
+        Method::GET,
+        "/namespaces/team/sign-ins",
+        Value::Null,
+        StatusCode::OK,
+    )
+    .await?;
+    Ok((
+        connections["items"]
+            .as_array()
+            .context("connections")?
+            .iter()
+            .find(|row| row["client_id"] == registered["client_id"])
+            .context("new connection")?["id"]
+            .as_str()
+            .context("connection ID")?
+            .into(),
+        tokens,
+        registered["client_id"]
+            .as_str()
+            .context("client ID")?
+            .into(),
+    ))
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one clock-driven unused, return, reuse and zero-agent ending scenario"
+)]
+async fn produce_lifecycle(
+    harness: &mut InboxHarness,
+    (created, tokens, client): (&Event, Value, String),
+) -> Result<Vec<Event>> {
+    let at = created.occurred_at;
+    let clock = Arc::new(TestClock::new(at));
+    harness.auth.clock = clock.clone();
+    harness.auth.agent_timers = AgentSignInTimers {
+        unused: Duration::from_secs(1),
+        disconnect: Duration::from_secs(20),
+    };
+    let (zero, _, _) = create_connection(&harness.auth).await?;
+    let clean = async || {
+        remove_expired_credentials(
+            &harness.auth.database,
+            &harness.auth.library,
+            harness.auth.clock.as_ref(),
+            Duration::from_secs(7 * 86_400),
+            &harness.auth.agent_timers,
+        )
+        .await
+    };
+    clock.set(at + TimeDelta::seconds(1));
+    clean().await?;
+    clock.set(at + TimeDelta::seconds(3));
+    request(&harness.auth, Method::POST, "/oauth/token", json!({"grant_type":"refresh_token","client_id":client,"refresh_token":tokens["refresh_token"]}), StatusCode::OK).await?;
+    clock.set(at + TimeDelta::seconds(4));
+    clean().await?;
+    clock.set(at + TimeDelta::seconds(14));
+    for _ in 0..2 {
+        request(&harness.auth, Method::POST, "/oauth/token", json!({"grant_type":"refresh_token","client_id":client,"refresh_token":tokens["refresh_token"]}), StatusCode::BAD_REQUEST).await?;
+    }
+    clock.set(at + TimeDelta::seconds(20));
+    clean().await?;
+    clean().await?;
+    let events = read_events(
+        harness.auth.database.connection(),
+        Position::default(),
+        1000,
+    )
+    .await?
+    .into_iter()
+    .filter(|event| {
+        event.tenant_id == Some(harness.tenant)
+            && matches!(
+                event.kind.as_str(),
+                "agent_sign_in.created"
+                    | "agent_sign_in.unused"
+                    | "agent_sign_in.credential_reused"
+                    | "agent_sign_in.disconnected"
+            )
+    })
+    .collect::<Vec<_>>();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.kind == "agent_sign_in.unused")
+            .count(),
+        3
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.kind == "agent_sign_in.credential_reused")
+            .count(),
+        1
+    );
+    let zero: uuid::Uuid = zero.parse()?;
+    let ended = events
+        .iter()
+        .find(|event| {
+            event.kind == "agent_sign_in.disconnected"
+                && event
+                    .refs
+                    .record
+                    .as_ref()
+                    .is_some_and(|record| record.id == zero)
+        })
+        .context("zero-agent connection end notice")?;
+    assert_eq!(ended.metadata["agents"], json!([]));
+    assert_eq!(ended.recipients, [harness.person]);
+    assert!(ended.actor.is_none());
+    Ok(events)
+}
+
+async fn request(
+    auth: &AuthState,
+    method: Method,
+    path: &str,
+    body: Value,
+    expected: StatusCode,
+) -> Result<Value> {
+    let form = path == "/oauth/token";
+    let body = if form {
+        let values: BTreeMap<String, String> = serde_json::from_value(body)?;
+        url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(values)
+            .finish()
+    } else {
+        body.to_string()
+    };
+    let request = Request::builder()
+        .method(method)
+        .uri(path)
+        .extension(ListenerKind::Internal)
+        .extension(SocketAddr::from(([127, 0, 0, 1], 12345)))
+        .extension(ClientIp([127, 0, 0, 1].into()))
+        .header("authorization", "Bearer password:alice")
+        .header(
+            "content-type",
+            if form {
+                "application/x-www-form-urlencoded"
+            } else {
+                "application/json"
+            },
+        )
+        .body(Body::from(body))?;
+    let response = lorebay_auth::routes::<AuthState>()
+        .merge(lorebay_auth::oauth_routes())
+        .merge(lorebay_auth::consent_request_routes().route(
+            "/namespaces/{namespace}/sign-ins",
+            lorebay_auth::consent_decision_route(),
+        ))
+        .with_state(auth.clone())
+        .oneshot(request)
+        .await?;
+    let status = response.status();
+    let body = to_bytes(response.into_body(), 64 * 1024).await?;
+    assert_eq!(status, expected, "{}", String::from_utf8_lossy(&body));
+    Ok(serde_json::from_slice(&body)?)
+}
+
+struct KeepAudit;
+
+impl lorebay_audit::AuditGate for KeepAudit {
+    fn records<'a>(
+        &'a self,
+        _connection: &'a sea_orm::DatabaseExecutor<'a>,
+        _tenant: uuid::Uuid,
+        _at: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<bool>> {
+        Box::pin(async { Ok(true) })
+    }
+}
+
+async fn audit_notices(db: &TestDatabase, events: &[Event]) -> Result<()> {
+    let consumer =
+        lorebay_audit::AuditConsumer::new(Arc::new(KeepAudit), lorebay_auth::event_kinds());
+    let read = consumer.read(&db.database, events).await?;
+    for event in events {
+        for _ in 0..2 {
+            db.database
+                .write(async |tx| {
+                    consumer
+                        .apply(tx, event, &read, None)
+                        .await
+                        .map_err(io::Error::other)
+                })
+                .await?;
+        }
+    }
+    let tenant = events[0].tenant_id.context("notice tenant")?;
+    let entries = lorebay_audit::list_audit_entries(db.database.connection(), tenant, 100).await?;
+    assert_eq!(entries.len(), events.len());
+    for event in events {
+        let entry = entries
+            .iter()
+            .find(|row| row.event_id == event.id)
+            .context("Auth audit entry")?;
+        assert_eq!(
+            entry.actor_agent_id,
+            event.actor.as_ref().and_then(|actor| actor.agent_id)
+        );
+        assert_eq!(
+            entry.actor_sign_in_id,
+            event.actor.as_ref().and_then(|actor| actor.sign_in_id)
+        );
+        assert_eq!(
+            entry.actor_person_id,
+            event.actor.as_ref().map(|actor| actor.person_id)
+        );
+        assert_eq!(
+            entry.target_id,
+            event.refs.record.as_ref().map(|record| record.id)
+        );
+        assert_eq!(entry.occurred_at, event.occurred_at);
+    }
+    Ok(())
+}

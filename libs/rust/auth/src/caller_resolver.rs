@@ -1,3 +1,4 @@
+use crate::domain::named_agents;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::sync::Arc;
 
@@ -31,6 +32,7 @@ pub(crate) struct VerifierParts {
     pub database: Database,
     pub clock: Arc<dyn Clock>,
     pub identity: Arc<Identity>,
+    pub agent_timers: crate::AgentSignInTimers,
 }
 
 impl VerifierParts {
@@ -44,6 +46,11 @@ impl VerifierParts {
             .database(parts.get::<Database>().context("missing Database")?)
             .clock(parts.get::<Arc<dyn Clock>>().context("missing Clock")?)
             .identity(parts.get::<Arc<Identity>>().context("missing Identity")?)
+            .agent_timers(
+                parts
+                    .get::<crate::AgentSignInTimers>()
+                    .context("missing AgentSignInTimers")?,
+            )
             .build())
     }
 }
@@ -117,6 +124,9 @@ pub fn caller_resolver(parts: &Parts, surface: Surface) -> Result<Arc<dyn Caller
 
 pub(crate) fn map_verification_refusal<T>(error: impl Into<LoginError>) -> Result<Option<T>> {
     match error.into() {
+        LoginError::AgentSignInEnded { reason } => {
+            Err(CallerError::AgentSignInEnded { reason }.into())
+        }
         LoginError::AccountDeleted => Err(CallerError::AccountDeleted.into()),
         LoginError::CliSignInEnded {
             device,
@@ -277,7 +287,40 @@ impl CallerResolver for SignInResolver {
                     "authenticated agent caller"
                 );
             }
-            Ok(Some(caller.library_caller()))
+            let mut library_caller = caller.library_caller();
+            if self.surface == WEB_API_SURFACE && library_caller.is_agent() {
+                library_caller = self.select_agent(&library_caller, None, None).await?;
+                library_caller.agent()?;
+            }
+            Ok(Some(library_caller))
+        })
+    }
+    fn select_agent<'a>(
+        &'a self,
+        caller: &'a Caller,
+        agent: Option<&'a str>,
+        session: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Caller>> {
+        Box::pin(async move {
+            let id = caller
+                .agent_sign_in_id
+                .as_deref()
+                .ok_or(CallerError::AgentRequired)?;
+            let mut selected = caller.clone();
+            selected.agent = named_agents::selected_agent(
+                &self.connection,
+                &caller.tenant_id,
+                id,
+                agent,
+                session,
+            )
+            .await
+            .map_err(|error| match error {
+                crate::NamedAgentError::NotFound => anyhow::Error::from(CallerError::AgentNotFound),
+                crate::NamedAgentError::Caller(error) => error.into(),
+                error => error.into(),
+            })?;
+            Ok(selected)
         })
     }
 }

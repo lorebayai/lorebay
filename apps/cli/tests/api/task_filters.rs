@@ -1,11 +1,11 @@
 use crate::helpers::{
-    FILTER_AGENT, FILTER_KEYWORD, assert_filter_errors, assert_filtered_pages, assert_success,
-    filtered_tasks, list_items, task_key,
+    FILTER_KEYWORD, assert_filter_errors, assert_filtered_pages, assert_success, filtered_tasks,
+    list_items, task_key,
 };
 
 #[tokio::test]
 async fn task_list_returns_matching_tasks_when_filtered() {
-    let (mut server, space) = filtered_tasks().await;
+    let (mut server, space, agent) = filtered_tasks().await;
     for mode in ["human", "json"] {
         assert_filtered_pages(
             &server,
@@ -14,7 +14,7 @@ async fn task_list_returns_matching_tasks_when_filtered() {
                 "--person",
                 &server.username,
                 "--agent",
-                FILTER_AGENT,
+                &agent,
                 "--state",
                 "working",
                 "--keyword",
@@ -26,13 +26,7 @@ async fn task_list_returns_matching_tasks_when_filtered() {
         assert_filtered_pages(
             &server,
             &space,
-            &[
-                "--own-open",
-                "--agent",
-                FILTER_AGENT,
-                "--keyword",
-                FILTER_KEYWORD,
-            ],
+            &["--own-open", "--agent", &agent, "--keyword", FILTER_KEYWORD],
             mode,
         )
         .await;

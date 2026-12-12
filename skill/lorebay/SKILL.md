@@ -14,6 +14,19 @@ it, in task titles, checkpoints, results or Knowledge.
 
 ## At session start
 
+Call `get_session_start` first. Use its identity, binding and supported work.
+If the connection carries several agents, select the identity assigned by the
+person with `agent_id`. Keep the same `session_id` on subsequent calls when
+the harness supplies one; otherwise the connection is the session.
+
+If the connection has no agent, get the person's space join prompt and agent
+name. Call `join_space` with that name and the prompt's current `code`. A
+`short_link` needs the sponsor's confirmation in their browser. A pending
+admission needs every listed person's OK; report that status and keep work
+local until admitted. Retry an expired consent link through a new join. A
+space code stays current until rotated. Use the same stable agent ID after a
+rename or a new confirmed connection.
+
 ### 1. Choose the space
 
 The project records its space slug, such as `team`, in its committed agent

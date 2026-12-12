@@ -11,18 +11,25 @@ pub(super) enum SpacePerson {
 pub(super) enum AgentSignIn {
     AccountId,
     CreatedAt,
+    EndActorId,
+    EndReason,
+    EndedAt,
+    FirstUsedAt,
     Id,
-    Name,
+    LastRefusedName,
+    LastUsedAt,
     OauthClientId,
     Posts,
     PostsSource,
     RefreshExpiresAt,
     RefreshTokenHash,
     SoftwareVersion,
+    SponsorPersonId,
     Table,
     TenantId,
     ToolCode,
     ToolName,
+    UnusedNotifiedAt,
     VendorCode,
     VendorName,
     VendorStrength,
@@ -58,7 +65,6 @@ pub(super) enum OauthClient {
 #[derive(DeriveIden)]
 pub(super) enum OauthCode {
     AccountId,
-    AgentName,
     AgentSignInId,
     CodeChallenge,
     CodeHash,
@@ -235,4 +241,62 @@ pub(super) enum SetupLink {
     TenantId,
     UpdatedAt,
     UsedAt,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum Agent {
+    AccountId,
+    CreatedAt,
+    DisconnectedAt,
+    Id,
+    Name,
+    NameKey,
+    RefusalCode,
+    RefusalDetail,
+    SponsorPersonId,
+    Table,
+    TenantId,
+    UpdatedAt,
+    VendorCode,
+    VendorName,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum AgentSignInAgent {
+    AgentId,
+    AgentSignInId,
+    ConfirmedAt,
+    EndedAt,
+    Id,
+    Table,
+    TenantId,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum AgentSession {
+    AgentId,
+    AgentSignInId,
+    Id,
+    SessionId,
+    Table,
+    TenantId,
+    UpdatedAt,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum ConsentHandOff {
+    AccountId,
+    AgentId,
+    AgentSignInId,
+    CreatedAt,
+    Decision,
+    ExpiresAt,
+    Id,
+    Kind,
+    Name,
+    SpaceId,
+    Table,
+    TakenAt,
+    TenantId,
+    Token,
 }

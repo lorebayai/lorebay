@@ -299,7 +299,11 @@ async fn inbox_lines(
         .build();
     let kept = directory.moment_facts(&reader, &[row.event_id]).await?;
     let mut context = render_context()?;
-    context.names = with_moment_facts(directory.names(ids).await?, kept.get(&row.event_id));
+    context.names = with_moment_facts(
+        &row.type_key,
+        directory.names(ids).await?,
+        kept.get(&row.event_id),
+    );
     let rendered = TypeRegistry::new(core_types())?
         .render(&row.type_key, &row.fields, &context)
         .context("missing deletion renderer")?;

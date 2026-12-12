@@ -1,3 +1,4 @@
+use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect,
@@ -5,7 +6,7 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::domain::stored::stored_id;
+use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::{space_knowledge as entry, space_knowledge_proposal as proposal};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -15,6 +16,23 @@ pub(crate) struct KnowledgeProposalRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> KnowledgeProposalRepository<'_, C> {
+    pub async fn withdraw_requests(
+        &self,
+        ids: &[Uuid],
+        actor: Option<Uuid>,
+        at: i64,
+    ) -> Result<(), DbErr> {
+        proposal::Entity::update_many()
+            .col_expr(proposal::Column::Status, Expr::value("withdrawn"))
+            .col_expr(proposal::Column::DecidedBy, Expr::value(actor))
+            .col_expr(proposal::Column::DecidedAt, Expr::value(stored_time(at)?))
+            .filter(proposal::Column::RequestId.is_in(ids.iter().copied()))
+            .filter(proposal::Column::Status.eq("pending"))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
     pub async fn insert_many(&self, models: Vec<proposal::ActiveModel>) -> Result<(), DbErr> {
         proposal::Entity::insert_many(models)
             .exec_without_returning(self.connection)

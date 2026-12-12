@@ -121,6 +121,7 @@ impl From<Problem> for AuthProblem {
 impl From<AccessError> for AuthProblem {
     fn from(error: AccessError) -> Self {
         match error {
+            AccessError::AgentEnded(reason) => CallerError::AgentSignInEnded { reason }.into(),
             AccessError::AccountDeleted => account_deleted().into(),
             AccessError::Tenant(error) => error.into(),
             AccessError::Unauthorized => Self::unauthorized(),
@@ -169,6 +170,9 @@ impl From<InboundError> for AuthProblem {
 impl From<LoginError> for AuthProblem {
     fn from(error: LoginError) -> Self {
         match error {
+            LoginError::AgentSignInEnded { reason } => {
+                CallerError::AgentSignInEnded { reason }.into()
+            }
             LoginError::AccountDeleted => account_deleted().into(),
             LoginError::CliSignInEnded { .. } => Problem::builder()
                 .code(CLI_SIGN_IN_ENDED)
@@ -224,12 +228,6 @@ impl From<AuthorizationError> for AuthProblem {
             AuthorizationError::Tenant(error) => error.into(),
             AuthorizationError::Unauthorized => Self::unauthorized(),
             AuthorizationError::Caller(error) => error.into(),
-            AuthorizationError::AgentNameTaken => field_problem(
-                "agent_name",
-                "taken",
-                "You already have an agent with this name.",
-            )
-            .into(),
             AuthorizationError::AgentNameTooLong => {
                 field_problem("agent_name", "too_long", error.to_string()).into()
             }
@@ -260,6 +258,30 @@ impl From<TenantError> for AuthProblem {
 impl From<CallerError> for AuthProblem {
     fn from(error: CallerError) -> Self {
         match error {
+            CallerError::AgentNotFound => not_found_problem().into(),
+            CallerError::AgentDisconnected
+            | CallerError::AgentNotNamed
+            | CallerError::AgentSignInEnded { .. } => {
+                let status = match error {
+                    CallerError::AgentSignInEnded { .. } => 401,
+                    CallerError::AgentNotNamed => 422,
+                    _ => 403,
+                };
+                Problem::builder()
+                    .code(ErrorCode {
+                        code: error.code(),
+                        status,
+                        title: "Agent connection refused",
+                        exit_code: if matches!(error, CallerError::AgentNotNamed) {
+                            2
+                        } else {
+                            3
+                        },
+                    })
+                    .detail(error.to_string())
+                    .build()
+                    .into()
+            }
             CallerError::AccountDeleted => account_deleted().into(),
             CallerError::CliSignInEnded { .. } => Problem::builder()
                 .code(CLI_SIGN_IN_ENDED)

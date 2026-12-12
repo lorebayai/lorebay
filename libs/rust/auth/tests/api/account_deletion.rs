@@ -32,11 +32,11 @@ use uuid::Uuid;
 
 use super::helpers::{
     AuthHarness, OAUTH_REDIRECT, PKCE_CHALLENGE, PKCE_VERIFIER, TestDatabase, agent_sign_in,
-    approved_device_code, assert_cli_ended, assert_cli_ended_http, assert_commits, auth_request,
-    cli_sign_in, create_browser_session, delete_account_record, delete_tenant_record,
-    future_org_id, hold_row, past_org_id, person_id_in, probe_nowait, register_and_authorize,
-    remove_person_record, resolve_agent, response_json, token, token_sid, until, verify_token,
-    wait_for_database_lock_waiters, with_database,
+    approved_device_code, assert_agent_ended, assert_cli_ended, assert_cli_ended_http,
+    assert_commits, auth_request, cli_sign_in, create_browser_session, delete_account_record,
+    delete_tenant_record, future_org_id, hold_row, join_agent_setup, past_org_id, person_id_in,
+    probe_nowait, register_and_authorize, remove_person_record, resolve_agent, response_json,
+    token, token_sid, until, verify_token, wait_for_database_lock_waiters, with_database,
 };
 
 const LONG_WAIT: Duration = Duration::from_secs(10);
@@ -213,7 +213,7 @@ async fn remove_member_ends_sign_ins_only_in_that_org() -> Result<()> {
 }
 
 #[tokio::test]
-async fn authorization_answers_name_taken_when_agent_name_in_other_org() -> Result<()> {
+async fn authorization_creates_connection_independent_of_agent_names_in_other_org() -> Result<()> {
     with_database(async |db| {
         let harness = AuthHarness::new(db).await?;
         let (creds_a, creds_b) = two_org_creds(&harness).await?;
@@ -234,7 +234,7 @@ async fn authorization_answers_name_taken_when_agent_name_in_other_org() -> Resu
         )
         .await?;
         let client_id = reg["client_id"].as_str().context("missing client_id")?;
-        let err = response_json(
+        let allowed = response_json(
             auth_request(
                 &creds_b.state,
                 Method::POST,
@@ -250,19 +250,19 @@ async fn authorization_answers_name_taken_when_agent_name_in_other_org() -> Resu
                 Some(token(&creds_b.alice.cli)?),
             )
             .await?,
-            StatusCode::UNPROCESSABLE_ENTITY,
+            StatusCode::CREATED,
         )
         .await?;
-        assert_eq!(err["code"], "validation.failed");
-        assert_eq!(err["errors"][0]["field"], "agent_name");
-        assert_eq!(err["errors"][0]["code"], "taken");
+        assert_eq!(allowed["outcome"], "done");
+        assert!(allowed["redirect"].is_string());
+        assert_eq!(listed_agent_names(&creds_b.state, "org-b", token(&creds_b.alice.cli)?).await?, ["alice-org-b"]);
         assert_agent_refresh_ok(&creds_a.state, &creds_a.alice).await
     })
     .await
 }
 
 #[tokio::test]
-async fn agent_revoke_answers_not_found_when_agent_in_other_org() -> Result<()> {
+async fn agent_disconnect_answers_not_found_when_agent_in_other_org() -> Result<()> {
     with_database(async |db| {
         let harness = AuthHarness::new(db).await?;
         let (creds_a, creds_b) = two_org_creds(&harness).await?;
@@ -270,7 +270,13 @@ async fn agent_revoke_answers_not_found_when_agent_in_other_org() -> Result<()> 
             auth_request(
                 &creds_b.state,
                 Method::POST,
-                "/namespaces/org-b/agents/alice-org-a/disconnect",
+                &format!(
+                    "/namespaces/org-b/agents/{}/disconnect",
+                    resolve_agent(&creds_a.parts, token(&creds_a.alice.agent)?)
+                        .await?
+                        .context("agent")?
+                        .agent()?
+                ),
                 json!({}),
                 Some(token(&creds_b.alice.cli)?),
             )
@@ -330,6 +336,12 @@ async fn assert_cross_org_code_exchange(
     let (client_id, code) =
         register_and_authorize(&creds_a.state, token(&creds_a.alice.cli)?, "alice-cross").await?;
     let cross_tokens = exchange_auth_code(&creds_b.state, &client_id, &code).await?;
+    join_agent_setup(
+        &creds_a.state,
+        token(&creds_a.alice.cli)?,
+        (&cross_tokens, "alice-cross"),
+    )
+    .await?;
     assert_eq!(
         listed_agent_names(&creds_a.state, "org-a", token(&creds_a.alice.cli)?).await?,
         ["alice-cross", "alice-org-a"]
@@ -365,7 +377,13 @@ async fn assert_cross_org_code_exchange(
         .await?;
     let (bob_client, bob_code) =
         register_and_authorize(&creds_a.state, token(&creds_a.bob.cli)?, "bob-cross").await?;
-    exchange_auth_code(&creds_b.state, &bob_client, &bob_code).await?;
+    let tokens = exchange_auth_code(&creds_b.state, &bob_client, &bob_code).await?;
+    join_agent_setup(
+        &creds_a.state,
+        token(&creds_a.bob.cli)?,
+        (&tokens, "bob-cross"),
+    )
+    .await?;
     assert_eq!(
         listed_agent_names(&creds_a.state, "org-a", token(&creds_a.bob.cli)?).await?,
         ["bob-cross", "bob-org-a"]
@@ -419,7 +437,13 @@ async fn assert_cross_org_exchange_lock_order(
         "oauth_code must stay unlocked while tenant A is held FOR UPDATE"
     );
     held_a.rollback().await?;
-    response_json(exchange_task.await??, StatusCode::OK).await?;
+    let tokens = response_json(exchange_task.await??, StatusCode::OK).await?;
+    join_agent_setup(
+        &creds_a.state,
+        token(&creds_a.alice.cli)?,
+        (&tokens, "alice-lock"),
+    )
+    .await?;
     assert_eq!(
         listed_agent_names(&creds_a.state, "org-a", token(&creds_a.alice.cli)?).await?,
         ["alice-cross", "alice-lock", "alice-org-a"]
@@ -977,7 +1001,12 @@ async fn assert_s1_tombstones_and_privacy(harness: &AuthHarness, setup: &S1Setup
     )
     .await?;
     let rows = harness
-        .count_account_rows(setup.alice, setup.session_id, (TEST_ISSUER, TEST_SUBJECT))
+        .count_account_rows(
+            setup.alice,
+            setup.session_id,
+            setup.alice_p,
+            (TEST_ISSUER, TEST_SUBJECT),
+        )
         .await?;
     assert_eq!(rows, 0);
     Ok(())
@@ -1373,8 +1402,11 @@ async fn assert_org_a_grants_ended(
     .await?;
     assert_eq!(cli_refresh_err["code"], "auth.unauthorized");
 
-    let resolved = resolve_agent(&creds.parts, token(&creds.alice.agent)?).await?;
-    assert!(resolved.is_none());
+    assert!(
+        verify_token(&creds.parts, token(&creds.alice.agent)?)
+            .await?
+            .is_none()
+    );
 
     let code_err = response_json(
         auth_request(
@@ -1726,6 +1758,7 @@ where
             &state.library,
             state.clock.as_ref(),
             Duration::from_secs(7 * 86_400),
+            &state.agent_timers,
         )
         .await;
         held.commit().await?;
@@ -1783,7 +1816,7 @@ async fn assert_alice_removed_state(
         CliSignInEndReason::Removed,
     )
     .await?;
-    assert!(resolve_agent(parts, token(&alice.agent)?).await?.is_none());
+    assert_agent_ended(parts, token(&alice.agent)?).await?;
     assert!(verify_token(parts, token(&bob.cli)?).await?.is_some());
     assert!(resolve_agent(parts, token(&bob.agent)?).await?.is_some());
     let members = list_space_members(
@@ -1882,7 +1915,7 @@ async fn account_deletion_locks_auth_credentials_before_core_removal() -> Result
         )
         .await?;
 
-        assert!(resolve_agent(&parts, token(&alice.agent)?).await?.is_none());
+        assert_agent_ended(&parts, token(&alice.agent)?).await?;
         assert!(verify_token(&parts, token(&bob.cli)?).await?.is_some());
         assert!(resolve_agent(&parts, token(&bob.agent)?).await?.is_some());
         let alice_person = person_id_in(&harness, org_a, "alice").await?.to_string();

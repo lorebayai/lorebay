@@ -15,7 +15,7 @@ pub(super) enum SpacePerson {
 
 #[derive(DeriveIden)]
 pub(super) enum SpaceAgentFile {
-    AgentName,
+    AgentId,
     CompletedAt,
     CreatedAt,
     DeclaredSize,
@@ -41,25 +41,15 @@ pub(super) enum SpaceAgentFile {
 #[derive(DeriveIden)]
 pub(super) enum SpaceKnowledge {
     CreatedAt,
-
     DeletedAt,
-
     DisplayName,
-
     Id,
-
     LatestVersion,
-
     Number,
-
     Path,
-
     PathKey,
-
     SpaceId,
-
     Table,
-
     UpdatedAt,
 }
 
@@ -79,7 +69,7 @@ pub(super) enum SpaceKnowledgeVersion {
 
 #[derive(DeriveIden)]
 pub(super) enum SpaceCheckpoint {
-    AgentName,
+    AgentId,
     Content,
     CreatedAt,
     Id,
@@ -89,15 +79,17 @@ pub(super) enum SpaceCheckpoint {
 
 #[derive(DeriveIden)]
 pub(super) enum SpacePersonRequest {
+    Cause,
     CreatedAt,
     DecidedAt,
     DecidedBy,
     FromTaskId,
     Id,
+    Kind,
     Number,
     OpenTaskId,
     RequestedBy,
-    RequesterAgentName,
+    RequesterAgentId,
     SpaceId,
     Status,
     Table,
@@ -144,10 +136,10 @@ pub(super) enum SpaceKnowledgeProposal {
     RejectReason,
     RequestId,
     RequestedBy,
-    RequesterAgentName,
+    RequesterAgentId,
     RevisedAt,
     RevisedBy,
-    ReviserAgentName,
+    ReviserAgentId,
     Revision,
     SpaceId,
     Status,
@@ -156,8 +148,11 @@ pub(super) enum SpaceKnowledgeProposal {
 
 #[derive(DeriveIden)]
 pub(super) enum Space {
+    AgentOk,
+    AgentRole,
     CreatedAt,
     Id,
+    JoinCode,
     Name,
     NextAgentFileNumber,
     NextKnowledgeNumber,
@@ -201,7 +196,7 @@ pub(super) enum SpaceTenantSlug {
 
 #[derive(DeriveIden)]
 pub(super) enum SpaceTask {
-    AgentName,
+    AgentId,
     CreatedAt,
     EndedAt,
     Holder,
@@ -209,7 +204,7 @@ pub(super) enum SpaceTask {
     LastActivityAt,
     Number,
     PersonId,
-    PlannerAgentName,
+    PlannerAgentId,
     PlannerPersonId,
     RandomId,
     Result,
@@ -217,7 +212,7 @@ pub(super) enum SpaceTask {
     SpaceId,
     StartedAt,
     State,
-    StateChangedAgentName,
+    StateChangedAgentId,
     StateChangedAt,
     StateChangedBy,
     StateReason,
@@ -229,7 +224,7 @@ pub(super) enum SpaceTask {
 
 #[derive(DeriveIden)]
 pub(super) enum SpaceTaskResult {
-    AgentName,
+    AgentId,
     CreatedAt,
     Id,
     PersonId,
@@ -242,10 +237,26 @@ pub(super) enum SpaceTaskResult {
 #[derive(DeriveIden)]
 pub(super) enum Member {
     AccountId,
+    AgentId,
+    AgentName,
     CreatedAt,
     Id,
     Role,
     SpaceId,
+    State,
     Table,
     UpdatedAt,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceAgentApproval {
+    DecidedAt,
+    DecidedBy,
+    Id,
+    MemberId,
+    Origin,
+    PersonId,
+    RequestId,
+    State,
+    Table,
 }

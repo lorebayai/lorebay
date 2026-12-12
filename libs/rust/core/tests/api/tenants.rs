@@ -1,3 +1,5 @@
+mod agent_controls;
+
 use std::slice::from_ref;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -196,8 +198,61 @@ async fn create_space_refuses_taken_slug_when_creates_race_in_tenant() {
         assert_eq!(read.name, first.name);
         assert_eq!(read.summary, first.summary);
         space_changes(fixture).await;
+        fixture.join_agent(&fixture.agent, SPACE).await;
+        assert_agent_roster(fixture).await;
+        agent_controls::check(fixture).await.unwrap();
     })
     .await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario asserts the actual authless roster and rename readback"
+)]
+async fn assert_agent_roster(fixture: &Fixture) {
+    let named = fixture.agent.agent.as_ref().unwrap();
+    let roster = lorebay_core::list_space_members(&fixture.state, &fixture.person, SPACE, page())
+        .await
+        .unwrap();
+    let agent = roster
+        .items
+        .iter()
+        .find(|row| row.agent_id.as_deref() == Some(&named.id))
+        .unwrap();
+    assert_eq!(agent.agent_name.as_deref(), Some(named.name.as_str()));
+    assert_eq!(agent.username, "alice");
+    assert_eq!(agent.role, SpaceRole::Contributor);
+    let renamed = lorebay_core::AgentIdentity {
+        id: named.id.clone(),
+        name: "Renamed agent".into(),
+    };
+    fixture
+        .state
+        .run_write(async |write| {
+            write
+                .begin_operation(
+                    &fixture.person,
+                    WriteOperation::JoinSpace,
+                    lorebay_core::CallTarget::Space(SPACE),
+                )
+                .await??;
+            lorebay_core::rename_agent_memberships(write.transaction(), TENANT_ID, &renamed)
+                .await?;
+            write.record(WriteOperation::JoinSpace, TENANT_ID, Vec::new());
+            Ok::<_, anyhow::Error>(())
+        })
+        .await
+        .unwrap();
+    let roster = lorebay_core::list_space_members(&fixture.state, &fixture.person, SPACE, page())
+        .await
+        .unwrap();
+    let agent = roster
+        .items
+        .iter()
+        .find(|row| row.agent_id.as_deref() == Some(&named.id))
+        .unwrap();
+    assert_eq!(agent.agent_name.as_deref(), Some("Renamed agent"));
+    assert_eq!(agent.role, SpaceRole::Contributor);
 }
 
 #[test]
@@ -268,11 +323,11 @@ async fn tenant_name_takes_100_characters() {
         ),
         (
             "name",
-            SpaceChanges::new(Some(nul.clone()), None, None).unwrap_err(),
+            SpaceChanges::new(Some(nul.clone()), None, None, None, None).unwrap_err(),
         ),
         (
             "summary",
-            SpaceChanges::new(None, Some(nul), None).unwrap_err(),
+            SpaceChanges::new(None, Some(nul), None, None, None).unwrap_err(),
         ),
     ] {
         assert!(matches!(error, SpaceInputError::NulByte(f) if f == field));
@@ -463,7 +518,7 @@ async fn tenant_operations_keep_explicit_ids_and_actor_attribution() {
             let actor = record.caller.as_ref().unwrap();
             assert_eq!(actor.person_id, fixture.person.person_id);
             assert_eq!(actor.tenant_id, fixture.person.tenant_id);
-            assert_eq!(actor.agent_name, fixture.person.agent_name);
+            assert_eq!(actor.agent, fixture.person.agent);
             transaction.commit().await.unwrap();
             assert_tenant_readback(fixture, &outcome.value)
                 .await
@@ -1034,7 +1089,8 @@ async fn assert_leaving_person_record(state: &LibraryState, records: &super::hel
         .unwrap();
     let second_caller = Caller {
         person_id: second_id.clone(),
-        agent_name: None,
+        agent: None,
+        agent_sign_in_id: None,
         tenant_id: TENANT_ID.to_owned(),
         tenant_kind: TenantKind::Org,
         org_role: Some(lorebay_core::OrgRole::Member),
@@ -1071,6 +1127,8 @@ async fn change_space_records_only_effective_changes_sqlite() {
     with_sqlite(async |fixture, _| {
         fixture.space().await;
         space_changes(fixture).await;
+        assert_agent_roster(fixture).await;
+        agent_controls::check(fixture).await.unwrap();
     })
     .await;
 }
@@ -1084,8 +1142,8 @@ async fn space_changes(fixture: &Fixture) {
     let state = fixture.recording_state(&records);
     wait_until_after(now_millis()).await;
     for changes in [
-        SpaceChanges::new(Some("Team".into()), None, None).unwrap(),
-        SpaceChanges::new(None, Some("Changed".into()), None).unwrap(),
+        SpaceChanges::new(Some("Team".into()), None, None, None, None).unwrap(),
+        SpaceChanges::new(None, Some("Changed".into()), None, None, None).unwrap(),
     ] {
         state
             .run_write(async |write| change_space(write, &fixture.person, "team", changes).await)
@@ -1112,6 +1170,10 @@ async fn person_history_keeps_identity_when_active_username_is_reused() {
     with_sqlite(async |fixture, _| person_history(fixture).await.unwrap()).await;
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "ordered identity reuse and preserved attribution scenario"
+)]
 async fn person_history(fixture: &Fixture) -> anyhow::Result<()> {
     let records = Records::default();
     let state = fixture.recording_state(&records);
@@ -1133,6 +1195,7 @@ async fn person_history(fixture: &Fixture) -> anyhow::Result<()> {
         })
         .await?;
     let observer = history_observer(fixture, &state).await?;
+    fixture.join_agent(&fixture.agent, SPACE).await;
     let first = fixture.task("Original identity").await;
     assert_eq!(
         read_namespace(&state, &fixture.person, SPACE).await?.id,
@@ -1160,9 +1223,14 @@ async fn person_history(fixture: &Fixture) -> anyhow::Result<()> {
         .await?;
     let caller = Caller {
         person_id: id.clone(),
+        agent: Some(lorebay_core::AgentIdentity {
+            id: Uuid::now_v7().to_string(),
+            name: "Replacement agent".into(),
+        }),
         ..fixture.agent.clone()
     };
     assert_person_membership(&state, fixture, &id, &observer).await?;
+    fixture.join_agent(&caller, SPACE).await;
     let second = super::helpers::new_task(&state, &caller, "Replacement identity").await;
     assert_person_tasks(fixture, &observer, &[(&second.key, "Replacement Alice")]).await?;
     assert_preserved_history(&state, fixture, &original, &removed, &replacement).await?;
@@ -1648,6 +1716,7 @@ async fn tenant_lock_races(fixture: &Fixture, other: &Fixture) -> anyhow::Result
         SpaceRole::Viewer,
     )
     .await?;
+    fixture.join_agent(&fixture.agent, SPACE).await;
     let task = fixture.task("Lock ordering").await;
     let writers = [
         (CoreWriter::Counter, "FOR NO KEY UPDATE"),
@@ -1814,7 +1883,7 @@ async fn tenant_lock_races(fixture: &Fixture, other: &Fixture) -> anyhow::Result
     let actor = record.caller.as_ref().context("missing actor")?;
     assert_eq!(actor.person_id, person.person_id);
     assert_eq!(actor.tenant_id, person.tenant_id);
-    assert_eq!(actor.agent_name, person.agent_name);
+    assert_eq!(actor.agent, person.agent);
     assert_eq!(actor.tenant_kind, person.tenant_kind);
     let id = Uuid::parse_str(TENANT_ID)?;
     let tenant = RecordRef::builder().kind("tenant").id(id).build();
@@ -1992,7 +2061,8 @@ async fn active_child_write(
         }
         CoreWriter::Member => {
             let person = Caller {
-                agent_name: None,
+                agent: None,
+                agent_sign_in_id: None,
                 ..caller.clone()
             };
             change_space_member_role(

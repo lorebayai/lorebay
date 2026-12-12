@@ -3,15 +3,16 @@ use std::time::Duration;
 
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
-use tempfile::TempDir;
 use tokio::time::{sleep, timeout};
 use url::{Url, form_urlencoded};
 
+use crate::helpers::join_agent_in_namespace;
 use crate::helpers::{
     ACCEPT_TYPES, DEVICE_A, NEWEST_VERSION, PKCE_VERIFIER, REDIRECT_URI as TOKEN_REDIRECT_URI,
-    Server, TEST_PASSWORD, TEST_USERNAME, VERSION_HEADER, agent_path, api, assert_problem,
-    assert_taken, create_password_session_ok, decode_claims, list, mcp_call, mcp_path, oauth,
-    password_session, request, request_body, two_people,
+    Server, TEST_PASSWORD, TEST_USERNAME, VERSION_HEADER, api, assert_problem,
+    create_password_session_ok, create_space, decode_claims, join_agent_in_space,
+    join_authorized_agent, list, list_page, mcp_call, mcp_path, namespace_path,
+    namespace_space_path, oauth, password_session, request, request_body, two_people,
 };
 
 use crate::helpers::{authorize_for_client, login};
@@ -20,10 +21,6 @@ const AGENT_NAME: &str = "Build agent";
 const REDIRECT_URI: &str = "http://127.0.0.1:46137/callback?tenant=example";
 const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 const STATE: &str = "state + /?&=%# unchanged";
-
-fn decision_path() -> String {
-    "/v1/namespaces/team/sign-ins".to_owned()
-}
 
 #[tokio::test]
 async fn get_sign_in_request_returns_tool_person_and_tenant() {
@@ -216,15 +213,24 @@ async fn get_sign_in_request_fails_when_unused_client_was_removed() {
     let code = server
         .approve_code_for(&pending, cli["access_token"].as_str().unwrap(), None)
         .await;
+    let listed = list(&server, &cli, &api("/namespaces/team/agents")).await;
+    let id = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == "Revoked")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
     let response = server
         .json(
             Method::POST,
-            &format!("{}/disconnect", agent_path("Revoked")),
-            Value::Null,
+            &api(&format!("/namespaces/team/agents/{id}/disconnect")),
+            json!({"confirm":true}),
             cli["access_token"].as_str(),
         )
         .await;
-    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(response.status(), StatusCode::OK);
     let input = authorization_request(&unused, TOKEN_REDIRECT_URI, &server);
     assert_eq!(
         read_request(&server, input.clone(), Some(&person))
@@ -376,6 +382,10 @@ async fn get_sign_in_request_fails_when_client_is_unknown() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "full consent metadata, zero-agent exchange and first join"
+)]
 async fn create_sign_in_returns_redirect_with_code_when_person_connects() {
     let server = Server::configured(|config| {
         config["bases"]["web"] = json!("https://lorebay.test:8443/");
@@ -411,8 +421,8 @@ async fn create_sign_in_returns_redirect_with_code_when_person_connects() {
                 session["access_token"].as_str(),
             )
             .await,
-        StatusCode::NOT_FOUND,
-        "not_found.generic",
+        StatusCode::METHOD_NOT_ALLOWED,
+        "validation.method_not_allowed",
     )
     .await;
     input["decision"] = json!("connect");
@@ -421,7 +431,7 @@ async fn create_sign_in_returns_redirect_with_code_when_person_connects() {
     assert_eq!(query["tenant"], "example");
     assert_eq!(query["state"], STATE);
     assert!(!query.contains_key("error"));
-    successful_tokens(
+    let exchanged = successful_tokens(
         server
             .token_request(&[
                 ("grant_type", "authorization_code"),
@@ -433,6 +443,8 @@ async fn create_sign_in_returns_redirect_with_code_when_person_connects() {
             .await,
     )
     .await;
+    assert!(server.agent_names(&cli).await.is_empty());
+    join_authorized_agent(&server, &cli, &exchanged).await;
     assert_eq!(server.agent_names(&cli).await, ["Example client"]);
     assert_posting_provenance_decisions(&server, &session, &cli).await;
     server.stop().await;
@@ -571,12 +583,12 @@ async fn assert_posting_provenance_decisions(server: &Server, session: &Value, c
             .exchange_code_at(&client, &query["code"], REDIRECT_URI)
             .await;
         assert_eq!(exchanged.status(), StatusCode::OK);
-        let items = list(server, cli, &api("/namespaces/team/agents")).await;
+        let items = list(server, cli, &api("/namespaces/team/sign-ins")).await;
         let item = items
             .as_array()
             .unwrap()
             .iter()
-            .find(|agent| agent["name"] == name)
+            .find(|connection| connection["tool"]["name"] == name)
             .unwrap();
         assert_eq!(item["posts"], expected_posts);
         assert_eq!(item["posts_set_by"], expected_source);
@@ -588,10 +600,11 @@ async fn assert_posting_provenance_decisions(server: &Server, session: &Value, c
 }
 
 #[tokio::test]
-async fn create_sign_in_uses_truncated_client_name_when_name_exceeds_agent_limit() {
+async fn authorization_keeps_tool_name_until_join_chooses_valid_name() {
     let server = Server::start().await;
     let session = create_password_session_ok(&server, DEVICE_A).await;
     let person = server.tokens().await;
+    let space = create_space(&server, &person, "Team", "Named work").await;
     let mut names = Vec::new();
     for (client_name, agent_name) in [
         ("c".repeat(101), "c".repeat(100)),
@@ -609,7 +622,15 @@ async fn create_sign_in_uses_truncated_client_name_when_name_exceeds_agent_limit
         input["decision"] = json!("connect");
         input["posts"] = json!(false);
         let code = decide(&server, "team", input, &session).await["code"].clone();
-        successful_tokens(server.exchange_code(&client, &code).await).await;
+        let tool = successful_tokens(server.exchange_code(&client, &code).await).await;
+        join_agent_in_space(
+            &server,
+            &person,
+            &tool,
+            space["id"].as_str().unwrap(),
+            &agent_name,
+        )
+        .await;
         names.push(agent_name);
         names.sort();
         assert_eq!(server.agent_names(&person).await, names);
@@ -618,19 +639,30 @@ async fn create_sign_in_uses_truncated_client_name_when_name_exceeds_agent_limit
 }
 
 #[tokio::test]
-async fn decide_authorization_fails_when_agent_name_is_dot_segment() {
+async fn join_refuses_dot_segment_names_after_authorization() {
     let server = Server::start().await;
-    let tokens = server.tokens().await;
+    let person = server.tokens().await;
+    let space = create_space(&server, &person, "Team", "Named work").await;
+    let root = namespace_space_path(space["id"].as_str().unwrap());
+    let prompt = list_page(&server, &person, &format!("{root}/join-prompt"), &[]).await;
     for name in [".", ".."] {
         let client = server.register_client(name).await;
-        let input = authorization_request(&client, TOKEN_REDIRECT_URI, &server);
+        let code = server.approve_code(&client).await;
+        let tool = successful_tokens(server.exchange_code(&client, &code).await).await;
         assert_invalid(
-            operation(&server, &decision_path(), input, Some(&tokens)).await,
-            "agent_name",
+            server
+                .json(
+                    Method::POST,
+                    &format!("{root}/join"),
+                    json!({"name":name,"code":prompt["join_code"]}),
+                    tool["access_token"].as_str(),
+                )
+                .await,
+            "name",
         )
         .await;
     }
-    assert!(server.agent_names(&tokens).await.is_empty());
+    assert!(server.agent_names(&person).await.is_empty());
     server.stop().await;
 }
 
@@ -696,37 +728,33 @@ async fn create_sign_in_fails_when_client_is_cli() {
 }
 
 #[tokio::test]
-async fn decide_authorization_fails_when_agent_name_is_taken() {
-    let server = Server::start().await;
+async fn authorization_keeps_existing_names_and_allows_another_sponsors_identity() {
+    let server = two_people().await;
     let old = server.authorize_agent(AGENT_NAME).await;
-    let client = server.register_client(AGENT_NAME).await;
     let person = server.tokens().await;
-    for client in [&client, &old.client_id] {
-        let input = authorization_request(client, TOKEN_REDIRECT_URI, &server);
-        assert_taken(operation(&server, &decision_path(), input, Some(&person)).await).await;
-    }
-    server.authorize_agent("Another agent").await;
-    successful_tokens(
-        server
-            .refresh_oauth(
-                &old.client_id,
-                old.tokens["refresh_token"].as_str().unwrap(),
-            )
-            .await,
-    )
-    .await;
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn decide_authorization_compares_agent_names_exactly_for_each_person() {
-    let server = Server::restart_with_users(
-        TempDir::new().unwrap(),
-        &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
-    )
-    .await;
-    let old = server.authorize_agent(AGENT_NAME).await;
-    server.authorize_agent("build agent").await;
+    let input = authorization_request(&old.client_id, TOKEN_REDIRECT_URI, &server);
+    let mut input = input;
+    input["decision"] = json!("connect");
+    input["posts"] = json!(false);
+    let code = decide(&server, "team", input, &person).await["code"].clone();
+    let zero = successful_tokens(server.exchange_code(&old.client_id, &code).await).await;
+    let started = server
+        .json(
+            Method::GET,
+            &namespace_path("/session-start"),
+            Value::Null,
+            zero["access_token"].as_str(),
+        )
+        .await;
+    assert_eq!(started.status(), StatusCode::OK);
+    assert!(
+        started
+            .json::<Value>()
+            .await
+            .unwrap()
+            .get("agent")
+            .is_none()
+    );
     let bob = login(&server, "bob").await;
     let other = authorize_for_client(&server, &old.client_id, &bob).await;
     successful_tokens(
@@ -747,17 +775,8 @@ async fn decide_authorization_compares_agent_names_exactly_for_each_person() {
             .await,
     )
     .await;
-    let input = authorization_request(&old.client_id, TOKEN_REDIRECT_URI, &server);
-    assert_taken(
-        operation(
-            &server,
-            &decision_path(),
-            input,
-            Some(&server.tokens().await),
-        )
-        .await,
-    )
-    .await;
+    assert_eq!(server.agent_names(&person).await, [AGENT_NAME]);
+    assert_eq!(server.agent_names(&bob).await, [AGENT_NAME]);
     server.stop().await;
 }
 
@@ -784,16 +803,6 @@ fn authorization_request(client: &str, redirect: &str, server: &Server) -> Value
         "resource": format!("http://{}{}", server.address, mcp_path())})
 }
 
-async fn operation(server: &Server, path: &str, input: Value, tokens: Option<&Value>) -> Response {
-    let mut request = server
-        .internal(Method::POST, path, "127.0.0.1")
-        .json(&json!({"request": input, "decision": "connect", "posts": false}));
-    if let Some(token) = tokens.and_then(|t| t["access_token"].as_str()) {
-        request = request.bearer_auth(token);
-    }
-    request.send().await.unwrap()
-}
-
 async fn assert_rejected_by_both(server: &Server, input: Value, tokens: &Value, field: &str) {
     assert_rejected_by_both_expect(server, input, tokens, field, None).await;
 }
@@ -815,6 +824,7 @@ async fn assert_rejected_by_both_expect(
     field: &str,
     code: Option<&str>,
 ) {
+    let before = internal_agents(server, tokens).await;
     assert_problem(
         read_request(server, input.clone(), Some(tokens)).await,
         StatusCode::NOT_FOUND,
@@ -836,6 +846,10 @@ async fn assert_rejected_by_both_expect(
         )
         .await;
     }
+    assert_eq!(internal_agents(server, tokens).await, before);
+}
+
+async fn internal_agents(server: &Server, tokens: &Value) -> Value {
     let listed = server
         .internal(Method::GET, "/v1/namespaces/team/agents", "127.0.0.1")
         .bearer_auth(tokens["access_token"].as_str().unwrap())
@@ -843,12 +857,7 @@ async fn assert_rejected_by_both_expect(
         .await
         .unwrap();
     assert_eq!(listed.status(), StatusCode::OK);
-    assert!(
-        listed.json::<Value>().await.unwrap()["items"]
-            .as_array()
-            .unwrap()
-            .is_empty()
-    );
+    listed.json::<Value>().await.unwrap()["items"].clone()
 }
 
 async fn assert_invalid(response: Response, field: &str) {
@@ -1109,7 +1118,7 @@ async fn assert_removed_alice_binding(
         )
         .await,
         StatusCode::UNAUTHORIZED,
-        "auth.unauthorized",
+        "agent_sign_in.ended",
     )
     .await;
     let failed_refresh = server
@@ -1159,6 +1168,27 @@ async fn authorize_bound_agent(
     )
     .await;
     let tokens = successful_tokens(server.exchange_code(&client, &query["code"]).await).await;
+    let space = server
+        .internal(
+            Method::POST,
+            &format!("/v1/namespaces/{}/spaces", target.0),
+            "127.0.0.1",
+        )
+        .bearer_auth(person_token)
+        .json(&json!({"name":format!("Binding {name}"),"summary":"Resource binding"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(space.status(), StatusCode::CREATED);
+    let space: Value = space.json().await.unwrap();
+    join_agent_in_namespace(
+        server,
+        &json!({"access_token":person_token}),
+        &tokens,
+        (target.0, space["id"].as_str().unwrap()),
+        name,
+    )
+    .await;
     if let Some(expected_tenant) = target.1 {
         assert_agent_claims(server, &tokens, expected_tenant);
     }

@@ -6,10 +6,9 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::{expired_owner_page, no_refresh_history};
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::agent_sign_in::{ActiveModel, Column, Entity, Model};
-use crate::entity::{oauth_client, refresh_token_history};
+use crate::entity::oauth_client;
 
 #[derive(Clone, Copy, Debug, DeriveActiveEnum, EnumIter, Eq, PartialEq)]
 #[sea_orm(rs_type = "String", db_type = "Text")]
@@ -38,10 +37,10 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
             .filter(Column::AccountId.eq(stored_id(account_id)))
             .filter(Column::TenantId.eq(stored_id(tenant_id)));
         if let Some(name) = after {
-            query = query.filter(Column::Name.gt(name));
+            query = query.filter(Column::Id.gt(stored_id(name)));
         }
         query
-            .order_by_asc(Column::Name)
+            .order_by_asc(Column::Id)
             .limit(limit)
             .find_also_related(oauth_client::Entity)
             .all(self.connection)
@@ -50,18 +49,6 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
 
     pub async fn read_by_id(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
         Entity::find_by_id(id).one(self.connection).await
-    }
-
-    pub async fn by_account_and_name(
-        &self,
-        account_id: &str,
-        name: &str,
-    ) -> Result<Option<Model>, DbErr> {
-        Entity::find()
-            .filter(Column::AccountId.eq(stored_id(account_id)))
-            .filter(Column::Name.eq(name))
-            .one(self.connection)
-            .await
     }
 
     pub async fn read_by_refresh_hash(&self, hash: &str) -> Result<Option<Model>, DbErr> {
@@ -75,24 +62,89 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
         model.insert(self.connection).await
     }
 
+    pub async fn touch(&self, row: &Model, now: i64, expires_at: i64) -> Result<(), DbErr> {
+        use sea_orm::{IntoActiveModel, Set};
+        let now = stored_time(now)?;
+        let mut model = row.clone().into_active_model();
+        model.first_used_at = Set(Some(row.first_used_at.unwrap_or(now)));
+        model.last_used_at = Set(Some(row.last_used_at.map_or(now, |old| old.max(now))));
+        model.unused_notified_at = Set(None);
+        model.refresh_expires_at = Set(stored_time(expires_at)?);
+        model.update(self.connection).await?;
+        Ok(())
+    }
+
+    pub async fn end_by_ids(
+        &self,
+        ids: &[Uuid],
+        ending: super::super::domain::agent_ending::AgentEnding,
+    ) -> Result<u64, DbErr> {
+        use sea_orm::sea_query::Expr;
+        Ok(Entity::update_many()
+            .col_expr(Column::EndedAt, Expr::value(stored_time(ending.at)?))
+            .col_expr(Column::EndReason, Expr::value(ending.reason))
+            .col_expr(Column::EndActorId, Expr::value(ending.actor))
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .filter(Column::EndedAt.is_null())
+            .exec(self.connection)
+            .await?
+            .rows_affected)
+    }
+
     pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.update(self.connection).await
     }
 
-    pub async fn expired_page(
+    pub async fn lifecycle_page(
         &self,
-        now: i64,
+        unused: i64,
+        disconnect: i64,
         after: Option<Uuid>,
         limit: u64,
-    ) -> Result<Vec<(Uuid, Uuid)>, DbErr> {
-        expired_owner_page::<Entity, Uuid>(
-            self.connection,
-            (Column::Id, Column::TenantId),
-            expired_condition(now)?,
-            after,
-            limit,
-        )
-        .await
+    ) -> Result<Vec<Model>, DbErr> {
+        let unused = stored_time(unused)?;
+        let disconnect = stored_time(disconnect)?;
+        let activity = |before| {
+            Condition::any().add(Column::LastUsedAt.lte(before)).add(
+                Condition::all()
+                    .add(Column::LastUsedAt.is_null())
+                    .add(Column::CreatedAt.lte(before)),
+            )
+        };
+        let mut query = Entity::find().filter(Column::EndedAt.is_null()).filter(
+            Condition::any()
+                .add(
+                    Condition::all()
+                        .add(Column::UnusedNotifiedAt.is_null())
+                        .add(activity(unused)),
+                )
+                .add(activity(disconnect)),
+        );
+        if let Some(after) = after {
+            query = query.filter(Column::Id.gt(after));
+        }
+        query
+            .order_by_asc(Column::Id)
+            .limit(limit)
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn lock_owner_rows(
+        &self,
+        account: Uuid,
+        tenant: Uuid,
+        ids: &[Uuid],
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut query = Entity::find()
+            .filter(Column::AccountId.eq(account))
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .order_by_asc(Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::NoKeyUpdate);
+        }
+        query.all(self.connection).await
     }
 
     pub async fn lock_expired_for_no_key_update(
@@ -131,25 +183,6 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
         .await
     }
 
-    pub async fn lock_by_name_for_update(
-        &self,
-        account_id: &str,
-        tenant_id: &str,
-        name: &str,
-    ) -> Result<Option<Model>, DbErr> {
-        let query = Entity::find()
-            .filter(Column::AccountId.eq(stored_id(account_id)))
-            .filter(Column::TenantId.eq(stored_id(tenant_id)))
-            .filter(Column::Name.eq(name));
-        if self.connection.get_database_backend() == DbBackend::Postgres {
-            query.lock_exclusive()
-        } else {
-            query
-        }
-        .one(self.connection)
-        .await
-    }
-
     pub async fn lock_in_tenant_for_update(
         &self,
         tenant_id: Uuid,
@@ -168,33 +201,6 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
         }
         .all(self.connection)
         .await
-    }
-
-    pub async fn lock_expired_for_update(
-        &self,
-        tenant_id: Uuid,
-        ids: &[Uuid],
-        now: i64,
-    ) -> Result<Vec<Uuid>, DbErr> {
-        if ids.is_empty() {
-            return Ok(Vec::new());
-        }
-        let mut sorted = ids.to_vec();
-        sorted.sort_unstable();
-        sorted.dedup();
-        let query = Entity::find()
-            .select_only()
-            .column(Column::Id)
-            .filter(Column::Id.is_in(sorted))
-            .filter(Column::TenantId.eq(tenant_id))
-            .filter(expired_condition(now)?)
-            .order_by_asc(Column::Id);
-        let query = if self.connection.get_database_backend() == DbBackend::Postgres {
-            query.lock_exclusive()
-        } else {
-            query
-        };
-        query.into_tuple::<Uuid>().all(self.connection).await
     }
 
     pub async fn lock_for_no_key_update_in(&self, ids: &[Uuid]) -> Result<Vec<Uuid>, DbErr> {
@@ -238,14 +244,4 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
         }
         Ok(deleted)
     }
-}
-
-fn expired_condition(now: i64) -> Result<Condition, DbErr> {
-    Ok(Condition::all()
-        .add(Column::RefreshExpiresAt.lte(stored_time(now)?))
-        .add(no_refresh_history(
-            refresh_token_history::Column::AgentSignInId,
-            Entity,
-            Column::Id,
-        )))
 }

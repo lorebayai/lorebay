@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 
-use sea_orm::sea_query::{Expr, ExprTrait, JoinType, Query};
+use sea_orm::sea_query::{Expr, ExprTrait, JoinType, Query, SimpleExpr};
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, PaginatorTrait, QueryFilter,
     QueryOrder, QuerySelect, RelationTrait, Select,
@@ -11,7 +11,10 @@ use uuid::Uuid;
 
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::space_person_request::{Column, Entity, Model, Relation};
-use crate::entity::{member, space, space_request_assignment as assignment, space_slug};
+use crate::entity::{
+    member, space, space_agent_approval as approval, space_request_assignment as assignment,
+    space_slug,
+};
 use crate::{WaitingRequestOrder, WaitingRequestView};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -35,16 +38,53 @@ pub(crate) struct WaitingAfter {
 pub(crate) struct WaitingSelection<'a> {
     pub space: Option<&'a str>,
     pub agent: Option<&'a str>,
+    pub kind: Option<&'a str>,
 }
 
 impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
+    fn approval(&self, pending: bool) -> SimpleExpr {
+        let mut query = Query::select()
+            .expr(Expr::val(1))
+            .from(approval::Entity)
+            .and_where(
+                Expr::col((approval::Entity, approval::Column::RequestId))
+                    .equals((Entity, Column::Id)),
+            )
+            .and_where(approval::Column::PersonId.eq(stored_id(self.person)))
+            .to_owned();
+        if pending {
+            query.and_where(approval::Column::State.eq("pending"));
+        }
+        Expr::exists(query)
+    }
+
+    fn waiting(&self) -> Condition {
+        Condition::any()
+            .add(Column::WaitsOn.eq(stored_id(self.person)))
+            .add(
+                Condition::all()
+                    .add(Column::Kind.eq("agent_join"))
+                    .add(self.approval(true)),
+            )
+    }
+
     fn accessible(&self) -> Select<Entity> {
+        let memberships = Query::select()
+            .column(member::Column::SpaceId)
+            .from(member::Entity)
+            .and_where(member::Column::AccountId.eq(stored_id(self.person)))
+            .and_where(member::Column::AgentId.is_null())
+            .and_where(member::Column::State.eq("active"))
+            .and_where(member::Column::Role.is_in(["owner", "admin", "contributor"]))
+            .to_owned();
         Entity::find()
             .join(JoinType::InnerJoin, Relation::Space.def())
-            .join(JoinType::InnerJoin, space::Relation::Member.def())
             .filter(space::Column::TenantId.eq(stored_id(self.tenant)))
-            .filter(member::Column::AccountId.eq(stored_id(self.person)))
-            .filter(member::Column::Role.is_in(["owner", "admin", "contributor"]))
+            .filter(
+                Condition::any()
+                    .add(Column::SpaceId.in_subquery(memberships))
+                    .add(self.approval(false)),
+            )
     }
 
     fn selected(&self, selection: &WaitingSelection<'_>) -> Select<Entity> {
@@ -59,8 +99,18 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
                     .add(space::Column::Id.eq(stored_id(space))),
             );
         }
+        if let Some(kind) = selection.kind {
+            query = query.filter(Column::Kind.eq(if kind == "proposal" {
+                "knowledge"
+            } else {
+                "agent_join"
+            }));
+        }
         if let Some(agent) = selection.agent {
-            query = query.filter(Column::RequesterAgentName.eq(agent));
+            query = match stored_id(agent) {
+                Some(id) => query.filter(Column::RequesterAgentId.eq(id)),
+                None => query.filter(Expr::val(false)),
+            };
         }
         query
     }
@@ -75,13 +125,14 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
             .filter(Column::Status.eq("pending"));
         match view {
             WaitingRequestView::AlsoDecide => query
+                .filter(Column::Kind.ne("agent_join"))
                 .filter(
                     Condition::any()
                         .add(Column::WaitsOn.is_null())
                         .add(Column::WaitsOn.ne(stored_id(self.person))),
                 )
                 .filter(Column::RequestedBy.ne(stored_id(self.person))),
-            WaitingRequestView::Waiting => query.filter(Column::WaitsOn.eq(stored_id(self.person))),
+            WaitingRequestView::Waiting => query.filter(self.waiting()),
         }
     }
 
@@ -89,7 +140,7 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
         Ok(self
             .accessible()
             .filter(Column::Status.eq("pending"))
-            .filter(Column::WaitsOn.eq(stored_id(self.person)))
+            .filter(self.waiting())
             .select_only()
             .column(Column::SpaceId)
             .column_as(Column::Id.count(), "total")
@@ -102,19 +153,19 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
             .collect())
     }
 
-    pub async fn agent_counts(&self) -> Result<HashMap<(Uuid, String), i64>, DbErr> {
+    pub async fn agent_counts(&self) -> Result<HashMap<(Uuid, Uuid), i64>, DbErr> {
         Ok(self
             .accessible()
             .filter(Column::Status.eq("pending"))
-            .filter(Column::WaitsOn.eq(stored_id(self.person)))
-            .filter(Column::RequesterAgentName.is_not_null())
+            .filter(self.waiting())
+            .filter(Column::RequesterAgentId.is_not_null())
             .select_only()
             .column(Column::RequestedBy)
-            .column(Column::RequesterAgentName)
+            .column(Column::RequesterAgentId)
             .column_as(Column::Id.count(), "total")
             .group_by(Column::RequestedBy)
-            .group_by(Column::RequesterAgentName)
-            .into_tuple::<(Uuid, String, i64)>()
+            .group_by(Column::RequesterAgentId)
+            .into_tuple::<(Uuid, Uuid, i64)>()
             .all(self.connection)
             .await?
             .into_iter()
@@ -136,6 +187,13 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
             .await?
             .unwrap_or((0, None));
         Ok((total as u64, oldest))
+    }
+
+    pub async fn join_count(&self, selection: &WaitingSelection<'_>) -> Result<u64, DbErr> {
+        self.pending(selection, WaitingRequestView::Waiting)
+            .filter(Column::Kind.eq("agent_join"))
+            .count(self.connection)
+            .await
     }
 
     pub async fn also_count(&self, selection: &WaitingSelection<'_>) -> Result<u64, DbErr> {
@@ -208,7 +266,8 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
             .filter(
                 Condition::any()
                     .add(Column::WaitsOn.eq(stored_id(self.person)))
-                    .add(Expr::exists(history)),
+                    .add(Expr::exists(history))
+                    .add(self.approval(false)),
             )
             .order_by_desc(Column::DecidedAt)
             .order_by_desc(Column::Id)

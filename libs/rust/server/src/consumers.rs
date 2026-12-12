@@ -8,11 +8,15 @@ pub(crate) fn oss_consumers(
     config: &ServerConfig,
     entitlements: &Arc<dyn Entitlements>,
 ) -> Vec<Arc<dyn ChangeConsumer>> {
+    let audit_kinds = [lorebay_core::event_kinds(), lorebay_auth::event_kinds()]
+        .into_iter()
+        .flat_map(|kinds| kinds.into_iter())
+        .collect();
     [
         lorebay_core::consumers(&config.core),
         lorebay_live::consumers(&config.live),
         lorebay_notifications::consumers(&config.notifications),
-        lorebay_audit::consumers(entitlements.clone()),
+        lorebay_audit::consumers(entitlements.clone(), audit_kinds),
     ]
     .concat()
 }

@@ -189,6 +189,7 @@ async fn run_cleanup(auth: &AuthState) -> Result<lorebay_auth::RemovedCredential
         &auth.library,
         auth.clock.as_ref(),
         UNUSED_CLIENT_LIFETIME,
+        &auth.agent_timers,
     )
     .await?)
 }
@@ -446,6 +447,14 @@ async fn seed_agent_rows(auth: &AuthState, client: &str, bearer: &str) -> Result
     set_time_by_hash(
         auth,
         ("agent_sign_in", "refresh_token_hash", "refresh_expires_at"),
+        expired["refresh_token"].as_str().unwrap(),
+        epoch_time()?,
+    )
+    .await?;
+
+    set_time_by_hash(
+        auth,
+        ("agent_sign_in", "refresh_token_hash", "last_used_at"),
         expired["refresh_token"].as_str().unwrap(),
         epoch_time()?,
     )

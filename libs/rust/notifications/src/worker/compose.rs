@@ -434,7 +434,8 @@ async fn recipient(
                 return Err(Resolution::unavailable());
             }
             let zone = reads.zone(row.recipient_id).await?;
-            facts.names = with_moment_facts(facts.names, reads.kept(row).await?.as_ref());
+            facts.names =
+                with_moment_facts(&row.type_key, facts.names, reads.kept(row).await?.as_ref());
             Ok((address, zone, facts))
         }
         RECORD_RECIPIENT if matches!(row.purpose.as_str(), NOTICE_PURPOSE | REQUEST_PURPOSE) => {

@@ -1,0 +1,326 @@
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use lorebay_core::{Allowance, Refusal, RefusalKind};
+use serde_json::{Value, json};
+use url::{Url, form_urlencoded};
+
+use super::{TestCallerPolicy, signed_in_server};
+use crate::auth_boundary::{
+    CREDENTIAL_CHALLENGE, CREDENTIAL_REDIRECT, CREDENTIAL_VERIFIER, mounted_body, mounted_request,
+};
+use crate::helpers::{Fixture, sign_in_config, users_file_builder};
+use crate::listeners::{configure, serve};
+
+#[tokio::test]
+async fn named_agents_follow_host_policy_and_all_required_approvals() {
+    let mut fixture = Fixture::new().await;
+    drop(signed_in_server(&mut fixture).await);
+    let alice = sign_in_config(fixture.config.clone(), "alice")
+        .await
+        .unwrap();
+    let bob = sign_in_config(fixture.config.clone(), "bob").await.unwrap();
+    let carol = sign_in_config(fixture.config.clone(), "carol")
+        .await
+        .unwrap();
+    configure(&mut fixture.config);
+    let policy = Arc::new(TestCallerPolicy::default());
+    let (serving, (public, internal, _)) =
+        serve(users_file_builder(fixture.config.clone()).caller_policy(policy.clone())).await;
+    let addresses = (public.unwrap(), internal);
+    let space = json_call(
+        addresses.0,
+        ("POST", "/api/v1/namespaces/team/spaces"),
+        &alice,
+        json!({"name":"Admission","summary":"Host decisions"}),
+        201,
+    )
+    .await;
+    let path = format!(
+        "/v1/namespaces/team/spaces/{}/join-prompt",
+        space["slug"].as_str().unwrap()
+    );
+    let prompt = json_call(internal, ("GET", &path), &alice, Value::Null, 200).await;
+    refused_continuations(addresses, &alice, &prompt, &policy).await;
+    required_approvals(addresses, (&alice, &bob, &carol), &prompt, &policy).await;
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+async fn refused_continuations(
+    addresses: (SocketAddr, SocketAddr),
+    person: &str,
+    prompt: &Value,
+    policy: &TestCallerPolicy,
+) {
+    for (name, kind, status) in [
+        ("Rule refusal", RefusalKind::Rule, 403),
+        ("Limit refusal", RefusalKind::Limit, 402),
+    ] {
+        let token = connection(addresses, person, prompt, "Policy tool").await;
+        *policy.join.lock().unwrap() = Some(Allowance::Refused(
+            Refusal::builder()
+                .kind(kind)
+                .code("join.test_refusal")
+                .sentence("The Host must allow this join.")
+                .build(),
+        ));
+        let refused = join(addresses.0, &token, prompt, name, status).await;
+        assert_eq!(refused["code"], "join.test_refusal");
+        let start = json_call(
+            addresses.0,
+            ("GET", "/api/v1/namespaces/team/session-start"),
+            &token,
+            Value::Null,
+            200,
+        )
+        .await;
+        assert!(start.get("agent").is_none());
+        let listed = json_call(
+            addresses.0,
+            ("GET", "/api/v1/namespaces/team/agents"),
+            person,
+            Value::Null,
+            200,
+        )
+        .await;
+        let retained = listed["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == name)
+            .unwrap();
+        assert_eq!(retained["state"], "refused");
+        assert!(retained["sign_ins"].as_array().unwrap().is_empty());
+        *policy.join.lock().unwrap() = None;
+        let retry = connection(addresses, person, prompt, "Policy tool").await;
+        let joined = join(addresses.0, &retry, prompt, name, 200).await;
+        assert_eq!(joined["agent"]["id"], retained["id"]);
+    }
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one public all-required approval and scoped decline scenario"
+)]
+async fn required_approvals(
+    addresses: (SocketAddr, SocketAddr),
+    (alice, bob, carol): (&str, &str, &str),
+    prompt: &Value,
+    policy: &TestCallerPolicy,
+) {
+    let (public, _) = addresses;
+    let people = json_call(
+        public,
+        ("GET", "/api/v1/namespaces/team/people"),
+        alice,
+        Value::Null,
+        200,
+    )
+    .await;
+    let host = people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["username"] == "bob")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    *policy.join.lock().unwrap() = Some(Allowance::Hold(vec![host.to_owned()]));
+    let path = format!(
+        "/api/v1/namespaces/team/spaces/{}",
+        prompt["space"]["id"].as_str().unwrap()
+    );
+    json_call(
+        public,
+        ("PATCH", &path),
+        alice,
+        json!({"agent_ok":true}),
+        200,
+    )
+    .await;
+    let token = connection(addresses, alice, prompt, "Held tool").await;
+    let pending = join(public, &token, prompt, "Pending worker", 202).await;
+    let id = pending["agent"]["id"].as_str().unwrap();
+    assert_eq!(
+        pending["admission"]["waiting_on"].as_array().unwrap().len(),
+        2
+    );
+    for suffix in ["/tasks", "/members"] {
+        let waiting = json_call(
+            public,
+            ("GET", &format!("{path}{suffix}")),
+            &token,
+            Value::Null,
+            403,
+        )
+        .await;
+        assert_eq!(waiting["code"], "agent.join_waiting");
+    }
+    let decision = format!("/api/v1/namespaces/team/agents/{id}/ok");
+    for (person, status, code) in [
+        (carol, 404, "not_found.generic"),
+        (token.as_str(), 403, "caller.person_only"),
+    ] {
+        let refused = json_call(
+            public,
+            ("POST", &decision),
+            person,
+            json!({"space":prompt["space"]["id"]}),
+            status,
+        )
+        .await;
+        assert_eq!(refused["code"], code);
+    }
+    let first = json_call(
+        public,
+        ("POST", &decision),
+        alice,
+        json!({"space":prompt["space"]["id"]}),
+        200,
+    )
+    .await;
+    assert_eq!(first["state"], "pending");
+    assert_eq!(first["waiting_on"], json!([host]));
+    let second = json_call(
+        public,
+        ("POST", &decision),
+        bob,
+        json!({"space":prompt["space"]["id"]}),
+        200,
+    )
+    .await;
+    assert_eq!(second["state"], "active");
+    json_call(
+        public,
+        ("GET", &format!("{path}/tasks")),
+        &token,
+        Value::Null,
+        200,
+    )
+    .await;
+    let other = connection(addresses, alice, prompt, "Declined tool").await;
+    let pending = join(public, &other, prompt, "Declined worker", 202).await;
+    let decline = format!(
+        "/api/v1/namespaces/team/agents/{}/decline",
+        pending["agent"]["id"].as_str().unwrap()
+    );
+    let declined = json_call(
+        public,
+        ("POST", &decline),
+        alice,
+        json!({"space":prompt["space"]["id"]}),
+        200,
+    )
+    .await;
+    assert_eq!(declined["state"], "declined");
+    let refused = json_call(
+        public,
+        ("GET", &format!("{path}/tasks")),
+        &other,
+        Value::Null,
+        403,
+    )
+    .await;
+    assert_eq!(refused["code"], "agent.declined");
+    json_call(
+        public,
+        ("GET", &format!("{path}/tasks")),
+        &token,
+        Value::Null,
+        200,
+    )
+    .await;
+}
+
+async fn connection(
+    addresses: (SocketAddr, SocketAddr),
+    person: &str,
+    prompt: &Value,
+    name: &str,
+) -> String {
+    let (public, internal) = addresses;
+    let registered = json_call(public, ("POST", "/api/oauth/register"), "", json!({"client_name":name,"redirect_uris":[CREDENTIAL_REDIRECT],"token_endpoint_auth_method":"none"}), 201).await;
+    let client = registered["client_id"].as_str().unwrap();
+    let consent = json_call(internal, ("POST", "/v1/namespaces/team/sign-ins"), person, json!({"request":{"client_id":client,"redirect_uri":CREDENTIAL_REDIRECT,"response_type":"code","code_challenge":CREDENTIAL_CHALLENGE,"code_challenge_method":"S256","resource":prompt["mcp_address"]},"decision":"connect","posts":false}), 201).await;
+    let redirect = Url::parse(consent["redirect"].as_str().unwrap()).unwrap();
+    let code = redirect
+        .query_pairs()
+        .find(|(key, _)| key == "code")
+        .unwrap()
+        .1
+        .into_owned();
+    let form = form_urlencoded::Serializer::new(String::new())
+        .extend_pairs([
+            ("grant_type", "authorization_code"),
+            ("client_id", client),
+            ("code", &code),
+            ("redirect_uri", CREDENTIAL_REDIRECT),
+            ("code_verifier", CREDENTIAL_VERIFIER),
+        ])
+        .finish();
+    let tokens = mounted_body(
+        &mounted_request(
+            public,
+            (
+                "POST",
+                "/api/oauth/token",
+                None,
+                "Content-Type: application/x-www-form-urlencoded\r\n",
+                &form,
+            ),
+        )
+        .await,
+        200,
+    );
+    tokens["access_token"].as_str().unwrap().to_owned()
+}
+
+async fn join(public: SocketAddr, token: &str, prompt: &Value, name: &str, status: u16) -> Value {
+    let path = format!(
+        "/api/v1/namespaces/team/spaces/{}/join",
+        prompt["space"]["id"].as_str().unwrap()
+    );
+    json_call(
+        public,
+        ("POST", &path),
+        token,
+        json!({"name":name,"code":prompt["join_code"]}),
+        status,
+    )
+    .await
+}
+
+async fn json_call(
+    address: SocketAddr,
+    target: (&str, &str),
+    token: &str,
+    body: Value,
+    status: u16,
+) -> Value {
+    let bearer = (!token.is_empty()).then_some(token);
+    let payload = if body.is_null() {
+        String::new()
+    } else {
+        body.to_string()
+    };
+    let response = mounted_request(
+        address,
+        (
+            target.0,
+            target.1,
+            bearer,
+            "Content-Type: application/json\r\n",
+            &payload,
+        ),
+    )
+    .await;
+    assert!(
+        response.starts_with(&format!("HTTP/1.1 {status} ")),
+        "{} {}: {response}",
+        target.0,
+        target.1
+    );
+    mounted_body(&response, status)
+}

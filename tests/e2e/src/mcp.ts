@@ -154,7 +154,7 @@ function mcpClient(address: string, token: string): Agent {
   };
 }
 
-/** Registers `tool`, connects it on the consent page in `page`, and returns its client for `namespace`. */
+/** Connects `tool` through consent; the zero-agent client must call `join_space` to name an agent. */
 export async function connectTool(
   page: Page,
   bases: { readonly api: string; readonly mcp: string },

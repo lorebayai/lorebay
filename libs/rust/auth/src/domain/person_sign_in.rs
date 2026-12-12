@@ -67,6 +67,8 @@ const SIGNED_OUT_REASON: &str = "signed_out";
 pub(crate) enum LoginError {
     #[error("This account was deleted.")]
     AccountDeleted,
+    #[error("This tool connection ended: {reason}. Connect the tool again.")]
+    AgentSignInEnded { reason: String },
     #[error("{}", format_cli_sign_in_ended(device, *reason, host))]
     CliSignInEnded {
         device: String,
@@ -90,6 +92,7 @@ pub(crate) enum LoginError {
 impl From<AccessError> for LoginError {
     fn from(error: AccessError) -> Self {
         match error {
+            AccessError::AgentEnded(reason) => Self::AgentSignInEnded { reason },
             AccessError::AccountDeleted => Self::AccountDeleted,
             AccessError::Database(error) => Self::Database(error),
             AccessError::Internal(error) => Self::Internal(error),
@@ -504,7 +507,7 @@ impl LockedOwner {
     ) -> Result<(), LiveCheckError> {
         match self {
             Self::AgentSignIn(row) => {
-                if wire_time(row.refresh_expires_at) <= now {
+                if row.ended_at.is_some() || wire_time(row.refresh_expires_at) <= now {
                     return Err(LoginError::Unauthorized.into());
                 }
                 linked_person(transaction, row.account_id, &row.tenant_id.to_string())
@@ -536,11 +539,22 @@ impl LockedOwner {
     async fn end_on_late_reuse(
         &self,
         transaction: &DatabaseTransaction,
+        state: &AuthState,
         now: i64,
     ) -> Result<(), LoginError> {
         match self {
             Self::AgentSignIn(row) => {
-                end_agent_sign_ins(transaction, &[row.id]).await?;
+                let ending = super::agent_ending::AgentEnding::new(now, "refresh_reused", None);
+                if end_agent_sign_ins(transaction, &[row.id], ending.clone()).await? > 0 {
+                    super::agent_notices::append_connection_notice(
+                        &state.library,
+                        transaction,
+                        row,
+                        &ending,
+                    )
+                    .await
+                    .map_err(anyhow::Error::from)?;
+                }
             }
             Self::PersonSignIn(row) => {
                 let _ = end_person_sign_ins(
@@ -679,7 +693,7 @@ pub(crate) async fn refresh_with_transport(
         return finish_live_refresh(database, transaction, result).await;
     }
     if now >= rotated_at.saturating_add(REFRESH_REUSE_WINDOW_MILLIS) {
-        locked.end_on_late_reuse(&transaction, now).await?;
+        locked.end_on_late_reuse(&transaction, state, now).await?;
         database.commit_write(transaction).await?;
     }
     Err(LoginError::Unauthorized)
@@ -749,13 +763,28 @@ async fn replay_within_grace(
         .tokens
         .open_refresh_successor(&locked.successor_context(context.hash), sealed)
         .map_err(LoginError::from)?;
-    issue_tokens(
+    let tokens = issue_tokens(
         context.state,
         locked.token_subject(context.state),
         successor,
         context.now,
-    )
-    .map_err(Into::into)
+    )?;
+    if let LockedOwner::AgentSignIn(row) = locked {
+        AgentSignInRepository::builder()
+            .connection(context.transaction)
+            .build()
+            .touch(
+                row,
+                context.now,
+                context
+                    .state
+                    .agent_timers
+                    .deadline(context.now)
+                    .map_err(LoginError::from)?,
+            )
+            .await?;
+    }
+    Ok(tokens)
 }
 
 async fn insert_refresh_history(
@@ -796,9 +825,18 @@ async fn update_rotated_owner(
     let next_hash = sha256_hex(refresh_token.expose());
     match locked {
         LockedOwner::AgentSignIn(row) => {
+            let first_used_at = row.first_used_at.unwrap_or(stored_time(now)?);
             let mut model: agent_sign_in::ActiveModel = row.into();
+            model.first_used_at = Set(Some(first_used_at));
+            model.last_used_at = Set(Some(stored_time(now)?));
+            model.unused_notified_at = Set(None);
             model.refresh_token_hash = Set(next_hash);
-            model.refresh_expires_at = Set(stored_time(sign_in_expiry(state, now))?);
+            model.refresh_expires_at = Set(stored_time(
+                state
+                    .agent_timers
+                    .deadline(now)
+                    .map_err(|error| DbErr::Custom(error.to_string()))?,
+            )?);
             AgentSignInRepository::builder()
                 .connection(transaction)
                 .build()

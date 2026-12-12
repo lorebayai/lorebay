@@ -180,6 +180,31 @@ impl From<CallerError> for ApiProblem {
     fn from(error: CallerError) -> Self {
         match error {
             CallerError::AccountDeleted => Self::new(CALLER_ACCOUNT_DELETED, error.to_string()),
+            CallerError::AgentNotFound => {
+                Self::new(lorebay_http::NOT_FOUND_GENERIC, error.to_string())
+            }
+            CallerError::AgentDisconnected
+            | CallerError::AgentNotNamed
+            | CallerError::AgentSignInEnded { .. } => {
+                let status = match error {
+                    CallerError::AgentSignInEnded { .. } => 401,
+                    CallerError::AgentNotNamed => 422,
+                    _ => 403,
+                };
+                Self::new(
+                    lorebay_problem::ErrorCode {
+                        code: error.code(),
+                        status,
+                        title: "Agent connection refused",
+                        exit_code: if matches!(error, CallerError::AgentNotNamed) {
+                            2
+                        } else {
+                            3
+                        },
+                    },
+                    error.to_string(),
+                )
+            }
             CallerError::AgentRequired => Self::new(TASK_AGENT_ONLY, error.to_string()),
             CallerError::CliSignInEnded { .. } => Self::new(CLI_SIGN_IN_ENDED, error.to_string()),
             CallerError::PersonRequired => Self::new(CALLER_PERSON_ONLY, error.to_string()),
@@ -223,11 +248,52 @@ impl From<TenantError> for ApiProblem {
 impl From<SpaceAccessError> for ApiProblem {
     fn from(error: SpaceAccessError) -> Self {
         match error {
+            SpaceAccessError::Caller(error) => error.into(),
+            SpaceAccessError::AgentDeclined { .. }
+            | SpaceAccessError::AgentDisconnected { .. }
+            | SpaceAccessError::AgentJoinWaiting { .. } => {
+                let exit_code = match error {
+                    SpaceAccessError::AgentDisconnected { .. } => 3,
+                    SpaceAccessError::AgentJoinWaiting { .. } => 5,
+                    _ => 1,
+                };
+                Self::new(
+                    ErrorCode {
+                        code: error.code(),
+                        status: 403,
+                        title: "Agent membership refused",
+                        exit_code,
+                    },
+                    error.to_string(),
+                )
+            }
             SpaceAccessError::NotFound => Self::not_found(),
             SpaceAccessError::PermissionRequired => {
                 Self::new(ACCESS_ROLE_NOT_ALLOWED, error.to_string())
             }
             SpaceAccessError::Tenant(error) => error.into(),
+            error => Self::internal(&error),
+        }
+    }
+}
+
+impl From<lorebay_core::AgentMembershipError> for ApiProblem {
+    fn from(error: lorebay_core::AgentMembershipError) -> Self {
+        use lorebay_core::AgentMembershipError;
+        match error {
+            AgentMembershipError::Caller(error) => error.into(),
+            AgentMembershipError::Space(error) => error.into(),
+            AgentMembershipError::NotFound => Self::not_found(),
+            AgentMembershipError::PermissionRequired => SpaceAccessError::PermissionRequired.into(),
+            AgentMembershipError::InvalidCode => Self::new(
+                lorebay_problem::ErrorCode {
+                    code: "space.join_code_invalid",
+                    status: 422,
+                    title: "Invalid join code",
+                    exit_code: 1,
+                },
+                error.to_string(),
+            ),
             error => Self::internal(&error),
         }
     }

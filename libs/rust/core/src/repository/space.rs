@@ -17,6 +17,21 @@ pub(crate) struct SpaceRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> SpaceRepository<'_, C> {
+    pub async fn by_join_code(&self, tenant: Uuid, code: &str) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::JoinCode.eq(code))
+            .one(self.connection)
+            .await
+    }
+
+    pub async fn in_tenant(&self, tenant: &str) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.eq(stored_id(tenant)))
+            .all(self.connection)
+            .await
+    }
+
     pub async fn by_id(&self, id: &str) -> Result<Option<Model>, DbErr> {
         let Some(id) = stored_id(id) else {
             return Ok(None);

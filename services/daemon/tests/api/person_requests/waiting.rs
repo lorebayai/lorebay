@@ -9,6 +9,7 @@ use uuid::Uuid;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
+use crate::helpers::join_agent_in_space;
 use crate::helpers::{
     Server, assert_problem, authorize_for, create_space, list_page, list_response, login,
     namespace_path, namespace_space_path, request, two_people,
@@ -108,21 +109,34 @@ async fn assert_waiting_order_and_agent_filters(server: &Server, alice: &Value) 
         assert_eq!(page["items"], expected["items"]);
         assert_eq!(page["counts"], expected["counts"]);
     }
+    let items = expected["items"].as_array().unwrap();
+    let requester = items
+        .iter()
+        .find(|row| row["requested_by"] == "alice" && row["requester_agent_name"] == "Harbor")
+        .unwrap();
+    let agent_id = requester["requester_agent_id"].as_str().unwrap();
+    let expected_count = items
+        .iter()
+        .filter(|row| row["requester_agent_id"] == agent_id)
+        .count();
+    let unknown = list_page(server, alice, &path, &[("agent", "unknown")]).await;
+    assert_eq!(unknown["items"], json!([]));
     let harbor = list_page(
         server,
         alice,
         &path,
-        &[("space", "team"), ("agent", "Harbor")],
+        &[("space", "team"), ("agent", agent_id)],
     )
     .await;
-    assert_eq!(harbor["head"]["total"], 10);
-    assert_eq!(harbor["items"].as_array().unwrap().len(), 10);
+    assert_eq!(harbor["head"]["total"], expected_count);
+    assert_eq!(harbor["items"].as_array().unwrap().len(), expected_count);
     assert!(
         harbor["items"]
             .as_array()
             .unwrap()
             .iter()
-            .all(|item| item["requester_agent_name"] == "Harbor")
+            .all(|item| item["requester_agent_name"] == "Harbor"
+                && item["requester_agent_id"] == agent_id)
     );
     assert_eq!(harbor["counts"], expected["counts"]);
     let by_space = list_page(server, alice, &path, &[("order", "space"), ("limit", "1")]).await;
@@ -319,6 +333,7 @@ async fn assert_waiting_page(
     let human_bob = login(server, "bob").await;
     submit(server, &human_bob, creation("Human-bob")).await;
     let other = create_space(server, alice, "Other", "Other work").await;
+    join_agent_in_space(server, alice, alice_agent, "other", "Harbor").await;
     body(
         request(
             server,

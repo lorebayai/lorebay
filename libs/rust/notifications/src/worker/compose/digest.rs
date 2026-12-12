@@ -178,7 +178,11 @@ impl DeliveryWorker {
                 continue;
             };
             let context = RenderContext {
-                names: with_moment_facts(facts.names.clone(), kept.get(&update.row.event_id)),
+                names: with_moment_facts(
+                    &update.row.type_key,
+                    facts.names.clone(),
+                    kept.get(&update.row.event_id),
+                ),
                 ..context.clone()
             };
             if let Some(text) = self.registry.render(&candidate.type_key, &fields, &context) {

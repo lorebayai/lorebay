@@ -541,6 +541,8 @@ async fn change_task_returns_coherent_space_when_renamed_concurrently() {
             Some("Renamed team".to_owned()),
             None,
             Some("renamed".to_owned()),
+            None,
+            None,
         )
         .unwrap();
         let renamed = fixture
@@ -730,7 +732,7 @@ async fn report_agent_file_records_caller_once_when_reports_race() {
         assert_eq!(record.operation, WriteOperation::CompleteAgentFile);
         let caller = record.caller.as_ref().unwrap();
         assert_eq!(caller.person_id, fixture.agent.person_id);
-        assert_eq!(caller.agent_name, fixture.agent.agent_name);
+        assert_eq!(caller.agent, fixture.agent.agent);
         assert_eq!(caller.tenant_id, fixture.agent.tenant_id);
         let transaction = fixture.database.begin().await.unwrap();
         let space = resolve_space(&transaction, &fixture.person, SPACE)

@@ -1,3 +1,4 @@
+use super::helpers::join_agent_setup;
 use std::future::Future;
 use std::slice::from_ref;
 use std::sync::atomic::AtomicUsize;
@@ -47,8 +48,8 @@ use crate::conformance::keys::CapturingKeys;
 
 use super::helpers::{
     AuthHarness, InMemoryAccountMap, KeySource, MAX_RESPONSE_BODY_BYTES, OAUTH_REDIRECT,
-    PKCE_VERIFIER, TestDatabase, agent_sign_in, approved_device_code, assert_cli_ended,
-    assert_cli_ended_http, auth_request, auth_request_on_listener, cli_sign_in,
+    PKCE_VERIFIER, TestDatabase, agent_sign_in, approved_device_code, assert_agent_ended,
+    assert_cli_ended, assert_cli_ended_http, auth_request, auth_request_on_listener, cli_sign_in,
     create_browser_session, decode_claims_payload, default_bases, future_org_id, hold_row,
     load_users_into, past_org_id, person_id_in, register_and_authorize, resolve_agent,
     response_json, token, token_sid, token_sub, until, verify_token,
@@ -386,7 +387,7 @@ async fn token_outlives_username_rename() -> Result<()> {
         let author = resolve_agent(&parts_a, agent_token)
             .await?
             .context("missing task author")?;
-        let work = earlier_task(&harness.state.library, &owner, &author).await?;
+        let work = earlier_task(&auth_a, &owner, &author).await?;
 
         let (cli_before, agent_before) =
             initial_bindings(&parts_a, alice_account, org_a, (&cli, &agent)).await?;
@@ -859,7 +860,11 @@ async fn verify_token_continuity(
     Ok(())
 }
 
-async fn token_caller(auth: &AuthState, bearer: &str, namespace: &str) -> Result<Caller> {
+pub(super) async fn token_caller(
+    auth: &AuthState,
+    bearer: &str,
+    namespace: &str,
+) -> Result<Caller> {
     let (mut parts, ()) = Request::builder()
         .uri(format!("/namespaces/{namespace}/people"))
         .extension(ListenerKind::Internal)
@@ -873,7 +878,8 @@ async fn token_caller(auth: &AuthState, bearer: &str, namespace: &str) -> Result
         .library_caller())
 }
 
-async fn earlier_task(library: &LibraryState, owner: &Caller, author: &Caller) -> Result<String> {
+async fn earlier_task(auth: &AuthState, owner: &Caller, author: &Caller) -> Result<String> {
+    let library = &auth.library;
     create_space_as_owner(
         library,
         owner,
@@ -881,6 +887,24 @@ async fn earlier_task(library: &LibraryState, owner: &Caller, author: &Caller) -
     )
     .await?;
     add_space_member(library, owner, "earlier", "bob", SpaceRole::Contributor).await?;
+    let prompt = lorebay_core::get_space_join_prompt(library, owner, "earlier").await?;
+    lorebay_auth::join_space_as_caller(
+        auth,
+        author,
+        lorebay_auth::JoinSpaceInput {
+            name: author
+                .agent
+                .as_ref()
+                .context("selected agent")?
+                .name
+                .clone(),
+            join_code: prompt.join_code,
+            target_space: None,
+            rename_of: None,
+        },
+        None,
+    )
+    .await?;
     let title = "Earlier work".to_owned().try_into()?;
     let task = library
         .run_write(async |write| create_task(write, author, "earlier", title).await)
@@ -1292,7 +1316,11 @@ fn aligned_now() -> Result<SystemTime> {
     Ok(UNIX_EPOCH + Duration::from_secs(secs))
 }
 
-async fn exchange_code_response(state: &AuthState, client: &str, code: &str) -> Result<Response> {
+pub(super) async fn exchange_code_response(
+    state: &AuthState,
+    client: &str,
+    code: &str,
+) -> Result<Response> {
     auth_request(
         state,
         Method::POST,
@@ -1309,7 +1337,7 @@ async fn exchange_code_response(state: &AuthState, client: &str, code: &str) -> 
     .await
 }
 
-async fn refresh_oauth_response(
+pub(super) async fn refresh_oauth_response(
     state: &AuthState,
     client: &str,
     refresh_token: &str,
@@ -1368,7 +1396,7 @@ async fn assert_agent_listed(state: &AuthState, bearer: &str, expected: &[&str])
     Ok(())
 }
 
-async fn race_with_parent_lock<T1, T2, F1, Fut1, F2, Fut2>(
+pub(super) async fn race_with_parent_lock<T1, T2, F1, Fut1, F2, Fut2>(
     db: &TestDatabase,
     auth: &AuthState,
     (table, sid): (&str, Uuid),
@@ -1390,7 +1418,8 @@ where
             .await?;
         let t2 = tokio::spawn(second());
         wait_for_database_lock_waiters(auth.database.connection(), 2, |w| {
-            w.iter().all(|q| q.contains(table))
+            w.iter()
+                .all(|q| q.contains(table) || q.contains("account_person"))
         })
         .await?;
         held.commit().await?;
@@ -1416,6 +1445,12 @@ async fn revoke_agent_and_creating_code_replay_serialize_without_deadlock() -> R
             StatusCode::OK,
         )
         .await?;
+        join_agent_setup(&auth, &cli_token, (&agent, "s6-agent")).await?;
+        let id = resolve_agent(&parts, token(&agent)?)
+            .await?
+            .context("named agent")?
+            .agent()?
+            .to_owned();
         let sid = token_sid(&agent)?;
 
         let (a1, b1) = (auth.clone(), cli_token.clone());
@@ -1428,8 +1463,8 @@ async fn revoke_agent_and_creating_code_replay_serialize_without_deadlock() -> R
                 auth_request(
                     &a1,
                     Method::POST,
-                    "/namespaces/org-a/agents/s6-agent/disconnect",
-                    json!({}),
+                    &format!("/namespaces/org-a/agents/{id}/disconnect"),
+                    json!({"confirm":true}),
                     Some(&b1),
                 )
                 .await
@@ -1438,14 +1473,10 @@ async fn revoke_agent_and_creating_code_replay_serialize_without_deadlock() -> R
         )
         .await?;
 
-        let status = revoke_res.status();
-        assert!(
-            matches!(status, StatusCode::NO_CONTENT | StatusCode::NOT_FOUND),
-            "unexpected revoke status: {status}",
-        );
+        response_json(revoke_res, StatusCode::OK).await?;
         assert_oauth_invalid_grant(replay_res).await?;
-        assert_agent_listed(&auth, &cli_token, &[]).await?;
-        assert!(resolve_agent(&parts, token(&agent)?).await?.is_none());
+        assert_agent_listed(&auth, &cli_token, &["s6-agent"]).await?;
+        assert_agent_ended(&parts, token(&agent)?).await?;
         let rt = agent["refresh_token"].as_str().context("missing refresh")?;
         assert_oauth_invalid_grant(refresh_oauth_response(&auth, &client, rt).await?).await
     })
@@ -1495,7 +1526,7 @@ async fn late_refresh_reuse_and_creating_code_replay_serialize_without_deadlock(
         assert_oauth_invalid_grant(reuse_res).await?;
         assert_oauth_invalid_grant(replay_res).await?;
         assert_agent_listed(&auth, &cli_token, &["s7-other"]).await?;
-        assert!(resolve_agent(&parts, token(&current)?).await?.is_none());
+        assert_agent_ended(&parts, token(&current)?).await?;
         let curr_rt = current["refresh_token"].as_str().context("missing curr")?;
         assert_oauth_invalid_grant(refresh_oauth_response(&auth, &client, curr_rt).await?).await?;
         assert!(resolve_agent(&parts, token(&other_agent)?).await?.is_some());
@@ -1549,7 +1580,7 @@ async fn expired_cleanup_and_creating_code_replay_serialize_without_deadlock() -
         assert!(cleanup_res.agent_sign_ins <= 1);
         assert_oauth_invalid_grant(replay_res).await?;
         assert_agent_listed(&auth, &cli_token, &[]).await?;
-        assert!(resolve_agent(&parts, token(&agent)?).await?.is_none());
+        assert_agent_ended(&parts, token(&agent)?).await?;
         Ok(())
     })
     .await
@@ -1594,7 +1625,7 @@ async fn concurrent_creating_code_exchanges_revalidate_after_stale_discovery() -
         let tokens = response_json(accepted, StatusCode::OK).await?;
         assert_oauth_invalid_grant(refused).await?;
         assert_agent_listed(&auth, &cli_token, &[]).await?;
-        assert!(resolve_agent(&parts, token(&tokens)?).await?.is_none());
+        assert_agent_ended(&parts, token(&tokens)?).await?;
         assert_oauth_invalid_grant(
             refresh_oauth_response(&auth, &client, tokens["refresh_token"].as_str().unwrap())
                 .await?,
@@ -2118,12 +2149,13 @@ async fn corrupt_encrypted_successor(state: &AuthState, old_refresh: &str) -> Re
     Ok(())
 }
 
-async fn run_cleanup(state: &AuthState) -> Result<lorebay_auth::RemovedCredentials> {
+pub(super) async fn run_cleanup(state: &AuthState) -> Result<lorebay_auth::RemovedCredentials> {
     Ok(remove_expired_credentials(
         &state.database,
         &state.library,
         state.clock.as_ref(),
         Duration::from_secs(7 * 86_400),
+        &state.agent_timers,
     )
     .await?)
 }
@@ -2307,7 +2339,7 @@ async fn assert_concurrent_end_and_grace_never_revives(
     table: &str,
     client_id: Option<&str>,
     initial: &Value,
-    disconnect_agent: Option<(&str, &str)>,
+    disconnect_agent: Option<&str>,
 ) -> Result<()> {
     let r0 = initial["refresh_token"]
         .as_str()
@@ -2315,20 +2347,8 @@ async fn assert_concurrent_end_and_grace_never_revives(
         .to_owned();
     let (r1, t1) = rotate_str(auth, client_id, &r0).await?;
     let sid = token_sid(&t1)?;
-    let (end_bearer, end_path, end_method, expected_end) = match disconnect_agent {
-        Some((bearer, name)) => (
-            bearer.to_owned(),
-            format!("/namespaces/org-a/agents/{name}/disconnect"),
-            Method::POST,
-            StatusCode::NO_CONTENT,
-        ),
-        None => (
-            token(&t1)?.to_owned(),
-            "/sign-in".to_owned(),
-            Method::DELETE,
-            StatusCode::OK,
-        ),
-    };
+    let (end_bearer, end_path, end_method, end_body) =
+        end_request(parts, &t1, disconnect_agent).await?;
     let (a1, a2) = (auth.clone(), auth.clone());
     let cid = client_id.map(str::to_owned);
     let r0_bg = r0.clone();
@@ -2337,7 +2357,7 @@ async fn assert_concurrent_end_and_grace_never_revives(
         auth,
         (table, sid),
         move || async move {
-            auth_request(&a1, end_method, &end_path, json!({}), Some(&end_bearer)).await
+            auth_request(&a1, end_method, &end_path, end_body, Some(&end_bearer)).await
         },
         move || async move {
             match cid.as_deref() {
@@ -2348,7 +2368,7 @@ async fn assert_concurrent_end_and_grace_never_revives(
     )
     .await?;
 
-    assert_eq!(end_res.status(), expected_end);
+    assert_eq!(end_res.status(), StatusCode::OK);
     let expected_err = family_err_status(client_id);
     if grace_res.status() == StatusCode::OK {
         let grace = response_json(grace_res, StatusCode::OK).await?;
@@ -2366,6 +2386,32 @@ async fn assert_concurrent_end_and_grace_never_revives(
     refresh_for_family(auth, client_id, &r0, expected_err).await?;
     refresh_for_family(auth, client_id, &r1, expected_err).await?;
     assert_access_invalid(parts, token(&t1)?, client_id, CliSignInEndReason::SignedOut).await
+}
+
+async fn end_request(
+    parts: &Parts,
+    tokens: &Value,
+    disconnect_agent: Option<&str>,
+) -> Result<(String, String, Method, Value)> {
+    match disconnect_agent {
+        Some(bearer) => {
+            let agent = resolve_agent(parts, token(tokens)?)
+                .await?
+                .context("named agent")?;
+            Ok((
+                bearer.into(),
+                format!("/namespaces/org-a/agents/{}/disconnect", agent.agent()?),
+                Method::POST,
+                json!({"confirm":true}),
+            ))
+        }
+        None => Ok((
+            token(tokens)?.into(),
+            "/sign-in".into(),
+            Method::DELETE,
+            json!({}),
+        )),
+    }
 }
 
 #[tokio::test]
@@ -2411,7 +2457,7 @@ async fn refresh_grace_refuses_dead_or_expired_owners_and_ignores_expired_histor
             "agent_sign_in",
             Some(&end_agent_client),
             &end_agent,
-            Some((token(&cli_for_agent)?, "r5-end-agent")),
+            Some(token(&cli_for_agent)?),
         )
         .await?;
 
@@ -2458,8 +2504,11 @@ async fn assert_expired_history_keeps_refreshed_owners(
     harness.clock.set(t0 + Duration::from_secs(31 * 86_400));
     assert_oauth_invalid_grant(refresh_oauth_response(auth, "lorebay-cli", &r0).await?).await?;
     rotate_str(auth, Some("lorebay-cli"), &r2).await?;
+    harness.clock.set(t0 + Duration::from_secs(80 * 86_400));
+    let (ar3, _) = rotate_str(auth, Some(&agent2_client), &ar2).await?;
+    harness.clock.set(t0 + Duration::from_secs(91 * 86_400));
     assert_oauth_invalid_grant(refresh_oauth_response(auth, &agent2_client, &ar0).await?).await?;
-    rotate_str(auth, Some(&agent2_client), &ar2).await?;
+    rotate_str(auth, Some(&agent2_client), &ar3).await?;
 
     harness.clock.set(t0 + Duration::from_secs(200 * 86_400));
     let (br2, _) = rotate_str(auth, None, &br1).await?;
@@ -2605,8 +2654,12 @@ async fn assert_unreplayed_cleanup_removes_after_original_expiry(
     assert!(cleaned_31d.refresh_token_history >= 2);
     assert_oauth_invalid_grant(refresh_oauth_response(auth, "lorebay-cli", &cx0).await?).await?;
     rotate_str(auth, Some("lorebay-cli"), &cx2).await?;
+    harness.clock.set(t0 + Duration::from_secs(60 * 86_400));
+    let (ax3, _) = rotate_str(auth, Some(&agent2_client), &ax2).await?;
+    harness.clock.set(t0 + Duration::from_secs(91 * 86_400));
+    assert!(run_cleanup(auth).await?.refresh_token_history >= 1);
     assert_oauth_invalid_grant(refresh_oauth_response(auth, &agent2_client, &ax0).await?).await?;
-    rotate_str(auth, Some(&agent2_client), &ax2).await?;
+    rotate_str(auth, Some(&agent2_client), &ax3).await?;
 
     harness.clock.set(t0 + Duration::from_secs(200 * 86_400));
     let (bx2, _) = rotate_str(auth, None, &bx1).await?;
@@ -2679,7 +2732,7 @@ async fn assert_access_invalid(
     match client_id {
         Some("lorebay-cli") => assert_cli_ended(parts, bearer, expected_cli_reason).await?,
         None => assert!(verify_token(parts, bearer).await.is_err()),
-        Some(_) => assert!(resolve_agent(parts, bearer).await?.is_none()),
+        Some(_) => assert_agent_ended(parts, bearer).await?,
     }
     Ok(())
 }

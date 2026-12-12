@@ -38,8 +38,12 @@ pub enum VerifiedCaller {
 
 impl VerifiedCaller {
     pub fn library_caller(&self) -> Caller {
-        let agent_name = match self {
-            Self::Agent(caller) => Some(caller.name.clone()),
+        let agent = match self {
+            Self::Agent(caller) => caller.agent.clone(),
+            Self::Person(_) => None,
+        };
+        let agent_sign_in_id = match self {
+            Self::Agent(caller) => Some(caller.agent_sign_in_id.clone()),
             Self::Person(_) => None,
         };
         Caller {
@@ -51,7 +55,8 @@ impl VerifiedCaller {
                 Self::Agent(caller) => caller.person_id.clone(),
                 Self::Person(caller) => caller.person_id.clone(),
             },
-            agent_name,
+            agent,
+            agent_sign_in_id,
             org_role: match self {
                 Self::Agent(caller) => caller.org_role,
                 Self::Person(caller) => caller.org_role,
@@ -104,7 +109,7 @@ pub(crate) async fn load_verified_caller(
         }
         _ => browser_tenant(&transaction, account_id, org_tenant, target).await?,
     };
-    let name = if verified.method == AGENT_SIGN_IN_METHOD {
+    if verified.method == AGENT_SIGN_IN_METHOD {
         let sign_in = AgentSignInRepository::builder()
             .connection(&transaction)
             .build()
@@ -112,16 +117,16 @@ pub(crate) async fn load_verified_caller(
             .await?
             .filter(|row| row.account_id == account_id && row.tenant_id.to_string() == tenant_id)
             .ok_or(AccessError::Unauthorized)?;
-        Some(sign_in.name)
-    } else {
-        None
-    };
+        if let Some(reason) = sign_in.end_reason {
+            return Err(AccessError::AgentEnded(reason));
+        }
+    }
     let kind = tenant_kind(&transaction, &tenant_id).await?;
     let (person, org_role) = linked_caller_person(&transaction, account_id, &tenant_id, kind)
         .await?
         .ok_or(AccessError::Unauthorized)?;
     transaction.commit().await?;
-    if let Some(name) = name {
+    if verified.method == AGENT_SIGN_IN_METHOD {
         return Ok(VerifiedCaller::Agent(
             AgentCaller::builder()
                 .tenant_id(tenant_id)
@@ -130,7 +135,7 @@ pub(crate) async fn load_verified_caller(
                 .tenant_kind(kind)
                 .org_role(org_role)
                 .agent_sign_in_id(session_id.to_string())
-                .name(name)
+                .agent(None)
                 .build(),
         ));
     }

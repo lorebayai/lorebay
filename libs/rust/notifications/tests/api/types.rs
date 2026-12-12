@@ -25,6 +25,8 @@ use crate::helpers::{
 use crate::inbox::{inbox_query, only_update, project};
 use crate::pipeline::{Directory, account_event, commit_part};
 
+mod auth_notices;
+
 const TENANT: Uuid = Uuid::from_u128(900);
 const SPACE: Uuid = Uuid::from_u128(901);
 const HARBOR: Uuid = Uuid::from_u128(902);
@@ -104,7 +106,7 @@ async fn spaces_removed_renders_from_kept_facts_when_space_name_is_gone() -> Res
         commit_part(&db.database, &producer, &events[0], &read, None).await?;
 
         let row = only_update(&db.database, LARK_ACCOUNT, TENANT).await?;
-        let text = render(&directory, &row, Some(LARK)).await?;
+        let text = render(&directory, &row, Some((LARK_ACCOUNT, LARK))).await?;
         assert_eq!(
             text.lines,
             ["You were removed from Annual plans by Sam"],
@@ -336,6 +338,7 @@ async fn agents_new_sign_in_writes_update_and_one_intent() -> Result<()> {
             "New sign-in for Harbor: inkwell_cli in Acme at 10:02 Berlin time on December 4, 2026.",
             "a verified tool carries no warning"
         );
+        auth_notices::check(db).await?;
         Ok(())
     })
     .await
@@ -885,7 +888,7 @@ async fn assert_no_email(db: &TestDatabase, reason: &str) -> Result<()> {
 async fn render(
     directory: &Directory,
     row: &InboxUpdate,
-    kept_for: Option<Uuid>,
+    kept_for: Option<(Uuid, Uuid)>,
 ) -> Result<RenderedText> {
     let ids: Vec<_> = directory
         .names
@@ -895,16 +898,18 @@ async fn render(
         .copied()
         .collect();
     let mut names = directory.names(&ids).await?;
-    if let Some(person) = kept_for {
+    if let Some((account, person)) = kept_for {
         let reader = NotificationReader::builder()
-            .account_id(LARK_ACCOUNT)
+            .account_id(account)
             .tenant_id(row.tenant_id)
             .person_id(Some(person))
             .build();
         let kept = directory.moment_facts(&reader, &[row.event_id]).await?;
-        names = with_moment_facts(names, kept.get(&row.event_id));
+        names = with_moment_facts(&row.type_key, names, kept.get(&row.event_id));
     }
-    let slugs = directory.namespace_slugs(&[TENANT]).await?;
+    let slugs = directory
+        .namespace_slugs(&row.tenant_id.into_iter().collect::<Vec<_>>())
+        .await?;
     TypeRegistry::new(core_types())?
         .render(
             &row.type_key,

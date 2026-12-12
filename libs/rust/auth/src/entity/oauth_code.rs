@@ -16,8 +16,6 @@ pub struct Model {
     pub redirect_uri: String,
     #[sea_orm(column_type = "Text")]
     pub code_challenge: String,
-    #[sea_orm(column_type = "Text")]
-    pub agent_name: String,
     pub posts: Option<bool>,
     #[sea_orm(column_type = "Text", nullable)]
     pub posts_source: Option<String>,

@@ -5,28 +5,28 @@ use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::domain::stored::{valid_wire_time, wire_time};
-use crate::entity::{
-    space_knowledge as entry, space_knowledge_proposal as proposal, space_person_request,
-    space_request_assignment as assignment,
-};
-use crate::operation::OperationAccess;
-use crate::repository::{
-    KnowledgeProposalRepository, MemberRepository, PersonRequestAfter, PersonRequestListRequest,
-    PersonRequestRepository, RequestAssignmentRepository, SpaceRepository, TaskRepository,
-    WaitingRequestRepository,
-};
-use crate::{CallTarget, Caller, LibraryState, OperationHandle};
-
+use super::agent_names::agent_names;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
-use super::space_access::{READ_ROLES, SpaceRole, check_space};
+use super::space_access::{READ_ROLES, SpaceRole, check_space, role_in_space};
 use super::spaces::SpaceIdentity;
 use super::{
     Page, PageOptions, PersonRequestAction, PersonRequestError, PersonRequestFilters,
     PersonRequestStatus, TaskKeyword,
 };
+use crate::domain::stored::{valid_wire_time, wire_time};
+use crate::entity::{
+    space_agent_approval, space_knowledge as entry, space_knowledge_proposal as proposal,
+    space_person_request, space_request_assignment as assignment,
+};
+use crate::operation::OperationAccess;
+use crate::repository::{
+    AgentApprovalRepository, KnowledgeProposalRepository, MemberRepository, PersonRequestAfter,
+    PersonRequestListRequest, PersonRequestRepository, RequestAssignmentRepository,
+    SpaceRepository, TaskRepository, WaitingRequestRepository,
+};
+use crate::{CallTarget, Caller, LibraryState, OperationHandle};
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -64,7 +64,9 @@ pub struct KnowledgeProposal {
     pub target: PersonRequestEntry,
     pub revision: i64,
     pub requested_by: String,
+    pub requester_agent_id: Option<String>,
     pub requester_agent_name: Option<String>,
+    pub reviser_agent_id: Option<String>,
     pub reviser_agent_name: Option<String>,
     pub revised_by: Option<String>,
     pub revised_at: Option<i64>,
@@ -89,6 +91,10 @@ pub struct KnowledgeProposal {
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct PersonRequestListItem {
+    pub cause: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_join: Option<crate::AgentAdmission>,
+    pub decisions: Vec<String>,
     pub kind: String,
     pub verb: String,
     pub space: SpaceIdentity,
@@ -99,6 +105,7 @@ pub struct PersonRequestListItem {
     pub key: String,
     pub status: PersonRequestStatus,
     pub requested_by: String,
+    pub requester_agent_id: Option<String>,
     pub requester_agent_name: Option<String>,
     pub waits_on: Option<PersonRequestPerson>,
     pub target: Option<PersonRequestEntry>,
@@ -198,29 +205,29 @@ pub(super) async fn project_requests(
         .build()
         .for_requests(&ids)
         .await?;
-    let mut people = Vec::new();
-    for row in rows {
-        people.extend([Some(row.requested_by), row.waits_on]);
-    }
-    for (child, _) in &children {
-        people.extend([Some(child.requested_by), child.revised_by, child.decided_by]);
-    }
-    for assignment in &assignments {
-        people.extend([assignment.from_person_id, assignment.to_person_id]);
-    }
-    let names = people_names(
-        handle.transaction(),
-        &caller.tenant_id,
-        &people
-            .into_iter()
-            .flatten()
-            .map(|id| id.to_string())
-            .collect::<Vec<_>>(),
-    )
-    .await?;
+    let approvals = AgentApprovalRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .for_requests(
+            &rows
+                .iter()
+                .filter(|row| row.kind == "agent_join")
+                .map(|row| row.id)
+                .collect::<Vec<_>>(),
+        )
+        .await?;
+    let people = projection_people(rows, &children, &assignments, &approvals);
+    let names = people_names(handle.transaction(), &caller.tenant_id, &people).await?;
     let (spaces, roles, tasks) = projection_context(handle, caller, rows).await?;
     let agent_counts = request_agent_counts(handle, caller, rows).await?;
+    let agents = agent_names(
+        handle.transaction(),
+        &rows.iter().map(|row| row.space_id).collect::<Vec<_>>(),
+    )
+    .await?;
     let projection = RequestProjection {
+        approvals: &approvals,
+        agents: &agents,
         children: &children,
         assignments: &assignments,
         names: &names,
@@ -234,16 +241,42 @@ pub(super) async fn project_requests(
     rows.iter().map(|row| projection.parent(row)).collect()
 }
 
+fn projection_people(
+    rows: &[space_person_request::Model],
+    children: &[(proposal::Model, Option<entry::Model>)],
+    assignments: &[assignment::Model],
+    approvals: &[space_agent_approval::Model],
+) -> Vec<String> {
+    let mut people = Vec::new();
+    for row in rows {
+        people.extend([Some(row.requested_by), row.waits_on]);
+    }
+    for (child, _) in children {
+        people.extend([Some(child.requested_by), child.revised_by, child.decided_by]);
+    }
+    for assignment in assignments {
+        people.extend([assignment.from_person_id, assignment.to_person_id]);
+    }
+    people.extend(approvals.iter().map(|row| Some(row.person_id)));
+    people
+        .into_iter()
+        .flatten()
+        .map(|id| id.to_string())
+        .collect()
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct RequestProjection<'a> {
+    approvals: &'a [space_agent_approval::Model],
+    agents: &'a HashMap<Uuid, String>,
     children: &'a [(proposal::Model, Option<entry::Model>)],
     assignments: &'a [assignment::Model],
     names: &'a HashMap<String, String>,
     roles: &'a HashMap<Uuid, Option<SpaceRole>>,
     spaces: &'a HashMap<Uuid, SpaceIdentity>,
     tasks: &'a HashMap<Uuid, RequestTaskRef>,
-    agent_counts: &'a HashMap<(Uuid, String), i64>,
+    agent_counts: &'a HashMap<(Uuid, Uuid), i64>,
     caller: &'a Caller,
     mode: RequestProjectionMode,
 }
@@ -253,8 +286,66 @@ impl RequestProjection<'_> {
         &self,
         row: &space_person_request::Model,
     ) -> Result<PersonRequestListItem, PersonRequestError> {
-        let proposals = self
-            .children
+        let proposals = self.proposals(row)?;
+        let history = self.history(row)?;
+        let join = row.kind == "agent_join";
+        let admission = self.join_admission(row);
+        let may_decide = admission.as_ref().is_some_and(|join| {
+            !self.caller.is_agent()
+                && join
+                    .waiting_on
+                    .iter()
+                    .any(|id| id == self.caller.person_id())
+        });
+        Ok(PersonRequestListItem {
+            cause: row.cause.clone(),
+            agent_join: admission,
+            decisions: if may_decide {
+                vec!["ok_agent".into(), "decline_agent".into()]
+            } else {
+                Vec::new()
+            },
+            kind: if join { "agent_join" } else { "proposal" }.into(),
+            verb: if join { "approve" } else { "review" }.into(),
+            space: self
+                .spaces
+                .get(&row.space_id)
+                .cloned()
+                .ok_or(PersonRequestError::NotFound)?,
+            blocking: join && row.status == "pending",
+            agent_open_count: row
+                .requester_agent_id
+                .as_ref()
+                .filter(|_| {
+                    !self.caller.is_agent()
+                        && row.status == "pending"
+                        && row.waits_on.map(|id| id.to_string()).as_deref()
+                            == Some(self.caller.person_id())
+                })
+                .and_then(|agent| self.agent_counts.get(&(row.requested_by, *agent)).copied())
+                .filter(|count| *count > 5),
+            task: row.from_task_id.and_then(|id| self.tasks.get(&id).cloned()),
+            id: row.id.to_string(),
+            key: format_key(KeyKind::Request, row.number),
+            status: PersonRequestStatus::try_from(row.status.as_str())?,
+            requested_by: person_name(self.names, row.requested_by)?,
+            requester_agent_id: row.requester_agent_id.map(|id| id.to_string()),
+            requester_agent_name: row
+                .requester_agent_id
+                .and_then(|id| self.agents.get(&id).cloned()),
+            waits_on: row.waits_on.map(|id| person(self.names, id)).transpose()?,
+            target: (proposals.len() == 1).then(|| proposals[0].target.clone()),
+            proposals,
+            assignments: history,
+            created_at: wire_time(row.created_at),
+        })
+    }
+
+    fn proposals(
+        &self,
+        row: &space_person_request::Model,
+    ) -> Result<Vec<KnowledgeProposal>, PersonRequestError> {
+        self.children
             .iter()
             .filter(|(child, _)| child.request_id == row.id)
             .map(|(child, entry)| {
@@ -263,43 +354,45 @@ impl RequestProjection<'_> {
                     .ok_or_else(|| anyhow::anyhow!("Proposal target is missing"))?;
                 self.child(child, entry)
             })
-            .collect::<Result<Vec<_>, PersonRequestError>>()?;
-        let history = self.history(row)?;
-        Ok(PersonRequestListItem {
-            kind: "proposal".to_owned(),
-            verb: "review".to_owned(),
-            space: self
-                .spaces
-                .get(&row.space_id)
-                .cloned()
-                .ok_or(PersonRequestError::NotFound)?,
-            blocking: false,
-            agent_open_count: row
-                .requester_agent_name
-                .as_ref()
-                .filter(|_| {
-                    self.caller.agent_name.is_none()
-                        && row.status == "pending"
-                        && row.waits_on.map(|id| id.to_string()).as_deref()
-                            == Some(self.caller.person_id())
-                })
-                .and_then(|agent| {
-                    self.agent_counts
-                        .get(&(row.requested_by, agent.clone()))
-                        .copied()
-                })
-                .filter(|count| *count > 5),
-            task: row.from_task_id.and_then(|id| self.tasks.get(&id).cloned()),
-            id: row.id.to_string(),
-            key: format_key(KeyKind::Request, row.number),
-            status: PersonRequestStatus::try_from(row.status.as_str())?,
-            requested_by: person_name(self.names, row.requested_by)?,
-            requester_agent_name: row.requester_agent_name.clone(),
-            waits_on: row.waits_on.map(|id| person(self.names, id)).transpose()?,
-            target: (proposals.len() == 1).then(|| proposals[0].target.clone()),
-            proposals,
-            assignments: history,
-            created_at: wire_time(row.created_at),
+            .collect::<Result<Vec<_>, PersonRequestError>>()
+    }
+
+    fn join_admission(&self, row: &space_person_request::Model) -> Option<crate::AgentAdmission> {
+        let join = row.kind == "agent_join";
+        let waiters: Vec<_> = self
+            .approvals
+            .iter()
+            .filter(|approval| {
+                approval.request_id == row.id
+                    && approval.state == "pending"
+                    && row.status == "pending"
+            })
+            .collect();
+        join.then(|| crate::AgentAdmission {
+            agent_id: row
+                .requester_agent_id
+                .map(|id| id.to_string())
+                .unwrap_or_default(),
+            space_id: row.space_id.to_string(),
+            state: if row.status == "withdrawn" {
+                "removed"
+            } else if row.status == "pending" {
+                "pending"
+            } else if self
+                .approvals
+                .iter()
+                .any(|approval| approval.request_id == row.id && approval.state == "declined")
+            {
+                "declined"
+            } else {
+                "active"
+            }
+            .into(),
+            request: Some(row.id.to_string()),
+            waiting_on: waiters
+                .iter()
+                .map(|approval| approval.person_id.to_string())
+                .collect(),
         })
     }
 
@@ -349,8 +442,14 @@ impl RequestProjection<'_> {
             },
             revision: child.revision,
             requested_by: person_name(self.names, child.requested_by)?,
-            requester_agent_name: child.requester_agent_name.clone(),
-            reviser_agent_name: child.reviser_agent_name.clone(),
+            requester_agent_id: child.requester_agent_id.map(|id| id.to_string()),
+            requester_agent_name: child
+                .requester_agent_id
+                .and_then(|id| self.agents.get(&id).cloned()),
+            reviser_agent_id: child.reviser_agent_id.map(|id| id.to_string()),
+            reviser_agent_name: child
+                .reviser_agent_id
+                .and_then(|id| self.agents.get(&id).cloned()),
             revised_by: child
                 .revised_by
                 .map(|id| person_name(self.names, id))
@@ -387,7 +486,7 @@ impl RequestProjection<'_> {
 
     fn decisions(&self, child: &proposal::Model) -> Vec<String> {
         let role = self.roles.get(&child.space_id).copied().flatten();
-        let can_decide = self.caller.agent_name.is_none()
+        let can_decide = !self.caller.is_agent()
             && matches!(
                 role,
                 Some(SpaceRole::Owner | SpaceRole::Admin | SpaceRole::Contributor)
@@ -453,11 +552,11 @@ async fn request_agent_counts(
     handle: OperationHandle<'_>,
     caller: &Caller,
     rows: &[space_person_request::Model],
-) -> Result<HashMap<(Uuid, String), i64>, PersonRequestError> {
-    let needed = caller.agent_name.is_none()
+) -> Result<HashMap<(Uuid, Uuid), i64>, PersonRequestError> {
+    let needed = !caller.is_agent()
         && rows.iter().any(|row| {
             row.status == "pending"
-                && row.requester_agent_name.is_some()
+                && row.requester_agent_id.is_some()
                 && row.waits_on.map(|id| id.to_string()).as_deref() == Some(caller.person_id())
         });
     if !needed {
@@ -521,10 +620,15 @@ async fn space_roles(
         .by_spaces_and_account(space_ids, caller.person_id())
         .await?
     {
-        let role = SpaceRole::try_from(member.role.as_str())
-            .map_err(|error| anyhow::anyhow!(error))?
-            .for_caller(caller);
-        roles.insert(member.space_id, Some(role));
+        let role = if caller.is_agent() {
+            role_in_space(handle.transaction(), caller, &member.space_id.to_string()).await?
+        } else {
+            Some(
+                SpaceRole::try_from(member.role.as_str())
+                    .map_err(|error| anyhow::anyhow!(error))?,
+            )
+        };
+        roles.insert(member.space_id, role);
     }
     Ok(roles)
 }

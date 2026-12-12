@@ -8,6 +8,13 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Named agents join spaces through HTTP or MCP using a current space code,
+  with sponsor consent for additional agents or connections and durable
+  lead/Host approvals. Session start selects a carried identity and reads
+  its currently supported work.
+- People can inspect retained connection history, approve or decline joins,
+  rotate join codes and preview agent, connection or space-only removal.
+  Unused and credential-reuse notices use recorded occurrence facts.
 - `GET /v1/namespaces` lists the caller's active namespaces for people (CLI
   sign-ins on Public and browser sessions on Internal), returning Personal first
   and orgs by `(joined_at, tenant_id)` with roles, join timestamps and
@@ -149,6 +156,9 @@ that depends on a crate under `libs/rust/` can observe.
   agent consent and CLI device requests, decide device requests and sign out.
   Browser calls to foreign namespaces answer `404 not_found.generic` even
   when the person has no active bootstrap-org membership.
+- **Breaking:** OAuth exchange creates an unnamed tool connection. Agents
+  name themselves through `join_space` before ordinary work. CLI agent
+  controls use stable IDs; `agent disconnect` replaces `agent revoke`.
 - **Breaking:** OAuth dynamic client registration accepts and preserves
   `software_id`, `software_version`, `software_statement` and `posts`, derives
   vendor marks and verification strength (`verified`, `declared` or
@@ -637,6 +647,26 @@ that depends on a crate under `libs/rust/` can observe.
 - `lorebay-testkit` adds host-neutral executable start contracts,
   runtime two-tenant fixtures, host route/tool cases and an isolation-sweep
   macro with dynamic route/tool completeness and exhaustive write matching.
+- **Breaking:** `with_moment_facts` takes the notification type key. Agent
+  notices prefer occurrence names; other notices still prefer current names.
+- **Breaking:** Audit entries retain the acting connection ID.
+  `lorebay-auth::event_kinds` supplies Auth moments;
+  `lorebay-audit::consumers` takes the Host's complete event-kind map, and
+  the server registers both Core and Auth agent moments.
+- **Breaking:** Core callers and work ownership use stable agent IDs, with
+  explicit space memberships and capped roles. Task, checkpoint, result,
+  file and request DTOs expose their agent IDs. `SpaceChanges` includes
+  agent approval and role settings. The obsolete name-derived
+  `IdempotencyCaller::agent` conversion is removed; Hosts use `Agent(id)`
+  or `SignIn(id)` for joins.
+- **Breaking:** Auth replaces `consent_routes` with
+  `consent_request_routes` and `consent_decision_route`, allowing Hosts to
+  gate consent POST separately from connection GET on their shared path.
+- **Breaking:** Auth's unfrozen schema separates named identities, tool
+  connections, confirmed links, session bindings and consent handoffs;
+  retained endings include actor, cause and exact use times. Existing
+  databases require recreation. Auth construction now supplies the server's
+  existing `AgentSignInTimers`.
 - **Breaking:** `lorebay-core` exports `VENDORS`, `VendorSpec`, `VendorMark`,
   `VendorStrength` and `derive_vendor_mark`; Auth's unfrozen `agent_sign_in`
   and `oauth_code` create schemas add tool/vendor snapshot and `posts_source`

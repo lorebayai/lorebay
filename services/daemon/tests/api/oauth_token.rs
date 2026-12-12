@@ -6,7 +6,8 @@ use tokio::time::sleep;
 use uuid::Uuid;
 
 use crate::helpers::{
-    PKCE_VERIFIER, REDIRECT_URI, Server, Settings, agents_path, api, decode_claims, oauth,
+    PKCE_VERIFIER, REDIRECT_URI, Server, Settings, agents_path, api, create_space, decode_claims,
+    list_page, namespace_space_path, oauth,
 };
 
 mod postgres;
@@ -108,18 +109,15 @@ async fn exchange_code_fails_when_redirect_uri_differs() {
 }
 
 #[tokio::test]
-async fn exchange_code_fails_when_agent_name_was_taken_after_consent() {
+async fn exchanges_do_not_reserve_or_collide_on_agent_names() {
     let server = Server::start().await;
     let first = server.register_client(AGENT_NAME).await;
     let second = server.register_client(AGENT_NAME).await;
     let first_code = server.approve_code(&first).await;
     let second_code = server.approve_code(&second).await;
     let tokens = assert_tokens(server.exchange_code(&first, &first_code).await).await;
-    assert_oauth_error(
-        server.exchange_code(&second, &second_code).await,
-        "invalid_grant",
-    )
-    .await;
+    assert_tokens(server.exchange_code(&second, &second_code).await).await;
+    assert!(server.agent_names(&server.tokens().await).await.is_empty());
     let refreshed = assert_tokens(
         server
             .refresh_oauth(&first, tokens["refresh_token"].as_str().unwrap())
@@ -131,23 +129,38 @@ async fn exchange_code_fails_when_agent_name_was_taken_after_consent() {
 }
 
 #[tokio::test]
-async fn exchange_code_fails_when_persisted_agent_name_is_too_long() {
+async fn join_rejects_an_overlong_name_after_zero_agent_exchange() {
     let server = Server::start().await;
     let person = server.tokens().await;
     let client = server.register_client(AGENT_NAME).await;
-    let ordinary_code = server
+    let code = server
         .approve_code_for(&client, person["access_token"].as_str().unwrap(), None)
         .await;
-    server
-        .set_oauth_code_agent_name(&ordinary_code, &"P".repeat(101))
-        .await;
-    assert_oauth_error(
-        server.exchange_code(&client, &ordinary_code).await,
-        "invalid_grant",
+    let tool = assert_tokens(server.exchange_code(&client, &code).await).await;
+    let space = create_space(&server, &person, "Team", "Named work").await;
+    let prompt = list_page(
+        &server,
+        &person,
+        &format!(
+            "{}/join-prompt",
+            namespace_space_path(space["id"].as_str().unwrap())
+        ),
+        &[],
     )
     .await;
-    assert_eq!(server.agent_names(&person).await, Vec::<String>::new());
-
+    let response = server
+        .json(
+            Method::POST,
+            &format!("{}/join", namespace_space_path("team")),
+            json!({"name":"P".repeat(101),"code":prompt["join_code"]}),
+            tool["access_token"].as_str(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let problem: Value = response.json().await.unwrap();
+    assert_eq!(problem["code"], "validation.failed");
+    assert_eq!(problem["errors"][0]["field"], "name");
+    assert!(server.agent_names(&person).await.is_empty());
     server.stop().await;
 }
 
@@ -175,7 +188,8 @@ async fn refresh_token_returns_new_tokens() {
     let agent = server.authorize_agent("Build agent").await;
     let oldest_refresh = agent.tokens["refresh_token"].as_str().unwrap().to_owned();
     let mut tokens = agent.tokens;
-    for _ in 0..2 {
+    let mut first_successor = Value::Null;
+    for step in 0..2 {
         sleep(RENEWAL_WAIT).await;
         let refreshed = assert_tokens(
             server
@@ -188,15 +202,18 @@ async fn refresh_token_returns_new_tokens() {
         assert_ne!(refreshed["access_token"], tokens["access_token"]);
         assert_eq!(claims(&refreshed)["sid"], claims(&tokens)["sid"]);
         assert_eq!(claims(&refreshed)["kind"], "agent_sign_in");
+        if step == 0 {
+            first_successor = refreshed["refresh_token"].clone();
+        }
         tokens = refreshed;
     }
-    assert_oauth_error(
+    let grace = assert_tokens(
         server
             .refresh_oauth(&agent.client_id, &oldest_refresh)
             .await,
-        "invalid_grant",
     )
     .await;
+    assert_eq!(grace["refresh_token"], first_successor);
     assert_tokens(
         server
             .refresh_oauth(&agent.client_id, tokens["refresh_token"].as_str().unwrap())

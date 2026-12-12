@@ -111,7 +111,7 @@ class Clients:
         return records[0]
 
     def browser_sign_in(self, page, person, wrong=False):
-        page.get_by_label("Username", exact=True).fill(self.people[person]["username"])
+        page.get_by_label("Username or email", exact=True).fill(self.people[person]["username"])
         password = "wrong-password" if wrong else self.people[person]["password"]
         page.get_by_label("Password", exact=True).fill(password)
         page.get_by_role("button", name="Sign in", exact=True).click()
@@ -234,8 +234,8 @@ class Clients:
             context, page = self.page()
             page.goto(metadata["authorization_endpoint"] + "?" + urllib.parse.urlencode(parameters))
             self.browser_sign_in(page, person)
-            page.get_by_label("Agent name", exact=True).fill(name)
-            page.get_by_role("button", name="Approve", exact=True).click()
+            page.get_by_role("radio", name="Only to you", exact=True).check()
+            page.get_by_role("button", name=f"Connect {name}", exact=True).click()
             expect(page.get_by_text("Authorization received", exact=True)).to_be_visible()
             require(len(codes) == 1 and "code" in codes[0] and codes[0].get("state") == [state],
                     "Agent callback did not receive its authorization")
@@ -243,6 +243,16 @@ class Clients:
                 "grant_type": "authorization_code", "client_id": registered["client_id"],
                 "redirect_uri": redirect, "code": codes[0]["code"][0], "code_verifier": verifier,
             }, form=True)["access_token"]
+            namespace = urllib.parse.urlsplit(self.mcp).path.rstrip("/").rsplit("/", 1)[-1]
+            spaces = self.cli("space", "list", "--namespace", namespace, person=person)
+            if not spaces:
+                spaces = [self.cli("space", "create", "--name", f"Agent setup {person}", "--summary",
+                                   "Credential setup", "--namespace", namespace, person=person)]
+            agent = Agent(self, person, name, token=token)
+            for space in spaces:
+                prompt = self.cli("space", "join-prompt", f"{namespace}/{space['id']}", person=person)
+                joined = agent.call("join_space", name=name, code=prompt["join_code"])
+                require(joined.get("join") == "joined", "Agent setup did not join its space")
             return token
         finally:
             if context:

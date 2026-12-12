@@ -1,6 +1,8 @@
+pub use agent_departure::*;
 pub use agent_file_input::*;
 pub use agent_file_stores::*;
 pub use agent_files::*;
+pub use agent_members::*;
 pub use id::{decode_task_id, encode_task_id};
 pub use knowledge::*;
 pub use knowledge_error::*;
@@ -56,8 +58,16 @@ pub enum CliSignInEndReason {
 pub enum CallerError {
     #[error("This account was deleted.")]
     AccountDeleted,
+    #[error("This agent is disconnected. Join again with a new tool connection.")]
+    AgentDisconnected,
+    #[error("Not found")]
+    AgentNotFound,
+    #[error("Choose an agent with get_session_start before calling this operation.")]
+    AgentNotNamed,
     #[error("An agent is required")]
     AgentRequired,
+    #[error("This tool connection ended: {reason}. Connect the tool again.")]
+    AgentSignInEnded { reason: String },
     #[error("{}", format_cli_sign_in_ended(device, *reason, host))]
     CliSignInEnded {
         device: String,
@@ -92,6 +102,10 @@ impl CallerError {
         match self {
             Self::AccountDeleted => CALLER_ACCOUNT_DELETED_CODE,
             Self::AgentRequired => "auth.agent_required",
+            Self::AgentDisconnected => "agent.disconnected",
+            Self::AgentNotNamed => "agent.not_named",
+            Self::AgentNotFound => "not_found.generic",
+            Self::AgentSignInEnded { .. } => "agent_sign_in.ended",
             Self::CliSignInEnded { .. } => CLI_SIGN_IN_ENDED_CODE,
             Self::PersonRequired => "caller.person_only",
             Self::Refused(refusal) => refusal.code,
@@ -151,3 +165,10 @@ mod tenant_input;
 mod tenants;
 mod time;
 mod waiting_requests;
+
+mod agent_members;
+
+pub(crate) mod agent_approval_departure;
+mod agent_departure;
+
+mod agent_names;

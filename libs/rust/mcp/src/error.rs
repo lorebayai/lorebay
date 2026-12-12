@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 
 #[derive(Debug)]
 pub(super) struct ToolError {
-    code: &'static str,
+    code: String,
     message: String,
     errors: Vec<Value>,
 }
@@ -38,6 +38,12 @@ impl ToolError {
     }
 
     pub fn from_host(tool: &str, error: &anyhow::Error) -> Self {
+        if let Some(error) = error.downcast_ref::<crate::McpToolFailure>() {
+            return Self::operation(error.code.clone(), error.detail.clone());
+        }
+        if let Some(error) = error.downcast_ref::<lorebay_core::CallerError>() {
+            return Self::operation(error.code(), error.to_string());
+        }
         if is_database_timeout(error.as_ref()) {
             tracing::warn!(tool, %error, "MCP host tool failed");
             return Self::operation(SERVER_TIMEOUT.code, SERVER_TIMEOUT.title.to_owned());
@@ -56,7 +62,7 @@ impl ToolError {
 
     pub fn invalid_key(field: &str) -> Self {
         Self {
-            code: VALIDATION_FAILED.code,
+            code: VALIDATION_FAILED.code.into(),
             message: VALIDATION_FAILED.title.to_owned(),
             errors: vec![
                 json!({"field":field, "code":"invalid", "message":format!("`{field}` must be a UUID.")}),
@@ -70,7 +76,7 @@ impl ToolError {
 
     pub fn body_fields(errors: Vec<Value>) -> Self {
         Self {
-            code: "request.invalid_body",
+            code: "request.invalid_body".into(),
             message: "Bad Request".to_owned(),
             errors,
         }
@@ -112,15 +118,15 @@ impl ToolError {
 
     fn field(problem: &'static str, field: &str, code: &str, message: &str) -> Self {
         Self {
-            code: problem,
+            code: problem.into(),
             message: "Bad Request".to_owned(),
             errors: vec![json!({"field": field, "code": code, "message": message})],
         }
     }
 
-    fn operation(code: &'static str, message: String) -> Self {
+    fn operation(code: impl Into<String>, message: String) -> Self {
         Self {
-            code,
+            code: code.into(),
             message,
             errors: Vec::new(),
         }

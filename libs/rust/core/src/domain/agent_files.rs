@@ -1,11 +1,19 @@
 use std::time::{Duration, SystemTime};
 
 use lorebay_storage::{PurgeClass, StorageError, record_bytes};
-use sea_orm::{DbErr, IntoActiveModel, Set};
+use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::Serialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
+use super::agent_file_stores::version_location;
+use super::agent_names::{agent_name, agent_names};
+use super::key::{ItemRef, KeyKind, format_key};
+use super::space_access::{READ_ROLES, SpaceAccessError, check_space};
+use super::stored::require_stored_id;
+use super::task_access::{TaskAccessError, TaskAction, check_task};
+use super::time::now_millis;
+use super::{CallerError, NewAgentFile, TaskTarget};
 use crate::Refs;
 use crate::domain::stored::{stored_time, wire_time};
 use crate::entity::{space, space_agent_file as agent_file, space_task as task};
@@ -13,13 +21,6 @@ use crate::operation::OperationAccess;
 use crate::operation::{object_ref, object_refs};
 use crate::repository::{AgentFileRepository, SpaceRepository, TaskRepository};
 use crate::{AgentFileRole, Caller, OperationHandle, TenantError, Write, WriteOperation};
-
-use super::agent_file_stores::version_location;
-use super::key::{ItemRef, KeyKind, format_key};
-use super::space_access::{READ_ROLES, SpaceAccessError, check_space};
-use super::task_access::{TaskAccessError, TaskAction, check_task};
-use super::time::now_millis;
-use super::{CallerError, NewAgentFile, TaskTarget};
 
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -74,6 +75,7 @@ pub enum AgentFileError {
 pub struct AgentFile {
     pub id: String,
     pub key: String,
+    pub agent_id: String,
     pub agent_name: String,
     pub file_name: String,
     pub summary: String,
@@ -94,14 +96,15 @@ pub struct AgentFileCompleted {
     pub task_title: String,
 }
 
-impl TryFrom<agent_file::Model> for AgentFile {
+impl TryFrom<(agent_file::Model, String)> for AgentFile {
     type Error = DbErr;
 
-    fn try_from(model: agent_file::Model) -> Result<Self, Self::Error> {
+    fn try_from((model, name): (agent_file::Model, String)) -> Result<Self, Self::Error> {
         Ok(Self::builder()
             .id(model.id.to_string())
             .key(format_key(KeyKind::File, model.number))
-            .agent_name(model.agent_name)
+            .agent_id(model.agent_id.to_string())
+            .agent_name(name)
             .file_name(model.file_name)
             .summary(model.summary)
             .role(AgentFileRole::try_from(model.role.as_str())?)
@@ -265,7 +268,7 @@ pub(super) async fn insert_registration(
             id: store.id,
             space_id: Set(space_id),
             task_id: Set(task_id),
-            agent_name: Set(caller.agent()?.to_owned()),
+            agent_id: Set(require_stored_id(caller.agent()?)?),
             number: Set(number),
             file_name: Set(input.file_name.into()),
             summary: Set(input.summary.into()),
@@ -288,12 +291,15 @@ pub(super) async fn insert_registration(
     Ok((file, title))
 }
 
-pub(super) fn completed(
+pub(super) async fn completed(
+    transaction: &DatabaseTransaction,
     agent_file: agent_file::Model,
     task_title: String,
 ) -> Result<AgentFileCompleted, AgentFileError> {
+    let names = agent_names(transaction, &[agent_file.space_id]).await?;
+    let name = agent_name(&names, agent_file.agent_id)?;
     Ok(AgentFileCompleted {
-        agent_file: AgentFile::try_from(agent_file)?,
+        agent_file: AgentFile::try_from((agent_file, name))?,
         task_title,
     })
 }

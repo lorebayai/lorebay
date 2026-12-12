@@ -4,6 +4,7 @@ use axum::http::header::AUTHORIZATION;
 use axum::http::{Extensions, HeaderMap};
 use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
+use axum::routing::MethodRouter;
 use lorebay_auth::{AuthState, MCP_SURFACE, verify_web_api_bearer};
 use lorebay_core::CallerError;
 use lorebay_database::is_database_timeout;
@@ -27,6 +28,21 @@ pub(crate) fn gate(
     router
         .method_not_allowed_fallback(fallback::method_not_allowed)
         .layer(from_fn_with_state(settings, check))
+}
+
+pub(crate) fn gate_method(
+    router: MethodRouter<AppState>,
+    state: &AppState,
+    surface: Surface,
+    verifier: Option<Surface>,
+) -> MethodRouter<AppState> {
+    if Released::from_ref(state).contains(surface) {
+        return router;
+    }
+    router.layer(from_fn_with_state(
+        (state.clone(), surface, verifier),
+        check,
+    ))
 }
 
 async fn check(
@@ -71,7 +87,8 @@ async fn web_api_refusal(
         Ok(
             caller_error @ (CallerError::AccountDeleted
             | CallerError::CliSignInEnded { .. }
-            | CallerError::SessionEnded),
+            | CallerError::SessionEnded
+            | CallerError::AgentSignInEnded { .. }),
         ) => return Some(WebApiError::from(caller_error).into_response()),
         Ok(other) => anyhow::Error::from(other),
         Err(error) => error,

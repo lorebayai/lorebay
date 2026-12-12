@@ -8,8 +8,7 @@ pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
     pub task_id: Uuid,
-    #[sea_orm(column_type = "Text")]
-    pub agent_name: String,
+    pub agent_id: Uuid,
     #[sea_orm(column_type = "Text")]
     pub content: String,
     pub created_at: DateTimeWithTimeZone,

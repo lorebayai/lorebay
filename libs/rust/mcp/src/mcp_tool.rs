@@ -39,3 +39,11 @@ impl Debug for McpTool {
             .finish_non_exhaustive()
     }
 }
+
+#[derive(Clone, Debug, thiserror::Error, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[error("{detail}")]
+pub struct McpToolFailure {
+    pub code: String,
+    pub detail: String,
+}

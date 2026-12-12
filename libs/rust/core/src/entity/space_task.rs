@@ -18,18 +18,14 @@ pub struct Model {
     #[sea_orm(unique)]
     pub random_id: Uuid,
     pub person_id: Uuid,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub agent_name: Option<String>,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub holder: Option<String>,
+    pub agent_id: Option<Uuid>,
+    pub holder: Option<Uuid>,
     pub planner_person_id: Option<Uuid>,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub planner_agent_name: Option<String>,
+    pub planner_agent_id: Option<Uuid>,
     #[sea_orm(column_type = "Text", nullable)]
     pub state_reason: Option<String>,
-    pub state_changed_by: Uuid,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub state_changed_agent_name: Option<String>,
+    pub state_changed_by: Option<Uuid>,
+    pub state_changed_agent_id: Option<Uuid>,
     pub state_changed_at: DateTimeWithTimeZone,
     pub waiting_request_id: Option<Uuid>,
     pub work_recorded: i64,

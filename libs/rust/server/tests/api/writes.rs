@@ -4,8 +4,8 @@ use std::fmt;
 use std::io;
 use std::net::SocketAddr;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
@@ -42,6 +42,7 @@ use crate::helpers::{
     users_file_builder, write_users_file,
 };
 
+mod named_agents;
 mod request_departure;
 
 const POLICY_REFUSED_DETAIL: &str = "Policy refused this write.";
@@ -51,6 +52,7 @@ struct TestCallerPolicy {
     armed: AtomicBool,
     deny_get_knowledge: AtomicBool,
     change_person_asks: AtomicUsize,
+    join: Mutex<Option<Allowance>>,
 }
 
 impl CallerPolicy for TestCallerPolicy {
@@ -67,6 +69,15 @@ impl CallerPolicy for TestCallerPolicy {
         _transaction: &'a sea_orm::DatabaseTransaction,
         call: &'a CallContext<'a>,
     ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
+        if matches!(call.target, lorebay_core::CallTarget::AgentJoin { .. }) {
+            return ready(Ok(self
+                .join
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or(Allowance::Allowed)))
+            .boxed();
+        }
         if call.operation == CallOperation::Write(WriteOperation::ChangePerson) {
             self.change_person_asks.fetch_add(1, Ordering::SeqCst);
         }
@@ -1267,7 +1278,8 @@ async fn web_api_internal_failures_return_sanitized_problems_without_committing(
     let caller = Caller {
         tenant_kind: TenantKind::Org,
         person_id: ids["alice"].clone(),
-        agent_name: None,
+        agent: None,
+        agent_sign_in_id: None,
         org_role: Some(OrgRole::Admin),
         tenant_id: tenant["id"].as_str().unwrap().to_owned(),
     };

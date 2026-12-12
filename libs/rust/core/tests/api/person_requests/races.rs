@@ -134,10 +134,7 @@ async fn opening_subject(fixture: &Fixture) -> (Caller, String) {
     proposal(fixture, &fixture.person, "Advance rotation")
         .await
         .unwrap();
-    let agent = Caller {
-        agent_name: Some("Writer".into()),
-        ..bob
-    };
+    let agent = fixture.agent_named(&bob, "Writer").await;
     let task = new_task(&fixture.state, &agent, "Concurrent opening").await;
     (agent, task.task_id.expose().to_owned())
 }
@@ -358,10 +355,7 @@ async fn mutation_subject(fixture: &Fixture) -> (Caller, SubmittedPersonRequest)
     proposal(fixture, &fixture.person, "Advance rotation")
         .await
         .unwrap();
-    let agent = Caller {
-        agent_name: Some("Writer".into()),
-        ..bob.clone()
-    };
+    let agent = fixture.agent_named(&bob, "Writer").await;
     let task = new_task(&fixture.state, &agent, "A locked proposal").await;
     let submitted = fixture
         .state

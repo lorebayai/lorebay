@@ -31,7 +31,7 @@ fn agent_file() -> TableCreateStatement {
         .col(uuid(SpaceAgentFile::Id).primary_key())
         .col(uuid(SpaceAgentFile::SpaceId))
         .col(uuid(SpaceAgentFile::TaskId))
-        .col(text(SpaceAgentFile::AgentName))
+        .col(uuid(SpaceAgentFile::AgentId))
         .col(big_integer(SpaceAgentFile::Number))
         .col(text(SpaceAgentFile::FileName))
         .col(text(SpaceAgentFile::Summary))

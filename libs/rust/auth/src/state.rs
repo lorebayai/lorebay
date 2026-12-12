@@ -39,6 +39,21 @@ pub enum PeopleSource {
     UsersFile,
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AgentSignInTimers {
+    pub unused: Duration,
+    pub disconnect: Duration,
+}
+
+impl AgentSignInTimers {
+    pub(crate) fn deadline(&self, last_use: i64) -> Result<i64> {
+        last_use
+            .checked_add(i64::try_from(self.disconnect.as_millis())?)
+            .context("agent inactivity deadline overflow")
+    }
+}
+
 /// What the auth routes' handlers share.
 #[derive(Clone, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -52,6 +67,7 @@ pub struct AuthState {
     pub token_verifier: Arc<dyn TokenVerifier>,
     pub sign_up_policy: Arc<dyn SignUpPolicy>,
     pub clock: Arc<dyn Clock>,
+    pub agent_timers: AgentSignInTimers,
     pub config: Config,
     /// Canonical surface addresses supplied as [`Bases`] in Parts.
     pub bases: Bases,
@@ -98,6 +114,11 @@ pub fn state(parts: &Parts) -> Result<AuthState> {
                 .context("missing SignUpPolicy")?,
         )
         .clock(parts.get::<Arc<dyn Clock>>().context("missing Clock")?)
+        .agent_timers(
+            parts
+                .get::<AgentSignInTimers>()
+                .context("missing AgentSignInTimers")?,
+        )
         .bases(parts.get::<Bases>().context("missing Bases")?)
         .people_source(parts.get::<PeopleSource>().unwrap_or_default())
         .config(config)

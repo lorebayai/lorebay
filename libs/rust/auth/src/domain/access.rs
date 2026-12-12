@@ -1,10 +1,10 @@
 use chrono::{DateTime, FixedOffset};
 use lorebay_core::{
-    OrgRole, Person, Tenant, TenantError, TenantKind, lock_tenant_for_write, person_by_id,
-    person_matches_identity, require_live_tenant, tenants_by_id,
+    AgentIdentity, OrgRole, Person, Tenant, TenantError, TenantKind, lock_tenant_for_write,
+    person_by_id, person_matches_identity, require_live_tenant, tenants_by_id,
 };
 use lorebay_types::{Clock, unix_millis};
-use sea_orm::{DatabaseConnection, DatabaseTransaction, DbErr, TransactionTrait};
+use sea_orm::{DatabaseTransaction, DbErr};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -20,6 +20,8 @@ use crate::repository::{account::AccountRepository, account_person::AccountPerso
 pub(crate) enum AccessError {
     #[error("This account was deleted.")]
     AccountDeleted,
+    #[error("This tool connection ended: {0}. Connect the tool again.")]
+    AgentEnded(String),
     #[error(transparent)]
     Database(#[from] DbErr),
     #[error(transparent)]
@@ -41,7 +43,7 @@ pub struct AgentCaller {
     pub tenant_kind: TenantKind,
     pub org_role: Option<OrgRole>,
     pub agent_sign_in_id: String,
-    pub name: String,
+    pub agent: Option<AgentIdentity>,
 }
 
 /// The sign-in a person caller's token came from, by its ID.
@@ -161,27 +163,44 @@ async fn active_namespace(
 }
 
 pub(crate) async fn verify_agent(
-    database: &DatabaseConnection,
+    database: &lorebay_database::Database,
     claims: Claims,
     clock: &dyn Clock,
+    timers: &crate::AgentSignInTimers,
 ) -> Result<AgentCaller, AccessError> {
     if claims.kind != TokenKind::AgentSignIn {
         return Err(AccessError::Unauthorized);
     }
     let account_id = stored_id(&claims.sub).ok_or(AccessError::Unauthorized)?;
     let sign_in_id = stored_id(&claims.sid).ok_or(AccessError::Unauthorized)?;
-    let now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
-    let transaction = database.begin().await?;
-    let sign_in = AgentSignInRepository::builder()
+    let transaction = database.begin_write().await?;
+    let discovered = AgentSignInRepository::builder()
         .connection(&transaction)
         .build()
         .read_by_id(sign_in_id)
         .await?
-        .filter(|sign_in| {
-            sign_in.account_id == account_id && wire_time(sign_in.refresh_expires_at) > now
-        })
+        .filter(|sign_in| sign_in.account_id == account_id)
         .ok_or(AccessError::Unauthorized)?;
-    let tenant_id = sign_in.tenant_id.to_string();
+    let tenant_id = discovered.tenant_id.to_string();
+    lock_account_link(&transaction, account_id, &tenant_id).await?;
+    let sign_in = AgentSignInRepository::builder()
+        .connection(&transaction)
+        .build()
+        .lock_for_update(sign_in_id)
+        .await?
+        .ok_or(AccessError::Unauthorized)?;
+    let now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
+    if let Some(reason) = sign_in.end_reason.clone() {
+        return Err(AccessError::AgentEnded(reason));
+    }
+    if wire_time(sign_in.refresh_expires_at) <= now {
+        return Err(AccessError::Unauthorized);
+    }
+    AgentSignInRepository::builder()
+        .connection(&transaction)
+        .build()
+        .touch(&sign_in, now, timers.deadline(now)?)
+        .await?;
     refuse_deleted_account(&transaction, sign_in.account_id).await?;
     if !account_has_active_person(&transaction, sign_in.account_id, sign_in.tenant_id).await? {
         return Err(AccessError::Unauthorized);
@@ -191,7 +210,7 @@ pub(crate) async fn verify_agent(
         linked_caller_person(&transaction, sign_in.account_id, &tenant_id, kind)
             .await?
             .ok_or(AccessError::Unauthorized)?;
-    transaction.commit().await?;
+    database.commit_write(transaction).await?;
     Ok(AgentCaller::builder()
         .tenant_id(tenant_id)
         .account_id(sign_in.account_id.to_string())
@@ -199,7 +218,7 @@ pub(crate) async fn verify_agent(
         .tenant_kind(kind)
         .org_role(org_role)
         .agent_sign_in_id(sign_in.id.to_string())
-        .name(sign_in.name)
+        .agent(None)
         .build())
 }
 
@@ -226,6 +245,29 @@ pub(super) async fn lock_account_link(
         .await?)
 }
 
+pub(super) async fn lock_agent_graph(
+    transaction: &DatabaseTransaction,
+    account: Uuid,
+    tenant: &str,
+) -> Result<Option<account_person::Model>, AccessError> {
+    if AccountRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_key_share(account)
+        .await?
+        .is_none()
+    {
+        return Ok(None);
+    }
+    refuse_deleted_account(transaction, account).await?;
+    lock_tenant_for_write(transaction, tenant).await?;
+    Ok(AccountPersonRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_no_key_update(account, require_stored_id(tenant)?)
+        .await?)
+}
+
 pub(super) async fn active_linked_person(
     connection: &DatabaseTransaction,
     tenant: &str,
@@ -239,7 +281,7 @@ pub(super) async fn active_linked_person(
     )
 }
 
-pub(super) async fn linked_person(
+pub(crate) async fn linked_person(
     connection: &DatabaseTransaction,
     account: Uuid,
     tenant: &str,

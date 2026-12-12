@@ -2,14 +2,6 @@ use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 
-use crate::domain::stored::{require_stored_id, stored_id, stored_time};
-use crate::entity::{space_knowledge, space_knowledge_proposal};
-use crate::operation::object_refs;
-use crate::repository::{
-    KnowledgeProposalRepository, KnowledgeRepository, PersonRequestRepository,
-};
-use crate::{CallTarget, Caller, TargetKind, Write, WriteOperation};
-
 use super::key::{ItemRef, KeyKind};
 use super::knowledge::ensure_path_available;
 use super::person_request_apply::lock_parent_child;
@@ -19,6 +11,13 @@ use super::{
     KnowledgeChanges, PersonRequest, PersonRequestError, PersonRequestRevision, SpaceAccessError,
     SpaceIdentity,
 };
+use crate::domain::stored::{require_stored_id, stored_id, stored_time};
+use crate::entity::{space_knowledge, space_knowledge_proposal};
+use crate::operation::object_refs;
+use crate::repository::{
+    KnowledgeProposalRepository, KnowledgeRepository, PersonRequestRepository,
+};
+use crate::{CallTarget, Caller, TargetKind, Write, WriteOperation};
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -183,7 +182,7 @@ async fn refresh_proposal(
         .checked_add(1)
         .ok_or_else(|| anyhow::anyhow!("Proposal revision exhausted"))?;
     proposal.revised_by = Some(require_stored_id(&caller.person_id)?);
-    proposal.reviser_agent_name = caller.agent_name.clone();
+    proposal.reviser_agent_id = caller.agent_id();
     proposal.revised_at = Some(stored_time(now_millis()?)?);
     Ok((proposal, was_outdated))
 }

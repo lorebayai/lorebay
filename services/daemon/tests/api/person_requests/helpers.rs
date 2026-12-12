@@ -41,7 +41,7 @@ pub async fn setup() -> (Server, Value) {
 pub async fn body(response: Response, status: StatusCode) -> Value {
     let observed = response.status();
     let body = response.json::<Value>().await.unwrap();
-    assert_eq!(observed, status);
+    assert_eq!(observed, status, "{body}");
     if let Some(requests) = body.get("requests").and_then(Value::as_array) {
         assert_eq!(requests.len(), 1);
         let mut submitted = requests[0].clone();

@@ -50,6 +50,8 @@ pub(crate) struct SpaceMemberResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     agent_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent_id: Option<String>,
 }
 
 impl From<SpaceMember> for SpaceMemberResponse {
@@ -63,6 +65,7 @@ impl From<SpaceMember> for SpaceMemberResponse {
             .username(space_member.username)
             .role(space_member.role.as_str())
             .agent_name(space_member.agent_name)
+            .agent_id(space_member.agent_id)
             .build()
     }
 }

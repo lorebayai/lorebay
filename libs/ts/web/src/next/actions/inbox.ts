@@ -761,13 +761,11 @@ async function prepareDecision(
       );
     }
     case "ok_agent":
-      changed();
-      break;
     case "decline_agent":
       if (bound.space !== request.space?.id) changed();
       return prepareWrite(
-        targetWrites.decline_agent,
-        targetWrites.decline_agent.input.parse({
+        targetWrites[operation],
+        targetWrites[operation].input.parse({
           namespace: scope.namespace,
           agent: bound.agent,
           space: bound.space,

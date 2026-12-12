@@ -6,21 +6,6 @@ use uuid::Uuid;
 
 use lorebay_types::Secret;
 
-use crate::domain::stored::{require_stored_id, stored_time, wire_time};
-use crate::entity::{
-    space, space_knowledge as entry, space_knowledge_proposal as proposal,
-    space_person_request as person_request, space_task,
-};
-use crate::events::KNOWLEDGE_PROPOSED;
-use crate::operation::{OperationAccess, object_refs};
-use crate::repository::{
-    KnowledgeProposalRepository, KnowledgeRepository, PersonRequestRepository, SpaceRepository,
-    TaskRepository,
-};
-use crate::{
-    CallTarget, Caller, LibraryState, OperationHandle, Refs, TargetKind, Write, WriteOperation,
-};
-
 use super::id::{encode_task_id, primary_key};
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{ensure_path_available, insert_entry};
@@ -31,6 +16,20 @@ use super::spaces::{SpaceIdentity, space_identity};
 use super::task_access::{TaskAction, check_task, resolve_task};
 use super::time::now_millis;
 use super::{KnowledgeError, PersonRequestContent, PersonRequestError, PersonRequestSource};
+use crate::domain::stored::{require_stored_id, stored_time, wire_time};
+use crate::entity::{
+    space, space_knowledge as entry, space_knowledge_proposal as proposal,
+    space_person_request as person_request, space_task,
+};
+use crate::events::KNOWLEDGE_PROPOSED;
+use crate::operation::{OperationAccess, object_refs};
+use crate::repository::{
+    AgentApprovalRepository, KnowledgeProposalRepository, KnowledgeRepository,
+    PersonRequestRepository, SpaceRepository, TaskRepository,
+};
+use crate::{
+    CallTarget, Caller, LibraryState, OperationHandle, Refs, TargetKind, Write, WriteOperation,
+};
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -258,11 +257,7 @@ async fn prepare_batches(
     let mut contents = contents.into_iter();
     let mut batches = Vec::new();
     for parent in parents {
-        let count = if caller.agent_name.is_some() {
-            contents.len()
-        } else {
-            1
-        };
+        let count = if caller.is_agent() { contents.len() } else { 1 };
         let batch = contents.by_ref().take(count).collect();
         batches.push(prepare_batch(write, caller, parent, batch, &entries).await?);
     }
@@ -335,7 +330,7 @@ async fn submission_parents(
     let requests = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build();
-    let existing = if caller.agent_name.is_some()
+    let existing = if caller.is_agent()
         && let Some(task) = task_id
     {
         requests.open_task(task).await?
@@ -351,11 +346,7 @@ async fn submission_parents(
                 .ok_or(PersonRequestError::NotFound)?,
         );
     } else {
-        let count = if caller.agent_name.is_some() {
-            1
-        } else {
-            count
-        };
+        let count = if caller.is_agent() { 1 } else { count };
         for lead in next_leads(
             write.transaction(),
             &caller.tenant_id,
@@ -489,11 +480,13 @@ fn new_parent(
         space_id: require_stored_id(space)?,
         number: 0,
         requested_by: require_stored_id(&caller.person_id)?,
-        requester_agent_name: caller.agent_name.clone(),
+        requester_agent_id: caller.agent_id(),
         from_task_id: task,
-        open_task_id: task.filter(|_| caller.agent_name.is_some()),
+        open_task_id: task.filter(|_| caller.is_agent()),
         waits_on: lead,
         status: "pending".to_owned(),
+        kind: "knowledge".to_owned(),
+        cause: None,
         decided_by: None,
         decided_at: None,
         created_at: stored_time(now_millis()?)?,
@@ -553,14 +546,14 @@ async fn proposed_model(
         new_display_name,
         clear_display_name,
         revision: 1,
-        reviser_agent_name: None,
+        reviser_agent_id: None,
         revised_by: None,
         revised_at: None,
         new_path: changes.path,
         new_summary: changes.summary,
         new_content: changes.content,
         requested_by: require_stored_id(&caller.person_id)?,
-        requester_agent_name: caller.agent_name.clone(),
+        requester_agent_id: caller.agent_id(),
         status: "pending".to_owned(),
         decided_by: None,
         decided_at: None,
@@ -639,6 +632,30 @@ async fn request_in_space(
     space: &str,
     item: ItemRef<'_>,
 ) -> Result<(PersonRequest, SpaceIdentity), PersonRequestError> {
+    let (observed, _) = tenant_space(handle.transaction(), caller, space).await?;
+    let row = PersonRequestRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .read(&observed.id.to_string(), item)
+        .await?
+        .ok_or(PersonRequestError::NotFound)?;
+    let assigned = !caller.is_agent()
+        && row.kind == "agent_join"
+        && AgentApprovalRepository::builder()
+            .connection(handle.transaction())
+            .build()
+            .in_request(row.id)
+            .await?
+            .iter()
+            .any(|approval| approval.person_id.to_string() == caller.person_id());
+    if assigned {
+        super::waiting_requests::check_waiting_person(handle, caller).await?;
+        let request = person_request_result(caller, handle, &observed.id.to_string(), item).await?;
+        return Ok((
+            request,
+            space_identity(handle.transaction(), &observed.id.to_string()).await?,
+        ));
+    }
     let access = OperationAccess::Read(handle);
     let space = check_space(access, caller, space, READ_ROLES).await?;
     let request = person_request_result(caller, handle, &space.space.id.to_string(), item).await?;

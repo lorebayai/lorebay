@@ -143,7 +143,7 @@ pub(crate) async fn remove_person(
     };
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     run_fresh_write(state, tx, fresh, context.target_id, async |write| {
-        run_person_removal(write, state.people_source, &context, now).await
+        run_person_removal(write, state, &context, now).await
     })
     .await?;
     Ok(StatusCode::OK)
@@ -214,7 +214,8 @@ impl WriteContext {
             library_caller: Caller {
                 org_role: caller.org_role,
                 person_id: caller.person_id.clone(),
-                agent_name: None,
+                agent: None,
+                agent_sign_in_id: None,
                 tenant_id: caller.tenant_id.clone(),
                 tenant_kind: caller.tenant_kind,
             },
@@ -369,7 +370,7 @@ async fn run_person_change(
 
 async fn run_person_removal(
     write: &mut Write<'_>,
-    people_source: PeopleSource,
+    state: &AuthState,
     context: &WriteContext,
     now: i64,
 ) -> Result<(), PeopleError> {
@@ -380,7 +381,7 @@ async fn run_person_removal(
             name: context.namespace.name.clone(),
         });
     }
-    if context.namespace.kind == TenantKind::Org && people_source == PeopleSource::UsersFile {
+    if context.namespace.kind == TenantKind::Org && state.people_source == PeopleSource::UsersFile {
         return Err(PeopleError::UsersFile {
             name: context.namespace.name.clone(),
         });
@@ -388,13 +389,20 @@ async fn run_person_removal(
     let already_removed = target_person.removed_at.is_some();
     if !already_removed {
         end_tenant_credentials(
+            &state.library,
             write.transaction(),
-            target_link.tenant_id,
-            Some(target_link.account_id),
+            (target_link.tenant_id, Some(target_link.account_id)),
             CliTenantEnding::Retain {
                 now,
                 reason: CliSignInEndReason::Removed,
             },
+            super::tenant_deletion::AgentTenantEnding::Retain(
+                super::agent_ending::AgentEnding::new(
+                    now,
+                    "removed",
+                    Some(require_stored_id(context.library_caller.person_id())?),
+                ),
+            ),
         )
         .await?;
     }

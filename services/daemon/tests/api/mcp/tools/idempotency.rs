@@ -5,6 +5,7 @@ use uuid::Uuid;
 use crate::helpers::{
     Server, authorize_for, authorize_for_client, call, call_error, login, upload_ok,
 };
+use crate::helpers::{join_authorized_agent, named_agent_id};
 use crate::person_requests::helpers as person_requests;
 use crate::tasks::helpers as tasks;
 
@@ -115,21 +116,23 @@ async fn write_tools_answer_repeat_only_to_agent_that_may_still_write() {
     let agent = authorize_for_client(&server, &client, &bob).await;
     let arguments = json!({"space_id":server.space_id(), "title":"First", "idempotency_key":KEY});
     let task = call(&server, &agent.tokens, "create_task", arguments.clone()).await;
+    let agent_id = named_agent_id(&server, &agent.tokens).await;
     let disconnected = server
         .json(
             Method::POST,
-            "/api/v1/namespaces/team/agents/Bob%20agent/disconnect",
-            Value::Null,
+            &format!("/api/v1/namespaces/team/agents/{agent_id}/disconnect"),
+            json!({"confirm":true}),
             bob["access_token"].as_str(),
         )
         .await;
-    assert_eq!(disconnected.status(), StatusCode::NO_CONTENT);
+    assert_eq!(disconnected.status(), StatusCode::OK);
     let code = server
         .approve_code_for(&client, bob["access_token"].as_str().unwrap(), None)
         .await;
     let response = server.exchange_code(&client, &code).await;
     assert_eq!(response.status(), StatusCode::OK);
     let renewed = response.json::<Value>().await.unwrap();
+    join_authorized_agent(&server, &bob, &renewed).await;
     assert_eq!(
         call(&server, &renewed, "create_task", arguments.clone()).await,
         task,

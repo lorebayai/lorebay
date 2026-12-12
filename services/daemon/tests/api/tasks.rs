@@ -4,6 +4,8 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use tokio::task::JoinSet;
 
+use crate::helpers::join_agent_in_space;
+use crate::helpers::named_agent_id;
 use crate::helpers::{
     Server, TEST_PASSWORD, assert_problem, authorize_for, create_space, list_page, list_response,
     login, millis, namespace_space_path, request, task_key, walk,
@@ -67,6 +69,7 @@ async fn create_task_returns_task_id_and_key() {
 async fn create_task_takes_next_key_in_space() {
     let (server, person, agent) = setup().await;
     create_space(&server, &person, "Other", "Other work").await;
+    join_agent_in_space(&server, &person, &agent, "other", "Research agent").await;
     assert_eq!(
         create(&server, &agent, SPACE, "First").await["key"],
         task_key(1)
@@ -220,11 +223,14 @@ async fn create_task_fails_when_title_is_empty() {
 async fn create_task_fails_when_person_is_viewer() {
     let (server, person, _) = setup().await;
     let bob = login(&server, "bob").await;
-    let agent = authorize_for(&server, &bob, "Bob agent").await;
     space_member(&server, &person, Method::POST, "contributor").await;
+    let agent = authorize_for(&server, &bob, "Bob agent").await;
     let task = create(&server, &agent, SPACE, "Bob task").await;
-    let original = read(&server, &person, &task_key(1)).await;
     space_member(&server, &person, Method::PATCH, "viewer").await;
+    let original = read(&server, &person, &task_key(1)).await;
+    assert_eq!(original["state"], "canceled");
+    assert_eq!(original["state_reason"], "sponsor_role_changed");
+    assert!(original["holder_id"].is_null());
     for response in [
         request(
             &server,
@@ -253,6 +259,7 @@ async fn create_task_fails_when_person_is_viewer() {
 #[tokio::test]
 async fn add_checkpoint_appends_to_outline_and_updates_last_activity() {
     let (server, person, agent) = setup().await;
+    let author_id = named_agent_id(&server, &agent).await;
     let task = create(&server, &agent, SPACE, "Research").await;
     let initial = read(&server, &person, &task_key(1)).await;
     let checkpoint = append(&server, &agent, &task, "Found #K-999\nDetails").await;
@@ -263,7 +270,7 @@ async fn add_checkpoint_appends_to_outline_and_updates_last_activity() {
     assert_eq!(read(&server, &person, &task_key(1)).await, expected);
     assert_eq!(
         outline(&server, &person, &task_key(1)).await,
-        json!([{"time":checkpoint["time"], "agent_name":"Research agent", "content":"Found #K-999\nDetails"}])
+        json!([{"time":checkpoint["time"], "agent_id":author_id,"agent_name":"Research agent", "content":"Found #K-999\nDetails"}])
     );
     server.stop().await;
 }
@@ -271,6 +278,7 @@ async fn add_checkpoint_appends_to_outline_and_updates_last_activity() {
 #[tokio::test]
 async fn add_checkpoint_gives_each_checkpoint_a_distinct_increasing_time() {
     let (server, person, agent) = setup().await;
+    let author_id = named_agent_id(&server, &agent).await;
     let task = create(&server, &agent, SPACE, "Concurrent checkpoints").await;
     let mut appends = JoinSet::new();
     for number in 0..50 {
@@ -282,6 +290,7 @@ async fn add_checkpoint_gives_each_checkpoint_a_distinct_increasing_time() {
             task["task_id"].as_str().unwrap()
         );
         let token = agent["access_token"].as_str().unwrap().to_owned();
+        let author_id = author_id.clone();
         appends.spawn(async move {
             let content = format!("Checkpoint {number}");
             let response = client
@@ -294,7 +303,7 @@ async fn add_checkpoint_gives_each_checkpoint_a_distinct_increasing_time() {
             assert_eq!(response.status(), StatusCode::CREATED);
             let checkpoint = response.json::<Value>().await.unwrap();
             assert_eq!(checkpoint["task_title"], "Concurrent checkpoints");
-            json!({"time":checkpoint["time"], "agent_name":"Research agent", "content":content})
+            json!({"time":checkpoint["time"], "agent_id":author_id,"agent_name":"Research agent", "content":content})
         });
     }
     let mut expected = Vec::new();
@@ -364,6 +373,7 @@ async fn add_checkpoint_fails_when_task_belongs_to_another_party() {
     let task = create(&server, &agent, SPACE, "Alice task").await;
     let id = task["task_id"].as_str().unwrap();
     space_member(&server, &person, Method::POST, "contributor").await;
+    join_agent_in_space(&server, &bob, &bob_agent, server.space_id(), "Bob agent").await;
     for role in ["contributor", "admin"] {
         space_member(&server, &person, Method::PATCH, role).await;
         assert_problem(
@@ -383,15 +393,15 @@ async fn add_checkpoint_fails_when_task_belongs_to_another_party() {
     .await;
     let missing = assert_problem(
         checkpoint_request(&server, &bob_agent, SPACE, "unknown", "Forbidden").await,
-        StatusCode::NOT_FOUND,
-        "not_found.generic",
+        StatusCode::FORBIDDEN,
+        "agent.disconnected",
     )
     .await;
     assert_eq!(
         assert_problem(
             checkpoint_request(&server, &bob_agent, SPACE, id, "Forbidden").await,
-            StatusCode::NOT_FOUND,
-            "not_found.generic"
+            StatusCode::FORBIDDEN,
+            "agent.disconnected"
         )
         .await,
         missing
@@ -405,6 +415,7 @@ async fn add_checkpoint_succeeds_when_task_was_created_by_another_agent_of_same_
     let (server, person, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "Shared party").await;
     let second = authorize_for(&server, &person, "Other agent").await;
+    let author_id = named_agent_id(&server, &second).await;
     let claimed = request(
         &server,
         &second,
@@ -429,7 +440,7 @@ async fn add_checkpoint_succeeds_when_task_was_created_by_another_agent_of_same_
     );
     assert_eq!(
         outline(&server, &second, &task_key(1)).await,
-        json!([{"time":checkpoint["time"], "agent_name":"Other agent","content":"Continuing"}])
+        json!([{"time":checkpoint["time"], "agent_id":author_id,"agent_name":"Other agent","content":"Continuing"}])
     );
     server.stop().await;
 }
@@ -438,14 +449,14 @@ async fn add_checkpoint_succeeds_when_task_was_created_by_another_agent_of_same_
 async fn add_checkpoint_fails_when_person_was_removed_from_space() {
     let (server, person, _) = setup().await;
     let bob = login(&server, "bob").await;
-    let agent = authorize_for(&server, &bob, "Bob agent").await;
     space_member(&server, &person, Method::POST, "contributor").await;
+    let agent = authorize_for(&server, &bob, "Bob agent").await;
     let task = create(&server, &agent, SPACE, "Bob task").await;
     space_member(&server, &person, Method::DELETE, "").await;
     let missing = assert_problem(
         checkpoint_request(&server, &agent, SPACE, "unknown", "Forbidden").await,
-        StatusCode::NOT_FOUND,
-        "not_found.generic",
+        StatusCode::FORBIDDEN,
+        "agent.disconnected",
     )
     .await;
     assert_eq!(
@@ -458,29 +469,32 @@ async fn add_checkpoint_fails_when_person_was_removed_from_space() {
                 "Forbidden"
             )
             .await,
-            StatusCode::NOT_FOUND,
-            "not_found.generic"
+            StatusCode::FORBIDDEN,
+            "agent.disconnected"
         )
         .await,
         missing
     );
-    for caller in [&bob, &agent] {
-        assert_eq!(
-            assert_problem(
-                request(
-                    &server,
-                    caller,
-                    Method::GET,
-                    &format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap()),
-                    Value::Null
-                )
-                .await,
-                StatusCode::NOT_FOUND,
-                "not_found.generic"
+    for (caller, status, code) in [
+        (&bob, StatusCode::NOT_FOUND, "not_found.generic"),
+        (&agent, StatusCode::FORBIDDEN, "agent.disconnected"),
+    ] {
+        let refusal = assert_problem(
+            request(
+                &server,
+                caller,
+                Method::GET,
+                &format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap()),
+                Value::Null,
             )
             .await,
-            missing
-        );
+            status,
+            code,
+        )
+        .await;
+        if caller == &agent {
+            assert_eq!(refusal, missing);
+        }
     }
     assert_eq!(read(&server, &person, &task_key(1)).await["person"], "bob");
     assert_eq!(outline(&server, &person, &task_key(1)).await, json!([]));
@@ -491,8 +505,8 @@ async fn add_checkpoint_fails_when_person_was_removed_from_space() {
 async fn list_tasks_returns_newest_activity_first() {
     let (server, person, agent) = setup().await;
     let bob = login(&server, "bob").await;
-    let other = authorize_for(&server, &bob, "Bob agent").await;
     space_member(&server, &person, Method::POST, "viewer").await;
+    let other = authorize_for(&server, &bob, "Bob agent").await;
     assert_eq!(
         list_page(&server, &bob, &tasks_path(), &[]).await["items"],
         json!([])
@@ -534,16 +548,17 @@ async fn list_tasks_returns_newest_activity_first() {
 #[tokio::test]
 async fn read_task_returns_outline_page_when_requested() {
     let (server, person, agent) = setup().await;
+    let author_id = named_agent_id(&server, &agent).await;
     let bob = login(&server, "bob").await;
-    let other = authorize_for(&server, &bob, "Bob agent").await;
     space_member(&server, &person, Method::POST, "viewer").await;
+    let other = authorize_for(&server, &bob, "Bob agent").await;
     let task = create(&server, &agent, SPACE, "Paged Outline").await;
     let mut expected = Vec::new();
     for number in 0..5 {
         let content = format!("Checkpoint {number}");
         let checkpoint = append(&server, &agent, &task, &content).await;
         expected.push(
-            json!({"time":checkpoint["time"], "agent_name":"Research agent", "content":content}),
+            json!({"time":checkpoint["time"], "agent_id":author_id,"agent_name":"Research agent", "content":content}),
         );
     }
     for tokens in [&bob, &other] {

@@ -8,7 +8,7 @@ use super::access::tenant_kind;
 use super::stored::{stored_id, stored_time};
 use super::write::{PreparedWrite, finish_write};
 use crate::AuthState;
-use crate::entity::session;
+use crate::entity::{agent_sign_in, session};
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::device_sign_in_request::DeviceSignInRequestRepository;
 use crate::repository::oauth_code::OauthCodeRepository;
@@ -34,6 +34,12 @@ pub(super) enum CliTenantEnding {
     },
 }
 
+#[derive(Clone, Debug)]
+pub(super) enum AgentTenantEnding {
+    Purge,
+    Retain(super::agent_ending::AgentEnding),
+}
+
 impl From<DbErr> for TenantDeletionError {
     fn from(error: DbErr) -> Self {
         Self::Unavailable(error.into())
@@ -56,30 +62,7 @@ pub async fn delete_org_tenant(
     Ok(())
 }
 
-/// Deletes codes and refresh history for already-locked agent sign-in parents, then the parents.
-pub(super) async fn end_agent_sign_ins(
-    transaction: &DatabaseTransaction,
-    sign_in_ids: &[Uuid],
-) -> Result<u64, DbErr> {
-    if sign_in_ids.is_empty() {
-        return Ok(0);
-    }
-    OauthCodeRepository::builder()
-        .connection(transaction)
-        .build()
-        .delete_by_agent_sign_ins(sign_in_ids)
-        .await?;
-    RefreshTokenHistoryRepository::builder()
-        .connection(transaction)
-        .build()
-        .delete_by_agent_sign_ins(sign_in_ids)
-        .await?;
-    AgentSignInRepository::builder()
-        .connection(transaction)
-        .build()
-        .delete_by_ids(sign_in_ids)
-        .await
-}
+pub(super) use super::agent_ending::end_connections as end_agent_sign_ins;
 
 /// Clears refresh history for already-locked person sign-in parents, then marks live ones ended.
 pub(crate) async fn end_person_sign_ins(
@@ -161,19 +144,19 @@ pub(super) async fn end_locked_browser_session(
 }
 
 pub(super) async fn end_tenant_credentials(
+    library: &lorebay_core::LibraryState,
     transaction: &DatabaseTransaction,
-    tenant_id: Uuid,
-    account_id: Option<Uuid>,
+    scope: (Uuid, Option<Uuid>),
     cli_ending: CliTenantEnding,
+    agent_ending: AgentTenantEnding,
 ) -> Result<(), DbErr> {
-    let agent_ids = AgentSignInRepository::builder()
+    let (tenant_id, account_id) = scope;
+    let agent_rows = AgentSignInRepository::builder()
         .connection(transaction)
         .build()
         .lock_in_tenant_for_update(tenant_id, account_id)
-        .await?
-        .into_iter()
-        .map(|row| row.id)
-        .collect::<Vec<_>>();
+        .await?;
+    let agent_ids = agent_rows.iter().map(|row| row.id).collect::<Vec<_>>();
     let person_repo = PersonSignInRepository::builder()
         .connection(transaction)
         .build();
@@ -193,7 +176,10 @@ pub(super) async fn end_tenant_credentials(
         .into_iter()
         .map(|row| row.id)
         .collect::<Vec<_>>();
-    end_agent_sign_ins(transaction, &agent_ids).await?;
+    if let AgentTenantEnding::Retain(ending) = &agent_ending {
+        end_scoped_agent_connections(library, transaction, &agent_rows, ending).await?;
+    }
+    finish_agent_scope(transaction, tenant_id, account_id, &agent_ids, agent_ending).await?;
     OauthCodeRepository::builder()
         .connection(transaction)
         .build()
@@ -222,6 +208,78 @@ pub(super) async fn end_tenant_credentials(
     Ok(())
 }
 
+async fn end_scoped_agent_connections(
+    library: &lorebay_core::LibraryState,
+    transaction: &DatabaseTransaction,
+    rows: &[agent_sign_in::Model],
+    ending: &super::agent_ending::AgentEnding,
+) -> Result<(), DbErr> {
+    for row in rows {
+        if end_agent_sign_ins(transaction, &[row.id], ending.clone()).await? > 0 {
+            super::agent_notices::append_connection_notice(library, transaction, row, ending)
+                .await
+                .map_err(|error| DbErr::Custom(error.to_string()))?;
+        }
+    }
+    Ok(())
+}
+
+async fn finish_agent_scope(
+    transaction: &DatabaseTransaction,
+    tenant_id: Uuid,
+    account_id: Option<Uuid>,
+    agent_ids: &[Uuid],
+    agent_ending: AgentTenantEnding,
+) -> Result<(), DbErr> {
+    match agent_ending {
+        AgentTenantEnding::Purge => {
+            crate::repository::agent_session::AgentSessionRepository::builder()
+                .connection(transaction)
+                .build()
+                .delete_tenant(tenant_id)
+                .await?;
+            crate::repository::agent_sign_in_agent::AgentSignInAgentRepository::builder()
+                .connection(transaction)
+                .build()
+                .delete_tenant(tenant_id)
+                .await?;
+            crate::repository::consent_hand_off::ConsentHandOffRepository::builder()
+                .connection(transaction)
+                .build()
+                .delete_tenant(tenant_id)
+                .await?;
+            OauthCodeRepository::builder()
+                .connection(transaction)
+                .build()
+                .delete_by_agent_sign_ins(agent_ids)
+                .await?;
+            RefreshTokenHistoryRepository::builder()
+                .connection(transaction)
+                .build()
+                .delete_by_agent_sign_ins(agent_ids)
+                .await?;
+            AgentSignInRepository::builder()
+                .connection(transaction)
+                .build()
+                .delete_by_ids(agent_ids)
+                .await?;
+            crate::repository::agent::AgentRepository::builder()
+                .connection(transaction)
+                .build()
+                .delete_tenant(tenant_id)
+                .await?;
+        }
+        AgentTenantEnding::Retain(ending) => {
+            crate::repository::agent::AgentRepository::builder()
+                .connection(transaction)
+                .build()
+                .disconnect_in_tenant(tenant_id, account_id, ending.at)
+                .await?;
+        }
+    }
+    Ok(())
+}
+
 async fn prepare_org_deletion(
     state: &AuthState,
     transaction: &DatabaseTransaction,
@@ -232,6 +290,20 @@ async fn prepare_org_deletion(
         Some(_) => tenant_kind(transaction, tenant_id).await?,
         None => TenantKind::Org,
     };
+    match lorebay_core::lock_tenant_for_deletion(transaction, tenant_id).await {
+        Ok(_) | Err(TenantError::NotFound) => {}
+        Err(error) => return Err(error.into()),
+    }
+    if let Some(stored) = stored_id(tenant_id) {
+        end_tenant_credentials(
+            &state.library,
+            transaction,
+            (stored, None),
+            CliTenantEnding::Erase,
+            AgentTenantEnding::Purge,
+        )
+        .await?;
+    }
     let outcome = state
         .library
         .run_write_in_transaction(transaction, async |write| {
@@ -240,8 +312,5 @@ async fn prepare_org_deletion(
                 .map_err(TenantDeletionError::from)
         })
         .await?;
-    if let Some(stored) = stored_id(tenant_id) {
-        end_tenant_credentials(transaction, stored, None, CliTenantEnding::Erase).await?;
-    }
     Ok(PreparedWrite::from(outcome))
 }

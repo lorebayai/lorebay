@@ -226,7 +226,7 @@ async fn help_and_usage_use_documented_exit_codes() {
         vec!["agent", "list", "--page-size", "1", "--json"],
         vec!["agent", "list", "--output", "json", "--json"],
         vec!["agent", "list", "--cursor", "old", "--json"],
-        vec!["agent", "revoke"],
+        vec!["agent", "disconnect"],
         vec!["file", "download", "F-1", "--json"],
         vec![
             "file", "download", "F-1", "--space", "team", "--to", "--json",
@@ -271,7 +271,7 @@ const HELP_COMMANDS: &[&[&str]] = &[
     &["--help"],
     &["agent", "--help"],
     &["agent", "list", "--help"],
-    &["agent", "revoke", "--help"],
+    &["agent", "disconnect", "--help"],
     &["file", "--help"],
     &["file", "download", "--help"],
     &["knowledge", "--help"],

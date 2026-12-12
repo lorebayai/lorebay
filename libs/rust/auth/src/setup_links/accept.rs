@@ -161,7 +161,8 @@ async fn read_context(
         .caller(Caller {
             org_role: None,
             person_id: person_id.to_string(),
-            agent_name: None,
+            agent: None,
+            agent_sign_in_id: None,
             tenant_id: tenant.id,
             tenant_kind: TenantKind::Org,
         })

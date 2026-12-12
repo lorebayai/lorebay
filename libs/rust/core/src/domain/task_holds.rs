@@ -1,15 +1,14 @@
 use sea_orm::{ActiveModelTrait, IntoActiveModel};
 
+use super::task_access::{TaskAction, check_task, claim_state_error};
+use super::task_state::record_state_change;
+use super::tasks::{TaskError, TaskRead, TaskTarget, full_task};
+use super::time::now_millis;
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::space_task;
 use crate::operation::object_refs;
 use crate::repository::TaskRepository;
 use crate::{Caller, Write, WriteOperation};
-
-use super::task_access::{TaskAction, check_task, claim_state_error};
-use super::task_state::record_state_change;
-use super::tasks::{TaskError, TaskRead, TaskTarget, full_task};
-use super::time::now_millis;
 
 pub async fn claim_task(
     write: &mut Write<'_>,
@@ -19,7 +18,7 @@ pub async fn claim_task(
     write
         .begin_operation(caller, WriteOperation::ClaimTask, target.into())
         .await??;
-    let agent = caller.agent()?.to_owned();
+    let agent = require_stored_id(caller.agent()?)?;
     let task = check_task(write.access(), caller, target.check(TaskAction::Claim)).await?;
     let original = task.clone();
     let mut task = task;
@@ -34,8 +33,8 @@ pub async fn claim_task(
         "working" | "waiting" => {}
         _ => return Err(claim_state_error(&task, caller).into()),
     }
-    task.holder = Some(agent.clone());
-    task.agent_name = Some(agent);
+    task.holder = Some(agent);
+    task.agent_id = Some(agent);
     if task == original {
         let result = full_task(&caller.tenant_id, write.handle(), task, None).await?;
         write.finish_without_record();
@@ -59,12 +58,12 @@ pub async fn release_task(
     }
     if task.planner_person_id.is_none() {
         task.planner_person_id = Some(task.person_id);
-        task.planner_agent_name = caller.agent_name.clone();
+        task.planner_agent_id = caller.agent_id();
     }
     task.state = "planned".to_owned();
     record_state_change(&mut task, caller, now_millis()?)?;
     task.holder = None;
-    task.agent_name = None;
+    task.agent_id = None;
     task.state_reason = None;
     task.waiting_request_id = None;
     if let Some(planner) = &task.planner_person_id {

@@ -154,7 +154,7 @@ fn paged(properties: Value) -> Value {
 
 fn task_list_properties() -> Value {
     paged(json!({
-        "space_id":space_id(), "person":{"type":"string"}, "agent":{"type":"string"},
+        "space_id":space_id(), "person":{"type":"string"}, "agent":{"type":"string","format":"uuid","description":"Stable named agent ID."},
         "state":{"type":"string", "enum":["planned", "working", "waiting", "done", "failed", "canceled"]},
         "own_open":{"type":"boolean", "default":false},
         "claimable":{"type":"boolean", "default":false},

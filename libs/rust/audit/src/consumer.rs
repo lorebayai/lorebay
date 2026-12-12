@@ -351,6 +351,7 @@ fn audit_row(event: &Event, tenant_id: Uuid) -> ActiveModel {
         actor_kind: Set(actor.map(|actor| actor_kind(&actor.kind))),
         actor_person_id: Set(actor.map(|actor| actor.person_id)),
         actor_agent_id: Set(actor.and_then(|actor| actor.agent_id)),
+        actor_sign_in_id: Set(actor.and_then(|actor| actor.sign_in_id)),
         actor_token_id: Set(actor.and_then(|actor| actor.token_id)),
         actor_channel: Set(actor.map(|actor| actor_channel(&actor.channel))),
         target_kind: Set(target.map(|target| target.kind.clone())),

@@ -129,17 +129,13 @@ pub(crate) async fn pass_ineligible_requests(
         let roster = rosters
             .get(&row.space_id)
             .ok_or_else(|| anyhow::anyhow!("Space roster is missing"))?;
-        if row.status != "pending" || row.waits_on != Some(person) || eligible(&row, roster) {
+        let Some((from, to, waiter)) =
+            next_waiter(transaction, &row, roster, (person, removing_lead)).await?
+        else {
             continue;
-        }
-        let successor = removing_lead.or_else(|| {
-            roster
-                .iter()
-                .find(|member| member.role == "owner")
-                .map(|member| member.account_id)
-        });
-        assignments.push(assignment_model(row.id, row.waits_on, successor, cause)?);
-        changes.push((row.id, successor));
+        };
+        assignments.push(assignment_model(row.id, from, to, cause)?);
+        changes.push((row.id, waiter));
         handoffs.push((
             object_refs("request", row.id, Some(row.space_id)),
             [
@@ -147,10 +143,7 @@ pub(crate) async fn pass_ineligible_requests(
                     "before".to_owned(),
                     serde_json::json!({"waits_on": row.waits_on}),
                 ),
-                (
-                    "after".to_owned(),
-                    serde_json::json!({"waits_on": successor}),
-                ),
+                ("after".to_owned(), serde_json::json!({"waits_on": waiter})),
                 ("cause".to_owned(), serde_json::json!(cause)),
             ]
             .into(),
@@ -171,6 +164,34 @@ pub(crate) async fn pass_ineligible_requests(
         );
     }
     Ok(())
+}
+
+async fn next_waiter(
+    transaction: &DatabaseTransaction,
+    row: &space_person_request::Model,
+    roster: &[member::Model],
+    (person, removing_lead): (Uuid, Option<Uuid>),
+) -> anyhow::Result<Option<(Option<Uuid>, Option<Uuid>, Option<Uuid>)>> {
+    if row.kind == "agent_join" {
+        return Ok(super::agent_approval_departure::pass_join_lead(
+            transaction,
+            row,
+            person,
+            roster,
+        )
+        .await?
+        .map(|(owner, waiter)| (Some(person), owner, waiter)));
+    }
+    if row.status != "pending" || row.waits_on != Some(person) || eligible(row, roster) {
+        return Ok(None);
+    }
+    let successor = removing_lead.or_else(|| {
+        roster
+            .iter()
+            .find(|member| member.role == "owner")
+            .map(|member| member.account_id)
+    });
+    Ok(Some((row.waits_on, successor, successor)))
 }
 
 type SpaceRosters = HashMap<Uuid, Vec<member::Model>>;

@@ -25,7 +25,7 @@ impl UploadSlots {
         let key = (
             caller.tenant_id.clone(),
             caller.person_id.clone(),
-            caller.agent_name.clone(),
+            caller.agent.as_ref().map(|agent| agent.id.clone()),
         );
         let mut callers = self.callers.lock().unwrap_or_else(PoisonError::into_inner);
         let count = callers.entry(key.clone()).or_default();

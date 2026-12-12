@@ -2,13 +2,12 @@ use sea_orm::DbErr;
 use serde::Serialize;
 use thiserror::Error;
 
-use crate::Caller;
-use crate::domain::stored::{require_stored_id, stored_time};
-use crate::entity::space_task::Model;
-
 use super::task_access::{TaskAccessError, invalid_state_hint};
 use super::tasks::TaskError;
 use super::time::now_millis;
+use crate::Caller;
+use crate::domain::stored::{require_stored_id, stored_time};
+use crate::entity::space_task::Model;
 
 pub const TASK_REASON_MAX_CHARACTERS: usize = 2000;
 
@@ -112,12 +111,12 @@ pub(super) fn change_state(
     )
     .then_some(stored_time(time)?);
     task.holder = if matches!(next, TaskState::Working | TaskState::Waiting) {
-        Some(caller.agent()?.to_owned())
+        Some(require_stored_id(caller.agent()?)?)
     } else {
         None
     };
     if current == TaskState::Done {
-        task.agent_name = task.holder.clone();
+        task.agent_id = task.holder;
     }
     Ok(())
 }
@@ -127,8 +126,8 @@ pub(super) fn record_state_change(
     caller: &Caller,
     time: i64,
 ) -> Result<(), DbErr> {
-    task.state_changed_by = require_stored_id(&caller.person_id)?;
-    task.state_changed_agent_name = caller.agent_name.clone();
+    task.state_changed_by = Some(require_stored_id(&caller.person_id)?);
+    task.state_changed_agent_id = caller.agent_id();
     task.state_changed_at = stored_time(time)?;
     Ok(())
 }

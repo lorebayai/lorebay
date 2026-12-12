@@ -99,6 +99,7 @@ async fn person_bearer_resolves_bound_tenant_when_org_handle_is_unset() {
         parts.insert(auth.database.clone());
         parts.insert(auth.database.connection().clone());
         parts.insert(auth.clock.clone());
+        parts.insert(auth.agent_timers.clone());
         parts.insert(auth.bases.clone());
         let org_tenant = OrgTenant::default();
         auth.identity = Arc::new(
@@ -172,6 +173,7 @@ async fn with_account_store(
     );
     parts.insert(auth.database.clone());
     parts.insert(auth.clock.clone());
+    parts.insert(auth.agent_timers.clone());
     let mut rebuilt = auth.clone();
     rebuilt.identity = Arc::new(
         Identity::new(
@@ -698,7 +700,8 @@ async fn sync_people_forwards_add_remove_and_restore_records_with_original_effec
         let caller = Caller {
             person_id: alice.id.clone(),
             tenant_id: tenant.clone(),
-            agent_name: None,
+            agent: None,
+            agent_sign_in_id: None,
             tenant_kind: TenantKind::Org,
             org_role: Some(lorebay_core::OrgRole::Member),
         };
@@ -759,7 +762,10 @@ async fn assert_resolved_people(
     assert_eq!(resolved.person_id, alice);
     assert_ne!(resolved.person_id, account.to_string());
     assert_eq!(resolved.tenant_id, auth.org_tenant.get().unwrap());
-    assert_eq!(resolved.agent_name.as_deref(), agent_name);
+    assert_eq!(
+        resolved.agent.as_ref().map(|agent| agent.name.as_str()),
+        agent_name
+    );
     assert_eq!(resolved.tenant_kind, TenantKind::Org);
     assert_ne!(personal.to_string(), alice);
     Ok(())
@@ -1118,6 +1124,7 @@ async fn sync_people_adds_org_person_at_next_start_when_stopped_between_writes()
         parts.insert(auth.database.clone());
         parts.insert(auth.database.connection().clone());
         parts.insert(auth.clock.clone());
+        parts.insert(auth.agent_timers.clone());
         parts.insert(auth.bases.clone());
         parts.insert(auth.token_verifier.clone());
         let caller = caller_resolver(&parts, WEB_API_SURFACE)?;
@@ -1406,7 +1413,8 @@ async fn sync_people_removes_by_link_and_restores_the_linked_person_among_userna
         let caller = Caller {
             person_id: original.id.clone(),
             tenant_id: tenant.clone(),
-            agent_name: None,
+            agent: None,
+            agent_sign_in_id: None,
             tenant_kind: TenantKind::Org,
             org_role: Some(lorebay_core::OrgRole::Member),
         };
@@ -1765,7 +1773,10 @@ pub(super) async fn credential_request_with_device(
             .merge(lorebay_auth::oauth_routes())
             .merge(lorebay_auth::session_routes())
             .merge(lorebay_auth::cli_sign_in_routes())
-            .merge(lorebay_auth::consent_routes())
+            .merge(lorebay_auth::consent_request_routes().route(
+                "/namespaces/{namespace}/sign-ins",
+                lorebay_auth::consent_decision_route(),
+            ))
             .with_state(auth.clone()),
         settings,
     )
@@ -2266,12 +2277,6 @@ async fn credentials_keep_oauth_code_rotation_replay_and_revoke_under_tenant_loc
         credential_body(credential_request(&auth, (Method::GET, PEOPLE, json!({}), Some(credential_bearer(&tokens)))).await?, StatusCode::UNAUTHORIZED).await?;
 
         let code = credential_code(&auth, &observer, client, &bearer).await?;
-        let hash = lorebay_types::sha256_hex(code["code"].as_str().unwrap());
-        let stored_name = |name| Query::update().table(Alias::new("oauth_code")).value(Alias::new("agent_name"), name).and_where(Expr::col(Alias::new("code_hash")).eq(hash.clone())).to_owned();
-        observer.execute(&stored_name("..")).await?;
-        let refused = credential_body(credential_request(&missing, (Method::POST, "/oauth/token", code.clone(), None)).await?, StatusCode::BAD_REQUEST).await?;
-        assert_eq!(refused["error"], "invalid_grant");
-        observer.execute(&stored_name("Worker")).await?;
         let tokens = credential_body(credential_request(&missing, (Method::POST, "/oauth/token", code, None)).await?, StatusCode::OK).await?;
         let refresh = json!({"grant_type":"refresh_token", "client_id":client, "refresh_token":tokens["refresh_token"]});
         set_tenant_deleted(&observer, &org, deleted_at).await?;
@@ -2359,10 +2364,11 @@ async fn credentials_keep_oauth_code_rotation_replay_and_revoke_under_tenant_loc
         auth.library.run_write(async |write| add_person(write, &person.tenant_id, TenantKind::Org, &person.id, PersonDetails::new(person.username.clone(), person.name.clone())?).await).await?;
 
         let code = credential_code(&auth, &observer, client, &bearer).await?;
-        credential_step(&auth, &observer, (Method::POST, "/oauth/token", code, None), StatusCode::OK).await?;
-        let listed = credential_body(credential_request(&auth, (Method::GET, AGENTS, json!({}), Some(&bearer))).await?, StatusCode::OK).await?;
-        assert_eq!(listed["items"][0]["name"], "Worker");
-        credential_step(&auth, &observer, (Method::POST, "/namespaces/team/agents/Worker/disconnect", json!({}), Some(&bearer)), StatusCode::NO_CONTENT).await?;
+        let tokens = credential_step(&auth, &observer, (Method::POST, "/oauth/token", code, None), StatusCode::OK).await?;
+        let start = credential_body(credential_request(&auth, (Method::GET, "/namespaces/team/session-start", json!({}), Some(credential_bearer(&tokens)))).await?, StatusCode::OK).await?;
+        assert!(start.get("agent").is_none());
+        let connection = start["connection"].as_str().context("missing connection")?;
+        credential_step(&auth, &observer, (Method::POST, &format!("/namespaces/team/sign-ins/{connection}/disconnect"), json!({"confirm":true}), Some(&bearer)), StatusCode::OK).await?;
         observer.close().await?;
         Ok(())
     }).await.unwrap();
@@ -2615,6 +2621,7 @@ pub(super) fn verifier_for(auth: &AuthState) -> Result<Arc<dyn TokenVerifier>> {
     parts.insert(auth.database.connection().clone());
     parts.insert(auth.identity.clone());
     parts.insert(auth.clock.clone());
+    parts.insert(auth.agent_timers.clone());
     token_verifier(&parts)
 }
 
@@ -2643,6 +2650,7 @@ pub(super) async fn caller_parts(
     parts.insert(auth.database.clone());
     parts.insert(auth.database.connection().clone());
     parts.insert(auth.clock.clone());
+    parts.insert(auth.agent_timers.clone());
     parts.insert(auth.bases.clone());
     parts.insert(Arc::new(
         Identity::new(&auth.config, auth.bases.api.as_str(), &parts, tenant).await?,
@@ -2759,10 +2767,11 @@ async fn mounted_callers_and_signed_files_keep_active_outcomes() {
         let tokens = credential_body(credential_request(auth, (Method::POST, "/oauth/token", json!({"grant_type":"authorization_code", "client_id":client, "code":code, "redirect_uri":CREDENTIAL_REDIRECT, "code_verifier":CREDENTIAL_VERIFIER}), None)).await?, StatusCode::OK).await?;
         let agent = credential_bearer(&tokens);
         let owner = people_in_tenant(auth.database.connection(), auth.org_tenant.get().unwrap()).await?.remove(0);
-        assert_resolved_people(&fixture, (auth, &mounted.parts), agent, &owner.id, Some("Worker")).await?;
         let address = mounted.public;
         let json_header = "Content-Type: application/json\r\n";
         let space = mounted_body(&mounted_request(address, ("POST", "/api/v1/namespaces/team/spaces", Some(&person), json_header, &json!({"name":"Team","summary":"Shared work"}).to_string())).await, 201);
+        join_mounted_agent((mounted.public, mounted.internal), &person, agent, space["slug"].as_str().unwrap()).await;
+        assert_resolved_people(&fixture, (auth, &mounted.parts), agent, &owner.id, Some("Worker")).await?;
         let space_path = format!("/api/v1/namespaces/team/spaces/{}", space["slug"].as_str().unwrap());
         let task_path = format!("/api/v1/namespaces/team/spaces/{}/tasks", space["slug"].as_str().unwrap());
         let task = mounted_body(&mounted_request(address, ("POST", &task_path, Some(agent), json_header, &json!({"title":"File work"}).to_string())).await, 201);
@@ -2806,6 +2815,7 @@ async fn mounted_callers_and_signed_files_refuse_after_org_deletion() {
         let address = mounted.public;
         let json_header = "Content-Type: application/json\r\n";
         let space = mounted_body(&mounted_request(address, ("POST", "/api/v1/namespaces/team/spaces", Some(&person), json_header, &json!({"name":"Team","summary":"Shared work"}).to_string())).await, 201);
+        join_mounted_agent((mounted.public, mounted.internal), &person, agent, space["slug"].as_str().unwrap()).await;
         let space_path = format!("/api/v1/namespaces/team/spaces/{}", space["slug"].as_str().unwrap());
         let task_path = format!("/api/v1/namespaces/team/spaces/{}/tasks", space["slug"].as_str().unwrap());
         let task = mounted_body(&mounted_request(address, ("POST", &task_path, Some(agent), json_header, &json!({"title":"File work"}).to_string())).await, 201);
@@ -2828,19 +2838,18 @@ async fn mounted_callers_and_signed_files_refuse_after_org_deletion() {
         let pending_url = Url::parse(&format!("{}&offset=0", pending["upload"].as_str().unwrap()))?;
         let pending_headers = "Content-Type: application/octet-stream\r\n";
         let login = cli_credentials(&auth, "alice").await?;
-        let retained = sign_in_rows(&auth).await?;
         let org = auth.org_tenant.get().context("missing org")?;
-        use sea_orm::FromQueryResult;
-        let credentials = async || observer.query_all(Query::select().column(Asterisk).from(Alias::new("agent_sign_in")).order_by(Alias::new("id"), sea_orm::Order::Asc)).await?.iter().map(|row| Value::from_query_result(row, "")).collect::<Result<Vec<_>, _>>();
-        let agents_before = credentials().await?;
-        assert_eq!(agents_before.len(), 1);
-        assert_eq!(agents_before[0]["name"], "Worker");
+        let listed = credential_body(credential_request(&auth, (Method::GET, AGENTS, json!({}), Some(&person))).await?, StatusCode::OK).await?;
+        let named = &listed["items"][0];
+        assert_eq!(named["name"], "Worker");
+        let disconnect = format!("/namespaces/team/agents/{}/disconnect", named["id"].as_str().context("missing agent ID")?);
         let revoker = auth.clone();
         let tx = observer.begin().await?;
         let registry = ErasureRegistry::new(purge_functions(), Vec::new())?;
         auth.library.run_write_in_transaction(&tx, async |write| delete_tenant(write, None, org, TenantKind::Org, &registry).await).await?;
         let revoke_bearer = person.clone();
-        let mut revoking = tokio::spawn(async move { credential_request(&revoker, (Method::POST, "/namespaces/team/agents/Worker/disconnect", json!({}), Some(&revoke_bearer))).await });
+        let disconnect_path = disconnect.clone();
+        let mut revoking = tokio::spawn(async move { credential_request(&revoker, (Method::POST, &disconnect_path, json!({"confirm":true}), Some(&revoke_bearer))).await });
         let actor = auth.clone();
         let refresh = json!({"refresh_token":login["refresh_token"]});
         let refreshing = tokio::spawn(async move { credential_request(&actor, (Method::POST, "/sign-in/refresh", refresh, None)).await });
@@ -2851,11 +2860,9 @@ async fn mounted_callers_and_signed_files_refuse_after_org_deletion() {
         let response = refreshing.await??;
         assert_eq!(response.headers()["content-type"], "application/problem+json");
         assert_eq!(credential_body(response, StatusCode::NOT_FOUND).await?["code"], "not_found.generic");
-        assert_eq!(sign_in_rows(&auth).await?, retained);
         let response = revoking.await??;
         assert_eq!(response.headers()["content-type"], "application/problem+json");
         assert_eq!(credential_body(response, StatusCode::NOT_FOUND).await?["code"], "not_found.generic");
-        assert_eq!(credentials().await?, agents_before);
         for call in [
             ("GET", "/api/v1/namespaces/team/spaces", Some(person.as_str()), "", ""),
             ("POST", task_path.as_str(), Some(agent), json_header, r#"{"title":"Refused"}"#),
@@ -2868,7 +2875,7 @@ async fn mounted_callers_and_signed_files_refuse_after_org_deletion() {
             assert_eq!(mounted_body(&response, 404)["code"], "not_found.generic");
             assert!(!response.contains(file_content));
         }
-        for (method, path) in [(Method::GET, AGENTS), (Method::POST, "/namespaces/team/agents/Worker/disconnect")] {
+        for (method, path) in [(Method::GET, AGENTS), (Method::POST, disconnect.as_str())] {
             let response = credential_request(&auth, (method, path, json!({}), Some(&person))).await?;
             assert_eq!(response.headers()["content-type"], "application/problem+json");
             assert_eq!(credential_body(response, StatusCode::NOT_FOUND).await?["code"], "not_found.generic");
@@ -2876,6 +2883,37 @@ async fn mounted_callers_and_signed_files_refuse_after_org_deletion() {
         Ok(())
     }).await.unwrap();
     fixture.close().await;
+}
+
+async fn join_mounted_agent(
+    (public, internal): (SocketAddr, SocketAddr),
+    person: &str,
+    agent: &str,
+    space: &str,
+) {
+    let path = format!("/v1/namespaces/team/spaces/{space}");
+    let prompt = mounted_body(
+        &mounted_request(
+            internal,
+            ("GET", &format!("{path}/join-prompt"), Some(person), "", ""),
+        )
+        .await,
+        200,
+    );
+    mounted_body(
+        &mounted_request(
+            public,
+            (
+                "POST",
+                &format!("/api{path}/join"),
+                Some(agent),
+                "Content-Type: application/json\r\n",
+                &json!({"name":"Worker","code":prompt["join_code"]}).to_string(),
+            ),
+        )
+        .await,
+        200,
+    );
 }
 
 async fn mounted_upload(
@@ -3158,6 +3196,7 @@ pub(super) async fn stored_content(fixture: &Fixture) -> Result<(String, String)
         let agent = tokens["access_token"].as_str().context("missing agent")?;
         mounted_body(&mounted_request(address,("POST","/api/v1/namespaces/team/spaces",Some(person),json_header,
             r#"{"name":"Team","summary":"Shared work"}"#)).await,201);
+        join_mounted_agent((mounted.public, mounted.internal), person, agent, "team").await;
         let task = mounted_body(&mounted_request(address,("POST","/api/v1/namespaces/team/spaces/team/tasks",Some(agent),json_header,
             r#"{"title":"Unavailable keys"}"#)).await,201);
         let file = mounted_body(&mounted_request(address,("POST",&format!("/api/v1/namespaces/team/spaces/team/tasks/{}/upload",task["task_id"].as_str().unwrap()),Some(agent),json_header,

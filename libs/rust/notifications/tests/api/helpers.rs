@@ -170,7 +170,8 @@ impl InboxHarness {
         let caller = Caller::builder()
             .tenant_id(self.tenant.to_string())
             .person_id(person.id)
-            .agent_name(None)
+            .agent(None)
+            .agent_sign_in_id(None)
             .tenant_kind(TenantKind::Org)
             .org_role(Some(lorebay_core::OrgRole::Member))
             .build();
@@ -432,6 +433,7 @@ impl MigratorTrait for Migrator {
             lorebay_storage::migrations(),
             lorebay_live::migrations(),
             lorebay_notifications::migrations(),
+            lorebay_audit::migrations(),
         ]
         .into_iter()
         .flatten()
@@ -508,6 +510,10 @@ async fn inbox_auth(
         .build();
     let org = OrgTenant::default();
     org.set(tenant.to_string())?;
+    parts.insert(lorebay_auth::AgentSignInTimers {
+        unused: Duration::from_secs(45 * 86_400),
+        disconnect: Duration::from_secs(90 * 86_400),
+    });
     parts.insert(config.clone());
     parts.insert(default_sign_up_policy(&config));
     parts.insert(org.clone());

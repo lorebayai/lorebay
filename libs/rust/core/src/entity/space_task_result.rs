@@ -14,8 +14,7 @@ pub struct Model {
     #[sea_orm(column_type = "Text")]
     pub result: String,
     pub person_id: Uuid,
-    #[sea_orm(column_type = "Text")]
-    pub agent_name: String,
+    pub agent_id: Uuid,
     pub created_at: DateTimeWithTimeZone,
 }
 

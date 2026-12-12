@@ -5,14 +5,49 @@ use typed_builder::TypedBuilder;
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum AgentCommand {
-    /// List one page of your agents.
-    List(Page),
-    /// Revoke one of your agents.
-    Revoke {
-        #[arg(help = "Agent name to revoke")]
-        name: String,
-        #[arg(long, help = "Confirm revocation without prompting")]
+    /// Decline a pending agent join.
+    Decline {
+        #[arg(help = "Stable named agent ID")]
+        agent: String,
+        #[arg(long, help = "Namespace and space, such as team/build")]
+        space: String,
+    },
+    /// Disconnect an agent from this namespace and all its spaces.
+    Disconnect {
+        #[arg(help = "Stable named agent ID")]
+        agent: String,
+        #[arg(long, help = "Confirm without prompting")]
         yes: bool,
+    },
+    /// Disconnect one tool connection for every agent it carries.
+    DisconnectSignIn {
+        #[arg(help = "Tool connection ID")]
+        sign_in: String,
+        #[arg(long, help = "Confirm without prompting")]
+        yes: bool,
+    },
+    /// List one page of your named agents and their retained connection metadata.
+    List(Page),
+    /// Approve your part of a pending agent join.
+    Ok {
+        #[arg(help = "Stable named agent ID")]
+        agent: String,
+        #[arg(long, help = "Namespace and space, such as team/build")]
+        space: String,
+    },
+    /// Remove an agent from one space.
+    Remove {
+        #[arg(help = "Stable named agent ID")]
+        agent: String,
+        #[arg(long, help = "Namespace and space, such as team/build")]
+        space: String,
+        #[arg(long, help = "Confirm without prompting")]
+        yes: bool,
+    },
+    /// Show a named agent and its connection history.
+    Show {
+        #[arg(help = "Stable named agent ID")]
+        agent: String,
     },
 }
 
@@ -332,13 +367,18 @@ pub(crate) enum Role {
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum SpaceCommand {
     /// Change a space's name, summary or both.
+    #[command(group(ArgGroup::new("space_changes").required(true).multiple(true).args(["name","summary","agent_ok","agent_role"])))]
     Change {
         #[arg(help = "Space slug, such as team")]
         space: String,
-        #[arg(long, required_unless_present = "summary", help = "New space name")]
+        #[arg(long, help = "New space name")]
         name: Option<String>,
         #[arg(long, help = "New space summary")]
         summary: Option<String>,
+        #[arg(long, help = "Require a space lead to approve new agents")]
+        agent_ok: Option<bool>,
+        #[arg(long, value_enum, help = "Default role for joining agents")]
+        agent_role: Option<AddedRole>,
     },
     /// Create a space you own.
     Create {
@@ -346,9 +386,17 @@ pub(crate) enum SpaceCommand {
         name: String,
         #[arg(long, help = "Short summary of the space")]
         summary: String,
+        #[arg(long, help = "Require a space lead to approve new agents")]
+        agent_ok: Option<bool>,
+        #[arg(long, value_enum, help = "Default role for joining agents")]
+        agent_role: Option<AddedRole>,
     },
+    /// Read the current prompt for bringing an agent into a space.
+    JoinPrompt { space: String },
     /// List one page of your spaces.
     List(Page),
+    /// Rotate the space join code; existing members stay in.
+    RotateJoinCode { space: String },
     /// Show a space's fields.
     Show {
         #[arg(help = "Space slug, such as team")]
@@ -468,7 +516,7 @@ pub(crate) struct Page {
 pub(crate) struct TaskFilters {
     #[arg(long, help = "Filter by assigned person username")]
     pub person: Option<String>,
-    #[arg(long, help = "Filter by agent name")]
+    #[arg(long, help = "Filter by stable named agent ID")]
     pub agent: Option<String>,
     #[arg(long, value_enum, help = "Filter by task state")]
     pub state: Option<TaskState>,

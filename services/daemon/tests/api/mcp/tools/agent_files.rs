@@ -4,6 +4,7 @@ use std::os::unix::fs::PermissionsExt;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
+use crate::helpers::join_agent_in_space;
 use crate::helpers::{
     NEWEST_VERSION, Server, authorize_for, call, call_error, call_version, create_space, file_key,
     initialize, login, task_key, upload_ok, with_millis,
@@ -214,6 +215,7 @@ async fn call_upload_agent_file_fails_when_task_is_outside_writable_party() {
         assert_refused_start(&server, &outsider, id, "task.not_found").await;
     }
     tasks::space_member(&server, &person, Method::POST, "contributor").await;
+    join_agent_in_space(&server, &bob, &outsider, server.space_id(), "Bob agent").await;
     assert_refused_start(
         &server,
         &outsider,
@@ -246,7 +248,7 @@ async fn call_upload_agent_file_fails_when_task_is_outside_writable_party() {
         &server,
         &outsider,
         own["task_id"].as_str().unwrap(),
-        "task.not_found",
+        "agent.disconnected",
     )
     .await;
     for key in [task_key(1), task_key(2)] {

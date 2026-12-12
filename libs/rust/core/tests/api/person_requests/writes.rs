@@ -1288,10 +1288,7 @@ async fn passing_arrivals(fixture: &Fixture) -> anyhow::Result<()> {
     assert!(arrivals[0].words.contains("now waits on alice"));
     let repeated = lorebay_core::request_arrivals(&fixture.state, &fixture.agent).await?;
     assert_eq!(arrivals[0].id, repeated[0].id);
-    let peer = Caller {
-        agent_name: Some("Other agent".into()),
-        ..fixture.agent.clone()
-    };
+    let peer = fixture.agent_named(&fixture.agent, "Other agent").await;
     assert!(
         lorebay_core::request_arrivals(&fixture.state, &peer)
             .await?
@@ -1344,10 +1341,7 @@ async fn unassigned_requests(fixture: &Fixture) -> anyhow::Result<()> {
     member(fixture, "charlie", SpaceRole::Viewer).await?;
     let decider = person(fixture, "dave").await?;
     member(fixture, "dave", SpaceRole::Contributor).await?;
-    let agent = Caller {
-        agent_name: Some("Scribe".into()),
-        ..bob.clone()
-    };
+    let agent = fixture.agent_named(&bob, "Scribe").await;
     let task = super::super::helpers::new_task(&fixture.state, &agent, "Ownerless review").await;
     let request = fixture
         .state

@@ -1,14 +1,15 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use sea_orm::Set;
+use sea_orm::{DatabaseTransaction, Set};
 use uuid::Uuid;
 
+use crate::domain::agent_approval_departure::withdraw_host_joins;
 use crate::domain::request_routing::pass_ineligible_requests;
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::{member, space_person};
 use crate::operation::object_refs;
-use crate::repository::{MemberRepository, PersonRepository};
-use crate::{Write, WriteOperation};
+use crate::repository::{MemberRepository, PersonRepository, PersonRequestRepository};
+use crate::{Write, WriteOperation, depart_sponsored_agents};
 
 pub(crate) async fn depart_memberships(
     write: &mut Write<'_>,
@@ -21,7 +22,7 @@ pub(crate) async fn depart_memberships(
         .build();
     let mut memberships = repository.memberships(person, None, None).await?;
     memberships.sort_by_key(|member| member.space_id);
-    let spaces: Vec<_> = memberships.iter().map(|member| member.space_id).collect();
+    let spaces = departure_spaces(write.transaction(), tenant, person, &memberships).await?;
     repository.lock_spaces(&spaces).await?;
     // Discovery supplies lock IDs only; promotion uses the membership state after those locks.
     memberships = repository.memberships(person, None, None).await?;
@@ -50,6 +51,15 @@ pub(crate) async fn depart_memberships(
         );
     }
     assign_owners(write, tenant, &promotions, &roster).await?;
+    depart_sponsored_agents(
+        write,
+        tenant,
+        person,
+        (None, crate::AgentMembershipEffect::Remove),
+        cause,
+    )
+    .await?;
+    withdraw_host_joins(write, tenant, person, cause).await?;
     MemberRepository::builder()
         .connection(write.transaction())
         .build()
@@ -63,6 +73,27 @@ pub(crate) async fn depart_memberships(
         (cause, None),
     )
     .await
+}
+
+async fn departure_spaces(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    person: &str,
+    memberships: &[member::Model],
+) -> anyhow::Result<Vec<Uuid>> {
+    let approvals = PersonRequestRepository::builder()
+        .connection(transaction)
+        .build()
+        .pending_agent_approvals(tenant, require_stored_id(person)?)
+        .await?;
+    let spaces: Vec<_> = memberships
+        .iter()
+        .map(|member| member.space_id)
+        .chain(approvals.iter().map(|request| request.space_id))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    Ok(spaces)
 }
 
 async fn assign_owners(
@@ -109,6 +140,9 @@ async fn assign_owners(
 fn owner_membership(space: Uuid, person: Uuid) -> anyhow::Result<member::ActiveModel> {
     let now = stored_time(lorebay_types::now_millis()?)?;
     Ok(member::ActiveModel {
+        agent_id: Set(None),
+        agent_name: Set(None),
+        state: Set("active".to_owned()),
         id: Set(Uuid::now_v7()),
         space_id: Set(space),
         account_id: Set(person),

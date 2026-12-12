@@ -241,7 +241,8 @@ async fn count_candidate_waiting(
 ) -> Result<Option<u64>, Response> {
     let caller = Caller::builder()
         .person_id(candidate.person_id.clone())
-        .agent_name(None)
+        .agent(None)
+        .agent_sign_in_id(None)
         .tenant_id(candidate.id.clone())
         .tenant_kind(candidate.core_kind)
         .org_role(candidate.core_role)

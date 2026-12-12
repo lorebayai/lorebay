@@ -1,11 +1,11 @@
 use std::process::Stdio;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::io::AsyncWriteExt;
 use tokio::time::timeout;
 
 use crate::helpers::{
-    Server, WAIT, assert_success, assert_write_retries, body, human_time, list_items, next_command,
+    Server, WAIT, assert_success, assert_write_retries, body, list_items, next_command,
 };
 
 #[tokio::test]
@@ -62,14 +62,14 @@ async fn agent_list_returns_next_page_when_cursor_is_given() {
         } else {
             let table = String::from_utf8_lossy(&last.stdout);
             assert_eq!(table.lines().count(), 2);
-            assert!(table.lines().nth(1).unwrap().starts_with("Agent 25\t"));
+            assert!(table.lines().nth(1).unwrap().contains("\tAgent 25\t"));
             assert!(!next.contains("--json"));
         }
     }
 }
 
 #[tokio::test]
-async fn agent_revoke_removes_agent_from_list() {
+async fn agent_disconnect_keeps_agent_and_connection_history() {
     let server = Server::start().await;
     server.login().await;
     let name = "Claude Code / home? #+%";
@@ -77,11 +77,13 @@ async fn agent_revoke_removes_agent_from_list() {
     let before = server.run(&["agent", "list", "--json"]).await;
     assert_success(&before);
     assert_eq!(list_items(&before)[0]["name"], name);
+    let id = list_items(&before)[0]["id"].as_str().unwrap().to_owned();
     let output = server
-        .run(&["agent", "revoke", name, "--yes", "--json"])
+        .run(&["agent", "disconnect", &id, "--yes", "--json"])
         .await;
     assert_success(&output);
-    assert_eq!(body(&output), json!({"detail": "Agent revoked."}));
+    assert_eq!(body(&output)["agents"][0]["id"], id);
+    assert_eq!(body(&output)["outcome"], "done");
     assert!(
         server.credentials()["pending"]
             .as_array()
@@ -90,17 +92,26 @@ async fn agent_revoke_removes_agent_from_list() {
     );
     let after = server.run(&["agent", "list", "--json"]).await;
     assert_success(&after);
-    assert!(list_items(&after).is_empty());
+    assert_eq!(list_items(&after)[0]["id"], id);
+    assert_eq!(list_items(&after)[0]["state"], "disconnected");
+    let shown = server.run(&["agent", "show", &id, "--json"]).await;
+    assert_success(&shown);
+    assert_eq!(body(&shown)["sign_ins"][0]["state"], "disconnected");
     assert_write_retries(&server).await;
 }
 
 #[tokio::test]
-async fn agent_revoke_fails_with_server_error_when_agent_is_unknown() {
+async fn agent_disconnect_fails_with_server_error_when_agent_is_unknown() {
     let server = Server::start().await;
     server.login().await;
     server.agent("Keep me").await;
     for mode in ["human", "json"] {
-        let mut arguments = vec!["agent", "revoke", "Build agent (old)", "--yes"];
+        let mut arguments = vec![
+            "agent",
+            "disconnect",
+            "00000000-0000-0000-0000-000000000001",
+            "--yes",
+        ];
         if mode == "json" {
             arguments.push("--json");
         }
@@ -132,11 +143,14 @@ async fn agent_revoke_fails_with_server_error_when_agent_is_unknown() {
 }
 
 #[tokio::test]
-async fn agent_revoke_cancels_when_input_is_not_terminal() {
+async fn agent_disconnect_cancels_when_input_is_not_terminal() {
     let server = Server::start().await;
     server.login().await;
     server.agent("Keep me").await;
-    let mut command = server.cli(&["agent", "revoke", "Keep me", "--json"]);
+    let listed = server.run(&["agent", "list", "--json"]).await;
+    assert_success(&listed);
+    let id = list_items(&listed)[0]["id"].as_str().unwrap().to_owned();
+    let mut command = server.cli(&["agent", "disconnect", &id, "--json"]);
     let mut child = command.stdin(Stdio::piped()).spawn().unwrap();
     let _ = child.stdin.take().unwrap().write_all(b"yes\n").await;
     let output = timeout(WAIT, child.wait_with_output())
@@ -167,18 +181,17 @@ async fn agent_list_escapes_control_characters_in_server_text() {
     server.agent(name).await;
     let saved = server.run(&["agent", "list", "--json"]).await;
     assert_success(&saved);
-    let created = list_items(&saved)[0]["created_at"].clone();
-    assert!(created.as_str().unwrap().ends_with('Z'));
+    let id = list_items(&saved)[0]["id"].as_str().unwrap().to_owned();
     let human = server.run(&["agent", "list"]).await;
     assert_success(&human);
     let text = String::from_utf8(human.stdout).unwrap();
     assert!(text.contains("Agent\\u{1b}[31m\\n\\t\\r\\u{7}"));
-    assert!(text.contains(&human_time(&created)));
+    assert!(text.contains(&id));
     assert_eq!(text.lines().count(), 2);
     let json = server.run(&["agent", "list", "--json"]).await;
     assert_success(&json);
     assert_eq!(list_items(&json)[0]["name"], name);
-    let cancelled = server.run(&["agent", "revoke", name]).await;
+    let cancelled = server.run(&["agent", "disconnect", &id]).await;
     assert_eq!(cancelled.status.code(), Some(2));
     let stderr = String::from_utf8(cancelled.stderr).unwrap();
     assert!(!stderr.contains('\u{1b}'));

@@ -326,18 +326,19 @@ async fn prepare_personal_deletion(
     let outcome = state
         .library
         .run_write_in_transaction(transaction, async |write| {
+            end_tenant_credentials(
+                &state.library,
+                transaction,
+                (personal_tenant_id, None),
+                CliTenantEnding::Erase,
+                super::tenant_deletion::AgentTenantEnding::Purge,
+            )
+            .await?;
             delete_personal_namespace(write, &personal_id, &state.erasure)
                 .await
                 .map_err(anyhow::Error::from)
         })
         .await?;
-    end_tenant_credentials(
-        transaction,
-        personal_tenant_id,
-        None,
-        CliTenantEnding::Erase,
-    )
-    .await?;
     Ok(Some(PreparedWrite::from(outcome)))
 }
 

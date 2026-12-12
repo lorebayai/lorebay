@@ -1,0 +1,56 @@
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
+};
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use crate::entity::space_agent_approval::{ActiveModel, Column, Entity, Model};
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AgentApprovalRepository<'a, C> {
+    pub connection: &'a C,
+}
+
+impl<C: ConnectionTrait> AgentApprovalRepository<'_, C> {
+    pub async fn in_request(&self, request: Uuid) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::RequestId.eq(request))
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn for_requests(&self, requests: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::RequestId.is_in(requests.iter().copied()))
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn for_member(&self, member: Uuid) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::MemberId.eq(member))
+            .order_by_desc(Column::RequestId)
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn insert_many(&self, models: Vec<ActiveModel>) -> Result<(), DbErr> {
+        Entity::insert_many(models)
+            .exec_without_returning(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn delete(&self, id: Uuid) -> Result<(), DbErr> {
+        Entity::delete_by_id(id).exec(self.connection).await?;
+        Ok(())
+    }
+
+    pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {
+        model.update(self.connection).await
+    }
+}
