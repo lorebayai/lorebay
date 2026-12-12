@@ -10,6 +10,7 @@ import {
   browserSignInNeeds,
   cliItems,
   cliSignInNeeds,
+  inboxAddress,
   needsAll,
   needsWithRefusals,
   openInbox,
@@ -52,6 +53,9 @@ test("web/account/accounts: Sign this browser out and keep my other sign-ins", a
     test.step("signing out from the avatar menu ends this browser's sign-in", async () => {
       await openInbox(page, web, org.slug, org.name);
       await new Shell(page, web).signOut();
+      const inbox = inboxAddress(web, org.slug);
+      await page.goto(inbox.href);
+      await page.waitForURL((url) => isSignInFor(url, web, inbox));
     });
 
   if (codePageNeeds) {
