@@ -24,7 +24,7 @@ checks = [
   { id = "C18", fixed_by = 341, state = "enforced", run = "cargo test --locked postgres_schema_uses_uuid_and_timestamptz" },
   { id = "C19", fixed_by = 348, state = "enforced", run = '''for ban in '"ring"' rust_crypto '"aes-gcm"' '"chacha20poly1305"'; do grep -qF "$ban" deny.toml || exit 1; done; CI= moon run :deny''' },
   { id = "C20", fixed_by = 357, state = "pending", run = "git grep -qF 'reads gates from discovery capabilities' -- 'tests/e2e/*.ts'" },
-  { id = "C21", fixed_by = 356, state = "pending", run = "cargo build --locked -p lorebay-server --example reference_host" },
+  { id = "C21", fixed_by = 356, state = "enforced", run = "cargo build --locked -p lorebay-server --example reference_host" },
   { id = "C22", fixed_by = 357, state = "pending", run = "git grep -qF web_pages_served_by_web_process -- tests/deploy" },
   { id = "C23", fixed_by = 350, state = "enforced", run = "cargo test --locked orphan_scan_lists_only_storage_root" },
   { id = "C24", fixed_by = 341, state = "enforced", run = "cargo test --locked one_migration_lock_one_ordered_run" },

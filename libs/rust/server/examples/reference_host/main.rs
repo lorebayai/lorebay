@@ -1,0 +1,82 @@
+use std::collections::BTreeMap;
+use std::env;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use anyhow::{Context, Result, ensure};
+use clap::Parser;
+use lorebay_config::SectionSources;
+use lorebay_server::{Server, ServerCommand, ServerConfig};
+use lorebay_telemetry::{ServiceInfo, init};
+use typed_builder::TypedBuilder;
+
+use policy::RefCallerPolicy;
+use routes::{FakeHostedStore, ref_routes};
+
+mod policy;
+mod routes;
+
+const CONFIG_ENV_PREFIX: &str = "LOREBAY_REF";
+
+#[derive(Clone, Debug, Parser, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct Args {
+    #[command(subcommand)]
+    command: Option<ServerCommand>,
+    #[arg(long, global = true)]
+    config: Option<PathBuf>,
+    #[arg(long, global = true)]
+    dotenv: Option<PathBuf>,
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let args = Args::parse();
+    let environment: BTreeMap<_, _> = env::vars()
+        .filter(|(key, _)| {
+            key.to_ascii_uppercase()
+                .starts_with(&format!("{CONFIG_ENV_PREFIX}__"))
+        })
+        .collect();
+    let config = ServerConfig::load(
+        &SectionSources::builder()
+            .env_prefix(CONFIG_ENV_PREFIX)
+            .json_file(args.config)
+            .dotenv_file(args.dotenv)
+            .environment(environment)
+            .build(),
+    )?;
+    ensure!(
+        !config.org.bootstrap,
+        "reference_host requires org.bootstrap = false"
+    );
+    let provider_url = config
+        .identity
+        .issuers
+        .first()
+        .context("reference_host requires identity.issuers[0]")?
+        .issuer
+        .clone();
+    let store = Arc::new(FakeHostedStore::new(provider_url));
+    let command = args.command.unwrap_or_default();
+    let _telemetry = if matches!(command, ServerCommand::Serve) {
+        Some(init(
+            &ServiceInfo::builder()
+                .name("reference_host")
+                .version(env!("CARGO_PKG_VERSION"))
+                .environment("development")
+                .build(),
+            &config.telemetry,
+        )?)
+    } else {
+        None
+    };
+    Server::builder(config)
+        .command(command)
+        .mcp_server_name("reference_host")
+        .account_store(store.clone())
+        .caller_policy(Arc::new(RefCallerPolicy))
+        .routes(vec![ref_routes(store)])
+        .run()
+        .await
+}

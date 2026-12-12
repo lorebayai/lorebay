@@ -25,7 +25,7 @@ macro_rules! __identity_issuer {
             use ::tokio::task::JoinHandle;
             use ::typed_builder::TypedBuilder;
 
-            use super::store::{CredentialState, credential_routes};
+            use super::provider::{CredentialState, credential_routes};
 
             #[derive(Clone, Debug, TypedBuilder)]
             #[builder(field_defaults(setter(into)))]

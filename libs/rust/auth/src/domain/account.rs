@@ -4,9 +4,9 @@ use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, FixedOffset};
 use lorebay_core::{
     Caller, CliSignInEndReason, LibraryState, NewTenant, OperationWriteRecord, Person,
-    PersonDetails, RecordRef, Refs, TenantDetails, TenantKind, TenantSlug, Write, WriteOperation,
-    WriteScope, add_person, add_person_as, create_tenant, lock_tenant_for_person_change,
-    people_in_tenant, person_by_id, remove_person,
+    PersonDetails, PersonError, RecordRef, Refs, TenantDetails, TenantKind, TenantSlug, Write,
+    WriteOperation, WriteScope, add_person, add_person_as, add_person_for, create_tenant,
+    lock_tenant_for_person_change, people_in_tenant, person_by_id, remove_person,
 };
 use lorebay_database::Database;
 use lorebay_types::{Clock, unix_millis};
@@ -113,7 +113,7 @@ pub(crate) struct OrgJoin<'a> {
     pub(crate) person_id: Uuid,
     pub(crate) details: PersonDetails,
     pub(crate) new_link_role: OrgRole,
-    /// Authorizes the add as this caller, who must identify the join's org and person.
+    /// Authorizes the add as this actor in the join's org; the enclosing operation checks their permission.
     #[builder(default = None)]
     pub(crate) caller: Option<&'a Caller>,
     pub(crate) has_link: bool,
@@ -164,18 +164,25 @@ pub(crate) fn account_scoped_record(
 }
 
 /// Adds and links the account's person in the org under the locks held by the caller.
-pub(crate) async fn add_linked_person(write: &mut Write<'_>, join: &OrgJoin<'_>) -> Result<Person> {
+pub(crate) async fn add_linked_person(
+    write: &mut Write<'_>,
+    join: &OrgJoin<'_>,
+) -> Result<Person, PersonError> {
     let details = join.details.clone();
     let person = if let Some(caller) = join.caller {
         if caller.tenant_kind != TenantKind::Org
             || require_stored_id(&caller.tenant_id)? != require_stored_id(join.tenant_id)?
-            || require_stored_id(caller.person_id())? != join.person_id
         {
-            return Err(anyhow::anyhow!(
-                "The caller must match the join's org and person"
-            ));
+            return Err(PersonError::Internal(anyhow::anyhow!(
+                "The caller must match the join's org"
+            )));
         }
-        add_person_as(write, caller, details).await?
+        let target_id = join.person_id.to_string();
+        if caller.person_id() == target_id {
+            add_person_as(write, caller, details).await?
+        } else {
+            add_person_for(write, caller, &target_id, details).await?
+        }
     } else {
         add_person(
             write,

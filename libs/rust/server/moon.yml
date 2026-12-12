@@ -20,16 +20,31 @@ dependsOn:
   - "lorebay-types"
   - "lorebay-web-api"
 
+fileGroups:
+  examples:
+    - "examples/**/*"
+  rust:
+    - "examples/**/*"
+
 tasks:
   format:
     inputs:
       - project: "lorebay-core"
         filter: ["tests/api/helpers/sqlite_busy.rs"]
   build:
+    inputs: ["@group(examples)"]
     args: ["--features", "entity-generation"]
+  build-reference-host:
+    command: "cargo build --locked --example reference_host"
+    inputs:
+      - "@group(rust)"
+      - "@group(examples)"
+      - project: "^"
+        filter: ["src/**/*", "Cargo.toml"]
   lint:
     command: "cargo clippy --all-targets --locked --features entity-generation -- -D warnings"
     inputs:
+      - "@group(examples)"
       - project: "lorebay-core"
         filter: ["tests/api/helpers/sqlite_busy.rs"]
     options:
@@ -37,14 +52,17 @@ tasks:
   test:
     args: ["--features", "entity-generation"]
   integration:
+    deps: ["~:build-reference-host"]
     env:
       LOREBAY_TEST_DATABASE: sqlite
     inputs:
+      - "@group(examples)"
       - project: "lorebay-core"
         filter: ["tests/api/helpers/sqlite_busy.rs"]
     options:
       cache: false
   integration-postgres:
+    deps: ["~:build-reference-host"]
     command: "cargo test --test api --locked"
     env:
       LOREBAY_TEST_DATABASE: postgres
@@ -52,6 +70,7 @@ tasks:
     inputs:
       - "@group(rust)"
       - "@group(rust-tests)"
+      - "@group(examples)"
       - project: "^"
         filter: ["src/**/*", "Cargo.toml"]
       - project: "lorebay-core"

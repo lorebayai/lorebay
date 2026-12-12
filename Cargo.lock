@@ -3281,12 +3281,15 @@ name = "lorebay-server"
 version = "0.1.4"
 dependencies = [
  "anyhow",
+ "aws-lc-rs",
  "axum",
+ "chrono",
  "clap",
  "futures-util",
  "http-body",
  "hyper-rustls",
  "hyper-util",
+ "jsonwebtoken",
  "lorebay-audit",
  "lorebay-auth",
  "lorebay-config",
@@ -3305,6 +3308,7 @@ dependencies = [
  "lorebay-testkit",
  "lorebay-types",
  "lorebay-web-api",
+ "reqwest",
  "rustix",
  "sea-orm",
  "sea-orm-migration",
