@@ -537,8 +537,8 @@ that depends on a crate under `libs/rust/` can observe.
 - Task titles, results, checkpoints, keywords and state reasons; task,
   Knowledge, request, waiting-request and space-file filters; space names
   and summaries; agent file names, descriptions and the `text` field; and
-  person usernames, person names and tenant names reject NUL bytes before database
-  operations. The Web API returns `422 validation.failed`; MCP returns
+  person usernames, person names and tenant names reject NUL bytes before
+  database operations. The Web API returns `422 validation.failed`; MCP returns
   `request.invalid_body` or `request.invalid_query`, keeping
   `task.reason_invalid` for state reasons. Invalid person names also return
   `422 validation.failed` through Auth instead of an internal error.
