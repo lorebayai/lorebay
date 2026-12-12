@@ -559,6 +559,11 @@ that depends on a crate under `libs/rust/` can observe.
 - Concurrent sign-in endings, OAuth authorization code exchanges, member
   removals, and credential cleanup serialize in parent-first lock order
   without Postgres deadlocks.
+- Knowledge summaries and content containing NUL bytes answer
+  `422 validation.failed` over the Web API and `request.invalid_body` over
+  MCP. Knowledge request decline reasons containing NUL bytes also answer
+  `422 validation.failed` over the Web API. These inputs no longer fail on
+  Postgres with `500 server.internal`.
 
 ### Library
 
@@ -574,6 +579,11 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** Server removes `previews` and `rich_previews` release entries;
   configuration cannot enable them. The five preview operations and nine
   public preview paths answer 501; public preview problems omit `exit_code`.
+- **Breaking:** Core `NewKnowledgeEntry::new` and `KnowledgeChanges::new`
+  return `KnowledgeInputError::NulByte` for summaries or content containing
+  NUL bytes. `PersonRequestRejection::new` returns
+  `PersonRequestError::InvalidReason` for decline reasons containing NUL
+  bytes. These checks run in the constructors before any database operation.
 - **Breaking:** Core and Web API separate Knowledge `path` from display `name`
   and reject entry and folder path conflicts on create and move. `PATCH` edits
   only display name, summary and content while `POST .../move` changes path;
