@@ -25,7 +25,7 @@ export interface Person {
   readonly password: string;
 }
 
-/** An org no other journey uses, with people who can sign in to it. */
+/** An org with people who can sign in to it and whom no other journey uses. */
 export interface Org {
   /** The org's namespace, which its MCP address ends in. */
   readonly slug: string;
@@ -45,6 +45,6 @@ export interface Target {
   /** Capabilities the server must publish; the run fails when discovery lacks one. */
   readonly expected: readonly Capability[];
   readonly facts: Facts;
-  /** Makes an org no other journey uses, with `people` people who can sign in. */
+  /** Gives an org with `people` people who can sign in and whom no other journey uses. */
   makeOrg(people: number): Promise<Org>;
 }

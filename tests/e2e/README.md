@@ -5,8 +5,10 @@ only through a `Target`, which holds what discovery can't say: the surface
 bases, the CLI under test, the trusted authority, the mailbox, the
 capabilities the server must publish, its timers, and a way to make an org.
 A host's own suite builds its config with `coreConfig` and writes its
-journeys with this package's `test`. The package also holds the story sweep,
-which opens every story of both Storybooks in Chromium.
+journeys with this package's `test`. The `lorebayd` target starts this
+checkout's `lorebayd` and `@lorebay/app` for a run, with people from a
+generated users file. The package also holds the story sweep, which opens
+every story of both Storybooks in Chromium.
 
 ## Usage
 
@@ -16,11 +18,48 @@ Run from the repository root:
 moon run tests/e2e:format tests/e2e:lint tests/e2e:typecheck
 ```
 
-The story sweep builds both Storybooks, then opens every story in
-Playwright's Chromium, installed once:
+The journeys and the story sweep run in Playwright's Chromium, installed
+once:
 
 ```bash
 pnpm --filter @lorebay/e2e exec playwright install chromium
+```
+
+The journeys build `lorebayd`, the CLI and `@lorebay/app` and start the
+server and the app on loopback. Keep `CARGO_TARGET_DIR` unset so they use the
+build outputs in the checkout's `target/debug`.
+
+Run on SQLite with `DATABASE_URL` unset.
+
+```bash
+env -u DATABASE_URL moon run tests/e2e:journeys
+```
+
+Run on a disposable Postgres 18 container with Bash.
+
+```bash
+(
+  cid=$(docker run -d --rm -e POSTGRES_PASSWORD=journeys \
+    -p 127.0.0.1::5432 postgres:18) || exit $?
+  [[ -n $cid ]] || exit 1
+  trap 'docker stop "$cid" >/dev/null || true' EXIT
+
+  timeout 60 sh -c 'until docker exec "$1" pg_isready -q -h 127.0.0.1; do sleep 1; done' \
+    sh "$cid" || exit $?
+  binding=$(docker port "$cid" 5432/tcp) || exit $?
+  port=${binding#127.0.0.1:}
+  if [[ $binding != 127.0.0.1:* || ! $port =~ ^[1-9][0-9]{0,4}$ ]] || (( port > 65535 )); then
+    printf 'Expected a mapped Postgres port on 127.0.0.1.\n' >&2
+    exit 1
+  fi
+
+  DATABASE_URL="postgres://postgres:journeys@127.0.0.1:$port/postgres" moon run tests/e2e:journeys
+)
+```
+
+The story sweep builds both Storybooks, then opens every story:
+
+```bash
 moon run tests/e2e:story-sweep
 ```
 
@@ -29,6 +68,13 @@ Rerun only the stories that failed, from `tests/e2e`:
 ```bash
 pnpm exec playwright test --config stories.config.ts --last-failed
 ```
+
+## Configuration
+
+| Variable | Default | Values |
+| --- | --- | --- |
+| `LOREBAY_E2E_PORT` | `47180` | The first of four consecutive loopback ports the journeys' server and app take |
+| `DATABASE_URL` | SQLite in the run's folder | A disposable, empty Postgres 18 database. The journeys' server writes to it at startup. |
 
 ## Invariants
 
