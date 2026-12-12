@@ -1,5 +1,6 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use lorebay_core::{Allowance, Refusal, RefusalKind};
 use serde_json::{Value, json};
@@ -38,12 +39,50 @@ async fn named_agents_follow_host_policy_and_all_required_approvals() {
         space["slug"].as_str().unwrap()
     );
     let prompt = json_call(internal, ("GET", &path), &alice, Value::Null, 200).await;
+    tool_timeouts(addresses, &alice, &prompt, &policy).await;
     refused_continuations(addresses, &alice, &prompt, &policy).await;
     refused_second_agent(addresses, &alice, &prompt, &policy).await;
     required_approvals(addresses, &alice, &prompt, &policy).await;
     serving.abort();
     let _ = serving.await;
     fixture.close().await;
+}
+
+async fn tool_timeouts(
+    addresses: (SocketAddr, SocketAddr),
+    person: &str,
+    prompt: &Value,
+    policy: &TestCallerPolicy,
+) {
+    let token = connection(addresses, person, prompt, "Timeout tool").await;
+    let joined = join(addresses.0, &token, prompt, "Timeout worker", 200).await;
+    policy.slow_agent_write.store(true, Ordering::SeqCst);
+    let mut responses = Vec::new();
+    for (name, arguments) in [
+        (
+            "join_space",
+            json!({"name":"Timeout worker","code":prompt["join_code"]}),
+        ),
+        (
+            "get_session_start",
+            json!({"agent_id":joined["agent"]["id"],"session_id":"timeout-session"}),
+        ),
+    ] {
+        let payload = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}}).to_string();
+        let response = mounted_request(addresses.0, ("POST", "/mcp/team", Some(&token),
+            "Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\nMcp-Protocol-Version: 2025-03-26\r\nMcp-Method: tools/call\r\n", &payload)).await;
+        responses.push((name, response));
+    }
+    policy.slow_agent_write.store(false, Ordering::SeqCst);
+    assert!(
+        responses
+            .iter()
+            .all(|(_, response)| response.starts_with("HTTP/1.1 503 ")),
+        "{responses:?}"
+    );
+    for (_, response) in responses {
+        assert_eq!(mounted_body(&response, 503)["code"], "server.timeout");
+    }
 }
 
 async fn refused_continuations(
