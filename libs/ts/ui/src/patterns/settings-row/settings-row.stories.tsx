@@ -164,13 +164,8 @@ export const Profile: Story = {
       <SettingsRow
         variant="profile"
         label="Username"
-        value={
-          <>
-            lorebay.example.com/elena
-            <br />
-            Available to change
-          </>
-        }
+        value="lorebay.example.com/elena"
+        hint="Old links stop working once it changes, and someone else can take the old username only once the change finishes. Your tokens, webhooks, and agents at the new address keep working."
         action={<Button variant="ghost">Edit</Button>}
       />
       <SettingsRow
