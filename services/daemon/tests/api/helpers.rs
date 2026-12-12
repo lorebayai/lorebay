@@ -87,6 +87,6 @@ mod database;
 mod files;
 mod fixtures;
 mod mcp;
-mod server;
+pub mod server;
 mod sign_in;
 mod worker_events;

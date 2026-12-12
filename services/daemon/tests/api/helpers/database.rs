@@ -5,6 +5,7 @@ use std::path::Path;
 use std::thread;
 
 use lorebay_testkit::database::{PostgresDatabase, postgres};
+use lorebay_testkit::start::DbBackend;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
 use tempfile::TempDir;
@@ -18,6 +19,7 @@ pub struct Directory {
     directory: TempDir,
     listener: TcpListener,
     postgres: Option<PostgresDatabase>,
+    prepared: bool,
 }
 
 impl From<TempDir> for Directory {
@@ -26,6 +28,7 @@ impl From<TempDir> for Directory {
             directory,
             listener: TcpListener::bind("127.0.0.1:0").unwrap(),
             postgres: None,
+            prepared: false,
         }
     }
 }
@@ -39,6 +42,15 @@ impl Deref for Directory {
 }
 
 impl Directory {
+    pub async fn with_backend(backend: DbBackend) -> Self {
+        let mut directory = Self::from(TempDir::new().unwrap());
+        if matches!(backend, DbBackend::Postgres) {
+            directory.postgres = Some(postgres().await.unwrap());
+        }
+        directory.prepared = true;
+        directory
+    }
+
     pub fn listener(&self) -> TcpListener {
         self.listener.try_clone().unwrap()
     }
@@ -52,10 +64,13 @@ impl Directory {
     }
 
     pub async fn prepare(mut self) -> Self {
-        if self.postgres.is_none() && env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres")
+        if !self.prepared
+            && self.postgres.is_none()
+            && env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres")
         {
             self.postgres = Some(postgres().await.unwrap());
         }
+        self.prepared = true;
         self
     }
 

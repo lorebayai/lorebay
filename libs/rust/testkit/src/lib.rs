@@ -5,4 +5,8 @@ pub mod object_store;
 
 mod conformance;
 mod container;
-mod fixture;
+pub mod fixture;
+pub mod start;
+
+#[doc(hidden)]
+pub mod sweep;

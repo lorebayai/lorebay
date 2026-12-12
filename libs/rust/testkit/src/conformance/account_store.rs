@@ -720,6 +720,7 @@ macro_rules! __account_hosted_scenarios {
             org: Uuid,
         ) -> Result<()> {
             let roster = driver.people_view(org).await?;
+            check_setup_link_scope(driver, session, org).await?;
             let link = create_setup_link(
                 driver.state(),
                 NewSetupLink::builder()
@@ -764,6 +765,20 @@ macro_rules! __account_hosted_scenarios {
                 .assert_problem(refused, StatusCode::CONFLICT, "tenant.personal_namespace")
                 .await?;
             assert_eq!(driver.people_view(org).await?, roster);
+            Ok(())
+        }
+
+        async fn check_setup_link_scope(driver: &Scenario<'_>, session: &SessionToken, org: Uuid) -> Result<()> {
+            let other = Uuid::now_v7();
+            driver.create_org(other, "other-sweep-org").await?;
+            let link = driver.create_link(org, Some("alice@example.com")).await?;
+            let code = link.code.as_ref().context("live link code")?;
+            let before = driver.read_link(code).await?;
+            let refused = driver.accept_link(session, "other-sweep-org",
+                json!({"setup_link":link.id, "revision":link.revision, "code":code.expose()})).await?;
+            driver.assert_problem(refused, StatusCode::NOT_FOUND, "not_found.generic").await?;
+            assert!(driver.people_in(&other.to_string()).await?.is_empty());
+            assert_eq!(driver.read_link(code).await?, before);
             Ok(())
         }
 
@@ -1069,6 +1084,8 @@ macro_rules! __identity_scenario_support {
                         value["exit_code"],
                         if status == StatusCode::UNAUTHORIZED {
                             EXIT_AUTHENTICATION
+                        } else if status == StatusCode::NOT_FOUND {
+                            EXIT_NOT_FOUND
                         } else {
                             EXIT_FAILURE
                         }
@@ -1123,6 +1140,7 @@ macro_rules! __identity_scenario_support {
             const MAX_RESPONSE_BODY_BYTES: usize = 65_536;
             const EXIT_AUTHENTICATION: u8 = 3;
             const EXIT_FAILURE: u8 = 1;
+            const EXIT_NOT_FOUND: u8 = 4;
 
             #[derive(Clone, Debug, Default, TypedBuilder)]
             #[builder(field_defaults(setter(into)))]

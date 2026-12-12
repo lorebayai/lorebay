@@ -5,12 +5,13 @@ use std::time::{Duration, SystemTime};
 
 use futures_util::TryStreamExt;
 use lorebay_core::{
-    AgentFileError, AgentFileStore, ByteRange, CallTarget, CreatedTask, FileAt, FileStreams,
-    LibraryState, NewSpace, PART_MIN_SIZE, PART_SIZE_LIMIT, PageOptions, STORE_SIZE_LIMIT,
-    SpaceFileFilters, StartedAgentFile, StorePart, StoreReport, TargetKind, TenantDetails,
-    TenantKind, WriteOperation, authorize_repeat, change_tenant, create_space, create_task,
-    delete_agent_file, delete_task, delete_tenant, list_space_files, put_agent_file_part,
-    read_space_file, read_started_agent_file, read_task, report_agent_file, tenants_by_id,
+    AgentFileError, AgentFileStore, ByteRange, CallTarget, Caller, CreatedTask, FileAt,
+    FileStreams, LibraryState, NewSpace, PART_MIN_SIZE, PART_SIZE_LIMIT, PageOptions,
+    STORE_SIZE_LIMIT, SpaceFileFilters, StartedAgentFile, StorePart, StoreReport, TargetKind,
+    TenantDetails, TenantKind, WriteOperation, authorize_repeat, change_tenant, create_space,
+    create_task, delete_agent_file, delete_task, delete_tenant, list_space_files,
+    put_agent_file_part, read_space_file, read_started_agent_file, read_task, report_agent_file,
+    tenants_by_id,
 };
 use lorebay_jobs::{InProcessLeases, Job, JobRunner, ProcessRole, RunnerSettings};
 use lorebay_storage::{
@@ -328,6 +329,7 @@ async fn abandoned_stores_end_and_release_their_reservation() {
             .unwrap();
         super::helpers::wait_until_after(first.expires_at - 24 * 3600 * 1000 + 5).await;
         let second = start(store, &state, &task, 100).await.unwrap();
+        let (other_agent, live) = other_tenant_store(store, &state).await;
         let clock = Arc::new(FixedClock(
             SystemTime::UNIX_EPOCH + Duration::from_millis(first.expires_at as u64 + 1),
         ));
@@ -345,6 +347,7 @@ async fn abandoned_stores_end_and_release_their_reservation() {
         .await
         .unwrap();
         runner.stop().await;
+        finish_other_tenant_store(store, &other_agent, &live).await;
         assert_abandoned(store, &state, &task, &first, &second).await;
         assert_eq!(
             *entitlements.settled.lock().unwrap(),
@@ -361,6 +364,57 @@ async fn abandoned_stores_end_and_release_their_reservation() {
         assert!(ended[0].caller.is_none());
     })
     .await;
+}
+
+async fn other_tenant_store(
+    store: &StoreFixture,
+    state: &LibraryState,
+) -> (Caller, AgentFileStore) {
+    let fixture = &store.fixture;
+    let other = super::isolation::other_tenant(fixture).await;
+    let mut other_agent = other.clone();
+    other_agent.agent_name = Some("other-agent".to_owned());
+    let other_task = new_task(&fixture.state, &other_agent, "Other live store").await;
+    let live = super::helpers::register(state, &store.streams, &other_agent, &other_task).await;
+    (other_agent, live)
+}
+
+async fn finish_other_tenant_store(store: &StoreFixture, caller: &Caller, file: &AgentFileStore) {
+    assert!(matches!(
+        read_started_agent_file(&store.fixture.state, caller, &file.id)
+            .await
+            .unwrap(),
+        StartedAgentFile::Open(_)
+    ));
+    put_agent_file_part(
+        &store.fixture.state,
+        &store.streams,
+        caller,
+        StorePart {
+            at: FileAt {
+                space: SPACE,
+                file: &file.id,
+            },
+            store: &file.id,
+            offset: 0,
+        },
+        body(b"result".to_vec()),
+    )
+    .await
+    .unwrap();
+    let completed = report_agent_file(
+        &store.fixture.state,
+        &store.streams,
+        caller,
+        StoreReport {
+            at: None,
+            store: &file.id,
+            sent: 6,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(completed.agent_file.id, file.id);
 }
 
 async fn run_jobs(

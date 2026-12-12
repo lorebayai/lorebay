@@ -33,6 +33,10 @@ use super::{
     Directory, STARTUP_TIMEOUT, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, api, namespace_path,
 };
 
+mod start;
+
+pub use start::start;
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct Settings {
