@@ -1,0 +1,241 @@
+use anyhow::{Context, Result, ensure};
+use reqwest::{Method, StatusCode};
+use serde_json::{Value, json};
+
+use crate::{OrgHandle, RunningServer, TokenHandle};
+
+use super::routes::{Target, problem, successful_tool};
+use super::{Ledger, text};
+
+pub const TOOLS: &[&str] = &[
+    "add_checkpoint",
+    "claim_task",
+    "create_request",
+    "create_task",
+    "get_file_url",
+    "get_request",
+    "get_task",
+    "list_knowledge",
+    "list_requests",
+    "list_spaces",
+    "list_tasks",
+    "read_knowledge",
+    "release_task",
+    "revise_request",
+    "update_task",
+    "upload_file",
+];
+
+pub async fn rpc(
+    server: &RunningServer,
+    namespace: &OrgHandle,
+    token: &TokenHandle,
+    method: &str,
+    params: Value,
+) -> Result<Value> {
+    let mut params = params;
+    params["_meta"] = json!({
+        "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+        "io.modelcontextprotocol/clientInfo":{"name":"isolation-sweep", "version":"1"},
+        "io.modelcontextprotocol/clientCapabilities":{}
+    });
+    let mut request = server
+        .client
+        .post(format!("{}/{}", server.mcp, namespace.slug))
+        .bearer_auth(&token.bearer)
+        .header("accept", "application/json, text/event-stream")
+        .header("mcp-protocol-version", "2026-07-28")
+        .header("mcp-method", method);
+    if let Some(name) = params["name"].as_str() {
+        request = request.header("mcp-name", name);
+    }
+    let response = request
+        .json(&json!({"jsonrpc":"2.0", "id":1, "method":method, "params":params}))
+        .send()
+        .await?;
+    let status = response.status();
+    let body: Value = response.json().await?;
+    ensure!(status.is_success(), "MCP {method}: {status} {body}");
+    ensure!(body.get("error").is_none(), "MCP {method}: {body}");
+    Ok(body["result"].clone())
+}
+
+pub async fn tool(
+    server: &RunningServer,
+    namespace: &OrgHandle,
+    token: &TokenHandle,
+    name: &str,
+    arguments: Value,
+) -> Result<Value> {
+    successful_tool(
+        rpc(
+            server,
+            namespace,
+            token,
+            "tools/call",
+            json!({"name":name, "arguments":arguments}),
+        )
+        .await?,
+    )
+}
+
+/// Invokes foreign resource IDs on the caller's own authenticated transport.
+/// A transport refusal alone does not count as a tool isolation proof.
+pub async fn tools(
+    server: &RunningServer,
+    target: &Target,
+    (namespace, space): (&OrgHandle, &str),
+    outsider: &TokenHandle,
+    ledger: &mut Ledger,
+) -> Result<()> {
+    let before = target.snapshot(server).await?;
+    for name in TOOLS {
+        let result = rpc(
+            server,
+            namespace,
+            outsider,
+            "tools/call",
+            json!({"name":name, "arguments":arguments(name, target)}),
+        )
+        .await?;
+        check_tool_result(name, target, &result)?;
+        ledger.insert(format!("tool {name}"));
+    }
+    foreign_stores(server, target, (namespace, space), outsider, ledger).await?;
+    let path = format!(
+        "/v1/namespaces/{}/spaces/{}/files/{}/upload?store={}&offset=0",
+        target.namespace.slug,
+        text(&target.space, "slug")?,
+        text(&target.store, "id")?,
+        text(&target.store, "id")?
+    );
+    let live = server
+        .request(Method::POST, &path, Some(&target.agent))
+        .header("content-type", "application/octet-stream")
+        .body(Vec::new())
+        .send()
+        .await?;
+    ensure!(
+        live.status() == StatusCode::OK && live.json::<Value>().await?["received"] == 0,
+        "owner store progress changed"
+    );
+    ensure!(
+        target.snapshot(server).await? == before,
+        "foreign tools changed target state"
+    );
+    Ok(())
+}
+
+pub async fn complete(
+    server: &RunningServer,
+    namespace: &OrgHandle,
+    token: &TokenHandle,
+    ledger: &Ledger,
+) -> Result<()> {
+    let listed = rpc(server, namespace, token, "tools/list", json!({})).await?;
+    for tool in listed["tools"].as_array().context("MCP tools/list")? {
+        let name = text(tool, "name")?;
+        ensure!(
+            ledger.contains(&format!("tool {name}")),
+            "unexecuted MCP tool: {name}"
+        );
+    }
+    Ok(())
+}
+
+fn arguments(name: &str, target: &Target) -> Value {
+    match name {
+        "list_spaces" => json!({}),
+        "create_task" => json!({"space_id":target.space["id"], "title":"foreign write"}),
+        "list_tasks" | "list_knowledge" | "list_requests" => json!({"space_id":target.space["id"]}),
+        "update_task" => json!({"task_id":target.task["task_id"], "title":"foreign write"}),
+        "add_checkpoint" => {
+            json!({"task_id":target.task["task_id"], "content":"foreign checkpoint"})
+        }
+        "read_knowledge" => json!({"entry_id":target.entry["id"]}),
+        "get_file_url" => json!({"file_id":target.file["id"]}),
+        "create_request" => json!({"task_id":target.task["task_id"], "action":"create",
+            "path":"foreign.md", "summary":"foreign proposal", "content":"foreign proposal"}),
+        "get_request" => json!({"request_id":target.request["id"]}),
+        "revise_request" => json!({"request_id":target.request["id"],
+            "proposal_id":target.request["proposals"][0]["id"], "content":"foreign revision"}),
+        "upload_file" => json!({"task_id":target.task["task_id"], "name":"foreign.txt",
+            "description":"foreign file", "size":1, "content":"x", "encoding":"utf-8"}),
+        _ => json!({"task_id":target.task["task_id"]}),
+    }
+}
+
+fn check_tool_result(name: &str, target: &Target, result: &Value) -> Result<()> {
+    if name == "list_spaces" {
+        ensure!(result["isError"] == false, "own space list: {result}");
+        let rows = result["structuredContent"]["data"]
+            .as_array()
+            .context("space list")?;
+        ensure!(
+            rows.iter().all(|row| row["id"] != target.space["id"]),
+            "foreign space listed"
+        );
+    } else {
+        ensure!(
+            result["isError"] == true,
+            "foreign {name} succeeded: {result}"
+        );
+        let code = result["structuredContent"]["code"]
+            .as_str()
+            .context("tool error code")?;
+        ensure!(
+            [
+                "space.not_found",
+                "task.not_found",
+                "knowledge.not_found",
+                "agent_file.not_found",
+                "request.not_found",
+                "person_request.not_found"
+            ]
+            .contains(&code),
+            "foreign {name}: {result}"
+        );
+        ensure!(
+            !result.to_string().contains("tenant-private-marker"),
+            "private tool content leaked"
+        );
+    }
+    Ok(())
+}
+
+async fn foreign_stores(
+    server: &RunningServer,
+    target: &Target,
+    (namespace, space): (&OrgHandle, &str),
+    outsider: &TokenHandle,
+    ledger: &mut Ledger,
+) -> Result<()> {
+    let result = rpc(
+        server,
+        namespace,
+        outsider,
+        "tools/call",
+        json!({"name":"upload_file",
+        "arguments":{"store_id":target.store["id"], "sent":6}}),
+    )
+    .await?;
+    ensure!(
+        result["isError"] == true && result["structuredContent"]["code"] == "agent_file.not_found",
+        "foreign completion: {result}"
+    );
+    ledger.insert("case complete_foreign_store".to_owned());
+    let id = text(&target.store, "id")?;
+    let path = format!(
+        "/v1/namespaces/{}/spaces/{space}/files/{id}/upload?store={id}&offset=0",
+        namespace.slug
+    );
+    let response = server
+        .request(Method::POST, &path, Some(outsider))
+        .header("content-type", "application/octet-stream")
+        .body(b"1234567".to_vec())
+        .send()
+        .await?;
+    problem(response, StatusCode::NOT_FOUND, "not_found.generic").await?;
+    ledger.insert("case refuse_foreign_store".to_owned());
+    Ok(())
+}

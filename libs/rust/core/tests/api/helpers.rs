@@ -638,6 +638,42 @@ pub async fn finish_registration(
     file
 }
 
+pub async fn complete_registered_file(
+    state: &LibraryState,
+    streams: &FileStreams,
+    caller: &Caller,
+    file: &AgentFileStore,
+) -> AgentFileCompleted {
+    put_agent_file_part(
+        state,
+        streams,
+        caller,
+        StorePart {
+            at: FileAt {
+                space: SPACE,
+                file: &file.id,
+            },
+            store: &file.id,
+            offset: 0,
+        },
+        super::agent_file_stores::support::body(b"result".to_vec()),
+    )
+    .await
+    .unwrap();
+    report_agent_file(
+        state,
+        streams,
+        caller,
+        StoreReport {
+            at: None,
+            store: &file.id,
+            sent: 6,
+        },
+    )
+    .await
+    .unwrap()
+}
+
 pub async fn complete(
     state: &LibraryState,
     streams: &FileStreams,

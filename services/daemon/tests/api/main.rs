@@ -17,6 +17,7 @@ mod pool_timeout;
 mod postgres_writes;
 mod space_members;
 mod spaces;
+mod sweep;
 mod tasks;
 mod users;
 mod web_api;

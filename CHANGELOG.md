@@ -589,6 +589,9 @@ that depends on a crate under `libs/rust/` can observe.
   require a namespace slug on confirmation when several are available.
   Account-scoped person routes work without an org link; browser callers
   fall back to their Personal namespace when outside the bootstrap org.
+- `lorebay-testkit` adds host-neutral executable start contracts,
+  runtime two-tenant fixtures, host route/tool cases and an isolation-sweep
+  macro with dynamic route/tool completeness and exhaustive write matching.
 - **Breaking:** `lorebay-core` exports `VENDORS`, `VendorSpec`, `VendorMark`,
   `VendorStrength` and `derive_vendor_mark`; Auth's unfrozen `agent_sign_in`
   and `oauth_code` create schemas add tool/vendor snapshot and `posts_source`
