@@ -29,7 +29,7 @@ use url::Url;
 
 use crate::delivery::{delivery_when, email_consumer};
 use crate::helpers::{
-    CapturingNotifier, InboxHarness, TestClock, TestDatabase, run_worker, worker_settings,
+    CapturingNotifier, InboxHarness, TestClock, TestDatabase, run_worker, until, worker_settings,
 };
 use crate::inbox::inbox_query;
 use crate::pipeline::{Directory, commit_part};
@@ -165,6 +165,10 @@ pub(super) async fn check(db: &TestDatabase) -> Result<()> {
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one Auth join, committed-event visibility and rename setup flow"
+)]
 async fn produced_sign_in(db: &TestDatabase) -> Result<(InboxHarness, Event, Value, String)> {
     let harness = InboxHarness::new(db).await?;
     let space = harness.space("alice").await?;
@@ -192,13 +196,17 @@ async fn produced_sign_in(db: &TestDatabase) -> Result<(InboxHarness, Event, Val
         None,
     )
     .await?;
-    let event = read_events(db.database.connection(), Position::default(), 1000)
-        .await?
-        .into_iter()
-        .find(|event| {
-            event.tenant_id == Some(harness.tenant) && event.kind == "agent_sign_in.created"
-        })
-        .context("Auth produced sign-in notice")?;
+    let event = until(async || {
+        Ok(
+            read_events(db.database.connection(), Position::default(), 1000)
+                .await?
+                .into_iter()
+                .find(|event| {
+                    event.tenant_id == Some(harness.tenant) && event.kind == "agent_sign_in.created"
+                }),
+        )
+    })
+    .await?;
     assert_eq!(event.recipients, [harness.person]);
     assert_eq!(
         event
@@ -263,17 +271,19 @@ async fn produced_removal(harness: &InboxHarness, first: &Event) -> Result<Event
         true,
     )
     .await?;
-    let event = read_events(
-        harness.auth.database.connection(),
-        Position::default(),
-        1000,
-    )
-    .await?
-    .into_iter()
-    .find(|event| {
-        event.tenant_id == Some(harness.tenant) && event.kind == "agent.removed_from_space"
+    let event = until(async || {
+        Ok(read_events(
+            harness.auth.database.connection(),
+            Position::default(),
+            1000,
+        )
+        .await?
+        .into_iter()
+        .find(|event| {
+            event.tenant_id == Some(harness.tenant) && event.kind == "agent.removed_from_space"
+        }))
     })
-    .context("Core removal event")?;
+    .await?;
     let facts = moment_facts(
         harness.auth.database.connection(),
         &FactsReader::Audit {
@@ -372,24 +382,37 @@ async fn produce_lifecycle(
     clock.set(at + TimeDelta::seconds(20));
     clean().await?;
     clean().await?;
-    let events = read_events(
-        harness.auth.database.connection(),
-        Position::default(),
-        1000,
-    )
-    .await?
-    .into_iter()
-    .filter(|event| {
-        event.tenant_id == Some(harness.tenant)
-            && matches!(
-                event.kind.as_str(),
-                "agent_sign_in.created"
-                    | "agent_sign_in.unused"
-                    | "agent_sign_in.credential_reused"
-                    | "agent_sign_in.disconnected"
-            )
+    let zero: uuid::Uuid = zero.parse()?;
+    let events = until(async || {
+        let events = read_events(
+            harness.auth.database.connection(),
+            Position::default(),
+            1000,
+        )
+        .await?
+        .into_iter()
+        .filter(|event| {
+            event.tenant_id == Some(harness.tenant)
+                && matches!(
+                    event.kind.as_str(),
+                    "agent_sign_in.created"
+                        | "agent_sign_in.unused"
+                        | "agent_sign_in.credential_reused"
+                        | "agent_sign_in.disconnected"
+                )
+        })
+        .collect::<Vec<_>>();
+        let complete = events.iter().any(|event| {
+            event.kind == "agent_sign_in.disconnected"
+                && event
+                    .refs
+                    .record
+                    .as_ref()
+                    .is_some_and(|record| record.id == zero)
+        });
+        Ok(complete.then_some(events))
     })
-    .collect::<Vec<_>>();
+    .await?;
     assert_eq!(
         events
             .iter()
@@ -404,7 +427,6 @@ async fn produce_lifecycle(
             .count(),
         1
     );
-    let zero: uuid::Uuid = zero.parse()?;
     let ended = events
         .iter()
         .find(|event| {

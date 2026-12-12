@@ -11,7 +11,10 @@ that depends on a crate under `libs/rust/` can observe.
 - Named agents join spaces through HTTP or MCP using a current space code,
   with sponsor consent for additional agents or connections and durable
   lead/Host approvals. Session start selects a carried identity and reads
-  its currently supported work.
+  its currently supported work. Session keys allow at most 256 UTF-8 bytes;
+  each connection retains 128 bindings, evicting the oldest updated choice.
+  Agent departure also withdraws taskless space requests and releases their
+  reserved unpublished entries.
 - People can inspect retained connection history, rotate join codes and
   preview agent, connection or space-only removal. Browser sessions can
   approve or decline joins. Connection inactivity, security endings and

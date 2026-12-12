@@ -35,6 +35,22 @@ pub(super) async fn check(fixture: &Fixture) -> Result<()> {
             .await
         })
         .await?;
+    let taskless = state
+        .run_write(async |write| {
+            submit_person_request(
+                write,
+                &fixture.agent,
+                PersonRequestSource::Space(SPACE),
+                PersonRequestContent::Create(NewKnowledgeEntry::new(
+                    "pending-space-guide".into(),
+                    None,
+                    "Space summary".into(),
+                    "Space content".into(),
+                )?),
+            )
+            .await
+        })
+        .await?;
     let planned = held_plan(fixture).await?;
     let peer = fixture.agent_named(&fixture.person, "Other agent").await;
     let unrelated = new_work(fixture, &peer, SPACE, "Other agent work").await?;
@@ -59,7 +75,7 @@ pub(super) async fn check(fixture: &Fixture) -> Result<()> {
             preview.effects.planned_assignments,
             preview.effects.requests
         ),
-        (1, 2, 1, 1)
+        (1, 2, 1, 2)
     );
     assert_eq!(
         serde_json::to_value(fixture.read(&working).await.task)?,
@@ -86,22 +102,26 @@ pub(super) async fn check(fixture: &Fixture) -> Result<()> {
     assert_eq!(withdrawn.details.cause.as_deref(), Some("agent_removed"));
     assert!(withdrawn.details.waits_on.is_none());
     assert!(withdrawn.decided_at.is_some());
-    state
-        .run_write(async |write| {
-            create_knowledge_entry(
-                write,
-                &fixture.person,
-                SPACE,
-                NewKnowledgeEntry::new(
-                    "pending-guide".into(),
-                    None,
-                    "Reusable".into(),
-                    "Content".into(),
-                )?,
-            )
-            .await
-        })
-        .await?;
+    let (withdrawn, _) =
+        read_person_request_by_id(state, &fixture.person, &taskless.person_request.details.id)
+            .await?;
+    assert_eq!(withdrawn.details.status, PersonRequestStatus::Withdrawn);
+    assert_eq!(withdrawn.details.cause.as_deref(), Some("agent_removed"));
+    assert!(withdrawn.details.waits_on.is_none());
+    assert!(withdrawn.decided_at.is_some());
+    for path in ["pending-guide", "pending-space-guide"] {
+        state
+            .run_write(async |write| {
+                create_knowledge_entry(
+                    write,
+                    &fixture.person,
+                    SPACE,
+                    NewKnowledgeEntry::new(path.into(), None, "Reusable".into(), "Content".into())?,
+                )
+                .await
+            })
+            .await?;
+    }
     let planned = fixture.read(&planned).await.task;
     assert_eq!(planned.state, TaskState::Planned);
     assert!(planned.holder.is_none());

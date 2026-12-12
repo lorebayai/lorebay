@@ -377,6 +377,9 @@ pub(super) fn named_problem(error: NamedAgentError) -> AuthProblem {
         NamedAgentError::InvalidName(_) => {
             return field_problem("name", "invalid", error.to_string()).into();
         }
+        NamedAgentError::InvalidSession => {
+            return field_problem("session_id", "too_long", error.to_string()).into();
+        }
         NamedAgentError::NameTaken => ("agent.name_taken", 409, 1),
         NamedAgentError::NotFound => return not_found_problem().into(),
         NamedAgentError::OnlyOne => ("agent_sign_in.only_one", 409, 1),

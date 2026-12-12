@@ -280,7 +280,7 @@ pub(super) enum AgentSession {
     AgentSignInId,
     CreatedAt,
     Id,
-    SessionId,
+    SessionKey,
     Table,
     TenantId,
     UpdatedAt,

@@ -12,7 +12,7 @@ use uuid::Uuid;
 use super::account_deletion::refuse_deleted_account;
 use super::token::{Claims, TokenKind};
 use crate::domain::stored::{require_stored_id, stored_id, stored_time, wire_time};
-use crate::entity::account_person;
+use crate::entity::{account_person, agent_sign_in};
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::{account::AccountRepository, account_person::AccountPersonRepository};
 
@@ -181,6 +181,11 @@ pub(crate) async fn verify_agent(
         .await?
         .filter(|sign_in| sign_in.account_id == account_id)
         .ok_or(AccessError::Unauthorized)?;
+    let now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
+    check_agent_credential(&discovered, now)?;
+    if !account_has_active_person(&transaction, account_id, discovered.tenant_id).await? {
+        return Err(AccessError::Unauthorized);
+    }
     let tenant_id = discovered.tenant_id.to_string();
     lock_account_link(&transaction, account_id, &tenant_id).await?;
     let sign_in = AgentSignInRepository::builder()
@@ -190,12 +195,7 @@ pub(crate) async fn verify_agent(
         .await?
         .ok_or(AccessError::Unauthorized)?;
     let now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
-    if let Some(reason) = sign_in.end_reason.clone() {
-        return Err(AccessError::AgentEnded(reason));
-    }
-    if wire_time(sign_in.refresh_expires_at) <= now {
-        return Err(AccessError::Unauthorized);
-    }
+    check_agent_credential(&sign_in, now)?;
     AgentSignInRepository::builder()
         .connection(&transaction)
         .build()
@@ -220,6 +220,16 @@ pub(crate) async fn verify_agent(
         .agent_sign_in_id(sign_in.id.to_string())
         .agent(None)
         .build())
+}
+
+fn check_agent_credential(sign_in: &agent_sign_in::Model, now: i64) -> Result<(), AccessError> {
+    if let Some(reason) = sign_in.end_reason.clone() {
+        return Err(AccessError::AgentEnded(reason));
+    }
+    if wire_time(sign_in.refresh_expires_at) <= now {
+        return Err(AccessError::Unauthorized);
+    }
+    Ok(())
 }
 
 pub(super) async fn lock_account_link(

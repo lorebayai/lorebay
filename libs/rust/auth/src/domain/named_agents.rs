@@ -18,7 +18,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::access::{AgentCaller, active_linked_person, lock_agent_graph};
+use super::access::{AccessError, AgentCaller, active_linked_person, lock_agent_graph};
 use super::agent_ending::AgentEnding;
 use super::authorization::validate_agent_name;
 use super::caller::VerifiedCaller;
@@ -46,6 +46,8 @@ pub enum NamedAgentError {
     Internal(#[from] anyhow::Error),
     #[error("{0}")]
     InvalidName(String),
+    #[error("A session key must be at most 256 UTF-8 bytes.")]
+    InvalidSession,
     #[error(transparent)]
     Membership(#[from] lorebay_core::AgentMembershipError),
     #[error(
@@ -60,6 +62,15 @@ pub enum NamedAgentError {
     SponsorRequired,
     #[error("The tool's vendor does not match this agent's vendor.")]
     VendorMismatch,
+}
+
+impl From<AccessError> for NamedAgentError {
+    fn from(error: AccessError) -> Self {
+        match error {
+            AccessError::Tenant(lorebay_core::TenantError::NotFound) => Self::NotFound,
+            other => Self::Internal(other.into()),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -110,7 +121,7 @@ impl NamedAgentError {
                 IdempotencyError::KeyReused => "idempotency.key_reused",
                 _ => "server.internal",
             },
-            Self::InvalidName(_) => "validation.failed",
+            Self::InvalidName(_) | Self::InvalidSession => "validation.failed",
             Self::Membership(error) => match error {
                 lorebay_core::AgentMembershipError::Caller(error) => error.code(),
                 lorebay_core::AgentMembershipError::InvalidCode => "space.join_code_invalid",
@@ -137,6 +148,7 @@ pub(crate) async fn selected_agent(
     agent_id: Option<&str>,
     session: Option<&str>,
 ) -> Result<Option<AgentIdentity>, NamedAgentError> {
+    validate_session_key(session)?;
     let transaction = database.begin().await?;
     let tenant = require_stored_id(tenant)?;
     let connection = require_stored_id(connection)?;
@@ -250,6 +262,7 @@ pub async fn bind_agent_session(
     agent_id: &str,
     session: Option<&str>,
 ) -> Result<AgentIdentity, NamedAgentError> {
+    validate_session_key(session)?;
     let transaction = state.database.begin_write().await?;
     let library_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
     let outcome = state
@@ -702,6 +715,13 @@ async fn replay_admission(
     }))
 }
 
+fn validate_session_key(session: Option<&str>) -> Result<(), NamedAgentError> {
+    if session.is_some_and(|key| key.len() > 256) {
+        return Err(NamedAgentError::InvalidSession);
+    }
+    Ok(())
+}
+
 async fn save_binding(
     transaction: &DatabaseTransaction,
     caller: &AgentCaller,
@@ -709,6 +729,7 @@ async fn save_binding(
     session: Option<&str>,
     now: i64,
 ) -> Result<(), NamedAgentError> {
+    validate_session_key(session)?;
     let tenant = require_stored_id(&caller.tenant_id)?;
     let connection = require_stored_id(&caller.agent_sign_in_id)?;
     let session = session.unwrap_or(&caller.agent_sign_in_id);
@@ -723,13 +744,15 @@ async fn save_binding(
         created_at: Set(existing
             .as_ref()
             .map_or(stored_time(now)?, |row| row.created_at)),
-        session_id: Set(session.into()),
+        session_key: Set(session.into()),
         agent_id: Set(agent.id),
         updated_at: Set(stored_time(now)?),
     };
     if existing.is_some() {
         repo.update(model).await?;
     } else {
+        // The held connection graph lock serializes eviction with other bindings.
+        repo.prune_for_new_binding(tenant, connection).await?;
         repo.insert(model).await?;
     }
     Ok(())
@@ -855,9 +878,7 @@ async fn locked_graph(
     caller: &AgentCaller,
 ) -> Result<Vec<agent_sign_in::Model>, NamedAgentError> {
     let account = require_stored_id(&caller.account_id)?;
-    let link = lock_agent_graph(transaction, account, &caller.tenant_id)
-        .await
-        .map_err(anyhow::Error::from)?;
+    let link = lock_agent_graph(transaction, account, &caller.tenant_id).await?;
     active_linked_person(transaction, &caller.tenant_id, link)
         .await
         .map_err(anyhow::Error::from)?
@@ -1603,9 +1624,7 @@ async fn locked_sponsor_graph(
     person: &str,
 ) -> Result<Vec<agent_sign_in::Model>, NamedAgentError> {
     let account = require_stored_id(account)?;
-    let link = lock_agent_graph(transaction, account, tenant)
-        .await
-        .map_err(anyhow::Error::from)?;
+    let link = lock_agent_graph(transaction, account, tenant).await?;
     active_linked_person(transaction, tenant, link)
         .await
         .map_err(anyhow::Error::from)?

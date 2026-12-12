@@ -398,6 +398,8 @@ async fn departure_rows(
         .pending_for_departure(
             &tasks.iter().map(|row| row.id).collect::<Vec<_>>(),
             &member_ids,
+            &[agent],
+            &spaces,
         )
         .await?;
     Ok(DepartureRows {
@@ -442,6 +444,8 @@ async fn lock_sponsor_work(
         .pending_for_departure(
             &tasks.iter().map(|row| row.id).collect::<Vec<_>>(),
             member_ids,
+            agents,
+            spaces,
         )
         .await?;
     PersonRequestRepository::builder()

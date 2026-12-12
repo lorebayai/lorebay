@@ -17,8 +17,8 @@ use lorebay_core::{
     get_space_join_prompt, list_waiting_requests, read_person_request_by_id, read_space,
     rotate_space_join_code,
 };
+use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
-use sea_orm::{ConnectionTrait, TransactionTrait};
 use serde_json::{Value, json};
 
 use super::helpers::{
@@ -355,6 +355,7 @@ async fn assert_multiple_agents(
             id
         );
     }
+    assert_binding_limits(auth, &caller, alpha, beta).await?;
     let foreign = uuid::Uuid::now_v7().to_string();
     assert_eq!(
         lorebay_auth::get_session_start(auth, &caller, Some(&foreign), Some("window-a"))
@@ -365,6 +366,56 @@ async fn assert_multiple_agents(
         "not_found.generic"
     );
 
+    Ok(())
+}
+
+async fn assert_binding_limits(
+    auth: &lorebay_auth::AuthState,
+    caller: &lorebay_core::Caller,
+    alpha: &str,
+    beta: &str,
+) -> Result<()> {
+    let mut auth = auth.clone();
+    let clock = Arc::new(super::helpers::SettableClock::default());
+    auth.clock = clock.clone();
+    let at = SystemTime::now();
+    for number in 0..128 {
+        clock.set(at + Duration::from_secs(number));
+        lorebay_auth::get_session_start(
+            &auth,
+            caller,
+            Some(alpha),
+            Some(&format!("slot-{number}")),
+        )
+        .await?;
+    }
+    clock.set(at + Duration::from_secs(128));
+    lorebay_auth::get_session_start(&auth, caller, Some(beta), Some("slot-0")).await?;
+    clock.set(at + Duration::from_secs(129));
+    lorebay_auth::get_session_start(&auth, caller, Some(alpha), Some("slot-128")).await?;
+    let evicted = lorebay_auth::get_session_start(&auth, caller, None, Some("slot-1")).await?;
+    let retained = lorebay_auth::get_session_start(&auth, caller, None, Some("slot-0")).await?;
+    let newest = lorebay_auth::get_session_start(&auth, caller, None, Some("slot-128")).await?;
+    let boundary = "é".repeat(128);
+    let selected =
+        lorebay_auth::get_session_start(&auth, caller, Some(alpha), Some(&boundary)).await?;
+    assert_eq!(selected["binding"]["session"], boundary);
+    let too_long = "é".repeat(129);
+    let refusal = lorebay_auth::get_session_start(&auth, caller, Some(alpha), Some(&too_long))
+        .await
+        .err()
+        .map(|error| error.code());
+    assert_eq!(
+        (
+            evicted.get("agent").is_none(),
+            &retained["agent"]["id"],
+            &newest["agent"]["id"],
+            refusal
+        ),
+        (true, &json!(beta), &json!(alpha), Some("validation.failed")),
+        "oldest binding evicted, recently updated and new choices retained, oversized key refused"
+    );
+    lorebay_auth::get_session_start(&auth, caller, Some(beta), None).await?;
     Ok(())
 }
 
@@ -1948,7 +1999,7 @@ async fn move_history_id_after_current(
     // The API allocates IDs itself; model a different process's UUID order without changing chronology.
     let old = uuid::Uuid::parse_str(request)?;
     let high = uuid::Uuid::parse_str("ffffffff-ffff-7fff-bfff-ffffffffffff")?;
-    let tx = auth.database.connection().begin().await?;
+    let tx = auth.database.begin_write().await?;
     let table = Alias::new("space_person_request");
     let id = Alias::new("id");
     let number = Alias::new("number");
@@ -2007,7 +2058,7 @@ async fn move_history_id_after_current(
             .to_owned(),
     )
     .await?;
-    tx.commit().await?;
+    auth.database.commit_write(tx).await?;
     Ok(high.to_string())
 }
 

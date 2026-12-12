@@ -1,4 +1,7 @@
-use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect,
+};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -27,10 +30,29 @@ impl<C: ConnectionTrait> AgentSessionRepository<'_, C> {
         Entity::find()
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::AgentSignInId.eq(connection))
-            .filter(Column::SessionId.eq(session))
+            .filter(Column::SessionKey.eq(session))
             .one(self.connection)
             .await
     }
+    pub async fn prune_for_new_binding(&self, tenant: Uuid, connection: Uuid) -> Result<(), DbErr> {
+        let old = Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::AgentSignInId.eq(connection))
+            .order_by_desc(Column::UpdatedAt)
+            .order_by_desc(Column::Id)
+            .offset(127)
+            .limit(u64::from(u32::MAX))
+            .all(self.connection)
+            .await?;
+        if !old.is_empty() {
+            Entity::delete_many()
+                .filter(Column::Id.is_in(old.into_iter().map(|row| row.id)))
+                .exec(self.connection)
+                .await?;
+        }
+        Ok(())
+    }
+
     pub async fn delete_tenant(&self, tenant: Uuid) -> Result<(), DbErr> {
         Entity::delete_many()
             .filter(Column::TenantId.eq(tenant))

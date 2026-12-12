@@ -65,6 +65,10 @@ async fn proposal_mutations_share_membership_order_with_role_loss() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one race covers both orderings and complete departure readback"
+)]
 async fn task_submission_rechecks_membership_and_new_parent_passes_in_role_write() {
     for role_first in [false, true] {
         with_postgres(async |fixture| {
@@ -104,11 +108,18 @@ async fn task_submission_rechecks_membership_and_new_parent_passes_in_role_write
                 )
                 .await
                 .unwrap();
+                assert_eq!(current.details.status, PersonRequestStatus::Withdrawn);
                 assert_eq!(
-                    current.details.waits_on.as_ref().unwrap().id,
-                    fixture.person.person_id
+                    current.details.cause.as_deref(),
+                    Some("sponsor_role_changed")
                 );
-                assert_eq!(current.details.assignments.len(), 1);
+                assert!(current.details.waits_on.is_none());
+                assert!(current.details.assignments.is_empty());
+                assert!(current.decided_at.is_some());
+                assert_eq!(
+                    current.details.proposals[0].status,
+                    PersonRequestStatus::Withdrawn
+                );
                 assert_eq!(current.details.proposals.len(), 1);
             } else {
                 let listed = list_person_requests(
@@ -410,16 +421,18 @@ async fn assert_mutation_outcome(
     )
     .await
     .unwrap();
-    assert_eq!(current.details.status, PersonRequestStatus::Pending);
+    assert_eq!(current.details.status, PersonRequestStatus::Withdrawn);
     assert_eq!(
-        current.details.waits_on.as_ref().unwrap().id,
-        fixture.person.person_id
+        current.details.cause.as_deref(),
+        Some("sponsor_role_changed")
     );
-    assert_eq!(current.details.assignments.len(), 1);
+    assert!(current.details.waits_on.is_none());
+    assert!(current.details.assignments.is_empty());
+    assert!(current.decided_at.is_some());
     let expected = match (role_first, mutation) {
         (false, Mutation::Approve) => PersonRequestStatus::Approved,
         (false, Mutation::Decline) => PersonRequestStatus::Rejected,
-        _ => PersonRequestStatus::Pending,
+        _ => PersonRequestStatus::Withdrawn,
     };
     assert_eq!(current.details.proposals[0].status, expected);
     assert_eq!(
@@ -432,7 +445,7 @@ async fn assert_mutation_outcome(
     );
     assert_eq!(
         current.details.proposals[1].status,
-        PersonRequestStatus::Pending
+        PersonRequestStatus::Withdrawn
     );
 }
 

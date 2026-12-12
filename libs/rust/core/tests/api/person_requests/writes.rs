@@ -1309,20 +1309,21 @@ async fn assert_inaccessible_arrivals(
             .await?
             .is_empty()
     );
+    let current = read_person_request(
+        &fixture.state,
+        &dave,
+        SPACE,
+        &asked.person_request.details.id,
+    )
+    .await?;
+    assert_eq!(current.details.status, PersonRequestStatus::Withdrawn);
+    assert_eq!(current.details.cause.as_deref(), Some("sponsor_removed"));
+    assert!(current.details.waits_on.is_none());
+    assert_eq!(current.details.assignments.len(), 1);
+    assert!(current.decided_at.is_some());
     assert_eq!(
-        read_person_request(
-            &fixture.state,
-            &dave,
-            SPACE,
-            &asked.person_request.details.id
-        )
-        .await?
-        .details
-        .waits_on
-        .as_ref()
-        .unwrap()
-        .id,
-        dave.person_id
+        current.details.proposals[0].status,
+        PersonRequestStatus::Withdrawn
     );
     Ok(())
 }

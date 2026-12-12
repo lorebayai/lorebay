@@ -2124,6 +2124,11 @@ async fn expire_agent_sign_in(state: &AuthState, refresh_token: &str) -> Result<
             Query::update()
                 .table(Alias::new("agent_sign_in"))
                 .value(Alias::new("refresh_expires_at"), when)
+                .value(Alias::new("created_at"), when)
+                .value(
+                    Alias::new("last_used_at"),
+                    Option::<chrono::DateTime<chrono::FixedOffset>>::None,
+                )
                 .and_where(
                     Expr::col(Alias::new("refresh_token_hash")).eq(sha256_hex(refresh_token)),
                 ),

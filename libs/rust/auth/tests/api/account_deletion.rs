@@ -738,20 +738,18 @@ async fn setup_s1_state(
     let bob_cli = cli_sign_in(auth_a, "bob").await?;
     let bob_person = super::tokens::token_caller(auth_a, token(&bob_cli)?, "org-a").await?;
     // Bootstrap the first org admin; the users-file setup exposes no role input.
-    harness
-        .state
-        .database
-        .connection()
-        .execute(
-            &Query::update()
-                .table(Alias::new("account_person"))
-                .value(Alias::new("role"), "admin")
-                .and_where(
-                    Expr::col(Alias::new("person_id")).eq(Uuid::parse_str(&bob_person.person_id)?),
-                )
-                .to_owned(),
-        )
-        .await?;
+    let tx = harness.state.database.begin_write().await?;
+    tx.execute(
+        &Query::update()
+            .table(Alias::new("account_person"))
+            .value(Alias::new("role"), "admin")
+            .and_where(
+                Expr::col(Alias::new("person_id")).eq(Uuid::parse_str(&bob_person.person_id)?),
+            )
+            .to_owned(),
+    )
+    .await?;
+    harness.state.database.commit_write(tx).await?;
 
     let (session_id, session_refresh) = setup_s1_session(auth_a).await?;
 

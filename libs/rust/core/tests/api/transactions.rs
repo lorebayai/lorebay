@@ -16,9 +16,9 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use super::helpers::{
-    Fixture, Gates, Pause, Records, SPACE, TIMEOUT, agent_file_store_input, backend_pid, complete,
-    filters, finish_registration, new_space, page, put, register, target, title, with_postgres,
-    with_sqlite,
+    Fixture, Gates, Pause, Records, SPACE, TIMEOUT, admit_agent, agent_file_store_input,
+    backend_pid, complete, filters, finish_registration, new_space, page, put, register, target,
+    title, with_postgres, with_sqlite,
 };
 
 const BEGIN_BLOCKED: Duration = Duration::from_millis(200);
@@ -31,11 +31,12 @@ async fn run_write_in_transaction_leaves_no_writes_when_product_rolls_back() {
             .state
             .run_write_in_transaction(&transaction, async |write| {
                 new_space(write, &fixture.person, SPACE).await.unwrap();
+                admit_agent(write, &fixture.agent, SPACE).await.unwrap();
                 create_task(write, &fixture.agent, SPACE, title("New space work")).await
             })
             .await
             .unwrap();
-        assert_eq!(outcome.records.len(), 2);
+        assert_eq!(outcome.records.len(), 3);
         transaction.rollback().await.unwrap();
         assert_eq!(
             read_space(&fixture.state, &fixture.person, SPACE)

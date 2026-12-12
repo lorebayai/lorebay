@@ -364,17 +364,17 @@ fn agent_session() -> TableCreateStatement {
         .col(uuid(AgentSession::Id).primary_key())
         .col(uuid(AgentSession::TenantId))
         .col(uuid(AgentSession::AgentSignInId))
-        .col(text(AgentSession::SessionId))
+        .col(text(AgentSession::SessionKey))
         .col(uuid(AgentSession::AgentId))
         .col(timestamp_with_time_zone(AgentSession::UpdatedAt))
         .col(timestamp_with_time_zone(AgentSession::CreatedAt))
         .index(
             Index::create()
-                .name("agent_session_tenant_id_agent_sign_in_id_session_id_key")
+                .name("agent_session_tenant_id_agent_sign_in_id_session_key_key")
                 .unique()
                 .col(AgentSession::TenantId)
                 .col(AgentSession::AgentSignInId)
-                .col(AgentSession::SessionId),
+                .col(AgentSession::SessionKey),
         )
         .foreign_key(
             ForeignKey::create()

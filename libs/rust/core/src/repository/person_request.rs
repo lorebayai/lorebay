@@ -102,6 +102,8 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         &self,
         tasks: &[Uuid],
         members: &[Uuid],
+        agents: &[Uuid],
+        spaces: &[Uuid],
     ) -> Result<Vec<Model>, DbErr> {
         let joins = Query::select()
             .column(space_agent_approval::Column::RequestId)
@@ -115,7 +117,12 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .filter(
                 Condition::any()
                     .add(Column::FromTaskId.is_in(tasks.iter().copied()))
-                    .add(Column::Id.in_subquery(joins)),
+                    .add(Column::Id.in_subquery(joins))
+                    .add(
+                        Condition::all()
+                            .add(Column::RequesterAgentId.is_in(agents.iter().copied()))
+                            .add(Column::SpaceId.is_in(spaces.iter().copied())),
+                    ),
             )
             .order_by_asc(Column::Id)
             .all(self.connection)

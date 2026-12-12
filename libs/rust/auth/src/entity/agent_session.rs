@@ -7,15 +7,15 @@ use sea_orm::entity::prelude::*;
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
-    #[sea_orm(unique_key = "agent_session_tenant_id_agent_sign_in_id_session_id_key")]
+    #[sea_orm(unique_key = "agent_session_tenant_id_agent_sign_in_id_session_key_key")]
     pub tenant_id: Uuid,
-    #[sea_orm(unique_key = "agent_session_tenant_id_agent_sign_in_id_session_id_key")]
+    #[sea_orm(unique_key = "agent_session_tenant_id_agent_sign_in_id_session_key_key")]
     pub agent_sign_in_id: Uuid,
     #[sea_orm(
         column_type = "Text",
-        unique_key = "agent_session_tenant_id_agent_sign_in_id_session_id_key"
+        unique_key = "agent_session_tenant_id_agent_sign_in_id_session_key_key"
     )]
-    pub session_id: String,
+    pub session_key: String,
     pub agent_id: Uuid,
     pub updated_at: DateTimeWithTimeZone,
     pub created_at: DateTimeWithTimeZone,
