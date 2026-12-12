@@ -54,6 +54,9 @@ pub struct SignUpAsk {
     pub address: String,
     /// The keyed hash the sign-up allowlist holds.
     pub address_key: String,
+    /// An active org admin authorized this invitation under the org's write locks.
+    #[builder(default = false)]
+    pub invited_by_admin: bool,
     /// The live setup link the sign-up carries, or one naming its address.
     #[builder(default = None)]
     pub setup_link: Option<LiveSetupLink>,
@@ -85,13 +88,13 @@ impl SignUpPolicy for ConfiguredSignUp {
         ask: &'a SignUpAsk,
     ) -> BoxFuture<'a, Result<bool>> {
         Box::pin(async move {
-            let has_link = ask.setup_link.is_some();
+            let invited = ask.setup_link.is_some() || ask.invited_by_admin;
             Ok(match self.mode {
                 SignUpMode::Allowlist => {
-                    has_link || allowlist::contains(transaction, &ask.address_key).await?
+                    invited || allowlist::contains(transaction, &ask.address_key).await?
                 }
                 SignUpMode::Closed => false,
-                SignUpMode::InviteOnly => has_link,
+                SignUpMode::InviteOnly => invited,
                 SignUpMode::Open => true,
             })
         })

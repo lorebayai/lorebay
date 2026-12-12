@@ -608,8 +608,21 @@ that depends on a crate under `libs/rust/` can observe.
   `AddOrgPersonError` let an active org admin add an existing account or restore
   its removed membership in one write entry, keeping the person's identity,
   name and creation time while applying the requested role.
+- Auth's `invite_org_person`, `OrgPersonInvitation` and `InviteOrgPersonError`
+  separate admin provisioning from self-sign-up. Existing accounts join or
+  restore in every mode; new accounts require locked admin and policy
+  checks, with no setup links. Provisioning runs outside transactions; account,
+  identity and membership commit together after locked revalidation. Refused
+  commits attempt provider deletion; cleanup failure is logged and preserves
+  the original error.
+- **Breaking:** `SignUpAsk` adds `invited_by_admin` (builder default `false`).
+  `ConfiguredSignUp` accepts admin invitations for `invite_only` and `allowlist`
+  and still refuses new accounts under `closed`.
+- Server's `ServerBuilder::initialize` binds host adapters to opened state
+  before `build()` or `run()` serves requests; errors refuse startup and close
+  the database.
 - Server's `reference_host` example wires hosted accounts, org creation and
-  admin membership routes with idempotent account provisioning, and a caller
+  admin membership routes with locked admin invitations, and a caller
   policy that freezes writes to spaces named `Frozen ...`. Its executable
   runs the shared isolation sweep,
   including credentials bound to different orgs and host route completeness.

@@ -16,16 +16,24 @@ cargo test --locked -p lorebay-server --test api reference_host::
 
 Start an identity provider implementing the fake adapter's `/accounts/*`
 protocol and a JWKS endpoint before the host. The API tests provide one.
-The host adds no web pages; run `@lorebay/app` separately and configure
+The adapter binds at startup, including restarts. The host adds no web pages;
+run `@lorebay/app` separately and configure
 `web_process_url` to forward unmatched Public web requests to it.
 
 `POST <api base>/v1/ref/orgs` takes `name` and `slug` and creates an org with
 the signed-in person as admin. `POST <api base>/v1/ref/orgs/{org}/people`
 takes `username` and `name`, provisions a hosted account with the verified
 address `<username>@lorebay.example.com`, and adds it to the org as a member.
-Provisioning uses `/accounts/ensure`: the provider atomically reuses the
-account for that username, including concurrent duplicate requests.
-The provider's subsequent sign-in links to that account by verified email.
+New invitations use `/accounts/create`, giving each attempt its own provider
+identity; concurrent losing attempts delete only their own subject.
+Existing verified-email accounts join or rejoin in every sign-up mode without
+provider writes. New accounts require locked admin approval; default
+`invite_only` and `allowlist` accept that invitation without creating setup
+links. `closed` returns `403 sign_up.not_allowed` before provisioning. Account
+and membership commit together after provider provisioning outside transactions.
+A concurrent refusal attempts provider deletion; cleanup failure is logged and
+preserves the original error. The provider's sign-in links to that account by
+verified email.
 CLI device credentials can call these Public routes; agents receive
 `caller.person_only`. Adding people requires an active admin, refuses
 Personal namespaces, and returns `ref.already_member` for active duplicates.

@@ -30,12 +30,12 @@ outside bearer token. First use needs the earliest timed `amr` entry or
 root OAuth/metadata. Converted auth routes and `VerifiedCaller` answer contract
 problems without `data`. Web serves consent at `<web base>/oauth/authorize`.
 
-`create_setup_link` gives or renews a live link by org and address (72 hours
-by default) and records `CreateSetupLink`. Only new links return a code.
-`setup_link_address` builds the web URL. In one Core write entry, `create_org`
-creates the org with its creator as admin and owner of an optional first space.
-`add_org_person` lets an active admin add or restore an existing account,
-committing its person and link with actor attribution.
+`create_setup_link` renews 72h org links, records `CreateSetupLink` and returns a
+code only for new links; `setup_link_address` builds their URL. `create_org`
+makes an org, admin and optional first space in one write. `add_org_person`
+adds or restores accounts as an admin. `invite_org_person` checks admin and
+policy under lock, adds existing accounts in all modes and provisions new ones
+without setup links (`closed` refuses); provider calls run outside transactions.
 `token_verifier(&Parts)` needs `Database`, `DatabaseConnection`, `Arc<Identity>`
 and `Arc<dyn Clock>`. It checks all three local token kinds and reports their
 audiences and bound tenant. `Identity` matches `identity.issuers` token issuer,

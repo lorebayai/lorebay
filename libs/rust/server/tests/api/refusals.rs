@@ -1,17 +1,20 @@
-use std::sync::Arc;
+use std::str::from_utf8;
+use std::sync::{Arc, OnceLock};
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
+use axum::extract::FromRef;
 use axum::http::{Request, StatusCode};
 use axum::routing::get;
-use lorebay_auth::NoAccounts;
+use lorebay_auth::{AuthState, NoAccounts};
 use lorebay_config::SectionsError;
 use lorebay_jobs::{Job, ProcessRole};
 use lorebay_notifications::core_types;
-use lorebay_server::{HostRoute, Listener, Server, ServerConfig, ServerError};
+use lorebay_server::{HostRoute, Listener, Server, ServerCommand, ServerConfig, ServerError};
 use lorebay_storage::purge_functions;
 use serde_json::{Value, json};
 use tower::ServiceExt;
+use uuid::Uuid;
 
 use crate::helpers::{Fixture, host_job, write_users_file};
 
@@ -36,6 +39,85 @@ fn route(path: &'static str) -> HostRoute {
         .path(path)
         .router(Router::new().route("/ping", get(|| async { "pong" })))
         .build()
+}
+
+#[tokio::test]
+async fn initializer_binds_host_route_before_build_serves_requests() {
+    let fixture = Fixture::new().await;
+    let tenant = Arc::new(OnceLock::new());
+    let route_tenant = tenant.clone();
+    let host = HostRoute::builder()
+        .listener(Listener::Public)
+        .path("/v1/ref")
+        .router(Router::new().route(
+            "/org",
+            get(move || {
+                let tenant = route_tenant.clone();
+                async move { tenant.get().cloned().ok_or(StatusCode::SERVICE_UNAVAILABLE) }
+            }),
+        ))
+        .build();
+    let router = Server::builder(fixture.config.clone())
+        .routes(vec![host])
+        .initialize(move |state| {
+            let auth = AuthState::from_ref(state);
+            let id = auth
+                .org_tenant
+                .get()
+                .expect("bootstrap org already initialized");
+            tenant.set(id.to_owned()).expect("initializer runs once");
+            Ok(())
+        })
+        .build()
+        .await
+        .unwrap();
+    let response = router
+        .oneshot(Request::get("/api/v1/ref/org").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), 65536).await.unwrap();
+    assert!(Uuid::parse_str(from_utf8(&body).unwrap()).is_ok());
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn initializer_error_refuses_build_and_run_and_closes_database() {
+    let mut fixture = Fixture::new().await;
+    fixture.config.listen_address = "127.0.0.1:0".parse().unwrap();
+    fixture.config.internal_listen_address = Some("127.0.0.1:0".parse().unwrap());
+    fixture.config.render_listen_address = Some("127.0.0.1:0".parse().unwrap());
+    for run in [false, true] {
+        let database = Arc::new(OnceLock::new());
+        let initialized = database.clone();
+        let builder = Server::builder(fixture.config.clone())
+            .command(ServerCommand::Serve)
+            .initialize(move |state| {
+                initialized
+                    .set(AuthState::from_ref(state).database)
+                    .unwrap();
+                anyhow::bail!("host adapter refused initialization")
+            });
+        let error = if run {
+            builder.run().await.unwrap_err()
+        } else {
+            builder.build().await.unwrap_err()
+        };
+        assert!(
+            error
+                .to_string()
+                .contains("host adapter refused initialization"),
+            "{error:#}"
+        );
+        let database = database
+            .get()
+            .expect("initializer received opened database");
+        assert!(
+            database.connection().ping().await.is_err(),
+            "startup refusal must close the shared pool"
+        );
+    }
+    fixture.close().await;
 }
 
 #[tokio::test]

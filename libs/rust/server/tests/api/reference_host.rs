@@ -1,4 +1,4 @@
-use anyhow::{Result, ensure};
+use anyhow::{Context as _, Result, ensure};
 use lorebay_testkit::two_tenants;
 use lorebay_testkit::{
     AuthKind, NamespaceMode, OrgHandle, PersonHandle, RunningServer, TestConfig, TokenHandle,
@@ -12,7 +12,9 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::helpers::reference_host::{body, foreign_person, namespace, start, start_with_provider};
+use crate::helpers::reference_host::{
+    DEVICE, body, foreign_person, namespace, start, start_with_provider, start_with_sign_up,
+};
 
 const EXPECTED_HOST_ROUTES: &[&str] = &["POST /v1/ref/orgs", "POST /v1/ref/orgs/{org}/people"];
 
@@ -44,9 +46,26 @@ async fn isolation_sweep_many_orgs() -> Result<()> {
 #[tokio::test]
 async fn reference_host_serves_discovery_hosted_orgs_and_caller_policy() -> Result<()> {
     let config = TestConfig::from_environment(NamespaceMode::OrgAndPersonal);
-    let ((a, provider), b) = tokio::try_join!(start_with_provider(config.clone()), start(config))?;
+    let ((a, provider), (b, owner_b, invited_b, provider_b)) = tokio::try_join!(
+        start_with_provider(config.clone()),
+        start_with_sign_up(config, None)
+    )?;
+    assert_fresh_password_sign_in(&a, &provider, "password-person")
+        .await
+        .context("fresh-start password sign-in before add-person")?;
+    assert_fresh_password_sign_in(&b, &provider_b, "alice")
+        .await
+        .context("password sign-in after invite-only restart")?;
+    assert_fresh_password_sign_in(&b, &provider_b, &invited_b.username)
+        .await
+        .context("default invite-only member signs in after restart")?;
     let (discovery_a, discovery_b) = tokio::try_join!(discovery(&a), discovery(&b))?;
     assert_ne!(discovery_a["bases"]["api"], discovery_b["bases"]["api"]);
+    assert_eq!(discovery_b["capabilities"]["sign_up"], "invite_only");
+    let org_b = b.host.org(&owner_b).await?;
+    adds_independent_person(&b, &owner_b, &org_b, &provider_b)
+        .await
+        .context("admin add-person with default invite-only sign-up")?;
     let fixture = two_tenants(&a).await?;
     let org = fixture.org_a.as_ref().unwrap();
     let cli = a
@@ -68,6 +87,163 @@ async fn reference_host_serves_discovery_hosted_orgs_and_caller_policy() -> Resu
     frozen_space(&a, &fixture.alice, org).await?;
     a.finish().await?;
     b.finish().await
+}
+
+#[tokio::test]
+async fn reference_host_closed_sign_up_refuses_new_and_restores_existing_accounts() -> Result<()> {
+    let (server, owner, existing, provider) = start_with_sign_up(
+        TestConfig::from_environment(NamespaceMode::OrgAndPersonal),
+        Some("closed"),
+    )
+    .await?;
+    assert_eq!(
+        discovery(&server).await?["capabilities"]["sign_up"],
+        "closed"
+    );
+    let org = server.host.org(&owner).await?;
+    let cli = server
+        .host
+        .mint_token(&owner, &org, AuthKind::CliDevice)
+        .await?;
+    let url = format!("{}/v1/ref/orgs/{}/people", server.public_api, org.slug);
+    let accounts_url = format!("{provider}/accounts/list");
+    let before = body(
+        server
+            .client
+            .post(&accounts_url)
+            .json(&json!({}))
+            .send()
+            .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    let response = server
+        .client
+        .post(&url)
+        .bearer_auth(&cli.bearer)
+        .json(&json!({"username":"refused-new", "name":"Refused"}))
+        .send()
+        .await?;
+    problem(response, StatusCode::FORBIDDEN, "sign_up.not_allowed").await?;
+    assert_closed_existing_membership(&server, &owner, &existing, &org, &provider).await?;
+    let after = body(
+        server
+            .client
+            .post(&accounts_url)
+            .json(&json!({}))
+            .send()
+            .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(
+        after, before,
+        "Closed-mode add/restore/refusal must not call the provider"
+    );
+    server.finish().await
+}
+
+async fn assert_closed_existing_membership(
+    server: &RunningServer,
+    owner: &PersonHandle,
+    existing: &PersonHandle,
+    org: &OrgHandle,
+    provider: &str,
+) -> Result<()> {
+    let cli = server
+        .host
+        .mint_token(owner, org, AuthKind::CliDevice)
+        .await?;
+    let url = format!("{}/v1/ref/orgs/{}/people", server.public_api, org.slug);
+    let added = body(
+        server
+            .client
+            .post(&url)
+            .bearer_auth(&cli.bearer)
+            .json(&json!({"username":existing.username,"name":"Bob"}))
+            .send()
+            .await?,
+        StatusCode::CREATED,
+    )
+    .await?;
+    assert_duplicate_preserves_provider(
+        server,
+        &cli,
+        &url,
+        &json!({"username":existing.username,"name":"Changed"}),
+        provider,
+    )
+    .await?;
+    let path = format!(
+        "/v1/namespaces/{}/people/{}",
+        org.slug,
+        text(&added["person"], "id")?
+    );
+    body(
+        server
+            .request(Method::DELETE, &path, Some(&owner.browser))
+            .send()
+            .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    let restored = body(
+        server
+            .client
+            .post(&url)
+            .bearer_auth(&cli.bearer)
+            .json(&json!({"username":existing.username,"name":"Changed"}))
+            .send()
+            .await?,
+        StatusCode::CREATED,
+    )
+    .await?;
+    assert_eq!(restored["person"], added["person"]);
+    let joined = read(
+        server,
+        &format!("/v1/namespaces/{}", org.slug),
+        &existing.browser,
+    )
+    .await?;
+    assert_eq!(joined["id"], org.id);
+    Ok(())
+}
+
+async fn assert_fresh_password_sign_in(
+    server: &RunningServer,
+    provider: &str,
+    username: &str,
+) -> Result<()> {
+    body(
+        server
+            .client
+            .post(format!("{provider}/accounts/create"))
+            .json(
+                &json!({"username":username,"email":format!("{username}@lorebay.example.com"),
+            "password":"test-password"}),
+            )
+            .send()
+            .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    let session = body(
+        server
+            .request(Method::POST, "/v1/me/sessions", None)
+            .header("Lorebay-Device", DEVICE)
+            .json(&json!({"method":"password","login":username,"password":"test-password"}))
+            .send()
+            .await?,
+        StatusCode::CREATED,
+    )
+    .await?;
+    let browser = TokenHandle::builder()
+        .kind(AuthKind::BrowserSession)
+        .bearer(text(&session, "access_token")?)
+        .build();
+    let profile = read(server, "/v1/me/profile", &browser).await?;
+    assert_eq!(profile["username"], username);
+    Ok(())
 }
 
 async fn discovery(server: &RunningServer) -> Result<Value> {

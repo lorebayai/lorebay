@@ -57,9 +57,12 @@ macro_rules! __identity_store {
                         .await?)
                 }
 
-                /// Provisions an account once per provider username for an org invitation.
-                pub async fn ensure_account(&self, account: NewAccount) -> Result<String> {
-                    self.provision("ensure", account).await
+                /// Provisions a fresh provider identity; Auth commits the account and org invitation.
+                pub async fn provision_invitation(&self, account: NewAccount) -> Result<OutsideAccount> {
+                    let value = self.request("create", json!({"username": account.username,
+                        "email": account.email,
+                        "password": account.password.as_ref().map(Secret::expose)})).await?;
+                    self.outside_account(&value)
                 }
 
                 async fn provision(&self, action: &str, account: NewAccount) -> Result<String> {
@@ -82,18 +85,22 @@ macro_rules! __identity_store {
                         .context("unmapped account")
                 }
 
-                async fn account(&self, value: &Value) -> Result<String> {
-                    let subject = value["subject"]
-                        .as_str()
-                        .context("missing provider subject")?;
-                    let outside = OutsideAccount::builder()
+                fn outside_account(&self, value: &Value) -> Result<OutsideAccount> {
+                    Ok(OutsideAccount::builder()
                         .issuer(self.url.clone())
-                        .subject(subject)
+                        .subject(value["subject"].as_str().context("missing provider subject")?)
                         .username(value["username"].as_str().map(str::to_owned))
                         .name(value["username"].as_str().map(str::to_owned))
                         .email(value["email"].as_str().map(str::to_owned))
                         .email_verified(true)
-                        .build();
+                        .build())
+                }
+
+                async fn account(&self, value: &Value) -> Result<String> {
+                    let subject = value["subject"]
+                        .as_str()
+                        .context("missing provider subject")?;
+                    let outside = self.outside_account(value)?;
                     let account = self.inbound()?.ensure_account(outside).await?.to_string();
                     self.identities
                         .lock()

@@ -1,7 +1,7 @@
 use std::future::Future;
 use std::slice::from_ref;
 use std::sync::atomic::AtomicUsize;
-use std::sync::{Arc, PoisonError};
+use std::sync::{Arc, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
@@ -18,10 +18,11 @@ use jsonwebtoken::{
     Algorithm, DecodingKey, EncodingKey, Validation, decode, decode_header, encode,
 };
 use lorebay_auth::{
-    AccountInbound, AddOrgPersonError, AuthProblem, AuthState, CreatedOrg, NewOrg, OrgPersonJoin,
-    OrgRole, ProfileChange, SessionsEnd, UsersFileAccounts, Verified, VerifiedCaller,
+    AccountInbound, AddOrgPersonError, AuthProblem, AuthState, ConfiguredSignUp, CreatedOrg,
+    InboundError, InviteOrgPersonError, NewAccount, NewOrg, OrgPersonInvitation, OrgPersonJoin,
+    OrgRole, ProfileChange, SessionsEnd, SignUpMode, UsersFileAccounts, Verified, VerifiedCaller,
     WEB_API_SURFACE, add_org_person, caller_resolver, change_profile, create_org,
-    remove_expired_credentials, token_verifier,
+    invite_org_person, remove_expired_credentials, token_verifier,
 };
 use lorebay_core::{
     AllowAll, Allowance, CallContext, CallOperation, Caller, CallerError, CallerPolicy,
@@ -2791,6 +2792,584 @@ async fn assert_unlinked_namespace_refusals(auth: &AuthState, browser: &str) -> 
         .await?;
         assert_eq!(refusal["code"], "not_found.generic");
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn invite_org_person_preserves_existing_accounts_across_sign_up_modes() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let seed = past_org_id(1);
+        harness.create_org(seed, "seed").await?;
+        let (auth, _) = harness.apply_org(seed, "seed", &["alice", "bob"]).await?;
+        AccountInbound::new(auth.clone())
+            .change_account_email(
+                account_id_of(&harness, "bob").await?,
+                "bob@example.com",
+                chrono::Utc::now(),
+            )
+            .await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        let (issuer, guard) = identity_fixture::FakeIssuer::start().await?;
+        let store = identity_fixture::FakeHostedStore::new(issuer.url.clone());
+        for (index, mode) in [
+            SignUpMode::Open,
+            SignUpMode::InviteOnly,
+            SignUpMode::Allowlist,
+            SignUpMode::Closed,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut auth = auth.clone();
+            auth.sign_up_policy = Arc::new(ConfiguredSignUp::builder().mode(mode).build());
+            let org = create_org(
+                &auth,
+                NewOrg::builder()
+                    .details(TenantDetails::new(
+                        format!("Invitation {index}"),
+                        TenantSlug::try_from(format!("invitation-{index}"))?,
+                    )?)
+                    .creator(account_id_of(&harness, "alice").await?)
+                    .build(),
+            )
+            .await?;
+            let caller = token_caller(&auth, token(&browser)?, &org.tenant.slug).await?;
+            let invite = OrgPersonInvitation::builder()
+                .namespace(org.tenant.slug.clone())
+                .actor_account_id(account_id_of(&harness, "alice").await?)
+                .email("bob@example.com")
+                .username("bob")
+                .name("Bob")
+                .role(OrgRole::Member)
+                .caller(caller)
+                .build();
+            assert_invitation_existing(&auth, &invite, token(&browser)?).await?;
+            let fresh = OrgPersonInvitation {
+                email: format!("fresh-{index}@example.com"),
+                username: format!("fresh-{index}"),
+                name: "Fresh".into(),
+                ..invite
+            };
+            assert_invitation_new(&harness, &auth, &fresh, &store, mode).await?;
+        }
+        guard.finish().await
+    })
+    .await
+}
+
+async fn assert_invitation_existing(
+    auth: &AuthState,
+    invitation: &OrgPersonInvitation,
+    browser: &str,
+) -> Result<()> {
+    let added = invite_org_person(
+        auth,
+        invitation.clone(),
+        || async { anyhow::bail!("existing accounts must not call the provider") },
+        |_| async { anyhow::bail!("existing accounts need no provider cleanup") },
+    )
+    .await?;
+    assert!(matches!(
+        invite_org_person(
+            auth,
+            invitation.clone(),
+            || async { anyhow::bail!("duplicate must not call the provider") },
+            |_| async { Ok(()) }
+        )
+        .await,
+        Err(InviteOrgPersonError::AddPerson(
+            AddOrgPersonError::AlreadyMember
+        ))
+    ));
+    let slug = &invitation.namespace;
+    response_json(
+        auth_request(
+            auth,
+            Method::DELETE,
+            &format!("/namespaces/{slug}/people/{}", added.id),
+            Value::Null,
+            Some(browser),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    let returning = OrgPersonInvitation {
+        name: "Changed".into(),
+        ..invitation.clone()
+    };
+    let restored = invite_org_person(
+        auth,
+        returning,
+        || async { anyhow::bail!("restoration must not call the provider") },
+        |_| async { Ok(()) },
+    )
+    .await?;
+    assert_eq!(restored.id, added.id);
+    assert_eq!(restored.name, added.name);
+    assert_eq!(restored.created_at, added.created_at);
+    assert_eq!(restored.removed_at, None);
+    Ok(())
+}
+
+async fn assert_invitation_new(
+    harness: &AuthHarness,
+    auth: &AuthState,
+    invitation: &OrgPersonInvitation,
+    store: &identity_fixture::FakeHostedStore,
+    mode: SignUpMode,
+) -> Result<()> {
+    let before = store.request("list", json!({})).await?;
+    let before_records = harness.snapshot_records().len();
+    let result = invite_org_person(
+        auth,
+        invitation.clone(),
+        || {
+            store.provision_invitation(
+                NewAccount::builder()
+                    .username(invitation.username.clone())
+                    .email(Some(invitation.email.clone()))
+                    .password(None)
+                    .build(),
+            )
+        },
+        |outside| async move {
+            store
+                .request("delete", json!({"subject":outside.subject}))
+                .await?;
+            Ok(())
+        },
+    )
+    .await;
+    let records = harness
+        .snapshot_records()
+        .into_iter()
+        .skip(before_records)
+        .flatten()
+        .collect::<Vec<_>>();
+    assert!(
+        !records
+            .iter()
+            .any(|record| record.operation == WriteOperation::CreateSetupLink)
+    );
+    if mode == SignUpMode::Closed {
+        assert!(matches!(
+            result,
+            Err(InviteOrgPersonError::Inbound(
+                InboundError::SignUpNotAllowed
+            ))
+        ));
+        assert_eq!(store.request("list", json!({})).await?, before);
+        assert!(records.is_empty());
+    } else {
+        let person = result?;
+        assert_eq!(person.username, invitation.username);
+        assert_eq!(
+            records
+                .iter()
+                .filter(|record| record.operation == WriteOperation::CreateAccount)
+                .count(),
+            1
+        );
+    }
+    assert_invitation_has_no_setup_link(auth, &invitation.email).await
+}
+
+async fn assert_invitation_has_no_setup_link(auth: &AuthState, email: &str) -> Result<()> {
+    let mut restrictive = auth.clone();
+    restrictive.sign_up_policy = Arc::new(
+        ConfiguredSignUp::builder()
+            .mode(SignUpMode::InviteOnly)
+            .build(),
+    );
+    assert!(
+        matches!(
+            AccountInbound::new(restrictive)
+                .get_sign_up_policy(email, None)
+                .await,
+            Err(InboundError::SignUpNotAllowed)
+        ),
+        "invitation must leave no live addressed setup link"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn invite_org_person_refuses_non_admin_and_concurrent_demotion_before_account_creation()
+-> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let seed = past_org_id(1);
+        harness.create_org(seed, "seed").await?;
+        let (auth, _) = harness
+            .apply_org(seed, "seed", &["alice", "bob", "carol"])
+            .await?;
+        let alice = create_browser_session(&auth, "alice").await?;
+        let bob = create_browser_session(&auth, "bob").await?;
+        let (invitation, bob_person) =
+            invitation_actor_fixture(&harness, &auth, token(&alice)?).await?;
+        let slug = &invitation.namespace;
+        let carol = create_browser_session(&auth, "carol").await?;
+        let member_invitation = OrgPersonInvitation {
+            actor_account_id: account_id_of(&harness, "carol").await?,
+            caller: token_caller(&auth, token(&carol)?, slug).await?,
+            ..invitation.clone()
+        };
+        assert_invitation_role_refusal(&harness, &auth, member_invitation).await?;
+        let stale_bob = OrgPersonInvitation {
+            actor_account_id: account_id_of(&harness, "bob").await?,
+            caller: token_caller(&auth, token(&bob)?, slug).await?,
+            ..invitation.clone()
+        };
+        set_invitation_role(&auth, token(&alice)?, slug, &bob_person.id, "member").await?;
+        assert_invitation_role_refusal(&harness, &auth, stale_bob).await?;
+        set_invitation_role(&auth, token(&alice)?, slug, &bob_person.id, "admin").await?;
+        assert_invitation_join_failure_rolls_back(&harness, &auth, &invitation).await?;
+        for change in [InvitationAdminChange::Demote, InvitationAdminChange::Remove] {
+            assert_invitation_admin_change_cleanup(
+                &harness,
+                &auth,
+                &invitation,
+                token(&bob)?,
+                change,
+            )
+            .await?;
+            if matches!(change, InvitationAdminChange::Demote) {
+                set_invitation_role(
+                    &auth,
+                    token(&bob)?,
+                    slug,
+                    &invitation.caller.person_id,
+                    "admin",
+                )
+                .await?;
+            }
+        }
+        Ok(())
+    })
+    .await
+}
+
+async fn invitation_actor_fixture(
+    harness: &AuthHarness,
+    auth: &AuthState,
+    browser: &str,
+) -> Result<(OrgPersonInvitation, Person)> {
+    let org = create_org(
+        auth,
+        NewOrg::builder()
+            .details(TenantDetails::new(
+                "Invitations".into(),
+                TenantSlug::try_from("invite-org".to_owned())?,
+            )?)
+            .creator(account_id_of(harness, "alice").await?)
+            .build(),
+    )
+    .await?;
+    let caller = token_caller(auth, browser, &org.tenant.slug).await?;
+    let join = OrgPersonJoin::builder()
+        .tenant_id(Uuid::parse_str(&org.tenant.id)?)
+        .actor_account_id(account_id_of(harness, "alice").await?)
+        .target_account_id(account_id_of(harness, "bob").await?)
+        .username("bob")
+        .name("Bob")
+        .role(OrgRole::Admin)
+        .caller(caller.clone())
+        .build();
+    let bob_person = add_org_person(auth, join.clone()).await?;
+    let member = OrgPersonJoin {
+        target_account_id: account_id_of(harness, "carol").await?,
+        username: "carol".into(),
+        name: "Carol".into(),
+        role: OrgRole::Member,
+        ..join
+    };
+    add_org_person(auth, member).await?;
+    let invitation = OrgPersonInvitation::builder()
+        .namespace(org.tenant.slug.clone())
+        .actor_account_id(account_id_of(harness, "alice").await?)
+        .email("refused@example.com")
+        .username("refused")
+        .name("Refused")
+        .role(OrgRole::Member)
+        .caller(caller)
+        .build();
+    Ok((invitation, bob_person))
+}
+
+async fn assert_invitation_role_refusal(
+    harness: &AuthHarness,
+    auth: &AuthState,
+    invitation: OrgPersonInvitation,
+) -> Result<()> {
+    let before_records = harness.snapshot_records().len();
+    let result = invite_org_person(
+        auth,
+        invitation,
+        || async { anyhow::bail!("refused actor must not reach provider") },
+        |_| async { anyhow::bail!("no identity should need cleanup") },
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(InviteOrgPersonError::AddPerson(
+            AddOrgPersonError::RoleNotAllowed { .. }
+        ))
+    ));
+    assert!(
+        harness
+            .snapshot_records()
+            .into_iter()
+            .skip(before_records)
+            .flatten()
+            .next()
+            .is_none()
+    );
+    Ok(())
+}
+
+async fn set_invitation_role(
+    auth: &AuthState,
+    browser: &str,
+    slug: &str,
+    person: &str,
+    role: &str,
+) -> Result<()> {
+    response_json(
+        auth_request(
+            auth,
+            Method::PATCH,
+            &format!("/namespaces/{slug}/people/{person}"),
+            json!({"role":role}),
+            Some(browser),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    Ok(())
+}
+
+#[derive(Clone, Debug)]
+struct RefuseOrgPerson;
+
+impl CallerPolicy for RefuseOrgPerson {
+    fn permissions<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<Vec<String>>> {
+        AllowAll.permissions(transaction, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        let answer = if call.operation == CallOperation::Write(WriteOperation::AddPerson) {
+            Allowance::Refused(
+                Refusal::builder()
+                    .kind(RefusalKind::Rule)
+                    .code("test.invitation_refused")
+                    .sentence("Org invitation refused.")
+                    .build(),
+            )
+        } else {
+            Allowance::Allowed
+        };
+        ready(Ok(answer)).boxed()
+    }
+}
+
+async fn assert_invitation_join_failure_rolls_back(
+    harness: &AuthHarness,
+    auth: &AuthState,
+    invitation: &OrgPersonInvitation,
+) -> Result<()> {
+    let mut refusing = auth.clone();
+    refusing.library = harness
+        .state_with_policy(Arc::new(RefuseOrgPerson))?
+        .library;
+    let (issuer, guard) = identity_fixture::FakeIssuer::start().await?;
+    let store = identity_fixture::FakeHostedStore::new(issuer.url.clone());
+    let cleanup_store = &store;
+    let outside = OnceLock::new();
+    let before = store.request("list", json!({})).await?;
+    let result = invite_org_person(
+        &refusing,
+        invitation.clone(),
+        || async {
+            let identity = store
+                .provision_invitation(
+                    NewAccount::builder()
+                        .username(invitation.username.clone())
+                        .email(Some(invitation.email.clone()))
+                        .password(None)
+                        .build(),
+                )
+                .await?;
+            outside
+                .set(identity.clone())
+                .map_err(|_| anyhow::anyhow!("provider called twice"))?;
+            Ok(identity)
+        },
+        |identity| async move {
+            cleanup_store
+                .request("delete", json!({"subject":identity.subject}))
+                .await?;
+            Ok(())
+        },
+    )
+    .await;
+    assert!(
+        matches!(result, Err(InviteOrgPersonError::AddPerson(AddOrgPersonError::Caller(CallerError::Refused(refusal))))
+        if refusal.code == "test.invitation_refused")
+    );
+    assert_eq!(store.request("list", json!({})).await?, before);
+    assert!(
+        matches!(
+            AccountInbound::new(auth.clone())
+                .ensure_account(outside.get().context("provider identity")?.clone())
+                .await,
+            Err(InboundError::SignUpNotAllowed)
+        ),
+        "failed org join must roll back the preceding Personal account creation"
+    );
+    guard.finish().await
+}
+
+#[derive(Clone, Copy, Debug)]
+enum InvitationAdminChange {
+    Demote,
+    Remove,
+}
+
+async fn apply_invitation_admin_change(
+    auth: &AuthState,
+    invitation: &OrgPersonInvitation,
+    browser: &str,
+    change: InvitationAdminChange,
+) -> Result<()> {
+    if matches!(change, InvitationAdminChange::Demote) {
+        return set_invitation_role(
+            auth,
+            browser,
+            &invitation.namespace,
+            &invitation.caller.person_id,
+            "member",
+        )
+        .await;
+    }
+    response_json(
+        auth_request(
+            auth,
+            Method::DELETE,
+            &format!(
+                "/namespaces/{}/people/{}",
+                invitation.namespace, invitation.caller.person_id
+            ),
+            Value::Null,
+            Some(browser),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    Ok(())
+}
+
+async fn assert_invitation_admin_change_cleanup(
+    harness: &AuthHarness,
+    auth: &AuthState,
+    invitation: &OrgPersonInvitation,
+    browser: &str,
+    change: InvitationAdminChange,
+) -> Result<()> {
+    let (issuer, guard) = identity_fixture::FakeIssuer::start().await?;
+    let store = identity_fixture::FakeHostedStore::new(issuer.url.clone());
+    let cleanup_store = &store;
+    let before = store.request("list", json!({})).await?;
+    let outside = Arc::new(OnceLock::new());
+    let before_records = harness.snapshot_records().len();
+    let result = invite_org_person(
+        auth,
+        invitation.clone(),
+        || async {
+            let identity = store
+                .provision_invitation(
+                    NewAccount::builder()
+                        .username(invitation.username.clone())
+                        .email(Some(invitation.email.clone()))
+                        .password(None)
+                        .build(),
+                )
+                .await?;
+            outside
+                .set(identity.clone())
+                .map_err(|_| anyhow::anyhow!("provider called twice"))?;
+            // This API write must finish while the provider callback is active: no DB transaction spans it.
+            apply_invitation_admin_change(auth, invitation, browser, change).await?;
+            Ok(identity)
+        },
+        |identity| async move {
+            cleanup_store
+                .request("delete", json!({"subject":identity.subject}))
+                .await?;
+            Ok(())
+        },
+    )
+    .await;
+    match change {
+        InvitationAdminChange::Demote => assert!(matches!(
+            result,
+            Err(InviteOrgPersonError::AddPerson(
+                AddOrgPersonError::RoleNotAllowed { .. }
+            ))
+        )),
+        InvitationAdminChange::Remove => assert!(matches!(
+            result,
+            Err(InviteOrgPersonError::AddPerson(AddOrgPersonError::NotFound))
+        )),
+    }
+    assert_eq!(store.request("list", json!({})).await?, before);
+    assert_invitation_account_absent(
+        harness,
+        auth,
+        outside.get().context("provisioned identity")?.clone(),
+        before_records,
+    )
+    .await?;
+    guard.finish().await
+}
+
+async fn assert_invitation_account_absent(
+    harness: &AuthHarness,
+    auth: &AuthState,
+    outside: lorebay_auth::OutsideAccount,
+    before_records: usize,
+) -> Result<()> {
+    assert!(
+        !harness
+            .snapshot_records()
+            .into_iter()
+            .skip(before_records)
+            .flatten()
+            .any(|record| matches!(
+                record.operation,
+                WriteOperation::CreateAccount | WriteOperation::CreateSetupLink
+            ))
+    );
+    assert!(
+        matches!(
+            AccountInbound::new(auth.clone())
+                .ensure_account(outside)
+                .await,
+            Err(InboundError::SignUpNotAllowed)
+        ),
+        "refused invitation must leave no account or identity link"
+    );
     Ok(())
 }
 

@@ -3,7 +3,7 @@ use lorebay_core::{
     Write, WriteOperation, lock_tenant_for_person_change, person_by_id,
 };
 use lorebay_http::{CALLER_ACCOUNT_DELETED, NOT_FOUND_GENERIC, SERVER_INTERNAL};
-use sea_orm::DbErr;
+use sea_orm::{DatabaseTransaction, DbErr};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -98,15 +98,28 @@ pub async fn add_org_person(
     finish_write(&state.library, transaction, result, "hosted org person add").await
 }
 
-async fn add_in(write: &mut Write<'_>, join: &OrgPersonJoin) -> Result<Person, AddOrgPersonError> {
+pub(super) async fn add_in(
+    write: &mut Write<'_>,
+    join: &OrgPersonJoin,
+) -> Result<Person, AddOrgPersonError> {
     write
         .ask_caller_policy(&join.caller, WriteOperation::AddPerson)
         .await??;
+    authorize_org_admin(write.transaction(), join, Some(join.target_account_id)).await?;
+    add_target(write, join).await
+}
+
+pub(super) async fn authorize_org_admin(
+    transaction: &DatabaseTransaction,
+    join: &OrgPersonJoin,
+    target: Option<Uuid>,
+) -> Result<(), AddOrgPersonError> {
     join.caller.person()?;
     let accounts = AccountRepository {
-        connection: write.transaction(),
+        connection: transaction,
     };
-    let mut ids = vec![join.actor_account_id, join.target_account_id];
+    let mut ids = vec![join.actor_account_id];
+    ids.extend(target);
     ids.sort_unstable();
     ids.dedup();
     // Account locks precede the tenant lock, in the same order as person changes.
@@ -115,29 +128,25 @@ async fn add_in(write: &mut Write<'_>, join: &OrgPersonJoin) -> Result<Person, A
             .lock_key_share(id)
             .await?
             .ok_or(AddOrgPersonError::NotFound)?;
-        refuse_deleted_account(write.transaction(), id).await?;
+        refuse_deleted_account(transaction, id).await?;
     }
     let tenant_id = join.tenant_id.to_string();
-    let tenant = lock_tenant_for_person_change(write.transaction(), &tenant_id).await?;
+    let tenant = lock_tenant_for_person_change(transaction, &tenant_id).await?;
     let links = AccountPersonRepository {
-        connection: write.transaction(),
+        connection: transaction,
     };
     let actor = links
         .lock_share(join.actor_account_id, join.tenant_id)
         .await?
         .ok_or(AddOrgPersonError::NotFound)?;
-    let person = person_by_id(
-        write.transaction(),
-        &tenant_id,
-        &actor.person_id.to_string(),
-    )
-    .await?
-    .filter(|person| person.removed_at.is_none())
-    .ok_or(AddOrgPersonError::NotFound)?;
+    let person = person_by_id(transaction, &tenant_id, &actor.person_id.to_string())
+        .await?
+        .filter(|person| person.removed_at.is_none())
+        .ok_or(AddOrgPersonError::NotFound)?;
     if join.caller.tenant_id != tenant_id || join.caller.person_id() != person.id {
         return Err(AddOrgPersonError::NotFound);
     }
-    if tenant_kind(write.transaction(), &tenant_id).await? == TenantKind::Personal {
+    if tenant_kind(transaction, &tenant_id).await? == TenantKind::Personal {
         return Err(AddOrgPersonError::PersonalNamespace { name: tenant.name });
     }
     if join.caller.tenant_kind != TenantKind::Org {
@@ -148,7 +157,7 @@ async fn add_in(write: &mut Write<'_>, join: &OrgPersonJoin) -> Result<Person, A
             tenant_name: tenant.name,
         });
     }
-    add_target(write, join).await
+    Ok(())
 }
 
 async fn add_target(

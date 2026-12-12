@@ -5,12 +5,10 @@ use axum::http::StatusCode;
 use axum::routing::post;
 use axum::{Extension, Json, Router};
 use lorebay_auth::{
-    AccountInbound, AddOrgPersonError, AuthProblem, AuthState, CreateOrgError, NewAccount, NewOrg,
-    OrgPersonJoin, OrgRole, VerifiedCaller, add_org_person, create_org,
+    AddOrgPersonError, AuthProblem, AuthState, CreateOrgError, InviteOrgPersonError, NewAccount,
+    NewOrg, OrgPersonInvitation, OrgRole, VerifiedCaller, create_org, invite_org_person,
 };
-use lorebay_core::{
-    PersonDetails, PersonError, TenantDetails, TenantError, TenantKind, TenantSlug, read_namespace,
-};
+use lorebay_core::{PersonDetails, PersonError, TenantDetails, TenantError, TenantSlug};
 use lorebay_http::{NOT_FOUND_GENERIC, VALIDATION_FAILED, server_internal};
 use lorebay_problem::{ErrorCode, Problem};
 use lorebay_server::{Capability, HostRoute, Listener};
@@ -85,53 +83,43 @@ async fn add(
     Path(org): Path<String>,
     Json(body): Json<PersonBody>,
 ) -> Result<(StatusCode, Json<Value>), AuthProblem> {
-    let library_caller = caller.library_caller();
-    let namespace = read_namespace(&auth.library, &library_caller, &org)
-        .await
-        .map_err(AuthProblem::from)?;
-    let person = caller.person().map_err(AuthProblem::from)?;
-    if namespace.kind == TenantKind::Personal {
-        return Err(problem(
-            409,
-            "tenant.personal_namespace",
-            "People cannot join a Personal namespace.",
-        ));
-    }
-    if person.org_role != Some(OrgRole::Admin) {
-        return Err(problem(
-            403,
-            "access.role_not_allowed",
-            "Only org admins can add people.",
-        ));
-    }
     TenantSlug::try_from(body.username.clone()).map_err(invalid)?;
     PersonDetails::new(body.username.clone(), body.name.clone()).map_err(invalid)?;
-    // The builder opens AuthState before the adapter's first account operation.
-    let _ = store.bind(AccountInbound::new(auth.clone()));
-    let account = store
-        .ensure_account(
-            NewAccount::builder()
-                .username(body.username.clone())
-                .email(Some(format!("{}@lorebay.example.com", body.username)))
-                .password(None)
-                .build(),
-        )
-        .await
-        .map_err(|_| server_internal())?;
-    let joined = add_org_person(
+    let email = format!("{}@lorebay.example.com", body.username);
+    let cleanup_store = store.clone();
+    let joined = invite_org_person(
         &auth,
-        OrgPersonJoin::builder()
-            .tenant_id(Uuid::parse_str(&namespace.id).map_err(|_| server_internal())?)
+        OrgPersonInvitation::builder()
+            .namespace(org)
             .actor_account_id(Uuid::parse_str(caller.account_id()).map_err(|_| server_internal())?)
-            .target_account_id(Uuid::parse_str(&account).map_err(|_| server_internal())?)
-            .username(body.username)
+            .email(email.clone())
+            .username(body.username.clone())
             .name(body.name)
             .role(OrgRole::Member)
-            .caller(library_caller)
+            .caller(caller.library_caller())
             .build(),
+        || {
+            store.provision_invitation(
+                NewAccount::builder()
+                    .username(body.username)
+                    .email(Some(email))
+                    .password(None)
+                    .build(),
+            )
+        },
+        |outside| async move {
+            cleanup_store
+                .request("delete", json!({"subject":outside.subject}))
+                .await?;
+            Ok(())
+        },
     )
     .await
-    .map_err(add_problem)?;
+    .map_err(|error| match error {
+        InviteOrgPersonError::AddPerson(error) => add_problem(error),
+        InviteOrgPersonError::Inbound(error) => error.into(),
+        InviteOrgPersonError::Internal(_) => server_internal().into(),
+    })?;
     Ok((
         StatusCode::CREATED,
         Json(json!({"outcome":"done", "person":{"id":joined.id,

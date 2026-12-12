@@ -30,36 +30,64 @@ pub async fn start(config: TestConfig) -> Result<RunningServer> {
 }
 
 pub async fn start_with_provider(config: TestConfig) -> Result<(RunningServer, String)> {
+    let host = open_host(&config).await?;
+    let provider_url = host.issuer.url.clone();
+    Ok((server_handle(config, host), provider_url))
+}
+
+pub async fn start_with_sign_up(
+    config: TestConfig,
+    mode: Option<&str>,
+) -> Result<(RunningServer, PersonHandle, PersonHandle, String)> {
+    let mut host = open_host(&config).await?;
+    let owner = host.make_person("alice", Some("owner")).await?;
+    let existing = if mode == Some("closed") {
+        Some(host.make_person("bob", None).await?)
+    } else {
+        None
+    };
+    host.process.restart_with_sign_up(mode).await?;
+    let existing = if let Some(person) = existing {
+        person
+    } else {
+        let person = host.make_person("bob", Some("contributor")).await?;
+        host.process.restart_with_sign_up(mode).await?;
+        person
+    };
+    host.client = Client::builder().no_proxy().timeout(TIMEOUT).build()?;
+    let provider_url = host.issuer.url.clone();
+    Ok((server_handle(config, host), owner, existing, provider_url))
+}
+
+async fn open_host(config: &TestConfig) -> Result<ReferenceHost> {
     let (issuer, guard) = FakeIssuer::start().await?;
     let key = TestSigningKey::new("reference")?;
     issuer.publish(&[&key]);
     let process = Process::start(
         config.backend,
         json!({"issuer":issuer.url,"jwks_uri":format!("{}/jwks",issuer.url),"audience":"identity-conformance"}),
-    )
-    .await?;
-    let client = Client::builder().no_proxy().timeout(TIMEOUT).build()?;
-    let provider_url = issuer.url.clone();
-    Ok((
-        RunningServer {
-            config,
-            client: client.clone(),
-            public_api: format!("{}/api", process.public),
-            internal: process.internal.clone(),
-            oauth: format!("{}/api/oauth", process.public),
-            mcp: format!("{}/mcp", process.public),
-            host_cases: cases::host_cases(),
-            host: Box::new(ReferenceHost {
-                process,
-                client,
-                issuer,
-                key,
-                guard,
-                org: OnceLock::new(),
-            }),
-        },
-        provider_url,
-    ))
+    ).await?;
+    Ok(ReferenceHost {
+        process,
+        client: Client::builder().no_proxy().timeout(TIMEOUT).build()?,
+        issuer,
+        key,
+        guard,
+        org: OnceLock::new(),
+    })
+}
+
+fn server_handle(config: TestConfig, host: ReferenceHost) -> RunningServer {
+    RunningServer {
+        config,
+        client: host.client.clone(),
+        public_api: format!("{}/api", host.process.public),
+        internal: host.process.internal.clone(),
+        oauth: format!("{}/api/oauth", host.process.public),
+        mcp: format!("{}/mcp", host.process.public),
+        host_cases: cases::host_cases(),
+        host: Box::new(host),
+    }
 }
 
 struct ReferenceHost {

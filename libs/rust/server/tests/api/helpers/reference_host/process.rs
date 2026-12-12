@@ -15,6 +15,7 @@ use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, BufReader, Lines, copy_bidirectional};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::process::{Child, ChildStdout, Command};
+use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{sleep, timeout};
 
@@ -28,11 +29,12 @@ const AUTH_REQUESTS_PER_WINDOW: u32 = 100;
 pub struct Process {
     pub internal: String,
     pub public: String,
+    address: watch::Sender<SocketAddr>,
     child: Child,
     forwarding: JoinHandle<Result<()>>,
     logs: JoinHandle<()>,
     postgres: Option<PostgresDatabase>,
-    _directory: TempDir,
+    directory: TempDir,
 }
 
 impl Process {
@@ -66,25 +68,57 @@ impl Process {
                 "device_rate_limit":AUTH_REQUESTS_PER_WINDOW,
                 "device_verification_rate_limit":AUTH_REQUESTS_PER_WINDOW}}))?,
         )?;
-        let mut child = child_command(&executable, &config).spawn()?;
-        let mut lines = BufReader::new(child.stdout.take().context("child stdout")?).lines();
-        let (address, internal) = timeout(TIMEOUT, read_addresses(&mut lines)).await??;
-        let logs = tokio::spawn(async move { while let Ok(Some(_)) = lines.next_line().await {} });
-        let forwarding = tokio::spawn(forward(listener, address));
+        let (child, logs, address, internal) = spawn_child(&executable, &config).await?;
+        let (address, receiver) = watch::channel(address);
+        let forwarding = tokio::spawn(forward(listener, receiver));
         let process = Self {
             internal,
             public,
+            address,
             child,
             forwarding,
             logs,
             postgres,
-            _directory: directory,
+            directory,
         };
         process.ready().await?;
         Ok(process)
     }
 
     pub async fn finish(mut self) -> Result<()> {
+        self.stop().await?;
+        self.forwarding.abort();
+        self.logs.abort();
+        if let Some(database) = self.postgres.take() {
+            database.remove().await?;
+        }
+        Ok(())
+    }
+
+    pub async fn restart_with_sign_up(&mut self, mode: Option<&str>) -> Result<()> {
+        self.stop().await?;
+        self.logs.abort();
+        let config = self.directory.path().join("server.json");
+        let mut settings: Value = serde_json::from_slice(&fs::read(&config)?)?;
+        if let Some(mode) = mode {
+            settings["identity"]["sign_up"] = json!(mode);
+        } else {
+            settings["identity"]
+                .as_object_mut()
+                .context("identity config")?
+                .remove("sign_up");
+        }
+        fs::write(&config, serde_json::to_vec(&settings)?)?;
+        let (child, logs, address, internal) =
+            spawn_child(&ensure_example_built()?, &config).await?;
+        self.address.send_replace(address);
+        self.child = child;
+        self.logs = logs;
+        self.internal = internal;
+        self.ready().await
+    }
+
+    async fn stop(&mut self) -> Result<()> {
         let pid = self.child.id().context("child pid")?;
         ensure!(
             Command::new("kill")
@@ -98,11 +132,6 @@ impl Process {
             timeout(TIMEOUT, self.child.wait()).await??.success(),
             "child failed"
         );
-        self.forwarding.abort();
-        self.logs.abort();
-        if let Some(database) = self.postgres.take() {
-            database.remove().await?;
-        }
         Ok(())
     }
 
@@ -131,6 +160,17 @@ impl Drop for Process {
         self.forwarding.abort();
         self.logs.abort();
     }
+}
+
+async fn spawn_child(
+    executable: &Path,
+    config: &Path,
+) -> Result<(Child, JoinHandle<()>, SocketAddr, String)> {
+    let mut child = child_command(executable, config).spawn()?;
+    let mut lines = BufReader::new(child.stdout.take().context("child stdout")?).lines();
+    let (address, internal) = timeout(TIMEOUT, read_addresses(&mut lines)).await??;
+    let logs = tokio::spawn(async move { while let Ok(Some(_)) = lines.next_line().await {} });
+    Ok((child, logs, address, internal))
 }
 
 fn child_command(executable: &Path, config: &Path) -> Command {
@@ -223,12 +263,13 @@ async fn read_addresses(lines: &mut Lines<BufReader<ChildStdout>>) -> Result<(So
     )
 }
 
-async fn forward(listener: TcpListener, address: SocketAddr) -> Result<()> {
+async fn forward(listener: TcpListener, address: watch::Receiver<SocketAddr>) -> Result<()> {
     let mut connections = JoinSet::new();
     loop {
         tokio::select! {
             accepted = listener.accept() => {
                 let (mut client, _) = accepted?;
+                let address = *address.borrow();
                 connections.spawn(async move {
                     if let Ok(mut server) = TcpStream::connect(address).await {
                         let _ = copy_bidirectional(&mut client, &mut server).await;

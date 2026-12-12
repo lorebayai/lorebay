@@ -4,7 +4,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
+use axum::extract::FromRef;
 use clap::Parser;
+use lorebay_auth::{AccountInbound, AuthState};
 use lorebay_config::SectionSources;
 use lorebay_server::{Server, ServerCommand, ServerConfig};
 use lorebay_telemetry::{ServiceInfo, init};
@@ -71,10 +73,14 @@ async fn main() -> Result<()> {
     } else {
         None
     };
+    let startup_store = store.clone();
     Server::builder(config)
         .command(command)
         .mcp_server_name("reference_host")
         .account_store(store.clone())
+        .initialize(move |state| {
+            startup_store.bind(AccountInbound::new(AuthState::from_ref(state)))
+        })
         .caller_policy(Arc::new(RefCallerPolicy))
         .routes(vec![ref_routes(store)])
         .run()
