@@ -1,11 +1,13 @@
 import { expect, test } from "../fixtures";
 import {
   agentNeeds,
+  browserSignInNeeds,
   cliRecord,
   cliRefusal,
+  cliSignInNeeds,
+  needsAll,
   needsWithRefusals,
   personAt,
-  signInNeeds,
   spaceWith,
   toolRefusal,
   toolWrite,
@@ -22,27 +24,36 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
   connect,
 }) => {
   const org = await target.makeOrg(2);
-  if (
-    !(await needsWithRefusals(
-      { discovery, page, org },
-      ...signInNeeds,
-      "surface.web_api",
-      ...agentNeeds,
-    ))
-  ) {
-    return;
+  const surfaces = { discovery, page, org };
+  const owner = personAt(org, 0);
+  const browserSignInAvailable = await needsWithRefusals(
+    surfaces,
+    ...browserSignInNeeds,
+  );
+  if (browserSignInAvailable) {
+    await test.step("a wrong password is refused on the sign-in page", async () => {
+      const signInPage = new SignInPage(page, discovery.bases.web);
+      await signInPage.open();
+      await signInPage.submit(owner.username, `${owner.password}-wrong`);
+      await signInPage.expectWrongCredentials();
+    });
+  } else {
+    // The CLI code page's link notice needs a signed-in viewer.
+    needsAll("surface.cli_sign_in");
   }
 
-  const owner = personAt(org, 0);
+  const cliNeeds = browserSignInAvailable
+    ? cliSignInNeeds
+    : cliSignInNeeds.filter(
+        (capability) => capability !== "surface.cli_sign_in",
+      );
+  const remainingSurfacesAvailable = await needsWithRefusals(
+    surfaces,
+    ...new Set([...cliNeeds, "surface.web_api", ...agentNeeds] as const),
+  );
+  if (!browserSignInAvailable || !remainingSurfacesAvailable) return;
+
   const member = personAt(org, 1);
-
-  await test.step("a wrong password is refused on the sign-in page", async () => {
-    const signInPage = new SignInPage(page, discovery.bases.web);
-    await signInPage.open();
-    await signInPage.submit(owner.username, `${owner.password}-wrong`);
-    await signInPage.expectWrongCredentials();
-  });
-
   const owners = await signIn(org, owner);
   const members = await test.step("the member signs in on the web", () =>
     signIn(org, member));

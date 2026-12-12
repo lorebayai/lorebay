@@ -19,12 +19,27 @@ export function sameAddress(actual: URL, expected: URL): boolean {
 }
 
 // A `next` value is a path on the web's origin, with or without the web base's own path.
-function returnTarget(next: string, web: string): URL {
-  const base = at(web, "");
-  const target = new URL(next, base.origin);
-  return target.pathname.startsWith(base.pathname)
-    ? target
-    : at(web, next.replace(/^\/+/u, ""));
+function returnTarget(next: string, web: string): URL | undefined {
+  if (!next.startsWith("/") || next.startsWith("//")) return;
+
+  try {
+    if (/[\\\p{Cc}]/u.test(decodeURIComponent(next))) return;
+    const base = new URL(web);
+    const target = new URL(next, base.origin);
+    if (target.origin !== base.origin || target.pathname.startsWith("//"))
+      return;
+
+    const prefix = base.pathname.replace(/\/+$/u, "");
+    if (
+      target.pathname !== prefix &&
+      !target.pathname.startsWith(prefix + "/")
+    ) {
+      target.pathname = prefix + target.pathname;
+    }
+    return target;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Whether `url` is the sign-in page under `web`, returning to `destination`, or to no page when it is absent. */
@@ -35,5 +50,7 @@ export function isSignInFor(url: URL, web: string, destination?: URL): boolean {
   }
   const next = url.searchParams.get("next");
   if (destination === undefined) return next === null;
-  return next !== null && sameAddress(returnTarget(next, web), destination);
+  if (next === null) return false;
+  const target = returnTarget(next, web);
+  return target !== undefined && sameAddress(target, destination);
 }

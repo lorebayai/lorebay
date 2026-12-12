@@ -69,6 +69,21 @@ export class Shell {
   async setSingleKeys(shortcuts: Locator, on: boolean): Promise<void> {
     const toggle = this.singleKeys(shortcuts);
     if ((await toggle.isChecked()) !== on) await toggle.click();
+
+    // The live switch updates before the save finishes, so read the preference from a fresh page.
+    const address = this.page.url();
+    const probe = await this.page.context().newPage();
+    try {
+      const shell = new Shell(probe, this.web);
+      await expect(async () => {
+        await probe.goto(address, { waitUntil: "domcontentloaded" });
+        const dialog = await shell.openShortcuts();
+        expect(await shell.singleKeys(dialog).isChecked()).toBe(on);
+      }).toPass({ timeout: 10_000 });
+    } finally {
+      await probe.close();
+    }
+
     await expect(toggle).toBeChecked({ checked: on });
   }
 
