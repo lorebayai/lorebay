@@ -1,8 +1,11 @@
+import { randomUUID } from "node:crypto";
+
 import { expect } from "@playwright/test";
 
+import type { Capability } from "./capabilities";
 import type { CliResult } from "./cli";
-import type { Session } from "./fixtures";
-import type { ToolResult } from "./mcp";
+import { needs, type Session } from "./fixtures";
+import type { Agent, ToolResult } from "./mcp";
 import type { Org, Person } from "./target";
 
 /** The record a successful CLI command printed first. */
@@ -22,10 +25,10 @@ export function cliItems<T>(result: CliResult): T[] {
   ) as T[];
 }
 
-/** The problem code of a CLI command the server refused. */
-export function cliRefusal(result: CliResult): string | undefined {
+/** Expects a CLI command the server refused to exit with a printed problem. */
+export function cliRefusal(result: CliResult): void {
   expect(result.exitCode).not.toBe(0);
-  return result.problem?.code;
+  expect(result.problem).toBeDefined();
 }
 
 /** The structured content of a tool call that succeeded. */
@@ -35,10 +38,34 @@ export function toolRecord<T>(result: ToolResult): T {
   return result.structuredContent as T;
 }
 
-/** The refusal code of a tool call the server refused. */
-export function toolRefusal(result: ToolResult): string | undefined {
+/** Expects the tool's answer to report a refusal. */
+export function toolRefusal(result: ToolResult): void {
   expect(result.isError).toBe(true);
-  return (result.structuredContent as { code?: string } | undefined)?.code;
+}
+
+/** Calls a write tool with a fresh idempotency key, as every write takes one. */
+export function toolWrite(
+  agent: Agent,
+  tool: string,
+  args: Record<string, unknown>,
+): Promise<ToolResult> {
+  return agent.call(tool, { ...args, idempotency_key: randomUUID() });
+}
+
+/** The capabilities `signIn` uses: the sign-in page with a password, and the CLI's device sign-in. */
+export const signInNeeds = [
+  "surface.sign_in",
+  "sign_in_methods.password",
+  "surface.cli_sign_in",
+  "sign_in_methods.device_code",
+] as const;
+
+/** The capabilities `connect` and an agent's tool calls use. */
+export const agentNeeds = ["surface.oauth", "surface.mcp"] as const;
+
+/** Whether discovery lists every capability; each missing one is recorded as the journey's absent branch. */
+export function needsAll(...capabilities: readonly Capability[]): boolean {
+  return capabilities.map((capability) => needs(capability)).every(Boolean);
 }
 
 /** The org's person at `index`, for journeys that name each person. */

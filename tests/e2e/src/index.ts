@@ -9,13 +9,17 @@ export {
   type TargetOptions,
 } from "./fixtures";
 export {
+  agentNeeds,
   cliItems,
   cliRecord,
   cliRefusal,
+  needsAll,
   personAt,
+  signInNeeds,
   spaceWith,
   toolRecord,
   toolRefusal,
+  toolWrite,
   type AddedRole,
   type Space,
 } from "./flows";
