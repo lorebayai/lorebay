@@ -3,15 +3,17 @@ import {
   agentNeeds,
   cliRecord,
   cliRefusal,
+  createEntry,
   needsWithRefusals,
   onlyProposal,
   personAt,
+  proposeEntryChange,
+  showEntry,
   signInNeeds,
   spaceWith,
   toolRecord,
   toolWrite,
   type EntryRecord,
-  type RequestRecord,
 } from "../flows";
 
 test("core/spaces/knowledge: Decide a Knowledge proposal from another party", async ({
@@ -41,7 +43,7 @@ test("core/spaces/knowledge: Decide a Knowledge proposal from another party", as
   const admins = await signIn(org, admin);
 
   const space = await test.step("the owner sets the Space roles", async () => {
-    const space = await spaceWith(owners, `Approvals ${owner.username}`, [
+    const space = await spaceWith(owners, `Rota ${owner.username}`, [
       [contributor, "contributor"],
       [admin, "viewer"],
     ]);
@@ -61,20 +63,8 @@ test("core/spaces/knowledge: Decide a Knowledge proposal from another party", as
   const original = "# Rota\n\nMonday: Ana";
   const approved = "# Rota\n\nMonday: Ana\nTuesday: Ben";
   const changed = "# Rota\n\nMonday: Cy";
-  const entry = await test.step("the owner publishes the rota", async () =>
-    cliRecord<EntryRecord>(
-      await owners.cli.run(
-        "knowledge",
-        "create",
-        "team/rota.md",
-        "--space",
-        space.slug,
-        "--summary",
-        "Rota",
-        "--content",
-        original,
-      ),
-    ));
+  const entry = await test.step("the owner publishes the rota", () =>
+    createEntry(owners, space, "team/rota.md", "Rota", original));
   const { scheduler, task_id } =
     await test.step("Scheduler starts planning the rota", async () => {
       const scheduler = await connect(org, contributor, "Scheduler");
@@ -86,31 +76,10 @@ test("core/spaces/knowledge: Decide a Knowledge proposal from another party", as
       );
       return { scheduler, task_id };
     });
-  const showEntry = async () =>
-    cliRecord<EntryRecord>(
-      await owners.cli.run(
-        "knowledge",
-        "show",
-        entry.key,
-        "--space",
-        space.slug,
-      ),
-    );
-
-  // TODO(#660): Supply the entry version and an agent rationale when the proposal tool takes them.
-  const propose = async (content: string) =>
+  const proposal = await test.step("Scheduler proposes a change", async () =>
     onlyProposal(
-      toolRecord<RequestRecord>(
-        await toolWrite(scheduler, "create_request", {
-          task_id,
-          action: "change",
-          target_entry_id: entry.id,
-          content,
-        }),
-      ),
-    );
-  const proposal = await test.step("Scheduler proposes a change", () =>
-    propose(approved));
+      await proposeEntryChange(scheduler, task_id, entry.id, approved),
+    ));
 
   // TODO(#660): Bind the decision to the version read and exercise the decline reason choices.
   await test.step("the proposer's own person can't approve it, and an admin can", async () => {
@@ -124,13 +93,26 @@ test("core/spaces/knowledge: Decide a Knowledge proposal from another party", as
       space.slug,
     ];
     cliRefusal(await contributors.cli.run(...decide));
-    expect(await showEntry()).toMatchObject({ version: 1, content: original });
+    expect(await showEntry(owners, space, entry.key)).toMatchObject({
+      version: 1,
+      content: original,
+    });
     cliRecord(await admins.cli.run(...decide));
-    expect(await showEntry()).toMatchObject({ version: 2, content: approved });
+    expect(await showEntry(owners, space, entry.key)).toMatchObject({
+      version: 2,
+      content: approved,
+    });
   });
 
   await test.step("an admin declines one", async () => {
-    const proposal = await propose("# Rota\n\nEveryone: Ana");
+    const proposal = onlyProposal(
+      await proposeEntryChange(
+        scheduler,
+        task_id,
+        entry.id,
+        "# Rota\n\nEveryone: Ana",
+      ),
+    );
     cliRecord(
       await admins.cli.run(
         "request",
@@ -144,7 +126,10 @@ test("core/spaces/knowledge: Decide a Knowledge proposal from another party", as
         space.slug,
       ),
     );
-    expect(await showEntry()).toMatchObject({ version: 2, content: approved });
+    expect(await showEntry(owners, space, entry.key)).toMatchObject({
+      version: 2,
+      content: approved,
+    });
   });
 
   await test.step("a lead's change names the version it replaces, and an earlier version comes back", async () => {
@@ -175,7 +160,10 @@ test("core/spaces/knowledge: Decide a Knowledge proposal from another party", as
         "# Rota\n\nMonday: Di",
       ),
     );
-    expect(await showEntry()).toMatchObject({ version: 3, content: changed });
+    expect(await showEntry(owners, space, entry.key)).toMatchObject({
+      version: 3,
+      content: changed,
+    });
     cliRecord(
       await owners.cli.run(
         "knowledge",
@@ -188,6 +176,9 @@ test("core/spaces/knowledge: Decide a Knowledge proposal from another party", as
         "3",
       ),
     );
-    expect(await showEntry()).toMatchObject({ version: 4, content: original });
+    expect(await showEntry(owners, space, entry.key)).toMatchObject({
+      version: 4,
+      content: original,
+    });
   });
 });

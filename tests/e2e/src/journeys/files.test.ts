@@ -15,6 +15,7 @@ import {
   toolWrite,
   type TaskRecord,
 } from "../flows";
+import { McpAuthenticationChallenge } from "../mcp";
 
 interface Shown extends TaskRecord {
   readonly files: readonly {
@@ -38,7 +39,6 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
       ...signInNeeds,
       "surface.web_api",
       ...agentNeeds,
-      "surface.uploads",
     ))
   ) {
     return;
@@ -150,6 +150,8 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
     expect(
       (await session.cli.run("agent", "revoke", "Recorder", "--yes")).exitCode,
     ).toBe(0);
-    await expect(agent.call("get_task", { task_id })).rejects.toThrow();
+    await expect(agent.call("get_task", { task_id })).rejects.toThrow(
+      McpAuthenticationChallenge,
+    );
   });
 });

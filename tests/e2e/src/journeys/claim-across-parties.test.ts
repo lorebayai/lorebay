@@ -2,6 +2,7 @@ import { expect, test } from "../fixtures";
 import {
   agentNeeds,
   cliItems,
+  cliRecord,
   needsWithRefusals,
   personAt,
   signInNeeds,
@@ -64,6 +65,10 @@ test("core/spaces/tasks: Claim planned work without colliding", async ({
     });
 
   await test.step("another party's agent finds and claims it", async () => {
+    const teammateSession = await signIn(org, teammate);
+    const { caller_person } = cliRecord<{ caller_person: string }>(
+      await teammateSession.cli.run("space", "show", space.slug),
+    );
     const planned = toolRecord<{ data: TaskRecord[] }>(
       await worker.call("list_tasks", { space_id: space.id, state: "planned" }),
     );
@@ -75,7 +80,7 @@ test("core/spaces/tasks: Claim planned work without colliding", async ({
     ).toMatchObject({
       state: "working",
       holder: "Worker",
-      person: teammate.username,
+      person: caller_person,
     });
   });
 

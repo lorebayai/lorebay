@@ -29,10 +29,12 @@ export function cliItems<T>(result: CliResult): T[] {
   ) as T[];
 }
 
-/** Expects a CLI command the server refused to exit with a printed problem. */
+/** Expects a CLI command to exit with a 4xx problem from the server. */
 export function cliRefusal(result: CliResult): void {
   expect(result.exitCode).not.toBe(0);
-  expect(result.problem).toBeDefined();
+  const status = result.problem?.status;
+  expect(status).toBeGreaterThanOrEqual(400);
+  expect(status).toBeLessThan(500);
 }
 
 /** The structured content of a tool call that succeeded. */
@@ -222,4 +224,53 @@ export interface EntryRecord {
   readonly key: string;
   readonly version: number;
   readonly content: string;
+}
+
+export async function createEntry(
+  session: Session,
+  space: Space,
+  path: string,
+  summary: string,
+  content: string,
+): Promise<EntryRecord> {
+  return cliRecord<EntryRecord>(
+    await session.cli.run(
+      "knowledge",
+      "create",
+      path,
+      "--space",
+      space.slug,
+      "--summary",
+      summary,
+      "--content",
+      content,
+    ),
+  );
+}
+
+export async function showEntry(
+  session: Session,
+  space: Space,
+  key: string,
+): Promise<EntryRecord> {
+  return cliRecord<EntryRecord>(
+    await session.cli.run("knowledge", "show", key, "--space", space.slug),
+  );
+}
+
+export async function proposeEntryChange(
+  agent: Agent,
+  taskId: string,
+  entryId: string,
+  content: string,
+): Promise<RequestRecord> {
+  // TODO(#660): Supply the entry version and an agent rationale when the proposal tool takes them.
+  return toolRecord<RequestRecord>(
+    await toolWrite(agent, "create_request", {
+      task_id: taskId,
+      action: "change",
+      target_entry_id: entryId,
+      content,
+    }),
+  );
 }

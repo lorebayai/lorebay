@@ -34,7 +34,6 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
       ...signInNeeds,
       "surface.web_api",
       ...agentNeeds,
-      "surface.uploads",
     ))
   ) {
     return;

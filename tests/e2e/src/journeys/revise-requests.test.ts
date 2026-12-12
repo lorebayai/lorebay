@@ -3,9 +3,12 @@ import {
   agentNeeds,
   cliRecord,
   cliRefusal,
+  createEntry,
   needsWithRefusals,
   onlyProposal,
   personAt,
+  proposeEntryChange,
+  showEntry,
   signInNeeds,
   spaceWith,
   toolRecord,
@@ -48,19 +51,13 @@ test("core/spaces/knowledge: Propose a change to Knowledge", async ({
       ]));
   const original = "# Onboarding\n\nRead the README.";
   const entry =
-    await test.step("the owner publishes the onboarding guide", async () =>
-      cliRecord<EntryRecord>(
-        await owners.cli.run(
-          "knowledge",
-          "create",
-          "guides/onboarding.md",
-          "--space",
-          space.slug,
-          "--summary",
-          "Onboarding",
-          "--content",
-          original,
-        ),
+    await test.step("the owner publishes the onboarding guide", () =>
+      createEntry(
+        owners,
+        space,
+        "guides/onboarding.md",
+        "Onboarding",
+        original,
       ));
   const { editor, task_id } =
     await test.step("Editor starts refreshing onboarding", async () => {
@@ -73,28 +70,17 @@ test("core/spaces/knowledge: Propose a change to Knowledge", async ({
       );
       return { editor, task_id };
     });
-  const showEntry = async () =>
-    cliRecord<EntryRecord>(
-      await owners.cli.run(
-        "knowledge",
-        "show",
-        entry.key,
-        "--space",
-        space.slug,
-      ),
-    );
-
   const request = await test.step("Editor proposes a change", async () => {
-    // TODO(#660): Supply the entry version and an agent rationale when the proposal tool takes them.
-    const request = toolRecord<RequestRecord>(
-      await toolWrite(editor, "create_request", {
-        task_id,
-        action: "change",
-        target_entry_id: entry.id,
-        content: "# Onboarding\n\nRead the README, then the guide.",
-      }),
+    const request = await proposeEntryChange(
+      editor,
+      task_id,
+      entry.id,
+      "# Onboarding\n\nRead the README, then the guide.",
     );
-    expect(await showEntry()).toMatchObject({ version: 1, content: original });
+    expect(await showEntry(owners, space, entry.key)).toMatchObject({
+      version: 1,
+      content: original,
+    });
     return request;
   });
   const proposal = onlyProposal(request);
@@ -172,7 +158,10 @@ test("core/spaces/knowledge: Propose a change to Knowledge", async ({
     );
     expect(change.version).toBe(2);
     cliRefusal(await approve(await readRevision()));
-    expect(await showEntry()).toMatchObject({ version: 2, content: changed });
+    expect(await showEntry(owners, space, entry.key)).toMatchObject({
+      version: 2,
+      content: changed,
+    });
   });
 
   await test.step("the agent brings it up to date, and only its latest revision is approved", async () => {
@@ -186,6 +175,9 @@ test("core/spaces/knowledge: Propose a change to Knowledge", async ({
     expect(refreshed.was_outdated).toBe(true);
     cliRefusal(await approve(stale));
     cliRecord(await approve(await readRevision()));
-    expect(await showEntry()).toMatchObject({ version: 3, content: proposed });
+    expect(await showEntry(owners, space, entry.key)).toMatchObject({
+      version: 3,
+      content: proposed,
+    });
   });
 });

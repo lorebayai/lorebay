@@ -2,14 +2,16 @@ import { expect, test } from "../fixtures";
 import {
   agentNeeds,
   cliRecord,
+  createEntry,
   needsWithRefusals,
   onlyProposal,
   personAt,
+  proposeEntryChange,
+  showEntry,
   signInNeeds,
   spaceWith,
   toolRecord,
   toolWrite,
-  type EntryRecord,
   type RequestRecord,
   type TaskRecord,
 } from "../flows";
@@ -38,41 +40,15 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
   const space = await spaceWith(session, `Approvals ${person.username}`);
   const original = "# Release\n\n1. Tag the commit.";
   const approved = "# Release\n\n1. Tag the commit.\n2. Announce it.";
-  const entry = cliRecord<EntryRecord>(
-    await session.cli.run(
-      "knowledge",
-      "create",
-      "release/checklist.md",
-      "--space",
-      space.slug,
-      "--summary",
-      "Release steps",
-      "--content",
-      original,
-    ),
+  const entry = await createEntry(
+    session,
+    space,
+    "release/checklist.md",
+    "Release steps",
+    original,
   );
   expect(entry.version).toBe(1);
   const agent = await connect(org, person, "Releaser");
-  const readEntry = async () =>
-    cliRecord<EntryRecord>(
-      await session.cli.run(
-        "knowledge",
-        "show",
-        entry.key,
-        "--space",
-        space.slug,
-      ),
-    );
-  // TODO(#660): Supply the entry version and an agent rationale when the proposal tool takes them.
-  const propose = async (task_id: string, content: string) =>
-    toolRecord<RequestRecord>(
-      await toolWrite(agent, "create_request", {
-        task_id,
-        action: "change",
-        target_entry_id: entry.id,
-        content,
-      }),
-    );
   // TODO(#660): Bind the decision to the version read and exercise the decline reason choices.
   const readProposal = async (request: RequestRecord) =>
     onlyProposal(
@@ -95,8 +71,13 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
           title: "Cut the release",
         }),
       );
-      const request = await propose(task_id, approved);
-      expect(await readEntry()).toMatchObject({
+      const request = await proposeEntryChange(
+        agent,
+        task_id,
+        entry.id,
+        approved,
+      );
+      expect(await showEntry(session, space, entry.key)).toMatchObject({
         version: 1,
         content: original,
       });
@@ -119,11 +100,19 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
         space.slug,
       ),
     );
-    expect(await readEntry()).toMatchObject({ version: 2, content: approved });
+    expect(await showEntry(session, space, entry.key)).toMatchObject({
+      version: 2,
+      content: approved,
+    });
   });
 
   await test.step("a decline leaves the entry as it was", async () => {
-    const request = await propose(task_id, "# Release\n\nShip it.");
+    const request = await proposeEntryChange(
+      agent,
+      task_id,
+      entry.id,
+      "# Release\n\nShip it.",
+    );
     const proposal = await readProposal(request);
     cliRecord(
       await session.cli.run(
@@ -138,7 +127,10 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
         space.slug,
       ),
     );
-    expect(await readEntry()).toMatchObject({ version: 2, content: approved });
+    expect(await showEntry(session, space, entry.key)).toMatchObject({
+      version: 2,
+      content: approved,
+    });
   });
 
   // TODO(#657): Ask for an Approval the task waits on, and resume the task when the person decides.

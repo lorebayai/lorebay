@@ -22,6 +22,14 @@ export interface Agent {
   call(tool: string, args?: Record<string, unknown>): Promise<ToolResult>;
 }
 
+/** The server answered HTTP 401 with a Bearer authentication challenge. */
+export class McpAuthenticationChallenge extends Error {
+  constructor(readonly challenge: string) {
+    super("MCP answered HTTP 401 with a Bearer authentication challenge");
+    this.name = "McpAuthenticationChallenge";
+  }
+}
+
 interface Metadata {
   readonly authorization_endpoint: string;
   readonly token_endpoint: string;
@@ -124,6 +132,14 @@ function mcpClient(address: string, token: string): Agent {
         }),
       });
       if (!response.ok) {
+        const challenge = response.headers.get("www-authenticate");
+        if (
+          response.status === 401 &&
+          challenge &&
+          /^Bearer(?:\s|$)/i.test(challenge)
+        ) {
+          throw new McpAuthenticationChallenge(challenge);
+        }
         throw new Error(`MCP ${tool} answered HTTP ${String(response.status)}`);
       }
       const message = await readMessage(response);
