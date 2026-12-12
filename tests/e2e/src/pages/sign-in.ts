@@ -4,6 +4,8 @@ import { at } from "../address";
 
 /** The shared sign-in page, which takes a username or an email and a password. */
 export class SignInPage {
+  private submittedIdentifier: "email" | "username" = "username";
+
   constructor(
     private readonly page: Page,
     private readonly web: string,
@@ -21,6 +23,7 @@ export class SignInPage {
     await this.page
       .getByRole("button", { name: "Sign in", exact: true })
       .click();
+    this.submittedIdentifier = login.includes("@") ? "email" : "username";
   }
 
   /** Signs in and waits until the page leaves sign-in. */
@@ -32,10 +35,23 @@ export class SignInPage {
 
   async expectWrongCredentials(): Promise<void> {
     await expect(
-      this.page.getByText("That username and password don't match.", {
+      this.page.getByText(
+        `That ${this.submittedIdentifier} and password don't match.`,
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(this.page).toHaveURL(/\/sign-in(\?|$)/);
+  }
+
+  async expectPasswordUnavailable(): Promise<void> {
+    await expect(
+      this.page.getByRole("heading", {
+        name: "Sign in to Lorebay",
         exact: true,
       }),
     ).toBeVisible();
-    await expect(this.page).toHaveURL(/\/sign-in(\?|$)/);
+    await expect(this.page.getByLabel("Password", { exact: true })).toHaveCount(
+      0,
+    );
   }
 }

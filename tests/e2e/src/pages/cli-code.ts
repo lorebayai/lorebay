@@ -9,6 +9,15 @@ export class CliCodePage {
     private readonly web: string,
   ) {}
 
+  async expectUnavailable(): Promise<void> {
+    await this.page.goto(at(this.web, "sign-in/code").href);
+    await expect(
+      this.page.getByText("This server's web doesn't show this page.", {
+        exact: true,
+      }),
+    ).toBeVisible();
+  }
+
   /** Confirms `code` for the namespace named `worksIn`, when the page asks for one. */
   async confirm(code: string, worksIn: string): Promise<void> {
     const query = new URLSearchParams({ code }).toString();
