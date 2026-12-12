@@ -10,14 +10,15 @@ use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
     AgentFileCompleted, AgentFileError, AgentFileName, AgentFileStore, AgentFileSummary, AllowAll,
-    Allowance, CallContext, CallOperation, Caller, CallerPolicy, CallerResolver, CheckpointAdded,
-    CreatedTask, DatabaseTransactions, Entitlements, FileAt, FileStreams, LibraryInterfaces,
-    LibrarySettings, LibraryState, NewAgentFile, NewAgentFileStore, NewSpace, NewTenant,
-    OperationWriteRecord, PageOptions, PersonDetails, Refusal, RefusalKind, Space, SpaceError,
-    SpaceReference, StorePart, StoreReport, TaskFilters, TaskInclude, TaskRead, TaskTarget,
-    TaskTitle, Tenant, TenantDetails, TenantError, TenantKind, Write, WriteRecord, WriteScope,
-    add_checkpoint, add_person, create_space, create_task, create_tenant, delete_agent_file,
-    put_agent_file_part, read_task, report_agent_file, space_of_target, start_agent_file_store,
+    Allowance, CallContext, CallOperation, Caller, CallerError, CallerPolicy, CallerResolver,
+    CheckpointAdded, CreatedTask, DatabaseTransactions, Entitlements, FileAt, FileStreams,
+    LibraryInterfaces, LibrarySettings, LibraryState, NewAgentFile, NewAgentFileStore, NewSpace,
+    NewTenant, OperationWriteRecord, PageOptions, PersonDetails, Refusal, RefusalKind, Space,
+    SpaceError, SpaceReference, StorePart, StoreReport, TaskFilters, TaskInclude, TaskRead,
+    TaskTarget, TaskTitle, Tenant, TenantDetails, TenantError, TenantKind, Write, WriteRecord,
+    WriteScope, add_checkpoint, add_person, create_space, create_task, create_tenant,
+    delete_agent_file, put_agent_file_part, read_task, report_agent_file, space_of_target,
+    start_agent_file_store,
 };
 use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions};
 use lorebay_storage::{ErasureRegistry, purge_functions};
@@ -478,6 +479,23 @@ impl CallerPolicy for RefuseRead {
         }
         .boxed()
     }
+}
+
+pub fn assert_read_refusal(error: CallerError) {
+    let actual = match error {
+        CallerError::Refused(refusal) => Some(refusal),
+        _ => None,
+    };
+    assert_eq!(
+        actual,
+        Some(
+            Refusal::builder()
+                .kind(RefusalKind::Rule)
+                .code("test.read_refused")
+                .sentence("This read is refused by the Host.")
+                .build()
+        )
+    );
 }
 
 #[derive(Default)]
