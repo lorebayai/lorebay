@@ -35,7 +35,7 @@ Repository orientation:
 - A crate's normal dependencies sit in its own layer or lower;
   `lorebay-daemon` and `lorebay-cli` never depend on each other.
   [.moon/layers.toml](.moon/layers.toml) gives every crate its layer, and
-  `moon run libs/rust/core:lint` checks it. `lorebay-testkit` is a
+  `moon run root:crate-layers` checks it. `lorebay-testkit` is a
   dev-dependency only, and its own dependencies follow its layer. A new
   crate adds its line there.
 - The repo's `deny` tasks run with

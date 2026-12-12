@@ -11,10 +11,10 @@ use serde_json::Value;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 
-use crate::domain::stored::stored_id;
+use crate::AuthState;
+use crate::caller::PersonAccount;
 use crate::problem::{AuthProblem, internal_problem};
 use crate::repository::account::AccountRepository;
-use crate::{AuthState, VerifiedCaller};
 
 /// An account's profile, with its Personal namespace slug as the username.
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -51,10 +51,9 @@ pub(crate) struct AccountRecord {
 )]
 pub(crate) async fn read(
     State(state): State<AuthState>,
-    caller: VerifiedCaller,
+    caller: PersonAccount,
 ) -> Result<Json<AccountRecord>, AuthProblem> {
-    caller.person()?;
-    let id = stored_id(caller.account_id()).ok_or_else(AuthProblem::unauthorized)?;
+    let id = caller.account_id;
     // One snapshot prevents a concurrent rename from pairing the new name with the old username.
     let transaction = begin_read(state.database.connection())
         .await

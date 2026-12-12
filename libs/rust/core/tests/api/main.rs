@@ -35,6 +35,11 @@ mod events;
     reason = "this integration target uses fixture assertions that must fail the scenario"
 )]
 mod helpers;
+#[expect(
+    clippy::unwrap_used,
+    reason = "isolation assertions fail the API scenario"
+)]
+mod isolation;
 mod knowledge;
 mod person_requests;
 mod task_claims;

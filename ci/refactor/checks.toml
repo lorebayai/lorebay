@@ -5,7 +5,7 @@ allowed_top_level = [".agents", ".claude-plugin", ".github", ".moon", "apps", "c
 allowed_words = ["no-deprecated"]
 
 checks = [
-  { id = "C1", fixed_by = 356, state = "pending", run = "cargo test --locked isolation_sweep_org_and_user_namespace" },
+  { id = "C1", fixed_by = 356, state = "enforced", run = "cargo test --locked isolation_sweep_org_and_user_namespace" },
   { id = "C2", fixed_by = 349, state = "enforced", run = '''absent -E 'SPACE-|\bspace_number\b|next_space_number' -- . ':(exclude)*.md' ''' },
   { id = "C3", fixed_by = 348, state = "enforced", run = "cargo test --locked username_held_by_org_slug_refused" },
   { id = "C4", fixed_by = 348, state = "enforced", run = "cargo test --locked schema_has_account_table" },
@@ -14,7 +14,7 @@ checks = [
   { id = "C8", fixed_by = 351, state = "enforced", run = '''absent -F '"/mcp"' -- tests/skill && git grep -qF /v1/discovery -- tests/skill''' },
   { id = "C9", fixed_by = 348, state = "enforced", run = "cargo test --locked reserved_list_pinned" },
   { id = "C10", fixed_by = 348, state = "enforced", run = '''! grep -Pzq 'non_exhaustive\]\s*\n\s*pub enum WriteOperation' $(git ls-files '*.rs') && git grep -qE '^\s*DeleteTenant,$' -- libs/rust/core/src/operation.rs ''' },
-  { id = "C11", fixed_by = 356, state = "pending", run = "cargo test --locked isolation_sweep_user_only" },
+  { id = "C11", fixed_by = 356, state = "enforced", run = "cargo test --locked isolation_sweep_user_only" },
   { id = "C12", fixed_by = 349, state = "enforced", run = "cargo test --locked -p lorebay-daemon --test api change_task_sets_end_time_and_persists_done" },
   { id = "C13", fixed_by = 348, state = "enforced", run = "absent -F HS256 && cargo test --locked token_outlives_username_rename" },
   { id = "C14", fixed_by = 348, state = "enforced", run = "cargo test --locked start_refuses_reserved_or_malformed_users_file_name" },

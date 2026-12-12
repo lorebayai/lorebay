@@ -276,7 +276,11 @@ impl Server {
         self.internal_json(
             Method::POST,
             &format!("/v1/me/device-requests/{}", login.code),
-            json!({"decision": decision}),
+            if decision == "confirm" {
+                json!({"decision": decision, "namespace": "team"})
+            } else {
+                json!({"decision": decision})
+            },
             person["access_token"].as_str(),
         )
         .await;

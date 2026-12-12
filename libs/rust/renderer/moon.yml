@@ -1,14 +1,13 @@
 language: "rust"
 layer: "library"
 
-fileGroups:
-  rust:
-    - "/libs/rust/config/src/**/*"
-    - "/libs/rust/database/src/**/*"
-    - "/libs/rust/http/src/**/*"
-    - "/libs/rust/problem/src/**/*"
-    - "/libs/rust/telemetry/src/**/*"
-    - "/libs/rust/types/src/**/*"
+dependsOn:
+  - "lorebay-config"
+  - "lorebay-database"
+  - "lorebay-http"
+  - "lorebay-problem"
+  - "lorebay-telemetry"
+  - "lorebay-types"
 
 tasks:
   build:
@@ -21,6 +20,8 @@ tasks:
     script: "docker buildx build --load --cache-from type=gha,scope=renderer --build-arg PROFILE=dev --tag lorebay-renderer:test --file Dockerfile ../../.. && docker buildx build --load --tag lorebay-renderer-probe:test tests/probe && docker run --rm --network none --entrypoint /bin/true lorebay-renderer:test"
     inputs:
       - "@group(rust)"
+      - project: "^"
+        filter: ["src/**/*", "Cargo.toml"]
       - "Dockerfile"
       - "Dockerfile.dockerignore"
       - "tests/probe/**/*"
@@ -41,5 +42,7 @@ tasks:
     inputs:
       - "@group(rust)"
       - "@group(rust-tests)"
+      - project: "^"
+        filter: ["src/**/*", "Cargo.toml"]
     options:
       cache: false

@@ -4,7 +4,6 @@
 !pnpm-workspace.yaml
 !tsconfig.base.json
 !apps/app/**
-!libs/ts/mcp/package.json
 !libs/ts/ui/**
 !libs/ts/web/**
 !tests/e2e/package.json

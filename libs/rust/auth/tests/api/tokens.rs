@@ -53,6 +53,171 @@ use super::helpers::{
     wait_for_database_lock_waiters, with_database,
 };
 
+lorebay_testkit::identity_fixture!();
+
+#[tokio::test]
+async fn org_free_person_reaches_me_routes_and_gets_not_found_on_foreign_namespaces() -> Result<()>
+{
+    with_database(async |db| {
+        let mut harness = AuthHarness::new(db).await?;
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (issuer, guard) = identity_fixture::FakeIssuer::start().await?;
+        let key = identity_fixture::TestSigningKey::new("org-free")?;
+        issuer.publish(&[&key]);
+        let store = Arc::new(identity_fixture::FakeHostedStore::new(issuer.url.clone()));
+        harness.configure(lorebay_auth::Config::builder()
+            .hash_key(lorebay_types::Secret::from("0".repeat(64))).sign_up(lorebay_auth::SignUpMode::Open)
+            .issuers(vec![issuer.config(lorebay_auth::ClaimsConfig::default())]).build(), store.clone(), vec![]).await?;
+        store.bind(AccountInbound::new(harness.state.clone()))?;
+        let created = store.request("create", json!({"username":"carol","email":"carol@example.com","password":"test-password"})).await?;
+        for bootstrap in [true, false] {
+            let mut auth = harness.state.clone();
+            auth.org_tenant = lorebay_auth::OrgTenant::default();
+            if bootstrap { auth.org_tenant.set(org.to_string())?; }
+            let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+            let bearer = issuer.issue(&key, &json!({"iss":issuer.url, "aud":"identity-conformance",
+                "sub":created["subject"], "sid":Uuid::now_v7().to_string(), "iat":now, "exp":now+3600,
+                "amr":["password"], "auth_time":now, "email":"carol@example.com", "email_verified":true, "preferred_username":"carol", "name":"Carol"})).await?;
+            response_json(auth_request(&auth, Method::POST, "/me/sessions", json!({"method":"hosted"}), Some(bearer.expose())).await?, StatusCode::CREATED).await?;
+            assert_org_free_me_routes(&auth, bearer.expose()).await?;
+        }
+        guard.finish().await?;
+        Ok(())
+    }).await
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one org-free account journey with and without a bootstrap org"
+)]
+async fn assert_org_free_me_routes(auth: &AuthState, bearer: &str) -> Result<()> {
+    let profile = response_json(
+        auth_request(auth, Method::GET, "/me/profile", Value::Null, Some(bearer)).await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(profile["username"], "carol");
+    let reg = response_json(auth_request(auth, Method::POST, "/oauth/register", json!({
+                "client_name":"Org-free agent", "redirect_uris":[OAUTH_REDIRECT], "token_endpoint_auth_method":"none"}), None).await?, StatusCode::CREATED).await?;
+    let input = json!({"client_id":reg["client_id"],"redirect_uri":OAUTH_REDIRECT,"response_type":"code",
+                "code_challenge":super::helpers::PKCE_CHALLENGE,"code_challenge_method":"S256","resource":format!("{MCP_BASE}/carol")});
+    for (namespace, expected) in [("carol", StatusCode::OK), ("org-a", StatusCode::NOT_FOUND)] {
+        let mut query = input.clone();
+        query["resource"] = json!(format!("{MCP_BASE}/{namespace}"));
+        let mut url = Url::parse("http://localhost/me/sign-in-requests/authorize")?;
+        for (key, value) in query.as_object().context("missing query")? {
+            url.query_pairs_mut()
+                .append_pair(key, value.as_str().context("non-string query")?);
+        }
+        let body = response_json(
+            auth_request(
+                auth,
+                Method::GET,
+                &format!("{}?{}", url.path(), url.query().unwrap_or_default()),
+                Value::Null,
+                Some(bearer),
+            )
+            .await?,
+            expected,
+        )
+        .await?;
+        if expected == StatusCode::NOT_FOUND {
+            assert_eq!(body["code"], "not_found.generic");
+        } else {
+            assert_eq!(body["tenant"]["slug"], "carol");
+        }
+        let decision = response_json(
+            auth_request(
+                auth,
+                Method::POST,
+                &format!("/namespaces/{namespace}/sign-ins"),
+                json!({"request":query,"decision":"connect","posts":false}),
+                Some(bearer),
+            )
+            .await?,
+            if namespace == "carol" {
+                StatusCode::CREATED
+            } else {
+                StatusCode::NOT_FOUND
+            },
+        )
+        .await?;
+        if namespace == "org-a" {
+            assert_eq!(decision["code"], "not_found.generic");
+        }
+    }
+    let refusal = response_json(
+        auth_request(
+            auth,
+            Method::GET,
+            "/namespaces/org-a/people",
+            Value::Null,
+            Some(bearer),
+        )
+        .await?,
+        StatusCode::NOT_FOUND,
+    )
+    .await?;
+    assert_eq!(refusal["code"], "not_found.generic");
+    let codes = response_json(
+        auth_request(
+            auth,
+            Method::POST,
+            "/oauth/device",
+            json!({"client_id":"lorebay-cli"}),
+            None,
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    let path = format!(
+        "/me/device-requests/{}",
+        codes["user_code"].as_str().context("missing user code")?
+    );
+    let details = response_json(
+        auth_request(auth, Method::GET, &path, Value::Null, Some(bearer)).await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(
+        details["namespaces"]
+            .as_array()
+            .context("missing namespaces")?
+            .len(),
+        1
+    );
+    assert_eq!(details["namespaces"][0]["slug"], "carol");
+    response_json(
+        auth_request(
+            auth,
+            Method::POST,
+            &path,
+            json!({"decision":"confirm"}),
+            Some(bearer),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    let cli = response_json(auth_request(auth, Method::POST, "/oauth/token", json!({"grant_type":"urn:ietf:params:oauth:grant-type:device_code", "client_id":"lorebay-cli","device_code":codes["device_code"]}), None).await?, StatusCode::OK).await?;
+    assert_eq!(cli["namespace"], "carol");
+    let signed_out = response_json(
+        auth_request(auth, Method::DELETE, "/sign-in", Value::Null, Some(bearer)).await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(signed_out["outcome"], "done");
+    let ended = response_json(
+        auth_request(auth, Method::GET, "/me/profile", Value::Null, Some(bearer)).await?,
+        StatusCode::UNAUTHORIZED,
+    )
+    .await?;
+    assert_eq!(ended["code"], "session.ended");
+    Ok(())
+}
+
 const API_BASE: &str = "http://127.0.0.1:8080/api";
 const MCP_BASE: &str = "http://127.0.0.1:8080/mcp";
 
@@ -2591,6 +2756,21 @@ async fn list_namespaces_orders_pages_and_counts_own_active_links() -> Result<()
         )
         .await?;
         harness.apply_users(org_z, "org-z", &["bob"]).await?;
+        for namespace in ["org-z", "unknown"] {
+            let refusal = response_json(
+                auth_request(
+                    &auth_z,
+                    Method::GET,
+                    &format!("/namespaces/{namespace}/people"),
+                    Value::Null,
+                    Some(token(&alice_browser)?),
+                )
+                .await?,
+                StatusCode::NOT_FOUND,
+            )
+            .await?;
+            assert_eq!(refusal["code"], "not_found.generic");
+        }
         assert_removed_org_and_policy_refusal(
             &harness,
             &auth_z,

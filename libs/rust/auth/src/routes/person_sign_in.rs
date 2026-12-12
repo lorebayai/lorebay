@@ -8,7 +8,7 @@ use typed_builder::TypedBuilder;
 
 use super::people::OutcomeResponse;
 use crate::AuthState;
-use crate::domain::caller::VerifiedCaller;
+use crate::caller::PersonAccount;
 use crate::domain::person_sign_in::{self, RefreshListener, Tokens};
 use crate::oauth::no_store_headers;
 use crate::problem::{AuthProblem, read_json, require_non_empty};
@@ -63,7 +63,7 @@ pub(crate) async fn refresh(
 
 pub(crate) async fn log_out(
     State(state): State<AuthState>,
-    caller: VerifiedCaller,
+    caller: PersonAccount,
 ) -> Result<Json<OutcomeResponse>, AuthProblem> {
     person_sign_in::log_out(&state, &state.database, caller).await?;
     Ok(Json(OutcomeResponse::builder().outcome("done").build()))

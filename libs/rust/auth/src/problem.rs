@@ -170,7 +170,6 @@ impl From<LoginError> for AuthProblem {
     fn from(error: LoginError) -> Self {
         match error {
             LoginError::AccountDeleted => account_deleted().into(),
-            LoginError::Caller(error) => error.into(),
             LoginError::CliSignInEnded { .. } => Problem::builder()
                 .code(CLI_SIGN_IN_ENDED)
                 .detail(error.to_string())
@@ -200,14 +199,19 @@ impl From<DeviceError> for AuthProblem {
             DeviceError::AccountDeleted => account_deleted().into(),
             DeviceError::Tenant(error) => error.into(),
             DeviceError::Login(error) => error.into(),
-            DeviceError::Caller(error) => error.into(),
             DeviceError::InvalidTarget => field_problem(
                 "resource",
                 "invalid_target",
                 "The resource must name a namespace MCP address.",
             )
             .into(),
-            DeviceError::InvalidUserCode => not_found_problem().into(),
+            DeviceError::InvalidUserCode | DeviceError::NamespaceNotFound => {
+                not_found_problem().into()
+            }
+            error @ DeviceError::NamespaceRequired => {
+                field_problem("namespace", "required", error.to_string()).into()
+            }
+            DeviceError::Unauthorized => Self::unauthorized(),
             error => internal_problem(&error, "device verification operation failed").into(),
         }
     }

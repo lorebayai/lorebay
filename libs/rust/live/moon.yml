@@ -1,14 +1,13 @@
 language: "rust"
 layer: "library"
 
-fileGroups:
-  rust:
-    - "/libs/rust/core/src/**/*"
-    - "/libs/rust/database/src/**/*"
-    - "/libs/rust/jobs/src/**/*"
-    - "/libs/rust/storage/src/**/*"
-    - "/libs/rust/testkit/src/**/*"
-    - "/libs/rust/types/src/**/*"
+dependsOn:
+  - "lorebay-core"
+  - "lorebay-database"
+  - "lorebay-jobs"
+  - "lorebay-storage"
+  - "lorebay-testkit"
+  - "lorebay-types"
 
 tasks:
   integration:
@@ -23,6 +22,8 @@ tasks:
     inputs:
       - "@group(rust)"
       - "@group(rust-tests)"
+      - project: "^"
+        filter: ["src/**/*", "Cargo.toml"]
     options:
       cache: false
   lint:
@@ -33,34 +34,3 @@ tasks:
     command: "cargo build --features postgres --locked"
     options:
       mergeArgs: "replace"
-  generate-entities:
-    command: "bash ci/generate-entities.sh live"
-    inputs:
-      - "/ci/generate-entities.sh"
-      - "entity-tables.txt"
-      - "/libs/rust/server/scripts/entity-generation.sh"
-      - "/libs/rust/*/src/migration/**/*"
-      - "/libs/rust/server/src/**/*"
-      - "/libs/rust/database/src/**/*"
-      - "/**/Cargo.toml"
-      - "/Cargo.lock"
-      - "src/entity/**/*"
-    options:
-      cache: false
-      runInCI: false
-      runFromWorkspaceRoot: true
-  entities-check:
-    command: "bash ci/generate-entities.sh live --check"
-    inputs:
-      - "/ci/generate-entities.sh"
-      - "entity-tables.txt"
-      - "/libs/rust/server/scripts/entity-generation.sh"
-      - "/libs/rust/*/src/migration/**/*"
-      - "/libs/rust/server/src/**/*"
-      - "/libs/rust/database/src/**/*"
-      - "/**/Cargo.toml"
-      - "/Cargo.lock"
-      - "src/entity/**/*"
-    options:
-      cache: false
-      runFromWorkspaceRoot: true

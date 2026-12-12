@@ -1,12 +1,13 @@
 language: "rust"
 layer: "library"
 
+dependsOn:
+  - "lorebay-types"
+
 tasks:
   integration:
     env:
       LOREBAY_TEST_DATABASE: sqlite
-    inputs:
-      - "/libs/rust/types/src/**/*"
   integration-postgres:
     command: "cargo test --test api --locked"
     env:
@@ -14,7 +15,5 @@ tasks:
     inputs:
       - "@group(rust)"
       - "@group(rust-tests)"
-      - "/libs/rust/types/src/**/*"
-  lint:
-    inputs:
-      - "/libs/rust/types/src/**/*"
+      - project: "^"
+        filter: ["src/**/*", "Cargo.toml"]

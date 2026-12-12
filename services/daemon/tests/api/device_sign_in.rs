@@ -63,10 +63,13 @@ async fn request_device_code_returns_user_code_and_verification_address() {
     assert_eq!(details["user_code"], code);
     assert_eq!(details["device_name"], "Lorebay CLI");
     let namespaces = details["namespaces"].as_array().unwrap();
-    assert_eq!(namespaces.len(), 1);
-    assert!(!namespaces[0]["id"].as_str().unwrap().is_empty());
-    assert_eq!(namespaces[0]["slug"], "team");
-    assert_eq!(namespaces[0]["name"], "Team");
+    assert_eq!(namespaces.len(), 2);
+    assert_eq!(namespaces[0]["slug"], "alice");
+    assert_eq!(namespaces[1]["slug"], "team");
+    for namespace in namespaces {
+        assert!(!namespace["id"].as_str().unwrap().is_empty());
+        assert!(!namespace["name"].as_str().unwrap().is_empty());
+    }
     let expires_at = details["expires_at"].as_str().unwrap();
     assert!(
         expires_at.ends_with('Z') && expires_at.contains('.'),
@@ -92,7 +95,11 @@ async fn request_device_code_fails_when_client_is_not_cli() {
     )
     .await;
     let person = server.tokens().await;
-    assert_decision(decide(&server, &codes, &person, "confirm").await, "confirm").await;
+    assert_decision(
+        decide(&server, &codes, &person, "confirm", Some("team")).await,
+        "confirm",
+    )
+    .await;
     let response = exchange(&server, CLI_CLIENT, &codes).await;
     assert_eq!(response.status(), StatusCode::OK);
     server.stop().await;
@@ -157,10 +164,20 @@ async fn request_device_code_fails_when_rate_limit_is_exceeded() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one namespace selection and CLI sign-in scenario"
+)]
 async fn approve_device_request_issues_cli_tokens_on_internal_route() {
-    let server =
-        Server::configured(|config| config["identity"]["device_poll_interval_seconds"] = json!(1))
-            .await;
+    let server = Server::configured_with_users(
+        &[("alice", TEST_PASSWORD), ("bob", TEST_PASSWORD)],
+        |config| {
+            config["identity"]["device_poll_interval_seconds"] = json!(1);
+            config["identity"]["device_verification_rate_limit"] = json!(2);
+            config["identity"]["device_verification_rate_window_seconds"] = json!(60);
+        },
+    )
+    .await;
     let codes = codes(&server).await;
     assert_error(
         exchange(&server, CLI_CLIENT, &codes).await,
@@ -182,9 +199,78 @@ async fn approve_device_request_issues_cli_tokens_on_internal_route() {
         read(&server, user_code, &person).await.status(),
         StatusCode::OK
     );
-    assert_decision(decide(&server, &codes, &person, "confirm").await, "confirm").await;
+    for namespace in [None, Some("")] {
+        let response = decide(&server, &codes, &person, "confirm", namespace).await;
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let problem = response.json::<Value>().await.unwrap();
+        assert_eq!(problem["code"], "validation.failed");
+        assert_eq!(problem["errors"][0]["field"], "namespace");
+        assert_eq!(problem["errors"][0]["code"], "required");
+    }
+    for namespace in ["unknown", "bob", "unknown"] {
+        assert_problem(
+            decide(&server, &codes, &person, "confirm", Some(namespace)).await,
+            StatusCode::NOT_FOUND,
+            "not_found.generic",
+        )
+        .await;
+    }
+    assert_eq!(
+        read(&server, user_code, &person).await.status(),
+        StatusCode::OK
+    );
+    assert_decision(
+        decide(&server, &codes, &person, "confirm", Some("alice")).await,
+        "confirm",
+    )
+    .await;
+    sleep(Duration::from_millis(1100)).await;
+    let personal_response = exchange(&server, CLI_CLIENT, &codes).await;
+    assert_eq!(personal_response.status(), StatusCode::OK);
+    let personal = personal_response.json::<Value>().await.unwrap();
+    assert_eq!(personal["namespace"], "alice");
+    let created = server
+        .json(
+            Method::POST,
+            &api("/namespaces/alice/spaces"),
+            json!({"name":"Personal device space","summary":"CLI sign-in"}),
+            Some(token(&personal)),
+        )
+        .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    assert_eq!(
+        server
+            .json(
+                Method::GET,
+                &api("/namespaces/alice/spaces"),
+                Value::Null,
+                Some(token(&personal))
+            )
+            .await
+            .status(),
+        StatusCode::OK
+    );
     assert_problem(
-        decide(&server, &codes, &person, "decline").await,
+        server
+            .json(
+                Method::GET,
+                &api("/namespaces/team/spaces"),
+                Value::Null,
+                Some(token(&personal)),
+            )
+            .await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    let codes = self::codes(&server).await;
+    assert_decision(
+        decide(&server, &codes, &person, "confirm", Some("team")).await,
+        "confirm",
+    )
+    .await;
+    assert_problem(
+        decide(&server, &codes, &person, "decline", None).await,
         StatusCode::NOT_FOUND,
         "not_found.generic",
     )
@@ -211,9 +297,13 @@ async fn exchange_device_code_fails_when_person_declined() {
     let server = Server::start().await;
     let codes = codes(&server).await;
     let person = server.tokens().await;
-    assert_decision(decide(&server, &codes, &person, "decline").await, "decline").await;
+    assert_decision(
+        decide(&server, &codes, &person, "decline", None).await,
+        "decline",
+    )
+    .await;
     assert_problem(
-        decide(&server, &codes, &person, "confirm").await,
+        decide(&server, &codes, &person, "confirm", Some("team")).await,
         StatusCode::NOT_FOUND,
         "not_found.generic",
     )
@@ -238,7 +328,7 @@ async fn exchange_device_code_fails_when_request_is_expired() {
     )
     .await;
     assert_problem(
-        decide(&server, &codes, &person, "confirm").await,
+        decide(&server, &codes, &person, "confirm", Some("team")).await,
         StatusCode::NOT_FOUND,
         "not_found.generic",
     )
@@ -292,7 +382,7 @@ async fn assert_wrong_code_limits(server: &Server, person: &Value) {
     .await;
     let unknown = json!({"user_code": "AAAA-AAAA"});
     assert_problem(
-        decide(server, &unknown, person, "confirm").await,
+        decide(server, &unknown, person, "confirm", Some("team")).await,
         StatusCode::NOT_FOUND,
         "not_found.generic",
     )
@@ -300,13 +390,13 @@ async fn assert_wrong_code_limits(server: &Server, person: &Value) {
     assert_rate_limited_code(read(server, "AAAA-AAAA", person).await).await;
     assert_rate_limited_code(read(server, codes["user_code"].as_str().unwrap(), person).await)
         .await;
-    assert_rate_limited_code(decide(server, &codes, person, "confirm").await).await;
+    assert_rate_limited_code(decide(server, &codes, person, "confirm", Some("team")).await).await;
     for (method, path, body) in [
         (Method::GET, "/v1/me/device-requests/AAAA-AAAA", None),
         (
             Method::POST,
             "/v1/me/device-requests/AAAA-AAAA",
-            Some(json!({"decision": "confirm"})),
+            Some(json!({"decision": "confirm", "namespace": "team"})),
         ),
     ] {
         let mut request = server
@@ -333,7 +423,11 @@ async fn assert_decided_and_lapsed_codes_count(server: &Server, person: &Value) 
         .expire_oauth_credential("device_sign_in_request", "expires_at")
         .await;
     let decided = codes(server).await;
-    assert_decision(decide(server, &decided, person, "confirm").await, "confirm").await;
+    assert_decision(
+        decide(server, &decided, person, "confirm", Some("team")).await,
+        "confirm",
+    )
+    .await;
     assert_problem(
         read(server, decided["user_code"].as_str().unwrap(), person).await,
         StatusCode::NOT_FOUND,
@@ -341,7 +435,7 @@ async fn assert_decided_and_lapsed_codes_count(server: &Server, person: &Value) 
     )
     .await;
     assert_problem(
-        decide(server, &lapsed, person, "confirm").await,
+        decide(server, &lapsed, person, "confirm", Some("team")).await,
         StatusCode::NOT_FOUND,
         "not_found.generic",
     )
@@ -366,7 +460,7 @@ async fn read_device_request_fails_when_caller_is_agent() {
         response.json::<Value>().await.unwrap()["code"],
         "caller.person_only"
     );
-    let response = decide(&server, &codes, &agent.tokens, "confirm").await;
+    let response = decide(&server, &codes, &agent.tokens, "confirm", Some("team")).await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     assert_eq!(
         response.json::<Value>().await.unwrap()["code"],
@@ -418,7 +512,12 @@ pub(crate) async fn decide(
     codes: &Value,
     tokens: &Value,
     decision: &str,
+    namespace: Option<&str>,
 ) -> Response {
+    let mut input = json!({"decision": decision});
+    if let Some(namespace) = namespace {
+        input["namespace"] = json!(namespace);
+    }
     server
         .internal(
             Method::POST,
@@ -426,7 +525,7 @@ pub(crate) async fn decide(
             "127.0.0.1",
         )
         .bearer_auth(tokens["access_token"].as_str().unwrap())
-        .json(&json!({"decision": decision}))
+        .json(&input)
         .send()
         .await
         .unwrap()
@@ -448,6 +547,7 @@ async fn assert_cli_sign_in(server: &Server, accepted: Response, person: &Value)
     let tokens = accepted.json::<Value>().await.unwrap();
     server.assert_token_issuer(&tokens).await;
     assert_eq!(tokens["token_type"], "Bearer");
+    assert_eq!(tokens["namespace"], "team");
     create_space(server, &tokens, "Device space", "CLI sign-in").await;
     let listed = request(
         server,
@@ -556,7 +656,7 @@ async fn exchange_codes_fails_when_person_was_removed_from_users_file() {
     let agent_code = server.approve_code(&agent_client).await;
     let device = codes(&server).await;
     assert_decision(
-        decide(&server, &device, &person, "confirm").await,
+        decide(&server, &device, &person, "confirm", Some("team")).await,
         "confirm",
     )
     .await;

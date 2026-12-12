@@ -20,13 +20,19 @@ tasks:
     inputs:
       - "@group(typescript)"
       - "**/*.{js,json,ts,tsx,yml}"
+      - project: "^"
+        filter: ["src/**/*", "package.json"]
   lint:
     toolchains: ["javascript", "node", "typescript"]
     command: "eslint --max-warnings 0 ."
     inputs:
       - "@group(typescript)"
+      - project: "^"
+        filter: ["src/**/*", "package.json"]
   typecheck:
     toolchains: ["javascript", "node", "typescript"]
     command: "tsc --noEmit"
     inputs:
       - "@group(typescript)"
+      - project: "^"
+        filter: ["src/**/*", "package.json"]

@@ -11,7 +11,9 @@ use crate::entity::space_person;
 use crate::members::depart_memberships;
 use crate::operation::object_refs;
 use crate::repository::PersonRepository;
-use crate::{CallTarget, Caller, CallerError, LibraryState, TenantKind, Write, WriteOperation};
+use crate::{
+    CallTarget, Caller, CallerError, LibraryState, TenantKind, Write, WriteOperation, WriteSubject,
+};
 
 use super::pagination::{Page, PageOptions, PageSizeError};
 use super::tenants::{TenantError, lock_tenant_for_person_change, require_live_tenant};
@@ -209,7 +211,12 @@ pub async fn remove_person_as(
     id: &str,
 ) -> Result<Person, PersonError> {
     write
-        .begin_operation(caller, WriteOperation::RemovePerson, CallTarget::None)
+        .begin_operation_on(
+            caller,
+            WriteOperation::RemovePerson,
+            CallTarget::None,
+            Some(WriteSubject::Person(id)),
+        )
         .await??;
     caller.person()?;
     let departure = if caller.person_id == id {

@@ -17,6 +17,8 @@ use super::helpers::{
     with_postgres, with_sqlite,
 };
 
+pub(super) use writes::cross_tenant_pass;
+
 #[tokio::test]
 async fn approve_person_request_decides_once_when_approved_concurrently() {
     with_postgres(async |fixture| {

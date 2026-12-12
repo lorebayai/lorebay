@@ -9,9 +9,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use url::Url;
 
-use super::access::{
-    AccessError, PersonCaller, active_linked_person, linked_person, lock_account_link,
-};
+use super::access::{AccessError, active_linked_person, linked_person, lock_account_link};
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::oauth_client::RegisteredClientMetadata;
 use super::resource::{ResourceError, resolve_resource};
@@ -116,13 +114,13 @@ pub(crate) struct SignInRequestDetails {
 
 pub(crate) async fn read_sign_in_request(
     state: &AuthState,
-    caller: &VerifiedCaller,
+    account_id: Uuid,
     input: &AuthorizationInput,
 ) -> Result<SignInRequestDetails, AuthorizationError> {
-    let caller = caller.person()?;
     let transaction = state.database.connection().begin().await?;
     let (tenant_id, person) =
-        resolve_authorized_tenant(state, &transaction, caller, input.resource.as_deref()).await?;
+        resolve_authorized_tenant(state, &transaction, account_id, input.resource.as_deref())
+            .await?;
     let tenant = tenants_by_id(&transaction, slice::from_ref(&tenant_id))
         .await?
         .remove(&tenant_id)
@@ -143,9 +141,10 @@ pub(crate) async fn decide_authorization(
     decision: AuthorizationDecision,
 ) -> Result<Secret<String>, AuthorizationError> {
     let caller = caller.person()?;
+    let account_id = require_stored_id(&caller.account_id)?;
     let read = state.database.connection().begin().await?;
     let (tenant_id, _) =
-        resolve_authorized_tenant(state, &read, caller, input.resource.as_deref()).await?;
+        resolve_authorized_tenant(state, &read, account_id, input.resource.as_deref()).await?;
     read.commit().await?;
     if input
         .expected_tenant
@@ -155,12 +154,7 @@ pub(crate) async fn decide_authorization(
         return Err(AuthorizationError::NotFound);
     }
     let transaction = state.database.begin_write().await?;
-    let link = lock_account_link(
-        &transaction,
-        require_stored_id(&caller.account_id)?,
-        &tenant_id,
-    )
-    .await?;
+    let link = lock_account_link(&transaction, account_id, &tenant_id).await?;
     OAuthClientRepository::new(&transaction)
         .lock_client_id(&input.client_id)
         .await?;
@@ -197,11 +191,10 @@ pub(crate) async fn decide_authorization(
 async fn resolve_authorized_tenant(
     state: &AuthState,
     transaction: &DatabaseTransaction,
-    caller: &PersonCaller,
+    account_id: Uuid,
     resource: Option<&str>,
 ) -> Result<(String, Person), AuthorizationError> {
     let resource = resource.ok_or(AuthorizationError::InvalidTarget)?;
-    let account_id = require_stored_id(&caller.account_id)?;
     let tenant_id = resolve_resource(transaction, &state.bases, resource).await?;
     let person = match linked_person(transaction, account_id, &tenant_id).await {
         Ok(person) => person.ok_or(AuthorizationError::InvalidTarget)?,

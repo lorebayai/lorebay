@@ -15,6 +15,33 @@ fixture lifecycles, profiles, and the driver primitive contract.
 
 ## Usage
 
+### Executable isolation suites
+
+`TestConfig` and `RunningServer` define host-neutral configuration and account
+handles, bearer kinds and a `FixtureHost` provisioning interface. A host
+returns a `RunningServer` that owns its executable and identity issuer;
+call `finish` after the scenario to join both. Bearers are redacted from
+handle debug output.
+
+`two_tenants` provisions Alice and Bob with separate Personal
+namespaces. In org mode they also share an org; Carol remains an outsider
+with her own Personal namespace. Personal-only mode gives none of these
+accounts org membership.
+
+A host expands `isolation_sweep!(start)` in its own `tests/api` suite and
+supplies extra route and MCP drivers through `HostCases`. Only completed
+assertions enter the executed ledger. The sweep reads `/openapi.json` and
+MCP `tools/list` from the running executable; undocumented routes still
+need a registration audit. Its write-operation declaration matches Core's
+enum exhaustively. Library-only operations identify their owning API
+suite separately from HTTP/MCP execution.
+
+The macro caller needs `anyhow`, `tokio` and `lorebay-core`. The daemon
+adapter also uses `identity_fixture!`, whose expansion needs `axum`,
+`jsonwebtoken`, `aws-lc-rs`, `chrono`, `futures-util`, `lorebay-auth`,
+`lorebay-http`, `lorebay-types`, `reqwest`, `serde_json`, `typed-builder`
+and `uuid`. Testkit starts no executable or acceptance suite of its own.
+
 Run from the repository root:
 
 ```bash

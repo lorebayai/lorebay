@@ -22,12 +22,18 @@ tasks:
     inputs:
       - "@group(rust)"
       - "@group(rust-tests)"
+      - project: "^"
+        filter: ["src/**/*", "Cargo.toml"]
   lint:
     command: "cargo clippy --all-targets --locked -- -D warnings"
     inputs:
       - "@group(rust)"
       - "@group(rust-tests)"
+      - project: "^"
+        filter: ["src/**/*", "Cargo.toml"]
   build:
     command: "cargo build --locked"
     inputs:
       - "@group(rust)"
+      - project: "^"
+        filter: ["src/**/*", "Cargo.toml"]

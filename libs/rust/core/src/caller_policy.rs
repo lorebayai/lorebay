@@ -14,8 +14,8 @@ use crate::repository::{
     PersonRequestRepository, SpaceRepository, TaskRepository, TenantRepository,
 };
 use crate::{
-    Allowance, Caller, Entitlements, EntitlementsCapabilities, FreedBytes, OrgRole,
-    SpaceAccessError, StoreAsk, TenantKind, WriteAsk, WriteOperation,
+    Allowance, Caller, Entitlements, EntitlementsCapabilities, FreedBytes, Limit, LimitSubject,
+    OrgRole, Preview, SpaceAccessError, StoreAsk, TenantKind, WriteAsk, WriteOperation,
 };
 
 /// Allows or refuses each call before Core locks a row.
@@ -35,7 +35,7 @@ pub trait CallerPolicy: Send + Sync {
     ) -> BoxFuture<'a, Result<Allowance>>;
 }
 
-/// Allows every call and returns OSS role permissions; as Entitlements it allows every store.
+/// Allows every call and returns OSS role permissions; as Entitlements it allows every write and store, previews nothing and reports no limits.
 pub struct AllowAll;
 
 /// A call as its caller makes it, before Core reads anything of it. The caller's tenant is the call's tenant.
@@ -152,6 +152,68 @@ impl Entitlements for AllowAll {
         EntitlementsCapabilities {
             limits_shown: false,
             operations: &[],
+        }
+    }
+
+    fn limits<'a>(
+        &'a self,
+        _connection: &'a DatabaseExecutor<'a>,
+        _subject: LimitSubject<'a>,
+    ) -> BoxFuture<'a, Result<Vec<Limit>>> {
+        ready(Ok(Vec::new())).boxed()
+    }
+
+    fn preview<'a>(
+        &'a self,
+        _connection: &'a DatabaseExecutor<'a>,
+        ask: &'a WriteAsk<'a>,
+    ) -> BoxFuture<'a, Result<Preview>> {
+        match ask.operation {
+            WriteOperation::AddCheckpoint
+            | WriteOperation::AddMember
+            | WriteOperation::AddPerson
+            | WriteOperation::ApprovePersonRequest
+            | WriteOperation::ChangeKnowledgeEntry
+            | WriteOperation::ChangeMember
+            | WriteOperation::ChangePerson
+            | WriteOperation::ChangePersonGrants
+            | WriteOperation::ChangeProfile
+            | WriteOperation::ChangeSpace
+            | WriteOperation::ChangeTask
+            | WriteOperation::ChangeTenant
+            | WriteOperation::ClaimTask
+            | WriteOperation::CompleteAgentFile
+            | WriteOperation::CreateAccount
+            | WriteOperation::CreateCliSignIn
+            | WriteOperation::CreateKnowledgeEntry
+            | WriteOperation::CreateSession
+            | WriteOperation::CreateSetupLink
+            | WriteOperation::CreateSpace
+            | WriteOperation::CreateTask
+            | WriteOperation::CreateTenant
+            | WriteOperation::DeleteAccount
+            | WriteOperation::DeleteAgentFile
+            | WriteOperation::DeleteCheckpoint
+            | WriteOperation::DeleteExpiredAuthorizationCodes
+            | WriteOperation::DeleteExpiredDeviceSignInRequests
+            | WriteOperation::DeleteExpiredSignIns
+            | WriteOperation::DeleteKnowledgeEntry
+            | WriteOperation::DeleteReplacedRefreshTokens
+            | WriteOperation::DeleteTask
+            | WriteOperation::DeleteTenant
+            | WriteOperation::DeleteUnusedClients
+            | WriteOperation::EndAbandonedStores
+            | WriteOperation::PassPersonRequest
+            | WriteOperation::RefuseAgentFile
+            | WriteOperation::RegisterAgentFile
+            | WriteOperation::RejectPersonRequest
+            | WriteOperation::ReleaseTask
+            | WriteOperation::RemoveMember
+            | WriteOperation::RemovePerson
+            | WriteOperation::RevisePersonRequest
+            | WriteOperation::RollBackKnowledgeEntry
+            | WriteOperation::StartTask
+            | WriteOperation::SubmitPersonRequest => ready(Ok(Preview::default())).boxed(),
         }
     }
 

@@ -40,8 +40,8 @@ Host can supply its own recovery instructions.
 
 ```bash
 moon run libs/rust/server:format libs/rust/server:lint libs/rust/server:build libs/rust/server:integration
-moon run libs/rust/server:generate-entities
-moon run libs/rust/server:entities-check
+moon run root:generate-entities-server
+moon run root:entities-check-server
 ```
 
 ## Configuration

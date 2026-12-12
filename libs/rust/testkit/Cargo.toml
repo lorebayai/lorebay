@@ -10,6 +10,11 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+futures-util.workspace = true
+reqwest.workspace = true
+serde_json.workspace = true
+typed-builder.workspace = true
+url.workspace = true
 aws-sdk-s3.workspace = true
 sea-orm = { workspace = true, features = ["sqlx-postgres"] }
 tempfile.workspace = true

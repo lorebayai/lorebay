@@ -12,10 +12,10 @@ use lorebay_core::{
 };
 use lorebay_core::{
     AgentFileContent, AgentFileError, AgentFileStore, AllowAll, Allowance, Caller, Entitlements,
-    EntitlementsCapabilities, FileContentRead, FileStreams, FreedBytes, LibraryState,
-    NewAgentFileStore, Refusal, RefusalKind, StoreAsk, StorePart, StoreProgress, StoreReport,
-    WriteAsk, WriteOperation, put_agent_file_part, read_agent_file_content, report_agent_file,
-    start_agent_file_store,
+    EntitlementsCapabilities, FileContentRead, FileStreams, FreedBytes, LibraryState, Limit,
+    LimitSubject, NewAgentFileStore, Preview, Refusal, RefusalKind, StoreAsk, StorePart,
+    StoreProgress, StoreReport, WriteAsk, WriteOperation, put_agent_file_part,
+    read_agent_file_content, report_agent_file, start_agent_file_store,
 };
 use lorebay_database::Database;
 use lorebay_storage::{
@@ -104,6 +104,20 @@ impl Entitlements for StoresRecorded {
             };
         }
         AllowAll.capabilities()
+    }
+    fn limits<'a>(
+        &'a self,
+        db: &'a DatabaseExecutor<'a>,
+        subject: LimitSubject<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<Vec<Limit>>> {
+        AllowAll.limits(db, subject)
+    }
+    fn preview<'a>(
+        &'a self,
+        db: &'a DatabaseExecutor<'a>,
+        ask: &'a WriteAsk<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<Preview>> {
+        AllowAll.preview(db, ask)
     }
     fn check_store<'a>(
         &'a self,

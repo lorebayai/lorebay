@@ -15,7 +15,7 @@ use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::space_tenant;
 use crate::operation::object_refs;
 use crate::repository::{TenantRepository, TenantSlugRepository};
-use crate::{CallTarget, Caller, CallerError, TenantKind, Write, WriteOperation};
+use crate::{CallTarget, Caller, CallerError, TenantKind, Write, WriteOperation, WriteSubject};
 
 use super::tenant_input::{TENANT_SLUG_MAX_BYTES, TenantDetails, TenantInputError, TenantSlug};
 use super::time::now_millis;
@@ -102,7 +102,7 @@ pub async fn create_tenant(
     caller: Option<&Caller>,
     input: NewTenant,
 ) -> Result<Tenant, TenantError> {
-    begin_tenant_write(write, caller, WriteOperation::CreateTenant).await?;
+    begin_tenant_write(write, caller, WriteOperation::CreateTenant, None).await?;
     write.require_first_operation()?;
     if let Some(caller) = caller {
         caller.person()?;
@@ -149,7 +149,7 @@ pub async fn change_tenant(
     input: TenantDetails,
     kind: TenantKind,
 ) -> Result<Tenant, TenantError> {
-    begin_tenant_write(write, caller, WriteOperation::ChangeTenant).await?;
+    begin_tenant_write(write, caller, WriteOperation::ChangeTenant, None).await?;
     if let Some(caller) = caller {
         caller.person()?;
     }
@@ -260,7 +260,13 @@ async fn delete_tenant_with_target(
     target: DeletionTarget,
     registry: &ErasureRegistry,
 ) -> Result<ErasureRecord, TenantError> {
-    begin_tenant_write(write, caller, WriteOperation::DeleteTenant).await?;
+    begin_tenant_write(
+        write,
+        caller,
+        WriteOperation::DeleteTenant,
+        Some(WriteSubject::Tenant(tenant_id)),
+    )
+    .await?;
     if let Some(caller) = caller {
         caller.person()?;
     }
@@ -576,10 +582,11 @@ async fn begin_tenant_write(
     write: &mut Write<'_>,
     caller: Option<&Caller>,
     operation: WriteOperation,
+    subject: Option<WriteSubject<'_>>,
 ) -> Result<(), TenantError> {
     match caller {
         Some(caller) => Ok(write
-            .begin_operation(caller, operation, CallTarget::None)
+            .begin_operation_on(caller, operation, CallTarget::None, subject)
             .await??),
         None => Ok(write.begin_server_operation()?),
     }

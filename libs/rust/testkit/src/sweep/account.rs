@@ -1,0 +1,308 @@
+use std::iter::once;
+
+use anyhow::{Result, ensure};
+use reqwest::{Method, StatusCode};
+use serde_json::{Value, json};
+
+use crate::TwoTenants;
+use crate::{AuthKind, PersonHandle, RunningServer, TokenHandle};
+
+use super::routes::{Target, discovery, problem, read};
+use super::{Ledger, record, text};
+
+pub async fn accounts(
+    server: &RunningServer,
+    fixture: &TwoTenants,
+    ledger: &mut Ledger,
+) -> Result<()> {
+    let alice_before = read(server, "/v1/me/profile", &fixture.alice.browser).await?;
+    let (alice_cli, bob_cli) = profiles(server, fixture).await?;
+    record(ledger, "GET", "/v1/me/profile");
+    record(ledger, "GET", "/v1/namespaces");
+    let response = server
+        .request(
+            Method::POST,
+            "/v1/me/username/accept",
+            Some(&fixture.bob.browser),
+        )
+        .json(&json!({"username":fixture.alice.username}))
+        .send()
+        .await?;
+    problem(response, StatusCode::CONFLICT, "tenant.slug_taken").await?;
+    ensure!(
+        read(server, "/v1/me/profile", &fixture.alice.browser).await? == alice_before,
+        "username collision changed Alice"
+    );
+    record(ledger, "POST", "/v1/me/username/accept");
+    let response = server
+        .request(Method::POST, "/v1/me/sessions", Some(&fixture.bob.browser))
+        .header("Lorebay-Device", DEVICE)
+        .json(&json!({"method":"hosted"}))
+        .send()
+        .await?;
+    ensure!(response.status() == StatusCode::OK, "hosted session replay");
+    if discovery(server).await?["capabilities"]["sign_in_methods"]["password"] == true {
+        let response = server
+            .request(Method::POST, "/v1/me/sessions", None)
+            .header("Lorebay-Device", DEVICE)
+            .json(&json!({"method":"password",
+                "login":fixture.alice.username, "password":"foreign-invalid-password"}))
+            .send()
+            .await?;
+        problem(response, StatusCode::UNAUTHORIZED, "sign_in.failed").await?;
+    }
+    ensure!(
+        read(server, "/v1/me/profile", &fixture.alice.browser).await? == alice_before,
+        "session probes changed Alice"
+    );
+    record(ledger, "POST", "/v1/me/sessions");
+    let response = server
+        .request(Method::GET, "/v1/me/setup-links/by-code?code=unknown", None)
+        .send()
+        .await?;
+    let (status, code) = server.host.setup_links().refusal();
+    problem(response, status, code).await?;
+    record(ledger, "GET", "/v1/me/setup-links/by-code");
+    device(server, fixture, ledger).await?;
+    cli_sessions(server, fixture, alice_cli, bob_cli, ledger).await
+}
+
+async fn profiles(
+    server: &RunningServer,
+    fixture: &TwoTenants,
+) -> Result<(TokenHandle, TokenHandle)> {
+    let alice = profile_for(server, fixture, &fixture.alice).await?;
+    let bob = profile_for(server, fixture, &fixture.bob).await?;
+    profile_for(server, fixture, &fixture.carol).await?;
+    Ok((alice, bob))
+}
+
+async fn profile_for(
+    server: &RunningServer,
+    fixture: &TwoTenants,
+    person: &PersonHandle,
+) -> Result<TokenHandle> {
+    let cli = server
+        .host
+        .mint_token(person, &person.personal, AuthKind::CliDevice)
+        .await?;
+    for token in [&person.browser, &cli] {
+        let profile = read(server, "/v1/me/profile", token).await?;
+        ensure!(
+            profile["id"] == person.account_id && profile["username"] == person.username,
+            "foreign profile returned"
+        );
+        let page = read(server, "/v1/namespaces", token).await?;
+        let expected = if person.account_id != fixture.carol.account_id {
+            fixture.org_a.as_ref()
+        } else {
+            None
+        };
+        let mut ids: Vec<_> = page["items"]
+            .as_array()
+            .ok_or_else(|| anyhow::anyhow!("namespace items"))?
+            .iter()
+            .map(|item| text(item, "id").map(str::to_owned))
+            .collect::<Result<_>>()?;
+        ids.sort();
+        let mut expected = expected
+            .map(|org| vec![org.id.clone(), person.personal.id.clone()])
+            .unwrap_or_else(|| vec![person.personal.id.clone()]);
+        expected.sort();
+        ensure!(ids == expected, "namespace list leaked or lost memberships");
+    }
+    Ok(cli)
+}
+
+const DEVICE: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+
+async fn device(server: &RunningServer, fixture: &TwoTenants, ledger: &mut Ledger) -> Result<()> {
+    let pending = device_request(server).await?;
+    let path = format!("/v1/me/device-requests/{}", text(&pending, "user_code")?);
+    reject_foreign_device(server, fixture, &path).await?;
+    let details = read(server, &path, &fixture.alice.browser).await?;
+    ensure!(
+        details["namespaces"].as_array().is_some(),
+        "device namespaces"
+    );
+    let response = server
+        .request(Method::POST, &path, Some(&fixture.alice.browser))
+        .json(&json!({"decision":"confirm", "namespace":fixture.personal_a.slug}))
+        .send()
+        .await?;
+    ensure!(
+        response.status() == StatusCode::OK,
+        "device approval failed"
+    );
+    for method in [Method::GET, Method::POST] {
+        let mut request = server.request(method.clone(), &path, Some(&fixture.bob.browser));
+        if method == Method::POST {
+            request =
+                request.json(&json!({"decision":"confirm", "namespace":fixture.personal_b.slug}));
+        }
+        let response = request.send().await?;
+        problem(response, StatusCode::NOT_FOUND, "not_found.generic").await?;
+        record(
+            ledger,
+            method.as_str(),
+            "/v1/me/device-requests/{user_code}",
+        );
+    }
+    let tokens: Value = server
+        .client
+        .post(format!("{}/token", server.oauth))
+        .form(&[
+            ("client_id", "lorebay-cli"),
+            ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+            ("device_code", text(&pending, "device_code")?),
+        ])
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let token = TokenHandle::builder()
+        .kind(AuthKind::CliDevice)
+        .bearer(text(&tokens, "access_token")?)
+        .build();
+    ensure!(
+        read(server, "/v1/me/profile", &token).await?["id"] == fixture.alice.account_id,
+        "device ownership changed"
+    );
+    record(ledger, "POST", "/oauth/device");
+    record(ledger, "POST", "/oauth/token");
+    Ok(())
+}
+
+async fn cli_sessions(
+    server: &RunningServer,
+    fixture: &TwoTenants,
+    alice: TokenHandle,
+    bob: TokenHandle,
+    ledger: &mut Ledger,
+) -> Result<()> {
+    let alice_before = read(server, "/v1/me/profile", &alice).await?;
+    let refresh = bob
+        .refresh
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("CLI fixture must retain its refresh credential"))?;
+    let refreshed: Value = server
+        .request(Method::POST, "/v1/sign-in/refresh", None)
+        .json(&json!({"refresh_token":refresh}))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let bob_token = TokenHandle::builder()
+        .kind(AuthKind::CliDevice)
+        .bearer(text(&refreshed, "access_token")?)
+        .build();
+    ensure!(
+        read(server, "/v1/me/profile", &bob_token).await?["id"] == fixture.bob.account_id,
+        "refresh switched accounts"
+    );
+    ensure!(
+        server
+            .request(Method::DELETE, "/v1/sign-in", Some(&bob_token))
+            .send()
+            .await?
+            .status()
+            == StatusCode::OK,
+        "logout failed"
+    );
+    ensure!(
+        read(server, "/v1/me/profile", &alice).await? == alice_before,
+        "Bob session changes ended Alice"
+    );
+    record(ledger, "POST", "/v1/sign-in/refresh");
+    record(ledger, "DELETE", "/v1/sign-in");
+    Ok(())
+}
+
+async fn reject_foreign_device(
+    server: &RunningServer,
+    fixture: &TwoTenants,
+    path: &str,
+) -> Result<()> {
+    let attempts = once((&fixture.bob, &fixture.personal_a))
+        .chain(fixture.org_a.as_ref().map(|org| (&fixture.carol, org)));
+    for (person, namespace) in attempts {
+        let response = server
+            .request(Method::POST, path, Some(&person.browser))
+            .json(&json!({"decision":"confirm", "namespace":namespace.slug}))
+            .send()
+            .await?;
+        problem(response, StatusCode::NOT_FOUND, "not_found.generic").await?;
+    }
+    Ok(())
+}
+
+pub async fn shared_org(
+    server: &RunningServer,
+    fixture: &TwoTenants,
+    target: &Target,
+) -> Result<()> {
+    let base = format!(
+        "/v1/namespaces/{}/spaces/{}",
+        target.namespace.slug,
+        text(&target.space, "slug")?
+    );
+    let response = server
+        .request(
+            Method::POST,
+            &format!("{base}/members"),
+            Some(&fixture.alice.browser),
+        )
+        .json(&json!({"person":fixture.bob.username, "role":"contributor"}))
+        .send()
+        .await?;
+    ensure!(
+        response.status() == StatusCode::CREATED,
+        "add Bob shared-org member"
+    );
+    ensure!(
+        read(server, &base, &fixture.bob.browser).await?["id"] == target.space["id"],
+        "Bob must access shared org"
+    );
+    let path = format!("/v1/namespaces/{}/agents", target.namespace.slug);
+    let before = read(server, &path, &fixture.alice.browser).await?;
+    let bob = read(server, &path, &fixture.bob.browser).await?;
+    ensure!(
+        bob["items"].as_array().is_some_and(Vec::is_empty),
+        "Bob listed Alice's agents"
+    );
+    let path = target.path("/v1/namespaces/{namespace}/agents/{agent}/disconnect")?;
+    let response = server
+        .request(Method::POST, &path, Some(&fixture.bob.browser))
+        .json(&json!({}))
+        .send()
+        .await?;
+    problem(response, StatusCode::NOT_FOUND, "not_found.generic").await?;
+    let path = format!("/v1/namespaces/{}/agents", target.namespace.slug);
+    ensure!(
+        read(server, &path, &fixture.alice.browser).await? == before,
+        "Bob disconnected Alice's agent"
+    );
+    let cli = server
+        .host
+        .mint_token(&fixture.bob, &target.namespace, AuthKind::CliDevice)
+        .await?;
+    ensure!(
+        read(server, &base, &cli).await?["id"] == target.space["id"],
+        "selected org CLI cannot access shared space"
+    );
+    Ok(())
+}
+
+async fn device_request(server: &RunningServer) -> Result<Value> {
+    Ok(server
+        .client
+        .post(format!("{}/device", server.oauth))
+        .form(&[("client_id", "lorebay-cli")])
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?)
+}

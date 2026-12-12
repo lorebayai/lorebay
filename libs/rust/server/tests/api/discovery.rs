@@ -10,7 +10,8 @@ use lorebay_auth::{
     NoAccounts, OutsideIdentity, SecondStep,
 };
 use lorebay_core::{
-    AllowAll, Allowance, Entitlements, EntitlementsCapabilities, FreedBytes, StoreAsk, WriteAsk,
+    AllowAll, Allowance, Entitlements, EntitlementsCapabilities, FreedBytes, Limit, LimitSubject,
+    Preview, StoreAsk, WriteAsk,
 };
 use lorebay_server::{Capability, HostRoute, Listener, Server};
 use lorebay_types::{Secret, Surface};
@@ -187,6 +188,22 @@ impl Entitlements for ShownLimits {
             limits_shown: true,
             operations: &[],
         }
+    }
+
+    fn limits<'a>(
+        &'a self,
+        connection: &'a DatabaseExecutor<'a>,
+        subject: LimitSubject<'a>,
+    ) -> BoxFuture<'a, Result<Vec<Limit>>> {
+        AllowAll.limits(connection, subject)
+    }
+
+    fn preview<'a>(
+        &'a self,
+        connection: &'a DatabaseExecutor<'a>,
+        ask: &'a WriteAsk<'a>,
+    ) -> BoxFuture<'a, Result<Preview>> {
+        AllowAll.preview(connection, ask)
     }
 
     fn check_store<'a>(

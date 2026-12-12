@@ -1286,7 +1286,11 @@ async fn decide_device(
             (
                 Method::POST,
                 &path,
-                json!({"decision": decision}),
+                if decision == "confirm" {
+                    json!({"decision": decision, "namespace": "team"})
+                } else {
+                    json!({"decision": decision})
+                },
                 Some(bearer),
             ),
         )

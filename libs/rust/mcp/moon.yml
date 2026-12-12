@@ -1,13 +1,12 @@
 language: "rust"
 layer: "library"
 
-fileGroups:
-  rust:
-    - "/libs/rust/config/src/**/*"
-    - "/libs/rust/core/src/**/*"
-    - "/libs/rust/database/src/**/*"
-    - "/libs/rust/http/src/**/*"
-    - "/libs/rust/jobs/src/**/*"
-    - "/libs/rust/problem/src/**/*"
-    - "/libs/rust/storage/src/**/*"
-    - "/libs/rust/types/src/**/*"
+dependsOn:
+  - "lorebay-config"
+  - "lorebay-core"
+  - "lorebay-database"
+  - "lorebay-http"
+  - "lorebay-jobs"
+  - "lorebay-problem"
+  - "lorebay-storage"
+  - "lorebay-types"

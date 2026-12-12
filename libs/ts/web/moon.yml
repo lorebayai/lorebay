@@ -1,10 +1,9 @@
 language: "typescript"
 layer: "library"
 
+dependsOn: ["@lorebay/ui"]
+
 fileGroups:
-  typescript:
-    - "/libs/ts/ui/src/**/*"
-    - "/libs/ts/ui/package.json"
   web:
     - ".storybook/**/*"
     - "test/**/*"
@@ -13,42 +12,47 @@ fileGroups:
 tasks:
   format:
     toolchains: ["javascript", "node", "typescript"]
-    deps: ["libs/ts/ui:tokens"]
+    deps: ["@lorebay/ui:tokens"]
     inputs: ["@group(web)"]
   lint:
     toolchains: ["javascript", "node", "typescript"]
-    deps: ["libs/ts/ui:tokens"]
+    deps: ["@lorebay/ui:tokens"]
     inputs: ["@group(web)"]
   typecheck:
     toolchains: ["javascript", "node", "typescript"]
-    deps: ["libs/ts/ui:tokens"]
+    deps: ["@lorebay/ui:tokens"]
     inputs: ["@group(web)"]
   stylelint:
     toolchains: ["javascript", "node", "typescript"]
     command: 'stylelint --allow-empty-input "src/**/*.css"'
-    deps: ["libs/ts/ui:tokens"]
+    deps: ["@lorebay/ui:tokens"]
     inputs:
       - "src/**/*.css"
       - "stylelint.config.js"
-      - "/libs/ts/ui/src/styles/tokens.css"
+      - project: "@lorebay/ui"
+        filter: ["src/styles/tokens.css"]
   storybook:
     toolchains: ["javascript", "node", "typescript"]
     command: "storybook dev -p 6007 --no-open"
     preset: "server"
-    deps: ["libs/ts/ui:tokens"]
+    deps: ["@lorebay/ui:tokens"]
     env:
       STORYBOOK_DISABLE_TELEMETRY: "1"
     inputs:
       - "@group(typescript)"
       - "@group(web)"
+      - project: "^"
+        filter: ["src/**/*", "package.json"]
   build-storybook:
     toolchains: ["javascript", "node", "typescript"]
     command: "storybook build"
-    deps: ["libs/ts/ui:tokens"]
+    deps: ["@lorebay/ui:tokens"]
     env:
       STORYBOOK_DISABLE_TELEMETRY: "1"
     inputs:
       - "@group(typescript)"
       - "@group(web)"
+      - project: "^"
+        filter: ["src/**/*", "package.json"]
     outputs:
       - "storybook-static"

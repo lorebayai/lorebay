@@ -3,7 +3,7 @@ use std::slice::from_ref;
 
 use anyhow::anyhow;
 use lorebay_core::{
-    CallTarget, RecordRef, Refs, Tenant, TenantError, Write, WriteOperation, tenants_by_id,
+    CallTarget, Caller, RecordRef, Refs, Tenant, TenantError, Write, WriteOperation, tenants_by_id,
 };
 use lorebay_database::{Database, begin_read};
 use lorebay_http::ApiTime;
@@ -11,13 +11,13 @@ use lorebay_types::{Secret, now_millis, sha256_hex};
 use sea_orm::{DatabaseConnection, DatabaseTransaction, DbErr, Set, SqlErr, TransactionTrait};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use super::access::{
-    AccessError, PersonCaller, account_has_active_person, active_linked_person, linked_person,
-    lock_account_link,
+    AccessError, account_has_active_person, active_account_namespaces, active_linked_person,
+    linked_person, lock_account_link,
 };
 use super::authorization::CLI_CLIENT_ID;
-use super::caller::{PersonCallerError, VerifiedCaller};
 use super::person_sign_in::{
     CLI_DEVICE_NAME, LoginError, Tokens, create_sign_in, new_refresh_token,
 };
@@ -47,8 +47,6 @@ pub(crate) enum DeviceError {
     #[error("Authorization is pending")]
     AuthorizationPending,
     #[error(transparent)]
-    Caller(#[from] PersonCallerError),
-    #[error(transparent)]
     Database(#[from] DbErr),
     #[error("The request has expired")]
     ExpiredToken,
@@ -64,12 +62,18 @@ pub(crate) enum DeviceError {
     InvalidUserCode,
     #[error(transparent)]
     Login(#[from] LoginError),
+    #[error("Namespace was not found")]
+    NamespaceNotFound,
+    #[error("Choose a namespace.")]
+    NamespaceRequired,
     #[error(transparent)]
     RateLimit(#[from] RateLimitError),
     #[error("Poll less frequently")]
     SlowDown,
     #[error(transparent)]
     Tenant(#[from] TenantError),
+    #[error("Unauthorized")]
+    Unauthorized,
 }
 
 impl From<AccessError> for DeviceError {
@@ -79,7 +83,7 @@ impl From<AccessError> for DeviceError {
             AccessError::Database(error) => Self::Database(error),
             AccessError::Internal(error) => Self::Internal(error),
             AccessError::Tenant(error) => Self::Tenant(error),
-            AccessError::Unauthorized => Self::InvalidGrant,
+            AccessError::Unauthorized => Self::Unauthorized,
         }
     }
 }
@@ -105,6 +109,8 @@ pub(crate) struct DeviceDetails {
 pub(crate) struct DeviceVerification {
     pub user_code: Secret<String>,
     pub address: IpAddr,
+    #[builder(default = None)]
+    pub namespace: Option<String>,
 }
 
 pub(crate) async fn request_device_code(
@@ -167,10 +173,9 @@ pub(crate) async fn request_device_code(
 pub(crate) async fn read_device_request(
     state: &AuthState,
     database: &DatabaseConnection,
-    caller: &VerifiedCaller,
+    account_id: Uuid,
     input: DeviceVerification,
 ) -> Result<DeviceDetails, DeviceError> {
-    let person = caller.person()?;
     let key = state
         .identity
         .address_limit_key(DEVICE_VERIFICATION_PREFIX, input.address);
@@ -195,37 +200,60 @@ pub(crate) async fn read_device_request(
         return Err(DeviceError::InvalidUserCode);
     };
     let read_tx = begin_read(database).await?;
-    let tenant = tenants_by_id(&read_tx, from_ref(&person.tenant_id))
+    let namespaces = active_account_namespaces(&read_tx, account_id)
         .await?
-        .remove(&person.tenant_id)
-        .ok_or_else(|| anyhow!("missing caller tenant {}", person.tenant_id))?;
+        .into_iter()
+        .map(|namespace| namespace.tenant)
+        .collect::<Vec<_>>();
     read_tx.commit().await?;
     Ok(DeviceDetails::builder()
         .user_code(display_user_code(&normalized))
         .device_name(CLI_DEVICE_NAME)
         .expires_at(ApiTime(row.expires_at.to_utc()))
-        .namespaces(vec![tenant])
+        .namespaces(namespaces)
         .build())
 }
 
 pub(crate) async fn decide_device_request(
     state: &AuthState,
     database: &Database,
-    caller: &VerifiedCaller,
+    account_id: Uuid,
     input: DeviceVerification,
     decision: DeviceDecision,
 ) -> Result<(), DeviceError> {
-    let person = caller.person()?;
     let key = state
         .identity
         .address_limit_key(DEVICE_VERIFICATION_PREFIX, input.address);
     precheck_rate_limit(state.identity.rate_limits.as_ref(), &key).await?;
+    let read = begin_read(database.connection()).await?;
+    let namespaces = active_account_namespaces(&read, account_id).await?;
+    read.commit().await?;
+    let target = if let Some(slug) = input.namespace.as_deref() {
+        namespaces
+            .into_iter()
+            .find(|namespace| namespace.tenant.slug == slug)
+            .ok_or(DeviceError::NamespaceNotFound)?
+    } else {
+        if matches!(decision, DeviceDecision::Approve) && namespaces.len() > 1 {
+            return Err(DeviceError::NamespaceRequired);
+        }
+        namespaces
+            .into_iter()
+            .next()
+            .ok_or(DeviceError::Unauthorized)?
+    };
+    let lib_caller = Caller::builder()
+        .tenant_id(target.tenant.id)
+        .person_id(target.person_id)
+        .tenant_kind(target.kind)
+        .org_role(target.org_role)
+        .agent_name(None)
+        .build();
     let transaction = database.begin_write().await?;
-    let lib_caller = caller.library_caller();
     let outcome = state
         .library
         .run_write_in_transaction(&transaction, async |write| {
-            write_device_decision(write, &lib_caller, person, &input, decision).await
+            write_device_decision(write, &lib_caller, account_id, &input, decision).await
         })
         .await
         .map(PreparedWrite::from);
@@ -243,8 +271,8 @@ pub(crate) async fn decide_device_request(
 
 async fn write_device_decision(
     write: &mut Write<'_>,
-    caller: &lorebay_core::Caller,
-    person: &PersonCaller,
+    caller: &Caller,
+    account_id: Uuid,
     input: &DeviceVerification,
     decision: DeviceDecision,
 ) -> Result<(), DeviceError> {
@@ -253,12 +281,7 @@ async fn write_device_decision(
         .await?
         .map_err(TenantError::from)?;
     let transaction = write.transaction();
-    let link = lock_account_link(
-        transaction,
-        require_stored_id(&person.account_id)?,
-        &person.tenant_id,
-    )
-    .await?;
+    let link = lock_account_link(transaction, account_id, &caller.tenant_id).await?;
     let repository = DeviceSignInRequestRepository::builder()
         .connection(transaction)
         .build();
@@ -274,11 +297,11 @@ async fn write_device_decision(
     let mut model: ActiveModel = row.into();
     let status = match decision {
         DeviceDecision::Approve => {
-            active_linked_person(transaction, &person.tenant_id, link)
+            active_linked_person(transaction, &caller.tenant_id, link)
                 .await?
                 .ok_or(LoginError::Unauthorized)?;
-            model.account_id = Set(Some(require_stored_id(&person.account_id)?));
-            model.tenant_id = Set(Some(require_stored_id(&person.tenant_id)?));
+            model.account_id = Set(Some(account_id));
+            model.tenant_id = Set(Some(require_stored_id(&caller.tenant_id)?));
             DeviceStatus::Approved
         }
         DeviceDecision::Decline => DeviceStatus::Declined,
@@ -287,7 +310,7 @@ async fn write_device_decision(
     repository.update(model).await?;
     write.record(
         WriteOperation::CreateCliSignIn,
-        &person.tenant_id,
+        &caller.tenant_id,
         vec![
             Refs::builder()
                 .record(Some(
@@ -476,7 +499,10 @@ async fn lock_device_request(
                 return Err(DeviceError::InvalidGrant);
             }
         }
-        return Err(error.into());
+        return Err(match error {
+            AccessError::Unauthorized => DeviceError::InvalidGrant,
+            other => other.into(),
+        });
     }
     repository
         .by_device_hash(hash)

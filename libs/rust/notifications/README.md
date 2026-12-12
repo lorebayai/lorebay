@@ -73,8 +73,8 @@ Regenerate and check `entity-tables.txt`'s entities from the root after schema
 edits. The generator applies the ordered OSS migrations to disposable Postgres.
 
 ```bash
-moon run libs/rust/notifications:generate-entities
-moon run libs/rust/notifications:entities-check
+moon run root:generate-entities-notifications
+moon run root:entities-check-notifications
 ```
 
 ## Configuration

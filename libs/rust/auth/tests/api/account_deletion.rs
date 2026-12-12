@@ -15,10 +15,10 @@ use lorebay_auth::{
 };
 use lorebay_core::{
     Allowance, Caller, CallerError, CliSignInEndReason, Entitlements, EntitlementsCapabilities,
-    FreedBytes, NewSpace, OperationWriteRecord, PageOptions, RecordRef, Refs, Refusal, RefusalKind,
-    SpaceRole, StoreAsk, TenantError, TenantSlug, WriteAsk, WriteOperation, WriteScope,
-    add_space_member, create_space_as_owner, list_space_members, person_by_id, resolve_tenant_slug,
-    tenants_by_id,
+    FreedBytes, Limit, LimitSubject, NewSpace, OperationWriteRecord, PageOptions, Preview,
+    RecordRef, Refs, Refusal, RefusalKind, SpaceRole, StoreAsk, TenantError, TenantSlug, WriteAsk,
+    WriteOperation, WriteScope, add_space_member, create_space_as_owner, list_space_members,
+    person_by_id, resolve_tenant_slug, tenants_by_id,
 };
 use lorebay_http::{ListenerKind, TargetNamespace};
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
@@ -1535,20 +1535,8 @@ impl Entitlements for RefuseRemovePerson {
         _transaction: &'a sea_orm::DatabaseTransaction,
         ask: &'a WriteAsk<'a>,
     ) -> BoxFuture<'a, Result<Allowance>> {
-        let refused = ask.operation == WriteOperation::RemovePerson;
-        Box::pin(async move {
-            if refused {
-                Ok(Allowance::Refused(
-                    Refusal::builder()
-                        .kind(RefusalKind::Rule)
-                        .code("test.remove_refused")
-                        .sentence("Removal refused by entitlements.")
-                        .build(),
-                ))
-            } else {
-                Ok(Allowance::Allowed)
-            }
-        })
+        let refusal = remove_person_refusal(ask.operation);
+        Box::pin(async move { Ok(refusal.map_or(Allowance::Allowed, Allowance::Refused)) })
     }
 
     fn audit_enabled<'a>(
@@ -1565,6 +1553,28 @@ impl Entitlements for RefuseRemovePerson {
             .limits_shown(false)
             .operations(&[WriteOperation::RemovePerson][..])
             .build()
+    }
+
+    fn limits<'a>(
+        &'a self,
+        _connection: &'a DatabaseExecutor<'a>,
+        _subject: LimitSubject<'a>,
+    ) -> BoxFuture<'a, Result<Vec<Limit>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn preview<'a>(
+        &'a self,
+        _connection: &'a DatabaseExecutor<'a>,
+        ask: &'a WriteAsk<'a>,
+    ) -> BoxFuture<'a, Result<Preview>> {
+        let refusal = remove_person_refusal(ask.operation);
+        Box::pin(async move {
+            Ok(Preview {
+                lines: Vec::new(),
+                refusal,
+            })
+        })
     }
 
     fn check_store<'a>(
@@ -1591,6 +1601,16 @@ impl Entitlements for RefuseRemovePerson {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async { Ok(()) })
     }
+}
+
+fn remove_person_refusal(operation: WriteOperation) -> Option<Refusal> {
+    (operation == WriteOperation::RemovePerson).then(|| {
+        Refusal::builder()
+            .kind(RefusalKind::Rule)
+            .code("test.remove_refused")
+            .sentence("Removal refused by entitlements.")
+            .build()
+    })
 }
 
 async fn org_person_caller(state: &AuthState, bearer: &str, slug: &str) -> Result<Caller> {

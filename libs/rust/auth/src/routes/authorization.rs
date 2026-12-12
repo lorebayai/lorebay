@@ -14,6 +14,7 @@ use url::Url;
 use utoipa::{IntoParams, ToSchema};
 
 use crate::AuthState;
+use crate::caller::PersonAccount;
 use crate::domain::authorization::{
     self, AuthorizationDecision, AuthorizationError, AuthorizationInput, CLI_CLIENT_ID,
     SignInRequestDetails,
@@ -108,13 +109,12 @@ impl AuthorizationRequest {
 )]
 pub(crate) async fn get_sign_in_request(
     State(state): State<AuthState>,
-    caller: VerifiedCaller,
+    caller: PersonAccount,
     query: Result<Query<AuthorizationRequest>, QueryRejection>,
 ) -> Result<Response, AuthProblem> {
-    caller.person()?;
     let Query(request) = query.map_err(|_| not_found_problem())?;
     let input = request.validate().map_err(|_| not_found_problem())?;
-    let details = authorization::read_sign_in_request(&state, &caller, &input)
+    let details = authorization::read_sign_in_request(&state, caller.account_id, &input)
         .await
         .map_err(|error| match error {
             AuthorizationError::InvalidParameter(_) | AuthorizationError::InvalidTarget => {
