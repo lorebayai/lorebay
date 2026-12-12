@@ -1,9 +1,13 @@
 import { expect, test } from "../fixtures";
 import {
+  agentNeeds,
+  cliRecord,
+  needsWithRefusals,
   personAt,
+  signInNeeds,
   spaceWith,
   toolRecord,
-  toolRefusal,
+  toolWrite,
   type TaskRecord,
 } from "../flows";
 
@@ -19,55 +23,61 @@ interface Results {
 
 test("core/spaces/tasks: Hand off my work as a result", async ({
   target,
+  discovery,
+  page,
   signIn,
   connect,
 }) => {
   const org = await target.makeOrg(1);
+  if (
+    !(await needsWithRefusals(
+      { discovery, page, org },
+      ...signInNeeds,
+      "surface.web_api",
+      ...agentNeeds,
+    ))
+  ) {
+    return;
+  }
+
   const person = personAt(org, 0);
-  const space = await spaceWith(
-    await signIn(org, person),
-    `Results ${person.username}`,
-  );
+  const session = await signIn(org, person);
+  const space = await spaceWith(session, `Results ${person.username}`);
   const agent = await connect(org, person, "Writer");
-  const { task_id } = toolRecord<{ task_id: string }>(
-    await agent.call("create_task", {
-      space_id: space.id,
-      title: "Summarize the survey",
-      planned: false,
-    }),
-  );
-
-  await test.step("the agent writes a result, then a new version of it", async () => {
-    expect(
-      toolRecord<TaskRecord>(
-        await agent.call("update_task", {
-          task_id,
-          result: "Most people want dark mode.",
+  const result = "Most people want dark mode and search.";
+  const { task_id, key } =
+    await test.step("the agent ends its task with a result", async () => {
+      const task = toolRecord<{ task_id: string; key: string }>(
+        await toolWrite(agent, "create_task", {
+          space_id: space.id,
+          title: "Summarize the survey",
         }),
-      ),
-    ).toMatchObject({ result_version: 1 });
-    expect(
-      toolRecord<TaskRecord>(
-        await agent.call("update_task", {
-          task_id,
-          result: "Most people want dark mode and search.",
-          result_version: 1,
-        }),
-      ),
-    ).toMatchObject({ result_version: 2 });
-  });
+      );
+      // TODO(#658): Cover the required result headline and one result version per completed attempt.
+      expect(
+        toolRecord<TaskRecord>(
+          await toolWrite(agent, "update_task", {
+            task_id: task.task_id,
+            result,
+            state: "done",
+          }),
+        ),
+      ).toMatchObject({ state: "done", result_version: 1 });
+      return task;
+    });
 
-  await test.step("a write over a result it didn't read is refused", async () => {
-    toolRefusal(
-      await agent.call("update_task", {
-        task_id,
-        result: "Nobody answered.",
-        result_version: 1,
-      }),
+  await test.step("the person reads the result", async () => {
+    const shown = cliRecord<TaskRecord>(
+      await session.cli.run("task", "show", key, "--space", space.slug),
     );
+    expect(shown).toMatchObject({
+      state: "done",
+      agent_name: "Writer",
+      result,
+    });
   });
 
-  await test.step("the history lists every version with its writer, newest first", async () => {
+  await test.step("the agent reads the result back", async () => {
     const read = toolRecord<Results>(
       await agent.call("get_task", { task_id, include_results: true }),
     );
@@ -77,9 +87,6 @@ test("core/spaces/tasks: Hand off my work as a result", async ({
         result,
         agent_name,
       ]),
-    ).toEqual([
-      [2, "Most people want dark mode and search.", "Writer"],
-      [1, "Most people want dark mode.", "Writer"],
-    ]);
+    ).toEqual([[1, result, "Writer"]]);
   });
 });

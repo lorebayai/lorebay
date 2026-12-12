@@ -1,11 +1,15 @@
 import { randomUUID } from "node:crypto";
 
-import { expect } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import type { Discovery } from "@lorebay/web/api";
 
+import { at } from "./address";
 import type { Capability } from "./capabilities";
 import type { CliResult } from "./cli";
-import { needs, type Session } from "./fixtures";
+import { needs, test, type Session } from "./fixtures";
 import type { Agent, ToolResult } from "./mcp";
+import { CliCodePage } from "./pages/cli-code";
+import { SignInPage } from "./pages/sign-in";
 import type { Org, Person } from "./target";
 
 /** The record a successful CLI command printed first. */
@@ -63,9 +67,71 @@ export const signInNeeds = [
 /** The capabilities `connect` and an agent's tool calls use. */
 export const agentNeeds = ["surface.oauth", "surface.mcp"] as const;
 
+function missingNeeds(capabilities: readonly Capability[]): Capability[] {
+  return capabilities.filter((capability) => !needs(capability));
+}
+
 /** Whether discovery lists every capability; each missing one is recorded as the journey's absent branch. */
 export function needsAll(...capabilities: readonly Capability[]): boolean {
-  return capabilities.map((capability) => needs(capability)).every(Boolean);
+  return missingNeeds(capabilities).length === 0;
+}
+
+/** Records every missing need and checks its documented refusal where the target's public surfaces can expose it. */
+export async function needsWithRefusals(
+  {
+    discovery,
+    page,
+    org,
+  }: { readonly discovery: Discovery; readonly page: Page; readonly org: Org },
+  ...capabilities: readonly Capability[]
+): Promise<boolean> {
+  const missing =
+    await test.step("reads gates from discovery capabilities", () =>
+      missingNeeds(capabilities));
+  if (missing.length === 0) return true;
+
+  const { api, mcp, web } = discovery.bases;
+  const post = {
+    method: "POST",
+    credentials: "omit",
+    redirect: "manual",
+  } as const;
+  if (missing.includes("surface.mcp")) {
+    await test.step("the unreleased MCP surface refuses a call", async () => {
+      expect((await fetch(at(mcp, org.slug), post)).status).toBe(501);
+    });
+  }
+  if (missing.includes("surface.web_api")) {
+    await test.step("the unreleased Web API refuses a space write", async () => {
+      const response = await fetch(
+        at(api, `v1/namespaces/${org.slug}/spaces`),
+        post,
+      );
+      expect(response.status).toBe(501);
+    });
+  }
+  if (missing.includes("surface.oauth")) {
+    await test.step("the unreleased OAuth surface refuses registration", async () => {
+      expect((await fetch(at(api, "oauth/register"), post)).status).toBe(501);
+    });
+  }
+  if (!missing.includes("surface.sign_in")) {
+    const signInPage = new SignInPage(page, web);
+    if (missing.includes("sign_in_methods.password")) {
+      await test.step("the sign-in page omits password sign-in", async () => {
+        await signInPage.open();
+        await signInPage.expectPasswordUnavailable();
+      });
+    } else if (missing.includes("surface.cli_sign_in")) {
+      await test.step("the unreleased CLI code page shows the link notice", async () => {
+        const person = personAt(org, 0);
+        await signInPage.signIn(person.username, person.password);
+        const codePage = await page.context().newPage();
+        await new CliCodePage(codePage, web).expectUnavailable();
+      });
+    }
+  }
+  return false;
 }
 
 /** The org's person at `index`, for journeys that name each person. */

@@ -14,6 +14,7 @@ export {
   cliRecord,
   cliRefusal,
   needsAll,
+  needsWithRefusals,
   onlyProposal,
   personAt,
   signInNeeds,

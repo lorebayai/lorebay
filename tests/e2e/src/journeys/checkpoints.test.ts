@@ -1,58 +1,69 @@
 import { expect, test } from "../fixtures";
 import {
+  agentNeeds,
+  cliItems,
+  cliRecord,
+  needsWithRefusals,
   personAt,
+  signInNeeds,
   spaceWith,
   toolRecord,
   toolRefusal,
+  toolWrite,
   type TaskRecord,
 } from "../flows";
 
-interface Read extends TaskRecord {
+interface Shown extends TaskRecord {
   readonly files: readonly {
-    readonly agent_name: string;
     readonly file_name: string;
+    readonly agent_name: string;
   }[];
-  readonly outline: {
-    readonly data: readonly {
-      readonly agent_name: string;
-      readonly content: string;
-    }[];
-  };
 }
 
-test("core/spaces/tasks: Take over a task from my other agent", async ({
+test("core/spaces/tasks: Record progress with checkpoints", async ({
   target,
+  discovery,
+  page,
   signIn,
   connect,
 }) => {
   const org = await target.makeOrg(1);
+  if (
+    !(await needsWithRefusals(
+      { discovery, page, org },
+      ...signInNeeds,
+      "surface.web_api",
+      ...agentNeeds,
+      "surface.uploads",
+    ))
+  ) {
+    return;
+  }
+
   const person = personAt(org, 0);
-  const space = await spaceWith(
-    await signIn(org, person),
-    `Takeover ${person.username}`,
-  );
+  const session = await signIn(org, person);
+  const space = await spaceWith(session, `Checkpoints ${person.username}`);
   const laptop = await connect(org, person, "Laptop agent");
   const server = await connect(org, person, "Server agent");
 
-  const task =
-    await test.step("one agent starts the task and records work", async () => {
-      const created = toolRecord<{ task_id: string }>(
-        await laptop.call("create_task", {
+  const { task_id, key } =
+    await test.step("an agent records its work", async () => {
+      const task = toolRecord<{ task_id: string; key: string }>(
+        await toolWrite(laptop, "create_task", {
           space_id: space.id,
           title: "Migrate the docs",
-          planned: false,
         }),
       );
       toolRecord(
-        await laptop.call("add_checkpoint", {
-          task_id: created.task_id,
+        await toolWrite(laptop, "add_checkpoint", {
+          task_id: task.task_id,
           content: "Moved the guides",
         }),
       );
       const notes = "Guides moved; reference next.";
       toolRecord(
-        await laptop.call("upload_file", {
-          task_id: created.task_id,
+        await toolWrite(laptop, "upload_file", {
+          task_id: task.task_id,
           name: "progress.md",
           description: "What has moved so far",
           size: Buffer.byteLength(notes),
@@ -60,47 +71,53 @@ test("core/spaces/tasks: Take over a task from my other agent", async ({
           encoding: "utf-8",
         }),
       );
-      return created;
+      return task;
     });
 
-  await test.step("the person's other agent takes it over", async () => {
-    expect(
-      toolRecord<TaskRecord>(
-        await server.call("claim_task", { task_id: task.task_id }),
-      ),
-    ).toMatchObject({
-      state: "working",
-      holder: "Server agent",
-    });
+  await test.step("the person's other agent can't write to it", async () => {
+    // TODO(#656): Check that the other agent cannot take over the task.
     toolRefusal(
-      await laptop.call("add_checkpoint", {
-        task_id: task.task_id,
-        content: "Moved the reference",
+      await toolWrite(server, "add_checkpoint", {
+        task_id,
+        content: "Started the reference",
+      }),
+    );
+    const notes = "Reference migration notes";
+    toolRefusal(
+      await toolWrite(server, "upload_file", {
+        task_id,
+        name: "notes.md",
+        description: "Notes on the reference",
+        size: Buffer.byteLength(notes),
+        content: notes,
+        encoding: "utf-8",
       }),
     );
     toolRecord(
-      await server.call("add_checkpoint", {
-        task_id: task.task_id,
+      await toolWrite(laptop, "add_checkpoint", {
+        task_id,
         content: "Moved the reference",
       }),
     );
   });
 
-  await test.step("the outline and files keep the agent that recorded each", async () => {
-    const read = toolRecord<Read>(
-      await server.call("get_task", {
-        task_id: task.task_id,
-        include_outline: true,
-      }),
+  await test.step("the person reads where the work stands", async () => {
+    // TODO(#658): Read the same checkpoints from MCP when it lists newest first.
+    const outline = cliItems<{ agent_name: string; content: string }>(
+      await session.cli.run("task", "outline", key, "--space", space.slug),
     );
     expect(
-      read.outline.data.map(({ agent_name, content }) => [agent_name, content]),
+      outline.map(({ agent_name, content }) => [agent_name, content]),
     ).toEqual([
       ["Laptop agent", "Moved the guides"],
-      ["Server agent", "Moved the reference"],
+      ["Laptop agent", "Moved the reference"],
     ]);
+    const shown = cliRecord<Shown>(
+      await session.cli.run("task", "show", key, "--space", space.slug),
+    );
+    expect(shown.state).toBe("working");
     expect(
-      read.files.map(({ agent_name, file_name }) => [agent_name, file_name]),
-    ).toEqual([["Laptop agent", "progress.md"]]);
+      shown.files.map(({ file_name, agent_name }) => [file_name, agent_name]),
+    ).toEqual([["progress.md", "Laptop agent"]]);
   });
 });
