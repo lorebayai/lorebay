@@ -1828,7 +1828,10 @@ async fn credential_step(
     call: CredentialCall<'_>,
     expected: StatusCode,
 ) -> Result<Value> {
-    credential_step_removing(auth, observer, call, expected, None).await
+    let operation = format!("{} {}", call.0, call.1);
+    credential_step_removing(auth, observer, call, expected, None)
+        .await
+        .context(operation)
 }
 
 async fn credential_step_removing(
