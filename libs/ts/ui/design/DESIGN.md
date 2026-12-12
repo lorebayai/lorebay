@@ -2149,7 +2149,10 @@ here.
   Only a label wider than the row's usable width ends in an ellipsis.
 - **Link notice.** An address this server's web doesn't show keeps the
   record header: key, title, then the kind's icon and one phrase for the kind
-  and its space. A CapabilityLine says the page isn't shown. The read sentence
+  and its space. A pending request carries the chip of the person it waits on
+  beside its key, and none once it's resolved or when it waits on no one. A
+  namespace's address shows the namespace's name over its server's host, with
+  no key or icon. A CapabilityLine says the page isn't shown. The read sentence
   names access through an agent or the Lorebay CLI. The decision sentence uses
   the request kind's verb and directs the reader to the Lorebay CLI.
   Commands break after a slash and never inside a flag. When the clipboard

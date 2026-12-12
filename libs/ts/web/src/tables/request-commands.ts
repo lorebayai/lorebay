@@ -53,6 +53,12 @@ const namedDecisions: ReadonlyMap<
   ],
 ]);
 
+const readBeforeDeciding: ReadonlySet<string> = new Set([
+  "proposal",
+  "result",
+  "achievement",
+]);
+
 type DecisionNotice = { verb?: string; commands: readonly string[] };
 
 /** Quotes one CLI argument for a POSIX-compatible shell. */
@@ -62,7 +68,7 @@ export function quoteCliArgument(value: string): string {
     : "'" + value.replaceAll("'", "'\\''") + "'";
 }
 
-/** Projects authorized decisions in their given order, using the documented CLI forms. */
+/** Projects authorized decisions in their given order as documented CLI forms, after the show command of a kind read before it's decided. */
 export function requestCommands(
   request: {
     kind: string;
@@ -87,6 +93,12 @@ export function requestCommands(
     offered.add(decision);
   }
   if (!commands.length) return undefined;
+
+  if (readBeforeDeciding.has(request.kind)) {
+    const show = ["lorebay request show", quoteCliArgument(reference)];
+    if (space) show.push("--space", quoteCliArgument(space));
+    commands.unshift(show.join(" "));
+  }
 
   const named = namedDecisions
     .get(request.kind)
