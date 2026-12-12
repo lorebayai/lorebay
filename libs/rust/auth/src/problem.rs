@@ -42,6 +42,11 @@ impl AuthProblem {
         self.inner.problem
     }
 
+    pub(crate) fn with_departure(mut self, sentence: &str) -> Self {
+        self.inner.problem.detail = format!("{sentence} {}", self.inner.problem.detail);
+        self
+    }
+
     pub(crate) fn unauthorized() -> Self {
         Problem::builder()
             .code(AUTH_UNAUTHORIZED)

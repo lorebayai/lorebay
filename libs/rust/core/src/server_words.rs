@@ -66,7 +66,7 @@ impl ServerWords {
                 format!("a Server admin can add {} back.", input.sponsor)
             }
             ServerWordPlace::FirstSpaceNextStep => {
-                let create = if input.sponsor_can_create_spaces {
+                let create = if input.sponsor_can_create_spaces && !input.agent.is_empty() {
                     format!(", or create a space for {}", input.sponsor)
                 } else {
                     String::new()

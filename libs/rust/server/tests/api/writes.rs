@@ -109,7 +109,10 @@ impl CallerPolicy for TestCallerPolicy {
             self.change_person_asks.fetch_add(1, Ordering::SeqCst);
         }
         if self.fail_session_spaces.load(Ordering::SeqCst)
-            && call.operation == CallOperation::Read("list_spaces")
+            && matches!(
+                call.operation,
+                CallOperation::Read("list_spaces" | "get_session_start")
+            )
         {
             return ready(Err(anyhow::anyhow!(PRIVATE_SESSION_POLICY_CAUSE))).boxed();
         }

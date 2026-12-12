@@ -61,6 +61,12 @@ async fn named_agents_join_through_confirmed_connections_and_keep_history() -> R
                 .context("zero-agent next step")?
                 .contains("join prompt")
         );
+        assert!(
+            !zero["next_step"]
+                .as_str()
+                .context("zero-agent instruction")?
+                .contains("create a space")
+        );
         let limited = harness.with_entitlements(&auth, Arc::new(JoinLimit))?;
         let refused = join(
             &limited,
@@ -2211,6 +2217,12 @@ async fn shared_only_and_no_space(
             .as_str()
             .context("no-space next step")?
             .contains("join prompt")
+    );
+    assert!(
+        starting["next_step"]
+            .as_str()
+            .context("named no-space instruction")?
+            .contains("create a space")
     );
     assert!(starting.get("work").is_none());
     Ok(())

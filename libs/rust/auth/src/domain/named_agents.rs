@@ -39,6 +39,11 @@ pub enum NamedAgentError {
     Caller(#[from] CallerError),
     #[error(transparent)]
     Database(#[from] DbErr),
+    #[error("{sentence} {source}")]
+    Departure {
+        sentence: String,
+        source: Box<NamedAgentError>,
+    },
     #[error("This connection ended. Connect the tool again.")]
     Ended,
     #[error(transparent)]
@@ -234,6 +239,32 @@ pub async fn join_space(
     validate_agent_name(&input.name)
         .map_err(|error| NamedAgentError::InvalidName(error.to_string()))?;
     let notice = departure_for_join(state, caller, &input.name).await?;
+    let mut answer = join_with_code(state, caller, input, keyed)
+        .await
+        .map_err(|error| departure_error(error, notice.as_ref()))?;
+    answer.notice = notice.map(|notice| notice.sentence);
+    Ok(answer)
+}
+
+pub(super) fn departure_error(
+    error: NamedAgentError,
+    notice: Option<&lorebay_core::ConsumedDeparture>,
+) -> NamedAgentError {
+    match notice {
+        Some(notice) => NamedAgentError::Departure {
+            sentence: notice.sentence.clone(),
+            source: Box::new(error),
+        },
+        None => error,
+    }
+}
+
+async fn join_with_code(
+    state: &AuthState,
+    caller: &AgentCaller,
+    input: JoinSpaceInput,
+    keyed: Option<KeyedWrite>,
+) -> Result<NamedJoin, NamedAgentError> {
     let transaction = state.database.begin_write().await?;
     let library_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
     let space = space_for_join(&transaction, &library_caller, &input.join_code).await?;
@@ -254,9 +285,7 @@ pub async fn join_space(
         .library
         .finish_write(transaction, &outcome.records)
         .await?;
-    let mut answer = present_join(state, outcome.value.into_result()?)?;
-    answer.notice = notice.map(|notice| notice.sentence);
-    Ok(answer)
+    present_join(state, outcome.value.into_result()?)
 }
 
 pub fn join_space_key(

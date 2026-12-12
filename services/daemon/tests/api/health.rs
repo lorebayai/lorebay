@@ -470,7 +470,7 @@ async fn assert_migration_histories(path: &Path) {
         .into_iter()
         .map(|row| row.try_get("", "version").unwrap())
         .collect();
-    let expected = [
+    let mut expected = [
         "01_create_tenancy",
         "02_create_accounts",
         "03_create_agents",
@@ -489,7 +489,9 @@ async fn assert_migration_histories(path: &Path) {
         "16_create_sign_up",
         "18_create_server",
     ]
-    .map(|suffix| format!("m20261201_{suffix}"));
+    .map(|suffix| format!("m20261201_{suffix}"))
+    .to_vec();
+    expected.push("m20261212_10_agent_departures".to_owned());
     assert_eq!(actual, expected);
     let tables = table_names(&database).await;
     assert!(

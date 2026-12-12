@@ -159,7 +159,10 @@ async fn agent_namespace_boundary(
         )
         .await
         .map_err(verification_problem)?;
-    selected.agent()?;
+    selected
+        .agent
+        .as_ref()
+        .ok_or(PersonCallerError::PersonRequired)?;
     connection.agent = selected.agent.clone();
     let own_status = parts.method == Method::GET
         && selected

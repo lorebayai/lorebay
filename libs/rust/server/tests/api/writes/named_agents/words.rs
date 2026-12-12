@@ -310,6 +310,28 @@ async fn allowed_departures(
 ) {
     join(addresses.0, token, prompt, "Alpha", 200).await;
     remove(addresses.0, person, prompt, id).await;
+    for exit_code in [3, 1] {
+        let refused = json_call(
+            addresses.0,
+            ("GET", "/api/v1/namespaces/team/agents"),
+            token,
+            Value::Null,
+            403,
+        )
+        .await;
+        let expected = if exit_code == 3 {
+            "agent.disconnected"
+        } else {
+            "agent.no_space"
+        };
+        assert_eq!(refused["code"], expected);
+        assert_eq!(refused["exit_code"], exit_code);
+    }
+    join(addresses.0, token, prompt, "Alpha", 200).await;
+    remove(addresses.0, person, prompt, id).await;
+    refused_join_notice(addresses.0, token, prompt).await;
+    join(addresses.0, token, prompt, "Alpha", 200).await;
+    remove(addresses.0, person, prompt, id).await;
     let host = mcp(addresses.0, token, "ref_spaces", json!({})).await;
     assert_eq!(host["structuredContent"]["code"], "agent.no_space");
     assert!(host["structuredContent"]["notice"].is_string());
@@ -338,6 +360,32 @@ async fn allowed_departures(
     assert_eq!(created["isError"], false);
     assert!(created["structuredContent"]["notice"].is_string());
     assert_eq!(created["structuredContent"]["space"]["role"], "contributor");
+}
+
+async fn refused_join_notice(public: SocketAddr, token: &str, prompt: &Value) {
+    let path = format!(
+        "/api/v1/namespaces/team/spaces/{}/join",
+        prompt["space"]["id"].as_str().unwrap()
+    );
+    for first in [true, false] {
+        let refused = json_call(
+            public,
+            ("POST", &path),
+            token,
+            json!({"name":"Alpha", "code":"invalid-code"}),
+            409,
+        )
+        .await;
+        assert_eq!(refused["code"], "space.join_code_invalid");
+        assert_eq!(refused["exit_code"], 1);
+        assert_eq!(
+            refused["detail"]
+                .as_str()
+                .unwrap()
+                .contains("disconnected Alpha"),
+            first
+        );
+    }
 }
 
 async fn two_agents(addresses: (SocketAddr, SocketAddr), alice: &str, prompt: &Value) -> String {

@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 use super::access::AgentCaller;
 use super::caller::VerifiedCaller;
 use super::named_agents::{
-    JoinSpaceInput, NamedAgentError, NamedJoin, bind_agent_session, carried_agents, join_space,
-    selected_agent,
+    JoinSpaceInput, NamedAgentError, NamedJoin, bind_agent_session, carried_agents,
+    departure_error, join_space, selected_agent,
 };
 use super::stored::require_stored_id;
 use crate::AuthState;
@@ -50,7 +50,9 @@ pub async fn get_session_start(
         let selected_caller = VerifiedCaller::Agent(connection.clone()).library_caller();
         let notice =
             lorebay_core::consume_departure_notice(&state.library, &selected_caller).await?;
-        let mut answer = named_start(state, &connection, selected, session).await?;
+        let mut answer = named_start(state, &connection, selected, session)
+            .await
+            .map_err(|error| departure_error(error, notice.as_ref()))?;
         if let Some(notice) = notice {
             answer["notice"] = json!(notice.sentence);
         }

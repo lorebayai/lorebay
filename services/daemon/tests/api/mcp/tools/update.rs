@@ -147,7 +147,7 @@ async fn call_update_task_fails_when_task_is_outside_writable_party() {
     tasks::space_member(&server, &person, Method::DELETE, "").await;
     assert_eq!(
         call_error(&server, &bob_agent, "update_task", bob_close).await["code"],
-        "agent.disconnected"
+        "space.sponsor_removed"
     );
     assert_eq!(tasks::read(&server, &person, &first).await, alice_original);
     let stopped = tasks::read(&server, &person, &second).await;

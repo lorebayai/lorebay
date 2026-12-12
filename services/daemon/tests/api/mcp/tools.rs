@@ -437,7 +437,7 @@ async fn call_add_checkpoint_fails_when_task_id_does_not_exist() {
             json!({"task_id":task["task_id"], "content":"Forbidden"})
         )
         .await["code"],
-        "agent.disconnected"
+        "space.sponsor_removed"
     );
     assert_eq!(
         tasks::outline(&server, &person, &task_key(1)).await,

@@ -659,6 +659,8 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** Core adds `CallerError::AgentNoSpace` and
   `CallerError::AgentSponsorDeparted`, `SpaceAccessError::SponsorRemoved`,
   `SpaceError::FeatureUnsupported` and `AgentMembershipError::InvalidTool`.
+  Auth adds `NamedAgentError::Departure` so an allowed call's refusal keeps
+  its once-only departure sentence and its original status, code and fields.
   Emitted agent event kinds change as described above; consumers must update
   their kind registrations.
 - Core adds `ServerWords`, `ServerWordPlace`, `ServerWordsInput`,

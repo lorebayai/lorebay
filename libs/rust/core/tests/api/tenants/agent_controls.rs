@@ -358,6 +358,10 @@ async fn assert_departure_once(fixture: &Fixture, last_space: &str) -> Result<()
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one leaving/removal comparison restores the shared owner fixture"
+)]
 async fn assert_sponsor_departure_words(fixture: &Fixture) -> Result<()> {
     let state = &fixture.state;
     let observer = super::history_observer(fixture, state).await?;

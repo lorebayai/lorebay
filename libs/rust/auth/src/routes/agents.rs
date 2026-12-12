@@ -408,6 +408,9 @@ async fn decide_join(
 
 pub(super) fn named_problem(error: NamedAgentError) -> AuthProblem {
     let error = match error {
+        NamedAgentError::Departure { sentence, source } => {
+            return named_problem(*source).with_departure(&sentence);
+        }
         NamedAgentError::Caller(error) => return error.into(),
         NamedAgentError::Membership(error) => return membership_problem(error),
         NamedAgentError::Space(error) => return space_problem(error),

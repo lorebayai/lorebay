@@ -3,7 +3,7 @@ use lorebay_core::{ServerWordPlace, ServerWords};
 pub fn words() -> ServerWords {
     ServerWords::default()
         .entry(ServerWordPlace::FirstSpaceNextStep, |input| {
-            let create = if input.sponsor_can_create_spaces { " or create a space for them" } else { "" };
+            let create = if input.sponsor_can_create_spaces && !input.agent.is_empty() { " or create a space for them" } else { "" };
             Some(format!("Ask {} for a space's join prompt{create}.", input.sponsor))
         })
         .entry(ServerWordPlace::AgentNoSpace, |input| Some(format!("{} needs a space. Ask {} for its join prompt.", input.agent, input.sponsor)))

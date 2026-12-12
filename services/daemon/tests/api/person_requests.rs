@@ -254,7 +254,7 @@ async fn submit_person_request_fails_when_task_belongs_to_another_party() {
         )
         .await,
         StatusCode::FORBIDDEN,
-        "agent.disconnected",
+        "space.sponsor_removed",
     )
     .await;
     assert_problem(

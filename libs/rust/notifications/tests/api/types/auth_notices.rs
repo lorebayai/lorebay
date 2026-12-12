@@ -631,6 +631,11 @@ async fn check_admission_events(db: &TestDatabase) -> Result<()> {
     audit_notices(db, &events).await?;
     assert_event_names(&harness, &events).await?;
     agent_inbox(db, &harness, &events).await?;
+    sponsor_self_departure(db, &mut harness).await
+}
+
+async fn sponsor_self_departure(db: &TestDatabase, harness: &mut InboxHarness) -> Result<()> {
+    let (_, zero, _, _) = create_connection(&harness.auth).await?;
     harness.auth.people_source = lorebay_auth::PeopleSource::Accounts;
     request_as(
         &harness.auth,
@@ -642,6 +647,20 @@ async fn check_admission_events(db: &TestDatabase) -> Result<()> {
         "password:alice",
     )
     .await?;
+    let refused = request_as(
+        &harness.auth,
+        (Method::GET, "/namespaces/team/session-start"),
+        (Value::Null, StatusCode::UNAUTHORIZED),
+        zero["access_token"]
+            .as_str()
+            .context("zero-agent access token")?,
+    )
+    .await?;
+    assert_eq!(refused["code"], "agent_sign_in.ended");
+    assert_eq!(
+        refused["detail"],
+        "alice left Team. This tool can't work there now; a Server admin can add alice back."
+    );
     let ended = read_events(db.database.connection(), Position::START, 1000)
         .await?
         .into_iter()

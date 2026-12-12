@@ -248,7 +248,7 @@ async fn call_upload_agent_file_fails_when_task_is_outside_writable_party() {
         &server,
         &outsider,
         own["task_id"].as_str().unwrap(),
-        "agent.disconnected",
+        "space.sponsor_removed",
     )
     .await;
     for key in [task_key(1), task_key(2)] {
