@@ -26,6 +26,10 @@ lorebay_testkit::identity_fixture!();
 pub const DEVICE: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 
 pub async fn start(config: TestConfig) -> Result<RunningServer> {
+    Ok(start_with_provider(config).await?.0)
+}
+
+pub async fn start_with_provider(config: TestConfig) -> Result<(RunningServer, String)> {
     let (issuer, guard) = FakeIssuer::start().await?;
     let key = TestSigningKey::new("reference")?;
     issuer.publish(&[&key]);
@@ -35,23 +39,27 @@ pub async fn start(config: TestConfig) -> Result<RunningServer> {
     )
     .await?;
     let client = Client::builder().no_proxy().timeout(TIMEOUT).build()?;
-    Ok(RunningServer {
-        config,
-        client: client.clone(),
-        public_api: format!("{}/api", process.public),
-        internal: process.internal.clone(),
-        oauth: format!("{}/api/oauth", process.public),
-        mcp: format!("{}/mcp", process.public),
-        host_cases: cases::host_cases(),
-        host: Box::new(ReferenceHost {
-            process,
-            client,
-            issuer,
-            key,
-            guard,
-            org: OnceLock::new(),
-        }),
-    })
+    let provider_url = issuer.url.clone();
+    Ok((
+        RunningServer {
+            config,
+            client: client.clone(),
+            public_api: format!("{}/api", process.public),
+            internal: process.internal.clone(),
+            oauth: format!("{}/api/oauth", process.public),
+            mcp: format!("{}/mcp", process.public),
+            host_cases: cases::host_cases(),
+            host: Box::new(ReferenceHost {
+                process,
+                client,
+                issuer,
+                key,
+                guard,
+                org: OnceLock::new(),
+            }),
+        },
+        provider_url,
+    ))
 }
 
 struct ReferenceHost {

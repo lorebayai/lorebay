@@ -23,6 +23,8 @@ The host adds no web pages; run `@lorebay/app` separately and configure
 the signed-in person as admin. `POST <api base>/v1/ref/orgs/{org}/people`
 takes `username` and `name`, provisions a hosted account with the verified
 address `<username>@lorebay.example.com`, and adds it to the org as a member.
+Provisioning uses `/accounts/ensure`: the provider atomically reuses the
+account for that username, including concurrent duplicate requests.
 The provider's subsequent sign-in links to that account by verified email.
 CLI device credentials can call these Public routes; agents receive
 `caller.person_only`. Adding people requires an active admin, refuses
