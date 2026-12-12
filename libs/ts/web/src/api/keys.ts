@@ -27,10 +27,12 @@ export const getLink = {
     compare: z.string().optional(),
   }),
   answer: z.discriminatedUnion("kind", [
-    object.extend({
-      kind: z.enum(["goal", "task", "suggestion"]),
+    object.omit({ id: true }).extend({
+      kind: z.literal("task"),
+      task_id: z.string(),
       ...key.shape,
     }),
+    object.extend({ kind: z.enum(["goal", "suggestion"]), ...key.shape }),
     object.extend({
       kind: z.literal("space"),
       key: z.string().optional(),
