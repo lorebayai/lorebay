@@ -14,8 +14,8 @@ use uuid::Uuid;
 use crate::{
     AllowAll, Allowance, CallContext, CallOperation, CallTarget, CallerError, CallerPolicy,
     Entitlements, EventKind, EventLog, EventWake, OperationWriteRecord, OrgRole, RecordRef, Refs,
-    SpaceRole, StoreAsk, TenantError, TenantKind, WriteAsk, WriteOutcome, append_write_events,
-    lock_tenant_for_write, require_live_tenant, space_of_target,
+    SpaceRole, StoreAsk, TenantError, TenantKind, WriteAsk, WriteOutcome, WriteSubject,
+    append_write_events, lock_tenant_for_write, require_live_tenant, space_of_target,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
@@ -249,31 +249,6 @@ impl LibraryState {
         Ok(allowed(self.caller_policy.allow(transaction, call).await?))
     }
 
-    async fn allow_write(
-        &self,
-        transaction: &DatabaseTransaction,
-        caller: &Caller,
-        operation: WriteOperation,
-        target: CallTarget<'_>,
-    ) -> InterfaceResult<Result<(), CallerError>> {
-        if !self
-            .entitlements
-            .capabilities()
-            .operations
-            .contains(&operation)
-        {
-            return Ok(Ok(()));
-        }
-        let space = space_of_target(transaction, caller, target).await?;
-        let ask = WriteAsk {
-            operation,
-            caller: Some(caller),
-            space_id: space.as_ref().map(|space| space.id.as_str()),
-            subject: None,
-        };
-        Ok(allowed(self.entitlements.allow(transaction, &ask).await?))
-    }
-
     /// The event log, for a server layer's own events in a write it commits through `finish_write`.
     pub fn events(&self) -> &EventLog {
         &self.events
@@ -425,6 +400,18 @@ impl Write<'_> {
         operation: WriteOperation,
         target: CallTarget<'_>,
     ) -> InterfaceResult<Result<(), CallerError>> {
+        self.begin_operation_on(caller, operation, target, None)
+            .await
+    }
+
+    /// As `begin_operation`, and gives Entitlements what the operation acts on.
+    pub(crate) async fn begin_operation_on(
+        &mut self,
+        caller: &Caller,
+        operation: WriteOperation,
+        target: CallTarget<'_>,
+        subject: Option<WriteSubject<'_>>,
+    ) -> InterfaceResult<Result<(), CallerError>> {
         let asked = self.caller_policy_asked.take();
         self.begin(Some(caller))?;
         let matches_asked = target == CallTarget::None
@@ -441,14 +428,32 @@ impl Write<'_> {
                 return Ok(Err(refused));
             }
         }
-        let entitled = self
-            .state
-            .allow_write(self.transaction, caller, operation, target)
-            .await?;
+        let entitled = self.allow_write(caller, operation, target, subject).await?;
         if self.operations == 1 && entitled.is_ok() {
             self.first_authorized_caller = Some(caller.clone());
         }
         Ok(entitled)
+    }
+
+    async fn allow_write(
+        &self,
+        caller: &Caller,
+        operation: WriteOperation,
+        target: CallTarget<'_>,
+        subject: Option<WriteSubject<'_>>,
+    ) -> InterfaceResult<Result<(), CallerError>> {
+        let entitlements = &self.state.entitlements;
+        if !entitlements.capabilities().operations.contains(&operation) {
+            return Ok(Ok(()));
+        }
+        let space = space_of_target(self.transaction, caller, target).await?;
+        let ask = WriteAsk {
+            operation,
+            caller: Some(caller),
+            space_id: space.as_ref().map(|space| space.id.as_str()),
+            subject,
+        };
+        Ok(allowed(entitlements.allow(self.transaction, &ask).await?))
     }
 
     /// Begins a write no caller makes, such as the users file's or a cleanup's; it asks nothing.
