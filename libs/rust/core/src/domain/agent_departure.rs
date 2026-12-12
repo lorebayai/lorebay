@@ -13,7 +13,7 @@ use crate::repository::{
     KnowledgeProposalRepository, KnowledgeRepository, MemberRepository, PersonRequestRepository,
     SpaceRepository, TaskRepository,
 };
-use crate::{Caller, Write};
+use crate::{Caller, SpaceAccessError, Write};
 
 #[derive(Clone, Debug, Default, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -546,7 +546,14 @@ async fn locked_sponsored_removal(
     agent: &str,
     sponsor: &str,
 ) -> Result<(super::SpaceIdentity, member::Model), AgentMembershipError> {
+    write
+        .access()
+        .handle()
+        .check_live_tenant(&caller.tenant_id)
+        .await
+        .map_err(SpaceAccessError::from)?;
     let (space, _) = super::space_access::tenant_space(write.transaction(), caller, space).await?;
+    write.access().check_space(&space.id.to_string())?;
     SpaceRepository::builder()
         .connection(write.transaction())
         .build()
@@ -569,6 +576,9 @@ async fn locked_sponsored_removal(
     .await
     .map_err(anyhow::Error::from)?
     .ok_or(AgentMembershipError::NotFound)?;
+    if sponsor != person.id && sponsor != person.username {
+        return Err(AgentMembershipError::NotFound);
+    }
     if !write
         .state()
         .permissions(write.transaction(), caller)
@@ -587,9 +597,6 @@ async fn locked_sponsored_removal(
                 .build(),
         )
         .into());
-    }
-    if sponsor != person.id && sponsor != person.username {
-        return Err(AgentMembershipError::NotFound);
     }
     Ok((
         super::spaces::space_identity(write.transaction(), &space.id.to_string()).await?,

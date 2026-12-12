@@ -155,6 +155,7 @@ async fn control_refusals(
     (prompt, id): (&Value, &str),
     empty: bool,
 ) {
+    assert_hidden_sponsor(addresses.0, bob, prompt, id).await;
     let path = format!("/api/v1/namespaces/team/agents/{id}/disconnect");
     for bearer in [bob, alice] {
         let refusal = json_call(
@@ -192,6 +193,36 @@ async fn control_refusals(
     .await;
     assert_eq!(preview["code"], "access.role_not_allowed");
     assert_word(&preview["detail"], empty, "host control remove alice");
+}
+
+async fn assert_hidden_sponsor(public: SocketAddr, token: &str, prompt: &Value, id: &str) {
+    for (method, path) in [
+        (
+            "POST",
+            format!("/api/v1/namespaces/team/agents/{id}/disconnect"),
+        ),
+        (
+            "DELETE",
+            format!(
+                "/api/v1/namespaces/team/spaces/{}/agents/{id}",
+                prompt["space"]["id"].as_str().unwrap()
+            ),
+        ),
+    ] {
+        let error = json_call(
+            public,
+            (method, &path),
+            token,
+            json!({"confirm":true, "sponsor":"carol"}),
+            404,
+        )
+        .await;
+        assert_eq!(error["code"], "not_found.generic");
+        let detail = error["detail"].as_str().unwrap();
+        for private in ["alice", "Alpha", prompt["space"]["name"].as_str().unwrap()] {
+            assert!(!detail.contains(private), "{error}");
+        }
+    }
 }
 
 async fn remove(public: SocketAddr, person: &str, prompt: &Value, id: &str) {

@@ -1447,6 +1447,7 @@ enum ControlSubject<'a> {
 #[builder(field_defaults(setter(into)))]
 struct ControlTarget<'a> {
     id: &'a str,
+    sponsor: &'a str,
     confirm: bool,
     now: i64,
 }
@@ -1484,6 +1485,7 @@ async fn run_control(
                     .await?;
             let target = ControlTarget {
                 id,
+                sponsor: &sponsor,
                 confirm,
                 now: unix_millis(state.clock.now()).map_err(anyhow::Error::from)?,
             };
@@ -1584,12 +1586,7 @@ async fn control_agent(
     let named = AgentRepository::builder()
         .connection(write.transaction())
         .build()
-        .in_sponsor(
-            tenant,
-            rows.first()
-                .map(|row| row.sponsor_person_id)
-                .unwrap_or(require_stored_id(caller.person_id())?),
-        )
+        .in_sponsor(tenant, require_stored_id(control.sponsor)?)
         .await?;
     let target = named
         .iter()
@@ -1746,6 +1743,9 @@ async fn sponsored_control_owner(
         .map_err(anyhow::Error::from)?
         .remove(&caller.tenant_id)
         .ok_or(NamedAgentError::NotFound)?;
+    if sponsor != person.id && sponsor != person.username {
+        return Err(NamedAgentError::NotFound);
+    }
     if !state
         .library
         .permissions(write.transaction(), caller)
@@ -1770,9 +1770,6 @@ async fn sponsored_control_owner(
                 .build(),
         )
         .into());
-    }
-    if sponsor != person.id && sponsor != person.username {
-        return Err(NamedAgentError::NotFound);
     }
     Ok((
         target.account_id.to_string(),
