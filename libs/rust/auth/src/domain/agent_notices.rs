@@ -87,18 +87,6 @@ pub(super) async fn new_connection(
     Ok(())
 }
 
-fn connection_refs(connection: Uuid, agent: Option<Uuid>) -> Refs {
-    Refs::builder()
-        .record(Some(
-            RecordRef::builder()
-                .kind("agent_sign_in")
-                .id(connection)
-                .build(),
-        ))
-        .outermost(agent.map(|id| RecordRef::builder().kind("agent").id(id).build()))
-        .build()
-}
-
 pub(super) async fn connection_ended(
     write: &Write<'_>,
     _caller: &lorebay_core::Caller,
@@ -128,6 +116,66 @@ pub(super) async fn append_connection_notice(
         .await
         .map_err(anyhow::Error::from)?;
     Ok(())
+}
+
+pub(super) async fn agent_disconnected(
+    write: &Write<'_>,
+    caller: &lorebay_core::Caller,
+    agent: &agent::Model,
+    now: i64,
+) -> Result<(), NamedAgentError> {
+    let person = require_stored_id(caller.person_id())?;
+    let event = Event::builder()
+        .id(Uuid::now_v7())
+        .kind("agent.disconnected")
+        .schema_version(1_i16)
+        .operation("DisconnectAgent")
+        .occurred_at(
+            DateTime::from_timestamp_millis(now)
+                .ok_or_else(|| anyhow::anyhow!("invalid ending time"))?,
+        )
+        .tenant_id(Some(agent.tenant_id))
+        .recipients(Vec::new())
+        .actor(Some(
+            Actor::builder()
+                .kind(ActorKind::Person)
+                .channel(ActorChannel::WebApi)
+                .person_id(person)
+                .build(),
+        ))
+        .refs(
+            Refs::builder()
+                .record(Some(
+                    RecordRef::builder().kind("agent").id(agent.id).build(),
+                ))
+                .build(),
+        )
+        .metadata(serde_json::Map::from_iter([(
+            "reason".into(),
+            json!("disconnected"),
+        )]))
+        .build();
+    let mut names = BTreeMap::from([(agent.id, agent.name.clone())]);
+    if let Some(person) = person_by_id(write.transaction(), &caller.tenant_id, caller.person_id())
+        .await
+        .map_err(anyhow::Error::from)?
+    {
+        names.insert(require_stored_id(&person.id)?, person.name);
+    }
+    write.append_event(&event, &names).await?;
+    Ok(())
+}
+
+fn connection_refs(connection: Uuid, agent: Option<Uuid>) -> Refs {
+    Refs::builder()
+        .record(Some(
+            RecordRef::builder()
+                .kind("agent_sign_in")
+                .id(connection)
+                .build(),
+        ))
+        .outermost(agent.map(|id| RecordRef::builder().kind("agent").id(id).build()))
+        .build()
 }
 
 async fn connection_moment(
@@ -214,52 +262,4 @@ async fn connection_names(
         names.insert(connection.tenant_id, tenant.name);
     }
     Ok(names)
-}
-
-pub(super) async fn agent_disconnected(
-    write: &Write<'_>,
-    caller: &lorebay_core::Caller,
-    agent: &agent::Model,
-    now: i64,
-) -> Result<(), NamedAgentError> {
-    let person = require_stored_id(caller.person_id())?;
-    let event = Event::builder()
-        .id(Uuid::now_v7())
-        .kind("agent.disconnected")
-        .schema_version(1_i16)
-        .operation("DisconnectAgent")
-        .occurred_at(
-            DateTime::from_timestamp_millis(now)
-                .ok_or_else(|| anyhow::anyhow!("invalid ending time"))?,
-        )
-        .tenant_id(Some(agent.tenant_id))
-        .recipients(Vec::new())
-        .actor(Some(
-            Actor::builder()
-                .kind(ActorKind::Person)
-                .channel(ActorChannel::WebApi)
-                .person_id(person)
-                .build(),
-        ))
-        .refs(
-            Refs::builder()
-                .record(Some(
-                    RecordRef::builder().kind("agent").id(agent.id).build(),
-                ))
-                .build(),
-        )
-        .metadata(serde_json::Map::from_iter([(
-            "reason".into(),
-            json!("disconnected"),
-        )]))
-        .build();
-    let mut names = BTreeMap::from([(agent.id, agent.name.clone())]);
-    if let Some(person) = person_by_id(write.transaction(), &caller.tenant_id, caller.person_id())
-        .await
-        .map_err(anyhow::Error::from)?
-    {
-        names.insert(require_stored_id(&person.id)?, person.name);
-    }
-    write.append_event(&event, &names).await?;
-    Ok(())
 }

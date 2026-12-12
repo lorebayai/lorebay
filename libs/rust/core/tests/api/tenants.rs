@@ -236,9 +236,21 @@ async fn assert_agent_roster(fixture: &Fixture) {
                     lorebay_core::CallTarget::Space(SPACE),
                 )
                 .await??;
-            lorebay_core::rename_agent_memberships(write.transaction(), TENANT_ID, &renamed)
-                .await?;
-            write.record(WriteOperation::JoinSpace, TENANT_ID, Vec::new());
+            let space = resolve_space(write.transaction(), &fixture.person, SPACE).await?;
+            let code =
+                lorebay_core::agent_join_code(write.transaction(), TENANT_ID, &space.id).await?;
+            lorebay_core::rename_agent_memberships(
+                write,
+                &fixture.person,
+                lorebay_core::AgentAdmissionInput {
+                    agent: renamed,
+                    code,
+                    graph_changed: true,
+                    approvals: Vec::new(),
+                    now: lorebay_types::now_millis()?,
+                },
+            )
+            .await?;
             Ok::<_, anyhow::Error>(())
         })
         .await

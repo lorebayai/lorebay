@@ -173,9 +173,11 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         spaces: &[Uuid],
         agent: Uuid,
         name: &str,
+        now: i64,
     ) -> Result<(), DbErr> {
         Entity::update_many()
             .col_expr(Column::AgentName, Expr::value(name))
+            .col_expr(Column::UpdatedAt, Expr::value(stored_time(now)?))
             .filter(Column::SpaceId.is_in(spaces.iter().copied()))
             .filter(Column::AgentId.eq(agent))
             .exec(self.connection)

@@ -47,6 +47,9 @@ pub(crate) struct KnowledgeListRequest<'a> {
 
 impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
     pub async fn release_unpublished(&self, ids: &[Uuid], at: i64) -> Result<(), DbErr> {
+        if ids.is_empty() {
+            return Ok(());
+        }
         let mut query = Entity::find()
             .filter(Column::Id.is_in(ids.iter().copied()))
             .filter(Column::LatestVersion.is_null())
@@ -55,6 +58,9 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
             query = query.lock(LockType::NoKeyUpdate);
         }
         let rows = query.all(self.connection).await?;
+        if rows.is_empty() {
+            return Ok(());
+        }
         let at = stored_time(at)?;
         Entity::update_many()
             .col_expr(Column::PathKey, Expr::value(Option::<String>::None))

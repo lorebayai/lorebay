@@ -947,28 +947,43 @@ async fn rename_join(
     if named.as_ref().is_some_and(|agent| agent.id != target.id) {
         return Err(NamedAgentError::NameTaken);
     }
-    lorebay_core::require_agent_membership(
-        write.transaction(),
-        &caller.tenant_id,
-        &target.id.to_string(),
-        &intent.input.join_code,
+    if let Allowance::Refused(refusal) = intent.allowance {
+        return retain_policy_refusal(write, target, refusal, intent.now).await;
+    }
+    intent.graph_changed = target.name != intent.input.name;
+    let mut renamed = target.clone();
+    renamed.name = intent.input.name;
+    let library_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
+    let admission = rename_agent_memberships(
+        write,
+        &library_caller,
+        AgentAdmissionInput {
+            graph_changed: intent.graph_changed,
+            agent: identity(&renamed),
+            code: intent.input.join_code,
+            approvals: Vec::new(),
+            now: intent.now,
+        },
     )
     .await?;
-    if matches!(intent.allowance, Allowance::Refused(_)) || target.name == intent.input.name {
-        return attach_and_admit(write, caller, target.clone(), intent).await;
+    if intent.graph_changed {
+        let mut model = renamed.clone().into_active_model();
+        model.name = Set(renamed.name.clone());
+        model.name_key = Set(renamed.name.to_lowercase());
+        model.updated_at = Set(stored_time(intent.now)?);
+        AgentRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .update(model)
+            .await?;
     }
-    intent.graph_changed = true;
-    let mut renamed = target.clone().into_active_model();
-    renamed.name = Set(intent.input.name.clone());
-    renamed.name_key = Set(intent.input.name.to_lowercase());
-    renamed.updated_at = Set(stored_time(intent.now)?);
-    let renamed = AgentRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .update(renamed)
-        .await?;
-    rename_agent_memberships(write.transaction(), &caller.tenant_id, &identity(&renamed)).await?;
-    attach_and_admit(write, caller, renamed, intent).await
+    Ok(JoinAttempt::Answer(NamedJoin {
+        outcome: "done".into(),
+        join: Some("joined".into()),
+        agent: Some(identity(&renamed)),
+        admission: Some(admission),
+        short_link: None,
+    }))
 }
 
 async fn continue_named_join(

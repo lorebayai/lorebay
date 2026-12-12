@@ -58,6 +58,14 @@ async fn race(fixture: &Fixture, guardian: &Caller, cause: &str, reopen: bool) -
         &fixture.person,
         &space.id,
         "guardian",
+        SpaceRole::Contributor,
+    )
+    .await?;
+    change_space_member_role(
+        &fixture.state,
+        &fixture.person,
+        &space.id,
+        "guardian",
         SpaceRole::Owner,
     )
     .await?;

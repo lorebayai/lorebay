@@ -491,11 +491,15 @@ async fn rename_preserves_work(
     )
     .await?;
     harness.take_records();
-    join(
-        auth,
-        token(first)?,
-        (&prompt.space.id, &prompt.join_code),
-        "Alpha renamed",
+    response_json(
+        auth_request(
+            auth,
+            Method::POST,
+            &path,
+            json!({"name":"Alpha renamed","code":prompt.join_code,"rename_of":alpha}),
+            Some(token(first)?),
+        )
+        .await?,
         StatusCode::OK,
     )
     .await?;
@@ -936,6 +940,7 @@ async fn concurrent_first_joins_and_last_connections_preserve_one_identity() -> 
         )
         .await?;
         host_departure_serializes_join(db, &harness, &auth, &person).await?;
+        rename_serializes_membership(db, &harness, &auth, &person).await?;
         let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
         let first = connection(&auth, token(&person)?, "Workbench").await?;
         let second = connection(&auth, token(&person)?, "Workbench").await?;
@@ -971,6 +976,245 @@ async fn concurrent_first_joins_and_last_connections_preserve_one_identity() -> 
         Ok(())
     })
     .await
+}
+
+async fn rename_serializes_membership(
+    db: &super::helpers::TestDatabase,
+    harness: &AuthHarness,
+    auth: &lorebay_auth::AuthState,
+    person: &Value,
+) -> Result<()> {
+    let owner = token_caller(auth, token(person)?, "org-a").await?;
+    let space = create_space_as_owner(
+        &auth.library,
+        &owner,
+        NewSpace::new("Rename race".into(), "Retained membership".into(), None)?,
+    )
+    .await?;
+    let prompt = get_space_join_prompt(&auth.library, &owner, &space.id).await?;
+    let tool = connection(auth, token(person)?, "Rename race").await?;
+    let joined = join(
+        auth,
+        token(&tool)?,
+        (&space.id, &prompt.join_code),
+        "Rename racer",
+        StatusCode::OK,
+    )
+    .await?;
+    let agent = joined["agent"]["id"].as_str().context("rename racer ID")?;
+    rename_avoids_person_locks(db, harness, auth, (&owner, &tool), (&prompt, agent)).await?;
+    for name in ["Rename racer", "Removed rename"] {
+        join(
+            auth,
+            token(&tool)?,
+            (&space.id, &prompt.join_code),
+            "Rename racer",
+            StatusCode::OK,
+        )
+        .await?;
+        removed_membership_refuses_rename(db, auth, (&owner, &tool), (&prompt, agent), name)
+            .await?;
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one person-lock barrier proving rename locks spaces and members without acquiring person locks"
+)]
+async fn rename_avoids_person_locks(
+    db: &super::helpers::TestDatabase,
+    harness: &AuthHarness,
+    auth: &lorebay_auth::AuthState,
+    (owner, tool): (&Caller, &Value),
+    (prompt, agent): (&SpaceJoinPrompt, &str),
+) -> Result<()> {
+    let Some(observer) = &db.observer else {
+        return Ok(());
+    };
+    let bob = cli_sign_in(auth, "bob").await?;
+    let host = token_caller(auth, token(&bob)?, "org-a").await?;
+    let caller = agent_caller(auth, token(tool)?).await?;
+    let held_person = super::helpers::hold_row(
+        observer,
+        "space_person",
+        ("id", uuid::Uuid::parse_str(&owner.person_id)?),
+        LockType::NoKeyUpdate,
+    )
+    .await?;
+    held_person
+        .query_all(
+            Query::select()
+                .column(Alias::new("id"))
+                .from(Alias::new("space_person"))
+                .and_where(Expr::col(Alias::new("id")).eq(uuid::Uuid::parse_str(&host.person_id)?))
+                .lock(LockType::NoKeyUpdate),
+        )
+        .await?;
+    let held_member = super::helpers::hold_row(
+        observer,
+        "member",
+        ("agent_id", uuid::Uuid::parse_str(agent)?),
+        LockType::Share,
+    )
+    .await?;
+    let mut worker_auth = auth.clone();
+    worker_auth.library = harness
+        .state_with_policy(Arc::new(JoinHold(host.person_id, None)))?
+        .library;
+    let input = JoinSpaceInput {
+        name: "Renamed racer".into(),
+        join_code: prompt.join_code.clone(),
+        target_space: Some(prompt.space.id.clone()),
+        rename_of: Some(agent.into()),
+    };
+    let worker =
+        tokio::spawn(
+            async move { lorebay_auth::join_space(&worker_auth, &caller, input, None).await },
+        );
+    super::helpers::wait_for_database_lock_waiters(auth.database.connection(), 1, |q| {
+        q[0].contains("member") && q[0].contains("FOR UPDATE") && !q[0].contains("space_person")
+    })
+    .await?;
+    assert!(
+        !super::helpers::probe_nowait(
+            observer,
+            "space",
+            ("id", uuid::Uuid::parse_str(&prompt.space.id)?),
+            LockType::NoKeyUpdate
+        )
+        .await?
+    );
+    held_member.rollback().await?;
+    let result = worker.await?;
+    held_person.rollback().await?;
+    let renamed = result?;
+    assert_eq!(
+        renamed.agent.context("renamed agent")?.name,
+        "Renamed racer"
+    );
+    let roster = lorebay_core::list_space_members(
+        &auth.library,
+        owner,
+        &prompt.space.id,
+        PageOptions::new(None, None)?,
+    )
+    .await?;
+    assert!(
+        roster
+            .items
+            .iter()
+            .any(|row| row.agent_id.as_deref() == Some(agent)
+                && row.agent_name.as_deref() == Some("Renamed racer"))
+    );
+    let caller = agent_caller(auth, token(tool)?).await?;
+    lorebay_auth::join_space(
+        auth,
+        &caller,
+        JoinSpaceInput {
+            name: "Rename racer".into(),
+            join_code: prompt.join_code.clone(),
+            target_space: Some(prompt.space.id.clone()),
+            rename_of: Some(agent.into()),
+        },
+        None,
+    )
+    .await?;
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one held administrative removal before rename with public refusal and roster readbacks on both databases"
+)]
+async fn removed_membership_refuses_rename(
+    db: &super::helpers::TestDatabase,
+    auth: &lorebay_auth::AuthState,
+    (owner, tool): (&Caller, &Value),
+    (prompt, agent): (&SpaceJoinPrompt, &str),
+    name: &str,
+) -> Result<()> {
+    let caller = agent_caller(auth, token(tool)?).await?;
+    let input = JoinSpaceInput {
+        name: name.into(),
+        join_code: prompt.join_code.clone(),
+        target_space: Some(prompt.space.id.clone()),
+        rename_of: Some(agent.into()),
+    };
+    let result = if let Some(observer) = &db.observer {
+        let held = super::helpers::hold_row(
+            observer,
+            "space",
+            ("id", uuid::Uuid::parse_str(&prompt.space.id)?),
+            LockType::NoKeyUpdate,
+        )
+        .await?;
+        let worker_auth = auth.clone();
+        let worker = tokio::spawn(async move {
+            lorebay_auth::join_space(&worker_auth, &caller, input, None).await
+        });
+        super::helpers::wait_for_database_lock_waiters(auth.database.connection(), 1, |q| {
+            q[0].contains("space") && q[0].contains("FOR NO KEY UPDATE")
+        })
+        .await?;
+        let outcome = auth
+            .library
+            .run_write_in_transaction(&held, async |write| {
+                write
+                    .begin_operation(
+                        owner,
+                        WriteOperation::RemoveAgent,
+                        CallTarget::Space(&prompt.space.id),
+                    )
+                    .await??;
+                lorebay_core::end_agent_work(
+                    write,
+                    &owner.tenant_id,
+                    &lorebay_core::AgentDepartureInput {
+                        agent_id: agent.into(),
+                        space_id: Some(prompt.space.id.clone()),
+                        cause: "agent_removed".into(),
+                        actor_id: Some(owner.person_id.clone()),
+                        now: lorebay_types::now_millis()?,
+                        membership: lorebay_core::AgentMembershipEffect::Remove,
+                    },
+                )
+                .await?;
+                write.record(WriteOperation::RemoveAgent, &owner.tenant_id, Vec::new());
+                Ok::<_, anyhow::Error>(())
+            })
+            .await?;
+        auth.library.finish_write(held, &outcome.records).await?;
+        worker.await?
+    } else {
+        lorebay_core::remove_agent(&auth.library, owner, &prompt.space.id, agent, true).await?;
+        lorebay_auth::join_space(auth, &caller, input, None).await
+    };
+    assert_eq!(
+        result
+            .err()
+            .context("removed agent must not be re-admitted by rename")?
+            .code(),
+        "not_found.generic"
+    );
+    let roster = lorebay_core::list_space_members(
+        &auth.library,
+        owner,
+        &prompt.space.id,
+        PageOptions::new(None, None)?,
+    )
+    .await?;
+    assert!(
+        roster
+            .items
+            .iter()
+            .all(|row| row.agent_id.as_deref() != Some(agent))
+    );
+    assert_eq!(
+        start(auth, token(tool)?, &format!("/agents/{agent}")).await?["agent"]["name"],
+        "Rename racer"
+    );
+    Ok(())
 }
 
 #[expect(
