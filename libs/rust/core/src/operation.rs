@@ -144,6 +144,18 @@ pub struct LibraryState {
     events: EventLog,
 }
 
+enum ReadFailure<E> {
+    Caller(CallerError),
+    Internal(anyhow::Error),
+    Operation(E),
+}
+
+impl<E> From<anyhow::Error> for ReadFailure<E> {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Internal(error)
+    }
+}
+
 impl LibraryState {
     pub fn new(settings: LibrarySettings, interfaces: LibraryInterfaces) -> Self {
         Self {
@@ -280,22 +292,29 @@ impl LibraryState {
         };
         let result = self
             .run_server_read(async |handle| {
-                Ok::<_, anyhow::Error>(match self.allow_call(handle.transaction(), &call).await? {
-                    Ok(()) => Ok(read(handle).await),
-                    Err(error) => Err(error),
-                })
+                self.allow_call(handle.transaction(), &call)
+                    .await?
+                    .map_err(ReadFailure::Caller)?;
+                read(handle).await.map_err(ReadFailure::Operation)
             })
-            .await?;
+            .await;
         if caller.agent.is_some()
             && !no_space_exempt(call.operation)
-            && matches!(&result, Ok(_) | Err(CallerError::AgentNoSpace(_)))
+            && matches!(
+                &result,
+                Ok(_)
+                    | Err(ReadFailure::Operation(_))
+                    | Err(ReadFailure::Caller(CallerError::AgentNoSpace(_)))
+            )
             && let Some(notice) = self.take_agent_departure(caller).await?
         {
             return Err(notice.into_refusal().into());
         }
         match result {
-            Ok(result) => result,
-            Err(error) => Err(error.into()),
+            Ok(value) => Ok(value),
+            Err(ReadFailure::Operation(error)) => Err(error),
+            Err(ReadFailure::Caller(error)) => Err(error.into()),
+            Err(ReadFailure::Internal(error)) => Err(error.into()),
         }
     }
 

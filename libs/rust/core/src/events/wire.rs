@@ -507,12 +507,10 @@ async fn complete(
                     .build()
                     .by_agent(space, agent)
                     .await?
+                && (kind == AGENT_DECLINED
+                    || event.actor.as_ref().map(|actor| actor.person_id) != Some(member.account_id))
             {
-                if kind == AGENT_DECLINED
-                    || event.actor.as_ref().map(|actor| actor.person_id) != Some(member.account_id)
-                {
-                    event.recipients = vec![member.account_id];
-                }
+                event.recipients = vec![member.account_id];
             }
             Ok(())
         }
