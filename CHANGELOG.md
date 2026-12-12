@@ -556,10 +556,10 @@ that depends on a crate under `libs/rust/` can observe.
 ### Library
 
 - **Breaking:** `lorebay-core` exports `VENDORS`, `VendorSpec`, `VendorMark`,
-  `VendorStrength`, `vendor_by_code` and `derive_vendor_mark`; Auth's unfrozen
-  `agent_sign_in` and `oauth_code` create schemas add tool/vendor snapshot and
-  `posts_source` columns (`person` and `tool`, recreate existing databases),
-  and `GET /v1/me/sign-in-requests/authorize` and
+  `VendorStrength` and `derive_vendor_mark`; Auth's unfrozen `agent_sign_in`
+  and `oauth_code` create schemas add tool/vendor snapshot and `posts_source`
+  columns (`person` and `tool`, recreate existing databases), and
+  `GET /v1/me/sign-in-requests/authorize` and
   `GET /v1/namespaces/{namespace}/agents` return the tool, vendor mark and
   posting provenance fields.
 - `lorebay-auth` exports `verify_web_api_bearer` to verify Web API bearer

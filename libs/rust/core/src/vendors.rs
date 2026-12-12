@@ -1,43 +1,5 @@
+use typed_builder::TypedBuilder;
 use url::Url;
-
-/// Verification strength of an agent tool's vendor mark.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum VendorStrength {
-    Declared,
-    SelfDescribed,
-    Verified,
-}
-
-impl VendorStrength {
-    /// Returns the wire string for this verification strength.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Declared => "declared",
-            Self::SelfDescribed => "self_described",
-            Self::Verified => "verified",
-        }
-    }
-}
-
-/// Static vendor entry in Core's pinned vendor table.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct VendorSpec {
-    pub code: &'static str,
-    pub name: &'static str,
-    pub tools: &'static [&'static str],
-    pub redirect_origins: &'static [&'static str],
-    pub key_set_url: Option<&'static str>,
-    pub data_terms: Option<&'static str>,
-}
-
-/// Derived vendor mark and verification strength for a registered OAuth client.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct VendorMark {
-    pub code: Option<&'static str>,
-    pub name: String,
-    pub strength: VendorStrength,
-    pub data_terms: Option<&'static str>,
-}
 
 /// Pinned vendor table keyed by vendor `code`.
 pub const VENDORS: &[VendorSpec] = &[
@@ -99,9 +61,45 @@ pub const VENDORS: &[VendorSpec] = &[
     },
 ];
 
-/// Looks up a known vendor entry by `code`.
-pub fn vendor_by_code(code: &str) -> Option<&'static VendorSpec> {
-    VENDORS.iter().find(|vendor| vendor.code == code)
+/// Verification strength of an agent tool's vendor mark.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum VendorStrength {
+    Declared,
+    SelfDescribed,
+    Verified,
+}
+
+/// Static vendor entry in Core's pinned vendor table.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct VendorSpec {
+    pub code: &'static str,
+    pub name: &'static str,
+    pub tools: &'static [&'static str],
+    pub redirect_origins: &'static [&'static str],
+    pub key_set_url: Option<&'static str>,
+    pub data_terms: Option<&'static str>,
+}
+
+/// Derived vendor mark and verification strength for a registered OAuth client.
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct VendorMark {
+    pub code: Option<&'static str>,
+    pub name: String,
+    pub strength: VendorStrength,
+    pub data_terms: Option<&'static str>,
+}
+
+impl VendorStrength {
+    /// Returns the wire string for this verification strength.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Declared => "declared",
+            Self::SelfDescribed => "self_described",
+            Self::Verified => "verified",
+        }
+    }
 }
 
 /// Derives a client's vendor mark from its redirect URIs, declared `software_id`, and `client_name`.
@@ -118,29 +116,29 @@ pub fn derive_vendor_mark(
                     .all(|uri| matches_origin(uri, vendor.redirect_origins))
         })
     {
-        return VendorMark {
-            code: Some(vendor.code),
-            name: vendor.name.to_owned(),
-            strength: VendorStrength::Verified,
-            data_terms: vendor.data_terms,
-        };
+        return VendorMark::builder()
+            .code(Some(vendor.code))
+            .name(vendor.name)
+            .strength(VendorStrength::Verified)
+            .data_terms(vendor.data_terms)
+            .build();
     }
     if let Some(tool) = software_id
         && let Some(vendor) = VENDORS.iter().find(|vendor| vendor.tools.contains(&tool))
     {
-        return VendorMark {
-            code: Some(vendor.code),
-            name: vendor.name.to_owned(),
-            strength: VendorStrength::Declared,
-            data_terms: vendor.data_terms,
-        };
+        return VendorMark::builder()
+            .code(Some(vendor.code))
+            .name(vendor.name)
+            .strength(VendorStrength::Declared)
+            .data_terms(vendor.data_terms)
+            .build();
     }
-    VendorMark {
-        code: None,
-        name: client_name.to_owned(),
-        strength: VendorStrength::SelfDescribed,
-        data_terms: None,
-    }
+    VendorMark::builder()
+        .code(None)
+        .name(client_name)
+        .strength(VendorStrength::SelfDescribed)
+        .data_terms(None)
+        .build()
 }
 
 fn matches_origin(uri: &str, origins: &[&str]) -> bool {

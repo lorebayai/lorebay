@@ -1,18 +1,16 @@
 # lorebay-auth
 
 `lorebay-auth` provides identity ports, `AccountInbound`, `UsersFileAccounts`,
-auth state, routes, jobs and migrations for hosts. It owns sign-in, OAuth and
-ES256 signing. The database holds the signing key. `GET <api base>/oauth/jwks`
-serves the public key. `AccountStore` takes an optional request credential
-and reports `Option<FlowMode>` (`None` for an unavailable flow), `SecondStep`
-(`Off`, `Passed`, `Required`) and `AccountFeature::SetupLinks`. It shares
-`AccountStoreError::SetupLinksNotOffered` (`409 setup_link.not_offered`).
-`default_account_store` returns `NoAccounts` with `Ok(None)` for
-`check_password`, `None` for `flow_mode` and `Off` for `second_step`.
-`default_sign_in_methods` returns password and device-code methods.
-`default_sign_up_policy` returns `ConfiguredSignUp` using `identity.sign_up`.
-`change_allowlist_in` adds/removes Sign-up allowlist addresses as keyed hashes.
-An outside identity adapter uses `AccountInbound::new(state)` to run
+auth state, routes, jobs and migrations. It owns sign-in, OAuth and ES256
+signing (keys stored in DB, public key at `GET <api base>/oauth/jwks`).
+`AccountStore` takes an optional request credential and reports
+`Option<FlowMode>`, `SecondStep` (`Off`, `Passed`, `Required`) and
+`AccountFeature::SetupLinks`, sharing `AccountStoreError::SetupLinksNotOffered`
+(`409 setup_link.not_offered`). `default_account_store` returns `NoAccounts`
+with `Ok(None)` for `check_password`, `None` for `flow_mode` and `Off` for
+`second_step`. `default_sign_in_methods` returns password and device-code
+methods; `default_sign_up_policy` uses `identity.sign_up`; `change_allowlist_in`
+stores allowlist addresses as keyed hashes. `AccountInbound::new(state)` runs
 `ensure_account`, `change_account_email`, `delete_account_sessions`,
 `add_account_event` and `get_sign_up_policy` in-process as the server.
 `state(&Parts)` needs `TokenVerifier` and `SignUpPolicy` for `AuthState`.
@@ -63,21 +61,20 @@ Account-bound calls take account and live-tenant key-share locks and a link
 share lock before credential locks and writes, including replay revocation.
 Unbound device requests are global. Exchange rechecks binding under their lock.
 Only the device grant issues CLI sign-ins, binding tenant, person,
-`Lorebay CLI` and `last_used_at`. Agent OAuth registration preserves
-`software_id`, `software_version`, `software_statement` and `posts`, derives a
-vendor mark (`verified` from matching `redirect_origins`, `declared` from a
-recognized `software_id`, or `self_described`), exposes those values on consent
-and `GET /v1/namespaces/{namespace}/agents`, and snapshots them with posting
-provenance (`tool` or `person`) onto `agent_sign_in` at token exchange. Agent
-sign-ins and refresh keep their bindings. Device-code token answers include the
-bound `namespace` slug.
-Browser session creation takes `FOR NO KEY UPDATE` on the account and writes
-the session and device as account-scoped `CreateSession`,
-keeping existing sessions live. Password sign-in resets the source address
-rate limit on commit. Browser, CLI and agent tokens rotate on refresh: a 10 s
-retry across refresh endpoints returns the successor; later reuse ends the
-sign-in (400 d browser, 90 d CLI unused). CLI sign-ins record `last_used_at`
-hourly and retain `ended_at` and `end_reason` (erasures delete them).
+`Lorebay CLI` and `last_used_at` (with bound `namespace` slug). Agent OAuth
+registration keeps `software_id`, `software_version`, `software_statement` and
+`posts`, derives a vendor mark (`verified` by `redirect_origins`, `declared` by
+`software_id`, or `self_described`), exposes them on consent and
+`GET /v1/namespaces/{namespace}/agents`, and snapshots them with `posts_source`
+(`tool` or `person`) onto `agent_sign_in` at exchange. Agent sign-ins keep
+their bindings on refresh. Browser session creation takes `FOR NO KEY UPDATE`
+on the account, writes the session and device as account-scoped
+`CreateSession`, keeping existing sessions live, and resets the address rate
+limit on password sign-in commit. Browser, CLI and agent refresh tokens rotate:
+a 10 s retry across refresh endpoints returns the successor; later reuse ends
+the sign-in (400 d browser, 90 d CLI unused). CLI sign-ins record
+`last_used_at` hourly and retain `ended_at` and `end_reason` (erasures delete
+them); device decisions write via `CreateCliSignIn`.
 
 `retention_rules` deletes sessions unused for 430 days or ended for 30 days
 with history, devices unused for 400 days and setup links 30 days past expiry.

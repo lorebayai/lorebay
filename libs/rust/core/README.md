@@ -91,8 +91,8 @@ recipients and audit readers) until the event is purged and unreferenced by
 audit.
 
 Core exports the pinned vendor table (`VENDORS`, `VendorSpec`, `VendorMark`,
-`VendorStrength`, `vendor_by_code` and `derive_vendor_mark`) used to classify
-registered OAuth clients as `verified`, `declared` or `self_described`.
+`VendorStrength` and `derive_vendor_mark`) used to classify registered OAuth
+clients as `verified`, `declared` or `self_described`.
 
 Run `moon run libs/rust/core:format libs/rust/core:lint libs/rust/core:build`
 from the root; `lint` checks crate layers. For scenarios, run

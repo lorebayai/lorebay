@@ -441,61 +441,86 @@ async fn create_sign_in_returns_redirect_with_code_when_person_connects() {
 async fn assert_sign_in_request_metadata(server: &Server, session: &Value) {
     let cases = [
         (
-            json!({
-                "client_name": "Declared Claude",
-                "redirect_uris": [REDIRECT_URI],
-                "token_endpoint_auth_method": "none",
-                "software_id": "claude-code",
-                "software_version": "1.4.0",
-                "software_statement": "eyJhbGciOiJFUzI1NiJ9.e30.sig",
-                "posts": true
-            }),
+            metadata_registration(
+                "Declared Claude",
+                &[REDIRECT_URI],
+                Some("claude-code"),
+                Some("1.4.0"),
+                Some(("eyJhbGciOiJFUzI1NiJ9.e30.sig", true)),
+            ),
             REDIRECT_URI,
-            json!({
-                "name": "Declared Claude",
-                "software_id": "claude-code",
-                "version": "1.4.0",
-                "vendor": {"code": "claude", "name": "Claude", "strength": "declared"}
-            }),
+            json!({"name": "Declared Claude", "software_id": "claude-code", "version": "1.4.0",
+                "vendor": {"code": "claude", "name": "Claude", "strength": "declared"}}),
             (true, Some("tool")),
         ),
         (
-            json!({
-                "client_name": "ChatGPT App",
-                "redirect_uris": ["https://chatgpt.com/callback"],
-                "token_endpoint_auth_method": "none",
-                "software_id": "claude-code",
-                "software_version": "2026.1"
-            }),
+            metadata_registration(
+                "ChatGPT App",
+                &["https://chatgpt.com/callback"],
+                Some("claude-code"),
+                Some("2026.1"),
+                None,
+            ),
             "https://chatgpt.com/callback",
-            json!({
-                "name": "ChatGPT App",
-                "software_id": "claude-code",
-                "version": "2026.1",
-                "vendor": {"code": "chatgpt", "name": "ChatGPT", "strength": "verified"}
-            }),
+            json!({"name": "ChatGPT App", "software_id": "claude-code", "version": "2026.1",
+                "vendor": {"code": "chatgpt", "name": "ChatGPT", "strength": "verified"}}),
             (false, None),
         ),
         (
-            json!({
-                "client_name": "Claude",
-                "redirect_uris": ["https://chatgpt.com.evil.example/callback"],
-                "token_endpoint_auth_method": "none",
-                "software_id": "devin"
-            }),
+            metadata_registration(
+                "Claude",
+                &["https://chatgpt.com.evil.example/callback"],
+                Some("devin"),
+                None,
+                None,
+            ),
             "https://chatgpt.com.evil.example/callback",
-            json!({
-                "name": "Claude",
-                "software_id": "devin",
-                "version": null,
-                "vendor": {"code": null, "name": "Claude", "strength": "self_described"}
-            }),
+            json!({"name": "Claude", "software_id": "devin", "version": null,
+                "vendor": {"code": null, "name": "Claude", "strength": "self_described"}}),
+            (false, None),
+        ),
+        (
+            metadata_registration(
+                "Mixed Redirect App",
+                &["https://chatgpt.com/callback", REDIRECT_URI],
+                Some("chatgpt"),
+                Some("2026.2"),
+                None,
+            ),
+            "https://chatgpt.com/callback",
+            json!({"name": "Mixed Redirect App", "software_id": "chatgpt", "version": "2026.2",
+                "vendor": {"code": "chatgpt", "name": "ChatGPT", "strength": "declared"}}),
             (false, None),
         ),
     ];
     for case in cases {
         assert_sign_in_request_case(server, session, case).await;
     }
+}
+
+fn metadata_registration(
+    client_name: &str,
+    redirect_uris: &[&str],
+    software_id: Option<&str>,
+    software_version: Option<&str>,
+    statement_and_posts: Option<(&str, bool)>,
+) -> Value {
+    let mut body = json!({
+        "client_name": client_name,
+        "redirect_uris": redirect_uris,
+        "token_endpoint_auth_method": "none",
+    });
+    if let Some(id) = software_id {
+        body["software_id"] = json!(id);
+    }
+    if let Some(version) = software_version {
+        body["software_version"] = json!(version);
+    }
+    if let Some((statement, posts)) = statement_and_posts {
+        body["software_statement"] = json!(statement);
+        body["posts"] = json!(posts);
+    }
+    body
 }
 
 async fn assert_sign_in_request_case(
