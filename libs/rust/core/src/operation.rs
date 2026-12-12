@@ -267,8 +267,9 @@ impl LibraryState {
         let space = space_of_target(transaction, caller, target).await?;
         let ask = WriteAsk {
             operation,
-            caller,
+            caller: Some(caller),
             space_id: space.as_ref().map(|space| space.id.as_str()),
+            subject: None,
         };
         Ok(allowed(self.entitlements.allow(transaction, &ask).await?))
     }
