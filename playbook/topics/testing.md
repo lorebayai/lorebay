@@ -103,7 +103,11 @@ web, the CLI or MCP.
 
 - Each test is one **journey**: a user goal from start to finish, such as
   signing up and publishing a first story.
-- Every journey is TypeScript with Playwright Test.
+- Every journey is TypeScript with Playwright Test. `@lorebay/e2e` holds the
+  fixtures, page objects, flows and journeys: a journey drives each page
+  through its page object and reuses a flow for steps other journeys share.
+- A journey's title starts with the id of the story's area, then names its
+  goal, such as `core/spaces/tasks: Claim planned work without colliding`.
 - A journey lives once, beside the code it tests. Core's and every Common
   flow's journeys live in `@lorebay/e2e`, in `tests/e2e/`. A Host writes
   journeys only for flows only it has, in its own suite, which extends
@@ -121,10 +125,17 @@ web, the CLI or MCP.
   third-party services as their local images or as fakes.
 - A journey needs the capabilities and released surfaces it uses, and runs
   its absent branch, which checks the documented refusal, where one is
-  missing. It never branches on which Host serves it.
-- People sign in through the product, once per person per worker, and later
-  journeys reuse that sign-in; only journeys about signing in start signed
-  out. No binary has a test-only sign-in.
+  missing. It never branches on which Host serves it. The reporter lists
+  every absent branch with its capability, and fails the run when the target
+  expects a capability discovery doesn't list.
+- People sign in through the product: the sign-in page, the CLI's sign-in
+  confirmed on the CLI code page, and the consent page. Each person signs in
+  once per worker, and later journeys reuse that browser state and CLI home;
+  only journeys about signing in start signed out. No binary has a test-only
+  sign-in.
+- A Host's suite builds its config with `coreConfig({ core, host, specs })`:
+  project `core` runs `@lorebay/e2e`'s journeys against the `core` target,
+  and project `host` runs the Host's own journeys in `specs` against `host`.
 - The journeys run nightly. Their moon tasks set `runInCI: false`, which
   keeps them out of pull request CI.
 - `@lorebay/e2e` also holds the story sweep, which opens every story of the
