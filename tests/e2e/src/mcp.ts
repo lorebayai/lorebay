@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import type { Page } from "@playwright/test";
 
 import { at } from "./address";
+import { ConsentPage } from "./pages/consent";
 
 const protocolVersion = "2026-07-28";
 
@@ -181,9 +182,7 @@ export async function connectTool(
     }).toString();
 
     await page.goto(authorize.href);
-    await page
-      .getByRole("button", { name: `Connect ${tool}`, exact: true })
-      .click();
+    await new ConsentPage(page).connect(tool);
     const answer = await callback.answer;
     const code = answer.get("code");
     if (answer.get("state") !== state || code === null) {

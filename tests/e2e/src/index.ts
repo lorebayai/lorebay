@@ -8,5 +8,19 @@ export {
   type Session,
   type TargetOptions,
 } from "./fixtures";
+export {
+  cliItems,
+  cliRecord,
+  cliRefusal,
+  personAt,
+  spaceWith,
+  toolRecord,
+  toolRefusal,
+  type AddedRole,
+  type Space,
+} from "./flows";
 export type { Agent, ToolResult } from "./mcp";
+export { CliCodePage } from "./pages/cli-code";
+export { ConsentPage } from "./pages/consent";
+export { SignInPage } from "./pages/sign-in";
 export type { Authority, Facts, Mailbox, Org, Person, Target } from "./target";

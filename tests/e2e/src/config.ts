@@ -18,6 +18,8 @@ export type CoreConfigOptions =
 export function coreConfig({ core, host, specs }: CoreConfigOptions) {
   return defineConfig<object, TargetOptions>({
     fullyParallel: true,
+    // A journey signs people in through the pages, the CLI and the consent page, which outlasts the 30-second default.
+    timeout: 120_000,
     forbidOnly: !!process.env.CI,
     retries: process.env.CI ? 1 : 0,
     reporter: [
