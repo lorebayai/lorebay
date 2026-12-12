@@ -1859,10 +1859,25 @@ where
     Ok(())
 }
 
-async fn assert_account_deletion_done(state: &AuthState, personal_id: &String) -> Result<()> {
+async fn assert_account_deletion_done(
+    state: &AuthState,
+    personal_id: &String,
+    account_id: Uuid,
+) -> Result<()> {
     until(LONG_WAIT, || async {
         let tx = state.database.connection().begin().await?;
-        let gone = tenants_by_id(&tx, from_ref(personal_id)).await?.is_empty();
+        let mut gone = tenants_by_id(&tx, from_ref(personal_id)).await?.is_empty();
+        for (table, column) in [("account", "id"), ("account_change", "account_id")] {
+            let mut query = Query::select()
+                .column(Alias::new("id"))
+                .from(Alias::new(table))
+                .and_where(Expr::col(Alias::new(column)).eq(account_id))
+                .to_owned();
+            if table == "account_change" {
+                query.and_where(Expr::col(Alias::new("kind")).eq("deletion"));
+            }
+            gone &= tx.query_one(&query).await?.is_none();
+        }
         tx.commit().await?;
         Ok(gone.then_some(()))
     })
@@ -1996,7 +2011,7 @@ async fn account_deletion_locks_auth_credentials_before_core_removal() -> Result
             move || async move {
                 delete_account(&s2, alice_account).await?;
                 let runner = harness_bg.start_job(&db_bg).await?;
-                let done = assert_account_deletion_done(&s2, &personal_id).await;
+                let done = assert_account_deletion_done(&s2, &personal_id, alice_account).await;
                 runner.stop().await;
                 done
             },
