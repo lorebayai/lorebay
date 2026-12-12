@@ -93,8 +93,10 @@ async function signInOnce(
   try {
     const page = await context.newPage();
     await new SignInPage(page, web).signIn(person.username, person.password);
+    // The sign-in destination can redirect again after the URL first changes.
+    const codePage = await context.newPage();
     await logIn(cliSetup(target, home), web, (code) =>
-      new CliCodePage(page, web).confirm(code, org.name),
+      new CliCodePage(codePage, web).confirm(code, org.name),
     );
     return { storageState: await context.storageState(), home };
   } finally {
