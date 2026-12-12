@@ -40,7 +40,7 @@ sea-orm-cli generate entity --compact-format --with-prelude none --tables loreba
 
 Preview surfaces are absent from discovery; `release.previews` and
 `release.rich_previews` are ignored with unknown-surface warnings.
-Public preview paths answer 501 without `exit_code`.
+
 Values load from defaults, the `--config` JSON file, the `--dotenv` file and
 `LOREBAY__` environment variables, in that order. Names are case-insensitive;
 section paths use `__`, e.g. `LOREBAY__IDENTITY__HASH_KEY`. Unknown keys
@@ -62,7 +62,7 @@ The device request lifetime and poll interval each accept 1..315360000 seconds.
 | `bases.web` | `http://127.0.0.1:8080` | Public web base; omission logs one notice |
 | `bases.api` | Web origin + `/api` | Web API `/v1`, OAuth protocol and issuer base; stock Docker/native nginx covers default bases only: custom API prefixes require updating the content upload location and the login, registration, device and verification per-caller maps in [nginx.conf.in](../../deploy/common/nginx.conf.in), then validating with `nginx -t` and reloading nginx |
 | `bases.mcp` | Web origin + `/mcp` | Base of each namespace's MCP address, `<base>/<namespace>`, and allowed Origin |
-| `bases.previews` | None | Base for unavailable `/previews/...` paths (501); omission uses the web base |
+| `bases.previews` | None | Base for public `/previews/...` paths (501 without `exit_code`); omission uses the web base |
 | `org.name` | `Team` | 1..100 characters, with at least one non-whitespace character |
 | `org.slug` | `team` | 1..63 lowercase ASCII letters, digits or hyphens, starting and ending with a letter or digit; words on the [shared reserved list](../../libs/rust/types/src/reserved.rs) and all one- or two-character words are refused |
 | `org.bootstrap` | `true` | Off refuses a users file |
