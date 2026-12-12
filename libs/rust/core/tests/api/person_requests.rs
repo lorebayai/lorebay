@@ -1,16 +1,18 @@
 use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use futures_util::future::try_join_all;
+use futures_util::FutureExt;
+use futures_util::future::{BoxFuture, try_join_all};
 use lorebay_core::{
-    Caller, KnowledgeChanges, KnowledgeEntry, KnowledgeError, KnowledgeInputError, KnowledgeTarget,
-    LibraryState, NewKnowledgeEntry, PageOptions, PersonRequest, PersonRequestContent,
-    PersonRequestError, PersonRequestFilters, PersonRequestRevision, PersonRequestSource,
-    SubmittedPersonRequest, TaskTarget, VersionedKnowledgeTarget, WaitingRequestFilters,
-    WriteOperation, approve_person_request, change_knowledge_entry, count_waiting_requests,
-    create_knowledge_entry, list_person_requests, list_waiting_requests, read_knowledge_entry,
-    read_person_request, read_person_request_by_proposal_id, read_person_request_in_namespace,
-    revise_person_request, submit_person_request,
+    Allowance, CallContext, CallOperation, CallTarget, Caller, CallerPolicy, KnowledgeChanges,
+    KnowledgeEntry, KnowledgeError, KnowledgeInputError, KnowledgeTarget, LibraryState,
+    NewKnowledgeEntry, PageOptions, PersonRequest, PersonRequestContent, PersonRequestError,
+    PersonRequestFilters, PersonRequestRevision, PersonRequestSource, SubmittedPersonRequest,
+    TargetKind, TaskTarget, VersionedKnowledgeTarget, WaitingRequestFilters, WriteOperation,
+    approve_person_request, change_knowledge_entry, count_waiting_requests, create_knowledge_entry,
+    list_person_requests, list_waiting_requests, read_knowledge_entry, read_person_request,
+    read_person_request_by_proposal_id, read_person_request_in_namespace, revise_person_request,
+    submit_person_request,
 };
 use tokio::sync::{Barrier, mpsc};
 
@@ -373,6 +375,7 @@ async fn repeated_deletion(fixture: &Fixture) {
     .unwrap();
     assert_waiting_counts(fixture).await.unwrap();
     assert_read_policy(fixture, &first).await.unwrap();
+    assert_namespace_key_policy(fixture, &first).await.unwrap();
     let reported = Records::default();
     super::report_task(
         &fixture.recording_state(&reported),
@@ -611,6 +614,78 @@ async fn assert_read_policy(fixture: &Fixture, request: &str) -> anyhow::Result<
         ],
         [Some("test.read_refused"); 5],
         "namespace key/id, space request, waiting count/list must preserve Host refusals"
+    );
+    Ok(())
+}
+
+struct RequestReadPolicy {
+    calls: Mutex<Vec<(CallOperation, Option<String>)>>,
+    rule: RefuseRead,
+}
+
+impl CallerPolicy for RequestReadPolicy {
+    fn permissions<'a>(
+        &'a self,
+        transaction: &'a sea_orm::DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, anyhow::Result<Vec<String>>> {
+        self.rule.permissions(transaction, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        transaction: &'a sea_orm::DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
+        async move {
+            let request = match call.target {
+                CallTarget::Object(TargetKind::Request, id) => Some(id.to_owned()),
+                _ => None,
+            };
+            self.calls
+                .lock()
+                .map_err(|_| anyhow::anyhow!("Poisoned policy calls"))?
+                .push((call.operation, request));
+            self.rule.allow(transaction, call).await
+        }
+        .boxed()
+    }
+}
+
+async fn assert_namespace_key_policy(fixture: &Fixture, proposal: &str) -> anyhow::Result<()> {
+    let (request, _) =
+        read_person_request_by_proposal_id(&fixture.state, &fixture.person, proposal).await?;
+    let policy = Arc::new(RequestReadPolicy {
+        calls: Mutex::default(),
+        rule: RefuseRead {
+            operation: "get_request",
+            space_id: None,
+        },
+    });
+    let state = fixture.state_with(Gates {
+        caller_policy: Some(policy.clone()),
+        ..Gates::default()
+    });
+    let matched =
+        read_person_request_in_namespace(&state, &fixture.person, &request.details.key).await;
+    let missing = read_person_request_in_namespace(&state, &fixture.person, "R-999999").await;
+    let calls = policy
+        .calls
+        .lock()
+        .map_err(|_| anyhow::anyhow!("Poisoned policy calls"))?
+        .clone();
+    assert_eq!(
+        (
+            matched.err().map(|error| error.code()),
+            missing.err().map(|error| error.code()),
+            calls,
+        ),
+        (
+            Some("test.read_refused"),
+            Some("person_request.not_found"),
+            vec![(CallOperation::Read("get_request"), Some(request.details.id))],
+        ),
+        "resolved keys ask once about the request; missing keys answer not found before policy"
     );
     Ok(())
 }
