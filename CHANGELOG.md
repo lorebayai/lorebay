@@ -616,6 +616,9 @@ that depends on a crate under `libs/rust/` can observe.
   Hosts outside the HTTP router: `Something went wrong on <host>. Try again.`
   for `server.internal` and `<host> is busy. Try again in a moment.` for
   `server.timeout`, leaving other problem codes unchanged.
+- Core checks the resolved space's Host caller policy when reading a namespace
+  request by key. Space file lists and reads and waiting-request lists and counts
+  use the catalog policy names `list_files`, `get_file` and `list_requests`.
 - **Breaking:** Core rejects NUL bytes in `TaskTitle`, `TaskResult`,
   `CheckpointContent`, `TaskKeyword`, `TaskFilters`, `KnowledgeFilters`,
   `PersonRequestFilters`, `TaskChanges.state_reason` through `change_task`,

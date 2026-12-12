@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use futures_util::future::try_join_all;
 use lorebay_core::{
@@ -8,13 +9,14 @@ use lorebay_core::{
     SubmittedPersonRequest, TaskTarget, VersionedKnowledgeTarget, WaitingRequestFilters,
     WriteOperation, approve_person_request, change_knowledge_entry, count_waiting_requests,
     create_knowledge_entry, list_person_requests, list_waiting_requests, read_knowledge_entry,
-    read_person_request, revise_person_request, submit_person_request,
+    read_person_request, read_person_request_by_proposal_id, read_person_request_in_namespace,
+    revise_person_request, submit_person_request,
 };
 use tokio::sync::{Barrier, mpsc};
 
 use super::helpers::{
-    Fixture, Gates, Pause, Records, SPACE, assert_record_refs, next_pid, target as task_target,
-    with_postgres, with_sqlite,
+    Fixture, Gates, Pause, Records, RefuseRead, SPACE, assert_record_refs, next_pid,
+    target as task_target, with_postgres, with_sqlite,
 };
 
 pub(super) use writes::cross_tenant_pass;
@@ -370,6 +372,7 @@ async fn repeated_deletion(fixture: &Fixture) {
     .await
     .unwrap();
     assert_waiting_counts(fixture).await.unwrap();
+    assert_read_policy(fixture, &first).await.unwrap();
     let reported = Records::default();
     super::report_task(
         &fixture.recording_state(&reported),
@@ -562,6 +565,52 @@ async fn assert_waiting_counts(fixture: &Fixture) -> Result<(), PersonRequestErr
             .err()
             .map(|error| error.code()),
         Some("caller.person_only")
+    );
+    Ok(())
+}
+
+async fn assert_read_policy(fixture: &Fixture, request: &str) -> anyhow::Result<()> {
+    let (request, space) =
+        read_person_request_by_proposal_id(&fixture.state, &fixture.person, request).await?;
+    let state = fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseRead {
+            operation: "get_request",
+            space_id: Some(space.id),
+        })),
+        ..Gates::default()
+    });
+    let caller = &fixture.person;
+    let key = &request.details.key;
+    let id = &request.details.id;
+    let key_read = read_person_request_in_namespace(&state, caller, key).await;
+    let id_read = read_person_request_in_namespace(&state, caller, id).await;
+    let space_read = read_person_request(&state, caller, SPACE, key).await;
+    let state = fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseRead {
+            operation: "list_requests",
+            space_id: None,
+        })),
+        ..Gates::default()
+    });
+    let counts = count_waiting_requests(&state, caller).await;
+    let waiting = list_waiting_requests(
+        &state,
+        caller,
+        PageOptions::new(None, None)?,
+        WaitingRequestFilters::default(),
+        None,
+    )
+    .await;
+    assert_eq!(
+        [
+            key_read.err().map(|error| error.code()),
+            id_read.err().map(|error| error.code()),
+            space_read.err().map(|error| error.code()),
+            counts.err().map(|error| error.code()),
+            waiting.err().map(|error| error.code()),
+        ],
+        [Some("test.read_refused"); 5],
+        "namespace key/id, space request, waiting count/list must preserve Host refusals"
     );
     Ok(())
 }

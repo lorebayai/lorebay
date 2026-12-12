@@ -2762,7 +2762,7 @@ impl CallerPolicy for RefuseOrgCount {
         _transaction: &'a DatabaseTransaction,
         call: &'a CallContext<'a>,
     ) -> BoxFuture<'a, Result<Allowance>> {
-        let answer = if call.operation == CallOperation::Read("count_waiting_requests")
+        let answer = if call.operation == CallOperation::Read("list_requests")
             && call.caller.tenant_id == self.tenant_id
         {
             Allowance::Refused(

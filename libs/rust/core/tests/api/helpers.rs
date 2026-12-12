@@ -10,14 +10,14 @@ use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
     AgentFileCompleted, AgentFileError, AgentFileName, AgentFileStore, AgentFileSummary, AllowAll,
-    Caller, CallerPolicy, CallerResolver, CheckpointAdded, CreatedTask, DatabaseTransactions,
-    Entitlements, FileAt, FileStreams, LibraryInterfaces, LibrarySettings, LibraryState,
-    NewAgentFile, NewAgentFileStore, NewSpace, NewTenant, OperationWriteRecord, PageOptions,
-    PersonDetails, Space, SpaceError, SpaceReference, StorePart, StoreReport, TaskFilters,
-    TaskInclude, TaskRead, TaskTarget, TaskTitle, Tenant, TenantDetails, TenantError, TenantKind,
-    Write, WriteRecord, WriteScope, add_checkpoint, add_person, create_space, create_task,
-    create_tenant, delete_agent_file, put_agent_file_part, read_task, report_agent_file,
-    start_agent_file_store,
+    Allowance, CallContext, CallOperation, Caller, CallerPolicy, CallerResolver, CheckpointAdded,
+    CreatedTask, DatabaseTransactions, Entitlements, FileAt, FileStreams, LibraryInterfaces,
+    LibrarySettings, LibraryState, NewAgentFile, NewAgentFileStore, NewSpace, NewTenant,
+    OperationWriteRecord, PageOptions, PersonDetails, Refusal, RefusalKind, Space, SpaceError,
+    SpaceReference, StorePart, StoreReport, TaskFilters, TaskInclude, TaskRead, TaskTarget,
+    TaskTitle, Tenant, TenantDetails, TenantError, TenantKind, Write, WriteRecord, WriteScope,
+    add_checkpoint, add_person, create_space, create_task, create_tenant, delete_agent_file,
+    put_agent_file_part, read_task, report_agent_file, space_of_target, start_agent_file_store,
 };
 use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions};
 use lorebay_storage::{ErasureRegistry, purge_functions};
@@ -437,6 +437,47 @@ pub struct Gates {
     pub records: Option<Records>,
     pub caller_policy: Option<Arc<dyn CallerPolicy>>,
     pub entitlements: Option<Arc<dyn Entitlements>>,
+}
+
+pub struct RefuseRead {
+    pub operation: &'static str,
+    pub space_id: Option<String>,
+}
+
+impl CallerPolicy for RefuseRead {
+    fn permissions<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<Vec<String>>> {
+        AllowAll.permissions(transaction, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        async move {
+            if call.operation != CallOperation::Read(self.operation) {
+                return Ok(Allowance::Allowed);
+            }
+            if let Some(id) = &self.space_id {
+                let space = space_of_target(transaction, call.caller, call.target).await?;
+                if space.as_ref().map(|space| &space.id) != Some(id) {
+                    return Ok(Allowance::Allowed);
+                }
+            }
+            Ok(Allowance::Refused(
+                Refusal::builder()
+                    .kind(RefusalKind::Rule)
+                    .code("test.read_refused")
+                    .sentence("This read is refused by the Host.")
+                    .build(),
+            ))
+        }
+        .boxed()
+    }
 }
 
 #[derive(Default)]

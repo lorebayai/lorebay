@@ -23,8 +23,8 @@ use sea_orm::TransactionTrait;
 use tokio::time::{sleep, timeout};
 
 use super::helpers::{
-    Fixture, Gates, Records, SPACE, TENANT_ID, new_task, target, with_blob_stores, with_postgres,
-    with_sqlite,
+    Fixture, Gates, Records, RefuseRead, SPACE, TENANT_ID, new_task, target, with_blob_stores,
+    with_postgres, with_sqlite,
 };
 use support::{
     FixedClock, LostPart, StoreFixture, StoresRecorded, body, bytes, data, download, erase_scope,
@@ -1185,5 +1185,44 @@ async fn assert_space_file_record(
     assert_eq!(page.items[0].files.len(), 1);
     assert_eq!(page.items[0].files[0].file.id, store.id);
     assert_eq!(page.items[0].task.key, task.key);
+    assert_file_read_policy(fixture, &store.id, &detail.space.id).await
+}
+
+async fn assert_file_read_policy(
+    fixture: &Fixture,
+    file_id: &str,
+    space_id: &str,
+) -> Result<(), AgentFileError> {
+    let mut refusals = Vec::new();
+    for operation in ["list_files", "get_file"] {
+        let state = fixture.state_with(Gates {
+            caller_policy: Some(Arc::new(RefuseRead {
+                operation,
+                space_id: Some(space_id.to_owned()),
+            })),
+            ..Gates::default()
+        });
+        let result = if operation == "list_files" {
+            list_space_files(
+                &state,
+                &fixture.person,
+                SPACE,
+                PageOptions::new(None, None)?,
+                SpaceFileFilters::default(),
+            )
+            .await
+            .map(|_| ())
+        } else {
+            read_space_file(&state, &fixture.person, SPACE, file_id)
+                .await
+                .map(|_| ())
+        };
+        refusals.push(result.err().map(|error| error.code()));
+    }
+    assert_eq!(
+        refusals,
+        [Some("test.read_refused"); 2],
+        "list_files/get_file"
+    );
     Ok(())
 }
