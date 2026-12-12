@@ -3,10 +3,10 @@ use std::collections::BTreeSet;
 use futures_util::future::join_all;
 use lorebay_core::{
     Caller, CheckpointContent, CreatedTask, FileContentRead, LibraryState, NewAgentFileStore,
-    Space, SpaceChanges, SpaceIdentity, TaskChanges, TaskError, TaskInclude, TaskKeyword,
-    TaskResult, TaskState, TaskTitle, WriteOperation, add_checkpoint, change_space, change_task,
-    delete_task, list_tasks, read_agent_file_content, read_space, read_task, read_task_by_id,
-    resolve_space, start_agent_file_store,
+    Space, SpaceChanges, SpaceIdentity, TaskChanges, TaskError, TaskFilterError, TaskInclude,
+    TaskKeyword, TaskResult, TaskState, TaskTextError, TaskTitle, WriteOperation, add_checkpoint,
+    change_space, change_task, delete_task, list_tasks, read_agent_file_content, read_space,
+    read_task, read_task_by_id, resolve_space, start_agent_file_store,
 };
 use sea_orm::{ConnectionTrait, TransactionTrait};
 use tokio::sync::{Barrier, mpsc};
@@ -50,24 +50,26 @@ mod vendors;
 #[tokio::test]
 async fn create_task_assigns_distinct_keys_when_created_concurrently() {
     let checks = [
-        (
-            "title",
-            TaskTitle::try_from("Bad\0title".to_owned()).is_err(),
-        ),
+        ("title", TaskTitle::try_from("Bad\0title".to_owned()).err()),
         (
             "result",
-            TaskResult::try_from("Bad\0result".to_owned()).is_err(),
+            TaskResult::try_from("Bad\0result".to_owned()).err(),
         ),
         (
             "checkpoint",
-            CheckpointContent::try_from("Bad\0checkpoint".to_owned()).is_err(),
+            CheckpointContent::try_from("Bad\0checkpoint".to_owned()).err(),
         ),
         (
             "keyword",
-            TaskKeyword::try_from("Bad\0keyword".to_owned()).is_err(),
+            TaskKeyword::try_from("Bad\0keyword".to_owned()).err(),
         ),
     ];
-    assert!(checks.iter().all(|(_, rejected)| *rejected), "{checks:?}");
+    assert!(
+        checks
+            .iter()
+            .all(|(_, error)| matches!(error, Some(TaskTextError::NulByte))),
+        "{checks:?}"
+    );
     assert!(TaskResult::try_from(String::new()).is_ok());
 
     with_postgres(async |fixture| {
@@ -314,7 +316,9 @@ async fn list_tasks_matches_keyword_when_ascii_case_differs() {
         } else {
             input.agent = Some("Bad\0agent".to_owned());
         }
-        assert_eq!(input.validate().unwrap_err().field(), field);
+        let error = input.validate().unwrap_err();
+        assert_eq!(error.field(), field);
+        assert!(matches!(error, TaskFilterError::NulByte(f) if f == field));
     }
 
     with_postgres(async |fixture| {

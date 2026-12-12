@@ -96,9 +96,8 @@ async fn create_space_fails_when_name_is_empty() {
     let path = namespace_path("/spaces");
     let malformed = (StatusCode::BAD_REQUEST, "validation.malformed");
     let failed = (StatusCode::UNPROCESSABLE_ENTITY, "validation.failed");
+    assert_nul_space_fields(&server, &person, Method::POST, &path).await;
     for (body, (status, code)) in [
-        (json!({"name":"Bad\0name","summary":"Summary"}), failed),
-        (json!({"name":"Name","summary":"Bad\0summary"}), failed),
         (json!({"name": "", "summary": "Summary"}), failed),
         (json!({"name": "   ", "summary": "Summary"}), failed),
         (json!({"name": "Name", "summary": ""}), failed),
@@ -131,10 +130,9 @@ async fn create_space_fails_when_name_is_empty() {
     let original = response.json::<Value>().await.unwrap();
     assert_eq!(original["slug"], "a".repeat(63));
     let space = namespace_space_path("a".repeat(63));
+    assert_nul_space_fields(&server, &person, Method::PATCH, &space).await;
     for (body, (status, code)) in [
         (json!({}), failed),
-        (json!({"name":"Bad\0name"}), failed),
-        (json!({"summary":"Bad\0summary"}), failed),
         (json!({"name": ""}), failed),
         (json!({"summary": ""}), failed),
         (json!({"name": null}), malformed),
@@ -323,6 +321,21 @@ async fn read(server: &Server, tokens: &Value, key: &str) -> Value {
     .await;
     assert_eq!(response.status(), StatusCode::OK);
     response.json().await.unwrap()
+}
+
+async fn assert_nul_space_fields(server: &Server, person: &Value, method: Method, path: &str) {
+    for field in ["name", "summary"] {
+        let mut body = json!({"name":"Name", "summary":"Summary"});
+        body[field] = json!("Bad\0text");
+        let problem = assert_problem(
+            request(server, person, method.clone(), path, body).await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        assert_eq!(problem["errors"][0]["field"], field);
+        assert_eq!(problem["errors"][0]["code"], "invalid");
+    }
 }
 
 async fn assert_invalid_pagination(server: &Server, alice: &Value, bob: &Value) {
