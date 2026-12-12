@@ -38,6 +38,7 @@ const reader = requiredFixture(
   world.people.find(({ name }) => name === world.me.name),
   "the reader",
 );
+const readerId = "6ef449ac-5cef-4cc7-98a6-cfa554416f72";
 const dana = requiredFixture(
   world.people.find(({ id }) => id === "dana"),
   "Dana",
@@ -113,7 +114,7 @@ function proposalNotice(
       space: read.space.name,
       waitsOn:
         read.status === "pending" && read.waits_on
-          ? { name: read.waits_on.name, you: read.waits_on.id === reader.id }
+          ? { name: read.waits_on.name, you: read.waits_on.id === readerId }
           : undefined,
     },
     address:
@@ -152,7 +153,7 @@ export const oneKnowledgeChange = proposalNotice(
     task: { key: "T-41" },
     requested_by: "Miles Carter",
     requester_agent_name: "Harbor",
-    waits_on: { id: reader.id, name: reader.name },
+    waits_on: { id: readerId, name: reader.name },
     target: { kind: "entry", path: refundPolicy.path },
     proposals: [{ decisions: ["approve", "decline"] }],
   },
@@ -168,7 +169,7 @@ export const knowledgeBatch = proposalNotice(
     task: { key: "T-44" },
     requested_by: "Priya Nair",
     requester_agent_name: "Quill",
-    waits_on: { id: dana.id, name: dana.name },
+    waits_on: { id: "a036c215-fce5-4c12-82c9-00197099da0a", name: dana.name },
     target: null,
     proposals: [
       { decisions: ["approve", "decline"] },
@@ -207,7 +208,10 @@ export const longKnowledgeChange = proposalNotice(
     task: null,
     requested_by: "Priya Nair",
     requester_agent_name: world.worstCase.agent.name,
-    waits_on: { id: world.worstCase.long.id, name: world.worstCase.long.name },
+    waits_on: {
+      id: "1cf75010-cddf-4efb-988e-ac65b4445de4",
+      name: world.worstCase.long.name,
+    },
     target: {
       kind: "entry",
       path: "policies/refunds/partner-orders-shipped-outside-the-eu-before-the-holiday-cutoff",
