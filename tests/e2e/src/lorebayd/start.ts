@@ -185,14 +185,16 @@ async function waitForStartup(
   address: string,
   confirmedBy: (log: string) => boolean,
   readyStatus: (status: number) => boolean,
+  dependency?: ServerProcess,
 ): Promise<void> {
   const startup = new AbortController();
-  try {
-    await Promise.race([
-      server.ended.then((how) => {
-        throw new Error(how);
-      }),
-      server.spawned.then((at) =>
+  const watched = dependency ? [server, dependency] : [server];
+  const failure = await Promise.race([
+    ...watched.map((child) =>
+      child.ended.then((how) => ({ child, error: new Error(how) })),
+    ),
+    server.spawned
+      .then((at) =>
         probeWhenReady(
           server.log,
           address,
@@ -201,13 +203,15 @@ async function waitForStartup(
           at + 90_000,
           startup.signal,
         ),
-      ),
-    ]).finally(() => {
-      startup.abort();
-    });
-  } catch (error) {
+      )
+      .catch((error: unknown) => ({ child: server, error })),
+  ]).finally(() => {
+    startup.abort();
+  });
+  if (failure) {
+    const { child, error } = failure;
     const message = error instanceof Error ? error.message : String(error);
-    throw new Error(`${server.name} ${message}:\n${await tail(server.log)}`, {
+    throw new Error(`${child.name} ${message}:\n${await tail(child.log)}`, {
       cause: error,
     });
   }
@@ -362,6 +366,7 @@ export default async function startLorebayd(): Promise<() => Promise<void>> {
       `http://${at.webProcess}/`,
       webReady,
       (status) => status < 500,
+      server,
     );
 
     process.env[folderVariable] = folder;
