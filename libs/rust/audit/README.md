@@ -15,8 +15,8 @@ Run from the repository root:
 moon run libs/rust/audit:format libs/rust/audit:lint libs/rust/audit:build
 moon run libs/rust/audit:integration
 moon run libs/rust/audit:integration-postgres
-moon run libs/rust/audit:generate-entities
-moon run libs/rust/audit:entities-check
+moon run root:generate-entities-audit
+moon run root:entities-check-audit
 ```
 
 Entity tasks start disposable Postgres, apply migrations and generate or
