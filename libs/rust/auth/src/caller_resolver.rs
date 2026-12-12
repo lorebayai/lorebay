@@ -11,6 +11,7 @@ use lorebay_types::{Bases, Clock, Parts, Surface};
 use sea_orm::DatabaseConnection;
 use typed_builder::TypedBuilder;
 
+use crate::AuthState;
 use crate::caller::bearer;
 use crate::domain::caller::load_verified_caller;
 use crate::domain::person_sign_in::LoginError;
@@ -132,6 +133,21 @@ pub(crate) fn map_verification_refusal<T>(error: impl Into<LoginError>) -> Resul
         LoginError::Unauthorized => Ok(None),
         error => Err(error.into()),
     }
+}
+
+/// Verifies a Web API bearer token without resolving a tenant caller.
+pub async fn verify_web_api_bearer(
+    state: &AuthState,
+    headers: &HeaderMap,
+    extensions: &Extensions,
+) -> Result<Option<Verified>> {
+    let access = CallerAccess::builder()
+        .token_verifier(state.token_verifier.as_ref())
+        .bases(&state.bases)
+        .org_tenant(&state.org_tenant)
+        .connection(state.database.connection())
+        .build();
+    verify_bearer(&access, headers, extensions, WEB_API_SURFACE).await
 }
 
 /// Verifies the bearer for the surface: its audiences, and the Internal listener for a browser session.

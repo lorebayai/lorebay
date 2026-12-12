@@ -8,6 +8,12 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- `GET /v1/namespaces` lists the caller's active namespaces for people (CLI
+  sign-ins on Public and browser sessions on Internal), returning Personal first
+  and orgs by `(joined_at, tenant_id)` with roles, join timestamps and
+  reauthorized per-namespace waiting-request counts. An off `web_api` release
+  gate verifies sent Web API credentials without resolving a bootstrap-org link,
+  returning `501` for live browser sessions without org membership.
 - Namespace request lists return waiting items, also-decide items,
   person-timezone-filtered resolved requests and unfiltered space counts;
   request reads include space, source task and entry identity, and space file
@@ -542,6 +548,8 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- `lorebay-auth` exports `verify_web_api_bearer` to verify Web API bearer
+  tokens without resolving a bootstrap-org tenant caller.
 - **Breaking:** Core and Web API separate Knowledge `path` from display `name`
   and reject entry and folder path conflicts on create and move. `PATCH` edits
   only display name, summary and content while `POST .../move` changes path;

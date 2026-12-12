@@ -1032,7 +1032,8 @@ async fn assert_browser_token_refused(server: &Server, session_body: &Value) {
             .iter()
             .any(|person| person["username"] == TEST_USERNAME)
     );
-    assert_browser_namespace(server, access).await;
+    let team_id = assert_browser_namespace(server, access).await;
+    assert_browser_namespaces(server, access, &team_id).await;
     let profile = server
         .internal(Method::GET, "/v1/me/profile", "127.0.0.1")
         .bearer_auth(access)
@@ -1041,6 +1042,7 @@ async fn assert_browser_token_refused(server: &Server, session_body: &Value) {
         .unwrap();
     assert_eq!(profile.status(), StatusCode::OK);
     for path in [
+        "/api/v1/namespaces".to_owned(),
         "/api/v1/me/profile".to_owned(),
         "/api/v1/namespaces/team/people".to_owned(),
         "/api/v1/namespaces/team".to_owned(),
@@ -1661,7 +1663,7 @@ async fn seed_old_and_young_devices(
     )
 }
 
-async fn assert_browser_namespace(server: &Server, access: &str) {
+async fn assert_browser_namespace(server: &Server, access: &str) -> String {
     let org = server
         .internal(Method::GET, "/v1/namespaces/team", "127.0.0.1")
         .bearer_auth(access)
@@ -1680,4 +1682,33 @@ async fn assert_browser_namespace(server: &Server, access: &str) {
     );
     assert_eq!(org["role"], "member");
     assert_permission_set(&org, &["read_tenant", "read_content", "write_content"]);
+    org["id"].as_str().unwrap().to_owned()
+}
+
+async fn assert_browser_namespaces(server: &Server, access: &str, team_id: &str) {
+    let response = server
+        .internal(Method::GET, "/v1/namespaces", "127.0.0.1")
+        .bearer_auth(access)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.json::<Value>().await.unwrap();
+    assert_eq!(body["next_cursor"], Value::Null);
+    let items = body["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "{body}");
+    assert_eq!(items[0]["slug"], TEST_USERNAME);
+    assert_eq!(items[0]["name"], TEST_USERNAME);
+    assert_eq!(items[0]["kind"], "personal");
+    assert_eq!(items[0]["role"], Value::Null);
+    assert_eq!(items[0]["waiting"], 0);
+    assert!(Uuid::parse_str(items[0]["id"].as_str().unwrap()).is_ok());
+    assert!(DateTime::parse_from_rfc3339(items[0]["joined_at"].as_str().unwrap()).is_ok());
+    assert_eq!(items[1]["id"], team_id);
+    assert_eq!(items[1]["slug"], "team");
+    assert_eq!(items[1]["name"], "Team");
+    assert_eq!(items[1]["kind"], "org");
+    assert_eq!(items[1]["role"], "member");
+    assert_eq!(items[1]["waiting"], 0);
+    assert!(DateTime::parse_from_rfc3339(items[1]["joined_at"].as_str().unwrap()).is_ok());
 }

@@ -15,4 +15,5 @@ where
     Router::new().route("/me/profile", get(profile::read))
 }
 
+pub(crate) mod namespaces;
 mod profile;
