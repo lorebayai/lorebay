@@ -86,6 +86,8 @@ pub enum SpaceInputError {
     InvalidSlug,
     #[error("Provide a name, summary or slug.")]
     NoChanges,
+    #[error("Must not contain NUL bytes.")]
+    NulByte(&'static str),
     #[error("Give a slug: the name has no letters or digits to make one.")]
     SlugRequired,
     #[error("Must be at most {1} UTF-8 bytes.")]
@@ -95,7 +97,7 @@ pub enum SpaceInputError {
 impl SpaceInputError {
     pub const fn field(&self) -> &'static str {
         match self {
-            Self::Empty(field) | Self::TooLong(field, _) => field,
+            Self::Empty(field) | Self::NulByte(field) | Self::TooLong(field, _) => field,
             Self::InvalidSlug | Self::SlugRequired => "slug",
             Self::NoChanges => "body",
         }
@@ -104,7 +106,7 @@ impl SpaceInputError {
     pub const fn field_code(&self) -> &'static str {
         match self {
             Self::Empty(_) | Self::NoChanges | Self::SlugRequired => "required",
-            Self::InvalidSlug => "invalid",
+            Self::InvalidSlug | Self::NulByte(_) => "invalid",
             Self::TooLong(_, _) => "too_long",
         }
     }
@@ -595,6 +597,7 @@ fn validate_field(
     value: &str,
     max_bytes: usize,
 ) -> Result<(), SpaceInputError> {
+    super::reject_nul(value, || SpaceInputError::NulByte(field))?;
     if value.trim().is_empty() {
         return Err(SpaceInputError::Empty(field));
     }

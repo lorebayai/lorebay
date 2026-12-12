@@ -15,6 +15,8 @@ pub enum TenantInputError {
     InvalidSlug,
     #[error("Must be at most {TENANT_NAME_MAX_CHARS} characters.")]
     NameTooLong,
+    #[error("Must not contain NUL bytes.")]
+    NulByte,
     #[error("This tenant slug is reserved.")]
     ReservedSlug,
 }
@@ -27,6 +29,7 @@ pub struct TenantDetails {
 
 impl TenantDetails {
     pub fn new(name: String, slug: TenantSlug) -> Result<Self, TenantInputError> {
+        super::reject_nul(&name, || TenantInputError::NulByte)?;
         if name.trim().is_empty() {
             return Err(TenantInputError::EmptyName);
         }

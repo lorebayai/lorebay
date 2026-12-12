@@ -2,7 +2,8 @@
 
 `lorebay-renderer` provides the `PreviewRenderer` port, the `RendererClient`
 HTTP adapter, and a sidecar that renders rich previews. The default,
-`NoPreviews`, offers no renderer kinds, so files show plain previews.
+`NoPreviews`, offers no renderer kinds; preview generation is disabled
+because all preview surfaces return unsupported errors.
 
 ## Usage
 

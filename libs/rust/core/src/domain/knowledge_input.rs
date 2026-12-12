@@ -228,10 +228,7 @@ fn validate_characters(
 }
 
 fn reject_nul_byte(field: &'static str, value: &str) -> Result<(), KnowledgeInputError> {
-    if value.contains('\0') {
-        return Err(KnowledgeInputError::NulByte(field));
-    }
-    Ok(())
+    super::reject_nul(value, || KnowledgeInputError::NulByte(field))
 }
 
 fn validate_summary(summary: &str) -> Result<(), KnowledgeInputError> {

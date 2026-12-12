@@ -572,6 +572,15 @@ impl TryFrom<RevisedPersonRequest> for RevisedResponse {
 impl TryFrom<WaitingQuery> for WaitingRequestFilters {
     type Error = ApiProblem;
     fn try_from(query: WaitingQuery) -> Result<Self, Self::Error> {
+        for (field, value) in [("space", &query.space), ("agent", &query.agent)] {
+            if value.as_ref().is_some_and(|value| value.contains('\0')) {
+                return Err(ApiProblem::invalid(
+                    field,
+                    "invalid",
+                    "Must not contain NUL bytes.",
+                ));
+            }
+        }
         let view = match query.view.as_deref().unwrap_or("waiting") {
             "waiting" => WaitingRequestView::Waiting,
             "also_decide" => WaitingRequestView::AlsoDecide,

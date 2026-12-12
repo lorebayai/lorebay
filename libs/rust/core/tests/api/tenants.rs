@@ -10,13 +10,13 @@ use lorebay_core::{
     Allowance, AuditLog, CallContext, CallOperation, Caller, CallerError, CallerPolicy,
     CreatedTask, LibraryState, MemberAddition, NewSpace, NewTenant, OrgRole, Person, PersonChange,
     PersonDetails, PersonError, Refusal, RefusalKind, RoleChange, SpaceChanges, SpaceError,
-    SpaceRole, Tenant, TenantDetails, TenantError, TenantInputError, TenantKind, TenantSlug, Write,
-    WriteOperation, WriteScope, add_person, add_space_member, change_person, change_person_as,
-    change_space, change_tenant, create_space_as_owner, create_tenant, default_entitlements,
-    delete_tenant, list_spaces, lock_tenant_for_rename, people_in_tenant, person_by_id,
-    read_namespace, read_role, read_space, release_tenant_slug_reservations, remove_person,
-    remove_person_as, resolve_space, tenant_slug_availability, tenants_by_id, tenants_by_slug,
-    tenants_without_creator,
+    SpaceInputError, SpaceRole, Tenant, TenantDetails, TenantError, TenantInputError, TenantKind,
+    TenantSlug, Write, WriteOperation, WriteScope, add_person, add_space_member, change_person,
+    change_person_as, change_space, change_tenant, create_space_as_owner, create_tenant,
+    default_entitlements, delete_tenant, list_spaces, lock_tenant_for_rename, people_in_tenant,
+    person_by_id, read_namespace, read_role, read_space, release_tenant_slug_reservations,
+    remove_person, remove_person_as, resolve_space, tenant_slug_availability, tenants_by_id,
+    tenants_by_slug, tenants_without_creator,
 };
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
 use lorebay_types::RESERVED_WORDS;
@@ -242,6 +242,43 @@ fn reserved_list_pinned() {
 
 #[tokio::test]
 async fn tenant_name_takes_100_characters() {
+    let nul = "Bad\0text".to_owned();
+    let slug = "acme".to_owned().try_into().unwrap();
+    assert!(matches!(
+        TenantDetails::new(nul.clone(), slug),
+        Err(TenantInputError::NulByte)
+    ));
+    for (username, name) in [
+        (nul.clone(), "Person".to_owned()),
+        ("person".to_owned(), nul.clone()),
+    ] {
+        assert!(matches!(
+            PersonDetails::new(username, name),
+            Err(PersonError::InvalidName)
+        ));
+    }
+    for (field, error) in [
+        (
+            "name",
+            NewSpace::new(nul.clone(), "Summary".to_owned(), None).unwrap_err(),
+        ),
+        (
+            "summary",
+            NewSpace::new("Name".to_owned(), nul.clone(), None).unwrap_err(),
+        ),
+        (
+            "name",
+            SpaceChanges::new(Some(nul.clone()), None, None).unwrap_err(),
+        ),
+        (
+            "summary",
+            SpaceChanges::new(None, Some(nul), None).unwrap_err(),
+        ),
+    ] {
+        assert!(matches!(error, SpaceInputError::NulByte(f) if f == field));
+        assert_eq!(error.field(), field);
+        assert_eq!(error.field_code(), "invalid");
+    }
     assert!(matches!(
         TenantDetails::new("界".repeat(101), "acme".to_owned().try_into().unwrap()),
         Err(TenantInputError::NameTooLong)

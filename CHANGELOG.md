@@ -534,6 +534,14 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Fixed
 
+- Task titles, results, checkpoints, keywords and state reasons; task,
+  Knowledge, request, waiting-request and space-file filters; space names
+  and summaries; agent file names, descriptions and the `text` field; and
+  person usernames, person names and tenant names reject NUL bytes before
+  database operations. The Web API returns `422 validation.failed`; MCP returns
+  `request.invalid_body` or `request.invalid_query`, keeping
+  `task.reason_invalid` for state reasons. Invalid person names also return
+  `422 validation.failed` through Auth instead of an internal error.
 - Host routes with `:` or `*` path segments fail startup with
   `InvalidRoutePath` before any store or data directory opens.
 - Serving processes mount only their assigned surfaces on the Internal
@@ -572,6 +580,16 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** Core rejects NUL bytes in `TaskTitle`, `TaskResult`,
+  `CheckpointContent`, `TaskKeyword`, `TaskFilters`, `KnowledgeFilters`,
+  `PersonRequestFilters`, `TaskChanges.state_reason` through `change_task`,
+  `WaitingRequestFilters` through `list_waiting_requests`, `NewSpace::new`,
+  `SpaceChanges::new`, `AgentFileName`, `AgentFileSummary`, `SpaceFileFilters`
+  through `list_space_files`, `PersonDetails::new` and `TenantDetails::new`.
+  `NewAgentFile.text` takes `Option<AgentFileText>` instead of `Option<String>`;
+  its checked constructor preserves empty text. `TaskTextError`,
+  `TaskFilterError`, `SpaceInputError`, `AgentFileTextError` and
+  `TenantInputError` add `NulByte` variants.
 - **Breaking:** `Entitlements` gains `preview` and `limits`, each reading
   rows through a connection it is given. `preview` gives a write's preview
   step the host's own lines and any refusal, as a `Preview`, whatever

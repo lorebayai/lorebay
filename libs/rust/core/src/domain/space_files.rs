@@ -85,7 +85,10 @@ pub async fn list_space_files(
         let (task, name) = name
             .split_once('/')
             .ok_or(AgentFileError::InvalidFilter("name"))?;
-        if !matches!(ItemRef::parse(KeyKind::Task, task), ItemRef::Key(_)) || name.is_empty() {
+        if !matches!(ItemRef::parse(KeyKind::Task, task), ItemRef::Key(_))
+            || name.is_empty()
+            || name.contains('\0')
+        {
             return Err(AgentFileError::InvalidFilter("name"));
         }
     }
@@ -98,13 +101,9 @@ pub async fn list_space_files(
             return Err(AgentFileError::InvalidFilter("task"));
         }
     }
-    let version = format!(
-        "space-files-v1:{}",
-        sha256_hex(
-            &serde_json::to_string(&(&caller.tenant_id, space, &filters))
-                .map_err(anyhow::Error::from)?
-        )
-    );
+    let scope = serde_json::to_string(&(&caller.tenant_id, space, &filters))
+        .map_err(anyhow::Error::from)?;
+    let version = format!("space-files-v1:{}", sha256_hex(&scope));
     let after = options
         .cursor
         .as_ref()

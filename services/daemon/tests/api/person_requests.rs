@@ -425,7 +425,12 @@ async fn list_person_requests_matches_keyword_in_proposed_name_summary_and_targe
         .await["items"],
         json!([])
     );
-    for keyword in [String::new(), " ".to_owned(), "a".repeat(201)] {
+    for keyword in [
+        "Bad\0keyword".to_owned(),
+        String::new(),
+        " ".to_owned(),
+        "a".repeat(201),
+    ] {
         assert_problem(
             list_response(&requests_path(), &server, &owner, &[("keyword", &keyword)]).await,
             StatusCode::UNPROCESSABLE_ENTITY,

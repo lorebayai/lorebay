@@ -95,6 +95,7 @@ async fn call_list_knowledge_searches_space_when_keyword_is_given() {
     );
     for extra in [
         json!({"prefix":"Nested/", "keyword":"Needle"}),
+        json!({"keyword":"Bad\0keyword"}),
         json!({"keyword":""}),
         json!({"keyword":"x".repeat(201)}),
     ] {

@@ -159,6 +159,9 @@ async fn call_list_tasks_fails_when_filters_are_invalid() {
     let malformed = Some((StatusCode::BAD_REQUEST, "validation.malformed"));
     let failed = Some((StatusCode::UNPROCESSABLE_ENTITY, "validation.failed"));
     for (filters, refusal) in [
+        (json!({"keyword":"Bad\0keyword"}), failed),
+        (json!({"person":"Bad\0person"}), failed),
+        (json!({"agent":"Bad\0agent"}), failed),
         (json!({"keyword":""}), failed),
         (json!({"keyword":"   "}), failed),
         (json!({"keyword":"x".repeat(201)}), failed),
