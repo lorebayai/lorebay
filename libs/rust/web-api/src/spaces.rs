@@ -149,13 +149,14 @@ impl From<lorebay_core::SpaceJoinPrompt> for JoinPromptResponse {
     }
 }
 
-#[derive(Clone, Debug, serde::Deserialize, TypedBuilder)]
+#[derive(Clone, Debug, serde::Deserialize, utoipa::IntoParams, TypedBuilder)]
+#[into_params(parameter_in = Query)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct JoinPromptQuery {
     tool: Option<String>,
 }
 
-#[utoipa::path(get,path="/v1/namespaces/{namespace}/spaces/{space}/join-prompt",operation_id="get_join_prompt",params(("namespace"=String,Path),("space"=String,Path)),responses((status=200,body=JoinPromptResponse)))]
+#[utoipa::path(get,path="/v1/namespaces/{namespace}/spaces/{space}/join-prompt",operation_id="get_join_prompt",params(JoinPromptQuery,("namespace"=String,Path),("space"=String,Path)),responses((status=200,body=JoinPromptResponse),(status=422,description="validation.failed",body=ProblemDocument)))]
 pub(crate) async fn join_prompt<S: WebApiState>(
     State(state): State<S>,
     ApiQuery(query): ApiQuery<JoinPromptQuery>,
