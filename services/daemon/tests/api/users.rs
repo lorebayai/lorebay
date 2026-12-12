@@ -135,6 +135,7 @@ async fn list_users_fails_when_caller_is_agent() {
         "caller.person_only",
     )
     .await;
+    assert_agent_namespaces_refused(&server, &agent.tokens).await;
     let addition = json!({"person":"bob","role":"viewer"});
     let role = json!({"role":"viewer"});
     for key in ["team", "missing"] {
@@ -161,6 +162,17 @@ async fn list_users_fails_when_caller_is_agent() {
         2
     );
     server.stop().await;
+}
+
+async fn assert_agent_namespaces_refused(server: &Server, agent_tokens: &Value) {
+    let body = assert_problem(
+        list_response("/v1/namespaces", server, agent_tokens, &[]).await,
+        StatusCode::FORBIDDEN,
+        "caller.person_only",
+    )
+    .await;
+    assert_eq!(body["detail"], "A person is required");
+    assert_eq!(body["exit_code"], 1);
 }
 
 async fn assert_user_cursors(server: &Server, owner: &Value) {

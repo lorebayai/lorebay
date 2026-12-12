@@ -4,13 +4,13 @@ use axum::http::header::AUTHORIZATION;
 use axum::http::{Extensions, HeaderMap};
 use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
-use lorebay_auth::MCP_SURFACE;
+use lorebay_auth::{AuthState, MCP_SURFACE, verify_web_api_bearer};
 use lorebay_core::CallerError;
 use lorebay_database::is_database_timeout;
 use lorebay_http::{ProblemResponse, feature_unsupported};
 use lorebay_mcp::McpState;
 use lorebay_types::{Released, Surface};
-use lorebay_web_api::{WebApiError, WebApiState};
+use lorebay_web_api::WebApiError;
 
 use crate::{AppState, fallback};
 
@@ -61,7 +61,8 @@ async fn web_api_refusal(
     headers: &HeaderMap,
     extensions: &Extensions,
 ) -> Option<Response> {
-    let error = match state.caller_resolver().resolve(headers, extensions).await {
+    let auth = AuthState::from_ref(state);
+    let error = match verify_web_api_bearer(&auth, headers, extensions).await {
         Ok(Some(_)) => return None,
         Ok(None) => return Some(WebApiError::Unauthorized.into_response()),
         Err(error) => error,

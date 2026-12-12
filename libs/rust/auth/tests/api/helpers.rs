@@ -29,11 +29,11 @@ use lorebay_auth::{
     oauth_routes, profile_routes, routes, session_routes, state as auth_state, token_verifier,
 };
 use lorebay_core::{
-    Caller, CallerError, CallerResolver, ChangeConsumer, CliSignInEndReason, DatabaseTransactions,
-    Entitlements, EventLog, EventWake, LibraryInterfaces, LibrarySettings, LibraryState, NewTenant,
-    OperationWriteRecord, Person, RecordRef, Refs, Tenant, TenantDetails, TenantKind, TenantSlug,
-    WriteOperation, WriteRecord, WriteScope, create_tenant, delete_tenant, people_in_tenant,
-    resolve_tenant_slug, tenants_by_id,
+    Caller, CallerError, CallerPolicy, CallerResolver, ChangeConsumer, CliSignInEndReason,
+    DatabaseTransactions, Entitlements, EventLog, EventWake, LibraryInterfaces, LibrarySettings,
+    LibraryState, NewTenant, OperationWriteRecord, Person, RecordRef, Refs, Tenant, TenantDetails,
+    TenantKind, TenantSlug, WriteOperation, WriteRecord, WriteScope, create_tenant, delete_tenant,
+    people_in_tenant, resolve_tenant_slug, tenants_by_id,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read, migrate};
 use lorebay_http::{
@@ -500,7 +500,10 @@ impl AuthHarness {
             self.records.clone(),
             self.hold.clone(),
             Vec::new(),
-            Some(entitlements),
+            LibraryOverrides {
+                entitlements: Some(entitlements),
+                ..Default::default()
+            },
         )?;
         Ok(updated)
     }
@@ -643,6 +646,21 @@ impl AuthHarness {
         parts.insert(default_sign_up_policy(&self.state.config));
         let state = auth_state(&parts)?;
         Ok((state, parts))
+    }
+
+    pub fn state_with_policy(&self, policy: Arc<dyn CallerPolicy>) -> Result<AuthState> {
+        let mut state = self.state.clone();
+        state.library = build_library_state_with(
+            self.state.database.clone(),
+            self.records.clone(),
+            self.hold.clone(),
+            Vec::new(),
+            LibraryOverrides {
+                policy: Some(policy),
+                ..Default::default()
+            },
+        )?;
+        Ok(state)
     }
 
     pub async fn start_job(&self, db: &TestDatabase) -> Result<RunningJobs> {
@@ -1570,13 +1588,25 @@ fn build_library_state(
     build_library_state_with_consumers(database, records, hold, Vec::new())
 }
 
+#[derive(Default)]
+struct LibraryOverrides {
+    entitlements: Option<Arc<dyn Entitlements>>,
+    policy: Option<Arc<dyn CallerPolicy>>,
+}
+
 fn build_library_state_with_consumers(
     database: Database,
     records: Records,
     hold: Arc<CommitHold>,
     consumers: Vec<Arc<dyn ChangeConsumer>>,
 ) -> Result<LibraryState> {
-    build_library_state_with(database, records, hold, consumers, None)
+    build_library_state_with(
+        database,
+        records,
+        hold,
+        consumers,
+        LibraryOverrides::default(),
+    )
 }
 
 fn build_library_state_with(
@@ -1584,7 +1614,10 @@ fn build_library_state_with(
     records: Records,
     hold: Arc<CommitHold>,
     consumers: Vec<Arc<dyn ChangeConsumer>>,
-    entitlements: Option<Arc<dyn Entitlements>>,
+    LibraryOverrides {
+        entitlements,
+        policy,
+    }: LibraryOverrides,
 ) -> Result<LibraryState> {
     let mut interfaces = LibraryInterfaces::builder()
         .events(EventLog::new(consumers, EventWake::default()))
@@ -1599,6 +1632,9 @@ fn build_library_state_with(
         .build();
     if let Some(entitlements) = entitlements {
         interfaces.entitlements = entitlements;
+    }
+    if let Some(policy) = policy {
+        interfaces.caller_policy = policy;
     }
     Ok(LibraryState::new(
         LibrarySettings::builder()

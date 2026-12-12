@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::fs::{self, File};
 use std::io;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::Poll;
@@ -25,7 +26,9 @@ use tokio::time::{sleep, timeout};
 use tower::ServiceExt;
 use tracing::instrument::WithSubscriber;
 
-use crate::helpers::{Fixture, TEST_HASH_KEY, sign_in};
+use crate::auth_boundary::{SESSION_DEVICE, mounted_body, mounted_request};
+use crate::helpers::{Fixture, TEST_HASH_KEY, sign_in, users_file_builder, write_users_file};
+use crate::listeners::{configure, serve};
 
 #[tokio::test]
 async fn default_release_set_holds_released_surfaces() {
@@ -695,13 +698,17 @@ async fn unreleased_surface_verifies_a_sent_credential_first() {
     fixture.config.release.insert("mcp".into(), false);
     let builder = Server::builder(fixture.config.clone());
     let router = builder.build().await.unwrap();
-    for path in ["/api/v1/namespaces/team/spaces", "/api/v1/sign-in"] {
-        assert_unsupported(call(&router, "POST", path, None).await, "web_api").await;
+    for (method, path) in [
+        ("POST", "/api/v1/namespaces/team/spaces"),
+        ("POST", "/api/v1/sign-in"),
+        ("GET", "/api/v1/namespaces"),
+    ] {
+        assert_unsupported(call(&router, method, path, None).await, "web_api").await;
         for (cred, expected_code, expected_detail) in [
             ("bad", "auth.unauthorized", "Sign in to continue."),
             (ended_token.as_str(), "cli_sign_in.ended", "was signed out"),
         ] {
-            let response = call(&router, "POST", path, Some(cred)).await;
+            let response = call(&router, method, path, Some(cred)).await;
             assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
             assert_eq!(response.headers()["www-authenticate"], "Bearer");
             let body = response_json(response).await;
@@ -712,8 +719,9 @@ async fn unreleased_surface_verifies_a_sent_credential_first() {
             );
             assert_eq!(body["exit_code"], 3);
         }
-        assert_unsupported(call(&router, "POST", path, Some(&token)).await, "web_api").await;
+        assert_unsupported(call(&router, method, path, Some(&token)).await, "web_api").await;
     }
+    assert_no_bootstrap_browser_off_gate().await;
     assert_unsupported(call(&router, "POST", "/mcp/team", None).await, "mcp").await;
     let response = call(&router, "POST", "/mcp/team", Some("bad")).await;
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
@@ -764,6 +772,95 @@ async fn health_is_never_gated() {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response_json(response).await["surfaces"], json!([]));
     fixture.close().await;
+}
+
+async fn assert_no_bootstrap_browser_off_gate() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    fixture.config.users_file = Some(write_users_file(
+        fixture.directory.path(),
+        "off-gate-alice-bob.json",
+        &["alice", "bob"],
+    ));
+    let (serving, (_, internal, _)) = serve(users_file_builder(fixture.config.clone())).await;
+    let session = mounted_body(
+        &mounted_request(
+            internal,
+            (
+                "POST",
+                "/v1/me/sessions",
+                None,
+                &format!(
+                    "Content-Type: application/json\r\nLorebay-Device: {SESSION_DEVICE}\r\n\
+                     Lorebay-Client-Address: 127.0.0.1\r\n"
+                ),
+                r#"{"method":"password","login":"alice","password":"test-password"}"#,
+            ),
+        )
+        .await,
+        201,
+    );
+    let token = session["access_token"].as_str().unwrap();
+    serving.abort();
+    let _ = serving.await;
+    let mut config = fixture.config.clone();
+    config.users_file = Some(write_users_file(
+        fixture.directory.path(),
+        "off-gate-bob.json",
+        &["bob"],
+    ));
+    config.release.insert("web_api".into(), false);
+    let (serving, (_, internal, _)) = serve(users_file_builder(config)).await;
+    assert_off_gate_internal_responses(internal, token).await;
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+async fn assert_off_gate_internal_responses(internal: SocketAddr, token: &str) {
+    let headers = "Content-Type: application/json\r\nLorebay-Client-Address: 127.0.0.1\r\n";
+    let username = mounted_body(
+        &mounted_request(
+            internal,
+            ("POST", "/v1/me/username/accept", Some(token), headers, "{}"),
+        )
+        .await,
+        422,
+    );
+    assert_eq!(username["code"], "validation.failed");
+    assert_eq!(
+        username["errors"],
+        json!([{"field":"username","code":"required","detail":"Give a username."}])
+    );
+    let profile = mounted_request(
+        internal,
+        ("GET", "/v1/me/profile", Some(token), headers, ""),
+    )
+    .await;
+    assert_eq!(
+        mounted_body(&profile, 501),
+        json!({
+            "type": "about:blank", "title": "Feature unsupported", "status": 501,
+            "code": "server.feature_unsupported", "exit_code": 7,
+            "detail": "This Lorebay server doesn't support web-api."
+        })
+    );
+    let bad = mounted_request(
+        internal,
+        ("GET", "/v1/me/profile", Some("bad"), headers, ""),
+    )
+    .await;
+    assert!(bad.contains("www-authenticate: Bearer\r\n"), "{bad}");
+    assert_eq!(mounted_body(&bad, 401)["code"], "auth.unauthorized");
+    let namespaces = mounted_request(
+        internal,
+        ("GET", "/v1/namespaces", Some(token), headers, ""),
+    )
+    .await;
+    assert_eq!(
+        mounted_body(&namespaces, 501)["code"],
+        "server.feature_unsupported"
+    );
 }
 
 async fn call(router: &Router, method: &str, path: &str, bearer: Option<&str>) -> Response {

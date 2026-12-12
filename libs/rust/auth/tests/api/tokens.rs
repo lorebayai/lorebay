@@ -1,4 +1,5 @@
 use std::future::Future;
+use std::slice::from_ref;
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -9,27 +10,33 @@ use axum::extract::FromRequestParts;
 use axum::http::Request;
 use axum::http::{Extensions, HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
+use chrono::DateTime;
+use futures_util::FutureExt;
+use futures_util::future::{BoxFuture, ready};
 use jsonwebtoken::jwk::JwkSet;
 use jsonwebtoken::{
     Algorithm, DecodingKey, EncodingKey, Validation, decode, decode_header, encode,
 };
 use lorebay_auth::{
-    AccountInbound, AuthProblem, AuthState, ProfileChange, SessionsEnd, UsersFileAccounts,
-    Verified, VerifiedCaller, WEB_API_SURFACE, caller_resolver, change_profile,
+    AccountInbound, AuthProblem, AuthState, NewOrg, ProfileChange, SessionsEnd, UsersFileAccounts,
+    Verified, VerifiedCaller, WEB_API_SURFACE, caller_resolver, change_profile, create_org,
     remove_expired_credentials, token_verifier,
 };
 use lorebay_core::{
-    Caller, CallerError, CliSignInEndReason, LibraryState, NewSpace, PageOptions, Person,
-    SpaceRole, TaskFilters, TenantKind, TenantSlug, WriteOperation, add_space_member,
-    create_space_as_owner, create_task, list_tasks, person_by_id, tenant_slug_availability,
-    tenants_by_slug,
+    AllowAll, Allowance, CallContext, CallOperation, Caller, CallerError, CallerPolicy,
+    CliSignInEndReason, LibraryState, NewKnowledgeEntry, NewSpace, PageOptions, Person,
+    PersonRequestContent, PersonRequestSource, Refusal, RefusalKind, SpaceRole, TaskFilters,
+    Tenant, TenantDetails, TenantKind, TenantSlug, WriteOperation, add_space_member,
+    create_space_as_owner, create_task, list_tasks, person_by_id, submit_person_request,
+    tenant_slug_availability, tenants_by_id, tenants_by_slug,
 };
 use lorebay_http::{ApiTime, ListenerKind, TargetNamespace};
 use lorebay_storage::{KeyProvider, LocalKeyFile};
 use lorebay_types::{Bases, Clock, Parts, sha256_hex};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
-use sea_orm::{ConnectionTrait, DbBackend, TransactionTrait};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, TransactionTrait};
 use serde_json::{Value, json};
+use tokio::time::sleep;
 use url::Url;
 use uuid::Uuid;
 
@@ -39,9 +46,10 @@ use super::helpers::{
     AuthHarness, InMemoryAccountMap, KeySource, MAX_RESPONSE_BODY_BYTES, OAUTH_REDIRECT,
     PKCE_VERIFIER, TestDatabase, agent_sign_in, approved_device_code, assert_cli_ended,
     assert_cli_ended_http, auth_request, auth_request_on_listener, cli_sign_in,
-    create_browser_session, decode_claims_payload, default_bases, hold_row, load_users_into,
-    past_org_id, person_id_in, register_and_authorize, resolve_agent, response_json, token,
-    token_sid, token_sub, until, verify_token, wait_for_database_lock_waiters, with_database,
+    create_browser_session, decode_claims_payload, default_bases, future_org_id, hold_row,
+    load_users_into, past_org_id, person_id_in, register_and_authorize, resolve_agent,
+    response_json, token, token_sid, token_sub, until, verify_token,
+    wait_for_database_lock_waiters, with_database,
 };
 
 const API_BASE: &str = "http://127.0.0.1:8080/api";
@@ -2505,5 +2513,388 @@ async fn assert_access_invalid(
         None => assert!(verify_token(parts, bearer).await.is_err()),
         Some(_) => assert!(resolve_agent(parts, bearer).await?.is_none()),
     }
+    Ok(())
+}
+
+struct RefuseOrgCount {
+    tenant_id: String,
+}
+
+impl CallerPolicy for RefuseOrgCount {
+    fn permissions<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<Vec<String>>> {
+        AllowAll.permissions(transaction, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        let answer = if call.operation == CallOperation::Read("count_waiting_requests")
+            && call.caller.tenant_id == self.tenant_id
+        {
+            Allowance::Refused(
+                Refusal::builder()
+                    .kind(RefusalKind::Rule)
+                    .code("test.count_refused")
+                    .sentence("Waiting count is refused.")
+                    .build(),
+            )
+        } else {
+            Allowance::Allowed
+        };
+        ready(Ok(answer)).boxed()
+    }
+}
+
+#[tokio::test]
+async fn list_namespaces_orders_pages_and_counts_own_active_links() -> Result<()> {
+    with_database(async |db| {
+        let org_z = future_org_id(1);
+        let harness = AuthHarness::new(db).await?;
+        harness.create_org(org_z, "org-z").await?;
+        let (auth_z, _) = harness.apply_org(org_z, "org-z", &["alice", "bob"]).await?;
+        let alice_account = account_id_of(&harness, "alice").await?;
+        sleep(Duration::from_millis(2)).await;
+        let org_a = create_org(
+            &auth_z,
+            NewOrg::builder()
+                .details(TenantDetails::new(
+                    "Org A".into(),
+                    TenantSlug::try_from("org-a".to_owned())?,
+                )?)
+                .creator(alice_account)
+                .build(),
+        )
+        .await?;
+        let alice_cli = cli_sign_in(&auth_z, "alice").await?;
+        let bob_cli = cli_sign_in(&auth_z, "bob").await?;
+        let alice_browser = create_browser_session(&auth_z, "alice").await?;
+        setup_waiting_request(&harness, &auth_z, token(&alice_cli)?, token(&bob_cli)?).await?;
+        let org_a_id = Uuid::parse_str(&org_a.tenant.id)?;
+        let expected_alice = expected_alice_namespaces(&harness, org_z, org_a_id).await?;
+        let alice_cursor =
+            assert_alice_namespaces(&auth_z, token(&alice_cli)?, &expected_alice).await?;
+        assert_bob_namespaces(&harness, &auth_z, token(&bob_cli)?, org_z).await?;
+        assert_namespace_query_refusals(
+            &auth_z,
+            token(&alice_cli)?,
+            token(&bob_cli)?,
+            &alice_cursor,
+        )
+        .await?;
+        harness.apply_users(org_z, "org-z", &["bob"]).await?;
+        assert_removed_org_and_policy_refusal(
+            &harness,
+            &auth_z,
+            token(&alice_browser)?,
+            &expected_alice,
+            &org_a.tenant.id,
+        )
+        .await
+    })
+    .await
+}
+
+async fn setup_waiting_request(
+    harness: &AuthHarness,
+    auth: &AuthState,
+    alice_token: &str,
+    bob_token: &str,
+) -> Result<()> {
+    let alice = token_caller(auth, alice_token, "org-z").await?;
+    let bob = token_caller(auth, bob_token, "org-z").await?;
+    create_space_as_owner(
+        &harness.state.library,
+        &alice,
+        NewSpace::new("Shared".into(), "Work".into(), None)?,
+    )
+    .await?;
+    add_space_member(
+        &harness.state.library,
+        &alice,
+        "shared",
+        "bob",
+        SpaceRole::Contributor,
+    )
+    .await?;
+    harness
+        .state
+        .library
+        .run_write(async |write| {
+            submit_person_request(
+                write,
+                &bob,
+                PersonRequestSource::Space("shared"),
+                PersonRequestContent::Create(NewKnowledgeEntry::new(
+                    "docs/intro".into(),
+                    None,
+                    "Summary".into(),
+                    "Body".into(),
+                )?),
+            )
+            .await
+        })
+        .await?;
+    Ok(())
+}
+
+async fn expected_alice_namespaces(
+    harness: &AuthHarness,
+    org_z: Uuid,
+    org_a: Uuid,
+) -> Result<Vec<Value>> {
+    let personal = harness.personal_tenant("alice").await?;
+    let personal_person = harness.people_in(&personal.id).await?.remove(0);
+    let org_z_person = harness
+        .people_in(&org_z.to_string())
+        .await?
+        .into_iter()
+        .find(|person| person.username == "alice")
+        .context("missing alice in org-z")?;
+    let org_a_person = harness
+        .people_in(&org_a.to_string())
+        .await?
+        .into_iter()
+        .find(|person| person.username == "alice")
+        .context("missing alice in org-a")?;
+    let transaction = harness.state.database.connection().begin().await?;
+    let orgs = tenants_by_id(&transaction, &[org_z.to_string(), org_a.to_string()]).await?;
+    transaction.commit().await?;
+    Ok(vec![
+        expected_namespace_item(&personal, &personal_person, ("personal", None), 0)?,
+        expected_namespace_item(
+            &orgs[&org_z.to_string()],
+            &org_z_person,
+            ("org", Some("member")),
+            1,
+        )?,
+        expected_namespace_item(
+            &orgs[&org_a.to_string()],
+            &org_a_person,
+            ("org", Some("admin")),
+            0,
+        )?,
+    ])
+}
+
+fn expected_namespace_item(
+    tenant: &Tenant,
+    person: &Person,
+    (kind, role): (&str, Option<&str>),
+    waiting: u64,
+) -> Result<Value> {
+    let joined_at =
+        DateTime::from_timestamp_millis(person.created_at).context("invalid person created_at")?;
+    Ok(json!({
+        "id": tenant.id,
+        "slug": tenant.slug,
+        "name": tenant.name,
+        "kind": kind,
+        "role": role,
+        "joined_at": ApiTime(joined_at),
+        "waiting": waiting,
+    }))
+}
+
+async fn assert_alice_namespaces(
+    auth: &AuthState,
+    alice_token: &str,
+    expected_alice: &[Value],
+) -> Result<String> {
+    let full = response_json(
+        auth_request(
+            auth,
+            Method::GET,
+            "/namespaces",
+            Value::Null,
+            Some(alice_token),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(full["items"], json!(expected_alice));
+    assert_eq!(full["next_cursor"], Value::Null);
+    let mut cursor: Option<String> = None;
+    let mut first_cursor = None;
+    let mut paged = Vec::new();
+    for _ in 0..expected_alice.len() {
+        let path = cursor.as_deref().map_or_else(
+            || "/namespaces?limit=1".to_owned(),
+            |c| format!("/namespaces?limit=1&cursor={c}"),
+        );
+        let page = response_json(
+            auth_request(auth, Method::GET, &path, Value::Null, Some(alice_token)).await?,
+            StatusCode::OK,
+        )
+        .await?;
+        let items = page["items"].as_array().context("items array")?;
+        assert_eq!(items.len(), 1);
+        paged.push(items[0].clone());
+        cursor = page["next_cursor"].as_str().map(str::to_owned);
+        if first_cursor.is_none() {
+            first_cursor.clone_from(&cursor);
+        }
+    }
+    assert_eq!(paged, expected_alice);
+    assert_eq!(cursor, None);
+    first_cursor.context("missing first page cursor")
+}
+
+async fn assert_bob_namespaces(
+    harness: &AuthHarness,
+    auth: &AuthState,
+    bob_token: &str,
+    org_z: Uuid,
+) -> Result<()> {
+    let bob_personal = harness.personal_tenant("bob").await?;
+    let bob_personal_person = harness.people_in(&bob_personal.id).await?.remove(0);
+    let bob_org_person = harness
+        .people_in(&org_z.to_string())
+        .await?
+        .into_iter()
+        .find(|person| person.username == "bob")
+        .context("missing bob in org-z")?;
+    let transaction = harness.state.database.connection().begin().await?;
+    let org = tenants_by_id(&transaction, from_ref(&org_z.to_string()))
+        .await?
+        .remove(&org_z.to_string())
+        .context("missing org-z")?;
+    transaction.commit().await?;
+    let bob_page = response_json(
+        auth_request(
+            auth,
+            Method::GET,
+            "/namespaces",
+            Value::Null,
+            Some(bob_token),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(
+        bob_page["items"],
+        json!([
+            expected_namespace_item(&bob_personal, &bob_personal_person, ("personal", None), 0)?,
+            expected_namespace_item(&org, &bob_org_person, ("org", Some("member")), 0)?,
+        ])
+    );
+    assert_eq!(bob_page["next_cursor"], Value::Null);
+    Ok(())
+}
+
+async fn assert_namespace_query_refusals(
+    auth: &AuthState,
+    alice_token: &str,
+    bob_token: &str,
+    alice_cursor: &str,
+) -> Result<()> {
+    let invalid = response_json(
+        auth_request(
+            auth,
+            Method::GET,
+            "/namespaces?limit=0",
+            Value::Null,
+            Some(alice_token),
+        )
+        .await?,
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await?;
+    assert_eq!(
+        invalid,
+        json!({
+            "type": "about:blank",
+            "title": "Validation failed",
+            "status": 422,
+            "code": "validation.failed",
+            "detail": "Some values in this call aren't valid.",
+            "exit_code": 2,
+            "errors": [{"field": "limit", "code": "out_of_range", "detail": "Send a limit from 1 to 100."}]
+        })
+    );
+    let foreign = response_json(
+        auth_request(
+            auth,
+            Method::GET,
+            &format!("/namespaces?cursor={alice_cursor}"),
+            Value::Null,
+            Some(bob_token),
+        )
+        .await?,
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await?;
+    assert_eq!(
+        foreign,
+        json!({
+            "type": "about:blank",
+            "title": "Validation failed",
+            "status": 422,
+            "code": "validation.failed",
+            "detail": "Some values in this call aren't valid.",
+            "exit_code": 2,
+            "errors": [{"field": "cursor", "code": "invalid", "detail": "Send a cursor this list returned."}]
+        })
+    );
+    Ok(())
+}
+
+async fn assert_removed_org_and_policy_refusal(
+    harness: &AuthHarness,
+    auth: &AuthState,
+    alice_browser: &str,
+    expected_alice: &[Value],
+    org_a_id: &str,
+) -> Result<()> {
+    let after_removal = response_json(
+        auth_request(
+            auth,
+            Method::GET,
+            "/namespaces",
+            Value::Null,
+            Some(alice_browser),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(
+        after_removal["items"],
+        json!([expected_alice[0].clone(), expected_alice[2].clone()])
+    );
+    assert_eq!(after_removal["next_cursor"], Value::Null);
+    let refusing = harness.state_with_policy(Arc::new(RefuseOrgCount {
+        tenant_id: org_a_id.to_owned(),
+    }))?;
+    let refused = response_json(
+        auth_request(
+            &refusing,
+            Method::GET,
+            "/namespaces",
+            Value::Null,
+            Some(alice_browser),
+        )
+        .await?,
+        StatusCode::FORBIDDEN,
+    )
+    .await?;
+    assert_eq!(
+        refused,
+        json!({
+            "type": "about:blank",
+            "title": "Not allowed",
+            "status": 403,
+            "code": "test.count_refused",
+            "detail": "Waiting count is refused.",
+            "exit_code": 1
+        })
+    );
     Ok(())
 }

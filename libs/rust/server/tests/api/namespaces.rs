@@ -243,6 +243,7 @@ async fn assert_openapi(address: SocketAddr) {
         json!(["admin", "member"])
     );
     assert_problem_openapi(&document);
+    assert_list_openapi(&document);
 }
 
 fn assert_problem_openapi(document: &Value) {
@@ -273,5 +274,59 @@ fn assert_problem_openapi(document: &Value) {
             field_required.contains(&json!(field)),
             "{field}: {field_doc}"
         );
+    }
+}
+
+fn assert_list_openapi(document: &Value) {
+    let page_ref = document["paths"]["/v1/namespaces"]["get"]["responses"]["200"]["content"]
+        ["application/json"]["schema"]["$ref"]
+        .as_str()
+        .unwrap();
+    let page = document
+        .pointer(page_ref.strip_prefix('#').unwrap())
+        .unwrap();
+    let page_required = page["required"].as_array().unwrap();
+    assert!(page_required.contains(&json!("items")), "{page}");
+    assert!(page_required.contains(&json!("next_cursor")), "{page}");
+    assert!(
+        page["properties"]["next_cursor"]
+            .to_string()
+            .contains("null"),
+        "{page}"
+    );
+    let item = resolve_schema(document, &page["properties"]["items"]["items"]);
+    let required = item["required"].as_array().unwrap();
+    for field in ["id", "slug", "name", "kind", "role", "joined_at", "waiting"] {
+        assert!(required.contains(&json!(field)), "{field}: {item}");
+    }
+    assert_eq!(
+        item["properties"]["kind"]["enum"],
+        json!(["org", "personal"])
+    );
+    assert_eq!(
+        resolve_schema(document, &item["properties"]["joined_at"])["format"],
+        "date-time"
+    );
+    assert_eq!(item["properties"]["waiting"]["type"], "integer");
+    assert_eq!(item["properties"]["waiting"]["minimum"], 0);
+    let role = &item["properties"]["role"];
+    assert!(role.to_string().contains("null"), "{role}");
+    assert!(
+        role.to_string()
+            .contains("#/components/schemas/NamespaceListRole"),
+        "{role}"
+    );
+    assert_eq!(
+        document["components"]["schemas"]["NamespaceListRole"]["enum"],
+        json!(["admin", "member"])
+    );
+}
+
+fn resolve_schema<'a>(document: &'a Value, schema: &'a Value) -> &'a Value {
+    match schema["$ref"].as_str() {
+        Some(reference) => document
+            .pointer(reference.strip_prefix('#').unwrap())
+            .unwrap(),
+        None => schema,
     }
 }
