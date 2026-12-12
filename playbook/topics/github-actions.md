@@ -35,8 +35,8 @@ Imported by `.github/AGENTS.md`.
 
 ## Runs
 
-- Each workflow runs from one trigger. The same commits never run one
-  workflow from both `push` and `pull_request`.
+- Each workflow runs from one automatic trigger. The same commits never run
+  one workflow from both `push` and `pull_request`.
 - Each workflow sets a `concurrency` group, so a new push to a PR cancels
   the run it supersedes:
 
@@ -48,4 +48,4 @@ Imported by `.github/AGENTS.md`.
 
 - A new check joins an existing suite, such as a moon task, so it covers
   future files and cases. A workflow step exists only for validation that
-  runs on every change.
+  runs on every change or in the nightly run.
