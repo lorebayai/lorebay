@@ -638,10 +638,8 @@ async fn create_knowledge_entry_fails_when_name_breaks_naming_rules() {
     for body in [
         json!({"path":"a".repeat(201),"summary":"Summary","content":"Content"}),
         json!({"path":"Guide","summary":"s".repeat(501),"content":"Content"}),
-        json!({"path":"Guide","summary":"Summary\0","content":"Content"}),
         json!({"path":"Guide","summary":"","content":"Content"}),
         json!({"path":"Guide","summary":"Summary","content":""}),
-        json!({"path":"Guide","summary":"Summary","content":"Content\0"}),
     ] {
         assert_problem(
             request(&server, &owner, Method::POST, &knowledge_path(), body).await,
@@ -650,7 +648,50 @@ async fn create_knowledge_entry_fails_when_name_breaks_naming_rules() {
         )
         .await;
     }
+    assert_create_nul_validation_errors(&server, &owner).await;
     assert_eq!(list(&server, &owner, &knowledge_path()).await, json!([]));
+}
+
+async fn assert_create_nul_validation_errors(server: &Server, owner: &Value) {
+    assert_nul_validation_errors(
+        server,
+        owner,
+        Method::POST,
+        &knowledge_path(),
+        [
+            (
+                json!({"path":"Guide","summary":"Summary\0","content":"Content"}),
+                "summary",
+            ),
+            (
+                json!({"path":"Guide","summary":"Summary","content":"Content\0"}),
+                "content",
+            ),
+        ],
+    )
+    .await;
+}
+
+async fn assert_nul_validation_errors(
+    server: &Server,
+    owner: &Value,
+    method: Method,
+    path: &str,
+    cases: [(Value, &str); 2],
+) {
+    for (body, field) in cases {
+        let problem = assert_problem(
+            request(server, owner, method.clone(), path, body).await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        assert_eq!(problem["errors"][0]["field"], field);
+        assert_eq!(
+            problem["errors"][0]["detail"],
+            "Must not contain NUL bytes."
+        );
+    }
 }
 
 #[tokio::test]
@@ -829,16 +870,6 @@ async fn assert_invalid_change_requests(server: &Server, owner: &Value) {
             "validation.failed",
         ),
         (
-            json!({"version":3,"summary":"Summary\0"}),
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "validation.failed",
-        ),
-        (
-            json!({"version":3,"content":"Content\0"}),
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "validation.failed",
-        ),
-        (
             json!({"version":3,"name":" "}),
             StatusCode::UNPROCESSABLE_ENTITY,
             "validation.failed",
@@ -858,6 +889,17 @@ async fn assert_invalid_change_requests(server: &Server, owner: &Value) {
         )
         .await;
     }
+    assert_nul_validation_errors(
+        server,
+        owner,
+        Method::PATCH,
+        &by_key(&knowledge_key(1)),
+        [
+            (json!({"version":3,"summary":"Summary\0"}), "summary"),
+            (json!({"version":3,"content":"Content\0"}), "content"),
+        ],
+    )
+    .await;
 }
 
 #[tokio::test]

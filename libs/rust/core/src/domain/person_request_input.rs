@@ -147,7 +147,7 @@ pub enum PersonRequestError {
     InvalidFilter,
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),
-    #[error("Provide a reason of 1 to 2000 characters.")]
+    #[error("Provide a reason of 1 to 2000 characters without NUL bytes.")]
     InvalidReason,
     #[error("Provide a positive revision.")]
     InvalidRevision,
