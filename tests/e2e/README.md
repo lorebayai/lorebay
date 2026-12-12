@@ -26,14 +26,18 @@ pnpm --filter @lorebay/e2e exec playwright install chromium
 ```
 
 The journeys build `lorebayd`, the CLI and `@lorebay/app`, start the server
-and the app on loopback, and run against them on SQLite; with
-`DATABASE_URL`, on an empty Postgres 18 database:
+and the app on loopback, and run against them on SQLite when `DATABASE_URL`
+is unset; with `DATABASE_URL`, they use an empty Postgres 18 database. Run
+them with `CARGO_TARGET_DIR` unset so they use the build outputs in the
+checkout's `target/debug`:
 
 ```bash
-moon run tests/e2e:journeys
-docker run -d --rm --name lorebay-journeys-pg -e POSTGRES_PASSWORD=journeys -p 127.0.0.1:55432:5432 postgres:18
-DATABASE_URL=postgres://postgres:journeys@127.0.0.1:55432/postgres moon run tests/e2e:journeys
-docker stop lorebay-journeys-pg
+env -u DATABASE_URL moon run tests/e2e:journeys
+cid=$(docker run -d --rm -e POSTGRES_PASSWORD=journeys -p 127.0.0.1::5432 postgres:18)
+timeout 60 sh -c 'until docker exec "$1" pg_isready -q -h 127.0.0.1; do sleep 1; done' sh "$cid"
+port=$(docker port "$cid" 5432/tcp | head -1 | awk -F: '{print $NF}')
+DATABASE_URL="postgres://postgres:journeys@127.0.0.1:$port/postgres" moon run tests/e2e:journeys
+docker stop "$cid"
 ```
 
 The story sweep builds both Storybooks, then opens every story:
@@ -54,7 +58,6 @@ pnpm exec playwright test --config stories.config.ts --last-failed
 | --- | --- | --- |
 | `LOREBAY_E2E_PORT` | `47180` | The first of four consecutive loopback ports the journeys' server and app take |
 | `DATABASE_URL` | SQLite in the run's folder | An empty Postgres database for the journeys' server |
-| `CARGO_TARGET_DIR` | `target` | Where the journeys find the built `lorebayd` and `lorebay` |
 
 ## Invariants
 
