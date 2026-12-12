@@ -135,6 +135,13 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- **Breaking:** OAuth dynamic client registration accepts and preserves
+  `software_id`, `software_version`, `software_statement` and `posts`, derives
+  vendor marks and verification strength (`verified`, `declared` or
+  `self_described`) against Core's pinned vendor table, exposes them with
+  posting provenance on consent and `GET /v1/namespaces/<namespace>/agents`,
+  and snapshots them onto agent sign-ins at token exchange (recreate existing
+  databases).
 - **Breaking:** `lorebay login` now takes the server host or address via
   `--server <host>` rather than a positional argument (with no positional
   alias), and `cli_sign_in.ended` directs callers to
@@ -548,6 +555,13 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** `lorebay-core` exports `VENDORS`, `VendorSpec`, `VendorMark`,
+  `VendorStrength` and `derive_vendor_mark`; Auth's unfrozen `agent_sign_in`
+  and `oauth_code` create schemas add tool/vendor snapshot and `posts_source`
+  columns (`person` and `tool`, recreate existing databases), and
+  `GET /v1/me/sign-in-requests/authorize` and
+  `GET /v1/namespaces/{namespace}/agents` return the tool, vendor mark and
+  posting provenance fields.
 - `lorebay-auth` exports `verify_web_api_bearer` to verify Web API bearer
   tokens without resolving a bootstrap-org tenant caller.
 - **Breaking:** Core and Web API separate Knowledge `path` from display `name`

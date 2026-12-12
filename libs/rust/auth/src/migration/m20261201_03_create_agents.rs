@@ -86,11 +86,25 @@ fn agent_sign_in() -> TableCreateStatement {
         .col(uuid(AgentSignIn::TenantId))
         .col(uuid(AgentSignIn::OauthClientId))
         .col(text(AgentSignIn::Name))
+        .col(text(AgentSignIn::ToolName))
+        .col(text_null(AgentSignIn::ToolCode))
+        .col(text_null(AgentSignIn::SoftwareVersion))
+        .col(text_null(AgentSignIn::VendorCode))
+        .col(text(AgentSignIn::VendorName))
+        .col(text(AgentSignIn::VendorStrength))
+        .check((
+            "agent_sign_in_vendor_strength_check",
+            Expr::col(AgentSignIn::VendorStrength).is_in([
+                "verified",
+                "declared",
+                "self_described",
+            ]),
+        ))
         .col(boolean(AgentSignIn::Posts))
         .col(text_null(AgentSignIn::PostsSource))
         .check((
             "agent_sign_in_posts_source_check",
-            Expr::col(AgentSignIn::PostsSource).is_in(["person"]),
+            Expr::col(AgentSignIn::PostsSource).is_in(["person", "tool"]),
         ))
         .col(text_uniq(AgentSignIn::RefreshTokenHash))
         .col(timestamp_with_time_zone(AgentSignIn::RefreshExpiresAt))
@@ -134,6 +148,11 @@ fn oauth_code() -> TableCreateStatement {
         .col(text(OauthCode::CodeChallenge))
         .col(text(OauthCode::AgentName))
         .col(boolean_null(OauthCode::Posts))
+        .col(text_null(OauthCode::PostsSource))
+        .check((
+            "oauth_code_posts_source_check",
+            Expr::col(OauthCode::PostsSource).is_in(["person", "tool"]),
+        ))
         .col(timestamp_with_time_zone(OauthCode::CreatedAt))
         .col(timestamp_with_time_zone(OauthCode::ExpiresAt))
         .col(timestamp_with_time_zone_null(OauthCode::ExchangedAt))

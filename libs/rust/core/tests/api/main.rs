@@ -40,6 +40,7 @@ mod person_requests;
 mod task_claims;
 mod tenants;
 mod transactions;
+mod vendors;
 
 #[tokio::test]
 async fn create_task_assigns_distinct_keys_when_created_concurrently() {

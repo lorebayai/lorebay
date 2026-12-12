@@ -47,6 +47,14 @@ impl From<AccessError> for AgentError {
 pub(crate) struct Agent {
     pub name: String,
     pub client_id: String,
+    pub tool_name: String,
+    pub software_id: Option<String>,
+    pub software_version: Option<String>,
+    pub vendor_code: Option<String>,
+    pub vendor_name: String,
+    pub vendor_strength: String,
+    pub posts: bool,
+    pub posts_set_by: Option<String>,
     pub created_at: i64,
 }
 
@@ -58,6 +66,14 @@ impl TryFrom<(Model, Option<oauth_client::Model>)> for Agent {
         Ok(Self::builder()
             .name(model.name)
             .client_id(encode_random_id(client.client_id))
+            .tool_name(model.tool_name)
+            .software_id(model.tool_code)
+            .software_version(model.software_version)
+            .vendor_code(model.vendor_code)
+            .vendor_name(model.vendor_name)
+            .vendor_strength(model.vendor_strength)
+            .posts(model.posts)
+            .posts_set_by(model.posts_source)
             .created_at(wire_time(model.created_at))
             .build())
     }
