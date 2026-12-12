@@ -15,7 +15,7 @@ use typed_builder::TypedBuilder;
 use url::{Url, form_urlencoded};
 use uuid::Uuid;
 
-use crate::device_sign_in::{codes, exchange};
+use crate::device_sign_in::{codes, decide, exchange};
 
 use super::{NAMESPACE, Server, TEST_PASSWORD, TEST_USERNAME, agents_path, api, oauth};
 
@@ -433,20 +433,14 @@ pub async fn login(server: &Server, username: &str) -> Value {
         .iter()
         .find(|namespace| namespace["kind"] == "org")
         .unwrap_or(&items[0]);
-    let decision = server
-        .internal(
-            Method::POST,
-            &format!(
-                "/v1/me/device-requests/{}",
-                codes["user_code"].as_str().unwrap()
-            ),
-            "127.0.0.1",
-        )
-        .bearer_auth(session["access_token"].as_str().unwrap())
-        .json(&json!({"decision":"confirm","namespace":namespace["slug"]}))
-        .send()
-        .await
-        .unwrap();
+    let decision = decide(
+        server,
+        &codes,
+        &session,
+        "confirm",
+        Some(namespace["slug"].as_str().unwrap()),
+    )
+    .await;
     assert_eq!(decision.status(), StatusCode::OK);
     let tokens = exchange(server, "lorebay-cli", &codes).await;
     assert_eq!(tokens.status(), StatusCode::OK);

@@ -2491,7 +2491,12 @@ async fn credentials_keep_bound_device_slowdown_and_exchange_under_tenant_lock()
         let personal_codes = credential_body(credential_request(&auth, (Method::POST, "/oauth/device", json!({"client_id":"lorebay-cli"}), None)).await?, StatusCode::OK).await?;
         let namespaces = credential_body(credential_request(&auth, (Method::GET, "/namespaces", Value::Null, Some(&bearer))).await?, StatusCode::OK).await?;
         let personal_id = namespaces["items"][0]["id"].as_str().context("missing Personal namespace")?;
-        let personal_person = people_in_tenant(auth.database.connection(), personal_id).await?.remove(0);
+        let browser = credential_body(credential_request_with_device(&auth, (Method::POST, "/me/sessions",
+            json!({"method":"password","login":"alice","password":"test-password"}), None), Some(SESSION_DEVICE)).await?, StatusCode::CREATED).await?;
+        let personal_people = credential_body(credential_request(&auth, (Method::GET, "/namespaces/alice/people", Value::Null,
+            Some(browser["access_token"].as_str().context("missing browser token")?))).await?, StatusCode::OK).await?;
+        let personal_person = personal_people["items"].as_array().context("missing people")?.iter()
+            .find(|person| person["username"] == "alice").context("missing Alice")?["id"].as_str().context("missing person ID")?;
         records.lock().unwrap().clear();
         credential_body(credential_request(&auth, (Method::POST,
             &format!("/me/device-requests/{}", personal_codes["user_code"].as_str().unwrap()),
@@ -2504,7 +2509,7 @@ async fn credentials_keep_bound_device_slowdown_and_exchange_under_tenant_lock()
         assert_eq!(record.scope, WriteScope::Tenant(personal_id.to_owned()));
         let caller = record.caller.as_ref().context("missing recorded caller")?;
         assert_eq!(caller.tenant_id, personal_id);
-        assert_eq!(caller.person_id, personal_person.id);
+        assert_eq!(caller.person_id, personal_person);
         assert_eq!(caller.tenant_kind, TenantKind::Personal);
         assert_eq!(caller.org_role, None);
         // Complete the second request before the original request's polling assertions.

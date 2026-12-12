@@ -1354,12 +1354,27 @@ pub(super) async fn approved_device_code(state: &AuthState, bearer: &str) -> Res
         .as_str()
         .context("missing device_code")?
         .to_owned();
+    let path = format!("/me/device-requests/{user_code}");
+    let details = response_json(
+        auth_request(state, Method::GET, &path, Value::Null, Some(bearer)).await?,
+        StatusCode::OK,
+    )
+    .await?;
+    let org_id = state.org_tenant.get().context("missing org")?;
+    let namespace = details["namespaces"]
+        .as_array()
+        .context("missing namespaces")?
+        .iter()
+        .find(|namespace| namespace["id"] == org_id)
+        .context("missing org namespace")?["slug"]
+        .as_str()
+        .context("missing namespace slug")?;
     response_json(
         auth_request(
             state,
             Method::POST,
-            &format!("/me/device-requests/{user_code}"),
-            json!({ "decision": "confirm", "namespace": org_slug(state).await? }),
+            &path,
+            json!({ "decision": "confirm", "namespace": namespace }),
             Some(bearer),
         )
         .await?,

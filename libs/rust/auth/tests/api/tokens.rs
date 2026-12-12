@@ -124,6 +124,8 @@ async fn assert_org_free_me_routes(auth: &AuthState, bearer: &str) -> Result<()>
         .await?;
         if expected == StatusCode::NOT_FOUND {
             assert_eq!(body["code"], "not_found.generic");
+        } else {
+            assert_eq!(body["tenant"]["slug"], "carol");
         }
         let decision = response_json(
             auth_request(

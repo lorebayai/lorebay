@@ -30,7 +30,6 @@ use super::access::{
 };
 use super::account_deletion::refuse_deleted_account;
 use super::authorization::CLI_CLIENT_ID;
-use super::caller::PersonCallerError;
 use super::mcp_resource;
 use super::session::{SESSION_IDLE_MILLIS, session_idle_cutoff};
 use super::stored::{
@@ -68,8 +67,6 @@ const SIGNED_OUT_REASON: &str = "signed_out";
 pub(crate) enum LoginError {
     #[error("This account was deleted.")]
     AccountDeleted,
-    #[error(transparent)]
-    Caller(#[from] PersonCallerError),
     #[error("{}", format_cli_sign_in_ended(device, *reason, host))]
     CliSignInEnded {
         device: String,

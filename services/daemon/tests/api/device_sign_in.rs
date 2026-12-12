@@ -64,7 +64,6 @@ async fn request_device_code_returns_user_code_and_verification_address() {
     assert_eq!(details["device_name"], "Lorebay CLI");
     let namespaces = details["namespaces"].as_array().unwrap();
     assert_eq!(namespaces.len(), 2);
-    assert!(!namespaces[0]["id"].as_str().unwrap().is_empty());
     assert_eq!(namespaces[0]["slug"], "alice");
     assert_eq!(namespaces[1]["slug"], "team");
     for namespace in namespaces {
@@ -96,7 +95,11 @@ async fn request_device_code_fails_when_client_is_not_cli() {
     )
     .await;
     let person = server.tokens().await;
-    assert_decision(decide(&server, &codes, &person, "confirm").await, "confirm").await;
+    assert_decision(
+        decide(&server, &codes, &person, "confirm", Some("team")).await,
+        "confirm",
+    )
+    .await;
     let response = exchange(&server, CLI_CLIENT, &codes).await;
     assert_eq!(response.status(), StatusCode::OK);
     server.stop().await;
@@ -196,18 +199,8 @@ async fn approve_device_request_issues_cli_tokens_on_internal_route() {
         read(&server, user_code, &person).await.status(),
         StatusCode::OK
     );
-    let pick_path = decision_path(user_code);
-    for input in [
-        json!({"decision":"confirm"}),
-        json!({"decision":"confirm","namespace":""}),
-    ] {
-        let response = server
-            .internal(Method::POST, &pick_path, "127.0.0.1")
-            .bearer_auth(token(&person))
-            .json(&input)
-            .send()
-            .await
-            .unwrap();
+    for namespace in [None, Some("")] {
+        let response = decide(&server, &codes, &person, "confirm", namespace).await;
         assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
         let problem = response.json::<Value>().await.unwrap();
         assert_eq!(problem["code"], "validation.failed");
@@ -216,13 +209,7 @@ async fn approve_device_request_issues_cli_tokens_on_internal_route() {
     }
     for namespace in ["unknown", "bob", "unknown"] {
         assert_problem(
-            server
-                .internal(Method::POST, &pick_path, "127.0.0.1")
-                .bearer_auth(token(&person))
-                .json(&json!({"decision":"confirm","namespace":namespace}))
-                .send()
-                .await
-                .unwrap(),
+            decide(&server, &codes, &person, "confirm", Some(namespace)).await,
             StatusCode::NOT_FOUND,
             "not_found.generic",
         )
@@ -233,13 +220,7 @@ async fn approve_device_request_issues_cli_tokens_on_internal_route() {
         StatusCode::OK
     );
     assert_decision(
-        server
-            .internal(Method::POST, &pick_path, "127.0.0.1")
-            .bearer_auth(token(&person))
-            .json(&json!({"decision":"confirm","namespace":"alice"}))
-            .send()
-            .await
-            .unwrap(),
+        decide(&server, &codes, &person, "confirm", Some("alice")).await,
         "confirm",
     )
     .await;
@@ -283,9 +264,13 @@ async fn approve_device_request_issues_cli_tokens_on_internal_route() {
     )
     .await;
     let codes = self::codes(&server).await;
-    assert_decision(decide(&server, &codes, &person, "confirm").await, "confirm").await;
+    assert_decision(
+        decide(&server, &codes, &person, "confirm", Some("team")).await,
+        "confirm",
+    )
+    .await;
     assert_problem(
-        decide(&server, &codes, &person, "decline").await,
+        decide(&server, &codes, &person, "decline", None).await,
         StatusCode::NOT_FOUND,
         "not_found.generic",
     )
@@ -312,9 +297,13 @@ async fn exchange_device_code_fails_when_person_declined() {
     let server = Server::start().await;
     let codes = codes(&server).await;
     let person = server.tokens().await;
-    assert_decision(decide(&server, &codes, &person, "decline").await, "decline").await;
+    assert_decision(
+        decide(&server, &codes, &person, "decline", None).await,
+        "decline",
+    )
+    .await;
     assert_problem(
-        decide(&server, &codes, &person, "confirm").await,
+        decide(&server, &codes, &person, "confirm", Some("team")).await,
         StatusCode::NOT_FOUND,
         "not_found.generic",
     )
@@ -339,7 +328,7 @@ async fn exchange_device_code_fails_when_request_is_expired() {
     )
     .await;
     assert_problem(
-        decide(&server, &codes, &person, "confirm").await,
+        decide(&server, &codes, &person, "confirm", Some("team")).await,
         StatusCode::NOT_FOUND,
         "not_found.generic",
     )
@@ -393,7 +382,7 @@ async fn assert_wrong_code_limits(server: &Server, person: &Value) {
     .await;
     let unknown = json!({"user_code": "AAAA-AAAA"});
     assert_problem(
-        decide(server, &unknown, person, "confirm").await,
+        decide(server, &unknown, person, "confirm", Some("team")).await,
         StatusCode::NOT_FOUND,
         "not_found.generic",
     )
@@ -401,7 +390,7 @@ async fn assert_wrong_code_limits(server: &Server, person: &Value) {
     assert_rate_limited_code(read(server, "AAAA-AAAA", person).await).await;
     assert_rate_limited_code(read(server, codes["user_code"].as_str().unwrap(), person).await)
         .await;
-    assert_rate_limited_code(decide(server, &codes, person, "confirm").await).await;
+    assert_rate_limited_code(decide(server, &codes, person, "confirm", Some("team")).await).await;
     for (method, path, body) in [
         (Method::GET, "/v1/me/device-requests/AAAA-AAAA", None),
         (
@@ -434,7 +423,11 @@ async fn assert_decided_and_lapsed_codes_count(server: &Server, person: &Value) 
         .expire_oauth_credential("device_sign_in_request", "expires_at")
         .await;
     let decided = codes(server).await;
-    assert_decision(decide(server, &decided, person, "confirm").await, "confirm").await;
+    assert_decision(
+        decide(server, &decided, person, "confirm", Some("team")).await,
+        "confirm",
+    )
+    .await;
     assert_problem(
         read(server, decided["user_code"].as_str().unwrap(), person).await,
         StatusCode::NOT_FOUND,
@@ -442,7 +435,7 @@ async fn assert_decided_and_lapsed_codes_count(server: &Server, person: &Value) 
     )
     .await;
     assert_problem(
-        decide(server, &lapsed, person, "confirm").await,
+        decide(server, &lapsed, person, "confirm", Some("team")).await,
         StatusCode::NOT_FOUND,
         "not_found.generic",
     )
@@ -467,7 +460,7 @@ async fn read_device_request_fails_when_caller_is_agent() {
         response.json::<Value>().await.unwrap()["code"],
         "caller.person_only"
     );
-    let response = decide(&server, &codes, &agent.tokens, "confirm").await;
+    let response = decide(&server, &codes, &agent.tokens, "confirm", Some("team")).await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     assert_eq!(
         response.json::<Value>().await.unwrap()["code"],
@@ -519,7 +512,12 @@ pub(crate) async fn decide(
     codes: &Value,
     tokens: &Value,
     decision: &str,
+    namespace: Option<&str>,
 ) -> Response {
+    let mut input = json!({"decision": decision});
+    if let Some(namespace) = namespace {
+        input["namespace"] = json!(namespace);
+    }
     server
         .internal(
             Method::POST,
@@ -527,11 +525,7 @@ pub(crate) async fn decide(
             "127.0.0.1",
         )
         .bearer_auth(tokens["access_token"].as_str().unwrap())
-        .json(&if decision == "confirm" {
-            json!({"decision": decision, "namespace": "team"})
-        } else {
-            json!({"decision": decision})
-        })
+        .json(&input)
         .send()
         .await
         .unwrap()
@@ -662,7 +656,7 @@ async fn exchange_codes_fails_when_person_was_removed_from_users_file() {
     let agent_code = server.approve_code(&agent_client).await;
     let device = codes(&server).await;
     assert_decision(
-        decide(&server, &device, &person, "confirm").await,
+        decide(&server, &device, &person, "confirm", Some("team")).await,
         "confirm",
     )
     .await;

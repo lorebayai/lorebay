@@ -170,7 +170,6 @@ impl From<LoginError> for AuthProblem {
     fn from(error: LoginError) -> Self {
         match error {
             LoginError::AccountDeleted => account_deleted().into(),
-            LoginError::Caller(error) => error.into(),
             LoginError::CliSignInEnded { .. } => Problem::builder()
                 .code(CLI_SIGN_IN_ENDED)
                 .detail(error.to_string())
