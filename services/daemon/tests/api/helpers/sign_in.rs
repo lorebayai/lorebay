@@ -420,7 +420,27 @@ pub async fn login(server: &Server, username: &str) -> Value {
     assert_eq!(session.status(), StatusCode::CREATED);
     let session: Value = session.json().await.unwrap();
     let codes = codes(server).await;
-    let decision = decide(server, &codes, &session, "confirm").await;
+    let namespaces = server
+        .internal(Method::GET, "/v1/namespaces", "127.0.0.1")
+        .bearer_auth(session["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(namespaces.status(), StatusCode::OK);
+    let namespaces = namespaces.json::<Value>().await.unwrap();
+    let items = namespaces["items"].as_array().unwrap();
+    let namespace = items
+        .iter()
+        .find(|namespace| namespace["kind"] == "org")
+        .unwrap_or(&items[0]);
+    let decision = decide(
+        server,
+        &codes,
+        &session,
+        "confirm",
+        Some(namespace["slug"].as_str().unwrap()),
+    )
+    .await;
     assert_eq!(decision.status(), StatusCode::OK);
     let tokens = exchange(server, "lorebay-cli", &codes).await;
     assert_eq!(tokens.status(), StatusCode::OK);

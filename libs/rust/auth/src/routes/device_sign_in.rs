@@ -10,14 +10,14 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 
 use crate::AuthState;
-use crate::domain::caller::VerifiedCaller;
+use crate::caller::PersonAccount;
 use crate::domain::device_sign_in::{
     self, DeviceDecision, DeviceDetails, DeviceError, DeviceVerification,
 };
 use crate::domain::session::retry_at;
 use crate::oauth::no_store_headers;
 use crate::problem::{
-    AuthProblem, AuthProblemBody, internal_problem, not_found_problem, read_json,
+    AuthProblem, AuthProblemBody, internal_problem, not_found_problem, read_json, require_non_empty,
 };
 use crate::rate_limit::RateLimitError;
 
@@ -25,13 +25,17 @@ use crate::rate_limit::RateLimitError;
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct DeviceDecisionRequest {
     decision: Decision,
+    /// Target namespace slug; required to confirm when several active namespaces exist.
+    #[builder(default = None)]
+    #[schema(nullable = false)]
+    namespace: Option<String>,
 }
 
 #[utoipa::path(
     get,
     path = "/v1/me/device-requests/{user_code}",
     operation_id = "create_cli_sign_in",
-    description = "Read a pending CLI device sign-in request and the namespace of the signed-in person.",
+    description = "Read a pending CLI device sign-in request and all active namespaces, Personal first, then orgs by join time and tenant ID.",
     params(("user_code" = String, Path, description = "The code shown by the CLI")),
     responses(
         (status = 200, description = "Pending device sign-in request", body = DeviceResponse,
@@ -52,7 +56,7 @@ pub(crate) struct DeviceDecisionRequest {
 )]
 pub(crate) async fn read(
     State(state): State<AuthState>,
-    caller: VerifiedCaller,
+    caller: PersonAccount,
     Extension(ClientIp(address)): Extension<ClientIp>,
     path: Result<Path<Secret<String>>, PathRejection>,
 ) -> Result<Response, AuthProblem> {
@@ -60,7 +64,7 @@ pub(crate) async fn read(
     let details = device_sign_in::read_device_request(
         &state,
         state.database.connection(),
-        &caller,
+        caller.account_id,
         DeviceVerification::builder()
             .user_code(user_code)
             .address(address)
@@ -75,7 +79,7 @@ pub(crate) async fn read(
     post,
     path = "/v1/me/device-requests/{user_code}",
     operation_id = "create_cli_sign_in_decide",
-    description = "Confirm or decline a pending CLI device sign-in request. Confirmation binds the sign-in to the signed-in person's namespace.",
+    description = "Confirm or decline a pending CLI device sign-in request. Confirmation binds the sign-in to the chosen namespace slug, required when several active namespaces exist; a sole namespace is selected automatically.",
     params(("user_code" = String, Path, description = "The code shown by the CLI")),
     request_body = DeviceDecisionRequest,
     responses(
@@ -89,7 +93,7 @@ pub(crate) async fn read(
         (status = 404, description = "not_found.generic for an unknown, expired or already decided request or an unavailable namespace", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed for malformed idempotency headers", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed for an empty namespace, a missing namespace when confirming with several active namespaces, or malformed idempotency headers", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "sign_in.locked. retry_at gives the time verification can be retried.", body = AuthProblemBody, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))
         ),
@@ -101,13 +105,16 @@ pub(crate) async fn read(
 )]
 pub(crate) async fn decide(
     State(state): State<AuthState>,
-    caller: VerifiedCaller,
+    caller: PersonAccount,
     Extension(ClientIp(address)): Extension<ClientIp>,
     path: Result<Path<Secret<String>>, PathRejection>,
     request: Request,
 ) -> Result<Response, AuthProblem> {
     let Path(user_code) = path.map_err(|_| not_found_problem())?;
     let input: DeviceDecisionRequest = read_json(request, &state).await?;
+    if let Some(namespace) = &input.namespace {
+        require_non_empty("namespace", namespace)?;
+    }
     let decision = match input.decision {
         Decision::Confirm => DeviceDecision::Approve,
         Decision::Decline => DeviceDecision::Decline,
@@ -115,10 +122,11 @@ pub(crate) async fn decide(
     device_sign_in::decide_device_request(
         &state,
         &state.database,
-        &caller,
+        caller.account_id,
         DeviceVerification::builder()
             .user_code(user_code)
             .address(address)
+            .namespace(input.namespace)
             .build(),
         decision,
     )

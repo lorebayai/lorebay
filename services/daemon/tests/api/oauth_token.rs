@@ -641,7 +641,7 @@ async fn assert_mismatched_device_poll_preserves_interval() {
             "127.0.0.1",
         )
         .bearer_auth(person["access_token"].as_str().unwrap())
-        .json(&json!({"decision": "confirm"}))
+        .json(&json!({"decision": "confirm", "namespace": "team"}))
         .send()
         .await
         .unwrap();

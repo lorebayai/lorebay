@@ -14,10 +14,12 @@ use crate::problem::{AuthProblem, internal_problem};
 use crate::token_verifier::{AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD};
 
 /// An authenticated person's account, in no tenant.
-#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct PersonAccount {
     pub(crate) account_id: Uuid,
+    pub(crate) session_id: Uuid,
+    pub(crate) cli_tenant_id: Option<String>,
 }
 
 impl<S> FromRequestParts<S> for PersonAccount
@@ -29,11 +31,20 @@ where
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         let state = AuthState::from_ref(state);
-        let (account_id, method) = verified_account(&state, parts).await?;
+        let (account_id, session_id, method, tenant) = verified_account(&state, parts).await?;
         if method == AGENT_SIGN_IN_METHOD {
             return Err(PersonCallerError::PersonRequired.into());
         }
-        Ok(Self::builder().account_id(account_id).build())
+        let cli_tenant_id = if method == CLI_SIGN_IN_METHOD {
+            Some(tenant.ok_or_else(AuthProblem::unauthorized)?)
+        } else {
+            None
+        };
+        Ok(Self::builder()
+            .account_id(account_id)
+            .session_id(session_id)
+            .cli_tenant_id(cli_tenant_id)
+            .build())
     }
 }
 
@@ -53,7 +64,7 @@ where
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         let state = AuthState::from_ref(state);
-        let (account_id, method) = verified_account(&state, parts).await?;
+        let (account_id, _, method, _) = verified_account(&state, parts).await?;
         if matches!(method.as_str(), AGENT_SIGN_IN_METHOD | CLI_SIGN_IN_METHOD) {
             return Err(AuthProblem::browser_only(&state));
         }
@@ -95,14 +106,17 @@ pub(crate) fn bearer(headers: &HeaderMap) -> Option<Secret<String>> {
         .map(|(_, value)| Secret::from(value.to_owned()))
 }
 
-async fn verified_account(state: &AuthState, parts: &Parts) -> Result<(Uuid, String), AuthProblem> {
+async fn verified_account(
+    state: &AuthState,
+    parts: &Parts,
+) -> Result<(Uuid, Uuid, String, Option<String>), AuthProblem> {
     let verified = verify_web_api_bearer(state, &parts.headers, &parts.extensions)
         .await
         .map_err(verification_problem)?
         .ok_or_else(AuthProblem::unauthorized)?;
     let account_id = Uuid::parse_str(&verified.account).map_err(|_| AuthProblem::unauthorized())?;
-    Uuid::parse_str(&verified.session).map_err(|_| AuthProblem::unauthorized())?;
-    Ok((account_id, verified.method))
+    let session_id = Uuid::parse_str(&verified.session).map_err(|_| AuthProblem::unauthorized())?;
+    Ok((account_id, session_id, verified.method, verified.tenant))
 }
 
 fn verification_problem(error: Error) -> AuthProblem {

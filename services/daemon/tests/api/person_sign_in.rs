@@ -46,7 +46,9 @@ async fn log_in_returns_access_and_refresh_tokens_when_password_matches() {
     );
     let device = codes(&server).await;
     assert_eq!(
-        decide(&server, &device, &browser, "confirm").await.status(),
+        decide(&server, &device, &browser, "confirm", Some("team"))
+            .await
+            .status(),
         StatusCode::OK
     );
     let response = exchange(&server, "lorebay-cli", &device).await;

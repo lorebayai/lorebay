@@ -104,7 +104,6 @@ impl From<LoginError> for TokenError {
     fn from(error: LoginError) -> Self {
         match error {
             LoginError::AccountDeleted => Self::AccountDeleted,
-            LoginError::Caller(error) => Self::Internal(error.into()),
             LoginError::CliSignInEnded { .. }
             | LoginError::SessionEnded
             | LoginError::Unauthorized => Self::InvalidGrant,

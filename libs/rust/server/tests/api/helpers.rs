@@ -173,13 +173,15 @@ pub async fn cli_credentials(auth: &AuthState, username: &str) -> Result<Value> 
     )
     .await?;
     let user_code = codes["user_code"].as_str().context("missing user code")?;
+    let path = format!("/me/device-requests/{user_code}");
+    let org_slug = approval_namespace(auth, bearer, &path).await?;
     credential_body(
         credential_request(
             auth,
             (
                 Method::POST,
-                &format!("/me/device-requests/{user_code}"),
-                json!({"decision":"confirm"}),
+                &path,
+                json!({"decision":"confirm","namespace":org_slug}),
                 Some(bearer),
             ),
         )
@@ -231,7 +233,7 @@ pub async fn network_cli_credentials(
                 ),
                 session["access_token"].as_str(),
                 "Content-Type: application/json\r\nLorebay-Client-Address: 127.0.0.1\r\n",
-                r#"{"decision":"confirm"}"#,
+                r#"{"decision":"confirm","namespace":"team"}"#,
             ),
         )
         .await,
@@ -907,4 +909,22 @@ pub fn host_job(
         lease,
         started: Mutex::new(Some(started)),
     })
+}
+
+async fn approval_namespace(auth: &AuthState, bearer: &str, path: &str) -> Result<String> {
+    let details = credential_body(
+        credential_request(auth, (Method::GET, path, Value::Null, Some(bearer))).await?,
+        StatusCode::OK,
+    )
+    .await?;
+    let org_id = auth.org_tenant.get().context("missing org")?;
+    let namespace = details["namespaces"]
+        .as_array()
+        .context("missing namespaces")?
+        .iter()
+        .find(|namespace| namespace["id"] == org_id)
+        .context("missing org namespace")?["slug"]
+        .as_str()
+        .context("missing namespace slug")?;
+    Ok(namespace.to_owned())
 }

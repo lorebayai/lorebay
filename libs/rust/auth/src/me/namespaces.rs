@@ -4,14 +4,13 @@ use axum::Json;
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
-    Caller, CallerError, OrgRole, PersonRequestError, SpaceAccessError, Tenant, TenantError,
-    TenantKind, count_waiting_requests, person_by_id, tenants_by_id,
+    Caller, CallerError, OrgRole, PersonRequestError, SpaceAccessError, TenantError, TenantKind,
+    count_waiting_requests,
 };
 use lorebay_database::begin_read;
 use lorebay_http::{ApiTime, Page, PageQuery, ProblemResponse, invalid_cursor};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::{CursorBinding, KeysetPosition, SortKey};
-use sea_orm::DatabaseTransaction;
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
@@ -19,11 +18,9 @@ use uuid::Uuid;
 
 use crate::AuthState;
 use crate::caller::PersonAccount;
-use crate::domain::stored::stored_time;
-use crate::entity::{account, account_person};
-use crate::problem::{AuthProblem, internal, person_only, refused, tenant_problem};
-use crate::repository::account::AccountRepository;
-use crate::repository::account_person::AccountPersonRepository;
+use crate::domain::access::active_account_namespaces;
+use crate::domain::stored::require_stored_id;
+use crate::problem::{AuthProblem, internal, person_only, refused};
 
 /// One active namespace membership returned by `GET /v1/namespaces`.
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -164,104 +161,41 @@ async fn load_candidates(
     let transaction = begin_read(state.database.connection())
         .await
         .map_err(|error| internal(&error, "namespaces list").into_response())?;
-    let account = AccountRepository::builder()
-        .connection(&transaction)
-        .build()
-        .by_id(account_id)
+    let candidates = active_account_namespaces(&transaction, account_id)
         .await
-        .map_err(|error| internal(&error, "namespaces list").into_response())?
-        .ok_or_else(|| AuthProblem::unauthorized().into_response())?;
-    let links = AccountPersonRepository::builder()
-        .connection(&transaction)
-        .build()
-        .by_account(account_id)
-        .await
-        .map_err(|error| internal(&error, "namespaces list").into_response())?;
-    let mut candidates = Vec::with_capacity(links.len());
-    if !links.is_empty() {
-        let tenant_ids: Vec<_> = links
-            .iter()
-            .map(|link| link.tenant_id.to_string())
-            .collect();
-        let tenants = tenants_by_id(&transaction, &tenant_ids)
-            .await
-            .map_err(|error| tenant_problem(error).into_response())?;
-        // Core's public API has no cross-tenant batch person read; read each linked person by tenant.
-        for link in &links {
-            let Some(tenant) = tenants.get(&link.tenant_id.to_string()) else {
-                continue;
+        .map_err(|error| AuthProblem::from(error).into_response())?
+        .into_iter()
+        .map(|namespace| {
+            let id = require_stored_id(&namespace.tenant.id)
+                .map_err(|error| internal(&error, "namespaces list").into_response())?;
+            let (kind, sort_key) = match namespace.kind {
+                TenantKind::Personal => {
+                    (NamespaceListKind::Personal, NamespaceSortKey::Personal(id))
+                }
+                TenantKind::Org => (
+                    NamespaceListKind::Org,
+                    NamespaceSortKey::Org(namespace.joined_at.into(), id),
+                ),
             };
-            if let Some(candidate) = build_candidate(&transaction, &account, link, tenant).await? {
-                candidates.push(candidate);
-            }
-        }
-    }
+            Ok(NamespaceCandidate {
+                id: namespace.tenant.id,
+                slug: namespace.tenant.slug,
+                name: namespace.tenant.name,
+                kind,
+                core_kind: namespace.kind,
+                role: namespace.org_role.map(NamespaceListRole::from),
+                core_role: namespace.org_role,
+                joined_at: ApiTime(namespace.joined_at.to_utc()),
+                person_id: namespace.person_id,
+                sort_key,
+            })
+        })
+        .collect::<Result<Vec<_>, Response>>()?;
     transaction
         .commit()
         .await
         .map_err(|error| internal(&error, "namespaces list").into_response())?;
-    candidates.sort_by_key(|candidate| candidate.sort_key);
     Ok(candidates)
-}
-
-async fn build_candidate(
-    transaction: &DatabaseTransaction,
-    account: &account::Model,
-    link: &account_person::Model,
-    tenant: &Tenant,
-) -> Result<Option<NamespaceCandidate>, Response> {
-    let Some(person) = person_by_id(transaction, &tenant.id, &link.person_id.to_string())
-        .await
-        .map_err(|error| tenant_problem(error).into_response())?
-        .filter(|person| person.removed_at.is_none())
-    else {
-        return Ok(None);
-    };
-    let joined_at = stored_time(person.created_at)
-        .map_err(|error| internal(&error, "namespaces list").into_response())?;
-    let joined_at_utc = joined_at.to_utc();
-    let is_personal = link.tenant_id == account.namespace_tenant_id;
-    let (kind, core_kind, role, core_role, sort_key) = if is_personal {
-        (
-            NamespaceListKind::Personal,
-            TenantKind::Personal,
-            None,
-            None,
-            NamespaceSortKey::Personal(link.tenant_id),
-        )
-    } else {
-        let parsed = link
-            .role
-            .as_deref()
-            .and_then(OrgRole::parse)
-            .ok_or_else(|| {
-                let error = anyhow::anyhow!(
-                    "missing or invalid org role for account {} in tenant {}",
-                    account.id,
-                    link.tenant_id
-                );
-                internal(error.as_ref(), "namespaces list").into_response()
-            })?;
-        (
-            NamespaceListKind::Org,
-            TenantKind::Org,
-            Some(NamespaceListRole::from(parsed)),
-            Some(parsed),
-            NamespaceSortKey::Org(joined_at.into(), link.tenant_id),
-        )
-    };
-    Ok(Some(NamespaceCandidate {
-        id: tenant.id.clone(),
-        slug: tenant.slug.clone(),
-        name: tenant.name.clone(),
-        kind,
-        core_kind,
-        role,
-        core_role,
-        joined_at: ApiTime(joined_at_utc),
-        person_id: person.id,
-        sort_key,
-    }))
 }
 
 async fn collect_page(

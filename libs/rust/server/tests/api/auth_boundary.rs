@@ -2469,16 +2469,16 @@ async fn credentials_keep_bound_device_slowdown_and_exchange_under_tenant_lock()
         assert_eq!(pending["error"], "authorization_pending");
         if let Some(transaction) = global_holder { transaction.commit().await?; }
         let person = people_in_tenant(auth.database.connection(), auth.org_tenant.get().unwrap()).await?.remove(0);
-        let refusal = credential_step_removing(&auth, &observer, (Method::POST, &decision_path, json!({"decision":"confirm"}), Some(&bearer)), StatusCode::UNAUTHORIZED, Some(&person.id)).await?;
+        let refusal = credential_step_removing(&auth, &observer, (Method::POST, &decision_path, json!({"decision":"confirm","namespace":"team"}), Some(&bearer)), StatusCode::UNAUTHORIZED, Some(&person.id)).await?;
         assert_eq!(refusal["code"], "auth.unauthorized");
         set_person_removed(&observer, &person.id, None).await?;
         let allowed_library = auth.library.clone();
         auth.library = recording_library_with_policy(&fixture, &auth.database, records.clone(), Arc::new(DenyCreateCliSignIn)).await?;
-        let policy_refusal = credential_body(credential_request(&auth, (Method::POST, &decision_path, json!({"decision":"confirm"}), Some(&bearer))).await?, StatusCode::FORBIDDEN).await?;
+        let policy_refusal = credential_body(credential_request(&auth, (Method::POST, &decision_path, json!({"decision":"confirm","namespace":"team"}), Some(&bearer))).await?, StatusCode::FORBIDDEN).await?;
         assert_eq!(policy_refusal["code"], "test.policy_refused");
         credential_body(credential_request(&auth, (Method::GET, &decision_path, Value::Null, Some(&bearer))).await?, StatusCode::OK).await?;
         auth.library = allowed_library;
-        credential_step(&auth, &observer, (Method::POST, &decision_path, json!({"decision":"confirm"}), Some(&bearer)), StatusCode::OK).await?;
+        credential_step(&auth, &observer, (Method::POST, &decision_path, json!({"decision":"confirm","namespace":"team"}), Some(&bearer)), StatusCode::OK).await?;
         let committed = records.lock().unwrap().clone();
         assert_eq!(committed.len(), 1);
         assert_eq!(committed[0].len(), 1);
@@ -2488,6 +2488,33 @@ async fn credentials_keep_bound_device_slowdown_and_exchange_under_tenant_lock()
         assert_eq!(committed[0][0].space_id, None);
         assert_eq!(committed[0][0].refs.len(), 1);
         assert_eq!(committed[0][0].refs[0].record.as_ref().map(|record| record.kind.as_str()), Some("device_request"));
+        let personal_codes = credential_body(credential_request(&auth, (Method::POST, "/oauth/device", json!({"client_id":"lorebay-cli"}), None)).await?, StatusCode::OK).await?;
+        let namespaces = credential_body(credential_request(&auth, (Method::GET, "/namespaces", Value::Null, Some(&bearer))).await?, StatusCode::OK).await?;
+        let personal_id = namespaces["items"][0]["id"].as_str().context("missing Personal namespace")?;
+        let browser = credential_body(credential_request_with_device(&auth, (Method::POST, "/me/sessions",
+            json!({"method":"password","login":"alice","password":"test-password"}), None), Some(SESSION_DEVICE)).await?, StatusCode::CREATED).await?;
+        let personal_people = credential_body(credential_request(&auth, (Method::GET, "/namespaces/alice/people", Value::Null,
+            Some(browser["access_token"].as_str().context("missing browser token")?))).await?, StatusCode::OK).await?;
+        let personal_person = personal_people["items"].as_array().context("missing people")?.iter()
+            .find(|person| person["username"] == "alice").context("missing Alice")?["id"].as_str().context("missing person ID")?;
+        records.lock().unwrap().clear();
+        credential_body(credential_request(&auth, (Method::POST,
+            &format!("/me/device-requests/{}", personal_codes["user_code"].as_str().unwrap()),
+            json!({"decision":"confirm","namespace":"alice"}), Some(&bearer))).await?, StatusCode::OK).await?;
+        let personal_records = records.lock().unwrap().clone();
+        assert_eq!(personal_records.len(), 1);
+        assert_eq!(personal_records[0].len(), 1);
+        let record = &personal_records[0][0];
+        assert_eq!(record.operation, WriteOperation::CreateCliSignIn);
+        assert_eq!(record.scope, WriteScope::Tenant(personal_id.to_owned()));
+        let caller = record.caller.as_ref().context("missing recorded caller")?;
+        assert_eq!(caller.tenant_id, personal_id);
+        assert_eq!(caller.person_id, personal_person);
+        assert_eq!(caller.tenant_kind, TenantKind::Personal);
+        assert_eq!(caller.org_role, None);
+        // Complete the second request before the original request's polling assertions.
+        credential_body(credential_request(&auth, (Method::POST, "/oauth/token",
+            json!({"grant_type":"urn:ietf:params:oauth:grant-type:device_code", "client_id":"lorebay-cli", "device_code":personal_codes["device_code"]}), None)).await?, StatusCode::OK).await?;
         let slow = credential_step(&auth, &observer, (Method::POST, "/oauth/token", input.clone(), None), StatusCode::BAD_REQUEST).await?;
         assert_eq!(slow["error"], "slow_down");
         let person = people_in_tenant(auth.database.connection(), auth.org_tenant.get().unwrap()).await?.remove(0);
@@ -2549,7 +2576,7 @@ async fn credentials_recheck_device_binding_without_holding_request_lock() {
         let user_code = codes["user_code"].as_str().unwrap().to_owned();
         let approval = tokio::spawn(async move {
             let path = format!("/me/device-requests/{user_code}");
-            credential_request(&approving, (Method::POST, &path, json!({"decision":"confirm"}), Some(&bearer))).await
+            credential_request(&approving, (Method::POST, &path, json!({"decision":"confirm","namespace":"team"}), Some(&bearer))).await
         });
         wait_for_database_lock_waiters(auth.database.connection(), 1, |waiting| waiting[0].contains("device_sign_in_request")).await?;
         let tenant = tokio::spawn(async move {
