@@ -1,0 +1,199 @@
+use anyhow::{Result, ensure};
+use lorebay_testkit::two_tenants;
+use lorebay_testkit::{
+    AuthKind, NamespaceMode, OrgHandle, PersonHandle, RunningServer, TestConfig,
+};
+use lorebay_testkit::{
+    IsolationLedger as Ledger, call_isolation_tool, cross_org_isolation, isolation_text as text,
+    run_host_cases as host_cases,
+};
+use lorebay_testkit::{assert_isolation_problem as problem, read_isolation_json as read};
+use reqwest::{Method, StatusCode};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::helpers::reference_host::{body, foreign_person, namespace, start};
+
+const EXPECTED_HOST_ROUTES: &[&str] = &["POST /v1/ref/orgs", "POST /v1/ref/orgs/{org}/people"];
+
+lorebay_testkit::isolation_sweep!(start, assert_host_cases_complete);
+
+fn assert_host_cases_complete(ledger: &Ledger) -> Result<()> {
+    for key in EXPECTED_HOST_ROUTES {
+        ensure!(ledger.contains(*key), "missing host route: {key}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn isolation_sweep_many_orgs() -> Result<()> {
+    let server = start(TestConfig::from_environment(NamespaceMode::OrgAndPersonal)).await?;
+    let fixture = two_tenants(&server).await?;
+    let org_a = fixture.org_a.as_ref().unwrap();
+    let created = create_org(&server, &fixture.carol).await?;
+    let org_b = namespace(&created["tenant"])?;
+    let mut ledger =
+        cross_org_isolation(&server, org_a, &fixture.alice, &org_b, &fixture.carol).await?;
+    foreign_person(&server, &fixture.alice, org_a, &fixture.carol, &org_b).await?;
+    foreign_person(&server, &fixture.carol, &org_b, &fixture.alice, org_a).await?;
+    host_cases(&server, &fixture, &mut ledger).await?;
+    assert_host_cases_complete(&ledger)?;
+    server.finish().await
+}
+
+#[tokio::test]
+async fn reference_host_serves_discovery_hosted_orgs_and_caller_policy() -> Result<()> {
+    let config = TestConfig::from_environment(NamespaceMode::OrgAndPersonal);
+    let (a, b) = tokio::try_join!(start(config.clone()), start(config))?;
+    let (discovery_a, discovery_b) = tokio::try_join!(discovery(&a), discovery(&b))?;
+    assert_ne!(discovery_a["bases"]["api"], discovery_b["bases"]["api"]);
+    let fixture = two_tenants(&a).await?;
+    let org = fixture.org_a.as_ref().unwrap();
+    let cli = a
+        .host
+        .mint_token(&fixture.alice, org, AuthKind::CliDevice)
+        .await?;
+    let duplicate = a
+        .client
+        .post(format!("{}/v1/ref/orgs", a.public_api))
+        .bearer_auth(&cli.bearer)
+        .json(&json!({"name":"Duplicate","slug":org.slug}))
+        .send()
+        .await?;
+    problem(duplicate, StatusCode::CONFLICT, "tenant.slug_taken").await?;
+    adds_independent_person(&a, &fixture.alice, org).await?;
+    let mut ledger = Ledger::new();
+    host_cases(&a, &fixture, &mut ledger).await?;
+    assert_host_cases_complete(&ledger)?;
+    frozen_space(&a, &fixture.alice, org).await?;
+    a.finish().await?;
+    b.finish().await
+}
+
+async fn discovery(server: &RunningServer) -> Result<Value> {
+    let result = body(
+        server
+            .client
+            .get(format!("{}/v1/discovery", server.public_api))
+            .send()
+            .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(result["bases"]["api"], server.public_api);
+    assert_eq!(result["bases"]["mcp"], server.mcp);
+    assert_eq!(result["capabilities"]["many_orgs"], true);
+    assert_eq!(result["capabilities"]["create_org"], true);
+    assert_eq!(
+        result["capabilities"]["flow_modes"]["session_token"],
+        "hosted"
+    );
+    let api = text(&result["bases"], "api")?;
+    body(
+        server
+            .client
+            .get(format!("{api}/v1/discovery"))
+            .send()
+            .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    Ok(result)
+}
+
+async fn create_org(server: &RunningServer, owner: &PersonHandle) -> Result<Value> {
+    let cli = server
+        .host
+        .mint_token(owner, &owner.personal, AuthKind::CliDevice)
+        .await?;
+    body(server.client.post(format!("{}/v1/ref/orgs",server.public_api)).bearer_auth(&cli.bearer)
+        .json(&json!({"name":"Independent org","slug":format!("second-{}",Uuid::now_v7().simple())})).send().await?,StatusCode::CREATED).await
+}
+
+async fn adds_independent_person(
+    server: &RunningServer,
+    owner: &PersonHandle,
+    org: &OrgHandle,
+) -> Result<()> {
+    let before = read(server, "/v1/me/profile", &owner.browser).await?;
+    let people = read(
+        server,
+        &format!("/v1/namespaces/{}/people", org.slug),
+        &owner.browser,
+    )
+    .await?;
+    let owner_person = people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["username"] == owner.username)
+        .unwrap();
+    let cli = server
+        .host
+        .mint_token(owner, org, AuthKind::CliDevice)
+        .await?;
+    let username = format!("dana-{}", Uuid::now_v7().simple());
+    let input = json!({"username":username,"name":"Dana"});
+    let url = format!("{}/v1/ref/orgs/{}/people", server.public_api, org.slug);
+    let added = body(
+        server
+            .client
+            .post(&url)
+            .bearer_auth(&cli.bearer)
+            .json(&input)
+            .send()
+            .await?,
+        StatusCode::CREATED,
+    )
+    .await?;
+    assert_ne!(added["person"]["id"], owner_person["id"]);
+    let dana = server.host.make_person(&username, None).await?;
+    let joined = read(
+        server,
+        &format!("/v1/namespaces/{}", org.slug),
+        &dana.browser,
+    )
+    .await?;
+    assert_eq!(joined["id"], org.id);
+    assert_eq!(
+        read(server, "/v1/me/profile", &owner.browser).await?,
+        before
+    );
+    let duplicate = server
+        .client
+        .post(url)
+        .bearer_auth(&cli.bearer)
+        .json(&input)
+        .send()
+        .await?;
+    problem(duplicate, StatusCode::CONFLICT, "ref.already_member").await?;
+    Ok(())
+}
+
+async fn frozen_space(server: &RunningServer, owner: &PersonHandle, org: &OrgHandle) -> Result<()> {
+    let path = format!("/v1/namespaces/{}/spaces", org.slug);
+    let space = body(
+        server
+            .request(Method::POST, &path, Some(&owner.browser))
+            .json(&json!({"name":"Frozen vault","summary":"Policy example"}))
+            .send()
+            .await?,
+        StatusCode::CREATED,
+    )
+    .await?;
+    let space_path = format!("{path}/{}", text(&space, "slug")?);
+    let before = read(server, &space_path, &owner.browser).await?;
+    let response = server
+        .request(Method::PATCH, &space_path, Some(&owner.browser))
+        .json(&json!({"summary":"Changed"}))
+        .send()
+        .await?;
+    problem(response, StatusCode::FORBIDDEN, "ref.space_frozen").await?;
+    assert_eq!(read(server, &space_path, &owner.browser).await?, before);
+    let agent = server
+        .host
+        .mint_token(owner, org, AuthKind::AgentSignIn)
+        .await?;
+    call_isolation_tool(server, org, &agent, "list_spaces", json!({})).await?;
+    Ok(())
+}

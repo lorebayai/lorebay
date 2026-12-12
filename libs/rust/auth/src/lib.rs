@@ -17,7 +17,10 @@ pub use domain::{
     users::{UsersFileAccountMap, UsersFileAccounts},
 };
 
-pub use hosted::{CreateOrgError, CreatedOrg, NewOrg, create_org};
+pub use hosted::{
+    AddOrgPersonError, CreateOrgError, CreatedOrg, NewOrg, OrgPersonJoin, add_org_person,
+    create_org,
+};
 pub use inbound::*;
 pub use jobs::*;
 pub use lorebay_core::OrgRole;

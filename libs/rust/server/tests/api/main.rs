@@ -22,6 +22,7 @@ mod discovery;
 mod helpers;
 mod namespaces;
 mod org_directory;
+mod reference_host;
 mod refusals;
 mod release;
 mod route_limits;

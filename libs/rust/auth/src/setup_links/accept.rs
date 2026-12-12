@@ -388,7 +388,7 @@ async fn join_person(
         .build();
     let person = add_linked_person(write, &join)
         .await
-        .map_err(person_error)?;
+        .map_err(|error| person_error(error.into()))?;
     if existing.is_some() {
         AccountPersonRepository {
             connection: write.transaction(),

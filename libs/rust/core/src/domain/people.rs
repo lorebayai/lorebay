@@ -147,6 +147,17 @@ pub async fn add_person_as(
     caller: &Caller,
     input: PersonDetails,
 ) -> Result<Person, PersonError> {
+    add_person_for(write, caller, caller.person_id(), input).await
+}
+
+/// Adds or restores a target person in the caller's tenant, authorizing and recording the acting person.
+/// The Host checks the actor's permission to add the target before calling this entry.
+pub async fn add_person_for(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    id: &str,
+    input: PersonDetails,
+) -> Result<Person, PersonError> {
     write
         .begin_operation(caller, WriteOperation::AddPerson, CallTarget::None)
         .await??;
@@ -155,7 +166,7 @@ pub async fn add_person_as(
     let target = PersonAddTarget::builder()
         .tenant(caller.tenant_id.as_str())
         .kind(caller.tenant_kind)
-        .id(caller.person_id())
+        .id(id)
         .build();
     add_person_in_tenant(write, target, input).await
 }
