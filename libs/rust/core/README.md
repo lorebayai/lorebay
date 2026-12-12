@@ -84,17 +84,17 @@ fencing stale epochs and versions while idle. Handler data errors retry and
 park; DB outages stop the run. The handler publishes after commit and rebuilds
 scoped resyncs under the current lease; a new holder recovers inherited log and
 parked publication first. Backlog skips call `event_scopes`, resyncing every
-live stream on `TooMany`. `jobs()` includes `EventRetentionJob` (key 8),
-keeping 90+ days behind the applied, published and pending parked floors. Keep
-moment names with `keep_moment_facts` before append (`moment_facts` serves
-recipients and audit readers) until the event is purged and unreferenced by
-audit.
+live stream on `TooMany`. `jobs()` includes `EventRetentionJob` (key 8), keeping
+90+ days behind the applied, published and pending parked floors. Keep moment
+names with `keep_moment_facts` before append (`moment_facts` serves recipients
+and audit readers) until the event is purged and unreferenced by audit.
 
 Core exports the pinned vendor table (`VENDORS`, `VendorSpec`, `VendorMark`,
 `VendorStrength` and `derive_vendor_mark`) used to classify registered OAuth
 clients as `verified`, `declared` or `self_described`.
 
 Run `moon run libs/rust/core:format libs/rust/core:lint libs/rust/core:build`
-from the root, and `moon run root:crate-layers` to check crate layers. For
-scenarios, run `moon run libs/rust/core:integration` (Postgres needs Docker),
-and `moon run root:generate-entities-core` to regenerate entities.
+from the root, and `moon run root:crate-layers` to check crate layers. Use
+`moon run libs/rust/core:integration` (SQLite) and
+`moon run libs/rust/core:integration-postgres` (PostgreSQL); both need Docker.
+Run `moon run root:generate-entities-core` to regenerate entities.

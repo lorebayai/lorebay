@@ -5,13 +5,13 @@ use std::time::{Duration, SystemTime};
 
 use futures_util::TryStreamExt;
 use lorebay_core::{
-    AgentFileError, AgentFileName, AgentFileStore, AgentFileSummary, AgentFileText, ByteRange,
-    CallTarget, Caller, CreatedTask, FileAt, FileStreams, LibraryState, NewSpace, PART_MIN_SIZE,
-    PART_SIZE_LIMIT, PageOptions, STORE_SIZE_LIMIT, SpaceFileFilters, StartedAgentFile, StorePart,
-    StoreReport, TargetKind, TenantDetails, TenantKind, WriteOperation, authorize_repeat,
-    change_tenant, create_space, create_task, delete_agent_file, delete_task, delete_tenant,
-    list_space_files, put_agent_file_part, read_space_file, read_started_agent_file, read_task,
-    report_agent_file, tenants_by_id,
+    AgentFileError, AgentFileName, AgentFileStore, AgentFileSummary, AgentFileText,
+    AgentFileTextError, ByteRange, CallTarget, Caller, CreatedTask, FileAt, FileStreams,
+    LibraryState, NewSpace, PART_MIN_SIZE, PART_SIZE_LIMIT, PageOptions, STORE_SIZE_LIMIT,
+    SpaceFileFilters, StartedAgentFile, StorePart, StoreReport, TargetKind, TenantDetails,
+    TenantKind, WriteOperation, authorize_repeat, change_tenant, create_space, create_task,
+    delete_agent_file, delete_task, delete_tenant, list_space_files, put_agent_file_part,
+    read_space_file, read_started_agent_file, read_task, report_agent_file, tenants_by_id,
 };
 use lorebay_jobs::{InProcessLeases, Job, JobRunner, ProcessRole, RunnerSettings};
 use lorebay_storage::{
@@ -37,9 +37,6 @@ const MIB: usize = 1024 * 1024;
 
 #[tokio::test]
 async fn upload_streams_sealed_parts_and_commits() {
-    assert!(AgentFileName::try_from("bad\0.txt".to_owned()).is_err());
-    assert!(AgentFileSummary::try_from("Bad\0summary".to_owned()).is_err());
-    assert!(AgentFileText::try_from("Bad\0text".to_owned()).is_err());
     let empty = AgentFileText::try_from(String::new()).unwrap();
     assert_eq!(String::from(empty), "");
     with_blob_stores(async |store| {
@@ -151,6 +148,13 @@ async fn download_streams_ranges() {
 
 #[tokio::test]
 async fn upload_refuses_over_cap() {
+    for error in [
+        AgentFileName::try_from("bad\0.txt".to_owned()).err(),
+        AgentFileSummary::try_from("Bad\0summary".to_owned()).err(),
+        AgentFileText::try_from("Bad\0text".to_owned()).err(),
+    ] {
+        assert!(matches!(error, Some(AgentFileTextError::NulByte)));
+    }
     with_blob_stores(async |store| {
         let fixture = &store.fixture;
         fixture.space().await;

@@ -15,7 +15,7 @@ use futures_util::future::{BoxFuture, ready};
 use futures_util::{FutureExt, StreamExt, stream};
 use lorebay_core::{
     Allowance, CallContext, CallOperation, Caller, CallerPolicy, CallerResolver, FileStreams,
-    LibraryState, OrgRole, Refusal, RefusalKind, TenantKind, WriteOperation,
+    LibraryState, OrgRole, PersonError, Refusal, RefusalKind, TenantKind, WriteOperation,
     tenants_without_creator,
 };
 use lorebay_database::{Database, DatabaseOptions};
@@ -325,6 +325,7 @@ async fn assert_validation_and_not_found(
     ids: &BTreeMap<String, String>,
 ) {
     let bob_path = format!("/api/v1/namespaces/team/people/{}", ids["bob"]);
+    assert_stored_name_refused(router, fixture, callers.alice, &ids["bob"]).await;
     let problem = expect_problem(
         router,
         (Method::PATCH, &bob_path),
@@ -381,6 +382,42 @@ async fn assert_validation_and_not_found(
     }
     assert_fallback_and_extractors(router, callers.alice).await;
     assert_not_found_and_non_admin_patch(router, fixture, callers, ids).await;
+}
+
+async fn assert_stored_name_refused(router: &Router, fixture: &Fixture, alice: &str, bob: &str) {
+    let database = DatabaseOptions::from_url(fixture.config.database_url.clone().unwrap())
+        .unwrap()
+        .connect_for_migrations()
+        .await
+        .unwrap();
+    let bob_id = Uuid::parse_str(bob).unwrap();
+    let stored_name = |name: &str| {
+        Query::update()
+            .table(Alias::new("space_person"))
+            .value(Alias::new("name"), name)
+            .and_where(Expr::col(Alias::new("id")).eq(bob_id))
+            .to_owned()
+    };
+    // The API cannot create a person with surrounding whitespace in their name.
+    database.execute(&stored_name(" Bob ")).await.unwrap();
+    let (status, problem) = send_json(
+        router,
+        Method::PATCH,
+        &format!("/api/v1/namespaces/team/people/{bob}"),
+        Some(json!({"role":"admin"})),
+        (Some(alice), None),
+    )
+    .await;
+    database.execute(&stored_name("Bob Park")).await.unwrap();
+    database.close().await.unwrap();
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
+    assert_eq!(problem["code"], "validation.failed");
+    assert_eq!(problem["errors"][0]["field"], "name");
+    assert_eq!(problem["errors"][0]["code"], "invalid");
+    assert_eq!(
+        problem["errors"][0]["detail"],
+        PersonError::InvalidName.to_string()
+    );
 }
 
 async fn assert_fallback_and_extractors(router: &Router, alice: &str) {
