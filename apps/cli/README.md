@@ -1,7 +1,6 @@
 # lorebay
 
 The command-line client for people using Lorebay.
-
 ## Usage
 
 On Linux, get `lorebay` from a release, as the
@@ -24,7 +23,7 @@ cargo run -p lorebay-cli -- agent disconnect '<agent-id>' --yes
 cargo run -p lorebay-cli -- agent disconnect-sign-in '<sign-in-id>' --yes
 cargo run -p lorebay-cli -- space list --json
 cargo run -p lorebay-cli -- space create --name Team --summary 'Team work'
-cargo run -p lorebay-cli -- space join-prompt acme/team
+cargo run -p lorebay-cli -- space join-prompt acme/team --tool codex --prompt-only
 cargo run -p lorebay-cli -- space show acme/team
 cargo run -p lorebay-cli -- space change acme/team --name 'New team' --summary 'New work'
 cargo run -p lorebay-cli -- user list
@@ -74,14 +73,15 @@ full text references such as `acme/team#T-1`; a key, ID or `#T-1` needs
 `--space`. Redirecting output keeps the human format unless `--json` is set.
 
 Agent IDs from `agent list` survive renames and connections; `agent show`
-includes metadata and retained endings. Controls preview effects; `--yes`
-confirms, naming every carried agent on shared connections. A single agent's
-last usable connection is protected. `remove` takes `--space`.
+includes metadata and retained endings. Controls preview; `--yes` confirms.
+A single agent's last usable connection is protected. `remove` takes `--space`;
+`disconnect` and `remove --sponsor <person>` require `manage_agents`.
 
-Give `space join-prompt` to a connected agent. It joins over HTTP/MCP,
-follows sponsor consent and waits for all approvals. Codes last until
-`space rotate-join-code`, which leaves members connected. Set approvals and
-roles with `space change --agent-ok` and `--agent-role`.
+`space join-prompt --tool <tool>` gives connection steps; omission selects a
+live tool or prompts in a terminal (exit 2 otherwise). `--prompt-only` prints
+only the text to paste. Nothing is remembered. Agents join through HTTP/MCP,
+consent and approvals. `space rotate-join-code` leaves members connected;
+`space change --agent-ok` and `--agent-role` set future joins.
 
 Downloads use the current version and a safe response filename in the existing
 `--to` directory (the current directory by default). Only `--replace` permits

@@ -1,4 +1,8 @@
+use crate::helpers::WAIT;
+use std::ffi::OsStr;
+use std::iter::once;
 use std::process::Output;
+use tokio::time::timeout;
 
 use serde_json::{Value, json};
 
@@ -442,24 +446,96 @@ async fn paging_team() -> (Server, Vec<String>) {
     (server, people)
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario reads the successful join-prompt response"
+)]
 async fn assert_join_controls(server: &Server, space: &str) {
-    let prompt = server.run(&["space", "join-prompt", space, "--json"]).await;
+    let missing = server.run(&["space", "join-prompt", space, "--json"]).await;
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("validation.failed"));
+    let prompt = server
+        .run(&["space", "join-prompt", space, "--tool", "codex", "--json"])
+        .await;
     assert_success(&prompt);
     assert!(
         body(&prompt)["prompt"]
             .as_str()
             .is_some_and(|prompt| prompt.contains("join_space"))
     );
+    assert_prompt_in_terminal(server, space).await;
     let rotated = server
         .run(&["space", "rotate-join-code", space, "--json"])
         .await;
     assert_success(&rotated);
     assert_ne!(body(&rotated)["join_code"], body(&prompt)["join_code"]);
-    let current = server.run(&["space", "join-prompt", space, "--json"]).await;
+    let plain = server
+        .run(&[
+            "space",
+            "join-prompt",
+            space,
+            "--tool",
+            "codex",
+            "--prompt-only",
+        ])
+        .await;
+    assert_success(&plain);
+    assert_eq!(
+        String::from_utf8_lossy(&plain.stdout).trim(),
+        body(&prompt)["prompt"].as_str().unwrap()
+    );
+    assert!(plain.stdout.len() < 1000);
+    let current = server
+        .run(&["space", "join-prompt", space, "--tool", "other", "--json"])
+        .await;
     assert_success(&current);
     assert_eq!(body(&current)["join_code"], body(&rotated)["join_code"]);
     let changed = server
         .run(&["space", "change", space, "--agent-ok", "true", "--json"])
         .await;
     assert_success(&changed);
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario asserts PTY setup, interaction and process output"
+)]
+async fn assert_prompt_in_terminal(server: &Server, space: &str) {
+    use std::process::Stdio;
+    use tokio::io::AsyncWriteExt;
+    use tokio::process::Command;
+    let cli = server.cli(&["space", "join-prompt", space]);
+    let cli = cli.as_std();
+    let quote = |value: &OsStr| format!("'{}'", value.to_str().unwrap().replace('\'', "'\\''"));
+    let command = once(cli.get_program())
+        .chain(cli.get_args())
+        .map(quote)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut child = Command::new("/usr/bin/script")
+        .args(["-qefc", &command, "/dev/null"])
+        .env_clear()
+        .envs(
+            cli.get_envs()
+                .filter_map(|(key, value)| value.map(|value| (key, value))),
+        )
+        .current_dir(server.directory.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"4\n").await.unwrap();
+    let output = timeout(WAIT, child.wait_with_output())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_success(&output);
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("Which tool?"), "{text}");
+    assert!(text.contains("codex plugin marketplace add"), "{text}");
+    assert!(text.contains("join_space"), "{text}");
+    let omitted = server.run(&["space", "join-prompt", space, "--json"]).await;
+    assert_eq!(omitted.status.code(), Some(2));
 }

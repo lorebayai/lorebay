@@ -52,6 +52,7 @@ pub(super) const PRIVATE_SESSION_POLICY_CAUSE: &str = "private session policy ca
 struct TestCallerPolicy {
     armed: AtomicBool,
     deny_get_knowledge: AtomicBool,
+    deny_create_spaces: AtomicBool,
     change_person_asks: AtomicUsize,
     join: Mutex<Option<Allowance>>,
     slow_agent_write: AtomicBool,
@@ -81,6 +82,18 @@ impl CallerPolicy for TestCallerPolicy {
                 sleep(lorebay_database::WRITE_BOUND + Duration::from_millis(100)).await;
                 Ok(Allowance::Allowed)
             }
+            .boxed();
+        }
+        if self.deny_create_spaces.load(Ordering::SeqCst)
+            && call.operation == CallOperation::Write(WriteOperation::CreateSpace)
+        {
+            return ready(Ok(Allowance::Refused(
+                Refusal::builder()
+                    .kind(RefusalKind::Rule)
+                    .code("test.create_refused")
+                    .sentence("The host must allow creation.")
+                    .build(),
+            )))
             .boxed();
         }
         if matches!(call.target, lorebay_core::CallTarget::AgentJoin { .. }) {
@@ -1195,6 +1208,14 @@ impl fmt::Debug for TestWebApiState {
 }
 
 impl WebApiState for TestWebApiState {
+    fn live_agent_tools(
+        &self,
+        _tenant_id: &str,
+        _person_id: &str,
+    ) -> BoxFuture<'_, anyhow::Result<Vec<String>>> {
+        Box::pin(ready(Ok(Vec::new())))
+    }
+
     fn library(&self) -> &LibraryState {
         &self.library
     }

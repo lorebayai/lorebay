@@ -32,6 +32,8 @@ pub(crate) enum AgentError {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct Agent {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
     pub id: String,
     pub name: String,
     pub state: String,
@@ -150,6 +152,47 @@ fn projection_time(state: &AuthState) -> Result<(i64, i64), DbErr> {
     ))
 }
 
+/// Reads live tool identities without updating activity or storing a tool preference.
+pub async fn live_agent_tools(
+    database: &lorebay_database::Database,
+    tenant: &str,
+    person: &str,
+    now: std::time::SystemTime,
+) -> anyhow::Result<Vec<String>> {
+    let mut rows = AgentSignInRepository::builder()
+        .connection(database.connection())
+        .build()
+        .live_for_person(
+            require_stored_id(tenant)?,
+            require_stored_id(person)?,
+            unix_millis(now)?,
+        )
+        .await?;
+    rows.sort_by_key(|row| std::cmp::Reverse((row.last_used_at.unwrap_or(row.created_at), row.id)));
+    let mut tools = Vec::new();
+    for row in rows {
+        let code = row
+            .tool_code
+            .as_deref()
+            .filter(|code| lorebay_core::JOIN_PROMPT_TOOLS.contains(code))
+            .map(str::to_owned)
+            .unwrap_or_else(|| match row.tool_name.to_ascii_lowercase().as_str() {
+                "claude code" => "claude-code".into(),
+                "claude" => "claude-app".into(),
+                "chatgpt" => "chatgpt".into(),
+                "codex" => "codex".into(),
+                "cursor" => "cursor".into(),
+                "copilot cli" => "copilot-cli".into(),
+                "gemini cli" => "gemini-cli".into(),
+                _ => "other".into(),
+            });
+        if !tools.contains(&code) {
+            tools.push(code);
+        }
+    }
+    Ok(tools)
+}
+
 pub(crate) async fn list(
     state: &AuthState,
     caller: &VerifiedCaller,
@@ -164,26 +207,51 @@ pub(crate) async fn list(
         require_stored_id(&person.account_id)?,
     )
     .await?;
-    let scope = format!("agents-v2:{}", person.tenant_id);
+    let scope = format!("agents-v3:{}", person.tenant_id);
     let after = options
         .cursor
         .map(|cursor| {
-            decode_cursor(&scope, &person.account_id, &cursor).ok_or(AgentError::InvalidCursor)
+            decode_cursor(&scope, &person.account_id, &cursor)
+                .and_then(|value| serde_json::from_str::<(bool, String, Uuid)>(&value).ok())
+                .ok_or(AgentError::InvalidCursor)
         })
         .transpose()?;
+    let time = projection_time(state)?;
+    let cutoff = time.0.saturating_sub(30 * 24 * 60 * 60 * 1000);
     let mut agents = facts
         .agents
         .iter()
-        .filter(|agent| after.as_ref().is_none_or(|after| agent.name_key > *after))
+        .filter(|agent| {
+            agent
+                .disconnected_at
+                .is_none_or(|at| wire_time(at) >= cutoff)
+        })
+        .filter(|agent| {
+            after.as_ref().is_none_or(|after| {
+                (agent.disconnected_at.is_some(), &agent.name_key, agent.id)
+                    > (after.0, &after.1, after.2)
+            })
+        })
         .cloned()
         .collect::<Vec<_>>();
+    agents.sort_by(|a, b| {
+        (a.disconnected_at.is_some(), &a.name_key, a.id).cmp(&(
+            b.disconnected_at.is_some(),
+            &b.name_key,
+            b.id,
+        ))
+    });
     let more = agents.len() as u64 > options.page_size;
     agents.truncate(options.page_size as usize);
     let next_cursor = agents
         .last()
         .filter(|_| more)
-        .map(|agent| encode_cursor(&scope, &person.account_id, &agent.name_key));
-    let time = projection_time(state)?;
+        .map(|agent| {
+            serde_json::to_string(&(agent.disconnected_at.is_some(), &agent.name_key, agent.id))
+                .map(|position| encode_cursor(&scope, &person.account_id, &position))
+        })
+        .transpose()
+        .map_err(|error| DbErr::Custom(error.to_string()))?;
     let items = agents
         .into_iter()
         .map(|agent| project_agent(agent, &facts, time))
@@ -198,7 +266,12 @@ pub(crate) async fn read_agent(
     id: &str,
     can_manage: bool,
 ) -> Result<Agent, AgentError> {
-    let person = caller.person()?;
+    let person = caller.library_caller();
+    if let Some(agent) = person.agent.as_ref()
+        && agent.id != id
+    {
+        return Err(AgentError::NotFound);
+    }
     let transaction = state.database.connection().begin().await?;
     let row = AgentRepository::builder()
         .connection(&transaction)
@@ -365,6 +438,7 @@ fn project_agent(
         "needs-sign-in"
     };
     Ok(Agent {
+        notice: None,
         id: agent.id.to_string(),
         name: agent.name,
         state: state.into(),

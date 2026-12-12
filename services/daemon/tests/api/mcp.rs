@@ -543,9 +543,10 @@ fn assert_request_card_metadata(resource: &Value) {
 }
 
 fn assert_agent_tools(tools: &[Value], core_count: usize) {
-    assert_eq!(tools.len(), core_count + 2);
+    assert_eq!(tools.len(), core_count + 3);
     assert_eq!(tools[core_count]["name"], "join_space");
-    assert_eq!(tools[core_count + 1]["name"], "get_session_start");
+    assert_eq!(tools[core_count + 1]["name"], "create_space");
+    assert_eq!(tools[core_count + 2]["name"], "get_session_start");
     for tool in &tools[core_count..] {
         assert_eq!(tool["inputSchema"]["additionalProperties"], false);
         assert_eq!(

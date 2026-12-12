@@ -479,7 +479,7 @@ async fn provision_agent(
     let prompt = read(
         server,
         &format!(
-            "/v1/namespaces/{}/spaces/{}/join-prompt",
+            "/v1/namespaces/{}/spaces/{}/join-prompt?tool=other",
             namespace.slug,
             text(space, "id")?
         ),

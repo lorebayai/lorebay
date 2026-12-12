@@ -2081,7 +2081,7 @@ async fn people_admin_remove_person_locks_auth_credentials_before_core_removal_a
         )
         .await?;
 
-        assert_removal_moment(&state, org_a, &named, Some(alice_person), "removed").await?;
+        assert_removal_moment(&state, org_a, &named, Some(alice_person), "left").await?;
         assert_alice_removed_state(&state, &parts, &alice, &bob, &bob_caller).await
     })
     .await?;

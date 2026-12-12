@@ -101,6 +101,7 @@ impl Server {
         parts.insert(default_preview_renderer(&config.previews));
         parts.insert(default_rate_limit_store(&config.http));
         parts.insert(default_sign_up_policy(&config.identity));
+        parts.insert(lorebay_core::ServerWords::default());
         if config.users_file.is_some() {
             parts.insert(default_sign_in_methods(&config.identity));
             parts.insert(PeopleSource::UsersFile);
@@ -174,6 +175,12 @@ impl ServerBuilder {
     /// Bypasses process argument parsing in `run` with the host's parsed command.
     pub fn command(mut self, command: ServerCommand) -> Self {
         self.command = Some(command);
+        self
+    }
+
+    /// Replaces Core's words at the host's named agent instruction places.
+    pub fn server_words(mut self, words: lorebay_core::ServerWords) -> Self {
+        self.parts.insert(words);
         self
     }
 
@@ -624,7 +631,15 @@ impl ServerBuilder {
         self.parts.insert(identity);
         self.parts.insert(token_verifier(&self.parts)?);
         let bases = self.parts.get::<Bases>().context("missing Bases")?;
-        let settings = library_settings(&bases, &self.mcp_server_name);
+        let mut settings = library_settings(&bases, &self.mcp_server_name);
+        settings.server_words = self
+            .parts
+            .get::<lorebay_core::ServerWords>()
+            .context("missing ServerWords")?;
+        settings.personal_spaces_released = self
+            .parts
+            .get::<lorebay_types::Released>()
+            .is_some_and(|released| released.contains(Surface("personal_spaces")));
         let library = library_state(settings, database, &self.parts)?;
         self.parts.insert(library);
         Ok(())

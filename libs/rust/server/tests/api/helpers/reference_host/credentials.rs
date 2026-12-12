@@ -46,7 +46,7 @@ pub async fn caller_token(
     };
     let prompt = read(
         server,
-        &format!("{path}/{}/join-prompt", text(&space, "slug")?),
+        &format!("{path}/{}/join-prompt?tool=other", text(&space, "slug")?),
         &person.browser,
     )
     .await?;

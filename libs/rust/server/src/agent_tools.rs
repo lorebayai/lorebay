@@ -12,11 +12,15 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 pub(crate) fn tools(state: AuthState) -> Vec<McpTool> {
-    vec![join_tool(state.clone()), start_tool(state)]
+    vec![
+        join_tool(state.clone()),
+        create_tool(state.clone()),
+        start_tool(state),
+    ]
 }
 
 fn join_tool(state: AuthState) -> McpTool {
-    McpTool::builder().name("join_space")
+    McpTool::builder().origin(lorebay_mcp::ToolOrigin::ServerBuiltIn).name("join_space")
         .description("Join a space using its current code and your name. Additional agents or connections require sponsor consent.")
         .input_schema(json!({"type":"object","properties":{"name":{"type":"string"},"code":{"type":"string"},"rename_of":{"type":"string","format":"uuid"},"idempotency_key":{"type":"string","format":"uuid"}},"required":["name","code"],"additionalProperties":false}).as_object().cloned().unwrap_or_default())
         .handler(Arc::new(move |caller:Caller,value:Value|{let state=state.clone();async move {join_call(&state,caller,value).await}.boxed()})).build()
@@ -55,7 +59,7 @@ async fn join_call(state: &AuthState, caller: Caller, value: Value) -> anyhow::R
 }
 
 fn start_tool(state: AuthState) -> McpTool {
-    McpTool::builder().name("get_session_start")
+    McpTool::builder().origin(lorebay_mcp::ToolOrigin::ServerBuiltIn).name("get_session_start")
         .description("Read your identity, session binding and currently supported work. Supply agent_id to bind a carried agent to this session.")
         .input_schema(json!({"type":"object","properties":{"agent_id":{"type":"string","format":"uuid"},"session_id":{"type":"string"}},"additionalProperties":false}).as_object().cloned().unwrap_or_default())
         .handler(Arc::new(move |caller:Caller,value:Value|{let state=state.clone();async move {
@@ -97,4 +101,27 @@ fn invalid_input(error: serde_json::Error) -> anyhow::Error {
         .detail(error.to_string())
         .build()
         .into()
+}
+
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+struct CreateArguments {
+    name: String,
+    slug: Option<String>,
+}
+
+fn create_tool(state: AuthState) -> McpTool {
+    McpTool::builder().origin(lorebay_mcp::ToolOrigin::ServerBuiltIn).name("create_space")
+        .description("Create a space for your sponsor and join it immediately.")
+        .input_schema(json!({"type":"object", "properties":{"name":{"type":"string"}, "slug":{"type":"string"}}, "required":["name"], "additionalProperties":false}).as_object().cloned().unwrap_or_default())
+        .handler(Arc::new(move |caller: Caller, value: Value| { let state = state.clone(); async move {
+            let args: CreateArguments = serde_json::from_value(value).map_err(invalid_input)?;
+            let input = lorebay_core::NewSpace::from_mcp(args.name, args.slug)?;
+            let space = lorebay_core::create_space_for_agent(&state.library, &caller, input).await?;
+            let session_start = lorebay_auth::get_session_start(&state, &caller, None, None)
+                .await
+                .map_err(|error| failure(&state, error))?;
+            Ok(json!({"outcome":"done", "space":space, "session_start":session_start}))
+        }.boxed()})).build()
 }

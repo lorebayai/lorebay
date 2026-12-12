@@ -399,7 +399,11 @@ async fn run_person_removal(
             super::tenant_deletion::AgentTenantEnding::Retain(
                 super::agent_ending::AgentEnding::new(
                     now,
-                    "removed",
+                    if context.target_id_str == context.library_caller.person_id() {
+                        "left"
+                    } else {
+                        "removed"
+                    },
                     Some(require_stored_id(context.library_caller.person_id())?),
                 ),
             ),

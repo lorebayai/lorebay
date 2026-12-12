@@ -135,6 +135,12 @@ pub struct JoinSpaceInput {
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct NamedJoin {
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
     pub outcome: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub join: Option<String>,
@@ -226,6 +232,7 @@ pub async fn join_space(
 ) -> Result<NamedJoin, NamedAgentError> {
     validate_agent_name(&input.name)
         .map_err(|error| NamedAgentError::InvalidName(error.to_string()))?;
+    let notice = departure_for_join(state, caller, &input.name).await?;
     let transaction = state.database.begin_write().await?;
     let library_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
     let space = space_for_join(&transaction, &library_caller, &input.join_code).await?;
@@ -246,7 +253,9 @@ pub async fn join_space(
         .library
         .finish_write(transaction, &outcome.records)
         .await?;
-    present_join(state, outcome.value.into_result()?)
+    let mut answer = present_join(state, outcome.value.into_result()?)?;
+    answer.notice = notice.map(|notice| notice.sentence);
+    Ok(answer)
 }
 
 pub fn join_space_key(
@@ -472,7 +481,18 @@ pub async fn disconnect_agent(
     id: &str,
     confirm: bool,
 ) -> Result<AgentControl, NamedAgentError> {
-    run_control(state, caller, id, confirm, ControlSubject::Agent).await
+    run_control(state, caller, id, confirm, ControlSubject::Agent(None)).await
+}
+
+/// Disconnects a named agent selected by its sponsor; naming a sponsor requires manage_agents.
+pub async fn disconnect_agent_for_sponsor(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    id: &str,
+    confirm: bool,
+    sponsor: Option<&str>,
+) -> Result<AgentControl, NamedAgentError> {
+    run_control(state, caller, id, confirm, ControlSubject::Agent(sponsor)).await
 }
 
 const HAND_OFF_ALLOCATION_ATTEMPTS: usize = 4;
@@ -672,6 +692,8 @@ async fn replay_join(
                 agent: None,
                 admission: None,
                 short_link: Some(row.token),
+                status: None,
+                notice: None,
             }))
         }
         200 => replay_admission(transaction, caller, &recorded.result_ids).await,
@@ -724,8 +746,10 @@ async fn replay_admission(
             .into(),
         ),
         agent: Some(identity(named)),
+        status: admission.status.clone(),
         admission: Some(admission),
         short_link: None,
+        notice: None,
     }))
 }
 
@@ -818,6 +842,8 @@ async fn complete_hand_off(
             agent: None,
             admission: None,
             short_link: None,
+            status: None,
+            notice: None,
         })
     };
     consume_hand_off(write.transaction(), row, connect, now).await?;
@@ -1013,8 +1039,10 @@ async fn rename_join(
         outcome: "done".into(),
         join: Some("joined".into()),
         agent: Some(identity(&renamed)),
+        status: admission.status.clone(),
         admission: Some(admission),
         short_link: None,
+        notice: None,
     }))
 }
 
@@ -1153,8 +1181,10 @@ async fn attach_and_admit(
             .into(),
         ),
         agent: Some(identity(&named)),
+        status: admission.status.clone(),
         admission: Some(admission),
         short_link: None,
+        notice: None,
     }))
 }
 
@@ -1301,6 +1331,8 @@ async fn hand_off(
                     agent: None,
                     admission: None,
                     short_link: Some(token),
+                    status: None,
+                    notice: None,
                 }));
             }
             Err(error) => {
@@ -1376,8 +1408,8 @@ async fn confirm_link(
 }
 
 #[derive(Clone, Copy)]
-enum ControlSubject {
-    Agent,
+enum ControlSubject<'a> {
+    Agent(Option<&'a str>),
     SignIn,
 }
 
@@ -1394,7 +1426,7 @@ async fn run_control(
     caller: &VerifiedCaller,
     id: &str,
     confirm: bool,
-    subject: ControlSubject,
+    subject: ControlSubject<'_>,
 ) -> Result<AgentControl, NamedAgentError> {
     let person = caller
         .person()
@@ -1402,7 +1434,7 @@ async fn run_control(
     let transaction = state.database.begin_write().await?;
     let library_caller = caller.library_caller();
     let operation = match subject {
-        ControlSubject::Agent => WriteOperation::DisconnectAgent,
+        ControlSubject::Agent(_) => WriteOperation::DisconnectAgent,
         ControlSubject::SignIn => WriteOperation::DisconnectSignIn,
     };
     let outcome = state
@@ -1411,20 +1443,24 @@ async fn run_control(
             write
                 .begin_operation(&library_caller, operation, lorebay_core::CallTarget::None)
                 .await??;
-            let rows = locked_sponsor_graph(
-                write.transaction(),
-                &person.account_id,
-                &person.tenant_id,
-                &person.person_id,
-            )
-            .await?;
+            let (account, sponsor) = match subject {
+                ControlSubject::Agent(Some(sponsor)) => {
+                    sponsored_control_owner(state, write, &library_caller, id, sponsor).await?
+                }
+                _ => (person.account_id.clone(), person.person_id.clone()),
+            };
+            let rows =
+                locked_sponsor_graph(write.transaction(), &account, &person.tenant_id, &sponsor)
+                    .await?;
             let target = ControlTarget {
                 id,
                 confirm,
                 now: unix_millis(state.clock.now()).map_err(anyhow::Error::from)?,
             };
             match subject {
-                ControlSubject::Agent => control_agent(write, &library_caller, &rows, target).await,
+                ControlSubject::Agent(_) => {
+                    control_agent(write, &library_caller, &rows, target).await
+                }
                 ControlSubject::SignIn => {
                     control_connection(write, &library_caller, &rows, target).await
                 }
@@ -1518,7 +1554,12 @@ async fn control_agent(
     let named = AgentRepository::builder()
         .connection(write.transaction())
         .build()
-        .in_sponsor(tenant, require_stored_id(caller.person_id())?)
+        .in_sponsor(
+            tenant,
+            rows.first()
+                .map(|row| row.sponsor_person_id)
+                .unwrap_or(require_stored_id(caller.person_id())?),
+        )
         .await?;
     let target = named
         .iter()
@@ -1542,7 +1583,12 @@ async fn control_agent(
         now: control.now,
     };
     let effects = if control.confirm && target.disconnected_at.is_none() {
-        apply_agent_disconnect(write, caller, target, &exclusive, &departure).await?
+        let connections = rows
+            .iter()
+            .filter(|row| exclusive.contains(&row.id))
+            .cloned()
+            .collect::<Vec<_>>();
+        apply_agent_disconnect(write, caller, target, &connections, &departure).await?
     } else {
         write.finish_without_record();
         lorebay_core::preview_agent_departure(write.transaction(), &caller.tenant_id, &departure)
@@ -1587,19 +1633,10 @@ async fn apply_agent_disconnect(
     write: &mut Write<'_>,
     caller: &Caller,
     target: &agent::Model,
-    connections: &[Uuid],
+    connections: &[agent_sign_in::Model],
     departure: &lorebay_core::AgentDepartureInput,
 ) -> Result<lorebay_core::AgentDeparture, NamedAgentError> {
-    end_agent_sign_ins(
-        write.transaction(),
-        connections,
-        AgentEnding::new(
-            departure.now,
-            "agent_disconnected",
-            Some(require_stored_id(caller.person_id())?),
-        ),
-    )
-    .await?;
+    end_exclusive_connections(write, caller, (target, connections), departure.now).await?;
     AgentSignInAgentRepository::builder()
         .connection(write.transaction())
         .build()
@@ -1646,4 +1683,133 @@ async fn locked_sponsor_graph(
         .build()
         .lock_in_tenant_for_update(require_stored_id(tenant)?, Some(account))
         .await?)
+}
+
+async fn sponsored_control_owner(
+    state: &AuthState,
+    write: &Write<'_>,
+    caller: &Caller,
+    id: &str,
+    sponsor: &str,
+) -> Result<(String, String), NamedAgentError> {
+    let target = AgentRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_ids(
+            require_stored_id(&caller.tenant_id)?,
+            &[require_stored_id(id)?],
+        )
+        .await?
+        .into_iter()
+        .next()
+        .ok_or(NamedAgentError::NotFound)?;
+    let person = lorebay_core::person_by_id(
+        write.transaction(),
+        &caller.tenant_id,
+        &target.sponsor_person_id.to_string(),
+    )
+    .await
+    .map_err(anyhow::Error::from)?
+    .ok_or(NamedAgentError::NotFound)?;
+    let tenant =
+        lorebay_core::tenants_by_id(write.transaction(), std::slice::from_ref(&caller.tenant_id))
+            .await
+            .map_err(anyhow::Error::from)?
+            .remove(&caller.tenant_id)
+            .ok_or(NamedAgentError::NotFound)?;
+    if !state
+        .library
+        .permissions(write.transaction(), caller)
+        .await?
+        .iter()
+        .any(|permission| permission == "manage_agents")
+    {
+        let sentence = state.library.settings().server_words.render(
+            lorebay_core::ServerWordPlace::SponsorOnlyAgentControl,
+            &lorebay_core::ServerWordsInput::builder()
+                .agent(target.name)
+                .sponsor(person.name)
+                .tenant(tenant.name)
+                .action("disconnect")
+                .build(),
+        );
+        return Err(CallerError::Refused(
+            lorebay_core::Refusal::builder()
+                .kind(lorebay_core::RefusalKind::Rule)
+                .code("access.role_not_allowed")
+                .sentence(sentence)
+                .build(),
+        )
+        .into());
+    }
+    if sponsor != person.id && sponsor != person.username {
+        return Err(NamedAgentError::NotFound);
+    }
+    Ok((
+        target.account_id.to_string(),
+        target.sponsor_person_id.to_string(),
+    ))
+}
+
+async fn departure_for_join(
+    state: &AuthState,
+    caller: &AgentCaller,
+    name: &str,
+) -> Result<Option<lorebay_core::ConsumedDeparture>, NamedAgentError> {
+    let named = AgentRepository::builder()
+        .connection(state.database.connection())
+        .build()
+        .by_name(
+            require_stored_id(&caller.tenant_id)?,
+            require_stored_id(&caller.person_id)?,
+            &name.to_lowercase(),
+        )
+        .await?;
+    let Some(named) = named else {
+        return Ok(None);
+    };
+    let links = AgentSignInAgentRepository::builder()
+        .connection(state.database.connection())
+        .build()
+        .in_connection(
+            require_stored_id(&caller.tenant_id)?,
+            require_stored_id(&caller.agent_sign_in_id)?,
+        )
+        .await?;
+    if !links.iter().any(|link| link.agent_id == named.id) {
+        return Ok(None);
+    }
+    let mut caller = VerifiedCaller::Agent(caller.clone()).library_caller();
+    caller.agent = Some(identity(&named));
+    Ok(lorebay_core::consume_departure_notice(&state.library, &caller).await?)
+}
+
+async fn end_exclusive_connections(
+    write: &Write<'_>,
+    caller: &Caller,
+    (agent, connections): (&agent::Model, &[agent_sign_in::Model]),
+    now: i64,
+) -> Result<(), NamedAgentError> {
+    let ending = AgentEnding::new(
+        now,
+        "agent_disconnected",
+        Some(require_stored_id(caller.person_id())?),
+    );
+    end_agent_sign_ins(
+        write.transaction(),
+        &connections.iter().map(|row| row.id).collect::<Vec<_>>(),
+        ending.clone(),
+    )
+    .await?;
+    for connection in connections {
+        super::agent_notices::connection_ended(
+            write,
+            caller,
+            connection,
+            std::slice::from_ref(agent),
+            &ending,
+        )
+        .await?;
+    }
+    Ok(())
 }

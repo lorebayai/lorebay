@@ -446,7 +446,7 @@ impl Server {
             let prompt = self
                 .internal_json(
                     Method::GET,
-                    &format!("{path}/join-prompt"),
+                    &format!("{path}/join-prompt?tool=other"),
                     Value::Null,
                     bearer,
                 )

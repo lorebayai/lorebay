@@ -33,6 +33,7 @@ pub(crate) struct VerifierParts {
     pub clock: Arc<dyn Clock>,
     pub identity: Arc<Identity>,
     pub agent_timers: crate::AgentSignInTimers,
+    pub server_words: lorebay_core::ServerWords,
 }
 
 impl VerifierParts {
@@ -51,6 +52,7 @@ impl VerifierParts {
                     .get::<crate::AgentSignInTimers>()
                     .context("missing AgentSignInTimers")?,
             )
+            .server_words(parts.get::<lorebay_core::ServerWords>().unwrap_or_default())
             .build())
     }
 }
@@ -124,6 +126,9 @@ pub fn caller_resolver(parts: &Parts, surface: Surface) -> Result<Arc<dyn Caller
 
 pub(crate) fn map_verification_refusal<T>(error: impl Into<LoginError>) -> Result<Option<T>> {
     match error.into() {
+        LoginError::AgentSponsorDeparted(sentence) => {
+            Err(CallerError::AgentSponsorDeparted(sentence).into())
+        }
         LoginError::AgentSignInEnded { reason } => {
             Err(CallerError::AgentSignInEnded { reason }.into())
         }

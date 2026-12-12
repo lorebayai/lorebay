@@ -219,21 +219,7 @@ impl McpServer {
             .collect::<Vec<_>>()
             .join("\n");
         let arrived = serde_json::json!({"items":arrivals});
-        if let Some(content) = result
-            .structured_content
-            .as_mut()
-            .and_then(Value::as_object_mut)
-        {
-            content.insert("arrived".to_owned(), arrived.clone());
-        }
-        if let Some(ContentBlock::Text(text)) = result.content.first_mut()
-            && let Ok(Value::Object(mut object)) = serde_json::from_str::<Value>(&text.text)
-        {
-            object.insert("arrived".to_owned(), arrived);
-            text.text = serde_json::to_string(&object).map_err(|_| {
-                ErrorData::internal_error("Cannot serialize request arrivals", None)
-            })?;
-        }
+        attach_field(&mut result, "arrived", arrived);
         result
             .content
             .push(ContentBlock::text(format!("Arrived\n{words}")));
@@ -250,17 +236,57 @@ impl McpServer {
         let session = selector(request.arguments.as_ref(), "session_id")?;
         lorebay_core::validate_agent_session_key(session)
             .map_err(|error| ToolError::from_host(request.name.as_ref(), &error.into()))?;
-        if !matches!(request.name.as_ref(), "join_space" | "get_session_start") {
+        if caller.is_agent() {
             let selected = self
                 .state
                 .select_agent(caller, agent, session)
                 .await
                 .map_err(|error| ToolError::from_host(request.name.as_ref(), &error))?;
-            selected
-                .agent()
-                .map_err(|error| ToolError::from_host(request.name.as_ref(), &error.into()))?;
+            if !matches!(request.name.as_ref(), "join_space" | "get_session_start") {
+                selected
+                    .agent()
+                    .map_err(|error| ToolError::from_host(request.name.as_ref(), &error.into()))?;
+            }
             *caller = selected;
         }
+        let notice = lorebay_core::consume_departure_notice(&self.state, caller)
+            .await
+            .map_err(|error| ToolError::from_host(request.name.as_ref(), &error))?;
+        let origin = match &tool.handler {
+            ToolHandler::Core(_) => crate::ToolOrigin::Core,
+            ToolHandler::Host(tool) => tool.origin,
+        };
+        if origin == crate::ToolOrigin::Core
+            && let Some(ref notice) = notice
+        {
+            return Err(ToolError::from_host(
+                request.name.as_ref(),
+                &lorebay_core::CallerError::Refused(
+                    lorebay_core::Refusal::builder()
+                        .kind(lorebay_core::RefusalKind::Rule)
+                        .code(notice.code)
+                        .sentence(notice.sentence.clone())
+                        .build(),
+                )
+                .into(),
+            ));
+        }
+        let result = self.run_selected(tool, caller, request).await;
+        match (result, notice) {
+            (Ok(result), Some(notice)) => Ok(with_departure_notice(result, notice.sentence)),
+            (Err(error), Some(notice)) => {
+                Ok(with_departure_notice(error.into_result(), notice.sentence))
+            }
+            (result, None) => result,
+        }
+    }
+
+    async fn run_selected(
+        &self,
+        tool: &RegisteredTool,
+        caller: &Caller,
+        request: CallToolRequestParams,
+    ) -> Result<CallToolResult, ToolError> {
         match &tool.handler {
             ToolHandler::Core(name) => {
                 if request.arguments.is_none()
@@ -286,6 +312,31 @@ impl McpServer {
                     .map(CallToolResult::structured)
                     .map_err(|error| ToolError::from_host(&host.name, &error))
             }
+        }
+    }
+}
+
+fn with_departure_notice(mut result: CallToolResult, notice: String) -> CallToolResult {
+    attach_field(&mut result, "notice", serde_json::json!(notice));
+    result.content.insert(0, ContentBlock::text(notice));
+    result
+}
+
+fn attach_field(result: &mut CallToolResult, key: &str, value: Value) {
+    if let Some(content) = result
+        .structured_content
+        .as_mut()
+        .and_then(Value::as_object_mut)
+    {
+        content.insert(key.into(), value.clone());
+    }
+    for block in &mut result.content {
+        if let ContentBlock::Text(text) = block
+            && let Ok(Value::Object(mut object)) = serde_json::from_str::<Value>(&text.text)
+        {
+            object.insert(key.into(), value.clone());
+            text.text = Value::Object(object).to_string();
+            break;
         }
     }
 }

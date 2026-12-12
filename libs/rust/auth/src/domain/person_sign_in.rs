@@ -69,6 +69,8 @@ pub(crate) enum LoginError {
     AccountDeleted,
     #[error("This tool connection ended: {reason}. Connect the tool again.")]
     AgentSignInEnded { reason: String },
+    #[error("{0}")]
+    AgentSponsorDeparted(String),
     #[error("{}", format_cli_sign_in_ended(device, *reason, host))]
     CliSignInEnded {
         device: String,
@@ -92,6 +94,7 @@ pub(crate) enum LoginError {
 impl From<AccessError> for LoginError {
     fn from(error: AccessError) -> Self {
         match error {
+            AccessError::AgentSponsorDeparted(sentence) => Self::AgentSponsorDeparted(sentence),
             AccessError::AgentEnded(reason) => Self::AgentSignInEnded { reason },
             AccessError::AccountDeleted => Self::AccountDeleted,
             AccessError::Database(error) => Self::Database(error),

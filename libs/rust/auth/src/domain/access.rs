@@ -22,6 +22,8 @@ pub(crate) enum AccessError {
     AccountDeleted,
     #[error("This tool connection ended: {0}. Connect the tool again.")]
     AgentEnded(String),
+    #[error("{0}")]
+    AgentSponsorDeparted(String),
     #[error(transparent)]
     Database(#[from] DbErr),
     #[error(transparent)]
@@ -167,6 +169,7 @@ pub(crate) async fn verify_agent(
     claims: Claims,
     clock: &dyn Clock,
     timers: &crate::AgentSignInTimers,
+    words: &lorebay_core::ServerWords,
 ) -> Result<AgentCaller, AccessError> {
     if claims.kind != TokenKind::AgentSignIn {
         return Err(AccessError::Unauthorized);
@@ -196,6 +199,9 @@ pub(crate) async fn verify_agent(
         .ok_or(AccessError::Unauthorized)?;
     let now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
     if let Some(reason) = sign_in.end_reason.clone() {
+        if matches!(reason.as_str(), "removed" | "left") {
+            return Err(departed_sponsor(&transaction, &sign_in, &reason, words).await?);
+        }
         return Err(AccessError::AgentEnded(reason));
     }
     if wire_time(sign_in.refresh_expires_at) <= now {
@@ -208,7 +214,7 @@ pub(crate) async fn verify_agent(
         .await?;
     refuse_deleted_account(&transaction, sign_in.account_id).await?;
     if !account_has_active_person(&transaction, sign_in.account_id, sign_in.tenant_id).await? {
-        return Err(AccessError::Unauthorized);
+        return Err(departed_sponsor(&transaction, &sign_in, "removed", words).await?);
     }
     let kind = tenant_kind(&transaction, &tenant_id).await?;
     let (person, org_role) =
@@ -365,4 +371,70 @@ pub(super) async fn account_has_active_person(
         return Ok(false);
     };
     person_matches_identity(connection, &link.person_id.to_string(), None).await
+}
+
+async fn departed_sponsor(
+    transaction: &DatabaseTransaction,
+    sign_in: &crate::entity::agent_sign_in::Model,
+    reason: &str,
+    words: &lorebay_core::ServerWords,
+) -> Result<AccessError, AccessError> {
+    let tenant = tenants_by_id(transaction, &[sign_in.tenant_id.to_string()])
+        .await?
+        .remove(&sign_in.tenant_id.to_string())
+        .ok_or(AccessError::Unauthorized)?;
+    let sponsor = person_by_id(
+        transaction,
+        &sign_in.tenant_id.to_string(),
+        &sign_in.sponsor_person_id.to_string(),
+    )
+    .await?
+    .ok_or(AccessError::Unauthorized)?;
+    let links = crate::repository::agent_sign_in_agent::AgentSignInAgentRepository::builder()
+        .connection(transaction)
+        .build()
+        .history_in_connection(sign_in.tenant_id, sign_in.id)
+        .await?;
+    let agents = crate::repository::agent::AgentRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(
+            sign_in.tenant_id,
+            &links
+                .into_iter()
+                .map(|link| link.agent_id)
+                .collect::<Vec<_>>(),
+        )
+        .await?;
+    let mut names = agents
+        .into_iter()
+        .map(|agent| agent.name)
+        .collect::<Vec<_>>();
+    names.sort();
+    let subject = match names.as_slice() {
+        [] => "This tool".into(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    };
+    let action = if reason == "left" || sponsor.left {
+        "left"
+    } else {
+        "was removed from"
+    };
+    let bring_back = words.render(
+        lorebay_core::ServerWordPlace::DepartedSponsorBringBack,
+        &lorebay_core::ServerWordsInput::builder()
+            .sponsor(&sponsor.name)
+            .tenant(&tenant.name)
+            .build(),
+    );
+    let tail = if bring_back.is_empty() {
+        String::new()
+    } else {
+        format!(" {bring_back}")
+    };
+    Ok(AccessError::AgentSponsorDeparted(format!(
+        "{} {action} {}. {subject} can't work there now;{tail}",
+        sponsor.name, tenant.name
+    )))
 }

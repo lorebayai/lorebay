@@ -644,7 +644,13 @@ async fn join_refuses_dot_segment_names_after_authorization() {
     let person = server.tokens().await;
     let space = create_space(&server, &person, "Team", "Named work").await;
     let root = namespace_space_path(space["id"].as_str().unwrap());
-    let prompt = list_page(&server, &person, &format!("{root}/join-prompt"), &[]).await;
+    let prompt = list_page(
+        &server,
+        &person,
+        &format!("{root}/join-prompt?tool=other"),
+        &[],
+    )
+    .await;
     for name in [".", ".."] {
         let client = server.register_client(name).await;
         let code = server.approve_code(&client).await;

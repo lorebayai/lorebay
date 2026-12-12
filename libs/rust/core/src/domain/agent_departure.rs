@@ -96,16 +96,7 @@ pub async fn end_agent_work(
         .build()
         .withdraw(&requests, actor, input.now, &input.cause)
         .await?;
-    if input.membership == AgentMembershipEffect::Remove {
-        MemberRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .end_agents(
-                &rows.members.iter().map(|row| row.id).collect::<Vec<_>>(),
-                input.now,
-            )
-            .await?;
-    }
+    end_memberships(write, tenant, input, &rows.members).await?;
     Ok(counts)
 }
 
@@ -183,6 +174,35 @@ pub async fn remove_agent(
     agent: &str,
     confirm: bool,
 ) -> Result<AgentRemoval, AgentMembershipError> {
+    remove_agent_for_sponsor(
+        state,
+        caller,
+        space,
+        RemoveAgentInput::builder()
+            .agent(agent)
+            .confirm(confirm)
+            .build(),
+    )
+    .await
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct RemoveAgentInput {
+    pub agent: String,
+    #[builder(default = None)]
+    pub sponsor: Option<String>,
+    pub confirm: bool,
+}
+
+pub async fn remove_agent_for_sponsor(
+    state: &crate::LibraryState,
+    caller: &Caller,
+    space: &str,
+    input: RemoveAgentInput,
+) -> Result<AgentRemoval, AgentMembershipError> {
+    let agent = input.agent.as_str();
+    let confirm = input.confirm;
     state
         .run_write(async |write| {
             write
@@ -193,10 +213,12 @@ pub async fn remove_agent(
                 )
                 .await??;
             caller.person()?;
-            let (space, member) = locked_removal_target(write, caller, space, agent).await?;
+            let (space, member) =
+                locked_removal_target(write, caller, space, agent, input.sponsor.as_deref())
+                    .await?;
             let input = AgentDepartureInput {
                 agent_id: agent.into(),
-                space_id: Some(space.space.id.to_string()),
+                space_id: Some(space.id.clone()),
                 cause: "agent_removed".into(),
                 membership: AgentMembershipEffect::Remove,
                 actor_id: Some(caller.person_id.clone()),
@@ -210,7 +232,7 @@ pub async fn remove_agent(
                     vec![object_refs(
                         "agent",
                         require_stored_id(agent)?,
-                        Some(space.space.id),
+                        Some(require_stored_id(&space.id)?),
                     )],
                     BTreeMap::from([
                         ("cause".into(), serde_json::json!(input.cause)),
@@ -231,7 +253,7 @@ pub async fn remove_agent(
                     id: agent.into(),
                     name: member.agent_name.ok_or(AgentMembershipError::NotFound)?,
                 },
-                space: space.into(),
+                space,
                 effects,
             })
         })
@@ -469,7 +491,11 @@ async fn locked_removal_target(
     caller: &Caller,
     space: &str,
     agent: &str,
-) -> Result<(super::space_access::AuthorizedSpace, member::Model), AgentMembershipError> {
+    sponsor: Option<&str>,
+) -> Result<(super::SpaceIdentity, member::Model), AgentMembershipError> {
+    if let Some(sponsor) = sponsor {
+        return locked_sponsored_removal(write, caller, space, agent, sponsor).await;
+    }
     let discovered = super::space_access::check_space(
         write.access(),
         caller,
@@ -509,5 +535,110 @@ async fn locked_removal_target(
     {
         return Err(crate::SpaceAccessError::PermissionRequired.into());
     }
-    Ok((authorized, member))
+    Ok((authorized.into(), member))
+}
+
+async fn locked_sponsored_removal(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &str,
+    agent: &str,
+    sponsor: &str,
+) -> Result<(super::SpaceIdentity, member::Model), AgentMembershipError> {
+    let (space, _) = super::space_access::tenant_space(write.transaction(), caller, space).await?;
+    SpaceRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .lock_by_id(&space.id.to_string())
+        .await?
+        .ok_or(AgentMembershipError::NotFound)?;
+    let repo = MemberRepository::builder()
+        .connection(write.transaction())
+        .build();
+    repo.lock_space(&space.id.to_string()).await?;
+    let member = repo
+        .by_agent(space.id, require_stored_id(agent)?)
+        .await?
+        .ok_or(AgentMembershipError::NotFound)?;
+    let person = crate::person_by_id(
+        write.transaction(),
+        &caller.tenant_id,
+        &member.account_id.to_string(),
+    )
+    .await
+    .map_err(anyhow::Error::from)?
+    .ok_or(AgentMembershipError::NotFound)?;
+    if !write
+        .state()
+        .permissions(write.transaction(), caller)
+        .await?
+        .iter()
+        .any(|permission| permission == "manage_agents")
+    {
+        let sentence = write.state().settings().server_words.render(
+            crate::ServerWordPlace::SponsorOnlyAgentControl,
+            &crate::ServerWordsInput::builder()
+                .agent(member.agent_name.clone().unwrap_or_default())
+                .sponsor(person.name)
+                .tenant(&caller.tenant_id)
+                .space(Some(space.name.clone()))
+                .action("remove")
+                .build(),
+        );
+        return Err(crate::CallerError::Refused(
+            crate::Refusal::builder()
+                .kind(crate::RefusalKind::Rule)
+                .code("access.role_not_allowed")
+                .sentence(sentence)
+                .build(),
+        )
+        .into());
+    }
+    if sponsor != person.id && sponsor != person.username {
+        return Err(AgentMembershipError::NotFound);
+    }
+    Ok((
+        super::spaces::space_identity(write.transaction(), &space.id.to_string()).await?,
+        member,
+    ))
+}
+
+async fn end_memberships(
+    write: &Write<'_>,
+    tenant: &str,
+    input: &AgentDepartureInput,
+    members: &[member::Model],
+) -> Result<(), AgentMembershipError> {
+    if input.membership == AgentMembershipEffect::Remove {
+        let actor_name = if let Some(actor) = input.actor_id.as_deref() {
+            crate::person_by_id(write.transaction(), tenant, actor)
+                .await
+                .map_err(anyhow::Error::from)?
+                .map(|person| person.name)
+        } else {
+            None
+        };
+        MemberRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .end_agents_with_cause(
+                &members.iter().map(|row| row.id).collect::<Vec<_>>(),
+                input,
+                actor_name,
+            )
+            .await?;
+        if matches!(
+            input.cause.as_str(),
+            "agent_removed" | "sponsor_left" | "sponsor_removed"
+        ) {
+            super::agent_departure_notice::remember_departure(
+                write.transaction(),
+                tenant,
+                input,
+                &members,
+            )
+            .await?;
+        }
+    }
+    Ok(())
 }

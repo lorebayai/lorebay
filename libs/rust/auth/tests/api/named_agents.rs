@@ -59,7 +59,7 @@ async fn named_agents_join_through_confirmed_connections_and_keep_history() -> R
             zero["next_step"]
                 .as_str()
                 .context("zero-agent next step")?
-                .contains("join_space")
+                .contains("join prompt")
         );
         let limited = harness.with_entitlements(&auth, Arc::new(JoinLimit))?;
         let refused = join(
@@ -268,8 +268,10 @@ impl CallerPolicy for TaskReadPolicy {
         call: &'a CallContext<'a>,
     ) -> BoxFuture<'a, Result<Allowance>> {
         Box::pin(async move {
-            if call.operation == CallOperation::Read("list_spaces")
-                && self.hold_list_spaces.swap(false, Ordering::SeqCst)
+            if matches!(
+                call.operation,
+                CallOperation::Read("list_spaces" | "get_session_start")
+            ) && self.hold_list_spaces.swap(false, Ordering::SeqCst)
             {
                 self.entered_list_spaces.notify_one();
                 self.resume_list_spaces.notified().await;
@@ -1326,7 +1328,11 @@ async fn space_join_waits_for_lead_and_host_without_granting_pending_access() ->
             .as_str()
             .context("join request")?;
         let starting = start(&auth, token(&tool)?, "").await?;
-        assert_eq!(starting["status"], "pending");
+        assert_eq!(
+            starting["status"],
+            "Alpha waits for an owner or admin of Team to OK it."
+        );
+        assert_eq!(pending["status"], starting["status"]);
         assert!(starting.get("work").is_none());
         let inbox = list_waiting_requests(
             &auth.library,
@@ -2164,12 +2170,40 @@ async fn shared_only_and_no_space(
     lorebay_core::remove_agent(&auth.library, &owner, &prompt.space.id, alpha, true).await?;
     let starting = start(auth, token(second)?, "").await?;
     assert_eq!(starting["agent"]["id"], alpha);
+    assert!(
+        starting["notice"]
+            .as_str()
+            .context("first allowed departure notice")?
+            .contains("disconnected Alpha")
+    );
+    assert!(
+        start(auth, token(second)?, "")
+            .await?
+            .get("notice")
+            .is_none()
+    );
+    let selected = verified(auth, token(second)?).await?.library_caller();
+    let selected = auth.library.select_agent(&selected, None, None).await?;
+    assert!(matches!(
+        lorebay_core::list_spaces(
+            &auth.library,
+            &selected,
+            PageOptions::builder()
+                .page_size(25_u64)
+                .cursor(None)
+                .build()
+        )
+        .await,
+        Err(lorebay_core::SpaceError::Caller(
+            lorebay_core::CallerError::AgentNoSpace(_)
+        ))
+    ));
     assert_eq!(starting["waiting_count"], 0);
     assert!(
         starting["next_step"]
             .as_str()
             .context("no-space next step")?
-            .contains("Join a space")
+            .contains("join prompt")
     );
     assert!(starting.get("work").is_none());
     Ok(())
@@ -3082,7 +3116,11 @@ async fn lead_approval_departure(
         StatusCode::FORBIDDEN,
     )
     .await?;
-    assert_sponsor_not_member(&refused)?;
+    assert_eq!(refused["code"], "space.sponsor_not_member");
+    assert_eq!(refused["exit_code"], 1);
+    let detail = refused["detail"].as_str().context("sponsor recovery")?;
+    assert!(detail.contains("was removed from Team"), "{detail}");
+    assert!(detail.contains("add them back"), "{detail}");
     assert_eq!(start(auth, token(&tool)?, "").await?["agent"]["id"], id);
     assert!(sponsor.person_id != owner.person_id);
     Ok(())

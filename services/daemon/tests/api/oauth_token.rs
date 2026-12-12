@@ -142,7 +142,7 @@ async fn join_rejects_an_overlong_name_after_zero_agent_exchange() {
         &server,
         &person,
         &format!(
-            "{}/join-prompt",
+            "{}/join-prompt?tool=other",
             namespace_space_path(space["id"].as_str().unwrap())
         ),
         &[],

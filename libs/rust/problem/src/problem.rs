@@ -46,6 +46,8 @@ pub struct Problem {
     pub errors: Vec<InvalidField>,
     #[builder(default = None)]
     pub retry_after: Option<Duration>,
+    #[builder(default = None)]
+    pub suggestion: Option<Box<str>>,
 }
 
 /// The JSON body of a problem response.
@@ -64,6 +66,9 @@ pub struct ProblemDocument {
     #[builder(default = None)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<u8>,
+    #[builder(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggestion: Option<Box<str>>,
 }
 
 /// The JSON members for one invalid input field.
@@ -84,6 +89,7 @@ impl Problem {
             status: self.code.status,
             code: self.code.code.into(),
             detail: self.detail.clone(),
+            suggestion: self.suggestion.clone(),
             errors: self
                 .errors
                 .iter()

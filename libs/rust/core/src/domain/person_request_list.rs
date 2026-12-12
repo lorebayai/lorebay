@@ -369,6 +369,7 @@ impl RequestProjection<'_> {
             })
             .collect();
         join.then(|| crate::AgentAdmission {
+            status: None,
             agent_id: row
                 .requester_agent_id
                 .map(|id| id.to_string())

@@ -24,7 +24,7 @@ pub enum SpaceAccessError {
     AgentDeclined { agent: String, space: String },
     #[error("{agent} was removed from {space}. Join again with its current code.")]
     AgentDisconnected { agent: String, space: String },
-    #[error("{agent} waits for {waiting_on} to approve joining {space}.")]
+    #[error("{agent} waits for an owner or admin of {space} to OK it.")]
     AgentJoinWaiting {
         agent: String,
         space: String,
@@ -40,6 +40,8 @@ pub enum SpaceAccessError {
     NotFound,
     #[error("The space role does not allow this operation")]
     PermissionRequired,
+    #[error("{0}")]
+    SponsorRemoved(String),
     #[error(transparent)]
     Tenant(#[from] TenantError),
 }
@@ -54,6 +56,7 @@ impl SpaceAccessError {
             Self::Database(_) | Self::Internal(_) => "server.internal",
             Self::NotFound => "space.not_found",
             Self::PermissionRequired => "access.role_not_allowed",
+            Self::SponsorRemoved(_) => "space.sponsor_removed",
             Self::Tenant(error) => error.code(),
         }
     }
@@ -140,39 +143,64 @@ pub async fn read_namespace(
 ) -> Result<Namespace, TenantError> {
     state
         .run_read(caller, "get_namespace", CallTarget::None, async |handle| {
-            let transaction = handle.transaction();
-            let tenant = resolve_tenant_slug(transaction, slug).await?;
-            if tenant.id != caller.tenant_id {
-                return Err(TenantError::NotFound);
-            }
-            person_by_id(transaction, &tenant.id, caller.person_id())
-                .await?
-                .filter(|person| person.removed_at.is_none())
-                .ok_or(TenantError::NotFound)?;
-            if caller.tenant_kind == TenantKind::Org && caller.org_role.is_none() {
-                return Err(anyhow::anyhow!("missing org role").into());
-            }
-            let permissions = state.permissions(transaction, caller).await?;
-            let address = format!(
-                "{}/{}",
-                state.settings().web_base.trim_end_matches('/'),
-                tenant.slug
-            );
-            Ok(Namespace::builder()
-                .id(tenant.id)
-                .slug(tenant.slug)
-                .name(tenant.name)
-                .kind(caller.tenant_kind)
-                .address(address)
-                .role(if caller.tenant_kind == TenantKind::Org {
-                    caller.org_role
-                } else {
-                    None
-                })
-                .permissions(permissions)
-                .build())
+            namespace_at(state, caller, slug, handle).await
         })
         .await
+}
+
+/// Resolves transport routing context without performing the client-facing namespace read.
+pub async fn resolve_caller_namespace(
+    state: &LibraryState,
+    caller: &Caller,
+    slug: &str,
+) -> Result<Namespace, TenantError> {
+    state
+        .run_read(
+            caller,
+            "resolve_caller_namespace",
+            CallTarget::None,
+            async |handle| namespace_at(state, caller, slug, handle).await,
+        )
+        .await
+}
+
+async fn namespace_at(
+    state: &LibraryState,
+    caller: &Caller,
+    slug: &str,
+    handle: OperationHandle<'_>,
+) -> Result<Namespace, TenantError> {
+    let transaction = handle.transaction();
+    let tenant = resolve_tenant_slug(transaction, slug).await?;
+    if tenant.id != caller.tenant_id {
+        return Err(TenantError::NotFound);
+    }
+    person_by_id(transaction, &tenant.id, caller.person_id())
+        .await?
+        .filter(|person| person.removed_at.is_none())
+        .ok_or(TenantError::NotFound)?;
+    if caller.tenant_kind == TenantKind::Org && caller.org_role.is_none() {
+        return Err(anyhow::anyhow!("missing org role").into());
+    }
+    let permissions = state.permissions(transaction, caller).await?;
+    let address = format!(
+        "{}/{}",
+        state.settings().web_base.trim_end_matches('/'),
+        tenant.slug
+    );
+    Ok(Namespace::builder()
+        .id(tenant.id)
+        .slug(tenant.slug)
+        .name(tenant.name)
+        .kind(caller.tenant_kind)
+        .address(address)
+        .role(if caller.tenant_kind == TenantKind::Org {
+            caller.org_role
+        } else {
+            None
+        })
+        .permissions(permissions)
+        .build())
 }
 
 pub async fn resolve_space(
@@ -384,7 +412,17 @@ async fn refuse_membership(
         .clone()
         .ok_or_else(|| DbErr::Type("Missing agent member name".into()))?;
     Err(match member.state.as_str() {
-        "removed" => SpaceAccessError::AgentDisconnected { agent, space },
+        "removed" => {
+            let sponsor = person_by_id(
+                transaction,
+                &caller.tenant_id,
+                &member.account_id.to_string(),
+            )
+            .await?
+            .map(|person| person.name)
+            .unwrap_or_default();
+            super::agent_departure_notice::removed_member_error(member, agent, space, sponsor)
+        }
         "declined" => SpaceAccessError::AgentDeclined { agent, space },
         "pending" => {
             let admission = super::agent_members::read_agent_admission(

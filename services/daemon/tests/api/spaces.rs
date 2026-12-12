@@ -15,6 +15,9 @@ async fn create_space_makes_creator_owner() {
         let expected = json!({"id": space["id"], "slug": slug, "name": name,
             "summary": "Shared research", "role": "owner", "caller_person": "alice", "agent_ok":false,"agent_role":"contributor"});
         assert_eq!(space, expected);
+        if slug == "research" {
+            assert_connect_steps(&server, &person, slug).await;
+        }
         assert_eq!(
             read(&server, &person, space["slug"].as_str().unwrap()).await,
             expected
@@ -373,4 +376,102 @@ async fn assert_invalid_pagination(server: &Server, alice: &Value, bob: &Value) 
         )
         .await;
     }
+}
+
+async fn assert_connect_steps(server: &Server, person: &Value, space: &str) {
+    let path = format!("{}/join-prompt", namespace_space_path(space));
+    for _ in 0..2 {
+        let missing = assert_problem(
+            request(server, person, Method::GET, &path, Value::Null).await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        let tools = [
+            "claude-app",
+            "chatgpt",
+            "claude-code",
+            "codex",
+            "cursor",
+            "copilot-cli",
+            "gemini-cli",
+            "other",
+        ];
+        for tool in tools {
+            assert!(missing["detail"].as_str().unwrap().contains(tool));
+            let answer = list_page(server, person, &path, &[("tool", tool)]).await;
+            let step = answer["connect_step"].as_str().unwrap();
+            assert!(answer["connected_tool"].is_null());
+            let address = answer["mcp_address"].as_str().unwrap();
+            assert!(step.contains(address));
+            if matches!(tool, "claude-app" | "chatgpt") {
+                assert!(step.contains("Lorebay · "));
+                assert!(step.contains("internet over HTTPS"));
+                assert!(!step.contains("skill"));
+            } else if matches!(tool, "claude-code" | "codex") {
+                assert!(step.contains(&format!("v{}", env!("CARGO_PKG_VERSION"))));
+                assert!(step.contains("plugin marketplace add"));
+                assert!(step.contains("lorebay@lorebay"));
+                if tool == "codex" {
+                    assert!(step.contains("[mcp_servers.lorebay]"));
+                    assert!(step.contains("network_access = true"));
+                }
+            } else {
+                assert!(step.contains("skill"));
+                assert!(step.contains("browser"));
+                assert!(step.contains("connected_tool"));
+            }
+        }
+    }
+    assert_live_tools(server, person, &path).await;
+    assert_problem(
+        request(
+            server,
+            person,
+            Method::GET,
+            &format!("{path}?tool=unknown"),
+            Value::Null,
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+}
+
+async fn assert_live_tools(server: &Server, person: &Value, path: &str) {
+    let mut connections = Vec::new();
+    for tool in ["claude-code", "codex"] {
+        let client = server.register_client_with(json!({"client_name":tool,"software_id":tool,"redirect_uris":[crate::helpers::REDIRECT_URI],"token_endpoint_auth_method":"none"})).await;
+        let agent = crate::helpers::authorize_for_client(server, &client, person).await;
+        connections.push(agent.tokens);
+        let connected = list_page(server, person, path, &[("tool", tool)]).await;
+        assert_eq!(connected["connected_tool"], tool);
+        assert!(connected["connect_step"].is_null());
+        if tool == "claude-code" {
+            let named_other = list_page(server, person, path, &[("tool", "codex")]).await;
+            assert!(named_other["connected_tool"].is_null());
+            assert!(
+                named_other["connect_step"]
+                    .as_str()
+                    .unwrap()
+                    .contains("codex plugin")
+            );
+        }
+    }
+    assert_eq!(
+        list_page(server, person, path, &[]).await["connected_tool"],
+        "codex"
+    );
+    list_page(
+        server,
+        &connections[0],
+        &namespace_path("/session-start"),
+        &[],
+    )
+    .await;
+    assert_eq!(
+        list_page(server, person, path, &[]).await["connected_tool"],
+        "claude-code"
+    );
 }

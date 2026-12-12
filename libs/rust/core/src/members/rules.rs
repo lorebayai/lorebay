@@ -195,6 +195,7 @@ pub async fn add_space_member(
                     role: Set(role.as_str().to_owned()),
                     created_at: Set(stored_time(now)?),
                     updated_at: Set(stored_time(now)?),
+                    ..Default::default()
                 })
                 .await?;
             write.record(
@@ -299,7 +300,11 @@ pub async fn remove_space_member(
                 &caller.tenant_id,
                 &changed_person.to_string(),
                 (Some(affected_space), crate::AgentMembershipEffect::Remove),
-                "sponsor_removed",
+                if removing_lead.is_none() {
+                    "sponsor_left"
+                } else {
+                    "sponsor_removed"
+                },
             )
             .await?;
             pass_ineligible_requests(

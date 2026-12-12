@@ -167,7 +167,6 @@ export async function connectTool(
   )) as Metadata;
   const callback = await listenForAnswer();
   try {
-    // TODO(#645): Send the tool's posting declaration when registration preserves it.
     // TODO(#436): Cover consent when the tool has already declared where it posts.
     const { client_id } = (await readJson(
       await fetch(metadata.registration_endpoint, {
@@ -175,6 +174,7 @@ export async function connectTool(
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           client_name: tool,
+          posts: false,
           redirect_uris: [callback.redirect],
           grant_types: ["authorization_code", "refresh_token"],
           response_types: ["code"],

@@ -121,6 +121,9 @@ impl From<Problem> for AuthProblem {
 impl From<AccessError> for AuthProblem {
     fn from(error: AccessError) -> Self {
         match error {
+            AccessError::AgentSponsorDeparted(sentence) => {
+                CallerError::AgentSponsorDeparted(sentence).into()
+            }
             AccessError::AgentEnded(reason) => CallerError::AgentSignInEnded { reason }.into(),
             AccessError::AccountDeleted => account_deleted().into(),
             AccessError::Tenant(error) => error.into(),
@@ -170,6 +173,9 @@ impl From<InboundError> for AuthProblem {
 impl From<LoginError> for AuthProblem {
     fn from(error: LoginError) -> Self {
         match error {
+            LoginError::AgentSponsorDeparted(sentence) => {
+                CallerError::AgentSponsorDeparted(sentence).into()
+            }
             LoginError::AgentSignInEnded { reason } => {
                 CallerError::AgentSignInEnded { reason }.into()
             }

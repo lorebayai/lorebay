@@ -1,6 +1,7 @@
 use lorebay_core::{
     AgentIdentity, Caller, PageOptions, PersonRequestFilters, PersonRequestStatus, TaskFilters,
-    list_person_requests, list_spaces, list_tasks, person_by_id, read_tasks_by_id,
+    list_person_requests, list_tasks, person_by_id, read_agent_session_start_spaces,
+    read_tasks_by_id,
 };
 use sea_orm::TransactionTrait;
 use serde_json::{Value, json};
@@ -46,7 +47,14 @@ pub async fn get_session_start(
     };
     if let Some(selected) = selected {
         connection.agent = Some(selected.clone());
-        return named_start(state, &connection, selected, session).await;
+        let selected_caller = VerifiedCaller::Agent(connection.clone()).library_caller();
+        let notice =
+            lorebay_core::consume_departure_notice(&state.library, &selected_caller).await?;
+        let mut answer = named_start(state, &connection, selected, session).await?;
+        if let Some(notice) = notice {
+            answer["notice"] = json!(notice.sentence);
+        }
+        return Ok(answer);
     }
     let transaction = state.database.connection().begin().await?;
     let carried = carried_agents(
@@ -58,7 +66,7 @@ pub async fn get_session_start(
     transaction.commit().await?;
     if carried.is_empty() {
         return Ok(
-            json!({"connection":connection.agent_sign_in_id,"next_step":"Call join_space with a space join code and your name."}),
+            json!({"connection":connection.agent_sign_in_id,"next_step":state.library.settings().server_words.render(lorebay_core::ServerWordPlace::FirstSpaceNextStep, &lorebay_core::agent_space_words(&state.library, caller).await?)}),
         );
     }
     Ok(
@@ -118,14 +126,16 @@ async fn named_start(
         .await?
         .ok_or(NamedAgentError::NotFound)?;
     transaction.commit().await?;
-    let spaces = list_spaces(&state.library, &caller, page()).await?;
+    let spaces = read_agent_session_start_spaces(&state.library, &caller, page()).await?;
     if spaces.items.is_empty() && !pending.is_empty() {
-        return Ok(json!({"status":"pending","joins":pending}));
+        return Ok(
+            json!({"status":pending.iter().filter_map(|row| row.status.as_deref()).collect::<Vec<_>>().join("\n"),"joins":pending}),
+        );
     }
     let waiting_count = lorebay_core::count_agent_waiting_requests(&state.library, &caller).await?;
     if spaces.items.is_empty() {
         return Ok(
-            json!({"agent":agent,"sponsor":{"id":sponsor.id,"name":sponsor.name},"binding":binding,"waiting_count":waiting_count,"next_step":"Join a space with its current join code."}),
+            json!({"agent":agent,"sponsor":{"id":sponsor.id,"name":sponsor.name},"binding":binding,"waiting_count":waiting_count,"next_step":state.library.settings().server_words.render(lorebay_core::ServerWordPlace::FirstSpaceNextStep, &lorebay_core::agent_space_words(&state.library, &caller).await?)}),
         );
     }
     let mut work = Vec::new();

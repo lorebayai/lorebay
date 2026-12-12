@@ -17,6 +17,7 @@ pub(crate) struct WebApiParts {
     caller: Arc<dyn CallerResolver>,
     streams: FileStreams,
     slots: Arc<UploadSlots>,
+    clock: Arc<dyn lorebay_types::Clock>,
 }
 
 impl WebApiParts {
@@ -31,6 +32,9 @@ impl WebApiParts {
             caller: caller_resolver(parts, WEB_API_SURFACE)?,
             streams: parts.get::<FileStreams>().context("missing FileStreams")?,
             slots: Arc::new(UploadSlots::default()),
+            clock: parts
+                .get::<Arc<dyn lorebay_types::Clock>>()
+                .context("missing Clock")?,
         })
     }
 }
@@ -46,6 +50,24 @@ impl fmt::Debug for WebApiParts {
 impl WebApiState for AppState {
     fn library(&self) -> &LibraryState {
         &self.web_api.library
+    }
+
+    fn live_agent_tools(
+        &self,
+        tenant_id: &str,
+        person_id: &str,
+    ) -> BoxFuture<'_, Result<Vec<String>>> {
+        let tenant_id = tenant_id.to_owned();
+        let person_id = person_id.to_owned();
+        Box::pin(async move {
+            lorebay_auth::live_agent_tools(
+                &self.web_api.database,
+                &tenant_id,
+                &person_id,
+                self.web_api.clock.now(),
+            )
+            .await
+        })
     }
 
     fn caller_time_zone(&self, person_id: &str) -> BoxFuture<'_, Result<Option<String>>> {

@@ -1,3 +1,4 @@
+mod words;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -35,7 +36,7 @@ async fn named_agents_follow_host_policy_and_all_required_approvals() {
     )
     .await;
     let path = format!(
-        "/v1/namespaces/team/spaces/{}/join-prompt",
+        "/v1/namespaces/team/spaces/{}/join-prompt?tool=other",
         space["slug"].as_str().unwrap()
     );
     let prompt = json_call(internal, ("GET", &path), &alice, Value::Null, 200).await;

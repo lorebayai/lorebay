@@ -8,17 +8,27 @@ impl CallerError {
         let (status, title, exit_code) = match self {
             Self::AccountDeleted => (401, "Account deleted", 3),
             Self::AgentDisconnected => (403, "Agent connection refused", 3),
+            Self::AgentNoSpace(_) => (403, "Agent in no space", 1),
             Self::AgentNotFound => (404, "Not found", 4),
             Self::AgentNotNamed => (422, "Agent connection refused", 2),
             Self::AgentRequired => (403, "Agents only", 1),
-            Self::AgentSignInEnded { .. } => (401, "Agent connection refused", 3),
+            Self::AgentSignInEnded { .. } | Self::AgentSponsorDeparted(_) => {
+                (401, "Agent connection refused", 3)
+            }
             Self::CliSignInEnded { .. } | Self::SessionEnded => (401, "Sign-in ended", 3),
             Self::InvalidSession => (422, "Validation failed", 2),
             Self::PersonRequired => (403, "People only", 1),
-            Self::Refused(refusal) => match refusal.kind {
-                RefusalKind::Limit => (402, "Limit reached", 1),
-                RefusalKind::Rule => (403, "Not allowed", 1),
-            },
+            Self::Refused(refusal) => {
+                let exit_code = if refusal.code == "agent.disconnected" {
+                    3
+                } else {
+                    1
+                };
+                match refusal.kind {
+                    RefusalKind::Limit => (402, "Limit reached", exit_code),
+                    RefusalKind::Rule => (403, "Not allowed", exit_code),
+                }
+            }
         };
         let mut problem = refusal(self.code(), status, title, exit_code, self.to_string());
         if matches!(self, Self::InvalidSession) {
@@ -47,6 +57,7 @@ impl SpaceAccessError {
                 ("not_found.generic", 404, "Not found", 4)
             }
             Self::PermissionRequired => (self.code(), 403, "Role not allowed", 1),
+            Self::SponsorRemoved(_) => (self.code(), 403, "Agent membership refused", 1),
             _ => return None,
         };
         Some(refusal(code, status, title, exit_code, self.to_string()))
@@ -103,6 +114,13 @@ impl AgentMembershipError {
                 409,
                 "Invalid join code",
                 1,
+                self.to_string(),
+            )),
+            Self::InvalidTool => Some(refusal(
+                "validation.failed",
+                422,
+                "Choose a tool",
+                2,
                 self.to_string(),
             )),
             _ => None,

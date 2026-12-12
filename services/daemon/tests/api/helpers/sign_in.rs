@@ -535,7 +535,7 @@ pub async fn join_agent_in_namespace(
     let response = server
         .internal(
             Method::GET,
-            &format!("/v1/namespaces/{namespace}/spaces/{space}/join-prompt"),
+            &format!("/v1/namespaces/{namespace}/spaces/{space}/join-prompt?tool=other"),
             "127.0.0.1",
         )
         .bearer_auth(person["access_token"].as_str().unwrap())

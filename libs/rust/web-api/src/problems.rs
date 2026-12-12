@@ -230,7 +230,15 @@ impl From<SpaceError> for ApiProblem {
             SpaceError::Input(error) => error.into(),
             SpaceError::InvalidCursor => invalid_cursor().into(),
             SpaceError::InvalidPageSize(_) => invalid_limit().into(),
-            SpaceError::SlugTaken { .. } => Self::new(SPACE_SLUG_TAKEN, error.to_string()),
+            SpaceError::SlugTaken { ref suggestion, .. } => Problem::builder()
+                .code(SPACE_SLUG_TAKEN)
+                .detail(error.to_string())
+                .suggestion(Some(suggestion.clone().into_boxed_str()))
+                .build()
+                .into(),
+            SpaceError::FeatureUnsupported => {
+                lorebay_http::feature_unsupported("personal_spaces").into()
+            }
             error => Self::internal(&error),
         }
     }

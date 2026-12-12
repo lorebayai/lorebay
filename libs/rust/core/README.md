@@ -1,11 +1,9 @@
 # lorebay-core
 
-Core operations for tenant people, spaces and content. With `lorebay-types`,
-`lorebay-database` and `lorebay-mcp` it forms the shared library for tenants,
-spaces, tasks, checkpoints, files, Knowledge entries and request batches.
-It rotates request waiters, handles membership departures, and serves waiting
-lists, request/task identities and grouped space files. Hosts supply
-`takes_ownerless` grants; `lorebayd` is the first Host.
+Core operations for tenant people, spaces, tasks, checkpoints, files,
+Knowledge and requests, with waiting lists, identities and grouped files.
+It rotates waiters and handles departures. Hosts supply `takes_ownerless`
+grants; `lorebayd` is the first Host.
 
 ## Usage
 
@@ -30,8 +28,7 @@ lorebay-server = { git = "https://github.com/lorebayai/lorebay", rev = "<commit>
 lorebay-types = { git = "https://github.com/lorebayai/lorebay", rev = "<commit>" }
 ```
 
-Use `sqlite` for SQLite. Build with Rust 1.100 or later, the release this repo
-pins, using the public dependency releases in the root
+Use `sqlite` for SQLite. Build with pinned Rust 1.100 or later and the root
 [Cargo.toml](../../../Cargo.toml) `[workspace.dependencies]`.
 
 Construct `LibraryState` with the three interfaces and feed tenant people
@@ -90,8 +87,11 @@ Core exports `VENDORS` and `derive_vendor_mark` to classify OAuth clients as
 `verified`, `declared` or `self_described`.
 `Caller` carries stable `AgentIdentity` independently of its connection.
 An agent's active space membership is capped by its sponsor's current role.
-Core owns names and work attribution without Auth tables; renames keep
-ownership. Pending joins retain approvals; departures close affected work.
+Names and attribution need no Auth tables; pending joins retain approvals.
+`ServerWords` replaces or suppresses five Host instruction places.
+`create_space_for_agent` makes the sponsor Owner and admits the named agent;
+`remove_agent_for_sponsor` requires `manage_agents` when naming a sponsor.
+`LibraryState::permissions` reads the Host's hook in an existing transaction.
 
 Run `moon run libs/rust/core:format libs/rust/core:lint libs/rust/core:build`
 from the root, and `moon run root:crate-layers` to check crate layers. Use

@@ -47,6 +47,21 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
             .await
     }
 
+    pub async fn live_for_person(
+        &self,
+        tenant: Uuid,
+        person: Uuid,
+        now: i64,
+    ) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::SponsorPersonId.eq(person))
+            .filter(Column::EndedAt.is_null())
+            .filter(Column::RefreshExpiresAt.gt(stored_time(now)?))
+            .all(self.connection)
+            .await
+    }
+
     pub async fn read_by_id(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
         Entity::find_by_id(id).one(self.connection).await
     }

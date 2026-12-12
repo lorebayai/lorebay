@@ -89,7 +89,7 @@ where
             .connection(state.database.connection())
             .build();
         match authenticate(&access, &parts.headers, &parts.extensions, WEB_API_SURFACE).await {
-            Ok(Some(caller)) => Ok(caller),
+            Ok(Some(caller)) => agent_namespace_boundary(&state, parts, caller).await,
             Ok(None) => Err(AuthProblem::unauthorized()),
             Err(error) => Err(verification_problem(error)),
         }
@@ -127,4 +127,59 @@ fn verification_problem(error: Error) -> AuthProblem {
             Err(error) => internal_problem(error.as_ref(), "caller verification failed").into(),
         },
     }
+}
+
+async fn agent_namespace_boundary(
+    state: &AuthState,
+    parts: &Parts,
+    caller: VerifiedCaller,
+) -> Result<VerifiedCaller, AuthProblem> {
+    let VerifiedCaller::Agent(mut connection) = caller else {
+        return Ok(caller);
+    };
+    let Some(route) = parts.extensions.get::<axum::extract::MatchedPath>() else {
+        return Ok(VerifiedCaller::Agent(connection));
+    };
+    let path = parts.uri.path();
+    let namespace_route = route.as_str().contains("/namespaces/");
+    if !namespace_route
+        || path.ends_with("/session-start")
+        || path.ends_with("/join")
+        || path.ends_with("/ok")
+        || path.ends_with("/decline")
+    {
+        return Ok(VerifiedCaller::Agent(connection));
+    }
+    let selected = state
+        .library
+        .select_agent(
+            &VerifiedCaller::Agent(connection.clone()).library_caller(),
+            None,
+            None,
+        )
+        .await
+        .map_err(verification_problem)?;
+    selected.agent()?;
+    connection.agent = selected.agent.clone();
+    let own_status = parts.method == axum::http::Method::GET
+        && selected
+            .agent
+            .as_ref()
+            .is_some_and(|agent| path.ends_with(&format!("/agents/{}", agent.id)));
+    if !own_status {
+        if let Some(notice) = lorebay_core::consume_departure_notice(&state.library, &selected)
+            .await
+            .map_err(|error| internal_problem(error.as_ref(), "departure notice"))?
+        {
+            return Err(notice.into_refusal().into());
+        }
+        lorebay_core::require_agent_space(
+            &state.library,
+            &selected,
+            lorebay_core::CallTarget::None,
+        )
+        .await
+        .map_err(|error| internal_problem(error.as_ref(), "agent space access"))??;
+    }
+    Ok(VerifiedCaller::Agent(connection))
 }

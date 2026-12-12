@@ -15,3 +15,4 @@ space_task
 space_task_result
 space_tenant
 space_tenant_slug
+agent_departure_notice

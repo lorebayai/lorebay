@@ -117,8 +117,16 @@ pub async fn invoke(
     let body: Value = serde_json::from_str(&text).unwrap();
     assert!(body.get("error").is_none(), "{body}");
     let result = &body["result"];
-    let text_record =
-        serde_json::from_str::<Value>(result["content"][0]["text"].as_str().unwrap()).unwrap();
+    let text_record = result["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|block| {
+            block["text"]
+                .as_str()
+                .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        })
+        .unwrap();
     let structured_record = result["structuredContent"].clone();
     if result["isError"] == false
         && matches!(name, "create_request" | "get_request" | "revise_request")

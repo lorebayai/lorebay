@@ -142,6 +142,7 @@ pub(super) async fn check(fixture: &Fixture) -> Result<()> {
         serde_json::to_value(again.effects)?,
         serde_json::json!({"spaces":0,"working_tasks":0,"planned_assignments":0,"requests":0})
     );
+    assert_departure_once(fixture, &other.slug).await?;
     pending_join_survives_demotion(fixture, &peer).await?;
     Ok(())
 }
@@ -278,5 +279,74 @@ async fn pending_join_survives_demotion(fixture: &Fixture, peer: &Caller) -> Res
             .await
         })
         .await?;
+    Ok(())
+}
+
+async fn assert_departure_once(fixture: &Fixture, last_space: &str) -> Result<()> {
+    let page = || {
+        lorebay_core::PageOptions::builder()
+            .page_size(25_u64)
+            .cursor(None)
+            .build()
+    };
+    let state = &fixture.state;
+    assert!(matches!(
+        lorebay_core::read_space(state, &fixture.agent, SPACE).await,
+        Err(lorebay_core::SpaceError::Access(
+            lorebay_core::SpaceAccessError::AgentDisconnected { .. }
+        ))
+    ));
+    remove_agent(
+        state,
+        &fixture.person,
+        last_space,
+        fixture.agent.agent()?,
+        true,
+    )
+    .await?;
+    let (a, b) = tokio::join!(
+        lorebay_core::list_spaces(state, &fixture.agent, page()),
+        lorebay_core::list_spaces(state, &fixture.agent, page())
+    );
+    let mut codes = [a.unwrap_err().code(), b.unwrap_err().code()];
+    codes.sort();
+    assert_eq!(codes, ["agent.disconnected", "agent.no_space"]);
+    let empty =
+        lorebay_core::read_agent_session_start_spaces(state, &fixture.agent, page()).await?;
+    assert!(empty.items.is_empty());
+    let personal = Caller {
+        tenant_kind: lorebay_core::TenantKind::Personal,
+        ..fixture.agent.clone()
+    };
+    assert!(matches!(
+        lorebay_core::create_space_for_agent(
+            state,
+            &personal,
+            NewSpace::from_mcp("Unavailable".into(), None)?
+        )
+        .await,
+        Err(lorebay_core::SpaceError::FeatureUnsupported)
+    ));
+    let created = lorebay_core::create_space_for_agent(
+        state,
+        &fixture.agent,
+        NewSpace::from_mcp("Agent-owned work".into(), None)?,
+    )
+    .await?;
+    assert_eq!(created.space.role, lorebay_core::SpaceRole::Contributor);
+    assert!(created.short_link.is_none());
+    assert_eq!(
+        lorebay_core::read_space(state, &fixture.person, &created.space.id)
+            .await?
+            .role,
+        lorebay_core::SpaceRole::Owner
+    );
+    assert_eq!(
+        lorebay_core::list_spaces(state, &fixture.agent, page())
+            .await?
+            .items
+            .len(),
+        1
+    );
     Ok(())
 }

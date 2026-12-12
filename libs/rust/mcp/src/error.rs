@@ -21,6 +21,7 @@ pub(super) struct ToolError {
     code: String,
     message: String,
     errors: Vec<Value>,
+    suggestion: Option<String>,
 }
 
 impl ToolError {
@@ -43,7 +44,18 @@ impl ToolError {
                 code: error.code.clone(),
                 message: error.detail.clone(),
                 errors: problem_fields(&error.errors),
+                suggestion: None,
             };
+        }
+        if let Some(error) = error.downcast_ref::<SpaceError>() {
+            let mut problem = Self::operation(error.code(), error.to_string());
+            if let SpaceError::SlugTaken { suggestion, .. } = error {
+                problem.suggestion = Some(suggestion.clone());
+            }
+            return problem;
+        }
+        if let Some(error) = error.downcast_ref::<lorebay_core::SpaceInputError>() {
+            return Self::body_field(error.field(), error.field_code(), &error.to_string());
         }
         if let Some(error) = error.downcast_ref::<lorebay_core::CallerError>() {
             let problem = error.problem();
@@ -51,6 +63,7 @@ impl ToolError {
                 code: problem.code.code.into(),
                 message: problem.detail,
                 errors: problem_fields(&problem.errors),
+                suggestion: None,
             };
         }
         if is_database_timeout(error.as_ref()) {
@@ -73,6 +86,7 @@ impl ToolError {
         Self {
             code: VALIDATION_FAILED.code.into(),
             message: VALIDATION_FAILED.title.to_owned(),
+            suggestion: None,
             errors: vec![
                 json!({"field":field, "code":"invalid", "message":format!("`{field}` must be a UUID.")}),
             ],
@@ -88,6 +102,7 @@ impl ToolError {
             code: "request.invalid_body".into(),
             message: "Bad Request".to_owned(),
             errors,
+            suggestion: None,
         }
     }
 
@@ -120,15 +135,18 @@ impl ToolError {
     }
 
     pub fn into_result(self) -> CallToolResult {
-        CallToolResult::structured_error(json!({
-            "code": self.code, "message": self.message, "errors": self.errors,
-        }))
+        let mut value = json!({"code": self.code, "message": self.message, "errors": self.errors});
+        if let Some(suggestion) = self.suggestion {
+            value["suggestion"] = json!(suggestion);
+        }
+        CallToolResult::structured_error(value)
     }
 
     fn field(problem: &'static str, field: &str, code: &str, message: &str) -> Self {
         Self {
             code: problem.into(),
             message: "Bad Request".to_owned(),
+            suggestion: None,
             errors: vec![json!({"field": field, "code": code, "message": message})],
         }
     }
@@ -138,6 +156,7 @@ impl ToolError {
             code: code.into(),
             message,
             errors: Vec::new(),
+            suggestion: None,
         }
     }
 
@@ -238,6 +257,11 @@ impl From<PersonRequestError> for ToolError {
 impl From<SpaceError> for ToolError {
     fn from(error: SpaceError) -> Self {
         match error {
+            SpaceError::SlugTaken { ref suggestion, .. } => {
+                let mut problem = Self::operation(error.code(), error.to_string());
+                problem.suggestion = Some(suggestion.clone());
+                problem
+            }
             SpaceError::InvalidCursor => invalid_query("cursor"),
             SpaceError::InvalidPageSize(_) => invalid_query(PageSizeError::FIELD),
             error => Self::from_operation(error.code(), error),

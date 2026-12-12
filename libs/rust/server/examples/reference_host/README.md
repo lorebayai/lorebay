@@ -5,6 +5,9 @@ hosted identity adapter, creates independent orgs and adds people as an org
 admin, and refuses writes to spaces whose names start with `Frozen `.
 Use it as an example of composing a host and running the shared isolation
 sweep against an executable.
+Its `ServerWords` entries replace all five agent places: first-space steps,
+no-space refusals, chat connect guidance, sponsor-only controls and the
+bring-back sentence for a sponsor who left an org or was removed.
 
 ## Usage
 

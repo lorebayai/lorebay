@@ -1,0 +1,16 @@
+use lorebay_core::{ServerWordPlace, ServerWords};
+
+pub fn words() -> ServerWords {
+    ServerWords::default()
+        .entry(ServerWordPlace::FirstSpaceNextStep, |input| {
+            let create = if input.sponsor_can_create_spaces { " or create a space for them" } else { "" };
+            Some(format!("Ask {} for a space's join prompt{create}.", input.sponsor))
+        })
+        .entry(ServerWordPlace::AgentNoSpace, |input| Some(format!("{} needs a space. Ask {} for its join prompt.", input.agent, input.sponsor)))
+        .entry(ServerWordPlace::JoinPromptConnectLine, |input| Some(format!("{} connects from its vendor's network. {} must be reachable over public HTTPS, or use a coding tool on your network.", input.tool, input.host)))
+        .entry(ServerWordPlace::SponsorOnlyAgentControl, |input| {
+            let space = input.space.as_ref().map(|space|format!(" from {space}")).unwrap_or_default();
+            Some(format!("Ask {} or your organization administrator to {} {}{space}.", input.sponsor, input.action, input.agent))
+        })
+        .entry(ServerWordPlace::DepartedSponsorBringBack, |input| Some(format!("an organization administrator can invite {} back to {}.", input.sponsor, input.tenant)))
+}

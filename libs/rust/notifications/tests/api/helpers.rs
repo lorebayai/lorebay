@@ -104,6 +104,13 @@ pub(super) struct InboxHarness {
 
 impl InboxHarness {
     pub async fn new(db: &TestDatabase) -> Result<Self> {
+        Self::with_policy(db, Arc::new(lorebay_core::AllowAll)).await
+    }
+
+    pub async fn with_policy(
+        db: &TestDatabase,
+        policy: Arc<dyn lorebay_core::CallerPolicy>,
+    ) -> Result<Self> {
         let directory = Arc::new(tempfile::tempdir()?);
         let tenant = Uuid::now_v7();
         let host = Arc::new(InboxHost {
@@ -111,7 +118,7 @@ impl InboxHarness {
             database: db.database.clone(),
             accounts: Arc::default(),
         });
-        let library = inbox_library(host.clone())?;
+        let library = inbox_library(host.clone(), policy)?;
         let details = TenantDetails::new("Team".into(), TenantSlug::try_from("team".to_owned())?)?;
         library
             .run_write(async |write| {
@@ -552,7 +559,10 @@ async fn inbox_auth(
     lorebay_auth::state(&parts)
 }
 
-fn inbox_library(host: Arc<InboxHost>) -> Result<LibraryState> {
+fn inbox_library(
+    host: Arc<InboxHost>,
+    policy: Arc<dyn lorebay_core::CallerPolicy>,
+) -> Result<LibraryState> {
     Ok(LibraryState::new(
         LibrarySettings::builder()
             .web_base("http://localhost")
@@ -564,6 +574,7 @@ fn inbox_library(host: Arc<InboxHost>) -> Result<LibraryState> {
             .build(),
         LibraryInterfaces::builder()
             .caller(Arc::new(UnusedInboxPort))
+            .caller_policy(policy)
             .database(host)
             .build(),
     ))
