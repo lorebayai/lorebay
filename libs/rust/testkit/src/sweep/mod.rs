@@ -6,8 +6,7 @@ use anyhow::{Context, Result};
 use reqwest::{Method, StatusCode};
 use serde_json::Value;
 
-use crate::two_tenants;
-use crate::{AuthKind, PersonHandle, RunningServer};
+use crate::{AuthKind, OrgHandle, PersonHandle, RunningServer, TwoTenants, two_tenants};
 
 use self::routes::{Target, namespace_routes, provision, provision_space, read};
 
@@ -18,6 +17,8 @@ mod account;
 mod extra;
 mod writes;
 
+pub use mcp::tool as call_isolation_tool;
+pub use routes::{problem as assert_isolation_problem, read as read_isolation_json};
 pub use writes::*;
 
 /// Only successful assertions enter this set; registrations are not executions.
@@ -43,17 +44,27 @@ pub async fn run(server: &RunningServer) -> Result<Ledger> {
         .mint_token(&fixture.bob, &fixture.personal_b, AuthKind::CliDevice)
         .await?;
     extra::previews(server, &personal_a, &cli, &mut ledger).await?;
-    for case in &server.host_cases.routes {
-        (case.run)(server, &fixture).await?;
-        record(&mut ledger, &case.method, &case.path);
-    }
-    for case in &server.host_cases.tools {
-        (case.run)(server, &fixture).await?;
-        ledger.insert(format!("tool {}", case.name));
-    }
+    host_cases(server, &fixture, &mut ledger).await?;
     mcp::complete(server, &fixture.personal_a, &personal_a.agent, &ledger).await?;
     routes::openapi_complete(server, &ledger).await?;
     Ok(ledger)
+}
+
+/// Records host cases only after each driver's assertions have completed.
+pub async fn host_cases(
+    server: &RunningServer,
+    fixture: &TwoTenants,
+    ledger: &mut Ledger,
+) -> Result<()> {
+    for case in &server.host_cases.routes {
+        (case.run)(server, fixture).await?;
+        record(ledger, &case.method, &case.path);
+    }
+    for case in &server.host_cases.tools {
+        (case.run)(server, fixture).await?;
+        ledger.insert(format!("tool {}", case.name));
+    }
+    Ok(())
 }
 
 async fn foreign_calls(
@@ -62,26 +73,71 @@ async fn foreign_calls(
     outsider: &PersonHandle,
     ledger: &mut Ledger,
 ) -> Result<()> {
-    namespace_routes(server, target, &outsider.browser, ledger).await?;
+    foreign_calls_from(server, target, outsider, &outsider.personal, ledger).await
+}
+
+/// Sweeps both directions with CLI and agent credentials bound to their own org.
+pub async fn cross_org_isolation(
+    server: &RunningServer,
+    org_a: &OrgHandle,
+    owner_a: &PersonHandle,
+    org_b: &OrgHandle,
+    owner_b: &PersonHandle,
+) -> Result<Ledger> {
+    let mut ledger = Ledger::new();
+    let target_a = provision(server, owner_a, org_a).await?;
+    let target_b = provision(server, owner_b, org_b).await?;
+    foreign_calls_from(server, &target_a, owner_b, org_b, &mut ledger).await?;
+    foreign_calls_from(server, &target_b, owner_a, org_a, &mut ledger).await?;
+    Ok(ledger)
+}
+
+pub async fn foreign_calls_from(
+    server: &RunningServer,
+    target: &Target,
+    outsider: &PersonHandle,
+    outsider_org: &OrgHandle,
+    ledger: &mut Ledger,
+) -> Result<()> {
     let cli = server
         .host
-        .mint_token(outsider, &outsider.personal, AuthKind::CliDevice)
+        .mint_token(outsider, outsider_org, AuthKind::CliDevice)
         .await?;
-    namespace_routes(server, target, &cli, ledger).await?;
+    let own = routes::read(
+        server,
+        &format!("/v1/namespaces/{}", outsider_org.slug),
+        &cli,
+    )
+    .await?;
+    anyhow::ensure!(
+        own["id"] == outsider_org.id,
+        "CLI must access its bound namespace"
+    );
     let agent = server
         .host
-        .mint_token(outsider, &outsider.personal, AuthKind::AgentSignIn)
+        .mint_token(outsider, outsider_org, AuthKind::AgentSignIn)
         .await?;
+    mcp::tool(
+        server,
+        outsider_org,
+        &agent,
+        "list_spaces",
+        serde_json::json!({}),
+    )
+    .await?;
+    namespace_routes(server, target, &outsider.browser, ledger).await?;
+    namespace_routes(server, target, &cli, ledger).await?;
     namespace_routes(server, target, &agent, ledger).await?;
-    let space = caller_space(server, outsider).await?;
+    let space = caller_space(server, outsider, outsider_org).await?;
     mcp::tools(
         server,
         target,
-        (&outsider.personal, text(&space, "id")?),
+        (outsider_org, text(&space, "id")?),
         &agent,
         ledger,
     )
     .await?;
+
     let response = server
         .client
         .post(format!("{}/{}", server.mcp, target.namespace.slug))
@@ -108,7 +164,7 @@ pub fn text<'a>(value: &'a Value, field: &str) -> Result<&'a str> {
 /// Instantiates both isolation acceptance modes against the host's executable.
 #[macro_export]
 macro_rules! isolation_sweep {
-    ($start:path) => {
+    ($start:path $(, $assert:path)?) => {
         $crate::__isolation_write_cases! {
             AddCheckpoint => $crate::IsolationWriteDriver::Tool("add_checkpoint"),
             AddMember => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/members"),
@@ -165,6 +221,7 @@ macro_rules! isolation_sweep {
             server.finish().await?;
             let ledger = result?;
             write_operation_results(&ledger)?;
+            $($assert(&ledger)?;)?
             Ok(())
         }
 
@@ -176,16 +233,21 @@ macro_rules! isolation_sweep {
             server.finish().await?;
             let ledger = result?;
             write_operation_results(&ledger)?;
+            $($assert(&ledger)?;)?
             Ok(())
         }
     };
 }
 
-async fn caller_space(server: &RunningServer, person: &PersonHandle) -> Result<Value> {
-    let path = format!("/v1/namespaces/{}/spaces", person.personal.slug);
+async fn caller_space(
+    server: &RunningServer,
+    person: &PersonHandle,
+    namespace: &OrgHandle,
+) -> Result<Value> {
+    let path = format!("/v1/namespaces/{}/spaces", namespace.slug);
     let page = read(server, &path, &person.browser).await?;
     if let Some(space) = page["items"].as_array().and_then(|items| items.first()) {
         return Ok(space.clone());
     }
-    provision_space(server, person, &person.personal).await
+    provision_space(server, person, namespace).await
 }

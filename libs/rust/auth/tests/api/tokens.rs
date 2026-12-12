@@ -18,8 +18,9 @@ use jsonwebtoken::{
     Algorithm, DecodingKey, EncodingKey, Validation, decode, decode_header, encode,
 };
 use lorebay_auth::{
-    AccountInbound, AuthProblem, AuthState, NewOrg, ProfileChange, SessionsEnd, UsersFileAccounts,
-    Verified, VerifiedCaller, WEB_API_SURFACE, caller_resolver, change_profile, create_org,
+    AccountInbound, AddOrgPersonError, AuthProblem, AuthState, CreatedOrg, NewOrg, OrgPersonJoin,
+    OrgRole, ProfileChange, SessionsEnd, UsersFileAccounts, Verified, VerifiedCaller,
+    WEB_API_SURFACE, add_org_person, caller_resolver, change_profile, create_org,
     remove_expired_credentials, token_verifier,
 };
 use lorebay_core::{
@@ -2756,21 +2757,7 @@ async fn list_namespaces_orders_pages_and_counts_own_active_links() -> Result<()
         )
         .await?;
         harness.apply_users(org_z, "org-z", &["bob"]).await?;
-        for namespace in ["org-z", "unknown"] {
-            let refusal = response_json(
-                auth_request(
-                    &auth_z,
-                    Method::GET,
-                    &format!("/namespaces/{namespace}/people"),
-                    Value::Null,
-                    Some(token(&alice_browser)?),
-                )
-                .await?,
-                StatusCode::NOT_FOUND,
-            )
-            .await?;
-            assert_eq!(refusal["code"], "not_found.generic");
-        }
+        assert_unlinked_namespace_refusals(&auth_z, token(&alice_browser)?).await?;
         assert_removed_org_and_policy_refusal(
             &harness,
             &auth_z,
@@ -2778,9 +2765,93 @@ async fn list_namespaces_orders_pages_and_counts_own_active_links() -> Result<()
             &expected_alice,
             &org_a.tenant.id,
         )
-        .await
+        .await?;
+        assert_admin_adds_independent_person(&harness, &auth_z, &org_a, token(&alice_browser)?)
+            .await
     })
     .await
+}
+
+async fn assert_unlinked_namespace_refusals(auth: &AuthState, browser: &str) -> Result<()> {
+    for namespace in ["org-z", "unknown"] {
+        let refusal = response_json(
+            auth_request(
+                auth,
+                Method::GET,
+                &format!("/namespaces/{namespace}/people"),
+                Value::Null,
+                Some(browser),
+            )
+            .await?,
+            StatusCode::NOT_FOUND,
+        )
+        .await?;
+        assert_eq!(refusal["code"], "not_found.generic");
+    }
+    Ok(())
+}
+
+async fn assert_admin_adds_independent_person(
+    harness: &AuthHarness,
+    auth: &AuthState,
+    org: &CreatedOrg,
+    browser: &str,
+) -> Result<()> {
+    let caller = token_caller(auth, browser, &org.tenant.slug).await?;
+    let alice = account_id_of(harness, "alice").await?;
+    let bob = account_id_of(harness, "bob").await?;
+    let personal = harness.personal_tenant("alice").await?;
+    let join = OrgPersonJoin::builder()
+        .tenant_id(Uuid::parse_str(&org.tenant.id)?)
+        .actor_account_id(alice)
+        .target_account_id(bob)
+        .username("bob")
+        .name("Bob")
+        .role(OrgRole::Member)
+        .caller(caller.clone())
+        .build();
+    harness.take_records();
+    let added = add_org_person(auth, join.clone()).await?;
+    assert_ne!(added.id, caller.person_id);
+    let commits = harness.take_records();
+    assert_eq!(commits.len(), 1);
+    assert_eq!(commits[0].len(), 1);
+    assert_eq!(commits[0][0].operation, WriteOperation::AddPerson);
+    let recorded = commits[0][0].caller.as_ref().context("AddPerson actor")?;
+    assert_eq!(recorded.person_id, caller.person_id);
+    assert_eq!(recorded.tenant_id, org.tenant.id);
+    assert!(matches!(
+        add_org_person(auth, join.clone()).await,
+        Err(AddOrgPersonError::AlreadyMember)
+    ));
+    let personal_join = OrgPersonJoin {
+        tenant_id: Uuid::parse_str(&personal.id)?,
+        ..join
+    };
+    assert!(matches!(
+        add_org_person(auth, personal_join).await,
+        Err(AddOrgPersonError::PersonalNamespace { .. })
+    ));
+    let people = response_json(
+        auth_request(
+            auth,
+            Method::GET,
+            &format!("/namespaces/{}/people", org.tenant.slug),
+            Value::Null,
+            Some(browser),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert!(
+        people["items"]
+            .as_array()
+            .context("org people")?
+            .iter()
+            .any(|person| person["id"] == added.id && person["username"] == "bob")
+    );
+    Ok(())
 }
 
 async fn setup_waiting_request(

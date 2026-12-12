@@ -1,0 +1,52 @@
+# Reference host
+
+A runnable host built through the public OSS crate APIs. It uses the fake
+hosted identity adapter, creates independent orgs and adds people as an org
+admin, and refuses writes to spaces whose names start with `Frozen `.
+Use it as an example of composing a host and running the shared isolation
+sweep against an executable.
+
+## Usage
+
+```bash
+cargo build --locked -p lorebay-server --example reference_host
+cargo run --locked -p lorebay-server --example reference_host -- --config server.json serve
+cargo test --locked -p lorebay-server --test api reference_host::
+```
+
+Start an identity provider implementing the fake adapter's `/accounts/*`
+protocol and a JWKS endpoint before the host. The API tests provide one.
+The host adds no web pages; run `@lorebay/app` separately and configure
+`web_process_url` to forward unmatched Public web requests to it.
+
+`POST <api base>/v1/ref/orgs` takes `name` and `slug` and creates an org with
+the signed-in person as admin. `POST <api base>/v1/ref/orgs/{org}/people`
+takes `username` and `name`, provisions a hosted account with the verified
+address `<username>@lorebay.example.com`, and adds it to the org as a member.
+The provider's subsequent sign-in links to that account by verified email.
+CLI device credentials can call these Public routes; agents receive
+`caller.person_only`. Adding people requires an active admin, refuses
+Personal namespaces, and returns `ref.already_member` for active duplicates.
+
+## Configuration
+
+JSON (`--config`), dotenv (`--dotenv`) and process environment override
+serde defaults in that order. Environment keys use `LOREBAY_REF__` followed
+by double-underscore-separated sections, such as
+`LOREBAY_REF__ORG__BOOTSTRAP=false`.
+
+| Key | Requirement |
+| --- | --- |
+| `database_url` | File-backed SQLite or Postgres URL |
+| `data_directory` | Private directory for keys and local file storage |
+| `listen_address` | Public listener; defaults to `127.0.0.1:8080` |
+| `internal_listen_address` | Required Internal listener |
+| `render_listen_address` | Required Render listener for the default combined roles |
+| `org.bootstrap` | Must be `false` |
+| `identity.hash_key` | Required 64-character lowercase hex secret |
+| `identity.sign_up` | Defaults to `invite_only`; use `open` for the first hosted account, or `allowlist` with the `allowlist add` command |
+| `identity.issuers` | Nonempty list with `issuer`, `jwks_uri` and `audience`; the first issuer is also the adapter provider URL |
+| `bases.web`, `bases.api`, `bases.mcp` | Reachable canonical public bases; API and MCP default to the web origin plus `/api` and `/mcp` |
+| `web_process_url` | Origin of the separately running `@lorebay/app` |
+
+See the [server configuration](../../README.md#configuration) for shared keys.

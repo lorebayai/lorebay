@@ -1,5 +1,7 @@
+pub use add_person::*;
 pub use create_org::*;
 pub(crate) use session::{DeviceHeaders, HostedSessionError, start_hosted_session};
 
+mod add_person;
 mod create_org;
 mod session;
