@@ -142,6 +142,13 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- **Breaking:** CLI device approval returns all active namespaces,
+  Personal first, then orgs by join time and tenant ID. Confirmation accepts
+  a namespace slug and requires it when several namespaces are available.
+- Authenticated people without org membership can read their profile, read
+  agent consent and CLI device requests, decide device requests and sign out.
+  Browser calls to foreign namespaces answer `404 not_found.generic` even
+  when the person has no active bootstrap-org membership.
 - **Breaking:** OAuth dynamic client registration accepts and preserves
   `software_id`, `software_version`, `software_statement` and `posts`, derives
   vendor marks and verification strength (`verified`, `declared` or
@@ -245,8 +252,6 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** the device authorization answer names
   `<web base>/sign-in/code` and `…?code=<user code>`, the app's code page;
   `lorebayd` serves no device verification page.
-- The device request read answers `device_name` and the caller's own
-  namespace.
 - The server registers Core's saved file locations and tenant file purge
   with its erasure registry.
 - **Breaking:** auth routes (`/v1/sign-in`, `/v1/sign-in/refresh`,
@@ -580,6 +585,10 @@ that depends on a crate under `libs/rust/` can observe.
   `WriteAsk.subject` names what a write acts on (`WriteSubject`): the
   person `remove_person_as` removes, the tenant `delete_tenant` deletes,
   or the account of an account write, such as `DeleteAccount`.
+- **Breaking:** Auth device approval routes return every active namespace and
+  require a namespace slug on confirmation when several are available.
+  Account-scoped person routes work without an org link; browser callers
+  fall back to their Personal namespace when outside the bootstrap org.
 - **Breaking:** `lorebay-core` exports `VENDORS`, `VendorSpec`, `VendorMark`,
   `VendorStrength` and `derive_vendor_mark`; Auth's unfrozen `agent_sign_in`
   and `oauth_code` create schemas add tool/vendor snapshot and `posts_source`

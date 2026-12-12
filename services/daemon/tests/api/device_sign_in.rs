@@ -63,10 +63,14 @@ async fn request_device_code_returns_user_code_and_verification_address() {
     assert_eq!(details["user_code"], code);
     assert_eq!(details["device_name"], "Lorebay CLI");
     let namespaces = details["namespaces"].as_array().unwrap();
-    assert_eq!(namespaces.len(), 1);
+    assert_eq!(namespaces.len(), 2);
     assert!(!namespaces[0]["id"].as_str().unwrap().is_empty());
-    assert_eq!(namespaces[0]["slug"], "team");
-    assert_eq!(namespaces[0]["name"], "Team");
+    assert_eq!(namespaces[0]["slug"], "alice");
+    assert_eq!(namespaces[1]["slug"], "team");
+    for namespace in namespaces {
+        assert!(!namespace["id"].as_str().unwrap().is_empty());
+        assert!(!namespace["name"].as_str().unwrap().is_empty());
+    }
     let expires_at = details["expires_at"].as_str().unwrap();
     assert!(
         expires_at.ends_with('Z') && expires_at.contains('.'),
@@ -157,10 +161,20 @@ async fn request_device_code_fails_when_rate_limit_is_exceeded() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one namespace selection and CLI sign-in scenario"
+)]
 async fn approve_device_request_issues_cli_tokens_on_internal_route() {
-    let server =
-        Server::configured(|config| config["identity"]["device_poll_interval_seconds"] = json!(1))
-            .await;
+    let server = Server::configured_with_users(
+        &[("alice", TEST_PASSWORD), ("bob", TEST_PASSWORD)],
+        |config| {
+            config["identity"]["device_poll_interval_seconds"] = json!(1);
+            config["identity"]["device_verification_rate_limit"] = json!(2);
+            config["identity"]["device_verification_rate_window_seconds"] = json!(60);
+        },
+    )
+    .await;
     let codes = codes(&server).await;
     assert_error(
         exchange(&server, CLI_CLIENT, &codes).await,
@@ -182,6 +196,93 @@ async fn approve_device_request_issues_cli_tokens_on_internal_route() {
         read(&server, user_code, &person).await.status(),
         StatusCode::OK
     );
+    let pick_path = decision_path(user_code);
+    for input in [
+        json!({"decision":"confirm"}),
+        json!({"decision":"confirm","namespace":""}),
+    ] {
+        let response = server
+            .internal(Method::POST, &pick_path, "127.0.0.1")
+            .bearer_auth(token(&person))
+            .json(&input)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let problem = response.json::<Value>().await.unwrap();
+        assert_eq!(problem["code"], "validation.failed");
+        assert_eq!(problem["errors"][0]["field"], "namespace");
+        assert_eq!(problem["errors"][0]["code"], "required");
+    }
+    for namespace in ["unknown", "bob", "unknown"] {
+        assert_problem(
+            server
+                .internal(Method::POST, &pick_path, "127.0.0.1")
+                .bearer_auth(token(&person))
+                .json(&json!({"decision":"confirm","namespace":namespace}))
+                .send()
+                .await
+                .unwrap(),
+            StatusCode::NOT_FOUND,
+            "not_found.generic",
+        )
+        .await;
+    }
+    assert_eq!(
+        read(&server, user_code, &person).await.status(),
+        StatusCode::OK
+    );
+    assert_decision(
+        server
+            .internal(Method::POST, &pick_path, "127.0.0.1")
+            .bearer_auth(token(&person))
+            .json(&json!({"decision":"confirm","namespace":"alice"}))
+            .send()
+            .await
+            .unwrap(),
+        "confirm",
+    )
+    .await;
+    sleep(Duration::from_millis(1100)).await;
+    let personal_response = exchange(&server, CLI_CLIENT, &codes).await;
+    assert_eq!(personal_response.status(), StatusCode::OK);
+    let personal = personal_response.json::<Value>().await.unwrap();
+    assert_eq!(personal["namespace"], "alice");
+    let created = server
+        .json(
+            Method::POST,
+            &api("/namespaces/alice/spaces"),
+            json!({"name":"Personal device space","summary":"CLI sign-in"}),
+            Some(token(&personal)),
+        )
+        .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    assert_eq!(
+        server
+            .json(
+                Method::GET,
+                &api("/namespaces/alice/spaces"),
+                Value::Null,
+                Some(token(&personal))
+            )
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_problem(
+        server
+            .json(
+                Method::GET,
+                &api("/namespaces/team/spaces"),
+                Value::Null,
+                Some(token(&personal)),
+            )
+            .await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    let codes = self::codes(&server).await;
     assert_decision(decide(&server, &codes, &person, "confirm").await, "confirm").await;
     assert_problem(
         decide(&server, &codes, &person, "decline").await,
@@ -306,7 +407,7 @@ async fn assert_wrong_code_limits(server: &Server, person: &Value) {
         (
             Method::POST,
             "/v1/me/device-requests/AAAA-AAAA",
-            Some(json!({"decision": "confirm"})),
+            Some(json!({"decision": "confirm", "namespace": "team"})),
         ),
     ] {
         let mut request = server
@@ -426,7 +527,11 @@ pub(crate) async fn decide(
             "127.0.0.1",
         )
         .bearer_auth(tokens["access_token"].as_str().unwrap())
-        .json(&json!({"decision": decision}))
+        .json(&if decision == "confirm" {
+            json!({"decision": decision, "namespace": "team"})
+        } else {
+            json!({"decision": decision})
+        })
         .send()
         .await
         .unwrap()
@@ -448,6 +553,7 @@ async fn assert_cli_sign_in(server: &Server, accepted: Response, person: &Value)
     let tokens = accepted.json::<Value>().await.unwrap();
     server.assert_token_issuer(&tokens).await;
     assert_eq!(tokens["token_type"], "Bearer");
+    assert_eq!(tokens["namespace"], "team");
     create_space(server, &tokens, "Device space", "CLI sign-in").await;
     let listed = request(
         server,

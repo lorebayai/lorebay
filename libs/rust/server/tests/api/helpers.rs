@@ -4,6 +4,7 @@ use std::fmt::Debug;
 use std::fs;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::slice::from_ref;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -172,6 +173,14 @@ pub async fn cli_credentials(auth: &AuthState, username: &str) -> Result<Value> 
         StatusCode::OK,
     )
     .await?;
+    let read = begin_read(auth.database.connection()).await?;
+    let org_id = auth.org_tenant.get().context("missing org")?.to_owned();
+    let org_slug = lorebay_core::tenants_by_id(&read, from_ref(&org_id))
+        .await?
+        .remove(&org_id)
+        .context("missing org tenant")?
+        .slug;
+    read.commit().await?;
     let user_code = codes["user_code"].as_str().context("missing user code")?;
     credential_body(
         credential_request(
@@ -179,7 +188,7 @@ pub async fn cli_credentials(auth: &AuthState, username: &str) -> Result<Value> 
             (
                 Method::POST,
                 &format!("/me/device-requests/{user_code}"),
-                json!({"decision":"confirm"}),
+                json!({"decision":"confirm","namespace":org_slug}),
                 Some(bearer),
             ),
         )
@@ -231,7 +240,7 @@ pub async fn network_cli_credentials(
                 ),
                 session["access_token"].as_str(),
                 "Content-Type: application/json\r\nLorebay-Client-Address: 127.0.0.1\r\n",
-                r#"{"decision":"confirm"}"#,
+                r#"{"decision":"confirm","namespace":"team"}"#,
             ),
         )
         .await,

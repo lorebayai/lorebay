@@ -30,7 +30,7 @@ use super::access::{
 };
 use super::account_deletion::refuse_deleted_account;
 use super::authorization::CLI_CLIENT_ID;
-use super::caller::{PersonCallerError, VerifiedCaller};
+use super::caller::PersonCallerError;
 use super::mcp_resource;
 use super::session::{SESSION_IDLE_MILLIS, session_idle_cutoff};
 use super::stored::{
@@ -44,6 +44,7 @@ use super::token::{
     TokenKind, TokenSubject,
 };
 use super::{primary_key, random_id};
+use crate::caller::PersonAccount;
 use crate::entity::person_sign_in::{ActiveModel, Model};
 use crate::entity::{agent_sign_in, refresh_token_history, session as session_entity};
 use crate::rate_limit::{
@@ -839,27 +840,31 @@ async fn update_rotated_owner(
 pub(crate) async fn log_out(
     state: &AuthState,
     database: &Database,
-    caller: VerifiedCaller,
+    caller: PersonAccount,
 ) -> Result<(), LoginError> {
-    let caller = caller.person()?;
-    match &caller.sign_in {
-        PersonSignIn::Cli(sign_in_id) => log_out_cli(state, database, caller, sign_in_id).await,
-        PersonSignIn::Session(session_id) => {
-            log_out_session(state, database, &caller.account_id, session_id).await
-        }
+    if let Some(tenant_id) = caller.cli_tenant_id.as_deref() {
+        log_out_cli(
+            state,
+            database,
+            caller.account_id,
+            tenant_id,
+            caller.session_id,
+        )
+        .await
+    } else {
+        log_out_session(state, database, caller.account_id, caller.session_id).await
     }
 }
 
 async fn log_out_cli(
     state: &AuthState,
     database: &Database,
-    caller: &PersonCaller,
-    sign_in_id: &str,
+    account_id: Uuid,
+    tenant_id: &str,
+    sign_in_id: Uuid,
 ) -> Result<(), LoginError> {
-    let account_id = require_stored_id(&caller.account_id)?;
-    let sign_in_id = require_stored_id(sign_in_id)?;
     let transaction = database.begin_write().await?;
-    lock_account_link(&transaction, account_id, &caller.tenant_id).await?;
+    lock_account_link(&transaction, account_id, tenant_id).await?;
     let sign_in = PersonSignInRepository::builder()
         .connection(&transaction)
         .build()
@@ -890,11 +895,9 @@ async fn log_out_cli(
 async fn log_out_session(
     state: &AuthState,
     database: &Database,
-    account_id: &str,
-    session_id: &str,
+    account_id: Uuid,
+    session_id: Uuid,
 ) -> Result<(), LoginError> {
-    let account_id = require_stored_id(account_id)?;
-    let session_id = require_stored_id(session_id)?;
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     let transaction = database.begin_write().await?;
     if AccountRepository::builder()

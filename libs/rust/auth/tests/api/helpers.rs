@@ -1359,7 +1359,7 @@ pub(super) async fn approved_device_code(state: &AuthState, bearer: &str) -> Res
             state,
             Method::POST,
             &format!("/me/device-requests/{user_code}"),
-            json!({ "decision": "confirm" }),
+            json!({ "decision": "confirm", "namespace": org_slug(state).await? }),
             Some(bearer),
         )
         .await?,

@@ -15,7 +15,7 @@ use typed_builder::TypedBuilder;
 use url::{Url, form_urlencoded};
 use uuid::Uuid;
 
-use crate::device_sign_in::{codes, decide, exchange};
+use crate::device_sign_in::{codes, exchange};
 
 use super::{NAMESPACE, Server, TEST_PASSWORD, TEST_USERNAME, agents_path, api, oauth};
 
@@ -420,7 +420,33 @@ pub async fn login(server: &Server, username: &str) -> Value {
     assert_eq!(session.status(), StatusCode::CREATED);
     let session: Value = session.json().await.unwrap();
     let codes = codes(server).await;
-    let decision = decide(server, &codes, &session, "confirm").await;
+    let namespaces = server
+        .internal(Method::GET, "/v1/namespaces", "127.0.0.1")
+        .bearer_auth(session["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(namespaces.status(), StatusCode::OK);
+    let namespaces = namespaces.json::<Value>().await.unwrap();
+    let items = namespaces["items"].as_array().unwrap();
+    let namespace = items
+        .iter()
+        .find(|namespace| namespace["kind"] == "org")
+        .unwrap_or(&items[0]);
+    let decision = server
+        .internal(
+            Method::POST,
+            &format!(
+                "/v1/me/device-requests/{}",
+                codes["user_code"].as_str().unwrap()
+            ),
+            "127.0.0.1",
+        )
+        .bearer_auth(session["access_token"].as_str().unwrap())
+        .json(&json!({"decision":"confirm","namespace":namespace["slug"]}))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(decision.status(), StatusCode::OK);
     let tokens = exchange(server, "lorebay-cli", &codes).await;
     assert_eq!(tokens.status(), StatusCode::OK);
