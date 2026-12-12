@@ -939,8 +939,8 @@ async fn concurrent_first_joins_and_last_connections_preserve_one_identity() -> 
             NewSpace::new("Team".into(), "Races".into(), None)?,
         )
         .await?;
-        host_departure_serializes_join(db, &harness, &auth, &person).await?;
         rename_serializes_membership(db, &harness, &auth, &person).await?;
+        host_departure_serializes_join(db, &harness, &auth, &person).await?;
         let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
         let first = connection(&auth, token(&person)?, "Workbench").await?;
         let second = connection(&auth, token(&person)?, "Workbench").await?;
