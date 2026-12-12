@@ -5,6 +5,7 @@ import { world } from "@lorebay/ui/story-data";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { routePath } from "../../routes";
 import {
+  defaultNoticeFrame,
   knowledgeBatch,
   longKnowledgeChange,
   namespaceNotice,
@@ -18,6 +19,13 @@ import { quoteCliArgument } from "../../tables/request-commands";
 import { AppFrame } from "../app-frame";
 import { LinkNoticeView } from "./link-notice-view";
 
+const namespaceSurfaces = new Set(
+  [...everySurface].filter((surface) => surface !== "namespace_page"),
+);
+const requestSurfaces = new Set(
+  [...everySurface].filter((surface) => surface !== "focused_view"),
+);
+
 const meta = {
   title: "Shell/Link notice",
   component: LinkNoticeView,
@@ -25,24 +33,25 @@ const meta = {
   render: ({ appFrame, ...args }) => {
     const notice = <LinkNoticeView {...args} />;
     if (args.frame === "standalone") return notice;
-    const activeSpace = storySpaces.find(
+    const activeSpace = defaultNoticeFrame.spaces.find(
       ({ name }) => name === args.object?.space,
     );
+    const kind = args.object?.kind;
+    const released =
+      kind === "namespace"
+        ? namespaceSurfaces
+        : kind === "request"
+          ? requestSurfaces
+          : everySurface;
     return (
       <AppFrame
-        released={everySurface}
-        namespace={{
-          name: world.org.name,
-          initial: world.org.initial,
-          href: origin + routePath("namespace", { namespace }),
-        }}
+        released={released}
         viewer={world.me}
         area="spaces"
-        counts={{ unread: 0, waiting: 0, spaces: {} }}
-        spaces={storySpaces}
+        {...defaultNoticeFrame}
         spaceId={activeSpace?.id}
         {...appFrame}
-        section={args.object?.kind === "task" ? "tasks" : undefined}
+        section={kind === "task" ? "tasks" : undefined}
         singleKeyShortcuts={false}
         hideDesktopHeader
         onNavigate={() => undefined}
@@ -64,16 +73,6 @@ if (!task || !ops || !crew) {
 }
 const namespace = world.org.slug;
 const origin = sampleBases.web;
-const storySpaces = world.spaces.map(({ id, name, icon, tint, lead }) => ({
-  id,
-  name,
-  icon,
-  tint,
-  lead: lead ?? false,
-  href: origin + routePath("space", { namespace, space: id }),
-  waiting: 0,
-  changed: false,
-}));
 const decisionArgs = oneKnowledgeChange;
 const decisionCommands = requiredFixture(
   decisionArgs.decide,

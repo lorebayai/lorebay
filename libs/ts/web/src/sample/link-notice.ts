@@ -38,7 +38,7 @@ const reader = requiredFixture(
   world.people.find(({ name }) => name === world.me.name),
   "the reader",
 );
-const readerId = "6ef449ac-5cef-4cc7-98a6-cfa554416f72";
+const readerId = "019ba8d1-c480-7cc7-98a6-cfa554416f72";
 const dana = requiredFixture(
   world.people.find(({ id }) => id === "dana"),
   "Dana",
@@ -60,24 +60,55 @@ const refundPolicy = requiredFixture(
   "the refund policy entry",
 );
 const opsRead = {
-  id: "0b9e6f52-6c1d-4a57-9d1e-3f8a2c7b5e14",
+  id: "019ba8d1-c480-7a57-9d1e-3f8a2c7b5e14",
   slug: ops.id,
   name: ops.name,
 };
 const crewRead = {
-  id: "5d2a7c18-93e4-4b6f-8a0d-c1e7f2b94a63",
+  id: "019ba8d1-c480-7b6f-8a0d-c1e7f2b94a63",
   slug: crew.id,
   name: crew.name,
 };
+const spaceIds: ReadonlyMap<string, string> = new Map([
+  ["research", "019ba8d1-c480-7c31-8b2f-5e86d4a9f270"],
+  [opsRead.slug, opsRead.id],
+  [crewRead.slug, crewRead.id],
+]);
+const rowanfieldSpaces = sharedFrame.spaces.map((space) => ({
+  ...space,
+  id: requiredFixture(spaceIds.get(space.id), `the ${space.name} space ID`),
+}));
+const rowanfieldFrame = {
+  ...sharedFrame,
+  spaces: rowanfieldSpaces,
+  spaceId: undefined,
+  counts: sampleCounts(sharedFrame.counts.waiting, rowanfieldSpaces),
+};
+const defaultSpaces = rowanfieldSpaces.map((space) => ({
+  ...space,
+  href: sampleBases.web + space.href,
+  waiting: 0,
+  changed: false,
+}));
+
+export const defaultNoticeFrame = {
+  namespace: {
+    ...sharedFrame.namespace,
+    href: sampleBases.web + sharedFrame.namespace.href,
+  },
+  spaces: defaultSpaces,
+  counts: sampleCounts(0, defaultSpaces),
+} satisfies NoticeFrame;
+
 const longOrg = world.worstCase.org;
 const longSpaceRead = {
-  id: "a7c3e901-4f2b-4d8e-b6a5-9e0d3c1f7b28",
+  id: "019ba8d1-c480-7d8e-b6a5-9e0d3c1f7b28",
   slug: "partner-refunds-outside-the-eu-before-the-holiday-cutoff",
   name: world.worstCase.spaceName,
 };
 const longFrameSpace = {
   ...opsFrameSpace,
-  id: longSpaceRead.slug,
+  id: longSpaceRead.id,
   name: longSpaceRead.name,
   href: routePath("space", {
     namespace: longOrg.slug,
@@ -96,7 +127,7 @@ function readerFrame(
   return {
     namespace: sharedFrame.namespace,
     spaceId: space,
-    ...spaceReaderFrame(sharedFrame, { space, lead, waiting }),
+    ...spaceReaderFrame(rowanfieldFrame, { space, lead, waiting }),
   };
 }
 
@@ -157,7 +188,7 @@ export const oneKnowledgeChange = proposalNotice(
     target: { kind: "entry", path: refundPolicy.path },
     proposals: [{ decisions: ["approve", "decline"] }],
   },
-  readerFrame(ops.id, true, 1),
+  readerFrame(opsRead.id, true, 1),
 );
 
 export const knowledgeBatch = proposalNotice(
@@ -169,7 +200,7 @@ export const knowledgeBatch = proposalNotice(
     task: { key: "T-44" },
     requested_by: "Priya Nair",
     requester_agent_name: "Quill",
-    waits_on: { id: "a036c215-fce5-4c12-82c9-00197099da0a", name: dana.name },
+    waits_on: { id: "019ba8d1-c480-7c12-82c9-00197099da0a", name: dana.name },
     target: null,
     proposals: [
       { decisions: ["approve", "decline"] },
@@ -177,7 +208,7 @@ export const knowledgeBatch = proposalNotice(
       { decisions: ["approve", "decline"] },
     ],
   },
-  readerFrame(crew.id, crew.lead ?? false, 0),
+  readerFrame(crewRead.id, crew.lead ?? false, 0),
 );
 
 export const unassignedKnowledgeBatch = proposalNotice(
@@ -196,7 +227,7 @@ export const unassignedKnowledgeBatch = proposalNotice(
       { decisions: ["approve", "decline"] },
     ],
   },
-  readerFrame(crew.id, false, 0),
+  readerFrame(crewRead.id, false, 0),
 );
 
 export const longKnowledgeChange = proposalNotice(
@@ -209,7 +240,7 @@ export const longKnowledgeChange = proposalNotice(
     requested_by: "Priya Nair",
     requester_agent_name: world.worstCase.agent.name,
     waits_on: {
-      id: "1cf75010-cddf-4efb-988e-ac65b4445de4",
+      id: "019ba8d1-c480-7efb-988e-ac65b4445de4",
       name: world.worstCase.long.name,
     },
     target: {
