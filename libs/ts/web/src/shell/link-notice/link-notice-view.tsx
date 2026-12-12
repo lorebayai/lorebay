@@ -5,6 +5,7 @@ import { CodeBlock } from "@lorebay/ui/code-block";
 import { Icon } from "@lorebay/ui/icon";
 import { ManualCopyHint } from "@lorebay/ui/manual-copy";
 import { PageHeader } from "@lorebay/ui/page-header";
+import { StatusLabel } from "@lorebay/ui/status-label";
 import {
   BookOpen,
   File,
@@ -29,8 +30,13 @@ const kinds = {
 };
 
 type NoticeObject = { key: string; space?: string } & (
-  | { kind: Exclude<keyof typeof kinds, "suggestion">; title: string }
+  | {
+      kind: Exclude<keyof typeof kinds, "request" | "suggestion">;
+      title: string;
+    }
+  | { kind: "request"; title: string; waitsOn?: { name: string; you: boolean } }
   | { kind: "suggestion"; title?: string }
+  | { kind: "namespace"; title: string; host: string }
 );
 
 export type LinkNoticeViewProps = {
@@ -81,8 +87,10 @@ export function LinkNoticeView({
 }: LinkNoticeViewProps) {
   const [refused, setRefused] = useState<symbol>();
   const Container = frame === "standalone" ? "main" : "section";
-  const kind = object && kinds[object.kind];
-  const keyed = object?.title !== undefined && object.kind !== "space";
+  const record = object?.kind === "namespace" ? undefined : object;
+  const kind = record && kinds[record.kind];
+  const keyed = record?.title !== undefined && record.kind !== "space";
+  const waitsOn = record?.kind === "request" ? record.waitsOn : undefined;
   const verb = decide?.verb?.trim() || "decide";
   const groups: {
     id: "read" | "decide";
@@ -92,7 +100,10 @@ export function LinkNoticeView({
   if (object) {
     groups.push({
       id: "read",
-      sentence: "Read it through your agent, or with the Lorebay CLI:",
+      sentence:
+        object.kind === "namespace"
+          ? "Read its spaces through your agent, or with the Lorebay CLI:"
+          : "Read it through your agent, or with the Lorebay CLI:",
       commands: [`lorebay open ${quoteCliArgument(address)}`],
     });
   }
@@ -108,7 +119,17 @@ export function LinkNoticeView({
     <Container className={styles.notice} data-frame={frame}>
       <PageHeader
         variant="record"
-        recordKey={keyed ? object.key : undefined}
+        recordKey={keyed ? record.key : undefined}
+        status={
+          waitsOn ? (
+            <StatusLabel
+              object="request"
+              state="waiting"
+              who={waitsOn.name}
+              viewer={waitsOn.you ? waitsOn.name : undefined}
+            />
+          ) : undefined
+        }
         title={object ? (object.title ?? object.key) : "This address"}
         metadataLeading={
           kind && (
@@ -116,8 +137,10 @@ export function LinkNoticeView({
           )
         }
         metadata={
-          kind &&
-          (object.space ? `${kind.label} in ${object.space}` : kind.label)
+          object?.kind === "namespace"
+            ? `On ${object.host}`
+            : kind &&
+              (record.space ? `${kind.label} in ${record.space}` : kind.label)
         }
       />
       <CapabilityLine cause="unsupported">

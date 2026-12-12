@@ -1,7 +1,7 @@
 import { matchRoute } from ".";
 import { isReservedRoot } from "./reserved";
 
-export function firstPathSegment(path: string): string {
+function firstPathSegment(path: string): string {
   const first = path.split("/")[1] ?? "";
   try {
     return decodeURIComponent(first);

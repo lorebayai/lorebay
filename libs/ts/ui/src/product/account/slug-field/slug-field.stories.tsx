@@ -105,7 +105,7 @@ function Organization({
             label="Address"
             className={styles.address}
             addressOwner="Rowanfield's"
-            hint="Old links work until someone else takes the name."
+            hint="Old links stop working once it changes, and anyone can then take the old address."
             renderLayout={({ inputId, field, save }) => (
               <>
                 <SettingsRow
@@ -177,7 +177,7 @@ function Phone({ defaultDraft }: { defaultDraft?: string }) {
             defaultDraft={defaultDraft}
             label="Username"
             addressOwner="Your"
-            hint="Old links work until someone else takes it. Your agents, tokens and webhooks keep working."
+            hint="Old links stop working once it changes, and someone else can take the old username only once the change finishes. Your tokens, webhooks, and agents at the new address keep working."
             renderLayout={({ inputId, field, save }) => (
               <>
                 <label className={styles.handle} htmlFor={inputId}>
@@ -204,7 +204,7 @@ const meta = {
     label: "Address",
     prefix: "lorebay.example.com/",
     addressOwner: "Rowanfield's",
-    hint: "Old links work until someone else takes the name.",
+    hint: "Old links stop working once it changes, and anyone can then take the old address.",
   },
 } satisfies Meta<typeof SlugField>;
 export default meta;

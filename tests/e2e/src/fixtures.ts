@@ -13,10 +13,11 @@ import {
 } from "@playwright/test";
 import { discoverySchema, type Discovery } from "@lorebay/web/api";
 
-import { at } from "./address";
 import { listedCapabilities, type Capability } from "./capabilities";
 import { cliFor, logIn, type Cli, type CliSetup } from "./cli";
 import { connectTool, type Agent } from "./mcp";
+import { CliCodePage } from "./pages/cli-code";
+import { SignInPage } from "./pages/sign-in";
 import type { Org, Person, Target } from "./target";
 
 export { expect };
@@ -91,39 +92,12 @@ async function signInOnce(
   const context = await browser.newContext();
   try {
     const page = await context.newPage();
-    await page.goto(at(web, "sign-in").href);
-    await page
-      .getByLabel("Username or email", { exact: true })
-      .fill(person.username);
-    await page.getByLabel("Password", { exact: true }).fill(person.password);
-    await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    await page.waitForURL((url) => !url.pathname.endsWith("/sign-in"));
-
-    await logIn(cliSetup(target, home), web, async (code) => {
-      await page.goto(
-        at(web, `sign-in/code?${new URLSearchParams({ code }).toString()}`)
-          .href,
-      );
-      const confirm = page.getByRole("button", {
-        name: "Confirm",
-        exact: true,
-      });
-      await expect(confirm).toBeVisible();
-      const worksIn = page.getByRole("radiogroup", { name: "Works in" });
-      // Hydration replaces the native radios; a check made during the swap is lost.
-      await expect(worksIn.locator('input[name="namespace"]')).toHaveCount(0);
-      if (await worksIn.isVisible()) {
-        await worksIn
-          .getByRole("radio", { name: org.name, exact: true })
-          .check();
-      }
-      await confirm.click();
-      await expect(
-        page.getByText(
-          /^The Lorebay CLI on .+ is signed in\. You can close this\.$/,
-        ),
-      ).toBeVisible();
-    });
+    await new SignInPage(page, web).signIn(person.username, person.password);
+    // The sign-in destination can redirect again after the URL first changes.
+    const codePage = await context.newPage();
+    await logIn(cliSetup(target, home), web, (code) =>
+      new CliCodePage(codePage, web).confirm(code, org.name),
+    );
     return { storageState: await context.storageState(), home };
   } finally {
     await context.close();

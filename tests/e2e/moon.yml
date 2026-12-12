@@ -4,6 +4,14 @@ layer: "automation"
 dependsOn: ["@lorebay/ui"]
 
 tasks:
+  journeys:
+    toolchains: ["javascript", "node", "typescript"]
+    command: "playwright test"
+    deps: ["services/daemon:build", "apps/cli:build", "apps/app:build"]
+    options:
+      # The servers it starts and the installed browser sit outside moon's hash, so a cached pass proves nothing.
+      cache: false
+      runInCI: false
   story-sweep:
     toolchains: ["javascript", "node", "typescript"]
     command: "playwright test --config stories.config.ts"
